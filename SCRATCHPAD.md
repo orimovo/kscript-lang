@@ -84,5 +84,5 @@ Use `kscript` for the installed command. The release workflow builds separate ar
 
 ### Native distribution and developer tools
 
-- Source packages, test cases and the VS Code client belong to kscript-libraries. The release snapshot includes their manifests, entry points and a reproducible VSIX. Compare the archive in CI and never let a project replace the executable used to install extensions.
+- Source packages, test cases and the VS Code client belong to kscript-libraries. The library build produces a reproducible VSIX. Keep it out of Git and out of the CLI. Package it only with developer tools. Verify the archive against the reviewed digest in CI and before invoking the editor and never let a project replace the executable used to install extensions.
 - Keep every new host operation gated in both the VM and generated programs. The persistent listener needs a fresh per-request budget even after a disconnected client. Exercise the actual application with `tests/web.py`. The debugger rejects programs that require host operations.

@@ -101,9 +101,12 @@ fn main() {
         for _ in range(2):
             self.invoke(self.asset(False), "--developer", "--root", self.root)
             self.assertEqual((self.root / "tools/seen.vsix").read_bytes(),
-                             (REPO / "assets/kscript-ide.vsix").read_bytes())
+                             dist.EXTENSION.read_bytes())
         self.invoke(self.cli, "ide", "install")
         self.invoke(self.asset(True), "--developer", "--root", self.root, ok=False)
+        (self.bin / dist.VSIX).write_bytes(b"tampered")
+        error = self.invoke(self.cli, "ide", "install", ok=False)
+        self.assertEqual(json.loads(error)["diagnostics"][0]["code"], "KS_IDE_INTEGRITY")
 
     def test_bootstrap(self):
         # Substitute just the downloader with local release bytes. Keep the

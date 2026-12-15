@@ -18,6 +18,8 @@ VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), 
 EXE = ".exe" if os.name == "nt" else ""
 CLI = "kscript" + EXE
 FORMATTER = "kscript-fmt" + EXE
+VSIX = "kscript-ide.vsix"
+EXTENSION = ROOT / "target" / VSIX
 MAX_BYTES = 32 * 1024 * 1024
 
 
@@ -33,7 +35,7 @@ def archive_name(production):
 
 
 def binaries(production):
-    return (CLI,) if production else (CLI, FORMATTER)
+    return (CLI,) if production else (CLI, FORMATTER, VSIX)
 
 
 def unpack(data, stage, production):
@@ -50,7 +52,7 @@ def unpack(data, stage, production):
         for name in expected:
             path = stage / name
             path.write_bytes(archive.read(name))
-            path.chmod(0o755)
+            path.chmod(0o644 if name == VSIX else 0o755)
 
 
 def verify_profile(stage, production):
@@ -79,20 +81,20 @@ def verify_profile(stage, production):
             raise ValueError("Unexpected KScript formatter result")
 
 
-
-
-
 def package(bin_dir, production):
     buffer = BytesIO()
     with ZipFile(buffer, "w") as archive:
         for name in binaries(production):
-            path = bin_dir / name
+            path = EXTENSION if name == VSIX else bin_dir / name
+            if name == VSIX and (path.stat().st_size > 65536 or sha256(path.read_bytes()).hexdigest() !=
+                                 (ROOT / "tools/ide.sha256").read_text().strip()):
+                raise ValueError("The IDE build does not match the reviewed library digest")
             if path.is_symlink() or not path.is_file():
                 raise ValueError(f"Expected a regular executable at {path}")
             # Fixed order, timestamp and permissions across builders.
             entry = ZipInfo(name)
             entry.create_system = 3
-            entry.external_attr = (stat.S_IFREG | 0o755) << 16
+            entry.external_attr = (stat.S_IFREG | (0o644 if name == VSIX else 0o755)) << 16
             archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED)
     data = buffer.getvalue()
     with tempfile.TemporaryDirectory() as temp:
@@ -108,7 +110,7 @@ def setup(bin_dir, dest, production):
     flags = ["rustc", "--edition=2024", "-Dwarnings", str(ROOT / "tools/setup.rs")]
     if production:
         flags.extend(["--cfg", "production"])
-    env = dict(os.environ, KSCRIPT_CLI=str((bin_dir / CLI).resolve()),
+    env = dict(os.environ, KSCRIPT_IDE_VSIX=str(EXTENSION), KSCRIPT_CLI=str((bin_dir / CLI).resolve()),
                KSCRIPT_FMT=str((bin_dir / FORMATTER).resolve()), KSCRIPT_VERSION=VERSION)
     with tempfile.TemporaryDirectory() as directory:
         test = Path(directory) / ("verify" + EXE)

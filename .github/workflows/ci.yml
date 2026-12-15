@@ -13,6 +13,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  editor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: orimovo/kscript-libraries/.github/actions/build-ide@ea1ea3ca853541fb2d42f907bf589bac31f0c1b1
+
   quick:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -31,12 +37,11 @@ jobs:
           git ls-files -z libraries | while IFS= read -r -d '' file; do
             if [[ "$file" != libraries/README.md ]]; then cmp "$file" "upstream/$file" || exit 1; fi
           done
-          python3 -B upstream/libraries/kscript-ide/build.py --output target/kscript-ide.vsix
-          cmp target/kscript-ide.vsix assets/kscript-ide.vsix
       - run: python3 -B tools/check.py
       - run: python3 -B -m unittest discover -s benchmarks -p test_agent.py
 
   frontend:
+    needs: editor
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +65,10 @@ jobs:
       - name: Package production
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - run: cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide --bins
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: editor
+          path: target
       - name: Package developer tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install prebuilt archives without build tools

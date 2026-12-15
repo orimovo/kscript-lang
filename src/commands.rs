@@ -5,7 +5,7 @@ use crate::{embedded::Handler, stdio, version::Version};
 use std::{env, io::Write, process::Command};
 
 const IDE: &str = "kscript/ide";
-const VSIX: &[u8] = include_bytes!("../assets/kscript-ide.vsix");
+const VSIX_HASH: &str = include_str!("../tools/ide.sha256");
 const IDE_MANIFEST: &str = include_str!("../libraries/kscript-ide/kscript.json");
 const IDE_SOURCE: &str = include_str!("../libraries/kscript-ide/src/index.kscript");
 
@@ -338,7 +338,24 @@ fn editor() -> Option<Command> {
 fn install_editor(dir: &Path) -> Result<Value> {
     let mut cmd=editor().ok_or_else(||error("KS_EDITOR_MISSING","Install VS Code or set KSCRIPT_CODE to its absolute CLI path, then run kscript ide install"))?;
     let path = dir.join(format!("kscript-ide-{}.vsix", std::process::id()));
-    store(&path, VSIX)?;
+    use sha2::{Digest, Sha256};
+    let failure = || {
+        error(
+            "KS_IDE_INTEGRITY",
+            "Reinstall the developer distribution to restore the verified IDE library",
+        )
+    };
+    let file = env::current_exe()
+        .map_err(|_| failure())?
+        .with_file_name("kscript-ide.vsix");
+    if !regular(&file).is_ok_and(|m| m.is_file() && m.len() <= 65536) {
+        return Err(failure());
+    }
+    let bytes = fs::read(file).map_err(|_| failure())?;
+    if format!("{:x}", Sha256::digest(&bytes)) != VSIX_HASH.trim() {
+        return Err(failure());
+    }
+    store(&path, &bytes)?;
     let result = cmd
         .current_dir(dir)
         .arg("--install-extension")

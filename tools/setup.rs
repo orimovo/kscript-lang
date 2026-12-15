@@ -21,6 +21,7 @@ const FORMATTER: &str = if cfg!(windows) {
 } else {
     "kscript-fmt"
 };
+const EXTENSION: &str = "kscript-ide.vsix";
 const MARKER: &str = ".kscript-install";
 const PRODUCTION: bool = cfg!(production);
 
@@ -54,7 +55,11 @@ fn check_destination(bin: &Path) -> Result<bool> {
         let entry = entry?;
         let meta = entry.path().symlink_metadata()?;
         let name = entry.file_name();
-        if linked(&meta) || !meta.is_file() || ![MARKER, CLI, FORMATTER].iter().any(|n| name == *n)
+        if linked(&meta)
+            || !meta.is_file()
+            || ![MARKER, CLI, FORMATTER, EXTENSION]
+                .iter()
+                .any(|n| name == *n)
         {
             return Err(unmanaged().into());
         }
@@ -74,12 +79,14 @@ struct Work(PathBuf);
 impl Work {
     fn create(root: &Path) -> Result<Self> {
         let path = root.join(".kscript-setup");
-        let mut builder = fs::DirBuilder::new();
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
+            let mut builder = builder;
             use std::os::unix::fs::DirBuilderExt;
             builder.mode(0o700);
-        }
+            builder
+        };
         builder.create(&path).map_err(|e| {
             format!("Cannot create {} ({e}). If setup was interrupted, check for a previous installation in this directory before retrying.", path.display())
         })?;
@@ -252,6 +259,11 @@ fn install(root: &Path, developer: bool) -> Result<()> {
     executable(&stage.join(CLI), include_bytes!(env!("KSCRIPT_CLI")))?;
     #[cfg(not(production))]
     executable(&stage.join(FORMATTER), include_bytes!(env!("KSCRIPT_FMT")))?;
+    #[cfg(not(production))]
+    fs::write(
+        stage.join(EXTENSION),
+        include_bytes!(env!("KSCRIPT_IDE_VSIX")),
+    )?;
     verify(&stage)?;
     fs::write(stage.join(MARKER), format!("{VERSION}\n"))?;
     replace(&bin, &stage)?;
@@ -368,8 +380,9 @@ mod tests {
             fs::read_to_string(bin.join(MARKER))?,
             format!("{VERSION}\n")
         );
-        assert_eq!(fs::read_dir(&bin)?.count(), if PRODUCTION { 2 } else { 3 });
+        assert_eq!(fs::read_dir(&bin)?.count(), if PRODUCTION { 2 } else { 4 });
         assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
+        assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
         assert!(!root.0.join(".kscript-setup").exists());
         Ok(())
     }
