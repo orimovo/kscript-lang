@@ -18,7 +18,15 @@ fn binding_type<'a>(decls: &'a [Stmt], var: &str) -> Option<&'a str> {
             return None;
         }
         if let Some(t) = ty {
-            return Some(t.trim_end_matches('?'));
+            let declared = t.trim_end_matches('?');
+            for stmt in decls {
+                if let S::Type(rule) = &stmt.kind
+                    && rule.name == declared
+                {
+                    return Some(rule.base.as_str());
+                }
+            }
+            return Some(declared);
         }
         Some(match value.kind {
             E::Bool(_) => "bool",

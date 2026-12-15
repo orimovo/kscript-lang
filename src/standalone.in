@@ -2,6 +2,7 @@ use values::Val;
 use runtime::{LIMIT,boolean};
 
 struct State {
+    rules: Vec<refinement::Rule>,
     locals: Vec<Val>,
     stack: Vec<Val>,
     output: String,
@@ -45,7 +46,7 @@ impl State {
 
 fn execute(slots: usize) -> Result<String, (String, (usize, usize))> {
     let mut state = State {
-        locals: vec![Val::Null; slots], stack: Vec::with_capacity(32),
+        rules: rules(), locals: vec![Val::Null; slots], stack: Vec::with_capacity(32),
         output: String::new(), depth: 0, remaining: runtime::STEPS, location: (0, 0)
     };
     f0(&mut state, 0).map_err(|code| (code, state.location))?;

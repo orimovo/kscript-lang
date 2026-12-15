@@ -8,6 +8,7 @@ mod host;
 mod mcp;
 mod modules;
 mod native;
+mod refinement;
 mod runtime;
 mod syntax;
 mod values;
@@ -150,7 +151,7 @@ fn command(args: &[String]) -> Result<Value> {
         }
         "check" => Ok(json!({"diagnostics":[]})),
         "explain" | "describe" => Ok(
-            json!({"modules":module_info(),"functions":compiled.symbols,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()}),
+            json!({"modules":module_info(),"functions":compiled.symbols,"types":compiled.types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()}),
         ),
         "build" | "emit-rust" => emit(action, extra, native::emit(&compiled.program)?),
         "bench" => {

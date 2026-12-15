@@ -30,6 +30,8 @@ pub enum Op {
     RangeEnd(usize, usize, usize),
     Cast(usize),
     CastChoice(usize),
+    Handle(usize),
+    Refine(usize, bool, bool),
     Assert,
     AssertBool,
     Advance(usize, usize, usize),
@@ -53,6 +55,7 @@ pub struct Program {
     pub bodies: Vec<Body>,
     pub strings: Vec<String>,
     pub slots: Vec<Vec<usize>>,
+    pub rules: Vec<crate::refinement::Rule>,
 }
 #[derive(Debug)]
 pub struct Fault {
@@ -164,6 +167,8 @@ impl Program {
                     let right = pop!();
                     pop!().binary(&strings[k], right)?
                 }
+                Handle(k) => Val::Handle(strings[k].clone()),
+                Refine(k, nullable, choice) => self.rules[k].check(pop!(), nullable, choice)?,
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
                 Cast(k) => {
                     let val = pop!();

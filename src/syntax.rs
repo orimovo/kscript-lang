@@ -30,10 +30,20 @@ pub enum S {
     Echo(Expr),
     Expr(Expr),
     Fn(Function),
+    Type(Refinement),
     Import {
         path: String,
         alias: String,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refinement {
+    pub name: String,
+    pub base: String,
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+    pub forbidden: Vec<Expr>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -483,6 +493,17 @@ impl<'a> Parser<'a> {
                 self.bump();
                 S::Echo(self.expr(0)?)
             }
+            // Preserve ordinary uses such as type(x), type = with and type in xs.
+            "type"
+                if self.tokens.get(self.at + 1).is_some_and(|next| {
+                    next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
+                }) =>
+            {
+                if !top {
+                    return Err(self.peek().error("Only allowed at top level"));
+                }
+                S::Type(self.refinement()?)
+            }
             "fn" | "export" | "import" if !top => {
                 return Err(self.peek().error("Only allowed at top level"));
             }
@@ -520,6 +541,70 @@ impl<'a> Parser<'a> {
             start,
             end: self.end(),
         })
+    }
+    fn refinement(&mut self) -> Result<Refinement> {
+        self.need("type")?;
+        let name = self.name()?;
+        self.need("with")?;
+        self.need("[")?;
+        let base = self.name()?;
+        self.need("]")?;
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let (mut min, mut max, mut forbidden) = (None, None, None);
+        while !matches!(self.text(), "}" | "") {
+            self.tokens[self.at].statement = true;
+            let rule = self.bump();
+            match rule.text {
+                "min" if min.is_some() => return Err(rule.error("Duplicate min rule")),
+                "max" if max.is_some() => return Err(rule.error("Duplicate max rule")),
+                "not" if forbidden.is_some() => return Err(rule.error("Duplicate not rule")),
+                "min" | "max" => {
+                    self.need(":")?;
+                    let bound = self.integer_bound()?;
+                    if rule.text == "min" {
+                        min = Some(bound)
+                    } else {
+                        max = Some(bound)
+                    }
+                }
+                "not" => {
+                    self.need(":")?;
+                    forbidden = Some(self.list_items()?);
+                }
+                _ => return Err(rule.error("Expected min, max or not")),
+            }
+            if !self.take(",")
+                && !self.take(";")
+                && !self.peek().newline
+                && !matches!(self.text(), "}" | "")
+            {
+                return Err(self.peek().error("Expected a separator between type rules"));
+            }
+        }
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        Ok(Refinement {
+            name,
+            base,
+            min,
+            max,
+            forbidden: forbidden.unwrap_or_default(),
+        })
+    }
+    fn integer_bound(&mut self) -> Result<i64> {
+        let negative = self.take("-");
+        if negative {
+            self.tokens[self.at - 1].right = true;
+        }
+        let number = self.bump();
+        // Parse the sign with the magnitude so i64::MIN is representable.
+        let parsed = if negative {
+            format!("-{}", number.text).parse()
+        } else {
+            number.text.parse()
+        };
+        parsed.map_err(|_| number.error("Expected a signed 64-bit integer bound"))
     }
     fn result_type(&mut self) -> Result<Option<String>> {
         if self.take(":") {
@@ -746,18 +831,7 @@ impl<'a> Parser<'a> {
                 self.need(")")?;
                 Ok(x.kind)
             }
-            "[" => {
-                self.bump();
-                let mut items = vec![];
-                while self.text() != "]" {
-                    items.push(self.expr(0)?);
-                    if !self.take(",") {
-                        break;
-                    }
-                }
-                self.need("]")?;
-                Ok(E::List(items))
-            }
+            "[" => Ok(E::List(self.list_items()?)),
             "{" => {
                 self.bump();
                 let mut items = vec![];
@@ -814,6 +888,19 @@ impl<'a> Parser<'a> {
             }
             _ => Ok(E::Name(self.name()?)),
         }
+    }
+
+    fn list_items(&mut self) -> Result<Vec<Expr>> {
+        self.need("[")?;
+        let mut items = vec![];
+        while self.text() != "]" {
+            items.push(self.expr(0)?);
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.need("]")?;
+        Ok(items)
     }
 
     fn args(&mut self) -> Result<Vec<Arg>> {
@@ -1021,6 +1108,86 @@ mod tests {
             "fn go(a: int, flags?: bool): int {\n    var x = -a\n    while x < 0 {\n        x += 1\n    }\n    return x\n}\n// α\necho go(3, not flags)"
         );
         assert_eq!(format(&output).unwrap(), output);
+    }
+
+    #[test]
+    fn refinement_rules_round_trip_with_literal_spans() {
+        let source = concat!(
+            "type CompanyId with[int]{min:1}\r\n",
+            "type Username with [handle]{min : 3\r\nmax:20 // π\r\nnot:[@admin,@root]}"
+        );
+        let nodes = parse(source).unwrap();
+        assert_eq!(
+            nodes[0].kind,
+            S::Type(Refinement {
+                name: "CompanyId".into(),
+                base: "int".into(),
+                min: Some(1),
+                max: None,
+                forbidden: vec![],
+            })
+        );
+        let S::Type(user) = &nodes[1].kind else {
+            panic!()
+        };
+        assert_eq!(user.name, "Username");
+        assert_eq!(user.base, "handle");
+        assert_eq!((user.min, user.max), (Some(3), Some(20)));
+        assert_eq!(user.forbidden.len(), 2);
+        for (item, raw) in user.forbidden.iter().zip(["@admin", "@root"]) {
+            assert_eq!(item.kind, E::Handle(raw.into()));
+            assert_eq!(&source[item.start..item.end], raw);
+        }
+        let formatted = format(source).unwrap();
+        assert_eq!(
+            formatted,
+            concat!(
+                "type CompanyId with [int] {\n    min: 1\n}\n",
+                "type Username with [handle] {\n    min: 3\n    max: 20 // π\n    not: [@admin, @root]\n}"
+            )
+        );
+        assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn refinement_separators_signed_bounds_and_contextual_names() {
+        let source = "type Level with [int] {min: -9223372036854775808, max: 9223372036854775807; not: [0],}";
+        let formatted = format(source).unwrap();
+        assert_eq!(format(&formatted).unwrap(), formatted);
+        let S::Type(level) = &parse(&formatted).unwrap()[0].kind else {
+            panic!()
+        };
+        assert_eq!((level.min, level.max), (Some(i64::MIN), Some(i64::MAX)));
+        let identifiers = "fn type(with: int) => with\ntype(1)\ntype = with\ntype in values";
+        assert_eq!(format(identifiers).unwrap(), identifiers);
+    }
+
+    #[test]
+    fn malformed_refinements_point_at_the_offending_token() {
+        for (source, token) in [
+            ("if true { type X with [int] {} }", "type"),
+            ("export type X with [int] {}", "type"),
+            ("type X with int {}", "int"),
+            ("type X with [int, string] {}", ","),
+            ("type X with [int] { min: 1 max: 2 }", "max"),
+            ("type X with [int] { min: 1, min: 2 }", "min"),
+            ("type X with [int] { max: 1.5 }", "1.5"),
+            (
+                "type X with [int] { min: 9223372036854775808 }",
+                "9223372036854775808",
+            ),
+            ("type X with [handle] { not: @admin }", "@admin"),
+            ("type X with [handle] { not: [], not: [@a] }", "not"),
+            ("type X with [handle] { // π\nvalidate: f() }", "validate"),
+            ("type X with [int] { min: 1", ""),
+        ] {
+            let err = parse(source).unwrap_err();
+            let start = source.rfind(token).unwrap();
+            assert_eq!(err["code"], "KS_SYNTAX", "{source}");
+            assert_eq!(err["start"], start, "{source}");
+            assert_eq!(err["end"], start + token.len(), "{source}");
+            assert_eq!(format(source).unwrap_err(), err);
+        }
     }
 
     #[test]

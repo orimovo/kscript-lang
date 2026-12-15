@@ -1,0 +1,27 @@
+type CompanyId with [int] {
+    min: 1
+    max: 99999
+}
+
+type Username with [handle] {
+    min: 3
+    max: 20
+    not: [@admin, @root]
+}
+
+let inputs = [" @KiM ", "@JoAn_01", "@My.Team-7", "@ABCDEFGHIJKLMNOPQRST"]
+let expected = ["kim", "joan_01", "my.team-7", "abcdefghijklmnopqrst"]
+var total = 0
+for i in 0..10000 {
+    let index = i % 4
+    let rawId = i + 1
+    let raw = inputs[index]
+    let company: CompanyId = rawId
+    let user: Username = raw
+    for j in 0..10 {
+        let name = user.name
+        assert(name == expected[index])
+        total += company + name.length + j
+    }
+}
+echo total

@@ -371,7 +371,7 @@ impl Graph {
                     }
                     imports.insert(alias.clone(), target);
                 }
-                S::Fn(_) => {}
+                S::Fn(_) | S::Type(_) => {}
                 _ if id != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",

@@ -12,12 +12,27 @@ pub fn emit(program: &Program) -> crate::Result<String> {
     for (name, code) in [
         ("email", include_str!("email.rs")),
         ("gc", include_str!("gc.rs")),
+        ("refinement", include_str!("refinement.rs")),
         ("values", include_str!("values.rs")),
         ("runtime", include_str!("runtime.rs")),
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
     source.push_str(include_str!("standalone.in"));
+    source.push_str("fn rules() -> Vec<refinement::Rule> { vec![");
+    for rule in &program.rules {
+        write!(
+            source,
+            "refinement::Rule{{base:{:?},min:{:?},max:{:?},numbers:vec!{:?},text:vec![",
+            rule.base, rule.min, rule.max, rule.numbers
+        )
+        .unwrap();
+        for item in &rule.text {
+            write!(source, "{item:?}.to_owned(),").unwrap();
+        }
+        source.push_str("]},");
+    }
+    source.push_str("] }\n");
     for (id, body) in program.bodies.iter().enumerate() {
         let mut blocks = BTreeSet::from([0]);
         for (i, op) in body.ops.iter().enumerate() {
@@ -92,6 +107,10 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
             "{{let args=s.stack.split_off(s.stack.len()-{n});s.pop()?.method({},args)?}}",
             string(k)
         ),
+        Handle(k) => format!("Val::Handle({}.into())", string(k)),
+        Refine(k, nullable, choice) => {
+            format!("{{let input=s.pop()?;s.rules[{k}].check(input,{nullable},{choice})?}}")
+        }
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Cast(k) => format!("s.pop()?.coerce({})?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),

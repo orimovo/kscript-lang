@@ -1,6 +1,7 @@
 // Resolve modules, calls and lexical slots once. VM instructions never search package names.
 use crate::{
     modules::Module,
+    refinement::Rule,
     syntax::{Arg, E, Expr, Function, S, Stmt},
     values::{FIELDS, METHODS, TYPES, Val},
     vm::{Body, Fault, Op, Program},
@@ -54,6 +55,7 @@ fn literal(e: &Expr) -> Option<std::result::Result<Val, String>> {
 pub struct Compiled {
     pub program: Program,
     pub symbols: Value,
+    pub types: Value,
     sources: Vec<(String, Vec<Span>)>,
 }
 impl Compiled {
@@ -65,7 +67,7 @@ impl Compiled {
                 .collect();
             json!({"id":id,"file":file,"locals":body.slots,"instructions":instructions})
         }).collect();
-        json!({"bodies":bodies,"functions":self.symbols,"strings":self.program.strings,"layouts":self.program.slots})
+        json!({"bodies":bodies,"functions":self.symbols,"types":self.types,"strings":self.program.strings,"layouts":self.program.slots})
     }
     pub fn diagnostic(&self, f: Fault) -> Value {
         let (path, spans) = &self.sources[f.body];
@@ -91,13 +93,110 @@ struct Context<'a> {
     modules: &'a [Module],
     functions: Vec<(usize, &'a Function)>,
     names: Vec<HashMap<&'a str, usize>>,
+    type_ids: Vec<HashMap<&'a str, usize>>,
     program: Program,
     strings: HashMap<String, usize>,
 }
 
+fn rule_literal(e: &Expr) -> Option<std::result::Result<Val, String>> {
+    if let E::Unary(op, x) = &e.kind
+        && op == "-"
+        && let E::Int(value) = x.kind
+    {
+        return Some(
+            value
+                .checked_neg()
+                .map(Val::Int)
+                .ok_or_else(|| "KS_OVERFLOW".into()),
+        );
+    }
+    literal(e)
+}
+
+fn make_rule(decl: &crate::syntax::Refinement, at: Span) -> Result<Rule> {
+    let base = match decl.base.as_str() {
+        "int" => "int",
+        "handle" => "handle",
+        "string" => "string",
+        _ => return Err(err("KS_TYPE", at, "Expected int, handle or string")),
+    };
+    if decl.min.zip(decl.max).is_some_and(|(min, max)| min > max)
+        || base != "int" && [decl.min, decl.max].into_iter().flatten().any(|n| n < 0)
+    {
+        return Err(err("KS_REFINEMENT", at, "Invalid bounds"));
+    }
+    let mut rule = Rule {
+        base,
+        min: decl.min,
+        max: decl.max,
+        text: vec![],
+        numbers: vec![],
+    };
+    for item in &decl.forbidden {
+        let value = rule_literal(item)
+            .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal exclusion"))?
+            .and_then(|v| v.coerce(base))
+            .map_err(|code| err(&code, span(item), "Invalid exclusion"))?;
+        match value {
+            Val::Int(n) => rule.numbers.push(n),
+            Val::Handle(s) | Val::Str(s) => rule.text.push(s),
+            _ => return Err(err("KS_TYPE", span(item), "Invalid exclusion")),
+        }
+    }
+    rule.text.sort_unstable();
+    rule.text.dedup();
+    rule.numbers.sort_unstable();
+    rule.numbers.dedup();
+    Ok(rule)
+}
+
+pub(crate) struct Declarations<'a> {
+    names: HashMap<&'a str, usize>,
+    rules: BTreeMap<&'a str, Rule>,
+}
+
+// Internal IDs cannot be written in a source type name. Only identical IDs
+// prove that a value already passed the checks in its defining module.
+fn rule_id(t: &str) -> Option<usize> {
+    t.trim_end_matches('?').strip_prefix('#')?.parse().ok()
+}
+
+impl Context<'_> {
+    fn resolve(&self, owner: usize, t: &str) -> String {
+        let name = t.trim_end_matches('?');
+        if let Some(id) = self.type_ids[owner].get(name) {
+            return format!("#{id}{}", if t.ends_with('?') { "?" } else { "" });
+        }
+        ty(t).to_owned()
+    }
+    fn underlying<'s>(&self, t: &'s str) -> std::borrow::Cow<'s, str> {
+        if let Some(id) = rule_id(t) {
+            let base = self.program.rules[id].base;
+            return if t.ends_with('?') {
+                format!("{base}?").into()
+            } else {
+                base.into()
+            };
+        }
+        t.into()
+    }
+}
+
 // Validate each declaration before any caller binds arguments or emits
 // defaults. Completion uses the same checks without compiling function bodies.
-pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<HashMap<&str, usize>> {
+pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<Declarations<'_>> {
+    let mut rules = BTreeMap::new();
+    for stmt in &module.stmts {
+        if let S::Type(decl) = &stmt.kind {
+            let at = (stmt.start, stmt.end);
+            let name = decl.name.as_str();
+            if known(name) || module.imports.contains_key(name) || rules.contains_key(name) {
+                return Err(err("KS_DUPLICATE", at, "Duplicate or reserved type"));
+            }
+            rules.insert(name, make_rule(decl, at)?);
+        }
+    }
+    let recognized = |t: &str| known(t) || rules.contains_key(t.trim_end_matches('?'));
     let mut names = HashMap::new();
     for stmt in &module.stmts {
         let S::Fn(function) = &stmt.kind else {
@@ -111,7 +210,7 @@ pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<HashMap<&st
         {
             return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
         }
-        if function.result.as_deref().is_some_and(|t| !known(t)) {
+        if function.result.as_deref().is_some_and(|t| !recognized(t)) {
             return Err(err("KS_TYPE", at, "Unknown result type"));
         }
         let mut parameters = HashSet::new();
@@ -120,21 +219,24 @@ pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<HashMap<&st
             if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
                 return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
             }
-            if !known(&p.ty) {
+            if !recognized(&p.ty) {
                 return Err(err("KS_TYPE", at, "Unknown parameter type"));
             }
             if let Some(default) = &p.default {
                 if p.group.is_some() {
                     return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
                 }
-                literal(default)
+                rule_literal(default)
                     .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
-                    .and_then(|v| v.coerce(ty(&p.ty)))
+                    .and_then(|v| match rules.get(p.ty.trim_end_matches('?')) {
+                        Some(rule) => rule.check(v, p.ty.ends_with('?'), false),
+                        None => v.coerce(ty(&p.ty)),
+                    })
                     .map_err(|code| err(&code, span(default), "Invalid default"))?;
             }
         }
     }
-    Ok(names)
+    Ok(Declarations { names, rules })
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
@@ -147,12 +249,28 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
         modules,
         functions: vec![],
         names: vec![],
+        type_ids: vec![],
         program: Program::default(),
         strings: HashMap::new(),
     };
     let mut symbols = vec![];
+    let mut types = vec![];
     for (m, module) in modules.iter().enumerate() {
-        let names = signatures(module, cx.functions.len() + 1).map_err(|e| in_module(module, e))?;
+        let Declarations { names, rules } =
+            signatures(module, cx.functions.len() + 1).map_err(|e| in_module(module, e))?;
+        let mut ids = HashMap::new();
+        for (name, rule) in rules {
+            let id = cx.program.rules.len();
+            ids.insert(name, id);
+            let forbidden = if rule.base == "int" {
+                json!(rule.numbers)
+            } else {
+                json!(rule.text)
+            };
+            types.push(json!({"id":id,"module":m,"name":name,"base":rule.base,"min":rule.min,"max":rule.max,"not":forbidden}));
+            cx.program.rules.push(rule);
+        }
+        cx.type_ids.push(ids);
         for s in &module.stmts {
             if let S::Fn(function) = &s.kind {
                 let name = function.name.as_str();
@@ -195,6 +313,7 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
         program: cx.program,
         sources,
         symbols: json!(symbols),
+        types: json!(types),
     })
 }
 struct Compiler<'a, 'b> {
@@ -223,7 +342,7 @@ impl Compiler<'_, '_> {
                     entry.0.push(i);
                     entry.1 &= !p.optional;
                 }
-                let mut kind = ty(&p.ty).to_string();
+                let mut kind = self.cx.resolve(self.module, &p.ty);
                 if (p.group.is_some() || p.optional && p.default.is_none()) && !kind.ends_with('?')
                 {
                     kind.push('?')
@@ -328,8 +447,61 @@ impl Compiler<'_, '_> {
             .ok_or_else(|| err("KS_NAME", self.at, &format!("Unknown name {name}")))
     }
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
-        let expected = ty(expected);
+        self.cast_argument(actual, expected, value, false)
+    }
+    fn cast_argument(
+        &mut self,
+        actual: &str,
+        expected: &str,
+        value: Option<&Expr>,
+        choice: bool,
+    ) -> Result<()> {
         let where_ = value.map_or(self.at, span);
+        if let Some(id) = rule_id(expected) {
+            if actual == expected || Some(actual) == expected.strip_suffix('?') {
+                return Ok(());
+            }
+            let nullable = expected.ends_with('?');
+            let rule = &self.cx.program.rules[id];
+            if let Some(lit) = value.and_then(rule_literal) {
+                let checked =
+                    lit.and_then(|v| rule.check(v, nullable, choice))
+                        .map_err(|code| {
+                            err(&code, where_, "Value does not satisfy the declared type")
+                        })?;
+                // Store the validated representation, including conversions
+                // where the source literal has a different base type.
+                let op = match checked {
+                    Val::Handle(s) => Op::Handle(self.key(&s)),
+                    Val::Str(s) => Op::String(self.key(&s)),
+                    _ => return Ok(()),
+                };
+                *self.body.ops.last_mut().unwrap() = op;
+                return Ok(());
+            }
+            let actual_base = self.cx.underlying(actual);
+            let base = actual_base.trim_end_matches('?');
+            let compatible = base == rule.base
+                || matches!(base, "any" | "null")
+                || base.contains('|')
+                || (choice && base == "bool")
+                || matches!(
+                    (base, rule.base),
+                    ("string", "handle")
+                        | (
+                            "handle" | "email" | "money" | "duration" | "filePath",
+                            "string"
+                        )
+                );
+            if !compatible {
+                return Err(err("KS_TYPE", where_, "Incompatible refinement base"));
+            }
+            self.emit(Op::Refine(id, nullable, choice));
+            return Ok(());
+        }
+        let expected = ty(expected);
+        let actual_base = self.cx.underlying(actual);
+        let actual = actual_base.as_ref();
         if !known(expected) {
             return Err(err("KS_TYPE", where_, "Unknown declared type"));
         }
@@ -421,7 +593,7 @@ impl Compiler<'_, '_> {
         for stmt in body {
             self.at = (stmt.start, stmt.end);
             match &stmt.kind {
-                S::Import { .. } | S::Fn(_) => {
+                S::Import { .. } | S::Fn(_) | S::Type(_) => {
                     if self.function.is_some() || self.scopes.len() != 1 {
                         return Err(err(
                             "KS_SCOPE",
@@ -444,7 +616,9 @@ impl Compiler<'_, '_> {
                         ));
                     }
                     let actual = self.expr(value)?;
-                    let kind = ty(declared.as_deref().unwrap_or(&actual)).to_owned();
+                    let kind = self
+                        .cx
+                        .resolve(self.module, declared.as_deref().unwrap_or(&actual));
                     self.cast(&actual, &kind, Some(value))?;
                     let slot = self.declare(name, kind, mode == "var")?;
                     self.emit(Op::Store(slot));
@@ -479,7 +653,7 @@ impl Compiler<'_, '_> {
                         "null".into()
                     };
                     if let Some(t) = &f.result {
-                        self.cast(&actual, t, v.as_ref())?
+                        self.cast(&actual, &self.cx.resolve(self.module, t), v.as_ref())?
                     }
                     self.emit(Op::Return);
                 }
@@ -613,6 +787,9 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
+        let l = self.cx.underlying(left);
+        let r = self.cx.underlying(right);
+        let (left, right) = (l.as_ref(), r.as_ref());
         let instruction = match (left, op, right) {
             ("int", "+", "int") => Op::AddInt,
             ("int", "-", "int") => Op::SubInt,
@@ -714,7 +891,7 @@ impl Compiler<'_, '_> {
                 return Ok(if matches!(op.as_str(), "not" | "!") {
                     "bool".into()
                 } else {
-                    t
+                    self.cx.underlying(&t).into_owned()
                 });
             }
             E::Binary(a, op, b) if matches!(op.as_str(), "and" | "or" | "&&" | "||" | "??") => {
@@ -774,7 +951,8 @@ impl Compiler<'_, '_> {
                         "Use ?. when reading a nullable value",
                     ));
                 }
-                let base = receiver(&t);
+                let underlying = self.cx.underlying(&t);
+                let base = receiver(&underlying);
                 if matches!(base, "any" | "map") || base == "null" && *optional {
                     "any"
                 } else {
@@ -799,6 +977,7 @@ impl Compiler<'_, '_> {
                         "This method takes positional values",
                     ));
                 }
+                let t = self.cx.underlying(&t);
                 let kind = if receiver(&t) == "any" {
                     "any"
                 } else {
@@ -952,7 +1131,10 @@ impl Compiler<'_, '_> {
                 let may_be_false = actual
                     .split('|')
                     .any(|part| matches!(part.trim_end_matches('?'), "any" | "bool"));
-                if p.group.is_some() && may_be_false && literal(&arg.value).is_none() {
+                let expected = self.cx.resolve(owner, &expected);
+                if rule_id(&expected).is_some() {
+                    self.cast_argument(&actual, &expected, Some(&arg.value), p.group.is_some())?;
+                } else if p.group.is_some() && may_be_false && literal(&arg.value).is_none() {
                     let ty = self.key(&expected);
                     self.emit(Op::CastChoice(ty));
                 } else {
@@ -972,7 +1154,7 @@ impl Compiler<'_, '_> {
                 // The declaration was checked in its own file. Instructions
                 // inserted here belong to the caller's whole call expression.
                 let t = self.expression(d)?;
-                self.cast(&t, &p.ty, Some(d))?;
+                self.cast(&t, &self.cx.resolve(owner, &p.ty), Some(d))?;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err("KS_MISSING", self.at, &format!("Missing {}", p.name)));
@@ -980,7 +1162,7 @@ impl Compiler<'_, '_> {
         }
         let key = self.layout(layout);
         self.emit(Op::Call(id, key));
-        Ok(ty(f.result.as_deref().unwrap_or("any")).into())
+        Ok(self.cx.resolve(owner, f.result.as_deref().unwrap_or("any")))
     }
 }
 fn returns(stmts: &[Stmt]) -> bool {

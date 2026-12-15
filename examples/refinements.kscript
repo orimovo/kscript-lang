@@ -1,0 +1,24 @@
+type Username with [handle] {
+    min: 3
+    max: 20
+    not: [@admin, @root]
+}
+
+type CompanyId with [int] {
+    min: 1
+}
+
+type TeamName with [string] {
+    min: 2
+    max: 20
+}
+
+fn display(person: Username, company: CompanyId, team: TeamName): string {
+    return "{person.name} at {team} (company {company})"
+}
+
+let raw = " @JOAN "
+let person: Username = raw
+let company: CompanyId = 42
+let team: TeamName = "R&D"
+echo display(person, company, team)

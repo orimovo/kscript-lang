@@ -1,0 +1,317 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Script(PathBuf);
+
+impl Drop for Script {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Script {
+    fn new(source: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ks-refinements-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let script = Script(dir);
+        script.write("main.kscript", source);
+        script
+    }
+
+    fn write(&self, name: &str, source: &str) {
+        fs::write(self.0.join(name), source).unwrap();
+    }
+
+    fn invoke(&self, action: &str, args: &[&str], status: i32) -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .arg(action)
+            .arg(self.0.join("main.kscript"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        let mut message: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if status == 0 {
+            message["result"].take()
+        } else {
+            message["diagnostics"][0].take()
+        }
+    }
+
+    fn refinements(&self) -> usize {
+        let code = self.invoke("bytecode", &[], 0);
+        code["bodies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|body| body["instructions"].as_array().unwrap())
+            .filter(|op| op["op"].as_str().unwrap().starts_with("Refine("))
+            .count()
+    }
+
+    fn invalid_literal(&self, file: &str, literal: &str) {
+        let diag = self.invoke("check", &[], 3);
+        let source = fs::read_to_string(self.0.join(file)).unwrap();
+        let start = source.rfind(literal).unwrap();
+        assert_eq!(diag["code"], "KS_REFINEMENT", "{diag}");
+        assert!(diag["file"].as_str().unwrap().ends_with(file), "{diag}");
+        assert_eq!(diag["start"], start, "{diag}");
+        assert_eq!(diag["end"], start + literal.len(), "{diag}");
+    }
+
+    fn parity(&self, expected: Result<&str, &str>) {
+        self.invoke("check", &[], 0);
+        let status = if expected.is_ok() { 0 } else { 3 };
+        let vm = self.invoke("run", &[], status);
+        let binary = self.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        self.invoke("build", &["--out", binary.to_str().unwrap()], 0);
+        let native = Command::new(binary).output().unwrap();
+        assert_eq!(native.status.code(), Some(status), "{native:?}");
+        match expected {
+            Ok(text) => {
+                assert_eq!(vm["output"], text);
+                assert_eq!(native.stdout, format!("{text}\n").as_bytes());
+                assert!(native.stderr.is_empty());
+            }
+            Err(code) => {
+                assert_eq!(vm["code"], code, "{vm}");
+                let stderr = String::from_utf8(native.stderr).unwrap();
+                assert_eq!(stderr.split_whitespace().next(), Some(code), "{stderr}");
+                assert!(native.stdout.is_empty());
+            }
+        }
+    }
+}
+
+const USERNAME: &str = r#"type Username with [handle] {
+    min: 3
+    max: 20
+    not: [@admin, @root]
+}
+"#;
+
+#[test]
+fn example_checks_one_dynamic_input_and_reuses_it() {
+    let script = Script::new(include_str!("../examples/refinements.kscript"));
+    assert_eq!(script.refinements(), 1);
+    script.parity(Ok("joan at R&D (company 42)"));
+}
+
+#[test]
+fn normalized_literals_respect_boundaries_and_keep_base_members() {
+    let script = Script::new(&format!(
+        r#"{USERNAME}
+type Pair with [string] {{ min: 2, max: 2 }}
+let short: Username = " @ABC "
+let long: Username = @abcdefghijklmnopqrst
+let pair: Pair = "🦀é"
+echo short.name
+echo long.name
+echo pair.length
+"#
+    ));
+    assert_eq!(script.refinements(), 0);
+    script.parity(Ok("abc\nabcdefghijklmnopqrst\n2"));
+}
+
+#[test]
+fn invalid_literals_point_to_the_value_in_utf8_bytes() {
+    for literal in ["@ADMIN", r#"" @RoOt ""#, "@ab", "@abcdefghijklmnopqrstu"] {
+        let script = Script::new(&format!("{USERNAME}// 🧭\nlet user: Username = {literal}"));
+        script.invalid_literal("main.kscript", literal);
+    }
+    Script::new("type Login with [handle] { not: [@ADMIN] }\nlet name: Login = @admin")
+        .invalid_literal("main.kscript", "@admin");
+    for literal in [r#""🦀""#, r#""a🦀b""#] {
+        let script = Script::new(&format!(
+            "type Pair with [string] {{ min: 2, max: 2 }}\nlet pair: Pair = {literal}"
+        ));
+        script.invalid_literal("main.kscript", literal);
+    }
+    Script::new("type CompanyId with [int] { min: 1 }\nlet id: CompanyId = 0")
+        .invalid_literal("main.kscript", "0");
+    Script::new("type Seat with [int] { not: [8, 2, 7] }\nlet seat: Seat = 8")
+        .invalid_literal("main.kscript", "8");
+}
+
+#[test]
+fn repeated_calls_and_return_values_need_no_revalidation() {
+    let script = Script::new(
+        r#"
+type CompanyId with [int] { min: 1 }
+fn relay(value: CompanyId): CompanyId => value
+let id: CompanyId = 7
+let copy: CompanyId = id
+echo relay(relay(copy))
+"#,
+    );
+    assert_eq!(script.refinements(), 0);
+    script.parity(Ok("7"));
+}
+
+#[test]
+fn dynamic_inputs_and_transformations_are_checked_again() {
+    let blocked = format!("{USERNAME}let raw = \" @AdMiN \"\nlet user: Username = raw");
+    for source in [
+        blocked.as_str(),
+        r#"
+type Letter with [string] { min: 1, max: 1 }
+let initial: Letter = "ß"
+let capital: Letter = initial->upper()
+"#,
+        r#"
+type CompanyId with [int] { min: 1 }
+var id: CompanyId = 1
+id -= 1
+"#,
+        r#"
+type CompanyId with [int] { min: 1 }
+fn negate(id: CompanyId): CompanyId => -id
+echo negate(1)
+"#,
+    ] {
+        let script = Script::new(source);
+        assert_eq!(script.refinements(), 1, "{source}");
+        script.parity(Err("KS_REFINEMENT"));
+    }
+}
+
+const CALLER: &str = r#"import "./billing.kscript" as billing
+type CompanyId with [int] { min: 1, max: 10 }
+"#;
+const LIBRARY: &str = r#"type CompanyId with [int] { min: 100 }
+export fn bill(id: CompanyId): CompanyId => id
+"#;
+
+#[test]
+fn imported_calls_use_the_defining_modules_rules() {
+    let script = Script::new(&format!(
+        "{CALLER}echo billing.bill(100)\necho billing.bill()"
+    ));
+    script.write(
+        "billing.kscript",
+        &LIBRARY.replace("id: CompanyId", "id: CompanyId = 101"),
+    );
+    script.parity(Ok("100\n101"));
+    script.write("main.kscript", &format!("{CALLER}echo billing.bill(9)"));
+    script.invalid_literal("main.kscript", "9");
+    script.write(
+        "main.kscript",
+        r#"import "./billing.kscript" as billing
+let privateName: CompanyId = 100"#,
+    );
+    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_TYPE");
+}
+
+#[test]
+fn same_spelling_in_different_modules_is_not_proof_of_validation() {
+    for body in [
+        "let local: CompanyId = 9\necho billing.bill(local)",
+        "let local: CompanyId = billing.bill(100)",
+    ] {
+        let script = Script::new(&format!("{CALLER}{body}"));
+        script.write("billing.kscript", LIBRARY);
+        script.parity(Err("KS_REFINEMENT"));
+    }
+}
+
+#[test]
+fn refined_group_checks_only_present_values() {
+    let script = Script::new(&format!(
+        r#"{USERNAME}
+fn pick(add|remove: Username) => add ?? remove
+fn missing() => false
+echo pick(add: missing(), remove: @Joan)
+echo pick(add: @Kim, remove: null)
+"#
+    ));
+    script.parity(Ok("@joan\n@kim"));
+}
+
+#[test]
+fn invalid_imported_default_points_into_library() {
+    let script = Script::new(&format!("{CALLER}echo billing.bill()"));
+    script.write(
+        "billing.kscript",
+        &LIBRARY.replace("id: CompanyId", "id: CompanyId = 9"),
+    );
+    script.invalid_literal("billing.kscript", "9");
+}
+
+#[test]
+fn completion_uses_base_properties_and_replaces_the_whole_identifier() {
+    let prefix = format!("{USERNAME}// 🧭\nlet person: Username = @Joan\n");
+    for (suffix, word, expected) in [
+        ("echo person.naZZ", "naZZ", vec!["name"]),
+        ("echo person->upZZ", "upZZ", vec!["upper()"]),
+        ("echo person->upZZ()", "upZZ", vec!["upper"]),
+        ("echo person->trZZ", "trZZ", vec![]),
+        ("// person.naZZ", "naZZ", vec![]),
+        ("echo \"person.naZZ\"", "naZZ", vec![]),
+    ] {
+        let source = format!("{prefix}{suffix}");
+        let start = source.rfind(word).unwrap();
+        let result = Script::new(&source).invoke("complete", &[&(start + 2).to_string()], 0);
+        assert_eq!(
+            result,
+            json!({"start":start,"end":start+word.len(),"items":expected}),
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
+fn folded_and_dynamic_handle_to_string_conversions_agree() {
+    let script = Script::new(
+        r#"
+type Tag with [string] { min: 4 }
+let folded: Tag = @ABC
+let handle = @ABC
+let dynamic: Tag = handle
+echo "{folded.length} {dynamic.length} {folded} {dynamic}"
+"#,
+    );
+    assert_eq!(script.refinements(), 1);
+    script.parity(Ok("4 4 @abc @abc"));
+}
+
+#[test]
+fn reject_invalid_declarations_even_when_unused() {
+    for (source, code) in [
+        ("type Id with [int] { min: 5, max: 2 }", "KS_REFINEMENT"),
+        ("type Tag with [string] { min: -1 }", "KS_REFINEMENT"),
+        ("type Name with [handle] { not: [read()] }", "KS_REFINEMENT"),
+        ("type Id with [int] { not: [false] }", "KS_TYPE"),
+        ("type Price with [money] { min: 1 }", "KS_TYPE"),
+        (
+            "type Id with [int] {}\ntype Id with [int] {}",
+            "KS_DUPLICATE",
+        ),
+    ] {
+        let error = Script::new(source).invoke("check", &[], 3);
+        assert_eq!(error["code"], code, "{source}");
+    }
+}
+
+#[test]
+fn tools_report_the_same_normalized_rules() {
+    let script = Script::new("type Login with [handle] { min: 3, not: [@ROOT, @admin, @root] }");
+    let description = script.invoke("describe", &[], 0);
+    let code = script.invoke("bytecode", &[], 0);
+    assert_eq!(description["types"], code["types"]);
+    let login = &description["types"][0];
+    assert_eq!(login["name"], "Login");
+    assert_eq!(login["base"], "handle");
+    assert_eq!(login["min"], 3);
+    assert_eq!(login["not"], json!(["@admin", "@root"]));
+}
