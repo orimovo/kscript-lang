@@ -68,7 +68,13 @@ mod tests {
             let input = source.replace("domain", field);
             let prog = email_program(&input).unwrap().unwrap();
             assert_eq!(prog.output(), want);
-            assert_eq!(prog.format(), input.trim_end());
+            let canonical = input.trim_end().replace("\r\n", "\n");
+            assert_eq!(prog.format(), canonical);
+            let windows = canonical.replace('\n', "\r\n");
+            let crlf = email_program(&windows).unwrap().unwrap();
+            assert_eq!(crlf.format(), canonical);
+            assert_eq!(crlf.output(), want);
+            assert_eq!(crlf.explain()["start"], windows.rfind(field).unwrap());
             assert_eq!(
                 email_program(&prog.format()).unwrap().unwrap().output(),
                 want
