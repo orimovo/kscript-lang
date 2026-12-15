@@ -139,11 +139,11 @@ flowchart LR
     G["Ordinary dependency"] --> E
 ```
 
-The optional [host](../src/system.rs) supplies text file and loopback stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Only the entry module can call the pinned adapters. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
+The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Only the entry module can call the pinned adapters. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
 
 `--read DIR` permits regular UTF-8 files up to 1 MiB. `--write DIR` creates new files only. Use trusted, stationary directories. The portable checks reject links and traversal but cannot prevent concurrent replacement. Hard link checks currently use Unix metadata. The five-second file deadline applies between synchronous OS calls. This prototype is unsuitable for hostile directory trees.
 
-`--listen 127.0.0.1:PORT` enables a local IPv4 listener. A receive waits up to five seconds for the connection and a delimiter within 64 KiB. The KScript HTTP package handles a small subset of GET requests, closes after a reply and has no TLS or concurrency support. Keep it on loopback. An application chooses what it sends to a client. Grant only a directory containing intended public data.
+Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address. A handler receives a UTF-8 HTTP/1.1 request with bounded headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. The listener is sequential. Put TLS, client throttling and concurrency controls at the proxy. Grant only a directory containing intended public data.
 
 ### What would count as more secure?
 

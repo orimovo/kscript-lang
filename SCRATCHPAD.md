@@ -81,3 +81,8 @@ Evidence, remaining checks and next owner
 ### RELEASE-1 · Distribution and libraries · Preview candidate
 
 Use `kscript` for the installed command. The release workflow builds separate archives for each supported OS, CPU and profile. `python3 -B tests/installer/smoke.py --dist dist` expects the two prebuilt local archives. Test both upgrades and rejection of a replaced formatter. The developer profile includes the offline `new --web` starter. Its pinned KScript sources come from the [libraries repository](https://github.com/orimovo/kscript-libraries/tree/781bc90cc0a58404fab9196d4865ac130428cf48). The language has one script format. The old XML translation prototype was discarded.
+
+### Native distribution and developer tools
+
+- Source packages, test cases and the VS Code client belong to kscript-libraries. The release snapshot includes their manifests, entry points and a reproducible VSIX. Compare the archive in CI and never let a project replace the executable used to install extensions.
+- Keep every new host operation gated in both the VM and generated programs. The persistent listener needs a fresh per-request budget even after a disconnected client. Exercise the actual application with `tests/web.py`. The debugger rejects programs that require host operations.

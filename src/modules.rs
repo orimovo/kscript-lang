@@ -41,6 +41,10 @@ type Result<T> = std::result::Result<T, Value>;
 const MANIFEST: &str = "kscript.json";
 const MCP: &str = "kscript/mcp";
 const FMT: &str = "kscript/fmt";
+#[cfg(feature = "ide")]
+#[path = "commands.rs"]
+pub(crate) mod commands;
+
 const SELECTION: &str = "kscript.libs.lock";
 const DEV_LABELS: [&str; 2] = ["dev", "local"];
 const FMT_LABELS: [&str; 2] = ["dev", "ci"];
@@ -225,12 +229,19 @@ impl Dependency {
             labels.extend(DEV_LABELS.map(str::to_owned));
         }
         let source_mcp = application && id == MCP && fields.contains_key("path");
-        let path = if matches!(id, MCP | FMT) && !source_mcp {
+        let path = if (matches!(id, MCP | FMT) && !source_mcp)
+            || (application
+                && matches!(
+                    id,
+                    "kscript/lsp" | "kscript/debug" | "kscript/ide" | "kscript/test"
+                )
+                && fields.contains_key("version"))
+        {
             if !application || value["version"] != "0.1.0" {
                 return Err(manifest_error());
             }
             if explicit.is_none() {
-                let defaults = if id == MCP { DEV_LABELS } else { FMT_LABELS };
+                let defaults = if id == FMT { FMT_LABELS } else { DEV_LABELS };
                 labels.extend(defaults.map(str::to_owned));
             }
             None
@@ -352,6 +363,7 @@ impl Package {
                         | "dependencies"
                         | "devDependencies"
                         | "capabilities"
+                        | "commands"
                 )
             })
             || member_count(text) != member_count(&data.to_string())
@@ -359,6 +371,23 @@ impl Package {
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());
+        }
+        if let Some(entries) = fields.get("commands") {
+            let commands = entries.as_object().ok_or_else(manifest_error)?;
+            if expected.is_none()
+                || commands.is_empty()
+                || commands.len() > 32
+                || commands.iter().any(|(key, v)| {
+                    !identifier_part(key)
+                        || key.len() > 64
+                        || !v.as_str().is_some_and(|s| {
+                            !s.is_empty()
+                                && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                        })
+                })
+            {
+                return Err(manifest_error());
+            }
         }
         let name = data["name"].as_str();
         if fields.contains_key("name")
@@ -373,13 +402,7 @@ impl Package {
         ));
         if expected.is_some() || fields.contains_key("version") {
             let version = data["version"].as_str().ok_or_else(manifest_error)?;
-            if version.split('.').count() != 3
-                || !version.split('.').all(|v| {
-                    !v.is_empty()
-                        && (v == "0" || !v.starts_with('0'))
-                        && v.bytes().all(|b| b.is_ascii_digit())
-                })
-            {
+            if version.starts_with(['v', 'V']) || crate::version::Version::parse(version).is_err() {
                 return Err(manifest_error());
             }
         }
@@ -499,6 +522,23 @@ pub fn require_mcp(root: &Path) -> Result<()> {
         &root.join(MANIFEST),
         None,
     ))
+}
+
+// Selecting a package never allows project code to replace a tool executable.
+pub fn check_tool(root: &Path, id: &str, code: &str) -> Result<()> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let omit = app.selection(false)?;
+    let selected = match app.dependencies.get(id) {
+        Some(dep) => dep.labels.is_disjoint(&omit),
+        None => !DEV_LABELS.iter().any(|label| omit.contains(*label)),
+    };
+    if !selected {
+        return Err(error(
+            code,
+            "Library selection excludes the requested developer tool",
+        ));
+    }
+    Ok(())
 }
 
 /// The standalone formatter is available without a project declaration.

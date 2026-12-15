@@ -50,3 +50,9 @@ Use the [measurement protocol](docs/performance.md) for comparisons. Update this
 - A 100,000-call loop requested 1,328 bytes during VM execution. See [measurements and limits](docs/performance.md#library-docblocks). The optional LaTeX package lives in kscript-libraries.
 
 - Enabled symbol stripping in standalone and release builds. The Linux x64 hello executable fell from 3,977,352 to 428,824 bytes. The same output with stripped Go was 1,511,584 bytes. Size gates are tighter. Execution and RAM comparisons remain separate.
+
+### Native installation, IDE, services and tests
+
+- Native setup works offline on Linux x64 with an empty PATH. POSIX and PowerShell bootstraps verify a per-platform setup executable. The optional developer step adds the IDE package and launches VS Code installation. The actual editor host exercised F5, Run, Check, formatting, UTF-16 diagnostics and completion in a disposable Linux profile.
+- HTTP supports persistent service execution with fresh state, request limits and failure recovery. Linux passed 31 single requests on each backend and persistent request tests. It remains sequential and needs a TLS proxy. The VM debugger cannot inspect native programs or pause running code.
+- Library commands, imported extension methods and `*.test.kscript` discovery passed CLI checks. Package selection is offline. Developer tools stay out of the production CLI and generated applications. Platform release verification is pending.

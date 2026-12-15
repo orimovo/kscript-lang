@@ -8,19 +8,21 @@ Contributors can read the [shared scratch pad](SCRATCHPAD.md), the [suggestion t
 
 ## Install KScript
 
-The [installer](install.py) downloads and verifies a [prebuilt release](https://github.com/orimovo/kscript-lang/releases) for Linux, macOS or Windows on x64 or ARM64. It uses Python 3.10+ and needs no Git, Rust or native linker.
+Choose a [prebuilt release](https://github.com/orimovo/kscript-lang/releases) for Linux, macOS or Windows on x64 or ARM64. The commands below detect the platform, verify the native installer and install KScript with its VS Code extension. VS Code must already be installed. No Python, npm, Git or Rust is needed to install or run scripts.
 
 **Linux and macOS**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | python3 -I -
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.sh | sh -s -- --developer
 ```
 
 **Windows PowerShell**
 
 ```powershell
-Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | py -3 -I -
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer
 ```
+
+Omit `--developer` or `-Developer` to skip editor setup. For the smallest CLI, use `--production` or `-Production`.
 
 Run the PATH command printed by the installer, then try the following in a fresh directory.
 

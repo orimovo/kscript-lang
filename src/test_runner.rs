@@ -1,0 +1,141 @@
+//! Test discovery is a developer tool. Assertions are normal library exports.
+use crate::{
+    Result, compiler, modules,
+    syntax::{E, Expr, S, Stmt},
+};
+use serde_json::json;
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+fn discover(path: &Path, depth: usize, budget: &mut usize, files: &mut Vec<PathBuf>) -> Result<()> {
+    let invalid = |_| json!({"code":"KS_TEST_PATH","file":path});
+    *budget = budget
+        .checked_sub(1)
+        .ok_or_else(|| json!({"code":"KS_TEST_LIMIT"}))?;
+    if depth > 32 || files.len() >= 4096 {
+        return Err(json!({"code":"KS_TEST_LIMIT"}));
+    }
+    let meta = path.symlink_metadata().map_err(invalid)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Ok(());
+        }
+    }
+    if meta.is_dir() {
+        for item in fs::read_dir(path).map_err(invalid)? {
+            let entry = item.map_err(invalid)?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with('.') && !matches!(name.as_ref(), "target" | "node_modules") {
+                discover(&entry.path(), depth + 1, budget, files)?;
+            }
+        }
+    } else if meta.is_file() && path.to_str().is_some_and(|s| s.ends_with(".test.kscript")) {
+        files.push(path.to_owned());
+    }
+    Ok(())
+}
+
+fn suite(file: &Path, mut report: impl FnMut(&str, Result<String>)) -> Result<()> {
+    let mut graph = modules::load(file, true)?;
+    modules::lock(&graph, false, false)?;
+    let mut cases = Vec::new();
+    for stmt in &graph[0].stmts {
+        if let S::Fn(f) = &stmt.kind
+            && f.name
+                .strip_prefix("test")
+                .is_some_and(|s| s.starts_with(char::is_uppercase) || s.starts_with('_'))
+        {
+            if !f.params.is_empty() {
+                return Err(json!({"code":"KS_TEST_ARGUMENT","case":f.name}));
+            }
+            cases.push((f.name.clone(), stmt.start, stmt.end));
+        }
+    }
+    let run = |graph: &[modules::Module]| {
+        let code = compiler::compile(graph)?;
+        code.program.run().map_err(|fault| code.diagnostic(fault))
+    };
+    if cases.is_empty() {
+        if !graph[0]
+            .stmts
+            .iter()
+            .any(|s| !matches!(s.kind, S::Import { .. } | S::Type(_) | S::Fn(_)))
+        {
+            return Err(json!({"code":"KS_TEST_EMPTY"}));
+        }
+        report("script", run(&graph));
+    }
+    for (name, start, end) in cases {
+        let target = Expr {
+            kind: E::Name(name.clone()),
+            start,
+            end,
+        };
+        let call = Expr {
+            kind: E::Call(Box::new(target), vec![]),
+            start,
+            end,
+        };
+        graph[0].stmts.push(Stmt {
+            kind: S::Expr(call),
+            start,
+            end,
+        });
+        report(&name, run(&graph));
+        graph[0].stmts.pop();
+    }
+    Ok(())
+}
+
+pub(crate) fn run(path: &Path) -> Result<std::process::ExitCode> {
+    let mut files = Vec::new();
+    discover(path, 0, &mut 100_000, &mut files)?;
+    files.sort();
+    if files.is_empty() {
+        return Err(json!({"code":"KS_TEST_EMPTY","file":path}));
+    }
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let io = |_| json!({"code":"KS_OUTPUT"});
+    write!(out, "{{\"schemaVersion\":1,\"result\":{{\"cases\":[").map_err(io)?;
+    let mut broken = false;
+    for file in files {
+        let mut report = |name: &str, result: Result<String>| {
+            if passed + failed != 0 && write!(out, ",").is_err() {
+                broken = true;
+            }
+            let mut case = json!({"file":file,"name":name,"passed":result.is_ok()});
+            match result {
+                Ok(s) => {
+                    passed += 1;
+                    if !s.is_empty() {
+                        case["output"] = json!(s);
+                    }
+                }
+                Err(e) => {
+                    failed += 1;
+                    case["diagnostic"] = e;
+                }
+            }
+            if write!(out, "{case}").is_err() {
+                broken = true;
+            }
+        };
+        if let Err(e) = suite(&file, &mut report) {
+            report("suite", Err(e));
+        }
+        if broken {
+            return Err(json!({"code":"KS_OUTPUT"}));
+        }
+    }
+    writeln!(out, "],\"passed\":{passed},\"failed\":{failed}}}}}").map_err(io)?;
+    out.flush().map_err(io)?;
+    Ok(std::process::ExitCode::from(u8::from(failed > 0)))
+}

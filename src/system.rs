@@ -22,11 +22,49 @@ struct Host {
     write: Option<PathBuf>,
     listen: Option<SocketAddrV4>,
     listener: Option<TcpListener>,
-    stream: Option<TcpStream>,
+    serve: bool,
+    stream: Option<Connection>,
+    deadline: Option<Instant>,
+}
+
+struct Connection {
+    socket: TcpStream,
+    // The first read can include part or all of the next frame.
+    remainder: Option<Vec<u8>>,
 }
 
 thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
+}
+
+// Both backends poll this between instructions in a request handler.
+pub fn check_deadline() -> Checked<()> {
+    HOST.with_borrow(|host| host.deadline.map_or(Ok(()), check))
+}
+
+// Reuse code and the listener, never a failed execution's state or budget.
+// Only accepting a connection arms a retry. Startup and bind errors still
+// reach the caller and a script without a receive cannot spin.
+pub fn run<T, E>(
+    mut execute: impl FnMut() -> Result<T, E>,
+    error_code: impl Fn(&E) -> &str,
+) -> Result<T, E> {
+    loop {
+        let result = execute();
+        let handled = HOST.with_borrow_mut(|host| {
+            if !host.serve || host.deadline.take().is_none() {
+                return false;
+            }
+            host.stream = None;
+            true
+        });
+        if !handled {
+            return result;
+        }
+        if let Err(error) = result {
+            let _ = writeln!(io::stderr(), "Request failed: {}", error_code(&error));
+        }
+    }
 }
 
 // A failed configuration must revoke all rights and close any old sockets.
@@ -35,6 +73,10 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
     let mut host = Host::default();
     let mut args = flags.iter();
     while let Some(flag) = args.next() {
+        if flag == "--serve" && !host.serve {
+            host.serve = true;
+            continue;
+        }
         let value = args
             .next()
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
@@ -42,9 +84,14 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
         match flag.as_str() {
             "--read" if host.read.is_none() => host.read = Some(root(value)?),
             "--write" if host.write.is_none() => host.write = Some(root(value)?),
-            "--listen" if host.listen.is_none() => {
+            "--listen" | "--listen-public" if host.listen.is_none() => {
                 let addr = value.parse::<SocketAddrV4>().map_err(|_| DENIED)?;
-                if *addr.ip() != Ipv4Addr::LOCALHOST {
+                let ip = *addr.ip();
+                if (flag == "--listen" && ip != Ipv4Addr::LOCALHOST)
+                    || ip.is_unspecified()
+                    || ip.is_multicast()
+                    || ip.is_broadcast()
+                {
                     return Err(DENIED.into());
                 }
                 host.listen = Some(addr);
@@ -52,19 +99,24 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
             _ => return Err(DENIED.into()),
         }
     }
+    if host.serve && host.listen.is_none() {
+        return Err(DENIED.into());
+    }
     HOST.set(host);
     Ok(())
 }
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
-        "hostRead" | "hostReceive" | "hostSend" => 1,
+        "hostRead" | "hostReceive" | "hostReceiveBytes" | "hostByteLength" | "hostSend" => 1,
         "hostWrite" => 2,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let args = stack.drain(start..);
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = HOST
+        .with_borrow(|host| host.deadline)
+        .unwrap_or_else(|| Instant::now() + TIMEOUT);
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostRead", [Val::Str(file)]) => {
             let path = resolve(&host.read, file, deadline)?;
@@ -83,7 +135,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 return Err(LIMIT);
             }
             let file = fs::File::open(path).map_err(|_| "KS_IO")?;
-            read_text(file, None, deadline)
+            read_text(file, None, deadline).map(|(text, _)| text)
         }
         ("hostWrite", [Val::Str(file), Val::Str(text)]) => {
             let path = resolve(&host.write, file, deadline)?;
@@ -99,10 +151,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             Ok(Val::Bool(true))
         }
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
+        ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
+        ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostSend", [Val::Str(text)]) => {
             host.listen.ok_or(DENIED)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
-            send(stream, payload(text)?, deadline)?;
+            send(stream.socket, payload(text)?, deadline)?;
             Ok(Val::Bool(true))
         }
         _ => Err("KS_TYPE"),
@@ -188,7 +242,7 @@ impl Host {
         let addr = self.listen.ok_or(DENIED)?;
         if self.listener.is_none() {
             let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
-            listener.set_nonblocking(true).map_err(|_| "KS_IO")?;
+            listener.set_nonblocking(!self.serve).map_err(|_| "KS_IO")?;
             eprintln!("LISTENING {}", listener.local_addr().map_err(|_| "KS_IO")?);
             self.listener = Some(listener);
         }
@@ -196,22 +250,75 @@ impl Host {
     }
 
     fn receive(&mut self, delimiter: &str, deadline: Instant) -> Checked<Val> {
-        self.listen.ok_or(DENIED)?;
-        if self.stream.is_some() || delimiter.is_empty() {
+        let addr = self.listen.ok_or(DENIED)?;
+        if self.stream.is_some() || self.deadline.is_some() || delimiter.is_empty() {
             return Err("KS_STREAM");
         }
         if delimiter.len() > FRAME {
             return Err(LIMIT);
         }
+        let serve = self.serve;
         let listener = self.listener()?;
-        let (stream, peer) = retry(deadline, || listener.accept())?;
-        if !peer.ip().is_loopback() {
+        // Idle services sleep in accept. Do not charge idle time to a client.
+        let (stream, peer) = if serve {
+            loop {
+                match listener.accept() {
+                    Ok(connection) => break connection,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::Interrupted
+                                | io::ErrorKind::ConnectionAborted
+                                | io::ErrorKind::ConnectionReset
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Err(_) => return Err("KS_IO"),
+                }
+            }
+        } else {
+            retry(deadline, || listener.accept())?
+        };
+        let deadline = if serve {
+            let until = Instant::now() + TIMEOUT;
+            self.deadline = Some(until);
+            until
+        } else {
+            deadline
+        };
+        if addr.ip().is_loopback() && !peer.ip().is_loopback() {
             return Err(DENIED);
         }
         stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
-        let value = read_text(&stream, Some(delimiter.as_bytes()), deadline)?;
-        self.stream = Some(stream);
+        let (value, remainder) = read_text(&stream, Some(delimiter.as_bytes()), deadline)?;
+        self.stream = Some(Connection {
+            socket: stream,
+            remainder: Some(remainder),
+        });
         Ok(value)
+    }
+
+    fn receive_bytes(&mut self, size: i64, deadline: Instant) -> Checked<Val> {
+        self.listen.ok_or(DENIED)?;
+        let stream = self.stream.as_mut().ok_or("KS_STREAM")?;
+        let pending = stream.remainder.take().ok_or("KS_STREAM")?;
+        let size = usize::try_from(size).map_err(|_| LIMIT)?;
+        if size > MAX_BYTES {
+            return Err(LIMIT);
+        }
+        let mut input = pending.as_slice().chain(&stream.socket);
+        let mut bytes = vec![0; size];
+        let mut offset = 0;
+        while offset < size {
+            let n = retry(deadline, || input.read(&mut bytes[offset..]))?;
+            if n == 0 {
+                return Ok(Val::Null);
+            }
+            offset += n;
+        }
+        // Leave a reply socket for a protocol error on malformed text.
+        Ok(String::from_utf8(bytes).map_or(Val::Null, |text| Val::Str(text.into())))
     }
 }
 
@@ -222,8 +329,8 @@ fn check(deadline: Instant) -> Checked<()> {
     Ok(())
 }
 
-// One deadline across all partial transfers, including accept. File calls
-// are synchronous and can only be checked between OS operations.
+// Keep one deadline across partial transfers. File calls are synchronous
+// and can only be checked between OS operations.
 fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked<T> {
     loop {
         check(deadline)?;
@@ -241,13 +348,18 @@ fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked
     }
 }
 
-fn read_text(mut input: impl Read, delimiter: Option<&[u8]>, deadline: Instant) -> Checked<Val> {
+fn read_text(
+    mut input: impl Read,
+    delimiter: Option<&[u8]>,
+    deadline: Instant,
+) -> Checked<(Val, Vec<u8>)> {
     let limit = if delimiter.is_some() {
         FRAME
     } else {
         MAX_BYTES + 1
     };
     let mut bytes = Vec::new();
+    let mut remainder = Vec::new();
     let mut buf = [0; 8192];
     loop {
         let old = bytes.len();
@@ -264,7 +376,7 @@ fn read_text(mut input: impl Read, delimiter: Option<&[u8]>, deadline: Instant) 
         if let Some(end) = delimiter {
             let start = old.saturating_sub(end.len() - 1);
             if let Some(i) = bytes[start..].windows(end.len()).position(|s| s == end) {
-                bytes.truncate(start + i + end.len());
+                remainder = bytes.split_off(start + i + end.len());
                 break;
             }
         }
@@ -273,7 +385,7 @@ fn read_text(mut input: impl Read, delimiter: Option<&[u8]>, deadline: Instant) 
         }
     }
     let text = String::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
-    Ok(Val::Str(text.into()))
+    Ok((Val::Str(text.into()), remainder))
 }
 
 fn payload(text: &str) -> Checked<&[u8]> {
@@ -329,6 +441,12 @@ mod tests {
             &["--listen", "0.0.0.0:0"],
             &["--listen", "127.0.0.2:1"],
             &["--listen", "127.0.0.1:65536"],
+            &["--serve"],
+            &["--serve", "--listen", "127.0.0.1:0", "--serve"],
+            &["--listen-public", "0.0.0.0:80"],
+            &["--listen-public", "224.0.0.1:80"],
+            &["--listen-public", "255.255.255.255:80"],
+            &["--listen-public", "127.0.0.1:0", "--listen", "127.0.0.1:0"],
         ] {
             flags(&["--read", ".", "--write", ".", "--listen", "127.0.0.1:0"]).unwrap();
             assert_eq!(flags(invalid), Err(DENIED.into()), "{invalid:?}");
@@ -344,6 +462,20 @@ mod tests {
             Err("KS_TYPE".into())
         );
         assert_eq!(call("hostWrite", &mut vec![]), Err("KS_STACK".into()));
+    }
+
+    #[test]
+    fn public_listener_requires_a_separate_exact_grant() {
+        let address = "192.0.2.7:8080";
+        assert_eq!(flags(&["--listen", address]), Err(DENIED.into()));
+        flags(&["--serve", "--listen-public", address]).unwrap();
+        HOST.with_borrow(|host| {
+            assert!(host.serve && host.listener.is_none());
+            assert_eq!(host.listen, Some(address.parse().unwrap()));
+        });
+        assert_eq!(invoke("hostRead", &["Cargo.toml"]), Err(DENIED.into()));
+        assert_eq!(invoke("hostWrite", &["new", "x"]), Err(DENIED.into()));
+        configure(&[]).unwrap();
     }
 
     struct Temp(PathBuf);
@@ -469,9 +601,12 @@ mod tests {
     #[test]
     fn frame_includes_split_delimiter_and_respects_byte_limit() {
         let deadline = Instant::now() + TIMEOUT;
-        let read = |bytes: &[u8]| read_text(bytes, Some(b"\r\n"), deadline);
+        let read = |bytes: &[u8]| read_text(bytes, Some(b"\r\n"), deadline).map(|(text, _)| text);
         let split = format!("{}\r\n", "a".repeat(8191));
-        assert_eq!(read(format!("{split}discard").as_bytes()), Ok(text(&split)));
+        assert_eq!(
+            read_text(format!("{split}tail").as_bytes(), Some(b"\r\n"), deadline),
+            Ok((text(&split), b"tail".to_vec()))
+        );
         let full = format!("{}\r\n", "a".repeat(FRAME - 2));
         assert_eq!(read(full.as_bytes()), Ok(text(&full)));
         assert_eq!(read(format!("a{full}").as_bytes()), Err(LIMIT));

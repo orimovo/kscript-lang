@@ -1,0 +1,514 @@
+//! Standalone installer built by rustc from the release's prebuilt executables.
+//! The downloader verifies the entire setup executable before running it.
+#![forbid(unsafe_code)]
+
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+    time::{Duration, Instant},
+};
+
+const VERSION: &str = env!("KSCRIPT_VERSION");
+const CLI: &str = if cfg!(windows) {
+    "kscript.exe"
+} else {
+    "kscript"
+};
+const FORMATTER: &str = if cfg!(windows) {
+    "kscript-fmt.exe"
+} else {
+    "kscript-fmt"
+};
+const MARKER: &str = ".kscript-install";
+const PRODUCTION: bool = cfg!(production);
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn linked(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Also reject junctions and other reparse points.
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
+}
+
+/// Permit only an absent, empty or managed bin directory.
+fn check_destination(bin: &Path) -> Result<bool> {
+    let meta = match bin.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    if linked(&meta) || !meta.is_dir() {
+        return Err(format!("Refusing linked or invalid bin directory {}", bin.display()).into());
+    }
+    let unmanaged = || format!("Refusing to replace unmanaged files in {}", bin.display());
+    let mut empty = true;
+    let mut marked = false;
+    for entry in fs::read_dir(bin)? {
+        let entry = entry?;
+        let meta = entry.path().symlink_metadata()?;
+        let name = entry.file_name();
+        if linked(&meta) || !meta.is_file() || ![MARKER, CLI, FORMATTER].iter().any(|n| name == *n)
+        {
+            return Err(unmanaged().into());
+        }
+        empty = false;
+        marked |= name == MARKER;
+    }
+    if !empty && !marked {
+        return Err(unmanaged().into());
+    }
+    Ok(true)
+}
+
+// An exclusive directory under the install root keeps renames on one volume
+// and prevents concurrent installers from racing during a profile change.
+struct Work(PathBuf);
+
+impl Work {
+    fn create(root: &Path) -> Result<Self> {
+        let path = root.join(".kscript-setup");
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&path).map_err(|e| {
+            format!("Cannot create {} ({e}). If setup was interrupted, check for a previous installation in this directory before retrying.", path.display())
+        })?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.0.join("bin"));
+        let _ = fs::remove_file(self.0.join("output"));
+        // A failed rollback must leave the previous installation recoverable.
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn executable(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = fs::File::create_new(path)?;
+    file.write_all(bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+fn probe(stage: &Path, tool: &str, arg: &str, environment: &str) -> Result<String> {
+    // A file lets the context catalogue exceed the OS pipe buffer while we
+    // enforce a deadline. It stays outside the directory being installed.
+    let output = stage.with_file_name("output");
+    let mut child = Command::new(stage.join(tool))
+        .arg(arg)
+        .current_dir(stage)
+        .env("KSCRIPT_HOME", stage)
+        .env("KSCRIPT_ENV", environment)
+        .stdin(Stdio::null())
+        .stdout(fs::File::create(&output)?)
+        .spawn()
+        .map_err(|e| format!("Cannot run staged {tool} ({e})"))?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                return Err(format!("Staged {tool} {arg} failed ({status})").into());
+            }
+            return Ok(fs::read_to_string(output)?);
+        }
+        if start.elapsed() >= Duration::from_secs(15) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Staged {tool} {arg} timed out").into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn expected_profile(context: &str) -> bool {
+    // The bundled CLI emits compact, sorted JSON. Match each required tool
+    // independently so new optional tools can coexist with these profiles.
+    let Some((info, tools)) = context.trim_end().rsplit_once(r#""toolLibraries":{"#) else {
+        return false;
+    };
+    let dev = !PRODUCTION;
+    info.contains(&format!(r#""host":{dev},"#))
+        && tools.ends_with(&format!(
+            r#"}},"version":"{VERSION}"}},"schemaVersion":1}}"#
+        ))
+        && tools.contains(&format!(r#""kscript/fmt":{{"dispatch":{dev}}}"#))
+        && tools.contains(&format!(r#""kscript/lsp":{{"linked":{dev}}}"#))
+        && tools.contains(&format!(r#""kscript/mcp":{{"linked":{dev}}}"#))
+}
+
+fn verify(stage: &Path) -> Result<()> {
+    if probe(stage, CLI, "--version", "prod")?.trim() != format!("kscript {VERSION}") {
+        return Err("Unexpected KScript version".into());
+    }
+    if !expected_profile(&probe(stage, CLI, "context", "prod")?) {
+        return Err("Unexpected KScript build profile".into());
+    }
+    let sample = "smoke.kscript";
+    fs::write(stage.join(sample), "echo 21+21")?;
+    if probe(stage, CLI, sample, "prod")?.trim() != "42" {
+        return Err("Unexpected KScript script result".into());
+    }
+    #[cfg(not(production))]
+    if probe(stage, FORMATTER, sample, "dev")?.trim()
+        != r#"{"result":{"formatted":"echo 21 + 21"},"schemaVersion":1}"#
+    {
+        return Err("Unexpected KScript formatter result".into());
+    }
+    fs::remove_file(stage.join(sample))?;
+    Ok(())
+}
+
+fn replace(bin: &Path, stage: &Path) -> Result<()> {
+    let previous = stage.with_file_name("previous");
+    let upgrading = check_destination(bin)?;
+    if upgrading {
+        fs::rename(bin, &previous)?;
+    }
+    if let Err(error) = fs::rename(stage, bin) {
+        if upgrading && let Err(restore) = fs::rename(&previous, bin) {
+            return Err(format!(
+                "Upgrade failed ({error}). Rollback failed ({restore}). Restore {} to {}.",
+                previous.display(),
+                bin.display()
+            )
+            .into());
+        }
+        return Err(error.into());
+    }
+    if upgrading {
+        fs::remove_dir_all(&previous).map_err(|e| {
+            format!(
+                "KScript was installed. Could not remove {} ({e}).",
+                previous.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn install_ide(root: &Path) -> Result<()> {
+    let cli = root.join("bin").join(CLI);
+    for args in [&["lib", "add", "kscript/ide"][..], &["ide", "install"]] {
+        let status = Command::new(&cli)
+            .args(args)
+            .current_dir(root)
+            .env("KSCRIPT_HOME", root)
+            .env("KSCRIPT_ENV", "dev")
+            .status();
+        let error = match status {
+            Ok(status) if status.success() => continue,
+            Ok(status) => status.to_string(),
+            Err(e) => e.to_string(),
+        };
+        return Err(format!(
+            "kscript {} failed ({error}). The CLI remains installed in {}. Resolve the IDE error and rerun setup with --developer and the same --root.",
+            args.join(" "), root.join("bin").display()
+        ).into());
+    }
+    Ok(())
+}
+
+fn print_path(bin: &Path) {
+    // Quoting for the shell cannot escape a delimiter inside a PATH component.
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let Some(dir) = bin.to_str().filter(|dir| !dir.contains(separator)) else {
+        println!("Use the full executable path. This directory cannot be added to PATH safely.");
+        return;
+    };
+    println!("Run this command to add it to PATH in the current shell.");
+    #[cfg(windows)]
+    println!("$env:Path = '{};' + $env:Path", dir.replace('\'', "''"));
+    #[cfg(unix)]
+    println!(
+        "export PATH='{}'${{PATH:+\":$PATH\"}}",
+        dir.replace('\'', "'\\''")
+    );
+}
+
+fn install(root: &Path, developer: bool) -> Result<()> {
+    let bin = root.join("bin");
+    check_destination(&bin)?;
+    fs::create_dir_all(root)?;
+    let work = Work::create(root)?;
+    let stage = work.0.join("bin");
+    fs::create_dir(&stage)?;
+    executable(&stage.join(CLI), include_bytes!(env!("KSCRIPT_CLI")))?;
+    #[cfg(not(production))]
+    executable(&stage.join(FORMATTER), include_bytes!(env!("KSCRIPT_FMT")))?;
+    verify(&stage)?;
+    fs::write(stage.join(MARKER), format!("{VERSION}\n"))?;
+    replace(&bin, &stage)?;
+    println!("Installed kscript {VERSION} in {}", bin.display());
+    print_path(&bin);
+    if developer {
+        install_ide(root)?;
+    }
+    Ok(())
+}
+
+fn run() -> Result<()> {
+    let mut args = env::args_os().skip(1);
+    let mut root = None;
+    let mut developer = false;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--root") if root.is_none() => {
+                let path = args
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.to_string_lossy().starts_with("--"))
+                    .ok_or("--root requires a directory")?;
+                root = Some(PathBuf::from(path));
+            }
+            Some("--production") if PRODUCTION => {}
+            Some("--production") => {
+                return Err("--production requires the production installer".into());
+            }
+            Some("--developer") if !PRODUCTION => developer = true,
+            Some("--developer") => {
+                return Err("--developer requires the developer installer".into());
+            }
+            Some("-h" | "--help") => {
+                let flag = if PRODUCTION {
+                    "--production"
+                } else {
+                    "--developer"
+                };
+                println!("Usage: kscript-setup [--root DIR] [{flag}]");
+                println!("Install KScript {VERSION} in DIR/bin (default ~/.kscript/bin).");
+                if !PRODUCTION {
+                    println!(
+                        "Use --developer to add kscript/ide and install the editor extension."
+                    );
+                }
+                return Ok(());
+            }
+            _ => return Err(format!("Unexpected argument {}", arg.to_string_lossy()).into()),
+        }
+    }
+    if developer && env::var("KSCRIPT_ENV").as_deref() == Ok("prod") {
+        return Err("--developer is unavailable with KSCRIPT_ENV=prod".into());
+    }
+    let root = root.unwrap_or_else(|| PathBuf::from("~/.kscript"));
+    let root = match root.strip_prefix("~") {
+        Ok(relative) => env::home_dir()
+            .filter(|home| home.is_absolute())
+            .ok_or("Cannot find home directory. Use --root DIR.")?
+            .join(relative),
+        Err(_) => root,
+    };
+    install(&std::path::absolute(root)?, developer)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("kscript install failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Root(PathBuf);
+
+    impl Root {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = env::temp_dir().join(format!(
+                "kscript setup '{}' {}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn repeat_install_replaces_binaries_and_preserves_settings() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        let manifest = root.0.join("kscript.json");
+        fs::write(&manifest, "preserve")?;
+        fs::create_dir(&bin)?;
+        install(&root.0, false)?;
+        fs::write(bin.join(CLI), "old")?;
+        fs::write(bin.join(FORMATTER), "old")?;
+        install(&root.0, false)?;
+        assert_eq!(fs::read_to_string(manifest)?, "preserve");
+        assert_eq!(
+            fs::read_to_string(bin.join(MARKER))?,
+            format!("{VERSION}\n")
+        );
+        assert_eq!(fs::read_dir(&bin)?.count(), if PRODUCTION { 2 } else { 3 });
+        assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
+        assert!(!root.0.join(".kscript-setup").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_promotion_restores_previous_install() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        fs::create_dir(&bin)?;
+        fs::write(bin.join(MARKER), "0.0.1\n")?;
+        fs::write(bin.join(CLI), "old")?;
+        let work = Work::create(&root.0)?;
+        // The source disappears after staging, so the second rename fails.
+        assert!(replace(&bin, &work.0.join("missing")).is_err());
+        assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
+        assert_eq!(fs::read_to_string(bin.join(MARKER))?, "0.0.1\n");
+        assert!(!work.0.join("previous").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_install_keeps_backup_and_blocks_concurrent_setup() -> Result<()> {
+        let root = Root::new();
+        let work = Work::create(&root.0)?;
+        let previous = work.0.join("previous");
+        fs::create_dir(&previous)?;
+        assert!(install(&root.0, false).is_err());
+        drop(work);
+        assert!(previous.is_dir());
+        assert!(!root.0.join("bin").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn unmanaged_files_are_never_replaced() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        fs::create_dir(&bin)?;
+        fs::write(bin.join(CLI), "unmanaged")?;
+        assert!(install(&root.0, false).is_err());
+        fs::write(bin.join(MARKER), "0.0.1\n")?;
+        fs::write(bin.join("other"), "keep")?;
+        assert!(install(&root.0, false).is_err());
+        assert_eq!(fs::read_to_string(bin.join(CLI))?, "unmanaged");
+        assert_eq!(fs::read_to_string(bin.join("other"))?, "keep");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_directory_and_linked_file_are_rejected() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        let other = root.0.join("other");
+        fs::create_dir(&other)?;
+        symlink(&other, &bin)?;
+        assert!(install(&root.0, false).is_err());
+        fs::remove_file(&bin)?;
+        fs::create_dir(&bin)?;
+        fs::write(bin.join(MARKER), "0.0.1\n")?;
+        symlink(other.join("absent"), bin.join(CLI))?;
+        assert!(install(&root.0, false).is_err());
+        assert!(bin.join(CLI).is_symlink());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_wrong_version_and_each_wrong_build_feature() -> Result<()> {
+        let root = Root::new();
+        let stage = root.0.join("bin");
+        fs::create_dir(&stage)?;
+        executable(&stage.join(CLI), include_bytes!(env!("KSCRIPT_CLI")))?;
+        let context = probe(&stage, CLI, "context", "prod")?;
+        assert!(expected_profile(&context));
+        assert!(!expected_profile(&context.replace(VERSION, "wrong")));
+        let extended = context.replace(
+            r#""toolLibraries":{"#,
+            r#""toolLibraries":{"kscript/extra":{"linked":true},"kscript/other":{"linked":false},"#,
+        );
+        assert!(expected_profile(&extended));
+        for field in [
+            r#""host":"#,
+            r#""kscript/fmt":{"dispatch":"#,
+            r#""kscript/lsp":{"linked":"#,
+            r#""kscript/mcp":{"linked":"#,
+        ] {
+            let wrong = extended.replace(
+                &format!("{field}{}", !PRODUCTION),
+                &format!("{field}{PRODUCTION}"),
+            );
+            assert!(!expected_profile(&wrong), "{field}");
+        }
+        Ok(())
+    }
+
+    #[cfg(not(production))]
+    #[test]
+    fn rejects_cli_packaged_as_formatter() -> Result<()> {
+        let root = Root::new();
+        let stage = root.0.join("bin");
+        fs::create_dir(&stage)?;
+        for name in [CLI, FORMATTER] {
+            executable(&stage.join(name), include_bytes!(env!("KSCRIPT_CLI")))?;
+        }
+        assert!(
+            verify(&stage)
+                .unwrap_err()
+                .to_string()
+                .contains("formatter")
+        );
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(production)))]
+    #[test]
+    fn developer_uses_installed_cli_in_order_and_reports_ide_failure() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        fs::create_dir(&bin)?;
+        // Simulate the installed CLI without invoking an editor in a test.
+        executable(
+            &bin.join(CLI),
+            br#"#!/bin/sh
+[ "$KSCRIPT_ENV" = dev ] && [ "$KSCRIPT_HOME" -ef . ] || exit 2
+printf '%s\n' "$*" >> steps
+[ ! -f fail ] || [ "$*" != 'ide install' ]
+"#,
+        )?;
+        install_ide(&root.0)?;
+        assert_eq!(
+            fs::read_to_string(root.0.join("steps"))?,
+            "lib add kscript/ide\nide install\n"
+        );
+        fs::write(root.0.join("fail"), "")?;
+        let failure = install_ide(&root.0).unwrap_err().to_string();
+        assert!(failure.contains("ide install failed"));
+        assert!(failure.contains("CLI remains installed"));
+        assert!(bin.join(CLI).is_file());
+        Ok(())
+    }
+}

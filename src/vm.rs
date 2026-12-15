@@ -67,23 +67,48 @@ pub struct Fault {
     pub pc: usize,
 }
 #[derive(Default)]
-struct Frame {
-    body: usize,
-    pc: usize,
-    base: usize,
+pub(crate) struct Frame {
+    pub body: usize,
+    pub pc: usize,
+    pub base: usize,
 }
+
+// The callback borrows the live VM state. Returning false ends the run
+// before executing the current instruction, e.g. after disconnection.
+#[cfg(feature = "debug")]
+pub(crate) type Observer<'a> = dyn FnMut(&Frame, &[Frame], &[Val], &str) -> bool + 'a;
+
 impl Program {
     pub fn run(&self) -> Result<String, Fault> {
-        let mut here = Frame::default();
         let mut output = String::new();
-        let locals = vec![Val::Null; self.bodies[0].slots];
-        self.execute(&mut here, locals, &mut output)
-            .map_err(|code| Fault {
-                code,
-                body: here.body,
-                pc: here.pc.saturating_sub(1),
-            })?;
+        self.run_to(
+            &mut output,
+            #[cfg(feature = "debug")]
+            None,
+        )?;
         Ok(output)
+    }
+
+    pub(crate) fn run_to(
+        &self,
+        output: &mut String,
+        #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
+    ) -> Result<(), Fault> {
+        let mut here = Frame::default();
+        let locals = vec![Val::Null; self.bodies[0].slots];
+        self.execute(
+            &mut here,
+            locals,
+            output,
+            #[cfg(feature = "debug")]
+            observer,
+        )
+        .map_err(|code| Fault {
+            code,
+            body: here.body,
+            pc: here.pc.saturating_sub(1),
+        })?;
+        Ok(())
     }
 
     /// Only for a compiler-produced export entry. No execution state is reused.
@@ -93,7 +118,13 @@ impl Program {
             return Err("KS_ARGUMENT".into());
         }
         let mut output = String::new();
-        let value = self.execute(&mut Frame::default(), args, &mut output)?;
+        let value = self.execute(
+            &mut Frame::default(),
+            args,
+            &mut output,
+            #[cfg(feature = "debug")]
+            None,
+        )?;
         if !output.is_empty() {
             return Err("KS_OUTPUT".into());
         }
@@ -105,6 +136,7 @@ impl Program {
         f: &mut Frame,
         mut locals: Vec<Val>,
         output: &mut String,
+        #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
         let mut frames = Vec::new();
@@ -119,10 +151,20 @@ impl Program {
         let mut remaining = runtime::STEPS;
         while remaining > 0 {
             remaining -= 1;
+            #[cfg(feature = "host")]
+            if remaining & 1023 == 0 {
+                crate::system::check_deadline()?;
+            }
             if stack.len() > 65_536 {
                 return Err(LIMIT.into());
             }
             let op = *ops.get(f.pc).ok_or("KS_INSTRUCTION")?;
+            #[cfg(feature = "debug")]
+            if let Some(visit) = &mut observer
+                && !visit(f, &frames, &locals, output)
+            {
+                return Ok(None);
+            }
             f.pc += 1;
             let value = match op {
                 Halt => return Ok(stack.pop()),

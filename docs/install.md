@@ -2,38 +2,41 @@
 
 [Quick start](../README.md#install-kscript) · [Release downloads](https://github.com/orimovo/kscript-lang/releases) · [Package selection](packages.md#choose-libraries-by-label)
 
-The [installer](../install.py) uses Python 3.10+ and the standard library. It selects a prebuilt archive for the operating system, CPU and profile. There is no compilation, toolchain bootstrap, dependency restore or fallback to source. The command is `kscript`.
+The [POSIX bootstrap](../install.sh) and [Windows bootstrap](../install.ps1) select a prebuilt native installer for your operating system, CPU and profile. The [installer](../tools/setup.rs) contains its executables. It can run offline with an empty PATH. It needs no external language runtime or build tools. The [publisher](../tools/dist.py) builds the installers in CI.
 
 ## Install or update
+
+Choose a [prebuilt release](https://github.com/orimovo/kscript-lang/releases) for Linux, macOS or Windows on x64 or ARM64. The commands below detect the platform, verify the native installer and install KScript with its VS Code extension. VS Code must already be installed. No Python, npm, Git or Rust is needed to install or run scripts.
 
 **Linux and macOS**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | python3 -I -
-export PATH="$HOME/.kscript/bin:$PATH"
-kscript --version
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.sh | sh -s -- --developer
 ```
 
 **Windows PowerShell**
 
 ```powershell
-Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | py -3 -I -
-$env:Path = "$HOME\.kscript\bin;" + $env:Path
-kscript --version
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer
 ```
 
-These commands execute a downloaded installer. Review it before use. Use a release tag such as `v0.1.0` in place of `main` to pin the installer and its release version. The installer checks the selected ZIP against the release's `SHA256SUMS`, permits only the expected regular executable files, then checks the staged version and tool profile. Checksums from the same GitHub release detect corruption. Publisher signatures and notarisation remain future work.
+Omit `--developer` or `-Developer` to skip editor setup. For the smallest CLI, use `--production` or `-Production`.
 
-The PATH commands affect this shell. To make the change persistent add the printed bin directory to your user PATH. Repeating the install command upgrades a managed installation. The default root is `~/.kscript`. An unmanaged or linked bin directory is refused. To choose a different location, append `--root DIR` after the final `-`. The installer prints the corresponding shell command. Stop running commands before updating on Windows. Preserve project sources and user configuration when uninstalling.
+The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.1` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
+
+The POSIX bootstrap can also run from a local file with curl or wget and a system SHA-256 tool. Windows uses PowerShell and system libraries. For a machine without these utilities, download and verify the appropriate `kscript-setup-OS-CPU-PROFILE` file on a trusted machine, transfer it and run it directly. Windows files end in `.exe`. On Unix mark the file executable using `chmod +x`. Linux builds currently target glibc. The OS and CPU must match.
+
+The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override it. Run the printed PATH command in your shell. Repeat to update. The installer verifies the staged version and profile before replacing its managed bin directory. It preserves unrelated configuration, rejects linked or unmanaged bin directories and restores the prior installation on a failed promotion. Stop busy executables before upgrading on Windows.
 
 ## Select a profile
 
-| Profile | Contents | Intended use |
-| --- | --- | --- |
-| Default | Prebuilt CLI with host support, web starter, MCP and LSP, plus `kscript-fmt` | Local development and CI |
-| `--production` | Prebuilt CLI with optional tools and host adapters excluded | Scripts that need no file or socket grants |
+| Option | Contents |
+| --- | --- |
+| No flag | Developer CLI, host adapters, formatter, language server, debugger, test runner and offline library catalogue |
+| `--developer` | Same CLI plus `kscript lib add kscript/ide` followed by `kscript ide install` |
+| `--production` | Minimal CLI without optional host and developer tools |
 
-Append `--production` after the final `-` to switch profiles. Switching replaces the managed binaries, preserving user manifests. A standalone web program built on a development machine carries the host support it needs. The production CLI cannot run the web starter.
+The editor step requires VS Code. The CLI searches for the editor launcher on the system and supports `KSCRIPT_CODE` pointing at an absolute CLI executable. The installer leaves the working CLI installed if the editor step fails. Fix the reported editor error and rerun the developer install. In a custom location set the VS Code user setting `kscript.server.path` to the absolute path of the installed command. F5 starts the [VM debugger](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-debug) in trusted projects.
 
 ## Try the installation
 

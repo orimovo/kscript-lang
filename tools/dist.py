@@ -6,17 +6,86 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import os
+import re
+import platform
+import json
 import tempfile
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import install
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+EXE = ".exe" if os.name == "nt" else ""
+CLI = "kscript" + EXE
+FORMATTER = "kscript-fmt" + EXE
+MAX_BYTES = 32 * 1024 * 1024
+
+
+def archive_name(production):
+    system, machine = platform.system(), platform.machine()
+    os_name = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(system)
+    cpu = {"x86_64": "x64", "amd64": "x64", "x64": "x64",
+           "aarch64": "arm64", "arm64": "arm64"}.get(machine.lower())
+    if not os_name or not cpu:
+        raise ValueError(f"Unsupported platform {system} {machine}")
+    profile = "prod" if production else "dev"
+    return f"kscript-{os_name}-{cpu}-{profile}.zip"
+
+
+def binaries(production):
+    return (CLI,) if production else (CLI, FORMATTER)
+
+
+def unpack(data, stage, production):
+    # Write only fixed, expected filenames. Never use paths from the archive.
+    expected = binaries(production)
+    with ZipFile(BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if (sorted(item.orig_filename for item in entries) != sorted(expected)
+                or sum(item.file_size for item in entries) > MAX_BYTES
+                or any(not stat.S_ISREG(item.external_attr >> 16)
+                       or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                       or item.flag_bits & 1 for item in entries)):
+            raise ValueError("Unexpected files or metadata in release archive")
+        for name in expected:
+            path = stage / name
+            path.write_bytes(archive.read(name))
+            path.chmod(0o755)
+
+
+def verify_profile(stage, production):
+    def run(command, argument, environment="prod"):
+        return subprocess.check_output(
+            [stage / command, argument], cwd=stage, timeout=15,
+            env=dict(os.environ, KSCRIPT_ENV=environment),
+        )
+
+    if run(CLI, "--version").strip() != f"kscript {VERSION}".encode("ascii"):
+        raise ValueError("Unexpected KScript version")
+    info = json.loads(run(CLI, "context"))["result"]
+    tools = info["toolLibraries"]
+    dev = not production
+    if (info["version"] != VERSION or info["host"] is not dev
+            or tools["kscript/mcp"]["linked"] is not dev
+            or tools["kscript/lsp"]["linked"] is not dev
+            or tools["kscript/fmt"]["dispatch"] is not dev):
+        raise ValueError("Unexpected KScript build profile")
+    if dev:
+        sample = stage / "smoke.kscript"
+        sample.write_text("echo 21+21", encoding="ascii")
+        result = json.loads(run(FORMATTER, sample.name, "dev"))
+        sample.unlink()
+        if result != {"schemaVersion": 1, "result": {"formatted": "echo 21 + 21"}}:
+            raise ValueError("Unexpected KScript formatter result")
+
+
+
 
 
 def package(bin_dir, production):
     buffer = BytesIO()
     with ZipFile(buffer, "w") as archive:
-        for name in install.binaries(production):
+        for name in binaries(production):
             path = bin_dir / name
             if path.is_symlink() or not path.is_file():
                 raise ValueError(f"Expected a regular executable at {path}")
@@ -28,9 +97,25 @@ def package(bin_dir, production):
     data = buffer.getvalue()
     with tempfile.TemporaryDirectory() as temp:
         stage = Path(temp).resolve()
-        install.unpack(data, stage, production)
-        install.verify_profile(stage, production)
+        unpack(data, stage, production)
+        verify_profile(stage, production)
     return data
+
+
+def setup(bin_dir, dest, production):
+    # All compilation happens on the publisher's builder. Every runtime file
+    # travels inside the checked executable, including offline development tools.
+    flags = ["rustc", "--edition=2024", "-Dwarnings", str(ROOT / "tools/setup.rs")]
+    if production:
+        flags.extend(["--cfg", "production"])
+    env = dict(os.environ, KSCRIPT_CLI=str((bin_dir / CLI).resolve()),
+               KSCRIPT_FMT=str((bin_dir / FORMATTER).resolve()), KSCRIPT_VERSION=VERSION)
+    with tempfile.TemporaryDirectory() as directory:
+        test = Path(directory) / ("verify" + EXE)
+        subprocess.run([*flags, "--test", "-o", test], env=env, check=True)
+        subprocess.run([test], env=env, check=True, timeout=90)
+    subprocess.run([*flags, "-Copt-level=s", "-Cstrip=symbols", "-o", dest], env=env, check=True)
+    print(f"{sha256(dest.read_bytes()).hexdigest()}  {dest.name}")
 
 
 def main():
@@ -39,11 +124,13 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("target/dist"))
     parser.add_argument("--production", action="store_true", help="Package the feature-free CLI only")
     args = parser.parse_args()
-    name = install.archive_name(args.production)
+    name = archive_name(args.production)
     data = package(args.bin_dir, args.production)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / name).write_bytes(data)
     print(f"{sha256(data).hexdigest()}  {name}")
+    installer = name.replace("kscript-", "kscript-setup-").removesuffix(".zip") + EXE
+    setup(args.bin_dir, args.output / installer, args.production)
 
 
 if __name__ == "__main__":

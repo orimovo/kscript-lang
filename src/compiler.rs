@@ -52,6 +52,52 @@ pub(crate) fn receiver(t: &str) -> &str {
 pub(crate) fn accepts_receiver(declared: &str, actual: &str) -> bool {
     declared == receiver(actual) || declared == actual.trim_end_matches('?')
 }
+
+// The compiler supplies just the requested name from each direct import's
+// index. Completion supplies the visible declarations for the same selection.
+pub(crate) enum Extension<'a> {
+    Export(&'a str, usize, &'a Function),
+    Conflict(&'a str, &'a str),
+}
+pub(crate) fn extensions<'a>(
+    kind: &str,
+    candidates: impl Iterator<Item = (&'a str, usize, &'a Function)>,
+) -> BTreeMap<&'a str, Extension<'a>> {
+    let mut methods = BTreeMap::new();
+    for (alias, owner, f) in candidates {
+        let Some(p) = f.params.first() else { continue };
+        if !f.export
+            || p.name != "self"
+            || p.optional
+            || p.default.is_some()
+            || p.group.is_some()
+            || p.ty == "any"
+            || p.ty.contains(['?', '|'])
+            || !accepts_receiver(ty(&p.ty), kind)
+        {
+            continue;
+        }
+        let name = f.name.as_str();
+        methods
+            .entry(name)
+            .and_modify(|entry| {
+                if let Extension::Export(first, ..) = entry {
+                    *entry = Extension::Conflict(first, alias)
+                }
+            })
+            .or_insert_with(|| {
+                if crate::domain::methods()
+                    .any(|(recv, n, _, _)| n == name && accepts_receiver(recv, kind))
+                {
+                    Extension::Conflict("core", alias)
+                } else {
+                    Extension::Export(alias, owner, f)
+                }
+            });
+    }
+    methods
+}
+
 // Only direct imports can turn labels into calls. The same lookup determines
 // whether a fence can be a literal default, refinement exclusion or constant.
 type Blocks<'a> = HashMap<&'a str, usize>;
@@ -135,6 +181,18 @@ struct Binding {
     slot: usize,
     kind: String,
     mutable: bool,
+    #[cfg(feature = "debug")]
+    start_pc: usize,
+}
+
+// Only a debugger launch asks for this side table. Keep statement boundaries
+// separate from the finer expression spans used for diagnostics.
+#[cfg(feature = "debug")]
+#[derive(Default)]
+pub(crate) struct DebugInfo {
+    pub module: usize,
+    pub statements: Vec<(usize, usize)>, // (pc, source byte)
+    pub locals: Vec<(String, usize, std::ops::Range<usize>)>,
 }
 #[derive(Default)]
 struct Loop {
@@ -315,14 +373,24 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 }
 
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
-    compile_with_root(modules, |c| c.build(&modules[0].stmts))
+    compile_with_root(
+        modules,
+        #[cfg(feature = "debug")]
+        None,
+        |c| c.build(&modules[0].stmts),
+    )
+}
+
+#[cfg(feature = "debug")]
+pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
+    compile_with_root(modules, Some(info), |c| c.build(&modules[0].stmts))
 }
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
 /// supplied as data. Use the same dynamic casts and layout as a script caller.
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
-    let compiled = compile_with_root(std::slice::from_ref(module), |c| {
+    let entry = |c: &mut Compiler<'_, '_>| {
         let id = *c.cx.names[0]
             .get(name)
             .ok_or_else(|| err("KS_CALL", c.at, "Unknown function"))?;
@@ -351,12 +419,19 @@ pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
         c.emit(Op::Call(id, layout));
         c.emit(Op::Halt);
         Ok(())
-    })?;
+    };
+    let compiled = compile_with_root(
+        std::slice::from_ref(module),
+        #[cfg(feature = "debug")]
+        None,
+        entry,
+    )?;
     Ok(compiled.program)
 }
 
 fn compile_with_root(
     modules: &[Module],
+    #[cfg(feature = "debug")] mut debug: Option<&mut Vec<DebugInfo>>,
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
     let mut cx = Context {
@@ -410,6 +485,14 @@ fn compile_with_root(
             (m, Some(f), f.body.as_slice())
         };
         let mut c = Compiler {
+            #[cfg(feature = "debug")]
+            debug: debug.as_mut().map(|info| {
+                info.push(DebugInfo {
+                    module: m,
+                    ..Default::default()
+                });
+                info.last_mut().unwrap()
+            }),
             cx: &mut cx,
             module: m,
             scopes: vec![HashMap::new()],
@@ -430,6 +513,8 @@ fn compile_with_root(
             c.build(stmts)
         }
         .map_err(|e| in_module(&modules[m], e))?;
+        #[cfg(feature = "debug")]
+        c.pop_scope();
         sources.push((modules[m].path.display().to_string(), c.spans));
         c.cx.program.bodies.push(c.body);
     }
@@ -441,6 +526,8 @@ fn compile_with_root(
     })
 }
 struct Compiler<'a, 'b> {
+    #[cfg(feature = "debug")]
+    debug: Option<&'b mut DebugInfo>,
     cx: &'b mut Context<'a>,
     module: usize,
     function: Option<&'a Function>,
@@ -559,6 +646,8 @@ impl Compiler<'_, '_> {
                         slot,
                         kind,
                         mutable,
+                        #[cfg(feature = "debug")]
+                        start_pc: self.body.ops.len(),
                     },
                 )
                 .is_some()
@@ -679,8 +768,22 @@ impl Compiler<'_, '_> {
     fn block(&mut self, body: &[Stmt]) -> Result<()> {
         self.scopes.push(HashMap::new());
         self.scoped_statements(body)?;
-        self.scopes.pop();
+        self.pop_scope();
         Ok(())
+    }
+    fn pop_scope(&mut self) {
+        #[cfg(feature = "debug")]
+        if let Some(info) = &mut self.debug {
+            let scope = self.scopes.pop().unwrap();
+            let end = self.body.ops.len();
+            info.locals.extend(
+                scope
+                    .into_iter()
+                    .map(|(name, binding)| (name, binding.slot, binding.start_pc..end)),
+            );
+            return;
+        }
+        self.scopes.pop();
     }
     fn clear_from(&mut self, start: usize) {
         if start < self.live {
@@ -709,6 +812,12 @@ impl Compiler<'_, '_> {
     fn statements(&mut self, body: &[Stmt]) -> Result<()> {
         for stmt in body {
             self.at = (stmt.start, stmt.end);
+            #[cfg(feature = "debug")]
+            if let Some(info) = &mut self.debug
+                && !matches!(stmt.kind, S::Import { .. } | S::Fn(_) | S::Type(_))
+            {
+                info.statements.push((self.body.ops.len(), stmt.start));
+            }
             match &stmt.kind {
                 S::Import { .. } | S::Fn(_) | S::Type(_) => {
                     if self.function.is_some() || self.scopes.len() != 1 {
@@ -888,6 +997,8 @@ impl Compiler<'_, '_> {
                     slot: counter,
                     kind: "int".into(),
                     mutable: false,
+                    #[cfg(feature = "debug")]
+                    start_pc: self.body.ops.len(),
                 },
             );
         }
@@ -900,7 +1011,7 @@ impl Compiler<'_, '_> {
             self.clear_from(slot);
         }
         self.live = counter;
-        self.scopes.pop();
+        self.pop_scope();
         Ok(())
     }
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
@@ -1119,6 +1230,29 @@ impl Compiler<'_, '_> {
             }
             E::Method(v, name, args) => {
                 let t = self.expr(v)?;
+                let base = self.cx.underlying(&t);
+                let imports = self.cx.modules[self.module].imports.iter();
+                let candidates = imports.filter_map(|(alias, &owner)| {
+                    let id = *self.cx.names[owner].get(name.as_str())?;
+                    Some((alias.as_str(), owner, self.cx.functions[id - 1].1))
+                });
+                match extensions(&base, candidates).get(name.as_str()) {
+                    Some(Extension::Conflict(first, second)) => {
+                        return Err(err(
+                            "KS_METHOD_AMBIGUOUS",
+                            self.at,
+                            &format!(
+                                "Method {name} conflicts between {first} and {second}. Qualify the function as {second}.{name}(value, ...)"
+                            ),
+                        ));
+                    }
+                    Some(Extension::Export(_, owner, _)) => {
+                        let id = self.cx.names[*owner][name.as_str()];
+                        self.check_access(*owner, id, self.at)?;
+                        return self.bind_call(*owner, id, args, Some((&t, v)));
+                    }
+                    None => {}
+                }
                 if args.iter().any(|a| a.label.is_some()) {
                     return Err(err(
                         "KS_LABEL",
@@ -1126,13 +1260,12 @@ impl Compiler<'_, '_> {
                         "This method takes positional values",
                     ));
                 }
-                let t = self.cx.underlying(&t);
-                let kind = if receiver(&t) == "any" {
+                let kind = if receiver(&base) == "any" {
                     "any"
                 } else {
                     crate::domain::methods()
                         .find(|(recv, n, count, _)| {
-                            accepts_receiver(recv, &t) && n == name && *count == args.len()
+                            accepts_receiver(recv, &base) && n == name && *count == args.len()
                         })
                         .ok_or_else(|| {
                             err(
@@ -1180,6 +1313,8 @@ impl Compiler<'_, '_> {
             {
                 let (count, result) = match n.as_str() {
                     "hostRead" | "hostReceive" => (1, "string"),
+                    "hostReceiveBytes" => (1, "string?"),
+                    "hostByteLength" => (1, "int"),
                     "hostWrite" => (2, "bool"),
                     "hostSend" => (1, "bool"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
@@ -1226,13 +1361,35 @@ impl Compiler<'_, '_> {
             .get(name.as_str())
             .ok_or_else(|| err("KS_CALL", span(target), "Unknown function"))?;
         self.check_access(owner, id, span(target))?;
+        self.bind_call(owner, id, args, None)
+    }
+    fn bind_call(
+        &mut self,
+        owner: usize,
+        id: usize,
+        args: &[Arg],
+        receiver: Option<(&str, &Expr)>,
+    ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
         let mut layout = vec![];
         let mut seen = HashSet::new();
+        // Method selection already evaluated the receiver. Bind its stack
+        // value once, ahead of the explicit arguments in source order.
+        if let Some((actual, value)) = receiver {
+            self.cast(
+                actual,
+                &self.cx.resolve(owner, &f.params[0].ty),
+                Some(value),
+            )?;
+            layout.push(0);
+            seen.insert(0);
+        }
+        let offset = layout.len();
         let mut groups = HashSet::new();
         let mut definite = HashMap::new();
         let mut named = false;
         for (position, arg) in args.iter().enumerate() {
+            let position = position + offset;
             let flag = if arg.label.is_some() {
                 None
             } else {
@@ -1248,10 +1405,10 @@ impl Compiler<'_, '_> {
                     _ => None,
                 }
                 .and_then(|(n, b)| {
-                    f.params
+                    f.params[offset..]
                         .iter()
                         .position(|p| p.name == *n && p.ty == "bool")
-                        .map(|i| (i, b))
+                        .map(|i| (i + offset, b))
                 })
             };
             let range = (arg.start, arg.end);

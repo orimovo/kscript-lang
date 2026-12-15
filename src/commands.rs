@@ -1,0 +1,380 @@
+//! Explicitly install tools. No project lookup can supply an executable.
+//! Command arguments cross the embedded VM boundary as data.
+use super::*;
+use crate::{embedded::Handler, stdio, version::Version};
+use std::{env, io::Write, process::Command};
+
+const IDE: &str = "kscript/ide";
+const VSIX: &[u8] = include_bytes!("../assets/kscript-ide.vsix");
+const IDE_MANIFEST: &str = include_str!("../libraries/kscript-ide/kscript.json");
+const IDE_SOURCE: &str = include_str!("../libraries/kscript-ide/src/index.kscript");
+
+pub(crate) fn valid(command: &str) -> bool {
+    command.len() <= 64 && identifier_part(command) && !crate::COMMANDS.contains(&command)
+}
+
+fn permitted(version: &str, selector: &str) -> Result<bool> {
+    let bad = || error("KS_SEMVER_RANGE", "Invalid package version or selector");
+    let v = Version::parse(version).map_err(|_| bad())?;
+    match selector {
+        "latest" | "stable" => Ok(v.pre.is_empty()),
+        "preview" => Ok(!v.pre.is_empty()),
+        "alpha" | "beta" | "rc" => Ok(v.pre.split('.').next() == Some(selector)),
+        _ => {
+            if let Ok(exact) = Version::parse(selector) {
+                return Ok(v.text == exact.text);
+            }
+            let matches = v.satisfies(selector).map_err(|_| bad())?;
+            Ok(matches && (v.pre.is_empty() || selector.contains('-')))
+        }
+    }
+}
+
+fn dir(parent: &Path, name: &str) -> Result<PathBuf> {
+    let path = parent.join(name);
+    match fs::create_dir(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists && regular(&path)?.is_dir() => {}
+        _ => return Err(denied()),
+    }
+    Ok(path)
+}
+
+fn tools() -> Result<PathBuf> {
+    let root = crate::global_root()?;
+    if !root.try_exists().map_err(|_| denied())? {
+        fs::create_dir_all(&root).map_err(|_| denied())?;
+    }
+    if !regular(&root)?.is_dir() {
+        return Err(denied());
+    }
+    dir(&root, "tools")
+}
+
+fn store(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut f = fs::File::create_new(path).map_err(|_| denied())?;
+    f.write_all(bytes)
+        .and_then(|_| f.sync_all())
+        .map_err(|_| error("KS_WRITE", "Cannot save package"))
+}
+
+fn catalog(name: &str) -> Option<(&'static str, &'static str)> {
+    macro_rules! packages {
+        ($($lib:literal),*)=>{
+            match name {
+                $(concat!("kscript/",$lib)=>Some((
+                    include_str!(concat!("../libraries/kscript-",$lib,"/kscript.json")),
+                    include_str!(concat!("../libraries/kscript-",$lib,"/src/index.kscript"))
+                )),)*
+                _=>None
+            }
+        }
+    }
+    packages!(
+        "test",
+        "latex",
+        "html",
+        "io",
+        "http",
+        "xml",
+        "providers",
+        "ide"
+    )
+}
+
+// Copy the reviewed package without fetching a repository or running any hook.
+// Existing files and existing dependency declarations are never overwritten.
+fn dependency(name: &str, manifest: &str, source: &str) -> Result<()> {
+    let root = Path::new(".");
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let omit: Vec<_> = app.selection(false)?.into_iter().collect();
+    let path = root.join(MANIFEST);
+    let mut data = if app.manifest.is_some() {
+        serde_json::from_str(&read(&path, &mut 65536)?).map_err(|_| manifest_error())?
+    } else {
+        json!({"schemaVersion":1})
+    };
+    let slug = name.replace('/', "-");
+    let relative = format!("libraries/{slug}");
+    let mismatch = || {
+        error(
+            "KS_PACKAGE_CONFLICT",
+            "Review the existing dependency or local package before changing versions",
+        )
+    };
+    if app
+        .dependencies
+        .get(name)
+        .is_some_and(|dep| dep.path.as_deref() != Some(&relative))
+    {
+        return Err(mismatch());
+    }
+    let libs = dir(root, "libraries")?;
+    let package = libs.join(&slug);
+    if package.try_exists().map_err(|_| denied())? {
+        if !regular(&package)?.is_dir()
+            || !regular(&package.join("src"))?.is_dir()
+            || read(&package.join(MANIFEST), &mut 65536)? != manifest
+            || read(&package.join("src/index.kscript"), &mut (4 * 1024 * 1024))? != source
+        {
+            return Err(mismatch());
+        }
+    } else {
+        let stage = dir(&libs, &format!(".add-{}", std::process::id()))?;
+        let temp = stage.join(&slug);
+        fs::create_dir(&temp).map_err(|_| denied())?;
+        store(&temp.join(MANIFEST), manifest.as_bytes())?;
+        store(&dir(&temp, "src")?.join("index.kscript"), source.as_bytes())?;
+        fs::rename(&temp, &package).map_err(|_| denied())?;
+        let _ = fs::remove_dir(&stage);
+    }
+    if !app.dependencies.contains_key(name) {
+        let mut dep = json!({"path":relative});
+        if name == "kscript/test" {
+            dep["labels"] = json!(["dev", "local", "ci"]);
+        }
+        data["dependencies"][name] = dep;
+        let next = serde_json::to_string_pretty(&data).unwrap() + "\n";
+        if next.len() > 65536 {
+            return Err(manifest_error());
+        }
+        let mut check = Package::load(root.to_owned(), None, PathBuf::new())?;
+        check.dependencies.clear();
+        check.dependency_roots.clear();
+        check.validate(&next, None)?;
+        let old = if app.manifest.is_some() {
+            Some(read(&path, &mut 65536)?)
+        } else {
+            None
+        };
+        commit_lock(&path, &next)?;
+        if let Err(e) = lib_get(root, &omit) {
+            match old {
+                Some(previous) => commit_lock(&path, &previous)?,
+                None => fs::remove_file(path).map_err(|_| denied())?,
+            }
+            return Err(e);
+        }
+    } else {
+        lib_get(root, &omit)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn add(spec: &str) -> Result<Value> {
+    let (name, selector) = spec.rsplit_once('@').unwrap_or((spec, "latest"));
+    let unavailable = || {
+        error(
+            "KS_PACKAGE_VERSION",
+            "No matching version in this KScript release",
+        )
+    };
+    let (manifest, source, local);
+    if let Some((m, s)) = catalog(name) {
+        manifest = m.to_owned();
+        source = s.to_owned();
+        local = false;
+    } else if spec.starts_with("./") || Path::new(spec).is_absolute() {
+        let path = Path::new(spec);
+        if !regular(path)?.is_dir() {
+            return Err(denied());
+        }
+        manifest = read(&path.join(MANIFEST), &mut 65536)?;
+        let data: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
+        let id = data["name"].as_str().ok_or_else(manifest_error)?;
+        if id.starts_with("kscript/") {
+            return Err(denied());
+        }
+        let pkg = Package::load(path.to_owned(), Some(id), PathBuf::new())?;
+        if !pkg.dependencies.is_empty() {
+            return Err(manifest_error());
+        }
+        source = read(&pkg.entry, &mut (256 * 1024))?;
+        local = true;
+    } else {
+        return Err(unavailable());
+    }
+    let data: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
+    let id = data["name"].as_str().ok_or_else(manifest_error)?;
+    let ver = data["version"].as_str().ok_or_else(manifest_error)?;
+    if !local && !permitted(ver, selector)? {
+        return Err(unavailable());
+    }
+    let mut installed = json!({"package":id,"version":ver,"sourceSha256":digest(&source),"manifestSha256":digest(&manifest)});
+    if id == IDE || local {
+        let entries = data["commands"]
+            .as_object()
+            .filter(|c| c.len() == 1)
+            .ok_or_else(manifest_error)?;
+        let (command, export) = entries.iter().next().unwrap();
+        let export = export.as_str().ok_or_else(manifest_error)?;
+        if !valid(command) || (command == "ide" && id != IDE) {
+            return Err(manifest_error());
+        }
+        Handler::compile(&source, export).map_err(|code| json!({"code":code}))?;
+        installed["command"] = json!(command);
+        installed["export"] = json!(export);
+        let path = tools()?.join(format!("{command}.json"));
+        if lock_exists(&path)? {
+            let previous: Value = serde_json::from_str(&read(&path, &mut (4 * 1024 * 1024))?)
+                .map_err(|_| manifest_error())?;
+            if previous["package"] != id {
+                return Err(error(
+                    "KS_COMMAND_CONFLICT",
+                    "Command already belongs to another library",
+                ));
+            }
+        }
+        let mut snapshot = installed.clone();
+        snapshot["source"] = json!(source);
+        commit_lock(&path, &snapshot.to_string())?;
+    } else {
+        dependency(id, &manifest, &source)?;
+    }
+    Ok(installed)
+}
+
+pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
+    if !valid(command) {
+        return Err(crate::usage());
+    }
+    let root = crate::global_root()?;
+    let dir = root.join("tools");
+    let missing = || {
+        if command == "ide" {
+            error("KS_IDE_DEPENDENCY", "Run kscript lib add kscript/ide first")
+        } else {
+            crate::usage()
+        }
+    };
+    if !dir.try_exists().map_err(|_| denied())? {
+        return Err(missing());
+    }
+    regular(&root)?;
+    regular(&dir)?;
+    let path = dir.join(format!("{command}.json"));
+    if !lock_exists(&path)? {
+        return Err(missing());
+    }
+    let stored: Value = serde_json::from_str(&read(&path, &mut (4 * 1024 * 1024))?)
+        .map_err(|_| manifest_error())?;
+    let source = stored["source"].as_str().ok_or_else(manifest_error)?;
+    let export = stored["export"].as_str().ok_or_else(manifest_error)?;
+    if stored["command"] != command || stored["sourceSha256"] != digest(source) {
+        return Err(error("KS_LOCK_DRIFT", "Command source changed"));
+    }
+    if command == "ide" {
+        check_tool(&crate::tool_root()?, IDE, "KS_IDE_OMITTED")?;
+        if stored["package"] != IDE
+            || source != IDE_SOURCE
+            || stored["manifestSha256"] != digest(IDE_MANIFEST)
+            || export != "command"
+        {
+            return Err(error(
+                "KS_LOCK_DRIFT",
+                "Refresh the IDE library with kscript lib add kscript/ide",
+            ));
+        }
+    }
+    let payload = stdio::from_json(json!(args)).map_err(|code| json!({"code":code}))?;
+    let result = Handler::compile(source, export)
+        .and_then(|h| h.call(vec![payload]))
+        .and_then(|v| stdio::to_json(&v))
+        .map_err(|code| json!({"code":code}))?;
+    if command == "ide" {
+        if args != ["install"] || result != json!({"action":"installEditor","editor":"vscode"}) {
+            return Err(error("KS_IDE_USAGE", "Use kscript ide install"));
+        }
+        return install_editor(&dir);
+    }
+    Ok(result)
+}
+
+fn editor() -> Option<Command> {
+    if let Some(value) = env::var_os("KSCRIPT_CODE") {
+        let exe = PathBuf::from(value);
+        if exe.is_absolute()
+            && exe.is_file()
+            && (!cfg!(windows) || exe.extension()?.eq_ignore_ascii_case("exe"))
+        {
+            return Some(Command::new(exe));
+        }
+        return None;
+    }
+    #[cfg(windows)]
+    for (var, sub) in [
+        ("LOCALAPPDATA", "Programs/Microsoft VS Code"),
+        ("ProgramFiles", "Microsoft VS Code"),
+    ] {
+        let Some(base) = env::var_os(var) else {
+            continue;
+        };
+        let root = PathBuf::from(base).join(sub);
+        let exe = root.join("Code.exe");
+        let script = root.join("resources/app/out/cli.js");
+        if exe.is_absolute() && exe.is_file() && script.is_file() {
+            let mut cmd = Command::new(exe);
+            cmd.env("ELECTRON_RUN_AS_NODE", "1").arg(script);
+            return Some(cmd);
+        }
+    }
+    #[cfg(unix)]
+    {
+        let paths = env::var_os("PATH").unwrap_or_default();
+        for bin in env::split_paths(&paths).chain([PathBuf::from(
+            "/Applications/Visual Studio Code.app/Contents/Resources/app/bin",
+        )]) {
+            if bin.is_absolute()
+                && bin.join("code").is_file()
+                && bin.canonicalize().ok() != env::current_dir().ok()
+            {
+                return Some(Command::new(bin.join("code")));
+            }
+        }
+    }
+    None
+}
+
+fn install_editor(dir: &Path) -> Result<Value> {
+    let mut cmd=editor().ok_or_else(||error("KS_EDITOR_MISSING","Install VS Code or set KSCRIPT_CODE to its absolute CLI path, then run kscript ide install"))?;
+    let path = dir.join(format!("kscript-ide-{}.vsix", std::process::id()));
+    store(&path, VSIX)?;
+    let result = cmd
+        .current_dir(dir)
+        .arg("--install-extension")
+        .arg(&path)
+        .arg("--force")
+        .stdout(std::process::Stdio::null())
+        .status();
+    let _ = fs::remove_file(path);
+    if !result.is_ok_and(|s| s.success()) {
+        return Err(error(
+            "KS_EDITOR_INSTALL",
+            "VS Code did not install the KScript extension",
+        ));
+    }
+    Ok(
+        json!({"installed":"orimovo.kscript-ide","editor":"vscode","server":env::current_exe().ok()}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn selectors_do_not_promote_prereleases() {
+        for (ver, sel, ok) in [
+            ("2.1.0", "latest", true),
+            ("2.1.0-rc.1", "latest", false),
+            ("2.1.0-rc.2", "rc", true),
+            ("2.1.0-beta.2", "rc", false),
+            ("1.2.3-alpha.1", "preview", true),
+            ("1.2.3", "^1.2.0", true),
+            ("1.2.3", "~1.1.9", false),
+            ("1.2.3-rc.1", "^1.2.0", false),
+            ("1.2.3-rc.1", "1.2.3-rc.1", true),
+        ] {
+            assert_eq!(permitted(ver, sel).unwrap(), ok);
+        }
+    }
+}

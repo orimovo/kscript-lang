@@ -28,6 +28,7 @@ impl State {
     fn tick_at(&mut self, function: usize, offset: usize, extra: usize) -> Result<(), &'static str> {
         self.location = (function, offset);
         self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
+        if self.remaining.is_multiple_of(1024) { check_deadline()? }
         if self.stack.len() + extra > 65_536 { return Err(LIMIT) }
         Ok(())
     }
@@ -62,7 +63,9 @@ impl State {
     }
 }
 
-fn execute(slots: usize) -> Result<String, (String, (usize, usize))> {
+type Execution = Result<String, (String, (usize, usize))>;
+
+fn execute(slots: usize) -> Execution {
     let mut state = State {
         rules: rules(), locals: vec![Val::Null; slots], stack: Vec::with_capacity(32),
         output: String::new(), depth: 0, remaining: runtime::STEPS, location: (0, 0)
@@ -73,14 +76,14 @@ fn execute(slots: usize) -> Result<String, (String, (usize, usize))> {
 
 fn launch(slots: usize) {
     let result = if std::env::args_os().nth(1).is_some_and(|arg| arg == "--gc-stats") {
-        let (result, stats) = gc::measure(|| execute(slots));
+        let (result, stats) = gc::measure(|| dispatch(slots));
         eprintln!(
             r#"{{"gc":{{"strategy":"referenceCounting","created":{},"reclaimed":{},"peakLive":{},"live":{}}}}}"#,
             stats.created, stats.reclaimed, stats.peak_live, stats.live()
         );
         result
     } else {
-        execute(slots)
+        dispatch(slots)
     };
     match result {
         Ok(output) => print!("{output}"),

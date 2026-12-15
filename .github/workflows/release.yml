@@ -27,7 +27,7 @@ jobs:
       - name: Package production
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - name: Build developer tools
-        run: cargo build --locked --release --features host,fmt,mcp,lsp --bins
+        run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide --bins
       - name: Package developer tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install and run both archives
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: kscript-${{ matrix.os }}
-          path: dist/*.zip
+          path: dist/kscript-*
           if-no-files-found: error
 
   publish:
@@ -75,9 +75,11 @@ jobs:
             exit 1
           fi
           cd dist
-          files=(kscript-{linux,macos,windows}-{x64,arm64}-{dev,prod}.zip)
-          test "$(find . -type f | wc -l)" -eq 12
-          for file in "${files[@]}"; do unzip -tq "$file"; done
+          archives=(kscript-{linux,macos,windows}-{x64,arm64}-{dev,prod}.zip)
+          installers=(kscript-setup-{linux,macos}-{x64,arm64}-{dev,prod} kscript-setup-windows-{x64,arm64}-{dev,prod}.exe)
+          files=("${archives[@]}" "${installers[@]}")
+          test "$(find . -type f | wc -l)" -eq 24
+          for file in "${archives[@]}"; do unzip -tq "$file"; done
           sha256sum "${files[@]}" > SHA256SUMS
           sha256sum --check SHA256SUMS
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease --draft \

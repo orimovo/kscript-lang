@@ -1,5 +1,7 @@
 mod backend;
 mod compiler;
+#[cfg(feature = "debug")]
+mod debug;
 mod domain;
 mod editor;
 mod email;
@@ -19,6 +21,8 @@ mod stdio;
 mod syntax;
 #[cfg(feature = "host")]
 mod system;
+#[cfg(feature = "testing")]
+mod test_runner;
 mod values;
 mod version;
 mod vm;
@@ -39,6 +43,8 @@ const COMMANDS: &[&str] = &[
     "describe",
     "mcp",
     "lsp",
+    "debug",
+    "test",
     "check",
     "explain",
     "fmt",
@@ -55,7 +61,7 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib get [--omit=LABEL,...], new --app DIR, new --web DIR (host), build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--listen 127.0.0.1:PORT]."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib add PACKAGE, lib get [--omit=LABEL,...], test [FILE|DIR], ide install, new --app DIR, new --web DIR (host), build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--listen 127.0.0.1:PORT | --listen-public IPV4:PORT] [--serve]."})
 }
 
 fn host_call(module: &modules::Module) -> bool {
@@ -77,7 +83,7 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     let [_, file, extra @ ..] = args else {
         return match action {
             "context" => Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()}),
+                json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()}),
             ),
             "describe" => Ok(catalog()),
             _ => Err(usage()),
@@ -214,10 +220,12 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         extra
     };
     let run = || {
-        compiled
-            .program
-            .run()
-            .map_err(|fault| compiled.diagnostic(fault))
+        let execute = || compiled.program.run();
+        #[cfg(feature = "host")]
+        let result = system::run(execute, |fault| &fault.code);
+        #[cfg(not(feature = "host"))]
+        let result = execute();
+        result.map_err(|fault| compiled.diagnostic(fault))
     };
     match action {
         "bytecode" => Ok(compiled.disassemble()),
@@ -401,7 +409,21 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if script {
         args.insert(0, "run".to_owned());
     }
+    #[cfg(feature = "testing")]
+    let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");
     let environment = environment(&mut args)?;
+    #[cfg(feature = "testing")]
+    if args.first().is_some_and(|s| s == "test") {
+        if environment == "prod" && !implicit {
+            return Err(json!({"code":"KS_TEST_ENVIRONMENT"}));
+        }
+        modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
+        return test_runner::run(match args.as_slice() {
+            [_] => Path::new("."),
+            [_, path] => Path::new(path),
+            _ => return Err(usage()),
+        });
+    }
     if args.first().is_some_and(|s| s == "fmt") {
         let [_, file] = args.as_slice() else {
             return Err(usage());
@@ -413,6 +435,29 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         return formatter(file);
     }
+    if args.first().is_some_and(|s| s == "debug") {
+        if args.len() != 1 {
+            return Err(usage());
+        }
+        if !matches!(environment, "dev" | "local") {
+            return Err(
+                json!({"code":"KS_DEBUG_ENVIRONMENT","message":"Debugging requires dev or local."}),
+            );
+        }
+        modules::check_tool(&tool_root()?, "kscript/debug", "KS_DEBUG_OMITTED")?;
+        #[cfg(feature = "debug")]
+        return debug::serve(std::io::stdin().lock(), std::io::stdout().lock()).map_or_else(
+            |_| {
+                eprintln!("KS_DEBUG_IO");
+                Ok(ExitCode::from(3))
+            },
+            |_| Ok(ExitCode::SUCCESS),
+        );
+        #[cfg(not(feature = "debug"))]
+        return Err(
+            json!({"code":"KS_DEBUG_UNAVAILABLE","message":"Install the development CLI."}),
+        );
+    }
     if args.first().is_some_and(|s| s == "lsp") {
         if args.len() != 1 {
             return Err(usage());
@@ -422,6 +467,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 json!({"code":"KS_LSP_ENVIRONMENT","message":"LSP requires dev or local."}),
             );
         }
+        modules::check_tool(&tool_root()?, "kscript/lsp", "KS_LSP_OMITTED")?;
         #[cfg(feature = "lsp")]
         return Ok(
             match lsp::serve(std::io::stdin().lock(), std::io::stdout().lock()) {
@@ -477,6 +523,25 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         return Err(
             json!({"code":"KS_MCP_UNAVAILABLE","message":"Install a development CLI built with the mcp feature."}),
         );
+    }
+    #[cfg(feature = "ide")]
+    if let [first, rest @ ..] = args.as_slice() {
+        let add = first == "lib" && rest.first().is_some_and(|s| s == "add");
+        if add || !COMMANDS.contains(&first.as_str()) && modules::commands::valid(first) {
+            if environment == "prod" && !implicit {
+                return Err(json!({"code":"KS_TOOL_ENVIRONMENT"}));
+            }
+            let value = if add {
+                let [_, name] = rest else {
+                    return Err(usage());
+                };
+                modules::commands::add(name)?
+            } else {
+                modules::commands::invoke(first, rest)?
+            };
+            println!("{}", json!({"schemaVersion":1,"result":value}));
+            return Ok(ExitCode::SUCCESS);
+        }
     }
     let data = command(&args, environment, script && !json_mode)?;
     if let Value::String(output) = &data {

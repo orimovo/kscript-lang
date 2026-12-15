@@ -38,6 +38,13 @@ pub fn emit(program: &Program) -> crate::Result<String> {
         .unwrap();
         setup = r#"if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) { eprintln!("{code}"); std::process::exit(3); }"#;
     }
+    if setup.is_empty() {
+        source.push_str("use execute as dispatch;\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\n");
+    } else {
+        source.push_str(
+            "use system::check_deadline;\nfn dispatch(slots: usize) -> Execution { system::run(|| execute(slots), |error| &error.0) }\n"
+        );
+    }
     source.push_str(include_str!("standalone.in"));
     source.push_str("fn rules() -> Vec<refinement::Rule> { vec![");
     for rule in &program.rules {

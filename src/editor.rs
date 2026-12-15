@@ -1,10 +1,14 @@
 use crate::{
-    compiler, modules,
+    compiler::{self, Extension},
+    modules::{self, Module},
     syntax::{self, E, S, Stmt},
     values::FIELDS,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
@@ -75,8 +79,19 @@ fn binding_type<'a>(
     at: usize,
     var: &str,
     op: &str,
-    fence: impl Fn(&str) -> &'a str,
+    graph: Option<&'a [Module]>,
 ) -> Option<&'a str> {
+    let fence = |label: &str| {
+        if !decls
+            .iter()
+            .any(|s| matches!(&s.kind, S::Import { alias, .. } if alias == label))
+        {
+            return "string";
+        }
+        graph
+            .and_then(|g| compiler::docblock_result(g, 0, label))
+            .unwrap_or("any")
+    };
     // Follow only the path to the caret. Unknown values must still shadow
     // outer names. An initializer sees the previous binding, if any.
     let mut bindings = Scope::new();
@@ -119,7 +134,16 @@ fn binding_type<'a>(
             _ => break,
         };
     }
-    let &(ty, nullable) = bindings.get(var)?;
+    let Some(&(ty, nullable)) = bindings.get(var) else {
+        // A single literal token can also be the receiver. Let the parser
+        // recognise it so quoted text, numbers and handles agree with locals.
+        let parsed = syntax::parse(var).ok()?;
+        let S::Expr(value) = &parsed.first()?.kind else {
+            return None;
+        };
+        return (!matches!(value.kind, E::Name(_)))
+            .then(|| inferred(&value.kind, &bindings, &fence).0);
+    };
     if op == "." && (nullable || ty.ends_with('?')) {
         return None;
     }
@@ -144,19 +168,25 @@ fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Func
     })
 }
 
-fn imported(path: &Path, decls: Vec<Stmt>, alias: &str, dev: bool) -> Option<Vec<Stmt>> {
-    if path.as_os_str().is_empty()
-        || !decls
-            .iter()
-            .any(|s| matches!(&s.kind, S::Import { alias: name, .. } if name == alias))
-    {
+// Isolated LSP buffers never open files. A project completion must honour
+// locks even when the caret is inside a partially written call.
+fn project(path: &Path, decls: &[Stmt], dev: bool) -> Option<Vec<Module>> {
+    if path.as_os_str().is_empty() || !decls.iter().any(|s| matches!(&s.kind, S::Import { .. })) {
         return None;
     }
-    let mut graph = modules::load_with(path, Some(decls), dev).ok()?;
-    let id = *graph[0].imports.get(alias)?;
+    let graph = modules::load_with(path, Some(decls.to_vec()), dev).ok()?;
     modules::lock(&graph, false, false).ok()?;
-    compiler::signatures(&graph, id, 1).ok()?;
-    Some(graph.swap_remove(id).stmts)
+    for &id in graph[0].imports.values() {
+        compiler::signatures(&graph, id, 1).ok()?;
+    }
+    Some(graph)
+}
+
+fn extensions<'a>(graph: &'a [Module], kind: &str) -> BTreeMap<&'a str, Extension<'a>> {
+    let exports = graph[0].imports.iter().flat_map(|(alias, &owner)| {
+        functions(&graph[owner].stmts, true).map(move |f| (alias.as_str(), owner, f))
+    });
+    compiler::extensions(kind, exports)
 }
 
 // Only collect arguments at this call's nesting level.
@@ -221,33 +251,21 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
         };
-        // Resolve a handler only for a real project. Unsaved LSP buffers never
-        // open files. Avoid loading dependencies for ordinary member edits.
-        let graph = (!path.as_os_str().is_empty()
-            && s.contains("```")
-            && tree
-                .iter()
-                .any(|stmt| matches!(&stmt.kind, S::Import { .. })))
-        .then(|| modules::load_with(path, Some(tree.clone()), dev).ok())
-        .flatten()
-        .filter(|g| modules::lock(g, false, false).is_ok());
-        let fence = |label: &str| {
-            if !tree
-                .iter()
-                .any(|s| matches!(&s.kind, S::Import { alias, .. } if alias == label))
-            {
-                return "string";
-            }
-            graph
-                .as_deref()
-                .and_then(|g| compiler::docblock_result(g, 0, label))
-                .unwrap_or("any")
-        };
-        if let Some(kind) = binding_type(&tree, start, receiver, op, fence) {
+        let graph = project(path, &tree, dev);
+        if let Some(kind) = binding_type(&tree, start, receiver, op, graph.as_deref()) {
             if *op == "->" {
+                let methods = graph
+                    .as_deref()
+                    .map(|g| extensions(g, kind))
+                    .unwrap_or_default();
                 for (recv, n, _, _) in crate::domain::methods() {
-                    if compiler::accepts_receiver(recv, kind) {
+                    if compiler::accepts_receiver(recv, kind) && !methods.contains_key(n) {
                         offer(n, parens)
+                    }
+                }
+                for (name, method) in methods {
+                    if matches!(method, Extension::Export(..)) {
+                        offer(name, parens)
                     }
                 }
             } else {
@@ -258,9 +276,10 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
                 }
             }
         } else if *op == "."
-            && let Some(stmts) = imported(path, tree, receiver, dev)
+            && let Some(graph) = graph
+            && let Some(&owner) = graph[0].imports.get(*receiver)
         {
-            for f in functions(&stmts, true) {
+            for f in functions(&graph[owner].stmts, true) {
                 offer(&f.name, parens)
             }
         }
@@ -275,40 +294,64 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
         let Some((at, args)) = call_args(&tokens) else {
             return Ok(empty);
         };
-        let (stmts, public, name) = match &tokens[..at] {
+        let graph;
+        let params = match &tokens[..at] {
+            [.., "." | "?." | "->", _, "->", _] => return Ok(empty),
+            [.., receiver, "->", name] => {
+                let Some(tree) = member_tree(s, start, &tokens) else {
+                    return Ok(empty);
+                };
+                let Some(g) = project(path, &tree, dev) else {
+                    return Ok(empty);
+                };
+                graph = g;
+                let Some(kind) = binding_type(&tree, start, receiver, "->", Some(&graph)) else {
+                    return Ok(empty);
+                };
+                let Some(Extension::Export(_, _, fun)) = extensions(&graph, kind).remove(*name)
+                else {
+                    return Ok(empty);
+                };
+                Some(&fun.params[1..])
+            }
             [.., "->" | "?." | "fn", _] => return Ok(empty),
             [.., alias, ".", name] => {
                 // A lock covers imports after the caret too. Use a recovered
                 // prefix only if the complete source cannot be parsed.
-                let Some(stmts) = imported(path, syntax::parse(s).unwrap_or(decls), alias, dev)
-                else {
+                let Some(g) = project(path, &syntax::parse(s).unwrap_or(decls), dev) else {
                     return Ok(empty);
                 };
-                (stmts, true, *name)
+                graph = g;
+                let Some(&owner) = graph[0].imports.get(*alias) else {
+                    return Ok(empty);
+                };
+                functions(&graph[owner].stmts, true)
+                    .find(|f| f.name == *name)
+                    .map(|f| f.params.as_slice())
             }
-            [.., name] => (decls, false, *name),
+            [.., name] => functions(&decls, false)
+                .find(|f| f.name == *name)
+                .map(|f| f.params.as_slice()),
             _ => return Ok(empty),
         };
-        let Some(fun) = functions(&stmts, public).find(|f| f.name == name) else {
+        let Some(params) = params else {
             return Ok(empty);
         };
         let mut used = Vec::new();
         for (i, arg) in args.iter().enumerate() {
             let explicit = match *arg {
                 [name, ":", ..] | ["not", name] => Some(*name),
-                [flag] if fun.params.iter().any(|p| p.name == *flag && p.ty == "bool") => {
-                    Some(*flag)
-                }
+                [flag] if params.iter().any(|p| p.name == *flag && p.ty == "bool") => Some(*flag),
                 _ => None,
             };
             if let Some(p) = explicit
-                .and_then(|n| fun.params.iter().find(|p| p.name == n))
-                .or_else(|| fun.params.get(i))
+                .and_then(|n| params.iter().find(|p| p.name == n))
+                .or_else(|| params.get(i))
             {
                 used.push(p)
             }
         }
-        for param in &fun.params {
+        for param in params {
             if used
                 .iter()
                 .any(|p| p.name == param.name || p.group.is_some() && param.group == p.group)

@@ -187,3 +187,194 @@ fn vm_and_standalone_require_explicit_roots_and_create_once() {
         project.write("input/text", "café");
     }
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn vm_and_standalone_serve_each_connection_with_a_fresh_handler() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{Shutdown, SocketAddr, TcpStream},
+        process::{Child, Stdio},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    struct Service {
+        child: Child,
+        address: SocketAddr,
+        log: mpsc::Receiver<String>,
+    }
+    impl Drop for Service {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            self.child.wait().unwrap();
+        }
+    }
+    impl Service {
+        fn log_line(&self) -> String {
+            self.log.recv_timeout(Duration::from_secs(10)).unwrap()
+        }
+
+        fn connect(&self) -> TcpStream {
+            let timeout = Duration::from_secs(10);
+            let socket = TcpStream::connect_timeout(&self.address, timeout).unwrap();
+            socket.set_read_timeout(Some(timeout)).unwrap();
+            socket.set_write_timeout(Some(timeout)).unwrap();
+            socket
+        }
+
+        fn assert_response(&self, request: &str, status: u16, body: &str) {
+            let mut socket = self.connect();
+            socket.write_all(request.as_bytes()).unwrap();
+            socket.shutdown(Shutdown::Write).unwrap();
+            let mut reply = String::new();
+            socket.read_to_string(&mut reply).unwrap();
+            let (headers, text) = reply.split_once("\r\n\r\n").unwrap();
+            assert!(
+                headers.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{reply}"
+            );
+            assert_eq!(text, body);
+        }
+    }
+
+    let project = Project::new();
+    let app = project.0.join("site");
+    let create = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(["new", "--web"])
+        .arg(&app)
+        .output()
+        .unwrap();
+    assert!(create.status.success(), "{create:?}");
+    let script = app.join("web.kscript");
+    let exe = app.join(format!("web{}", std::env::consts::EXE_SUFFIX));
+    // Keep the starter's imports and locked dependencies. Each successful
+    // invocation writes enough local output to exceed the process-wide value
+    // cap after two requests if a handler accidentally retains its output.
+    let entry = fs::read_to_string(&script).unwrap();
+    let imports = entry
+        .lines()
+        .take_while(|s| s.starts_with("import "))
+        .collect::<Vec<_>>();
+    fs::write(
+        &script,
+        format!(
+            r#"{}
+let request = http.receive()
+if request.path == "/fail" {{ assert(false) }}
+if request.path == "/spin" {{ while true {{ }} }}
+echo "x"->repeat(600000)
+assert(http.respond(request, request.status, request.body))
+"#,
+            imports.join("\n")
+        ),
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&app)
+        .args(["build", "web.kscript", "--out"])
+        .arg(&exe)
+        .arg("--locked")
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+
+    let mut services = Vec::new();
+    for vm in [true, false] {
+        let command = |flags: &[&str]| {
+            let mut cmd = if vm {
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript"));
+                cmd.args(["run", "web.kscript"]);
+                cmd
+            } else {
+                Command::new(&exe)
+            };
+            cmd.current_dir(&app).env_remove("KSCRIPT_ENV").args(flags);
+            if vm {
+                cmd.arg("--locked");
+            }
+            cmd
+        };
+        for flags in [&["--serve"][..], &["--serve", "--listen", "0.0.0.0:0"]] {
+            let denied = command(flags).output().unwrap();
+            assert_eq!(denied.status.code(), Some(3), "{denied:?}");
+            let message = [denied.stdout, denied.stderr].concat();
+            assert!(String::from_utf8_lossy(&message).contains("KS_GRANT"));
+        }
+        let mut child = command(&["--listen", "127.0.0.1:0", "--serve"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let logs = BufReader::new(child.stderr.take().unwrap());
+        let (sender, log) = mpsc::channel();
+        thread::spawn(move || {
+            for line in logs.lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut server = Service {
+            child,
+            address: "127.0.0.1:0".parse().unwrap(),
+            log,
+        };
+        let ready = server.log_line();
+        server.address = ready
+            .trim()
+            .strip_prefix("LISTENING ")
+            .expect(&ready)
+            .parse()
+            .unwrap();
+        services.push(server);
+    }
+
+    // Stay idle past the one-shot accept deadline. Then stall a partial body
+    // on each listener and require the next client to receive its own reply.
+    thread::sleep(Duration::from_millis(5250));
+    let mut stalled = Vec::new();
+    for server in &services {
+        for (input, code) in [
+            (&b"incomplete"[..], "KS_STREAM"),
+            (b"GET / HTTP/1.1\r\nHost: \xff\r\n\r\n", "KS_UTF8"),
+            (b"GET /fail HTTP/1.1\r\nHost: local\r\n\r\n", "KS_ASSERT"),
+        ] {
+            let mut client = server.connect();
+            client.write_all(input).unwrap();
+            client.shutdown(Shutdown::Write).unwrap();
+            assert_eq!(server.log_line(), format!("Request failed: {code}"));
+        }
+        server.assert_response("bad\r\n\r\n", 400, "400 Bad Request");
+        let mut socket = server.connect();
+        socket
+            .write_all(b"POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 3\r\n\r\na")
+            .unwrap();
+        stalled.push(socket);
+    }
+    // Exhaust either the step budget or the wall-clock deadline, whichever
+    // comes first on this machine. The next request must still complete.
+    for server in &services {
+        assert_eq!(server.log_line(), "Request failed: KS_TIMEOUT");
+        server
+            .connect()
+            .write_all(b"GET /spin HTTP/1.1\r\nHost: local\r\n\r\n")
+            .unwrap();
+    }
+    for server in &services {
+        let failure = server.log_line();
+        assert!(
+            matches!(
+                failure.as_str(),
+                "Request failed: KS_STEP_LIMIT" | "Request failed: KS_TIMEOUT"
+            ),
+            "{failure}"
+        );
+        for value in ["one", "é.", "two"] {
+            let request =
+                format!("POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 3\r\n\r\n{value}");
+            server.assert_response(&request, 200, value);
+        }
+    }
+}

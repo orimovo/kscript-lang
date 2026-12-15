@@ -35,7 +35,11 @@ impl Version {
         }
         let mut pre = "";
         if let Some((left, suffix)) = core.split_once('-') {
-            if !identifiers(suffix) {
+            if !identifiers(suffix)
+                || suffix.split('.').any(|s| {
+                    s.len() > 1 && s.starts_with('0') && s.bytes().all(|c| c.is_ascii_digit())
+                })
+            {
                 return Err(INVALID);
             }
             core = left;

@@ -10,10 +10,10 @@ The [libraries repository](https://github.com/orimovo/kscript-libraries) owns th
 kscript new --web site
 cd site
 kscript check web.kscript --locked
-kscript run web.kscript --read data --listen 127.0.0.1:8080 --locked
+kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked
 ```
 
-Send `curl http://127.0.0.1:8080/` from a second terminal within five seconds. The example serves one request. Change `serve(1)` to `serve(3)` to reuse the listener for three requests. Filesystem and network access need separate explicit grants. See the [limits](security.md#grants-for-library-adapters) before using the prototype.
+Try `curl http://127.0.0.1:8080/`, `curl -I http://127.0.0.1:8080/health` and `curl -d hello http://127.0.0.1:8080/echo`. With `--serve` the listener stays open between requests. Omit that option to handle a single request. See the [grant and resource limits](security.md#grants-for-library-adapters).
 
 The [entry point](../libraries/web.kscript) imports the file and HTTP adapters, calls [the home component](../libraries/_components/home.kscript) and replies with HTML. Components are ordinary checked functions. In the [card](../libraries/_components/hello-card.kscript), the fenced literal passes text unchanged to the [renderer](../libraries/kscript-html/src/index.kscript). Text slots are escaped once. No JavaScript, YAML, XML script interpreter or automatic folder discovery is involved.
 
@@ -192,3 +192,24 @@ The application commits `kscript.lock` with every transitive identity, exact ver
 ## Migration exercise
 
 Port `integer-math` as a pure library, `app-cache` with a narrow cache interface, `request-id` as explicit middleware and a deployment provider in isolation. Map old imports and existing pinned versions to qualified identities. Emit a reviewable manifest and lock diff. Keep legacy install commands as transitional frontends where equivalent. Refuse ambiguous or unverified mappings. Compare behaviour, public API, documentation, cold restore time and shipped binary contents before retiring any old path.
+
+## Library commands and imported methods
+
+The developer distribution carries a reviewed offline catalogue. Run `kscript lib add kscript/test` or `kscript lib add kscript/http@^0.2.0` in your project. Application dependencies are local paths. The command preserves existing user files and reports the manifest and source digests. Run `kscript lock main.kscript` after reviewing new imports and require `--locked` for deployment. The included version must match your selector.
+
+A self-contained library can register a command by adding `"commands": {"greet": "run"}` to its library manifest. Its exported entry point can be as simple as
+
+```kscript
+export fn run(args: list): map => {message: args->join(" ")}
+```
+
+Run `kscript lib add ./my-library` explicitly, then `kscript greet hello world`. The CLI saves a snapshot in the installation's tools directory. It admits a single command per installed package, no imports, no executable hooks and no implicit grants. Ordinary command results are data. Only the reviewed `kscript/ide` entry can request VS Code installation. A package cannot shadow a core command. Explicit production mode disables developer tools.
+
+A direct import can offer a method using a required, typed first parameter named `self`. With `export fn doubled(self: int): int => self * 2` in `math.kscript`, the following compiles to a normal call.
+
+```kscript
+import "./math.kscript" as math
+echo 21->doubled()
+```
+
+A name collision requires a qualified call such as `math.doubled(21)`. There is no global method registry. The CLI resolves imported completion candidates against the project graph. The isolated language server handles a single buffer at a time.

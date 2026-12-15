@@ -9,7 +9,7 @@ use std::{
 
 const HEADER_BYTES: u64 = 8192;
 
-fn frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut headers = input.by_ref().take(HEADER_BYTES);
     let mut length = None;
     let mut line = String::new();
@@ -40,7 +40,7 @@ fn frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(body))
 }
 
-fn write_frame(output: &mut impl Write, reply: Value) -> io::Result<()> {
+pub(crate) fn write_frame(output: &mut impl Write, reply: Value) -> io::Result<()> {
     let body = serde_json::to_vec(&reply)?;
     if body.len() > MAX_BYTES {
         return Err(InvalidData.into());
@@ -79,7 +79,7 @@ pub(crate) fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Resu
 }
 
 // LSP positions count UTF-16 code units and treat CRLF as a single line break.
-fn starts(source: &str) -> impl Iterator<Item = usize> {
+pub(crate) fn starts(source: &str) -> impl Iterator<Item = usize> {
     std::iter::once(0).chain(
         source.match_indices(['\r', '\n']).filter_map(|(i, c)| {
             (c != "\r" || !source[i + 1..].starts_with('\n')).then_some(i + 1)
