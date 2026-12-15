@@ -139,7 +139,7 @@ def check_time(label, limit, measure):
     return rounds, sum(v > limit for v in rounds) >= 2
 
 
-def check(limits, cli, meter, directory):
+def check(limits, cli, meter, directory, *, target=None):
     rows = ["### KScript release budgets", "",
             "| Metric | Observations | Ceiling | Result |",
             "| --- | ---: | ---: | --- |"]
@@ -184,7 +184,8 @@ def check(limits, cli, meter, directory):
 
     for name in NATIVE:
         binary = directory / name
-        execute([cli, "build", fixture(name), "--out", binary], timeout=90)
+        flags = ["--target", target] if target else []
+        execute([cli, "build", fixture(name), "--out", binary, *flags], timeout=90)
         exact(f"{name} executable bytes", binary.stat().st_size, limits["native_bytes"])
 
         def sample_process():
@@ -211,16 +212,21 @@ def check(limits, cli, meter, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--budgets", type=Path, default=BUDGETS)
+    parser.add_argument("--target", choices=["x86_64-unknown-linux-musl"])
     args = parser.parse_args()
     limits = json.loads(args.budgets.read_text(encoding="utf-8"))
     validate(limits)
-    build = ["cargo", "build", "--locked", "--release", "--target-dir"]
+    build = ["cargo", "build", "--locked", "--release"]
+    if args.target:
+        build.extend(["--target", args.target])
+    build.append("--target-dir")
     target = ROOT / "target"
     subprocess.run([*build, target, "--no-default-features"], cwd=ROOT, check=True, timeout=150)
     subprocess.run([*build, target / "meter", "--features", "stats_alloc"],
                    cwd=ROOT, check=True, timeout=150)
     with tempfile.TemporaryDirectory(prefix="kscript-perf-") as tmp:
-        check(limits, target / "release/kscript", target / "meter/release/kscript", Path(tmp))
+        binary = Path(args.target or "") / "release/kscript"
+        check(limits, target / binary, target / "meter" / binary, Path(tmp), target=args.target)
 
 
 if __name__ == "__main__":

@@ -12,16 +12,22 @@ jobs:
   competition:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      CLI: target/x86_64-unknown-linux-musl/release/kscript
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s benchmarks -p test_agent.py
-      - run: cargo build --locked --release --no-default-features
+      - run: rustup target add "$TARGET"
+      - run: cargo build --locked --release --no-default-features --target "$TARGET"
       - name: Compare verified fresh processes against Go and PHP
-        run: python3 -B benchmarks/agent.py --samples 30 >> "$GITHUB_STEP_SUMMARY"
+        run: python3 -B benchmarks/agent.py --kscript "$CLI" --target "$TARGET" --samples 30 >> "$GITHUB_STEP_SUMMARY"
       - name: Compare stripped executable sizes and peak memory separately
-        run: python3 -B benchmarks/footprint.py --samples 30 > target/competition/footprint.json
+        run: python3 -B benchmarks/footprint.py --kscript "$CLI" --target "$TARGET" --samples 30 > target/competition/footprint.json
+      - name: Compare first builds, operand edits and structural changes
+        run: python3 -B benchmarks/build/session.py --kscript "$CLI" --target "$TARGET" > target/competition/session.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: competition-${{ github.sha }}
@@ -29,4 +35,5 @@ jobs:
             target/competition/competition.json
             target/competition/competition.md
             target/competition/footprint.json
+            target/competition/session.json
           if-no-files-found: error

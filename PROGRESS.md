@@ -6,6 +6,8 @@ Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completio
 
 **Native builds and formatting, 15 December.** [Build sessions](docs/compiler.md#native-build-sessions) can reuse checked native work after integer and text edits. Linux tests cover edited output, malformed inputs, private cache corruption, structural changes and lock enforcement. The [session probe](benchmarks/build/session.py) tracks first builds, warm edits, structural changes and execution separately. Short string formatting now shares immutable values and recycles a single cleared buffer per worker. Remote and platform comparisons remain separate gates.
 
+**0.1.4 preview candidate.** The static Linux x64 production CLI and setup file passed the Linux packaging rehearsal. Both GNU and static performance jobs now block the required check. [All three library platforms passed](https://github.com/orimovo/kscript-libraries/actions/runs/49645493481). [Catalogue 13.1](docs/install.md#try-the-calendar-csv-and-query-libraries) contains 22 packages, including CSV 0.1.0, calendar and query 0.1.0-rc.1. All 53 package tests passed locally. The release candidate catalogue is opt-in for the online installer.
+
 **Library primitives, 15 December.** The [method tests](tests/methods.rs) and completion suite pass on Linux. Checked integer floor division and bounded UTF-8 conversion let calendar and query packages work without host permissions. Package tests and publication are tracked separately in [kscript-libraries](https://github.com/orimovo/kscript-libraries).
 
 | Milestone | Working now | Still needed |

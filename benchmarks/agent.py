@@ -171,7 +171,7 @@ def compare(workloads, samples):
     return comparisons, requests
 
 
-def measure(cli, samples, *, system_php=False):
+def measure(cli, samples, *, system_php=False, target=None):
     # Ignore machine-specific extensions and preload scripts in the baseline.
     php = ("php",) if system_php else ("php", "-n")
     revision = peers.execute(["git", "rev-parse", "HEAD"])[1].decode().strip()
@@ -179,15 +179,15 @@ def measure(cli, samples, *, system_php=False):
     digest = typed.digest(cli)
     with tempfile.TemporaryDirectory(prefix="kscript-competition-") as directory:
         tmp = Path(directory)
-        workloads = peers.benchmark(tmp, cli, samples, FIXTURES, php=php)
-        types = typed.benchmark(tmp, cli, samples, php=php)
+        workloads = peers.benchmark(tmp, cli, samples, FIXTURES, php=php, target=target)
+        types = typed.benchmark(tmp, cli, samples, php=php, target=target)
     metadata = types["metadata"]
     if digest != metadata["kscript_sha256"] or digest != typed.digest(cli):
         raise ValueError("KScript binary changed between suites")
     workloads["types"] = types | {"expected": metadata["expected_output"]}
     comparisons, requests = compare(workloads, samples)
     return {
-        "revision": revision, "dirty": dirty, "host": platform.platform(),
+        "app_target": target or "host", "revision": revision, "dirty": dirty, "host": platform.platform(),
         "php_command": list(php),
         "versions": {key: metadata[key] for key in ("python", "go", "php", "rustc")},
         "kscript_sha256": digest, "samples": samples,
@@ -251,10 +251,11 @@ def main():
     parser.add_argument("--system-php", action="store_true",
                         help="Use the machine's PHP configuration instead of php -n")
     parser.add_argument("--out", type=Path, default=ROOT / "target/competition")
+    peers.add_target(parser)
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
-    report = measure(args.kscript.resolve(strict=True), args.samples, system_php=args.system_php)
+    report = measure(args.kscript.resolve(strict=True), args.samples, system_php=args.system_php, target=args.target)
     summary = markdown(report)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "competition.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

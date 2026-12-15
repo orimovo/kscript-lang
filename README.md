@@ -24,6 +24,8 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 
 Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the [latest stable libraries](https://github.com/orimovo/kscript-libraries/releases/latest). Use `--production` or `-Production` for the minimal CLI without those downloads.
 
+See [catalogue 13.1](docs/install.md#try-the-calendar-csv-and-query-libraries) to try the new calendar, CSV and URL query packages. For native builds see [build sessions and static Linux executables](docs/compiler.md#native-build-sessions).
+
 Run the PATH command printed by the installer, then try the following in a fresh directory.
 
 ```sh

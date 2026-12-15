@@ -3,10 +3,15 @@ import json
 import subprocess
 import time
 
-from run import ROOT, execute, main, measure, summary, toolchains, write_edit
+import argparse
+from pathlib import Path
+import tempfile
+
+from run import ROOT, execute, measure, summary, toolchains, write_edit
+from peers.run import add_target, target_args
 
 
-def probe(cli, tmp):
+def probe(cli, tmp, target=None):
     versions = toolchains(cli)
     kinds = ("go", "kscript_session")
     builds = {k: [] for k in kinds}
@@ -38,7 +43,8 @@ def probe(cli, tmp):
                 payload = json.dumps({"out": str(dest)}).encode() + b"\n"
                 start = time.perf_counter_ns()
                 if edit == 0:
-                    process = subprocess.Popen([cli, "build", tmp / "main.kscript", "--session"],
+                    process = subprocess.Popen([cli, "build", tmp / "main.kscript", "--session",
+                                                *target_args(target)],
                                                cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
                 process.stdin.write(payload)
                 process.stdin.flush()
@@ -60,7 +66,7 @@ def probe(cli, tmp):
     process.stdin.close()
     if process.wait(timeout=10) or process.stdout.read() or versions != toolchains(cli):
         raise RuntimeError("Session failed or compiler or inputs changed")
-    return {"metadata": {**versions, "scope": "Warm toolchains, one persistent KScript compiler, "
+    return {"metadata": {**versions, "app_target": target or "host", "scope": "Warm toolchains, one persistent KScript compiler, "
                           "ordinary Go build process per edit. First includes session startup. "
                           "Five integer changes then a structural change. All outputs verified."},
             "first_ns": first, "structural_ns": changed, "expected_by_edit": expected,
@@ -69,4 +75,9 @@ def probe(cli, tmp):
 
 
 if __name__ == "__main__":
-    main(probe, __doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kscript", type=Path, default=ROOT / "target/release/kscript")
+    add_target(parser)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="ks-session-") as tmp:
+        print(json.dumps(probe(args.kscript.resolve(strict=True), Path(tmp), args.target), indent=2))

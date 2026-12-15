@@ -2,6 +2,8 @@
 
 [Plan](../README.md) · [Compiler](compiler.md) · [LLM evaluations](llm.md)
 
+The Linux x64 production CLI and standalone apps built with `--target x86_64-unknown-linux-musl` use static linking. Reproduce the production checks, two process series, memory measurements and two edited-build series with `sh benchmarks/build/musl.sh`. Install the Rust target with `rustup target add x86_64-unknown-linux-musl` on the benchmark machine. See [build sessions](compiler.md#native-build-sessions) for cache limits.
+
 Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
 
 ## Nightly performance requests
@@ -9,8 +11,9 @@ Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated h
 The [benchmark agent](../benchmarks/agent.py) runs [nightly at 03:37 UTC and on demand](../.github/workflows/competition.yml). It checks output before accepting a time. Seven workloads compare the VM and standalone executable with Go and PHP. They cover startup, two integer loop sizes, repeated text extraction, validated IDs, a dependent integer recurrence and the same text operation with changing indices. The latter two controls preserve dependencies between iterations, so a fixed range sum or a short repeating input cannot stand in for general execution. The runner alternates the order and records versions, source hashes, raw samples, medians and p95. Build time, HTTP and long-running server memory require their own experiments.
 
 ```sh
-cargo build --release --locked --no-default-features
-python3 -B benchmarks/agent.py --samples 30
+target=x86_64-unknown-linux-musl
+cargo build --release --locked --no-default-features --target "$target"
+python3 -B benchmarks/agent.py --samples 30 --target "$target" --kscript "target/$target/release/kscript"
 ```
 
 The benchmark agent uses `php -n` for all seven workloads so optional PHP extensions do not inflate process startup. Pass `--system-php` to measure the host configuration separately. The report records which invocation was used.
@@ -21,7 +24,7 @@ At `36b6585`, the local run verified 660 timed outputs and 22 preflights. It gen
 
 ### Process memory and executable size
 
-Run `python3 -B benchmarks/footprint.py --samples 30` on Linux with GNU time after the same production build. This [separate pass](../benchmarks/footprint.py) measures peak resident memory for every checked process. It reports per-engine samples, median and maximum in KiB and the sizes of stripped application executables. It passes `-ldflags="-s -w"` to Go. The ordinary KScript build already strips symbols. The [nightly job](../.github/workflows/competition.yml) saves these measurements in `footprint.json`. Keep the VM CLI size and server measurements separate.
+Run `python3 -B benchmarks/footprint.py --samples 30 --target "$target" --kscript "target/$target/release/kscript"` on Linux with GNU time after the same production build. This [separate pass](../benchmarks/footprint.py) measures peak resident memory for every checked process. It reports per-engine samples, median and maximum in KiB and the sizes of stripped application executables. It passes `-ldflags="-s -w"` to Go. The ordinary KScript build already strips symbols. The [nightly job](../.github/workflows/competition.yml) saves these measurements in `footprint.json`. Keep the VM CLI size and server measurements separate.
 
 ### Limits on loop optimizations
 
@@ -149,7 +152,7 @@ The experiment proposed at this baseline was to keep checked integers in scalar 
 
 The [build probe](../benchmarks/build/README.md) used the `f23a2bc` compiler and five matched edits with warm caches. Median build time was **243 ms in Go** and **1,903 ms in KScript**. Immediate no-edit rebuilds took 226 ms and 1,949 ms respectively. The KScript frontend emitted the Rust source in 2.22 ms including CLI startup and JSON. Compiling and linking that output separately with Rust 1.91.1 took 1,974 ms and reproduced the executable byte for byte for every edit. These are separate measurements.
 
-KScript recompiles the generated functions together with runtime support on every native build. Dropping Rust optimisation to level zero cut the median build to 667 ms and increased process time from 52 to 278 ms. The default is unchanged. The next build experiment should compile the shared runtime once per verified toolchain and target, then measure clean builds, incremental edits and reproducible output. Cached artifacts need a trusted origin and a key covering source, target, toolchain, options and runtime ABI.
+The default one-shot command recompiles the generated functions together with runtime support on every native build. Dropping Rust optimisation to level zero cut the median build to 667 ms and increased process time from 52 to 278 ms. The default is unchanged. The [session probe](../benchmarks/build/session.py) measures opt-in reuse of a previously compiled application image. The nightly report stores first, edited and structurally changed builds in `session.json`. Cached artifacts need a trusted origin and a key covering source, target, toolchain, options and runtime ABI.
 
 ### Reproduce the comparison
 

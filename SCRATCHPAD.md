@@ -22,6 +22,10 @@ The [latest copy on GitHub](https://github.com/orimovo/kscript-lang/blob/main/SC
 
 ## Current handoff · 15 December 2026
 
+### STATIC-1 · Runtime and delivery · 15 December
+
+The formatting change at `4468821` cleared both prior VM timing misses on static Linux x64. The 49 existing ceilings passed on the dedicated host at `c461e22`. Two separate 30-round series led Go on all seven fresh-process workloads on each execution path, including p95. The application target for session timings there was the host default. The release runner now passes `--target` explicitly for all application builds. Recheck with `sh benchmarks/build/musl.sh` before comparing sessions. First and structural builds still compile all generated functions. Future work on native build time must include those costs.
+
 ### HOST-1 · Compiler and tooling · MCP verified at `b6ad34c`
 
 `cargo test --locked --features mcp --test mcp --bin kscript` covers the reusable host and source package. The installed command uses the bundled copy. Never substitute a project source dependency for the executable service. The first benchmark follow-up at `1abd03e` removed 200,000 temporary allocations in the text workload. Reproduce with `python3 -B tools/performance.py`. The Go text gap remains open.

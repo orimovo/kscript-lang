@@ -105,10 +105,12 @@ def package(bin_dir, production):
     return data
 
 
-def setup(bin_dir, dest, production):
+def setup(bin_dir, dest, production, target=None):
     # All compilation happens on the publisher's builder. Every runtime file
     # travels inside the checked executable, including offline development tools.
     flags = ["rustc", "--edition=2024", "-Dwarnings", str(ROOT / "tools/setup.rs")]
+    if target:
+        flags.extend(["--target", target])
     if production:
         flags.extend(["--cfg", "production"])
     env = dict(os.environ, KSCRIPT_RELEASE_CATALOG=str(CATALOG), KSCRIPT_IDE_VSIX=str(EXTENSION), KSCRIPT_CLI=str((bin_dir / CLI).resolve()),
@@ -134,14 +136,17 @@ def main():
     parser.add_argument("--bin-dir", type=Path, default=Path("target/release"))
     parser.add_argument("--output", type=Path, default=Path("target/dist"))
     parser.add_argument("--production", action="store_true", help="Package the feature-free CLI only")
+    parser.add_argument("--target", choices=["x86_64-unknown-linux-musl"])
     args = parser.parse_args()
+    if args.target and (not args.production or archive_name(True) != "kscript-linux-x64-prod.zip"):
+        parser.error("The static target requires Linux x64 production packaging")
     name = archive_name(args.production)
     data = package(args.bin_dir, args.production)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / name).write_bytes(data)
     print(f"{sha256(data).hexdigest()}  {name}")
     installer = name.replace("kscript-", "kscript-setup-").removesuffix(".zip") + EXE
-    setup(args.bin_dir, args.output / installer, args.production)
+    setup(args.bin_dir, args.output / installer, args.production, args.target)
 
 
 if __name__ == "__main__":

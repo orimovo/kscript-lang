@@ -59,10 +59,12 @@ impl Workspace {
                 .unwrap_or_default()
                 .as_nanos()
         ));
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&dir).map_err(|e| e.to_string())?;
+        let created =
+            std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(&dir);
+        #[cfg(not(unix))]
+        let created = fs::create_dir(&dir);
+        created.map_err(|e| e.to_string())?;
         Ok(Self(dir))
     }
 }
@@ -82,7 +84,11 @@ fn compile(
 ) -> Result<(), String> {
     let mut cmd = Command::new("rustc");
     if musl {
-        cmd.arg("--target=x86_64-unknown-linux-musl");
+        cmd.args([
+            "--target=x86_64-unknown-linux-musl",
+            "-C",
+            "linker=rust-lld",
+        ]);
     }
     if library {
         cmd.args(["--crate-type=rlib", "--crate-name", "kscript_image"]);

@@ -141,7 +141,7 @@ C++ offers direct access to the [LLVM C++ APIs](https://llvm.org/docs/Programmer
 
 ## Native build sessions
 
-`kscript build app.kscript --out app` makes a fully optimized one-shot executable. On Linux x64 you can append `--target x86_64-unknown-linux-musl` for a static Linux executable when that Rust target is installed. The KScript installer and ordinary script execution need no Rust toolchain.
+`kscript build app.kscript --out app` makes a fully optimized one-shot executable. On Linux x64 you can append `--target x86_64-unknown-linux-musl` for a static Linux executable when that Rust target and the Rust toolchain’s bundled `rust-lld` linker are installed. The KScript installer and ordinary script execution need no Rust toolchain.
 
 For an editor or watcher, start one `kscript build app.kscript --session` process and send a JSON object per line on standard input. Each line requests a fresh output path. Wait for its one-line JSON result before updating sources for the next build. Close input to end the session.
 

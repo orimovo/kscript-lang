@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: orimovo/kscript-libraries/.github/actions/catalog@181216a77028fd56d7a34bb769412dc657b48afa
+      - uses: orimovo/kscript-libraries/.github/actions/catalog@4e42eca87a30ae5d9a40380d0c8edc184275b075
 
   package:
     needs: catalog
@@ -29,9 +29,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Build and package static Linux x64 production
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          target=x86_64-unknown-linux-musl
+          rustup target add "$target"
+          cargo build --locked --release --no-default-features --bin kscript --target "$target"
+          python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
+          for binary in "target/$target/release/kscript" dist/kscript-setup-linux-x64-prod; do
+            readelf -l "$binary" > "$RUNNER_TEMP/segments"
+            if grep -q INTERP "$RUNNER_TEMP/segments"; then exit 1; fi
+          done
       - name: Build production
+        if: matrix.os != 'ubuntu-24.04'
         run: cargo build --locked --release --no-default-features --bin kscript
       - name: Package production
+        if: matrix.os != 'ubuntu-24.04'
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - name: Build developer tools
         run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide --bins

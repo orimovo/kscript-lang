@@ -22,11 +22,31 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 
 Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the [latest stable libraries](https://github.com/orimovo/kscript-libraries/releases/latest). Use `--production` or `-Production` for the minimal CLI without those downloads.
 
-The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.3` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
+The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.4` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
 
-The POSIX bootstrap can also run from a local file with curl or wget and a system SHA-256 tool. Windows uses PowerShell and system libraries. For a machine without these utilities, download and verify the appropriate `kscript-setup-OS-CPU-PROFILE` file on a trusted machine, transfer it and run it directly. Windows files end in `.exe`. On Unix mark the file executable using `chmod +x`. Linux builds currently target glibc. The OS and CPU must match.
+The POSIX bootstrap can also run from a local file with curl or wget and a system SHA-256 tool. Windows uses PowerShell and system libraries. For a machine without these utilities, download and verify the appropriate `kscript-setup-OS-CPU-PROFILE` file on a trusted machine, transfer it and run it directly. Windows files end in `.exe`. On Unix mark the file executable using `chmod +x`. The Linux x64 production CLI and its native installer use static musl. The developer CLI and Linux ARM64 packages use glibc. The OS and CPU must match.
 
 The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override it. Run the printed PATH command in your shell. Repeat to update. The installer verifies the staged version and profile before replacing its managed bin directory. It preserves unrelated configuration, rejects linked or unmanaged bin directories and restores the prior installation on a failed promotion. Stop busy executables before upgrading on Windows.
+
+## Try the calendar, CSV and query libraries
+
+With 0.1.4 or newer, select [catalogue 13.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog/13.1) to try the release candidates. This selects the entire catalogue, including the HTTP release candidate. The ordinary online install keeps the stable catalogue. Production needs no catalogue to run an application with local dependencies.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/v0.1.4/install.sh | sh -s -- --libraries-tag catalog/13.1
+```
+
+In PowerShell use `-LibrariesTag catalog/13.1`. After setting PATH, try these commands in a fresh directory.
+
+```sh
+kscript new --app calendar-demo
+cd calendar-demo
+kscript lib add kscript/calendar@rc
+kscript lib add kscript/csv
+kscript lib add kscript/query@rc
+```
+
+See the [calendar program](https://github.com/orimovo/kscript-libraries/blob/4e42eca87a30ae5d9a40380d0c8edc184275b075/examples/calendar/main.kscript) and [CSV and query round trip](https://github.com/orimovo/kscript-libraries/blob/4e42eca87a30ae5d9a40380d0c8edc184275b075/examples/codecs/main.kscript). Run `kscript lock main.kscript` after choosing imports, then `kscript run main.kscript --locked`.
 
 ## Select a profile
 
@@ -57,7 +77,7 @@ The installed command checks its installation root for user-wide tool declaratio
 
 ## How the developer package is built
 
-The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/181216a77028fd56d7a34bb769412dc657b48afa/.github/actions/catalog) builds the IDE extension and collects 19 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
+The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/4e42eca87a30ae5d9a40380d0c8edc184275b075/.github/actions/catalog) builds the IDE extension and collects 22 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
 
 The online bootstrap downloads `kscript-libraries-v1.json` and `kscript-ide.vsix` from the latest stable library release. Use `--libraries-tag catalog/NUMBER.ATTEMPT` or `-LibrariesTag catalog/NUMBER.ATTEMPT` with a tag from [library releases](https://github.com/orimovo/kscript-libraries/releases) to pin that channel separately. A compiler tag alone pins only the CLI. For a fully offline installation use the native setup file directly.
 

@@ -11,7 +11,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "benchmarks"))
-from peers.run import execute, measure, summary
+from peers.run import target_args, execute, measure, summary
 
 NAMES = ("kim", "joan_01", "my.team-7", "abcdefghijklmnopqrst")
 ANSWER = str(sum(i + 1 + len(NAMES[i % 4]) + j for i in range(10000) for j in range(10)))
@@ -42,7 +42,7 @@ def verify_bindings(cli, source, inside):
         raise ValueError(f"Unexpected placement of refinement checks in {source.name}")
 
 
-def benchmark(tmp, cli, samples, *, php=("php",)):
+def benchmark(tmp, cli, samples, *, php=("php",), target=None):
     script = HERE / "main.kscript"
     control = tmp / "repeated.kscript"
     control.write_text(repeated(script.read_text(encoding="utf-8")), encoding="utf-8")
@@ -68,7 +68,7 @@ def benchmark(tmp, cli, samples, *, php=("php",)):
             command = ["go", "build", "-o", app, source]
         else:
             verify_bindings(cli, source, source == control)
-            command = [cli, "build", source, "--out", app]
+            command = [cli, "build", source, "--out", app, *target_args(target)]
             runs[engine.replace("native", "vm")] = [cli, "run", source]
         builds[engine] = {"elapsed_ns": execute(command)[0], "artifact_bytes": app.stat().st_size}
         runs[engine] = [app]

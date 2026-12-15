@@ -101,7 +101,16 @@ def summary(data):
     }
 
 
-def benchmark(directory, cli, samples, fixtures=None, *, php=("php",)):
+def add_target(parser):
+    parser.add_argument("--target", choices=["x86_64-unknown-linux-musl"],
+                        help="Target for standalone KScript applications")
+
+
+def target_args(target):
+    return ["--target", target] if target else []
+
+
+def benchmark(directory, cli, samples, fixtures=None, *, php=("php",), target=None):
     def portable_command(command):
         return [str(x).replace(str(directory), "$TMP").replace(str(ROOT), "$ROOT")
                 if x != cli else "$KSCRIPT" for x in command]
@@ -118,7 +127,7 @@ def benchmark(directory, cli, samples, fixtures=None, *, php=("php",)):
         script = folder / "main.kscript"
         builds = {
             "go": ["go", "build", "-o", go, folder / "main.go"],
-            "kscript_native": [cli, "build", script, "--out", native],
+            "kscript_native": [cli, "build", script, "--out", native, *target_args(target)],
         }
         build_ms = {engine: execute(cmd)[0] / 1e6 for engine, cmd in builds.items()}
         commands[name] = {
