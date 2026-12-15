@@ -2,6 +2,19 @@
 
 [Plan](../README.md) · [Compiler](compiler.md) · [LLM evaluations](llm.md)
 
+## Nightly performance requests
+
+The [benchmark agent](../benchmarks/agent.py) runs [nightly at 03:37 UTC and on demand](../.github/workflows/competition.yml). It checks output before accepting a time. Five workloads compare the VM and standalone executable with Go and PHP. They cover startup, two integer loop sizes, repeated text extraction and validated IDs. The runner alternates the order and records versions, source hashes, raw samples, medians and p95. Build time, HTTP and long-running server memory require their own experiments.
+
+```sh
+cargo build --release --locked --no-default-features
+python3 -B benchmarks/agent.py --samples 30
+```
+
+Open `target/competition/competition.md` for the work list and `competition.json` for the data. In CI use the job summary or download the `competition-<commit>` artifact. A slower median creates a request with the workload, backend, peer, size of gap and investigation target. Repeat small or noisy differences before optimisation. Close a request after two independent 30-round runs on the same host meet or beat the peer while preserving outputs and release budgets. Each report describes that run. It does not send messages, open GitHub issues or automatically close older requests. The fixed release budgets remain blocking.
+
+At `36b6585`, the local run verified 660 timed outputs and 22 preflights. It generated 11 requests in 20 comparisons. The [hosted workflow](https://github.com/orimovo/kscript-lang/actions/runs/49595085336) provides a separate set of timings. Compare results from the same host.
+
 ## Current comparison with Go and PHP
 
 On 15 December 2026 the [measured revision](https://github.com/orimovo/kscript-lang/commit/3bfb5c00f874822558773367bd5f4cb55548aca8) generated checked integer temporaries for bounded arithmetic assignments and short calls. It also shared immutable strings over 22 bytes. These results precede the subsequent tool and package changes. Medians cover 30 fresh processes with checked results on a shared Linux x86-64 i9-11950H, Rust 1.91.1, Python 3.14.4 and a warm filesystem. VM measurements include loading, compilation and JSON.

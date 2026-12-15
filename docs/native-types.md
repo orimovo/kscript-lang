@@ -13,6 +13,27 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+## Additional checked types
+
+```kscript
+let release: semver = "v1.4.2-beta.1"
+let visitor: ip = "192.168.0.12"
+let subnet: cidr = "192.168.0.0/24"
+let key: hex = "0x00ff"
+let label: slug = "order-by-id"
+let port: port = 443
+let address: mac = "001a.2B3C.4d5e"
+assert(visitor in subnet)
+echo release->bump("patch")
+echo key->toNumber()
+echo label.words->join(" ")
+echo "{address} {port}"
+```
+
+The [domain tests](../tests/native.rs) check static and runtime diagnostics, completion and both execution paths. Semantic versions compare numeric components and prereleases, ignoring build metadata for loose equality. Components and hex conversion must fit checked signed 64-bit integers. IP addresses are pure values. They grant no network access. CIDR normalises host bits, supports both IP families and reports network, last address, prefix and size. IP subtraction checks family and distance. Ports range from 1 to 65535. Slugs use lowercase ASCII words or digits separated by single hyphens. The MAC parser accepts 12 hexadecimal digits with optional separators.
+
+Use typed strings for these values. Unquoted forms, all upstream native list operations and CIDR iteration remain open. The [paired examples](../examples/compatibility/cases.json) cover a subset of the upstream APIs.
+
 ## Declare a native refinement today
 
 A refinement adds checks to an existing representation. This example runs in the VM and as a standalone program. It is a shorter version of the [executable example](../examples/refinements.kscript).

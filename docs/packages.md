@@ -84,9 +84,9 @@ flowchart TD
 
 ### Install and select tools
 
-From a trusted checkout, build the development toolchain with `cargo build --locked --release --features fmt,mcp --bins`. For a user-wide install use `cargo install --locked --path . --features fmt,mcp --root "$HOME/.kscript"`. This installs the CLI and its formatter in `~/.kscript/bin`. Use that CLI on your PATH. A CI installation can select only `fmt`. The default production build needs neither feature.
+From a trusted checkout, build the development toolchain with `cargo build --locked --release --features fmt,mcp --bins`. Use the [side-by-side installer](install.md) to keep the original C# command. Substitute `kscript-lang` for `kscript` in these examples when using the installed CLI. A CI installation can select only `fmt`. The default production build needs neither feature.
 
-An absolute `KSCRIPT_HOME` overrides the user configuration directory. The CLI uses the current directory's manifest for tool declarations. If there is no manifest there it checks the user's `~/.kscript/kscript.json`. To enable user-wide tools, put the [starter declarations](../examples/starter/kscript.json) there and run `kscript lib get --global`. A local project takes precedence even when its pin is invalid or omitted. Application imports never search user-wide tools. Keep the installation directory trusted.
+An absolute `KSCRIPT_HOME` overrides the user configuration directory. The CLI uses the current directory's manifest for tool declarations. If there is no manifest there, the installed `kscript-lang` checks its installation root, normally `~/.kscript-lang/kscript.json`. A development build named `kscript` still uses `~/.kscript/kscript.json`. To enable user-wide tools, put the [starter declarations](../examples/starter/kscript.json) there and run `kscript lib get --global`. A local project takes precedence even when its pin is invalid or omitted. Application imports never search user-wide tools. Keep the installation directory trusted.
 
 | Command | Where it runs |
 | --- | --- |

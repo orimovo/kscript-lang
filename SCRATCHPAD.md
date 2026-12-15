@@ -22,6 +22,10 @@ The [latest copy on GitHub](https://github.com/orimovo/kscript-lang/blob/main/SC
 
 ## Current handoff · 15 December 2026
 
+### PARITY-1 · Compiler and delivery · Integrated at `36b6585`
+
+Run the [paired suite](docs/status.md#reference-inventory-and-migration) with a clean `6e7ff412` reference. All 17 selected outputs and seven mapped failures agreed locally. The [helper regressions](tests/methods.rs) caught repeated completion entries for overloaded calls and the loss of typed money list methods. The [native tests](tests/native.rs) cover item limits, depth and overflow. Preserve the 32-byte value ceiling. The live installer fetched the pinned public revision into a disposable Linux directory and ran the versions example. The delivery owner should test signed distributions separately from these source installations.
+
 ### WAVE-2 · Parallel implementation · Integrated on Linux
 
 The milestone owners delivered the inventory, completion, copy controls, graph inspection, UUID support, issue policy example and preview rehearsal. See [progress](PROGRESS.md) for tests and remaining work. The coordinator verified all 41 Linux budgets with `python3 -B tools/performance.py`. The performance owner should retain the [trial and follow-up](docs/performance.md#what-changed-ram-and-time) when investigating the remaining 6.2% native interpolation cost and the 6.5× time for a million square calls compared with Go.

@@ -23,7 +23,17 @@ The CI workflow aggregates the quick, reference, platform and [performance](perf
 
 ### Reference inventory and migration
 
-The [inventory](../tests/compatibility/inventory.json) covers 2,017 selected files in 11 groups. It includes 579 sample scripts. The two test projects contain 487 C# files and 45 KScript files. The [ledger](../tests/compatibility/ledger.json) records preserved, changed, deferred and unsupported cases. CI checks the Git pin and hashes the selected files before building C#. A local archive provides no Git identity, so the verifier compares its file groups by digest. Only the three executable reference fixtures above run as part of this check.
+The [inventory](../tests/compatibility/inventory.json) covers 2,017 selected files in 11 groups. It includes 579 sample scripts. The two test projects contain 487 C# files and 45 KScript files. The [ledger](../tests/compatibility/ledger.json) records preserved, changed, deferred and unsupported cases. CI checks the Git pin and hashes the selected files before building C#. A local archive provides no Git identity, so the verifier compares its file groups by digest. The three fixtures above still run separately. To compare the [adapted scripts](../examples/compatibility/cases.json), build the original and run these commands from the new checkout on Linux.
+
+```sh
+cargo build --locked --release
+python3 -B tools/check.py --reference ../reference/KScriptApp/bin/Release/net11.0/KScript \
+  --reference-tree ../reference --kscript target/release/kscript
+```
+
+The [comparison runner](../tools/parity.py) checks the pinned inventory before executing the selected scripts. Thirteen unmodified suites run 92 tests in C# alone. The three-way comparison checks 12 adaptations from the tour and ten language suites, four method-guide examples and the [integer library](../examples/mathlib/README.md). Every success must print the expected text including the final newline on C#, the VM and the standalone program. Seven failures have explicit mappings. Invalid types and conflicting arguments can fail during compilation. Runtime assertions must fail on both execution paths.
+
+Each entry in the [manifest](../examples/compatibility/cases.json) identifies its upstream source. The original-dialect scripts extract inputs and functions and replace the C# test harness with print statements. The migrated versions remove sigils, use camelCase and explicit declarations and preserve the checked results. The tour starts its running total at `0.0` because the accumulator receives fractional values. Run `kscript-lang examples/compatibility/tour.kscript` from this checkout to try it. Partial extracts do not establish suite-wide parity.
 
 ## Milestone 1 prototype
 
@@ -61,7 +71,7 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 | `new --lib NAME DIR`, `lock FILE` | Create a source library or deliberately refresh its consumer’s dependency lock |
 | `bench FILE` | One warmup and nine executions of the same compiled VM program, with output checks |
 
-The CLI emits JSON. Exit codes are 0 for success, 2 for invocation or input errors and 3 for diagnostics. Spans use zero-based UTF-8 bytes with exclusive ends. `describe` and the read-only `mcp` stdio resource `kscript://language/calls` share catalogue metadata. Run `cargo run --locked --` before a command when developing from source. A trailing `--locked` on KScript execution requires the application's lock. The Cargo option applies to the Rust toolchain dependencies.
+Direct invocation of a `.kscript` file prints plain output. Append `--json` for structured results. Explicit subcommands such as `run` use JSON. Exit codes are 0 for success, 2 for invocation or input errors and 3 for diagnostics. Spans use zero-based UTF-8 bytes with exclusive ends. `describe` and the read-only `mcp` stdio resource `kscript://language/calls` share catalogue metadata. Run `cargo run --locked --` before a command when developing from source. A trailing `--locked` on KScript execution requires the application's lock. The Cargo option applies to the Rust toolchain dependencies.
 
 User-defined [native refinements](native-types.md#declare-a-native-refinement-today) support integer, handle and string bases. Use `describe FILE` to inspect their canonical rules. The [example](../examples/refinements.kscript) and [tests](../tests/refinements.rs) cover literal folding, dynamic inputs, reuse and transformations.
 
