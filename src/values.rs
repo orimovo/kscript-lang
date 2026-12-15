@@ -680,7 +680,7 @@ impl Val {
             (Map(xs), Str(k)) => xs.get(k).cloned(),
             _ => None,
         }
-        .ok_or("KS_INDEX".into())
+        .ok_or_else(|| "KS_INDEX".into())
     }
 
     pub fn method(self, name: &str, args: Vec<Self>) -> ValueResult {

@@ -941,9 +941,19 @@ impl Compiler<'_, '_> {
                 "any"
             }
             E::Property(v, name, optional) => {
-                let t = self.expr(v)?;
                 let key = self.key(name);
-                self.emit(Op::Field(key, *optional));
+                let t = if let E::Name(local) = &v.kind {
+                    let field = self.at;
+                    self.at = span(v);
+                    let binding = self.find(local)?;
+                    self.at = field;
+                    self.emit(Op::LocalField(binding.slot, key, *optional));
+                    binding.kind
+                } else {
+                    let t = self.expr(v)?;
+                    self.emit(Op::Field(key, *optional));
+                    t
+                };
                 if t.ends_with('?') && !optional {
                     return Err(err(
                         "KS_NULLABLE",

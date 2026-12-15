@@ -66,6 +66,9 @@ pub fn emit(program: &Program) -> crate::Result<String> {
             }
             terminates = matches!(op, Op::Return | Op::Jump(_) | Op::Halt);
             writeln!(source, "s.tick({id},{pc})?;").unwrap();
+            if matches!(op, Op::LocalField(..)) {
+                writeln!(source, "s.tick({id},{pc})?;").unwrap();
+            }
             instruction(&mut source, program, op);
             if source.len() > 16 * 1024 * 1024 {
                 return Err(
@@ -98,6 +101,10 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
+        LocalField(slot, k, optional) => format!(
+            "runtime::local_field(&s.locals[base+{slot}], {}, {optional}, s.stack.len())?",
+            string(k)
+        ),
         Field(k, optional) => format!(
             "{{let v=s.pop()?; if {optional} && v==Val::Null{{v}}else{{v.field({})?}}}}",
             string(k)

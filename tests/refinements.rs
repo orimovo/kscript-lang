@@ -315,3 +315,27 @@ fn tools_report_the_same_normalized_rules() {
     assert_eq!(login["min"], 3);
     assert_eq!(login["not"], json!(["@admin", "@root"]));
 }
+
+#[test]
+fn direct_field_reads_borrow_locals_and_preserve_optional_access() {
+    let script = Script::new(
+        r#"
+fn length(text: string): int => text.length
+let user = @Joan
+let absent: handle? = null
+echo user.name
+echo absent?.name
+echo length("é🦀")
+echo [user][0].name
+"#,
+    );
+    let code = script.invoke("bytecode", &[], 0);
+    let operations = code["bodies"][0]["instructions"].as_array().unwrap();
+    assert!(
+        operations
+            .iter()
+            .any(|op| op["op"].as_str().unwrap().starts_with("LocalField("))
+    );
+    script.parity(Ok("joan\nnull\n2\njoan"));
+    Script::new("let items = [1]\necho items[1]").parity(Err("KS_INDEX"));
+}

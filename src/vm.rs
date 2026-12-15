@@ -21,6 +21,7 @@ pub enum Op {
     Join(usize),
     Index,
     Field(usize, bool),
+    LocalField(usize, usize, bool),
     Method(usize, usize),
     Unary(usize),
     Binary(usize),
@@ -95,7 +96,9 @@ impl Program {
         }
         let strings = &self.strings;
         let mut ops = &self.bodies[0].ops;
-        for _ in 0..runtime::STEPS {
+        let mut remaining = runtime::STEPS;
+        while remaining > 0 {
+            remaining -= 1;
             if stack.len() > 65_536 {
                 return Err(LIMIT.into());
             }
@@ -132,6 +135,16 @@ impl Program {
                 Index => {
                     let idx = pop!();
                     pop!().index(&idx)?
+                }
+                LocalField(slot, key, optional) => {
+                    // This fuses a Load with a Field. Charge both steps.
+                    remaining = remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
+                    runtime::local_field(
+                        &locals[f.base + slot],
+                        &strings[key],
+                        optional,
+                        stack.len(),
+                    )?
                 }
                 Field(k, optional) => {
                     let v = pop!();

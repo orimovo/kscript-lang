@@ -11,6 +11,16 @@ pub fn boolean(v: &Val) -> Result<bool, String> {
         _ => Err("KS_EXPECT_BOOL".into()),
     }
 }
+pub fn local_field(value: &Val, key: &str, optional: bool, depth: usize) -> Result<Val, String> {
+    // The unfused Load would have pushed the receiver before Field.
+    if depth >= 65_536 {
+        return Err(LIMIT.into());
+    }
+    if optional && matches!(value, Val::Null) {
+        return Ok(Val::Null);
+    }
+    value.field(key)
+}
 pub fn echo(out: &mut String, v: Val) -> Result<(), String> {
     let text = v.checked_text()?;
     if out.len() + text.len() + 1 > MAX_BYTES {
