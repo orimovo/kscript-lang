@@ -1,5 +1,6 @@
 //! KScript syntax. Spans use zero-based byte offsets and exclusive ends.
 use serde_json::{Value, json};
+use std::{fs::File, io::Read, path::Path};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {
@@ -1017,12 +1018,27 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Read a single source for tooling without resolving the project's imports.
+pub fn read(file: &Path) -> Result<String> {
+    const MAX_BYTES: usize = 4 * 1024 * 1024;
+    let mut text = String::new();
+    File::open(file)
+        .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_string(&mut text))
+        .map_err(|_| json!({"code":"KS_INPUT","message":"Cannot read UTF-8 source"}))?;
+    if text.len() > MAX_BYTES {
+        return Err(json!({"code":"KS_LIMIT"}));
+    }
+    Ok(text)
+}
+
 pub fn parse(source: &str) -> Result<Vec<Stmt>> {
     Parser::new(source, 0, 0)?.statements(true)
 }
 
 /// Keep literal spelling and comments. Block and operator spacing comes from
 /// the parser, since '{', '-' and '(' have several grammatical roles.
+#[cfg(any(test, feature = "fmt"))]
+#[allow(dead_code)] // Only the formatter binary and parser tests call this.
 pub fn format(source: &str) -> Result<String> {
     let mut parser = Parser::new(source, 0, 0)?;
     parser.statements(true)?;

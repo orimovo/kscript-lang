@@ -31,6 +31,7 @@ impl Project {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
         command
             .current_dir(&self.0)
+            .env("KSCRIPT_HOME", self.0.join("empty-home"))
             .env_remove("KSCRIPT_ENV")
             .args(args);
         command
@@ -116,7 +117,7 @@ fn invalid_declarations_are_rejected_before_linkage_is_checked() {
     let project = Project::new();
     for manifest in [
         MANIFEST.replace("0.1.0", "0.2.0"),
-        MANIFEST.replace("devDependencies", "dependencies"),
+        MANIFEST.replace("devDependencies", "undeclaredTools"),
         MANIFEST.replace(r#""version""#, r#""version":"latest","version""#),
         MANIFEST.replace("1,", r#"1,"hooks":{},"#),
     ] {

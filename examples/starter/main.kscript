@@ -1,0 +1,2 @@
+let user: handle = "@Joan"
+echo "Hello {user.name}"

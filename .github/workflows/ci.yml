@@ -58,7 +58,8 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked
       - run: cargo test --locked -p kscript-mcp
-      - run: cargo test --locked --features mcp --test mcp
+      - run: cargo test --locked --features mcp,fmt --test mcp --test formatter --test profiles
+      - run: cargo test --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json
       - run: cargo build --locked --release --no-default-features

@@ -87,10 +87,6 @@ fn typed_properties_and_offsets() {
         );
         let s = Script::new(&src);
         assert_eq!(s.run(), "Joan.Smith\nexample.com");
-        assert_eq!(
-            s.call("fmt", &[], 0)["formatted"],
-            src.replace("\r\n", "\n")
-        );
         let start = src.rfind("domain").unwrap();
         assert_eq!(
             s.call("complete", &[&(start + 2).to_string()], 0),

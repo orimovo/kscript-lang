@@ -5,9 +5,15 @@ resolver = "3"
 
 [package]
 name = "kscript"
+default-run = "kscript"
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+[[bin]]
+name = "kscript-fmt"
+path = "src/bin/kscript-fmt.rs"
+required-features = ["fmt"]
 
 [dependencies]
 kscript-mcp = { path = "libraries/kscript-mcp", version = "=0.1.0", optional = true }
@@ -23,5 +29,6 @@ unsafe_code = "forbid"
 
 [features]
 default = []
+fmt = []
 mcp = ["dep:kscript-mcp"]
 stats_alloc = ["dep:stats_alloc"]

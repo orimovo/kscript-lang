@@ -76,8 +76,9 @@ def smoke(data):
         )
         info = json.loads(context.stdout)["result"]
         if (info.get("environment") != "prod" or "mcp" not in info["commands"]
-                or info["toolLibraries"]["kscript/mcp"]["linked"] is not False):
-            raise ValueError("Production preview must exclude the MCP library")
+                or info["toolLibraries"]["kscript/mcp"]["linked"] is not False
+                or info["toolLibraries"]["kscript/fmt"]["dispatch"] is not False):
+            raise ValueError("Production preview must exclude the MCP library and formatter")
         run = subprocess.run(
             [cli, "run", EXAMPLE.name], cwd=root, capture_output=True, check=True, timeout=15, env=env,
         )

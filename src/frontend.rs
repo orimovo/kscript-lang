@@ -72,7 +72,7 @@ pub fn catalog() -> Value {
         })).collect();
         json!({"name":s.name,"parameters":params,"effects":s.effects})
     }).collect();
-    json!({"schemaVersion":1,"dialect":"kscript","calls":calls,"types":crate::values::TYPES,"properties":crate::values::FIELDS,"methods":crate::values::METHODS,"nativeTypes":[{"name":"email","fields":crate::email::FIELDS,"subset":"ASCII"}]})
+    json!({"schemaVersion":1,"dialect":"kscript","calls":calls,"types":crate::values::TYPES,"properties":crate::values::FIELDS,"methods":crate::values::METHODS,"nativeTypes":[{"name":"email","fields":crate::email::FIELDS,"subset":"ASCII"},{"name":"uuid","fields":crate::values::FIELDS.iter().filter_map(|&(kind,field,_)| (kind=="uuid").then_some(field)).collect::<Vec<_>>(),"subset":"versions 1 to 8 plus nil and max"}]})
 }
 
 #[derive(Debug)]

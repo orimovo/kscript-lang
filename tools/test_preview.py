@@ -71,7 +71,7 @@ class PreviewTests(unittest.TestCase):
         data = preview.verify(self.output)
         self.binary.write_bytes(b"changed after verification")
         output = b'{"schemaVersion":1,"result":{"output":"example.com"}}'
-        context = b'{"result":{"environment":"prod","commands":["mcp"],"toolLibraries":{"kscript/mcp":{"linked":false}}}}'
+        context = b'{"result":{"environment":"prod","commands":["mcp"],"toolLibraries":{"kscript/mcp":{"linked":false},"kscript/fmt":{"dispatch":false}}}}'
 
         def execute(command, cwd, **options):
             self.assertEqual(options["env"]["KSCRIPT_ENV"], "prod")
@@ -89,6 +89,8 @@ class PreviewTests(unittest.TestCase):
             output = b'{"schemaVersion":1,"result":{"output":"wrong"}}'
             with self.assertRaisesRegex(ValueError, "smoke result"):
                 preview.smoke(data)
-            context = context.replace(b"false", b"true")
-            with self.assertRaisesRegex(ValueError, "exclude the MCP"):
-                preview.smoke(data)
+            baseline = context
+            for field in (b'"linked":', b'"dispatch":'):
+                context = baseline.replace(field + b"false", field + b"true")
+                with self.assertRaisesRegex(ValueError, "exclude the MCP"):
+                    preview.smoke(data)

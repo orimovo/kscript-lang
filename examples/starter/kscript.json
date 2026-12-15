@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "dependencies": {
+    "kscript/mcp": { "version": "0.1.0", "labels": ["dev", "local"] },
+    "kscript/fmt": { "version": "0.1.0", "labels": ["dev", "ci"] }
+  }
+}

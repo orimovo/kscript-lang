@@ -23,6 +23,10 @@ pub struct Module {
 type Result<T> = std::result::Result<T, Value>;
 const MANIFEST: &str = "kscript.json";
 const MCP: &str = "kscript/mcp";
+const FMT: &str = "kscript/fmt";
+const SELECTION: &str = "kscript.libs.lock";
+const DEV_LABELS: [&str; 2] = ["dev", "local"];
+const FMT_LABELS: [&str; 2] = ["dev", "ci"];
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 fn error(code: &str, message: &str) -> Value {
@@ -137,26 +141,90 @@ struct Package {
     name: Option<String>,
     root: PathBuf,
     entry: PathBuf,
-    dependencies: BTreeMap<String, String>,
-    dev_dependencies: BTreeMap<String, String>,
-    mcp: bool,
+    dependencies: BTreeMap<String, Dependency>,
     dependency_roots: BTreeSet<PathBuf>,
+}
+
+type Labels = BTreeSet<String>;
+
+struct Dependency {
+    // Only source libraries have a local path. Tools never enter a source graph.
+    path: Option<String>,
+    labels: Labels,
+}
+
+impl Dependency {
+    fn dev_only(&self) -> bool {
+        self.labels
+            .iter()
+            .any(|label| matches!(label.as_str(), "dev" | "local" | "ci"))
+    }
+
+    fn parse(id: &str, value: &Value, dev: bool, application: bool) -> Result<Self> {
+        let fields = value.as_object().ok_or_else(manifest_error)?;
+        let explicit = fields.get("labels");
+        if fields.len() != 1 + usize::from(explicit.is_some()) {
+            return Err(manifest_error());
+        }
+        let mut labels = match explicit {
+            Some(values) => parse_labels(values).ok_or_else(manifest_error)?,
+            None => Labels::new(),
+        };
+        if dev {
+            labels.extend(DEV_LABELS.map(str::to_owned));
+        }
+        let path = if matches!(id, MCP | FMT) {
+            if !application || value["version"] != "0.1.0" {
+                return Err(manifest_error());
+            }
+            if explicit.is_none() {
+                let defaults = if id == MCP { DEV_LABELS } else { FMT_LABELS };
+                labels.extend(defaults.map(str::to_owned));
+            }
+            None
+        } else {
+            if !identity(id) {
+                return Err(manifest_error());
+            }
+            let path = value["path"].as_str().ok_or_else(manifest_error)?;
+            let path = path.strip_prefix("./").unwrap_or(path);
+            if !local_path(path) {
+                return Err(denied());
+            }
+            Some(path.to_owned())
+        };
+        Ok(Self { path, labels })
+    }
+}
+
+fn identifier_part(part: &str) -> bool {
+    !part.is_empty()
+        && !part.starts_with('-')
+        && !part.ends_with('-')
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn identity(name: &str) -> bool {
     let Some((owner, package)) = name.split_once('/') else {
         return false;
     };
-    name != MCP
+    !matches!(name, MCP | FMT)
         && owner != "std"
-        && [owner, package].iter().all(|part| {
-            !part.is_empty()
-                && !part.starts_with('-')
-                && !part.ends_with('-')
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
+        && identifier_part(owner)
+        && identifier_part(package)
+}
+
+fn parse_labels(value: &Value) -> Option<Labels> {
+    let mut labels = Labels::new();
+    for label in value.as_array()? {
+        let text = label.as_str()?;
+        if !identifier_part(text) || !labels.insert(text.to_owned()) {
+            return None;
+        }
+    }
+    Some(labels)
 }
 
 // serde_json keeps the last occurrence of a repeated key. Count object
@@ -193,12 +261,19 @@ impl Package {
             root,
             entry,
             dependencies: BTreeMap::new(),
-            dev_dependencies: BTreeMap::new(),
-            mcp: false,
             dependency_roots: BTreeSet::new(),
         };
-        if expected.is_none() && !has_manifest(&package.root)? {
-            return Ok(package);
+        if expected.is_none() {
+            // The user-wide installation can be absent. Never follow a link
+            // in place of the project directory to read or publish a selection.
+            match package.root.symlink_metadata() {
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(package),
+                Ok(_) if regular(&package.root)?.is_dir() => {}
+                _ => return Err(denied()),
+            }
+            if !has_manifest(&package.root)? {
+                return Ok(package);
+            }
         }
         let path = package.root.join(MANIFEST);
         let text = read(&path, &mut (64 * 1024)).map_err(|e| at(e, &path, None))?;
@@ -256,38 +331,38 @@ impl Package {
                 continue;
             };
             for (id, declaration) in deps.as_object().ok_or_else(manifest_error)? {
-                if dev && id == MCP && declaration == &json!({"version":"0.1.0"}) {
-                    self.mcp = true;
-                    continue;
-                }
-                if !identity(id)
-                    || self.dependencies.contains_key(id)
-                    || declaration.as_object().is_none_or(|v| v.len() != 1)
-                {
+                let dependency = Dependency::parse(id, declaration, dev, expected.is_none())?;
+                if self.dependencies.contains_key(id) {
                     return Err(manifest_error());
                 }
-                let path = declaration["path"].as_str().ok_or_else(manifest_error)?;
-                let path = path.strip_prefix("./").unwrap_or(path);
-                let root = self.root.join(path);
-                // Reserve both scopes without probing any dependency. A library
-                // must never contain a dev root or be nested inside one.
-                if !local_path(path)
-                    || (dev
-                        && (root.ancestors().any(|p| self.dependency_roots.contains(p))
-                            || self
-                                .dependency_roots
-                                .range(root.clone()..)
-                                .next()
-                                .is_some_and(|other| other.starts_with(&root))))
-                    || !self.dependency_roots.insert(root)
+                if let Some(path) = &dependency.path
+                    && !self.dependency_roots.insert(self.root.join(path))
                 {
                     return Err(denied());
                 }
-                if dev {
-                    self.dev_dependencies.insert(id.clone(), path.to_owned());
-                } else {
-                    self.dependencies.insert(id.clone(), path.to_owned());
-                }
+                self.dependencies.insert(id.clone(), dependency);
+            }
+        }
+        // Reserve labelled roots even when absent or omitted. A second package
+        // cannot reach inside one or make its own root contain one.
+        for dep in self
+            .dependencies
+            .values()
+            .filter(|dep| !dep.labels.is_empty())
+        {
+            let Some(path) = &dep.path else { continue };
+            let root = self.root.join(path);
+            if root
+                .ancestors()
+                .skip(1)
+                .any(|p| self.dependency_roots.contains(p))
+                || self
+                    .dependency_roots
+                    .range(root.clone()..)
+                    .nth(1)
+                    .is_some_and(|other| other.starts_with(&root))
+            {
+                return Err(denied());
             }
         }
         if let Some(id) = expected {
@@ -313,25 +388,138 @@ impl Package {
         }
         Ok(())
     }
+
+    // Only a deliberate lib get may replace a stale selection. Always check
+    // its complete schema before writing, including on a refresh.
+    fn selection(&self, refresh: bool) -> Result<Labels> {
+        let path = self.root.join(SELECTION);
+        if !lock_exists(&path)? {
+            return Ok(Labels::new());
+        }
+        let invalid = || at(error("KS_LOCK", "Invalid kscript.libs.lock"), &path, None);
+        let text = read(&path, &mut (64 * 1024))?;
+        let data: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
+        let hash = data["manifestSha256"].as_str().ok_or_else(invalid)?;
+        if data["schemaVersion"] != 1
+            || data.as_object().is_none_or(|fields| fields.len() != 3)
+            || member_count(&text) != member_count(&data.to_string())
+            || hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(invalid());
+        }
+        let omit = parse_labels(&data["omit"]).ok_or_else(invalid)?;
+        if !refresh && !self.manifest.as_ref().is_some_and(|m| m["sha256"] == hash) {
+            return Err(at(
+                error(
+                    "KS_LOCK_DRIFT",
+                    "Project manifest changed. Review it and run lib get again.",
+                ),
+                &path,
+                None,
+            ));
+        }
+        Ok(omit)
+    }
 }
 
 /// Verify the tool declaration without loading any source libraries.
 pub fn require_mcp(root: &Path) -> Result<()> {
-    if Package::load(root.to_owned(), None, PathBuf::new())?.mcp {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let omit = app.selection(false)?;
+    if app
+        .dependencies
+        .get(MCP)
+        .is_some_and(|dep| dep.labels.is_disjoint(&omit))
+    {
         return Ok(());
     }
     Err(at(
         error(
             "KS_MCP_DEPENDENCY",
-            "Declare kscript/mcp version 0.1.0 in devDependencies",
+            "Declare kscript/mcp version 0.1.0 and include it in the library selection",
         ),
         &root.join(MANIFEST),
         None,
     ))
 }
 
+/// The standalone formatter is available without a project declaration.
+/// A project can still exclude it by its default or explicitly declared labels.
+pub fn check_fmt(root: &Path) -> Result<()> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let omit = app.selection(false)?;
+    let selected = match app.dependencies.get(FMT) {
+        Some(dep) => dep.labels.is_disjoint(&omit),
+        None => !FMT_LABELS.iter().any(|label| omit.contains(*label)),
+    };
+    if !selected {
+        return Err(error(
+            "KS_FMT_OMITTED",
+            "Library selection excludes kscript/fmt",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate the selected local packages before publishing any new selection.
+/// No application entry point, network, package scripts or executable tools
+/// are needed to check the manifests and exported sources.
+pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
+    if omit.iter().any(|label| !identifier_part(label)) {
+        return Err(error(
+            "KS_LABEL",
+            "Use lowercase letters, digits and interior hyphens in labels",
+        ));
+    }
+    let app = Rc::new(Package::load(root.to_owned(), None, PathBuf::new())?);
+    let manifest = app
+        .manifest
+        .as_ref()
+        .ok_or_else(|| at(manifest_error(), &root.join(MANIFEST), None))?;
+    app.selection(true)?;
+    let omit: Labels = omit.iter().cloned().collect();
+    let mut lock = json!({"schemaVersion":1,"manifestSha256":manifest["sha256"],"omit":omit});
+    let text = serde_json::to_string_pretty(&lock).unwrap() + "\n";
+    if text.len() > 64 * 1024 {
+        return Err(error("KS_LOCK", "Library selection too large"));
+    }
+    let mut graph = Graph::new(&app, omit, true, None);
+    let mut queue = VecDeque::from([(Rc::clone(&app), 0)]);
+    let mut selected = BTreeSet::new();
+    let mut omitted = BTreeSet::new();
+    while let Some((owner, depth)) = queue.pop_front() {
+        for (id, dep) in &owner.dependencies {
+            if graph.omitted(id, dep) {
+                omitted.insert(id.clone());
+                continue;
+            }
+            selected.insert(id.clone());
+            if dep.path.is_none() {
+                continue;
+            }
+            let library = graph.library(&owner, id)?;
+            // Visit a library as an import, never as an application. The same
+            // graph accounts for shared imports only once across all roots.
+            graph.visit(&library, library.entry.clone(), depth + 1)?;
+            queue.push_back((library, depth + 1));
+        }
+    }
+    if !selected.is_disjoint(&omitted) {
+        return Err(error(
+            "KS_PACKAGE_CONFLICT",
+            "Conflicting library selections for the same package identity",
+        ));
+    }
+    commit_lock(&root.join(SELECTION), &text)?;
+    lock["selected"] = json!(selected);
+    lock["omitted"] = json!(omitted);
+    Ok(lock)
+}
+
 struct Graph<'a> {
     app: &'a Package,
+    omit: Labels,
     dev: bool,
     partial: Option<Vec<Stmt>>,
     modules: Vec<Module>,
@@ -342,7 +530,24 @@ struct Graph<'a> {
     budget: u64,
 }
 
-impl Graph<'_> {
+impl<'a> Graph<'a> {
+    fn new(app: &'a Rc<Package>, omit: Labels, dev: bool, partial: Option<Vec<Stmt>>) -> Self {
+        let mut packages = BTreeMap::new();
+        if let Some(name) = &app.name {
+            packages.insert(name.clone(), Rc::clone(app));
+        }
+        Self {
+            app,
+            omit,
+            dev,
+            partial,
+            modules: Vec::new(),
+            seen: BTreeMap::new(),
+            packages,
+            budget: MAX_BYTES,
+        }
+    }
+
     fn import(
         &mut self,
         package: &Package,
@@ -354,33 +559,60 @@ impl Graph<'_> {
             let path = resolve_path(package, from.parent().ok_or_else(denied)?, spec, false)?;
             return self.visit(package, path, depth);
         }
-        // A nested manifest cannot promote a dev-only identity to runtime.
-        let path = if let Some(path) = self.app.dev_dependencies.get(spec) {
-            (self.dev && package.root == self.app.root).then_some(path)
-        } else {
-            package.dependencies.get(spec)
-        }
-        .ok_or_else(|| {
+        let dependency = self.library(package, spec)?;
+        self.visit(&dependency, dependency.entry.clone(), depth)
+    }
+
+    // An application exclusion follows the identity, even if a nested
+    // manifest declares another copy of the package under a different path.
+    fn omitted(&self, id: &str, dep: &Dependency) -> bool {
+        !dep.labels.is_disjoint(&self.omit)
+            || self
+                .app
+                .dependencies
+                .get(id)
+                .is_some_and(|root| !root.labels.is_disjoint(&self.omit))
+    }
+
+    fn library(&mut self, package: &Package, spec: &str) -> Result<Rc<Package>> {
+        let unavailable = || {
             error(
                 "KS_IMPORT",
-                "Expected a declared dependency or a relative .kscript file",
+                "Expected a declared dependency in this environment or a relative .kscript file",
             )
-        })?;
+        };
+        let dep = package.dependencies.get(spec).ok_or_else(unavailable)?;
+        if self.omitted(spec, dep) {
+            return Err(error(
+                "KS_IMPORT",
+                "Library excluded by lib get. Review the omitted labels.",
+            ));
+        }
+        // A nested manifest cannot promote a dev-only identity to runtime.
+        if (dep.dev_only() && !self.dev)
+            || (package.root != self.app.root
+                && self
+                    .app
+                    .dependencies
+                    .get(spec)
+                    .is_some_and(Dependency::dev_only))
+        {
+            return Err(unavailable());
+        }
+        let path = dep.path.as_ref().ok_or_else(unavailable)?;
         let root = resolve_path(package, &package.root, path, true)?;
-        let dependency = if let Some(loaded) = self.packages.get(spec) {
+        if let Some(loaded) = self.packages.get(spec) {
             if loaded.root != root {
                 return Err(error(
                     "KS_PACKAGE_CONFLICT",
                     "Package resolves to multiple locations",
                 ));
             }
-            Rc::clone(loaded)
-        } else {
-            let loaded = Rc::new(Package::load(root, Some(spec), PathBuf::new())?);
-            self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
-            loaded
-        };
-        self.visit(&dependency, dependency.entry.clone(), depth)
+            return Ok(Rc::clone(loaded));
+        }
+        let loaded = Rc::new(Package::load(root, Some(spec), PathBuf::new())?);
+        self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
+        Ok(loaded)
     }
 
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
@@ -431,7 +663,7 @@ impl Graph<'_> {
                     imports.insert(alias.clone(), target);
                 }
                 S::Fn(_) | S::Type(_) => {}
-                _ if id != 0 => {
+                _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
                         "Imported modules may only declare functions, types and imports",
@@ -461,18 +693,7 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     let entry = root.join(path.file_name().ok_or_else(input)?);
     entry.symlink_metadata().map_err(|_| input())?;
     let app = Rc::new(Package::load(root, None, entry)?);
-    let mut graph = Graph {
-        app: &app,
-        dev,
-        partial,
-        modules: Vec::new(),
-        seen: BTreeMap::new(),
-        packages: BTreeMap::new(),
-        budget: MAX_BYTES,
-    };
-    if let Some(name) = &app.name {
-        graph.packages.insert(name.clone(), Rc::clone(&app));
-    }
+    let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
     graph.visit(&app, app.entry.clone(), 0)?;
     Ok(graph.modules)
 }
@@ -482,9 +703,32 @@ fn digest(data: &str) -> String {
     format!("{:x}", Sha256::digest(data.as_bytes()))
 }
 
+fn lock_exists(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) if regular(path)?.is_file() => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        _ => Err(denied()),
+    }
+}
+
+fn commit_lock(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    let tmp = path.with_file_name(format!(".kscript-lock-{}", std::process::id()));
+    let fail = |_| error("KS_LOCK", "Cannot write lockfile");
+    let mut file = fs::File::create_new(&tmp).map_err(fail)?;
+    let result = file
+        .write_all(text.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    if result.and_then(|_| fs::rename(&tmp, path)).is_err() {
+        let _ = fs::remove_file(tmp);
+        return Err(error("KS_LOCK", "Cannot commit lockfile"));
+    }
+    Ok(())
+}
+
 // Pin the actual bytes parsed, not a second read of potentially changed files.
 pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
-    use std::io::Write;
     let root = modules[0].path.parent().ok_or_else(denied)?;
     let filename = if modules[0].dev {
         "kscript.dev.lock"
@@ -492,16 +736,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
         "kscript.lock"
     };
     let path = root.join(filename);
-    let exists = match path.symlink_metadata() {
-        Ok(_) => {
-            if !regular(&path)?.is_file() {
-                return Err(denied());
-            }
-            true
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => false,
-        _ => return Err(denied()),
-    };
+    let exists = lock_exists(&path)?;
     if !write && !exists {
         if required {
             return Err(error(
@@ -539,17 +774,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
         return Err(error("KS_LOCK", "Lockfile too large"));
     }
     if write {
-        let tmp = root.join(format!(".kscript-lock-{}", std::process::id()));
-        let fail = |_| error("KS_LOCK", "Cannot write lockfile");
-        let mut file = fs::File::create_new(&tmp).map_err(fail)?;
-        let result = file
-            .write_all(text.as_bytes())
-            .and_then(|_| file.sync_all());
-        drop(file);
-        if result.and_then(|_| fs::rename(&tmp, &path)).is_err() {
-            let _ = fs::remove_file(tmp);
-            return Err(error("KS_LOCK", "Cannot commit lockfile"));
-        }
+        commit_lock(&path, &text)?;
     } else if read(&path, &mut (4 * 1024 * 1024))? != text {
         return Err(error(
             "KS_LOCK_DRIFT",
