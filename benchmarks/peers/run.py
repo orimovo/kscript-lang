@@ -101,14 +101,15 @@ def summary(data):
     }
 
 
-def benchmark(directory, cli, samples):
+def benchmark(directory, cli, samples, fixtures=None):
     def portable_command(command):
         return [str(x).replace(str(directory), "$TMP").replace(str(ROOT), "$ROOT")
                 if x != cli else "$KSCRIPT" for x in command]
 
+    if fixtures is None:
+        fixtures = {name: programs(count) for name, count in CASES.items()}
     commands, results = {}, {}
-    for name, count in CASES.items():
-        expected, files = programs(count)
+    for name, (expected, files) in fixtures.items():
         folder = directory / name
         folder.mkdir()
         for ext, source in files.items():
@@ -133,15 +134,18 @@ def benchmark(directory, cli, samples):
             "commands": {k: portable_command(v) for k, v in (builds | {f"run_{e}": cmd for e, cmd in commands[name].items()}).items()},
         }
 
-    timings = {case: {engine: [] for engine in ENGINES} for case in CASES}
+    timings = {case: {engine: [] for engine in ENGINES} for case in fixtures}
     # Preflight all peers before collecting a single sample. Rotate the first
     # workload and first engine to avoid always measuring one peer first.
-    cases = tuple(CASES)
+    cases = tuple(fixtures)
     for r in range(-1, samples):
         for i in range(len(cases)):
-            case = cases[(r + i) % len(cases)]
+            # Use the stable case index here. With four cases and four engines
+            # the rotating position i would cancel r for each workload.
+            case_index = (r + i) % len(cases)
+            case = cases[case_index]
             for j in range(len(ENGINES)):
-                engine = ENGINES[(r + i + j) % len(ENGINES)]
+                engine = ENGINES[(r + case_index + j) % len(ENGINES)]
                 elapsed = measure(commands[case][engine], engine, results[case]["expected"])
                 if r >= 0:
                     timings[case][engine].append(elapsed)

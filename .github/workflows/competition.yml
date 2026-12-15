@@ -1,0 +1,29 @@
+name: KScript performance requests
+
+on:
+  schedule:
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  competition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s benchmarks -p test_agent.py
+      - run: cargo build --locked --release --no-default-features
+      - name: Compare verified fresh processes against Go and PHP
+        run: python3 -B benchmarks/agent.py --samples 30 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: competition-${{ github.sha }}
+          path: |
+            target/competition/competition.json
+            target/competition/competition.md
+          if-no-files-found: error
