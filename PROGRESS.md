@@ -43,3 +43,8 @@ The [custom type workload](docs/performance.md#reusing-validated-types) measured
 On the development Linux x64 host, nine timed warm VM runs after one warmup measured 100,000 square calls. Typed integer instructions and direct counter slots reduced the imported median from 17.80 ms to 13.08 ms. The same function defined locally took 13.18 ms after optimisation. Both returned 333328333350000. These are exploratory observations, with no claim of statistical significance. They exclude parsing, loading, compilation and process startup.
 
 Use the [measurement protocol](docs/performance.md) for comparisons. Update this ledger when a milestone gains runnable evidence or a known limitation changes.
+
+### Package-defined docblocks
+
+- Direct aliases can handle a matching fenced literal with an exported, typed `docblock` function. The compiler emits ordinary calls. VM, standalone, rejected signatures and completion tests passed on Linux.
+- A 100,000-call loop requested 1,328 bytes during VM execution. See [measurements and limits](docs/performance.md#library-docblocks). The optional LaTeX package lives in kscript-libraries.

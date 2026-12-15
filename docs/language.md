@@ -80,3 +80,17 @@ The desired shorthand `folder->copy(to: /dir, recursive)` needs a grammar test a
 ## Other proposals to prototype
 
 Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Prototype typed failures with `T!`, propagation and `catch`. Reserve `??` for absence so failures cannot disappear into a default. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
+
+## Package-defined docblocks
+
+A direct import alias selects the handler for a matching fence. Here the ordinary library export `export fn docblock(source: string): int => source.length` receives the raw body.
+
+````kscript
+import "./measure.kscript" as measure
+let count = ```measure
+hello
+```
+echo count
+````
+
+The result is 5. A handler must be public, take exactly one required string and declare its return type. The compiler checks its signature and lowers the fence to a normal call. The body stays data even when it contains braces or backslashes. Checking code never executes the handler. Without a matching handler the fence is raw text. A matching private or malformed declaration produces a diagnostic. See the [executable example](../examples/bench/blocks/main.kscript).

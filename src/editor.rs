@@ -43,7 +43,11 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
 // and choices, which is not spelled in the declared type.
 type Scope<'a> = HashMap<&'a str, (&'a str, bool)>;
 
-fn inferred<'a>(value: &E, bindings: &Scope<'a>) -> (&'a str, bool) {
+fn inferred<'a>(
+    value: &E,
+    bindings: &Scope<'a>,
+    fence: &impl Fn(&str) -> &'a str,
+) -> (&'a str, bool) {
     let ty = match value {
         E::Name(name) => {
             return bindings
@@ -55,6 +59,7 @@ fn inferred<'a>(value: &E, bindings: &Scope<'a>) -> (&'a str, bool) {
         E::Int(_) => "int",
         E::Float(_) => "float",
         E::Str(_) | E::Interpolate(_) => "string",
+        E::Fence { label, .. } => fence(label),
         E::Money(_) => "money",
         E::Duration(_) => "duration",
         E::Handle(_) => "handle",
@@ -65,7 +70,13 @@ fn inferred<'a>(value: &E, bindings: &Scope<'a>) -> (&'a str, bool) {
     (ty, false)
 }
 
-fn binding_type<'a>(decls: &'a [Stmt], at: usize, var: &str, op: &str) -> Option<&'a str> {
+fn binding_type<'a>(
+    decls: &'a [Stmt],
+    at: usize,
+    var: &str,
+    op: &str,
+    fence: impl Fn(&str) -> &'a str,
+) -> Option<&'a str> {
     // Follow only the path to the caret. Unknown values must still shadow
     // outer names. An initializer sees the previous binding, if any.
     let mut bindings = Scope::new();
@@ -77,9 +88,10 @@ fn binding_type<'a>(decls: &'a [Stmt], at: usize, var: &str, op: &str) -> Option
                 name, ty, value, ..
             } = &stmt.kind
             {
-                let binding = ty
-                    .as_deref()
-                    .map_or_else(|| inferred(&value.kind, &bindings), |ty| (ty, false));
+                let binding = ty.as_deref().map_or_else(
+                    || inferred(&value.kind, &bindings, &fence),
+                    |ty| (ty, false),
+                );
                 bindings.insert(name, binding);
             }
         }
@@ -143,7 +155,7 @@ fn imported(path: &Path, decls: Vec<Stmt>, alias: &str, dev: bool) -> Option<Vec
     let mut graph = modules::load_with(path, Some(decls), dev).ok()?;
     let id = *graph[0].imports.get(alias)?;
     modules::lock(&graph, false, false).ok()?;
-    compiler::signatures(&graph[id], 1).ok()?;
+    compiler::signatures(&graph, id, 1).ok()?;
     Some(graph.swap_remove(id).stmts)
 }
 
@@ -209,7 +221,29 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
         };
-        if let Some(kind) = binding_type(&tree, start, receiver, op) {
+        // Resolve a handler only for a real project. Unsaved LSP buffers never
+        // open files. Avoid loading dependencies for ordinary member edits.
+        let graph = (!path.as_os_str().is_empty()
+            && s.contains("```")
+            && tree
+                .iter()
+                .any(|stmt| matches!(&stmt.kind, S::Import { .. })))
+        .then(|| modules::load_with(path, Some(tree.clone()), dev).ok())
+        .flatten()
+        .filter(|g| modules::lock(g, false, false).is_ok());
+        let fence = |label: &str| {
+            if !tree
+                .iter()
+                .any(|s| matches!(&s.kind, S::Import { alias, .. } if alias == label))
+            {
+                return "string";
+            }
+            graph
+                .as_deref()
+                .and_then(|g| compiler::docblock_result(g, 0, label))
+                .unwrap_or("any")
+        };
+        if let Some(kind) = binding_type(&tree, start, receiver, op, fence) {
             if *op == "->" {
                 for (recv, n, _, _) in crate::domain::methods() {
                     if compiler::accepts_receiver(recv, kind) {

@@ -56,7 +56,7 @@ pub struct Body {
 #[derive(Debug, Default)]
 pub struct Program {
     pub bodies: Vec<Body>,
-    pub strings: Vec<String>,
+    pub strings: Vec<std::rc::Rc<str>>,
     pub slots: Vec<Vec<usize>>,
     pub rules: Vec<crate::refinement::Rule>,
 }
@@ -130,7 +130,7 @@ impl Program {
                 Float(n) => Val::Float(n),
                 Bool(b) => Val::Bool(b),
                 Null => Val::Null,
-                String(i) => Val::Str(strings[i].as_str().into()),
+                String(i) => Val::Str((&strings[i]).into()),
                 Literal(i) => Val::literal(&strings[i])?,
                 Load(i) => locals[f.base + i].clone(),
                 Store(i) => {
@@ -199,7 +199,7 @@ impl Program {
                     let right = pop!();
                     pop!().binary(&strings[k], right)?
                 }
-                Handle(k) => Val::Handle(strings[k].clone()),
+                Handle(k) => Val::Handle(strings[k].to_string()),
                 Refine(k, nullable, choice) => self.rules[k].check(pop!(), nullable, choice)?,
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
                 Cast(k) => {

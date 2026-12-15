@@ -241,7 +241,7 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
         Float(n) => format!("Val::Float({n:?})"),
         Null => "Val::Null".into(),
         Bool(b) => format!("Val::Bool({b})"),
-        String(i) => format!("Val::Str({}.into())", string(i)),
+        String(i) => format!("Val::Str(values::Text::literal({}))", string(i)),
         Literal(i) => format!("Val::literal({})?", string(i)),
         Load(i) => format!("s.locals[base+{i}].clone()"),
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),

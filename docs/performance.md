@@ -229,3 +229,9 @@ Publish results by platform and workload including losses. Revisit targets after
 ## Prebuilt CLI profiles
 
 On Linux x64 with Rust 1.91.1 the initial prebuilt candidate measured 2,000,000 bytes for the production CLI and 2,245,168 bytes for the developer CLI plus 735,664 for the formatter. The earlier production CLI at `36b6585` was 1,989,832 bytes. The difference includes method dispatch, tool discovery and general fenced literals. These are executable sizes. Measure memory and concurrent web traffic separately. Reproduce with `cargo build --locked --release --no-default-features --bin kscript`, record the size, then repeat with `--features host,fmt,lsp,mcp --bins`.
+
+### Library docblocks
+
+The [block loop](../examples/bench/blocks/main.kscript) passes a 44-byte literal to a package 100,000 times. The compiler emits the same operations, argument layout and literal pool as a direct call to `measure.docblock("The quick brown fox jumps over the lazy dog.")`. The VM shares long literals from the program pool. Standalone applications use static strings. Small VM strings still fit inline.
+
+On Linux x64 the initial direct call at `97637da` requested 100,006 allocations and reallocations totalling 6,401,328 bytes. With shared literals the fenced loop used six calls and 1,328 bytes. These are allocator requests during execution, excluding compilation. The [budgets](../benchmarks/budgets.json) cover execution time, allocations, standalone size and production CLI size.

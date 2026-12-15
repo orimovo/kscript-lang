@@ -1,0 +1,1 @@
+export fn docblock(source: string): int => source.length

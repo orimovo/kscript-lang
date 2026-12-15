@@ -1,0 +1,8 @@
+import "./measure.kscript" as measure
+var total = 0
+for i in 0..100000 {
+    total += ```measure
+The quick brown fox jumps over the lazy dog.
+```
+}
+echo total

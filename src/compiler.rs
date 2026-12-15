@@ -52,13 +52,53 @@ pub(crate) fn receiver(t: &str) -> &str {
 pub(crate) fn accepts_receiver(declared: &str, actual: &str) -> bool {
     declared == receiver(actual) || declared == actual.trim_end_matches('?')
 }
-fn literal(e: &Expr) -> Option<std::result::Result<Val, String>> {
+// Only direct imports can turn labels into calls. The same lookup determines
+// whether a fence can be a literal default, refinement exclusion or constant.
+type Blocks<'a> = HashMap<&'a str, usize>;
+
+fn docblock(module: &Module) -> Option<&Function> {
+    module.stmts.iter().find_map(|s| match &s.kind {
+        S::Fn(f) if f.name == "docblock" => Some(f),
+        _ => None,
+    })
+}
+
+fn block_result(f: &Function) -> Option<&str> {
+    let [p] = f.params.as_slice() else {
+        return None;
+    };
+    if !f.export || p.optional || p.default.is_some() || p.group.is_some() || ty(&p.ty) != "string"
+    {
+        return None;
+    }
+    f.result.as_deref()
+}
+
+pub(crate) fn docblock_result<'a>(
+    graph: &'a [Module],
+    owner: usize,
+    label: &str,
+) -> Option<&'a str> {
+    match graph[owner]
+        .imports
+        .get(label)
+        .and_then(|&id| docblock(&graph[id]))
+    {
+        Some(f) => block_result(f),
+        None => Some("string"),
+    }
+}
+
+fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
     Some(match &e.kind {
         E::Int(i) => Ok(Val::Int(*i)),
         E::Bool(b) => Ok(Val::Bool(*b)),
         E::Float(n) => Ok(Val::Float(*n)),
         E::Null => Ok(Val::Null),
         E::Str(s) => Ok(Val::Str(s.as_str().into())),
+        E::Fence { label, body, .. } if !blocks.contains_key(label.as_str()) => {
+            Ok(Val::Str(body.as_str().into()))
+        }
         E::Money(s) | E::Duration(s) | E::Handle(s) => Val::literal(s),
         _ => return None,
     })
@@ -79,7 +119,8 @@ impl Compiled {
                 .collect();
             json!({"id":id,"file":file,"locals":body.slots,"instructions":instructions})
         }).collect();
-        json!({"bodies":bodies,"functions":self.symbols,"types":self.types,"strings":self.program.strings,"layouts":self.program.slots})
+        let strings: Vec<_> = self.program.strings.iter().map(|s| &**s).collect();
+        json!({"bodies":bodies,"functions":self.symbols,"types":self.types,"strings":strings,"layouts":self.program.slots})
     }
     pub fn diagnostic(&self, f: Fault) -> Value {
         let (path, spans) = &self.sources[f.body];
@@ -103,14 +144,15 @@ struct Loop {
 }
 struct Context<'a> {
     modules: &'a [Module],
+    blocks: Vec<Blocks<'a>>,
     functions: Vec<(usize, &'a Function)>,
     names: Vec<HashMap<&'a str, usize>>,
     type_ids: Vec<HashMap<&'a str, usize>>,
     program: Program,
-    strings: HashMap<String, usize>,
+    strings: HashMap<std::rc::Rc<str>, usize>,
 }
 
-fn rule_literal(e: &Expr) -> Option<std::result::Result<Val, String>> {
+fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
     if let E::Unary(op, x) = &e.kind
         && op == "-"
         && let E::Int(value) = x.kind
@@ -122,10 +164,10 @@ fn rule_literal(e: &Expr) -> Option<std::result::Result<Val, String>> {
                 .ok_or_else(|| "KS_OVERFLOW".into()),
         );
     }
-    literal(e)
+    literal(e, blocks)
 }
 
-fn make_rule(decl: &crate::syntax::Refinement, at: Span) -> Result<Rule> {
+fn make_rule(decl: &crate::syntax::Refinement, at: Span, blocks: &Blocks<'_>) -> Result<Rule> {
     let base = match decl.base.as_str() {
         "int" => "int",
         "handle" => "handle",
@@ -145,7 +187,7 @@ fn make_rule(decl: &crate::syntax::Refinement, at: Span) -> Result<Rule> {
         numbers: vec![],
     };
     for item in &decl.forbidden {
-        let value = rule_literal(item)
+        let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal exclusion"))?
             .and_then(|v| v.coerce(base))
             .map_err(|code| err(&code, span(item), "Invalid exclusion"))?;
@@ -164,6 +206,7 @@ fn make_rule(decl: &crate::syntax::Refinement, at: Span) -> Result<Rule> {
 }
 
 pub(crate) struct Declarations<'a> {
+    blocks: Blocks<'a>,
     names: HashMap<&'a str, usize>,
     rules: BTreeMap<&'a str, Rule>,
 }
@@ -197,7 +240,17 @@ impl Context<'_> {
 
 // Validate each declaration before any caller binds arguments or emits
 // defaults. Completion uses the same checks without compiling function bodies.
-pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<Declarations<'_>> {
+pub(crate) fn signatures(
+    graph: &[Module],
+    owner: usize,
+    first_id: usize,
+) -> Result<Declarations<'_>> {
+    let module = &graph[owner];
+    let blocks = module
+        .imports
+        .iter()
+        .filter_map(|(alias, &m)| docblock(&graph[m]).map(|_| (alias.as_str(), m)))
+        .collect();
     let mut rules = BTreeMap::new();
     for stmt in &module.stmts {
         if let S::Type(decl) = &stmt.kind {
@@ -206,7 +259,7 @@ pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<Declaration
             if known(name) || module.imports.contains_key(name) || rules.contains_key(name) {
                 return Err(err("KS_DUPLICATE", at, "Duplicate or reserved type"));
             }
-            rules.insert(name, make_rule(decl, at)?);
+            rules.insert(name, make_rule(decl, at, &blocks)?);
         }
     }
     let recognized = |t: &str| known(t) || rules.contains_key(t.trim_end_matches('?'));
@@ -239,7 +292,7 @@ pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<Declaration
                 if p.group.is_some() {
                     return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
                 }
-                rule_literal(default)
+                rule_literal(default, &blocks)
                     .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
                     .and_then(|v| match rules.get(p.ty.trim_end_matches('?')) {
                         Some(rule) => rule.check(v, p.ty.ends_with('?'), false),
@@ -249,7 +302,11 @@ pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<Declaration
             }
         }
     }
-    Ok(Declarations { names, rules })
+    Ok(Declarations {
+        names,
+        rules,
+        blocks,
+    })
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
@@ -305,6 +362,7 @@ fn compile_with_root(
     let mut cx = Context {
         modules,
         functions: vec![],
+        blocks: vec![],
         names: vec![],
         type_ids: vec![],
         program: Program::default(),
@@ -313,8 +371,12 @@ fn compile_with_root(
     let mut symbols = vec![];
     let mut types = vec![];
     for (m, module) in modules.iter().enumerate() {
-        let Declarations { names, rules } =
-            signatures(module, cx.functions.len() + 1).map_err(|e| in_module(module, e))?;
+        let Declarations {
+            names,
+            rules,
+            blocks,
+        } = signatures(modules, m, cx.functions.len() + 1).map_err(|e| in_module(module, e))?;
+        cx.blocks.push(blocks);
         let mut ids = HashMap::new();
         for (name, rule) in rules {
             let id = cx.program.rules.len();
@@ -394,6 +456,10 @@ struct Compiler<'a, 'b> {
 }
 
 impl Compiler<'_, '_> {
+    fn blocks(&self) -> &Blocks<'_> {
+        &self.cx.blocks[self.module]
+    }
+
     fn build(&mut self, stmts: &[Stmt]) -> Result<()> {
         if let Some(f) = self.function {
             let mut groups = BTreeMap::new();
@@ -447,8 +513,9 @@ impl Compiler<'_, '_> {
             return *i;
         }
         let i = self.cx.program.strings.len();
-        self.cx.program.strings.push(text.into());
-        self.cx.strings.insert(text.into(), i);
+        let shared: std::rc::Rc<str> = text.into();
+        self.cx.program.strings.push(shared.clone());
+        self.cx.strings.insert(shared, i);
         i
     }
     fn emit(&mut self, op: Op) -> usize {
@@ -525,7 +592,7 @@ impl Compiler<'_, '_> {
             }
             let nullable = expected.ends_with('?');
             let rule = &self.cx.program.rules[id];
-            if let Some(lit) = value.and_then(rule_literal) {
+            if let Some(lit) = value.and_then(|e| rule_literal(e, self.blocks())) {
                 let checked =
                     lit.and_then(|v| rule.check(v, nullable, choice))
                         .map_err(|code| {
@@ -573,13 +640,13 @@ impl Compiler<'_, '_> {
             }) = value
         {
             for item in items {
-                if let Some(lit) = literal(item) {
+                if let Some(lit) = literal(item, self.blocks()) {
                     lit.and_then(|v| v.coerce(inner))
                         .map_err(|code| err(&code, span(item), "Invalid list element"))?;
                 }
             }
         }
-        if let Some(v) = value.and_then(literal) {
+        if let Some(v) = value.and_then(|e| literal(e, self.blocks())) {
             v.and_then(|v| v.coerce(expected))
                 .map_err(|code| err(&code, where_, "Value does not satisfy the declared type"))?;
         } else if !(actual == "any"
@@ -658,7 +725,7 @@ impl Compiler<'_, '_> {
                     ty: declared,
                     value,
                 } => {
-                    if mode == "const" && !constant(value) {
+                    if mode == "const" && !constant(value, self.blocks()) {
                         return Err(err(
                             "KS_CONST",
                             span(value),
@@ -882,7 +949,27 @@ impl Compiler<'_, '_> {
         Ok(t)
     }
     fn expression(&mut self, e: &Expr) -> Result<String> {
-        if let Some(lit) = literal(e) {
+        if let E::Fence { label, start, body } = &e.kind {
+            let key = self.key(body);
+            self.emit(Op::String(key));
+            let Some(&owner) = self.blocks().get(label.as_str()) else {
+                return Ok("string".into());
+            };
+            let at = (*start, *start + label.len());
+            let id = self.cx.names[owner]["docblock"];
+            self.check_access(owner, id, at)?;
+            let result = block_result(self.cx.functions[id - 1].1).ok_or_else(|| {
+                err(
+                    "KS_SIGNATURE",
+                    at,
+                    "Expected export fn docblock(source: string) with an explicit result type",
+                )
+            })?;
+            let layout = self.layout(vec![0]);
+            self.emit(Op::Call(id, layout));
+            return Ok(self.cx.resolve(owner, result));
+        }
+        if let Some(lit) = literal(e, self.blocks()) {
             let val = lit.map_err(|code| err(&code, self.at, "Invalid literal"))?;
             let op = match &e.kind {
                 E::Null => Op::Null,
@@ -1068,6 +1155,21 @@ impl Compiler<'_, '_> {
         };
         Ok(kind.into())
     }
+    fn check_access(&self, owner: usize, id: usize, at: Span) -> Result<()> {
+        let f = self.cx.functions[id - 1].1;
+        #[cfg(feature = "host")]
+        if self.module != 0 && owner != self.module && self.cx.modules[owner].host_adapter() {
+            return Err(err(
+                "KS_GRANT",
+                at,
+                "Only the application entry can invoke host adapters",
+            ));
+        }
+        if owner != self.module && !f.export {
+            return Err(err("KS_PRIVATE", at, "Function is private to its module"));
+        }
+        Ok(())
+    }
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
         let (owner, name) = match &target.kind {
             #[cfg(feature = "host")]
@@ -1123,22 +1225,8 @@ impl Compiler<'_, '_> {
         let id = *self.cx.names[owner]
             .get(name.as_str())
             .ok_or_else(|| err("KS_CALL", span(target), "Unknown function"))?;
+        self.check_access(owner, id, span(target))?;
         let f = self.cx.functions[id - 1].1;
-        #[cfg(feature = "host")]
-        if self.module != 0 && owner != self.module && self.cx.modules[owner].host_adapter() {
-            return Err(err(
-                "KS_GRANT",
-                span(target),
-                "Only the application entry can invoke host adapters",
-            ));
-        }
-        if owner != self.module && !f.export {
-            return Err(err(
-                "KS_PRIVATE",
-                span(target),
-                "Function is private to its module",
-            ));
-        }
         let mut layout = vec![];
         let mut seen = HashSet::new();
         let mut groups = HashSet::new();
@@ -1195,7 +1283,7 @@ impl Compiler<'_, '_> {
             }
             if let Some(g) = p.group
                 && !absent
-                && (flag.is_some() || literal(&arg.value).is_some())
+                && (flag.is_some() || literal(&arg.value, self.blocks()).is_some())
                 && let Some(first) = definite.insert(g, range)
             {
                 let mut diag = err(
@@ -1225,7 +1313,10 @@ impl Compiler<'_, '_> {
                 let expected = self.cx.resolve(owner, &expected);
                 if rule_id(&expected).is_some() {
                     self.cast_argument(&actual, &expected, Some(&arg.value), p.group.is_some())?;
-                } else if p.group.is_some() && may_be_false && literal(&arg.value).is_none() {
+                } else if p.group.is_some()
+                    && may_be_false
+                    && literal(&arg.value, self.blocks()).is_none()
+                {
                     let ty = self.key(&expected);
                     self.emit(Op::CastChoice(ty));
                 } else {
@@ -1244,8 +1335,11 @@ impl Compiler<'_, '_> {
             if let Some(d) = &p.default {
                 // The declaration was checked in its own file. Instructions
                 // inserted here belong to the caller's whole call expression.
+                // A plain fence in the default cannot bind a caller's import.
+                let caller = std::mem::replace(&mut self.module, owner);
                 let t = self.expression(d)?;
                 self.cast(&t, &self.cx.resolve(owner, &p.ty), Some(d))?;
+                self.module = caller;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err("KS_MISSING", self.at, &format!("Missing {}", p.name)));
@@ -1263,12 +1357,12 @@ fn returns(stmts: &[Stmt]) -> bool {
         _ => false,
     })
 }
-fn constant(e: &Expr) -> bool {
+fn constant(e: &Expr, blocks: &Blocks<'_>) -> bool {
     match &e.kind {
-        E::Unary(_, v) => constant(v),
-        E::Binary(a, _, b) => constant(a) && constant(b),
-        E::List(items) | E::Interpolate(items) => items.iter().all(constant),
-        E::Map(items) => items.iter().all(|(_, v)| constant(v)),
-        _ => literal(e).is_some(),
+        E::Unary(_, v) => constant(v, blocks),
+        E::Binary(a, _, b) => constant(a, blocks) && constant(b, blocks),
+        E::List(items) | E::Interpolate(items) => items.iter().all(|e| constant(e, blocks)),
+        E::Map(items) => items.iter().all(|(_, v)| constant(v, blocks)),
+        _ => literal(e, blocks).is_some(),
     }
 }

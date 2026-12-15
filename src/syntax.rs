@@ -82,6 +82,11 @@ pub enum E {
     Int(i64),
     Float(f64),
     Str(String),
+    Fence {
+        label: String,
+        start: usize,
+        body: String,
+    },
     Interpolate(Vec<Expr>),
     Handle(String),
     Duration(String),
@@ -225,7 +230,7 @@ impl<'a> Lexer<'a> {
             };
             self.pos += n + 2;
         } else if c == '`' && self.eat("``") {
-            // The label is a hint for editors. Contents are always literal data.
+            // Keep the optional label and raw data together, without interpolation.
             self.take(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '-' | '.'));
             if !(self.eat("\n") || self.eat("\r\n")) {
                 return Err(self
@@ -874,7 +879,7 @@ impl<'a> Parser<'a> {
             }
             s if s.starts_with("```") => {
                 self.bump();
-                let (_, raw) = s[..s.len() - 3]
+                let (label, raw) = s[3..s.len() - 3]
                     .split_once('\n')
                     .ok_or_else(|| t.error("Expected text block"))?;
                 let body = raw.trim_end_matches([' ', '\t']);
@@ -882,7 +887,16 @@ impl<'a> Parser<'a> {
                     .strip_suffix("\r\n")
                     .or_else(|| body.strip_suffix('\n'))
                     .unwrap_or(raw);
-                Ok(E::Str(body.to_owned()))
+                let label = label.trim_end_matches('\r');
+                Ok(if label.is_empty() {
+                    E::Str(body.into())
+                } else {
+                    E::Fence {
+                        label: label.into(),
+                        start: t.start + 3,
+                        body: body.into(),
+                    }
+                })
             }
             s if s.starts_with('@') => {
                 self.bump();
@@ -1145,9 +1159,9 @@ mod tests {
             let markup = r#"<p title="friend">{name} {assert(false)} 🦀</p>"#;
             let program = format!("echo ```html{eol}{markup}{eol}  ```");
             let stmts = parse(&program).unwrap();
-            assert!(
-                matches!(&stmts[0].kind,S::Echo(Expr {kind:E::Str(text),..}) if text == markup)
-            );
+            assert!(matches!(&stmts[0].kind, S::Echo(Expr {
+                    kind: E::Fence { label, start: 8, body }, ..
+                }) if label == "html" && body == markup));
             assert_eq!(format(&program).unwrap(), program);
             assert!(cursor(&program[..program.len() - 3]).is_none());
         }

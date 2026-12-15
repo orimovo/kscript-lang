@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGETS = ROOT / "benchmarks/budgets.json"
 SQUARE = "333328333350000\n"
 EXPECTED = {
+    "blocks": "4400000\n",
     "text": "350000\n",
     "startup": "6\n",
     "gc": "2500000000\n",
@@ -27,14 +28,15 @@ EXPECTED = {
     "interpolate": "<li>99999: User 99999</li>\n",
     "mixed": "9999: @joan Joan@example.com 5m GBP 19.50 [1, 2, 3] ✓\n",
 }
-VM = ("inline", "local", "imported", "interpolate", "mixed", "gc", "types", "aliases")
-NATIVE = ("startup", "imported", "interpolate", "types", "aliases")
+VM = ("blocks", "inline", "local", "imported", "interpolate", "mixed", "gc", "types", "aliases")
+NATIVE = ("blocks", "startup", "imported", "interpolate", "types", "aliases")
 RSS = ("types", "aliases")
 HEAP = (*VM, "shop", "text")
 
 
 def fixture(case):
     return {
+        "blocks": "examples/bench/blocks/main.kscript",
         "startup": "examples/loop.kscript",
         "shop": "examples/shop/main.kscript",
         "types": "benchmarks/types/main.kscript",
@@ -47,6 +49,7 @@ def validate(limits):
         "native_ms": dict.fromkeys(NATIVE),
         "package_ratio": None,
         "native_bytes": None,
+        "cli_bytes": None,
         "peak_kib": dict.fromkeys(RSS, {"vm": None, "native": None}),
         "vm_heap": dict.fromkeys(HEAP, {"calls": None, "bytes": None}),
     }
@@ -71,7 +74,7 @@ def execute(command, timeout=30):
 
 def vm_result(case, result, metered):
     if result["output"] != EXPECTED[case] or result["modules"] != (
-            2 if case in ("shop", "imported") else 1):
+            2 if case in ("shop", "imported", "blocks") else 1):
         raise ValueError(f"{case} VM output or module count mismatch")
     samples = result["samplesNs"]
     if (len(samples) != 9 or any(type(v) is not int or v <= 0 for v in samples)
@@ -155,6 +158,7 @@ def check(limits, cli, meter, directory):
         values, failed = check_time(label, limit, fn)
         record(label, values, limit, failed)
 
+    exact("production CLI bytes", cli.stat().st_size, limits["cli_bytes"])
     for name in HEAP:
         heap = vm(meter, name, metered=True)["heap"]
         print(name, heap, flush=True)

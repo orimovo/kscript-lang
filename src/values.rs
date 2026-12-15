@@ -225,15 +225,34 @@ fn accepts_method(kind: &str, name: &str, arity: usize) -> bool {
 // a money value and share larger strings between locals, calls and lists.
 const INLINE: usize = 22;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Text(Storage);
+
+// Text equality is independent of how the immutable bytes are stored.
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_bytes() == other.as_bytes()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Storage {
     Inline(u8, [u8; INLINE]),
     Shared(std::rc::Rc<str>),
+    Static(&'static str),
 }
 
+// Long VM literals already have an interned allocation. Keep short values
+// inline so common string operands need no reference-count traffic.
+impl From<&std::rc::Rc<str>> for Text {
+    fn from(s: &std::rc::Rc<str>) -> Self {
+        if s.len() <= INLINE {
+            Self::from(s.as_ref())
+        } else {
+            Self(Storage::Shared(s.clone()))
+        }
+    }
+}
 impl From<&str> for Text {
     fn from(s: &str) -> Self {
         if s.len() > INLINE {
@@ -252,11 +271,17 @@ impl From<String> for Text {
 }
 
 impl Text {
+    #[allow(dead_code)] // Called by standalone programs for compile-time constants.
+    pub fn literal(s: &'static str) -> Self {
+        Self(Storage::Static(s))
+    }
+
     // A join copies whole pieces and validates the combined UTF-8 once.
     pub(crate) fn as_bytes(&self) -> &[u8] {
         match &self.0 {
             Storage::Inline(len, bytes) => &bytes[..*len as usize],
             Storage::Shared(s) => s.as_bytes(),
+            Storage::Static(s) => s.as_bytes(),
         }
     }
 
@@ -273,6 +298,7 @@ impl std::ops::Deref for Text {
             Storage::Inline(len, bytes) => std::str::from_utf8(&bytes[..*len as usize])
                 .expect("inline text is copied from a complete str"),
             Storage::Shared(s) => s,
+            Storage::Static(s) => s,
         }
     }
 }
@@ -1739,6 +1765,13 @@ mod tests {
 
     #[test]
     fn immutable_text_preserves_unicode_and_shares_large_copies() {
+        let raw = "🦀 a sufficiently long shared literal with Unicode";
+        let pooled: std::rc::Rc<str> = raw.into();
+        let vm = Text::from(&pooled);
+        let native = Text::literal(raw);
+        assert_eq!(vm, native);
+        assert_eq!(vm.as_ptr(), pooled.as_ptr());
+        assert_eq!(native.as_ptr(), raw.as_ptr());
         for len in [INLINE - 1, INLINE, INLINE + 1, 128, 129, 8192] {
             let source = "x".repeat(len - 4) + "🦀";
             let text = Text::from(source.as_str());

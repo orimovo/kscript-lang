@@ -13,6 +13,11 @@ fn complete(marked: &str) -> Value {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("measure.kscript"),
+        "export fn docblock(s: string): int => s.length",
+    )
+    .unwrap();
     let script = dir.join("main.kscript");
     let (before, after) = marked.split_once('▏').unwrap();
     fs::write(&script, format!("{before}{after}")).unwrap();
@@ -130,4 +135,19 @@ fn comments_strings_and_nested_literals_are_not_completion_sites() {
         complete(&format!("{prefix}show(first: [1, 2], li▏mit: 3)"))["items"],
         json!(["limit"])
     );
+}
+
+#[test]
+fn fence_members_follow_the_visible_handler_signature() {
+    let literal = "let x = ```measure\nhello\n```\necho x->";
+    let bound = format!("import './measure.kscript' as measure\n{literal}");
+    let missing = format!("import './hidden.kscript' as measure\n{literal}");
+    for (prefix, suffix, items) in [
+        (literal, "upp▏", json!(["upper()"])),
+        (&bound, "ab▏", json!(["abs()"])),
+        (&bound, "upp▏", json!([])),
+        (&missing, "upp▏", json!([])),
+    ] {
+        assert_eq!(complete(&format!("{prefix}{suffix}"))["items"], items);
+    }
 }

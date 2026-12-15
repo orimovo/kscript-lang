@@ -74,16 +74,17 @@ class BudgetTests(unittest.TestCase):
               patch.object(perf, "peak_kib", return_value=1024) as rss,
               patch.object(perf, "native", return_value=[1000000]*9),
               patch.object(perf, "execute", side_effect=lambda cmd, **kw: cmd[-1].write_bytes(b"ok"))):
-            perf.check(self.limits, "cli", "meter", Path(directory))
+            perf.check(self.limits, Path(__file__), "meter", Path(directory))
             rss.side_effect = [1024, 1024, 13000] + [1024] * 9
             with self.assertRaisesRegex(ValueError, "types vm peak RSS"):
-                perf.check(self.limits, "cli", "meter", Path(directory))
+                perf.check(self.limits, Path(__file__), "meter", Path(directory))
             rss.side_effect = None
             self.limits["vm_heap"]["imported"]["calls"] = 1
             self.limits["vm_heap"]["shop"]["bytes"] = 0.5
             self.limits["vm_ms"]["inline"] = 0.5
             self.limits["native_ms"]["startup"] = 0.5
             self.limits["native_bytes"] = 1
+            self.limits["cli_bytes"] = 1
             self.limits["package_ratio"] = 0.5
-            with self.assertRaisesRegex(ValueError, "allocation calls.*allocated bytes.*VM ms.*imported / local.*executable bytes.*native ms"):
-                perf.check(self.limits, "cli", "meter", Path(directory))
+            with self.assertRaisesRegex(ValueError, "production CLI bytes.*allocation calls.*allocated bytes.*VM ms.*imported / local.*executable bytes.*native ms"):
+                perf.check(self.limits, Path(__file__), "meter", Path(directory))
