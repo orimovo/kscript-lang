@@ -1,0 +1,25 @@
+{
+  "entry": "main.kscript",
+  "files": {
+    "main.kscript": {
+      "imports": {
+        "issues": "packages/issues/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "c96b5ac308ba7ec32f4b17e654c457e2b6815d9a4303a9ffa00fbfb5624a4960",
+        "version": null
+      }
+    },
+    "packages/issues/src/index.kscript": {
+      "imports": {},
+      "manifest": {
+        "name": "acme/issues",
+        "sha256": "020e5407a6212c99bc25f1438a0432f248fbb9c734091302c18580357d966a86",
+        "version": "1.0.0"
+      },
+      "sha256": "ab082b42aaad4186721c94a5d113adcc97abd0438c3de3cb3edbcb7c1357e48e"
+    }
+  },
+  "schemaVersion": 1
+}

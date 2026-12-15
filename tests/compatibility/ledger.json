@@ -1,0 +1,87 @@
+{
+  "ASCII email domain": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/native-values.test.kscript",
+    "migration": "Trim surrounding whitespace and lowercase the domain. Keep the local part unchanged."
+  },
+  "Named alternatives and negated flags": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/one-of-parameters.test.kscript",
+    "migration": "Retain the selected label and explicit false when removing function sigils."
+  },
+  "Conflicting named alternatives": {
+    "status": "preserved",
+    "fixture": "KScript.Tests/OneOfParameterTests.cs",
+    "migration": "Reject calls that supply both add and remove. Map the diagnostic to the migrated call."
+  },
+  "Variable and function sigils": {
+    "status": "changed",
+    "fixture": "samples/scripts/tests/language/variables-and-functions.test.kscript",
+    "migration": "Resolve each name before removing its sigil. Flag collisions for review."
+  },
+  "Custom native factories": {
+    "status": "deferred",
+    "fixture": "samples/scripts/natives/setting.kscript",
+    "migration": "Keep factory dispatch and named pattern captures on the original engine."
+  },
+  "XML scripts": {
+    "status": "unsupported",
+    "fixture": "samples/xml/tour.ks.xml",
+    "migration": "Block conversion until an XML reader can preserve embedded expressions and escaping."
+  },
+  "HTML templates and embedded expressions": {
+    "status": "deferred",
+    "fixture": "samples/http-app/views/people/index.html",
+    "migration": "Keep layout resolution, the each directive and escaping together on the original host."
+  },
+  "File and folder copy": {
+    "status": "changed",
+    "fixture": "docs/methods/file.md",
+    "migration": "Review copy_to manually. The folder copy prototype requires explicit grants and rejects overwrite."
+  },
+  "C# runtime packages": {
+    "status": "deferred",
+    "fixture": "KScript.Core/Runtime/Packages.cs",
+    "migration": "Inventory registrations and review host effects before exposing a standard module."
+  },
+  "Library exports": {
+    "status": "changed",
+    "fixture": "KScript.Language.Tests/Fixtures/project/lib/posts.kscript",
+    "migration": "Replace public documentation tags with explicit exports. Keep helper functions private."
+  },
+  "Integer math library": {
+    "status": "deferred",
+    "fixture": "libraries/integer-math/index.kscript",
+    "migration": "Test the original safe integer limits and factorial overflow before porting."
+  },
+  "Application cache library": {
+    "status": "deferred",
+    "fixture": "libraries/app-cache/index.kscript",
+    "migration": "Require a scoped cache interface and compare expiry and invalidation."
+  },
+  "Request ID middleware": {
+    "status": "deferred",
+    "fixture": "libraries/request-id/index.kscript",
+    "migration": "Preserve the external X-Request-Id header and test the fallback for missing IDs."
+  },
+  "Deployment providers": {
+    "status": "deferred",
+    "fixture": "site/providers/server/server.kscript",
+    "migration": "Keep the original deployment workflow until isolated providers and rollback are tested."
+  },
+  "Offline documentation": {
+    "status": "deferred",
+    "fixture": "KScript.Docs/DocsSite.Export.cs",
+    "migration": "Compare offline links, search and examples before replacing the documentation generator."
+  },
+  "Terminal debugger": {
+    "status": "unsupported",
+    "fixture": "KScript.Language.Tests/TerminalDebuggerTests.cs",
+    "migration": "Keep the original debugger for breakpoints, stack inspection and stepping."
+  },
+  "Application packaging": {
+    "status": "unsupported",
+    "fixture": "KScript.Tests/CompileTests.cs",
+    "migration": "Retain compile packaging. Require a separate review before switching to native build."
+  }
+}

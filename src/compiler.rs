@@ -30,6 +30,13 @@ fn known(t: &str) -> bool {
             base == "any" || TYPES.contains(&ty(base))
         })
 }
+// Native values with checked text input and a canonical string representation.
+fn text_native(ty: &str) -> bool {
+    matches!(
+        ty,
+        "handle" | "email" | "money" | "duration" | "filePath" | "uuid"
+    )
+}
 pub(crate) fn receiver(t: &str) -> &str {
     let base = t.trim_end_matches('?');
     if base.contains('|') {
@@ -486,14 +493,8 @@ impl Compiler<'_, '_> {
                 || matches!(base, "any" | "null")
                 || base.contains('|')
                 || (choice && base == "bool")
-                || matches!(
-                    (base, rule.base),
-                    ("string", "handle")
-                        | (
-                            "handle" | "email" | "money" | "duration" | "filePath",
-                            "string"
-                        )
-                );
+                || (base == "string" && rule.base == "handle")
+                || (text_native(base) && rule.base == "string");
             if !compatible {
                 return Err(err("KS_TYPE", where_, "Incompatible refinement base"));
             }
@@ -533,18 +534,9 @@ impl Compiler<'_, '_> {
             || (receiver(actual) == "list" && receiver(base) == "list")
             || actual.ends_with('?')
             || (actual == "null" && expected.ends_with('?'))
-            || matches!(
-                (actual, base),
-                ("int", "float" | "duration")
-                    | (
-                        "string",
-                        "handle" | "filePath" | "money" | "duration" | "email"
-                    )
-                    | (
-                        "money" | "duration" | "handle" | "email" | "filePath",
-                        "string"
-                    )
-            ))
+            || matches!((actual, base), ("int", "float" | "duration"))
+            || (actual == "string" && text_native(base))
+            || (text_native(actual) && base == "string"))
         {
             return Err(err(
                 "KS_TYPE",

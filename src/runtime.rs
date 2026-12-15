@@ -57,6 +57,16 @@ struct JoinBuffer {
 }
 
 impl JoinBuffer {
+    fn push_short(&mut self, s: &[u8]) -> bool {
+        let end = self.len + s.len();
+        if end > self.bytes.len() || !self.spill.is_empty() {
+            return false;
+        }
+        self.bytes[self.len..end].copy_from_slice(s);
+        self.len = end;
+        true
+    }
+
     fn text(&self) -> &str {
         if self.spill.is_empty() {
             std::str::from_utf8(&self.bytes[..self.len]).expect("whole UTF-8 fragments")
@@ -71,10 +81,7 @@ impl TextOutput for JoinBuffer {
         if !self.spill.is_empty() {
             return self.spill.push_checked(s);
         }
-        let end = self.len + s.len();
-        if end <= self.bytes.len() {
-            self.bytes[self.len..end].copy_from_slice(s.as_bytes());
-            self.len = end;
+        if self.push_short(s.as_bytes()) {
             return Ok(());
         }
         self.spill = self.text().to_owned();
@@ -82,6 +89,11 @@ impl TextOutput for JoinBuffer {
     }
 }
 
+impl std::fmt::Write for JoinBuffer {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.push_checked(s).map_err(|_| std::fmt::Error)
+    }
+}
 pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     let mut result = JoinBuffer {
         bytes: [0; 128],
@@ -89,7 +101,13 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
         spill: String::new(),
     };
     for v in stack.drain(stack.len() - n..) {
-        v.append_text(&mut result, LIMIT)?;
+        use std::fmt::Write;
+        match v {
+            Val::Str(s) if result.push_short(s.as_bytes()) => (),
+            Val::Email(s) | Val::Handle(s) | Val::Path(s) if result.push_short(s.as_bytes()) => (),
+            Val::Int(n) => write!(result, "{n}").map_err(|_| LIMIT)?,
+            _ => v.append_text(&mut result, LIMIT)?,
+        }
     }
     Ok(Val::Str(result.text().into()))
 }

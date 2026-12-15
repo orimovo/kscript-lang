@@ -1,0 +1,22 @@
+import "acme/issues" as issues
+
+// These fixtures stand in for trusted team memberships.
+let joan = {user: @Joan, team: 7}
+let robin = {user: @Robin, team: 9}
+let ticket = issues.create(team: joan.team, id: 42, author: joan.user, title: "Fix export")
+
+let view = issues.read(ticket, viewerTeam: joan.team)
+assert(view != null)
+echo "Team {joan.team} allowed {view}"
+
+let other = issues.read(ticket, viewerTeam: robin.team)
+assert(other == null)
+echo "Team {robin.team} denied"
+
+let key = issues.pendingNotification(ticket, workerTeam: joan.team, delivered: [])
+assert(key != null)
+echo "Pending notification {key}"
+let delivered = [key]
+assert(issues.pendingNotification(ticket, workerTeam: joan.team, delivered: delivered) == null)
+assert(issues.pendingNotification(ticket, workerTeam: robin.team, delivered: []) == null)
+echo "Retry skipped"

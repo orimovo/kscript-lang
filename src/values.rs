@@ -6,13 +6,14 @@ use std::fmt::{self, Write};
 
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
-    "email", "filePath",
+    "email", "uuid", "filePath",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
     ("email", "local", "string"),
     ("email", "domain", "string"),
     ("handle", "name", "string"),
+    ("uuid", "version", "int"),
     ("money", "currency", "string"),
     ("money", "amount", "float"),
     ("duration", "ms", "int"),
@@ -53,6 +54,11 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("handle", "startsWith", 1, "bool"),
     ("handle", "endsWith", 1, "bool"),
     ("handle", "contains", 1, "bool"),
+    ("uuid", "upper", 0, "string"),
+    ("uuid", "split", 1, "list"),
+    ("uuid", "startsWith", 1, "bool"),
+    ("uuid", "endsWith", 1, "bool"),
+    ("uuid", "contains", 1, "bool"),
     ("list", "length", 0, "int"),
     ("list", "contains", 1, "bool"),
     ("list", "join", 1, "string"),
@@ -75,6 +81,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("map", "toString", 0, "string"),
     ("handle", "toString", 0, "string"),
     ("email", "toString", 0, "string"),
+    ("uuid", "toString", 0, "string"),
     ("money", "toString", 0, "string"),
     ("duration", "toString", 0, "string"),
     ("filePath", "toString", 0, "string"),
@@ -111,6 +118,14 @@ impl From<String> for Text {
 }
 
 impl Text {
+    // A join copies whole pieces and validates the combined UTF-8 once.
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        match &self.0 {
+            Storage::Inline(len, bytes) => &bytes[..*len as usize],
+            Storage::Shared(s) => s.as_bytes(),
+        }
+    }
+
     fn as_str(&self) -> &str {
         self
     }
@@ -141,6 +156,7 @@ pub enum Val {
     Duration(i64),      // fixed milliseconds
     Handle(String),
     Email(String),
+    Uuid(Text),
     Path(String),
 }
 
@@ -250,6 +266,54 @@ fn duration(text: &str) -> ValueResult {
     Ok(Duration(i64::try_from(ms).map_err(|_| OVERFLOW)?))
 }
 
+fn uuid(raw: Text) -> Result<Text, &'static str> {
+    let mut text = raw.trim();
+    if let Some((prefix, rest)) = text.split_at_checked(9)
+        && prefix.eq_ignore_ascii_case("urn:uuid:")
+    {
+        text = rest;
+    }
+    // As in UuidValue.TryParse, braces wrap only the dashed form.
+    if text.len() == 38 && text.starts_with('{') && text.ends_with('}') {
+        text = &text[1..37];
+    }
+    if !matches!(text.len(), 32 | 36) {
+        return Err("KS_UUID");
+    }
+    let mut bytes = text.bytes();
+    let mut canonical = [b'-'; 36];
+    for (i, digit) in canonical.iter_mut().enumerate() {
+        if matches!(i, 8 | 13 | 18 | 23) {
+            if text.len() == 36 && bytes.next() != Some(b'-') {
+                return Err("KS_UUID");
+            }
+        } else {
+            let hex = bytes
+                .next()
+                .filter(u8::is_ascii_hexdigit)
+                .ok_or("KS_UUID")?;
+            *digit = hex.to_ascii_lowercase();
+        }
+    }
+    let normalized = std::str::from_utf8(&canonical).expect("ASCII hex and hyphens");
+    if !matches!(
+        normalized,
+        "00000000-0000-0000-0000-000000000000" | "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    ) {
+        if !matches!(canonical[14], b'1'..=b'8') {
+            return Err("KS_UUID_VERSION");
+        }
+        if !matches!(canonical[19], b'8' | b'9' | b'a' | b'b') {
+            return Err("KS_UUID_VARIANT");
+        }
+    }
+    Ok(if raw.as_str() == normalized {
+        raw
+    } else {
+        normalized.into()
+    })
+}
+
 fn append(to: &mut String, s: &str) -> Result<(), &'static str> {
     if s.len() > MAX_BYTES.saturating_sub(to.len()) {
         return Err(LIMIT);
@@ -271,13 +335,13 @@ impl TextOutput for String {
 // Track the current operand independently from the aggregate. Once the
 // aggregate fills, validate the rest of this operand without copying it.
 // A malformed or oversized operand must still win over a full join.
-struct Renderer<'a> {
-    out: &'a mut dyn TextOutput,
+struct Renderer<'a, T> {
+    out: &'a mut T,
     remaining: usize,
     overflowed: bool,
 }
 
-impl Write for Renderer<'_> {
+impl<T: TextOutput> Write for Renderer<'_, T> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         self.remaining = self.remaining.checked_sub(s.len()).ok_or(fmt::Error)?;
         if !self.overflowed {
@@ -287,7 +351,7 @@ impl Write for Renderer<'_> {
     }
 }
 
-impl Renderer<'_> {
+impl<T: TextOutput> Renderer<'_, T> {
     fn push(&mut self, s: &str) -> Result<(), String> {
         self.write_str(s).map_err(|_| LIMIT.into())
     }
@@ -319,6 +383,7 @@ impl Val {
             Duration(_) => "duration",
             Email(_) => "email",
             Handle(_) => "handle",
+            Uuid(_) => "uuid",
             Path(_) => "filePath",
         }
     }
@@ -378,10 +443,12 @@ impl Val {
         }
         match (ty, self) {
             ("float", Int(n)) => Ok(Float(n as f64)),
+            ("string", Uuid(s)) => Ok(Str(s)),
             ("string", v @ (Email(_) | Handle(_) | Path(_) | Money(..) | Duration(_))) => {
                 Ok(Str(v.checked_text()?.into()))
             }
             (_, Str(s)) if s.len() > MAX_BYTES => Err(LIMIT.into()),
+            ("uuid", Str(s)) => Ok(Uuid(uuid(s)?)),
             ("email", Str(s)) => {
                 let e = crate::email::Email::parse(&s)?;
                 Ok(Email(format!(
@@ -427,7 +494,7 @@ impl Val {
 
     pub(crate) fn append_text(
         &self,
-        out: &mut dyn TextOutput,
+        out: &mut impl TextOutput,
         aggregate_limit: &str,
     ) -> Result<(), String> {
         let mut target = Renderer {
@@ -442,12 +509,12 @@ impl Val {
         Ok(())
     }
 
-    fn render(&self, out: &mut Renderer<'_>, depth: usize) -> Result<(), String> {
+    fn render(&self, out: &mut Renderer<'_, impl TextOutput>, depth: usize) -> Result<(), String> {
         if depth > 64 {
             return Err(LIMIT.into());
         }
         match self {
-            Str(s) => out.push(s),
+            Str(s) | Uuid(s) => out.push(s),
             Email(s) | Handle(s) | Path(s) => out.push(s),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
             Null => out.push("null"),
@@ -545,7 +612,9 @@ impl Val {
             }
             (Float(_), Int(_)) => r.compare(self).map(Ordering::reverse),
             (Money(c, a), Money(d, b)) if c == d => Some(a.cmp(b)),
-            (Str(a), Str(b)) => Some(a.cmp(b)),
+            (Str(a), Str(b)) | (Uuid(a), Uuid(b)) => Some(a.cmp(b)),
+            (Str(_), Uuid(_)) => self.clone().coerce("uuid").ok()?.compare(r),
+            (Uuid(_), Str(_)) => r.compare(self).map(Ordering::reverse),
             (Email(a), Email(b)) | (Handle(a), Handle(b)) | (Path(a), Path(b)) => Some(a.cmp(b)),
             _ => None,
         }
@@ -553,7 +622,7 @@ impl Val {
 
     fn equals(&self, r: &Self) -> bool {
         match (self, r) {
-            (Str(_), Email(_) | Handle(_) | Money(..) | Path(_) | Duration(_)) => {
+            (Str(_), Email(_) | Handle(_) | Uuid(_) | Money(..) | Path(_) | Duration(_)) => {
                 self.clone().coerce(r.ty()).as_ref() == Ok(r)
             }
             (_, Str(_)) if !matches!(self, Str(_)) => r.equals(self),
@@ -688,6 +757,12 @@ impl Val {
                 Ok(Str(if name == "local" { local } else { domain }.into()))
             }
             (Handle(s), "name") => Ok(Str(s.trim_start_matches('@').into())),
+            (Uuid(s), "version") => s
+                .as_bytes()
+                .get(14)
+                .and_then(|&b| char::from(b).to_digit(16))
+                .map(|version| Int(version.into()))
+                .ok_or_else(|| "KS_UUID".into()),
             (Money(c, _), "currency") => Ok(Str(c.as_str().into())),
             (Money(c, n), "amount") => finite(*n as f64 / 10u64.pow(digits(c)?) as f64),
             (Duration(n), "ms") => Ok(Int(*n)),
@@ -750,6 +825,7 @@ impl Val {
             return Err("KS_METHOD".into());
         }
         match (self, name, args.as_slice()) {
+            (Uuid(s), "toString", _) => Ok(Str(s)),
             (v, "toString", _) => Ok(Str(v.checked_text()?.into())),
             (v, "length", _) => v.field("length"),
             (Int(n), "abs", _) => Ok(Int(n.checked_abs().ok_or(OVERFLOW)?)),
@@ -758,6 +834,7 @@ impl Val {
             (Float(n), "floor", _) => finite(n.floor()),
             (Float(n), "ceil", _) => finite(n.ceil()),
             (Email(s) | Handle(s), _, _) => Str(s.into()).method(name, args),
+            (Uuid(s), _, _) => Str(s).method(name, args),
             (Str(s), "trim", _) => Ok(Str(s.trim().into())),
             (Str(s), "upper" | "lower", _) => {
                 let out = if name == "upper" {
@@ -902,6 +979,31 @@ mod tests {
         for invalid in ["@-joan", "@a..b", "@", "@bad#"] {
             assert!(Val::literal(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn uuid_checks_version_and_variant_and_reuses_canonical_text() {
+        #[cfg(target_arch = "x86_64")]
+        assert!(size_of::<Val>() <= 32);
+        for version in 1..=8 {
+            for variant in ["8", "9", "a", "b"] {
+                let canonical = format!("3f2a8c1e-9b7d-{version}c2a-{variant}e1f-0a9b8c7d6e5f");
+                let raw = Text::from(canonical.as_str());
+                let id = Str(raw.clone()).coerce("uuid").unwrap();
+                assert_eq!(id.field("version"), Ok(Int(version)));
+                let urn = format!(" urn:uuid:{{{canonical}}} ");
+                assert_eq!(Str(urn.into()).coerce("uuid"), Ok(id.clone()));
+                let Str(text) = id.coerce("string").unwrap() else {
+                    panic!("expected string");
+                };
+                assert_eq!(text.as_ptr(), raw.as_ptr());
+            }
+        }
+        let nil = Str("00000000000000000000000000000000".into())
+            .coerce("uuid")
+            .unwrap();
+        assert_eq!(nil.binary("<", Str("bad".into())), Err("KS_COMPARE".into()));
+        assert_eq!(Int(0).coerce("uuid"), Err("KS_TYPE".into()));
     }
 
     #[test]

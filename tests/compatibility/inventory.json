@@ -1,0 +1,144 @@
+{
+  "revision": "6e7ff4127702ed66397373fea0394cd889768e38",
+  "groups": {
+    "sample scripts": {
+      "files": 579,
+      "sha256": "648fc9041d83415a977d5db8fa17d248ec0151a3d9b657e9846526db0e3f86aa"
+    },
+    "sample XML": {
+      "files": 19,
+      "sha256": "7afd043b7e8ad3a6f896b6467d778dec2c05da03d82bb2cafe3ee27f986abc18"
+    },
+    "sample templates": {
+      "files": 19,
+      "sha256": "898ec82d2d4a4ab8ecbc9802f92e1a9e5fe1e0911e660e427e50f0d9c251e5bd"
+    },
+    "runtime test sources": {
+      "files": 252,
+      "sha256": "d5c61427a6bcb83609ea05dfd42a5449a8173f830ab1e5835c95cd74828d3e65"
+    },
+    "language test sources": {
+      "files": 235,
+      "sha256": "9a3a40c9d67672bdd88baabbcc4bfe87c1bec493bd89e64fc34c417169881242"
+    },
+    "test project scripts": {
+      "files": 45,
+      "sha256": "4887c4c6ac66007e3995b3474043c4824c83fd49606325c781357cf3b291cb40"
+    },
+    "library sources": {
+      "files": 6,
+      "sha256": "3c5a30dd85e41f1e45942a61b58cf217c082e4802a324c6dd5ccf8d1b456fe15"
+    },
+    "site providers": {
+      "files": 3,
+      "sha256": "65bdc6ab07d260c55d3e0e53ae2b39e6488b359cd6c112096a4b43ca9b7f4db9"
+    },
+    "method guides": {
+      "files": 77,
+      "sha256": "e6b5941129aa17c7f98902c20fd3db687719556a1225e32743c2ccdf14f25083"
+    },
+    "documentation generator": {
+      "files": 30,
+      "sha256": "85ae8db979224613277a2c7fb84b958ce7a805598dd1f7f0c07e3ad671b20b1c"
+    },
+    "other C# sources": {
+      "files": 752,
+      "sha256": "f23b8fe3606d386f4154284678a9c7d27d660044f07cb48aebe8964b38dab21d"
+    }
+  },
+  "runtime packages": [
+    "KScript.AI",
+    "KScript.Auth",
+    "KScript.Cache",
+    "KScript.Core",
+    "KScript.Data",
+    "KScript.Document",
+    "KScript.Http",
+    "KScript.IO",
+    "KScript.Mail",
+    "KScript.Markdown",
+    "KScript.Math",
+    "KScript.Net",
+    "KScript.Queue",
+    "KScript.Run",
+    "KScript.Search",
+    "KScript.Storage",
+    "KScript.Style",
+    "KScript.Terminal",
+    "KScript.Test",
+    "KScript.UI",
+    "KScript.Web"
+  ],
+  "native registrations": [
+    "EmailType",
+    "PasswordType",
+    "HandleType",
+    "UuidType",
+    "RegexType",
+    "UrlType",
+    "DomainType",
+    "IpType",
+    "CidrType",
+    "MacType",
+    "PortType",
+    "SlugType",
+    "SlashPathType",
+    "FilePathType",
+    "SemverType",
+    "MimeType",
+    "HexType",
+    "Base64Type",
+    "JwtType",
+    "KeyType",
+    "JsonType",
+    "CsvType",
+    "PhoneType",
+    "CountryType",
+    "CurrencyType",
+    "LocaleType",
+    "TimezoneType",
+    "DurationType",
+    "DateFormatType",
+    "CronType",
+    "ColorType",
+    "IbanType",
+    "CardType",
+    "MoneyType"
+  ],
+  "sample refinements": [
+    "AnyReply",
+    "BackspaceEntry",
+    "DivisionEntry",
+    "LongTile",
+    "MicrowaveButton",
+    "MultiplierEntry",
+    "NumberEntry",
+    "NumberSetting",
+    "ReplacementEntry",
+    "Reply",
+    "Setting",
+    "ShortReply",
+    "SquareTile",
+    "Tile"
+  ],
+  "site providers": [
+    "Docker",
+    "Nginx",
+    "Server"
+  ],
+  "library exports": {
+    "app-cache": [
+      "app_cache()",
+      "cached(key: string, compute: fn)",
+      "forget_cached(key: string)"
+    ],
+    "integer-math": [
+      "gcd(a: int, b: int)",
+      "lcm(a: int, b: int)",
+      "factorial(n: int)"
+    ],
+    "request-id": [
+      "request_id(request: map, next: fn)"
+    ]
+  }
+}

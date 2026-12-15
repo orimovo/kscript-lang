@@ -1,0 +1,34 @@
+type TeamId with [int] { min: 1 }
+type IssueId with [int] { min: 1 }
+type Title with [string] { min: 1, max: 120 }
+
+// The application supplies the author's team from trusted membership data.
+export fn create(team: TeamId, id: IssueId, author: handle, title: Title): map {
+    let subject: Title = title->trim()
+    return {team: team, id: id, author: author, title: subject}
+}
+
+fn belongsTo(ticket: map, team: TeamId): bool {
+    let owner: TeamId = ticket.team
+    return team == owner
+}
+
+export fn read(ticket: map, viewerTeam: TeamId): string? {
+    if not belongsTo(ticket, viewerTeam) {
+        return null
+    }
+    return "#{ticket.id} {ticket.title} by {ticket.author}"
+}
+
+// IDs are local to a team. The worker supplies its history of delivered keys.
+export fn pendingNotification(ticket: map, workerTeam: TeamId, delivered: string[]): string? {
+    if not belongsTo(ticket, workerTeam) {
+        return null
+    }
+    let id: IssueId = ticket.id
+    let key = "team/{workerTeam}/issues/{id}/created"
+    if key in delivered {
+        return null
+    }
+    return key
+}
