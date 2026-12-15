@@ -11,6 +11,42 @@ fn reductions_and_checked_remainder_match_vm() {
     let cli = env!("CARGO_BIN_EXE_kscript");
     for (i, (script, expected)) in [
         (
+            r#"let rows = ["a|é!", "b|猫猫!", "c|🎸ab!", "d|Z", "e|!", "absent"]
+let expected = ["é", "猫猫", "🎸ab", "Z", "", "absent"]
+var state = 73
+var total = 0
+for i in 1000..0 {
+    state = (state * 48271) % 2147483647
+    let index = state % 6
+    let field = rows[index]->after("|")->before("!")
+    assert(field == expected[index])
+    total += field.length
+}
+echo total
+echo state"#,
+            "2159\n1265624296",
+        ),
+        (
+            r#"let rows = ["x|a", "b"]
+var total = 0
+for i in 0..4 {
+    total += 1
+    let field = rows[i]->after("|")
+    total += field.length
+}"#,
+            "KS_INDEX",
+        ),
+        (
+            r#"let rows = ["x|a", "b"]
+var total = 0
+for i in 0..4 {
+    total += 1
+    let field = rows[i]->after("|")
+    assert(field == "a")
+}"#,
+            "KS_ASSERT",
+        ),
+        (
             r#"let parts = ["a|é", "b|猫猫", "c|🎸!"]
 var total = 0
 for i in 0..301 {
@@ -28,6 +64,14 @@ echo total"#,
             "501\n107359481574426",
         ),
         (
+            "let rows = [\"é\"]\nvar n = 9223372036854775806\nfor i in 0..200 { let t = rows[0]\nn += t.length }\necho n",
+            "KS_OVERFLOW",
+        ),
+        (
+            "let rows = [\"a\"]\nvar n = 3\nfor i in 2..-2 { let t = rows[0]\nn = n % i }\necho n",
+            "KS_DIV_ZERO",
+        ),
+        (
             "var n = 9223372036854775806\nfor i in 0..200 { n += i % 3 }\necho n",
             "KS_OVERFLOW",
         ),
@@ -40,6 +84,13 @@ echo total"#,
     .enumerate()
     {
         fs::write(&source, script).unwrap();
+        if i == 0 {
+            let emitted = Command::new(cli).arg("emit-rust").arg(&source).output().unwrap();
+            let code: Value = serde_json::from_slice(&emitted.stdout).unwrap();
+            let body = code["result"]["source"].as_str().unwrap();
+            assert!(body.contains("cache0.get(idx)"));
+            assert!(body.contains("values::Text::segment("));
+        }
         let vm = Command::new(cli).arg("run").arg(&source).output().unwrap();
         let result: Value = serde_json::from_slice(&vm.stdout).unwrap();
         let exe = temp.join(format!("trial{i}{}", std::env::consts::EXE_SUFFIX));

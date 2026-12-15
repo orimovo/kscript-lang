@@ -4,6 +4,7 @@
 use crate::vm::{Op, Program};
 use serde_json::json;
 use std::{collections::BTreeSet, fmt::Write};
+mod scalar_text;
 
 pub fn emit(program: &Program) -> crate::Result<String> {
     let mut source = String::from(
@@ -148,7 +149,12 @@ pub fn emit(program: &Program) -> crate::Result<String> {
                     writeln!(source, "cycles.observe(cycle::Plan{{counter:{},bound:{},acc:{},steps:{},period:{},slope:{},subtract:{}}},&mut s.locals[base..],&mut s.remaining);",
                         p.counter, p.bound, p.acc, p.steps, p.period, p.slope, p.subtract).unwrap();
                 }
-                if let Some(batch) = range_batch(program, id, pc, &blocks, setup.is_empty()) {
+                let pure = setup.is_empty();
+                if let Some(batch) = range_batch(program, id, pc, &blocks, pure) {
+                    source.push_str(&batch);
+                } else if !periodic.contains_key(&pc)
+                    && let Some(batch) = scalar_text::emit(program, id, pc, &blocks, pure)
+                {
                     source.push_str(&batch);
                 }
             }

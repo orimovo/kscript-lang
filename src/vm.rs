@@ -3,8 +3,10 @@ use crate::runtime::{self, LIMIT, boolean};
 use crate::values::Val;
 
 mod cycle;
+mod integers;
 pub(crate) mod periodic;
 pub(crate) mod reduction;
+mod text;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
@@ -111,11 +113,17 @@ impl Ranges {
         }
         if let Some((_, plan)) = self.cached.filter(|(key, _)| *key == site) {
             self.cycle.observe(plan, locals, remaining);
-        } else if scalar_limits && reduction::apply(program, range, locals, remaining).is_some() {
+        } else if scalar_limits
+            && (reduction::apply(program, range, locals, remaining).is_some()
+                || integers::apply(program, range, locals, remaining).is_some())
+        {
             // The expression has already advanced the counter to its bound.
         } else if let Some(plan) = periodic::analyze(program, range) {
             self.cached = Some((site, plan));
             self.cycle.observe(plan, locals, remaining);
+        } else if scalar_limits && text::apply(program, range, locals, remaining).is_some() {
+            // Only per-index results are reused. The dependent input still
+            // advances through every iteration.
         } else {
             self.declined = Some(site);
         }
@@ -312,7 +320,7 @@ impl Program {
                     let right = pop!();
                     pop!().binary(&strings[k], right)?
                 }
-                Handle(k) => Val::Handle(strings[k].to_string()),
+                Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
                     self.rules[k].check(pop!(), nullable, choice, &self.rules)?
                 }

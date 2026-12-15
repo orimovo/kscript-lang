@@ -100,3 +100,9 @@ The [library build](https://github.com/orimovo/kscript-libraries/actions/runs/49
 The compiler checkout should contain no package copies. CI consumes the upstream catalogue action at `181216a`. Set `KSCRIPT_CATALOG` to an absolute verified catalogue path for development tests. A managed installation only uses its own files. Updating protocol or application code belongs in the library repository. Changes to privileged adapter bytes also require deliberate review of [compiler permissions](src/modules.rs) and the [installer rejection tests](tests/installer/smoke.py).
 
 For application migrations, run the [aggregate scan](docs/status.md#site-migration-check) on a private checkout. Keep site data out of fixtures. The library repository has an independent localized HTTP example. Its routes use restricted ASCII paths. Test the application-specific paths and service grants separately before approving a migration.
+
+## Loop and validation measurements · 15 December
+
+The changing-index and dependent arithmetic controls found large gaps hidden by fixed-period inputs at `f1acd64`. Keep both controls when evaluating optimizer changes. Reproduce with `python3 -B benchmarks/agent.py --samples 30` after a production build. Run the series twice and check output on every launch. A result from `benchmarks/build/reuse.py` excludes setup and is an experiment only.
+
+For the independent HTTP library candidate, use [catalog/12.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog/12.1) and verify its checksum before a worker run. The ordinary install still selects the stable libraries. Performance follow-up belongs to the runtime and compiler maintainers. The next gap to investigate is dynamic refinement in a nested loop.

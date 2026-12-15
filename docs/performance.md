@@ -11,11 +11,19 @@ cargo build --release --locked --no-default-features
 python3 -B benchmarks/agent.py --samples 30
 ```
 
-The benchmark agent uses `php -n` for all five workloads so optional PHP extensions do not inflate process startup. Pass `--system-php` to measure the host configuration separately. The report records which invocation was used.
+The benchmark agent uses `php -n` for all seven workloads so optional PHP extensions do not inflate process startup. Pass `--system-php` to measure the host configuration separately. The report records which invocation was used.
 
 Open `target/competition/competition.md` for the work list and `competition.json` for the data. In CI use the job summary or download the `competition-<commit>` artifact. A slower median creates a request with the workload, backend, peer, size of gap and investigation target. Repeat small or noisy differences before optimisation. Close a request after two independent 30-round runs on the same host meet or beat the peer while preserving outputs and release budgets. Each report describes that run. It does not send messages, open GitHub issues or automatically close older requests. The fixed release budgets remain blocking.
 
 At `36b6585`, the local run verified 660 timed outputs and 22 preflights. It generated 11 requests in 20 comparisons. The [hosted workflow](https://github.com/orimovo/kscript-lang/actions/runs/49595085336) provides a separate set of timings. Compare results from the same host.
+
+### Limits on loop optimizations
+
+The interpreter can keep an integer recurrence in registers when the multiplier, offset and divisor stay fixed. The divisor may come from a variable. Every iteration checks the original arithmetic and accumulator. For changing list indices the interpreter may keep up to 16 successful results of a pure expression in a range. The standalone compiler borrows slices for string operations and retains up to four entries per lookup at two lookup sites. The caches end with the batch. Unvisited entries never need validation. Neither path may skip checks on changing inputs.
+
+Failed speculation discards tentative updates and leaves the original operation to report the fault. The VM disables batching during observed execution and active host deadlines. Standalone host batches stop before the next deadline poll. See the [arithmetic cases](../tests/vm_recurrence.rs), [native error cases](../tests/native_text.rs) and [VM cache checks](../src/vm/text.rs).
+
+The typed example creates 10,000 checked IDs and usernames and reuses them 100,000 times. Storing short handles inline reduced VM allocation and reallocation requests from 30,017 to 17 and requested bytes from 216,931 to 1,931 on Linux x64. These figures cover VM execution after compilation. The [blocking budgets](../benchmarks/budgets.json) now allow 32 requests and 4,096 bytes. Handles up to 22 bytes including the leading `@` fit inline. Longer handles share immutable storage.
 
 ### Build experiment on the performance host
 

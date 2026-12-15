@@ -279,7 +279,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             .map_err(|code| err(&code, span(item), "Invalid exclusion"))?;
         match value {
             Val::Int(n) => rule.numbers.push(n),
-            Val::Handle(s) => rule.text.push(s),
+            Val::Handle(s) => rule.text.push(s.to_string()),
             Val::Str(s) => rule.text.push(s.to_string()),
             _ => return Err(err("KS_TYPE", span(item), "Invalid exclusion")),
         }

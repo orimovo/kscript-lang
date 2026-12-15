@@ -116,8 +116,8 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     for v in stack.drain(stack.len() - n..) {
         use std::fmt::Write;
         match v {
-            Val::Str(s) if result.push_short(s.as_bytes()) => (),
-            Val::Email(s) | Val::Handle(s) | Val::Path(s) if result.push_short(s.as_bytes()) => (),
+            Val::Str(s) | Val::Handle(s) if result.push_short(s.as_bytes()) => (),
+            Val::Email(s) | Val::Path(s) if result.push_short(s.as_bytes()) => (),
             Val::Int(n) => write!(result, "{n}").map_err(|_| LIMIT)?,
             _ => v.append_text(&mut result, LIMIT)?,
         }

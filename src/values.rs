@@ -290,29 +290,35 @@ impl Text {
         self
     }
 
-    fn part(self, separator: &Text, before: bool, last: bool) -> Self {
-        let text = self.as_str();
+    pub fn segment<'a>(text: &'a str, separator: &str, before: bool, last: bool) -> &'a str {
         let found = match separator.as_bytes() {
             [] => None,
             // A one-byte UTF-8 separator is ASCII. Use the character
             // searcher instead of preparing a substring search.
             [b] if last => text.rfind(char::from(*b)),
             [b] => text.find(char::from(*b)),
-            _ if last => text.rfind(separator.as_str()),
-            _ => text.find(separator.as_str()),
+            _ if last => text.rfind(separator),
+            _ => text.find(separator),
         };
         let Some(at) = found else {
-            return self;
+            return text;
         };
-        let range = if before {
-            0..at
+        if before {
+            &text[..at]
         } else {
-            at + separator.as_bytes().len()..text.len()
-        };
-        match self.0 {
-            // A slice of a literal has the same lifetime as the literal.
-            Storage::Static(s) => Self::literal(&s[range]),
-            _ => Self::from(&text[range]),
+            &text[at + separator.len()..]
+        }
+    }
+
+    fn part(self, separator: &Text, before: bool, last: bool) -> Self {
+        if let Storage::Static(s) = self.0 {
+            return Self::literal(Self::segment(s, separator, before, last));
+        }
+        let part = Self::segment(&self, separator, before, last);
+        if part.len() == self.as_bytes().len() {
+            self
+        } else {
+            Self::from(part)
         }
     }
 }
@@ -341,7 +347,7 @@ pub enum Val {
     Map(Shared<BTreeMap<String, Val>>),
     Money(String, i64), // integer minor units
     Duration(i64),      // fixed milliseconds
-    Handle(String),
+    Handle(Text),
     Email(String),
     Uuid(Text),
     Native(Domain),
@@ -632,11 +638,11 @@ impl Val {
         }
         match (ty, self) {
             ("float", Int(n)) => Ok(Float(n as f64)),
-            ("string", Uuid(s)) => Ok(Str(s)),
+            ("string", Uuid(s) | Handle(s)) => Ok(Str(s)),
             ("string", Native(n)) => Ok(Str(n.text())),
             ("port", Int(n)) => Ok(Native(Domain::port(n)?)),
             ("int", Native(Domain::Port(n))) => Ok(Int(n.into())),
-            ("string", v @ (Email(_) | Handle(_) | Path(_) | Money(..) | Duration(_))) => {
+            ("string", v @ (Email(_) | Path(_) | Money(..) | Duration(_))) => {
                 Ok(Str(v.checked_text()?.into()))
             }
             (_, Str(s)) if s.len() > MAX_BYTES => Err(LIMIT.into()),
@@ -653,7 +659,8 @@ impl Val {
                 )))
             }
             ("handle", Str(s)) => {
-                let name = s.trim().strip_prefix('@').ok_or("KS_HANDLE")?;
+                let text = s.trim();
+                let name = text.strip_prefix('@').ok_or("KS_HANDLE")?;
                 if !(1..=30).contains(&name.len())
                     || name.starts_with(['.', '-'])
                     || name.ends_with(['.', '-'])
@@ -664,11 +671,14 @@ impl Val {
                 {
                     return Err("KS_HANDLE".into());
                 }
-                let mut handle = String::with_capacity(name.len() + 1);
-                handle.push('@');
-                handle.push_str(name);
-                handle.make_ascii_lowercase();
-                Ok(Handle(handle))
+                // A handle is at most 31 ASCII bytes. Normalize on the stack,
+                // keep short results inline and share longer immutable copies.
+                let mut bytes = [0; 31];
+                let result = &mut bytes[..text.len()];
+                result.copy_from_slice(text.as_bytes());
+                result.make_ascii_lowercase();
+                let normalized = std::str::from_utf8(result).expect("validated ASCII handle");
+                Ok(Handle(normalized.into()))
             }
             ("filePath", Str(s)) if !s.trim().is_empty() && !s.contains('\0') => {
                 Ok(Path(s.to_string()))
@@ -713,9 +723,9 @@ impl Val {
             return Err(LIMIT.into());
         }
         match self {
-            Str(s) | Uuid(s) => out.push(s),
+            Str(s) | Uuid(s) | Handle(s) => out.push(s),
             Native(n) => out.push(&n.text()),
-            Email(s) | Handle(s) | Path(s) => out.push(s),
+            Email(s) | Path(s) => out.push(s),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
             Null => out.push("null"),
             Int(n) => out.format(format_args!("{n}")),
@@ -820,7 +830,8 @@ impl Val {
             (Str(a), Str(b)) | (Uuid(a), Uuid(b)) => Some(a.cmp(b)),
             (Str(_), Uuid(_)) => self.clone().coerce("uuid").ok()?.compare(r),
             (Uuid(_), Str(_)) => r.compare(self).map(Ordering::reverse),
-            (Email(a), Email(b)) | (Handle(a), Handle(b)) | (Path(a), Path(b)) => Some(a.cmp(b)),
+            (Email(a), Email(b)) | (Path(a), Path(b)) => Some(a.cmp(b)),
+            (Handle(a), Handle(b)) => Some(a.as_str().cmp(b.as_str())),
             _ => None,
         }
     }
@@ -1042,7 +1053,8 @@ impl Val {
             (Float(n), "round", _) => finite(n.round()),
             (Float(n), "floor", _) => finite(n.floor()),
             (Float(n), "ceil", _) => finite(n.ceil()),
-            (Email(s) | Handle(s), _, _) => Str(s.into()).method(name, args),
+            (Email(s), _, _) => Str(s.into()).method(name, args),
+            (Handle(s), _, _) => Str(s).method(name, args),
             (Uuid(s), _, _) => Str(s).method(name, args),
             (Str(s), "before" | "after", [Str(t)] | [Str(t), Bool(_)]) => {
                 let last = matches!(args.get(1), Some(Bool(true)));
@@ -1772,7 +1784,18 @@ mod tests {
         assert_eq!(h.field("name"), Ok(Str("joan".into())));
         assert_eq!(h.clone().method("upper", &[]), Ok(Str("@JOAN".into())));
         assert!(h.method("trim", &[]).is_err());
-        for invalid in ["@-joan", "@a..b", "@", "@bad#"] {
+        for len in [1, INLINE - 1, INLINE, 30] {
+            let raw = format!("  @{}  ", "X".repeat(len));
+            let h = Str(raw.into()).coerce("handle").unwrap();
+            assert_eq!(h.field("name"), Ok(Str("x".repeat(len).into())));
+            assert_eq!(
+                h.clone().coerce("string"),
+                Ok(Str(format!("@{}", "x".repeat(len)).into()))
+            );
+            assert!(matches!(h, Handle(Text(Storage::Inline(..)))) == (len < INLINE));
+        }
+        assert!(Val::literal(&format!("@{}", "x".repeat(31))).is_err());
+        for invalid in ["@-joan", "@a..b", "@", "@bad#", "@猫"] {
             assert!(Val::literal(invalid).is_err());
         }
     }

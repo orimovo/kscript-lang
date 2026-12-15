@@ -87,7 +87,10 @@ impl Rule {
                 self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
             ),
             // A checked handle includes its leading @ and is ASCII.
-            Val::Handle(s) => ((s.len() - 1) as i64, self.text.binary_search(s).is_ok()),
+            Val::Handle(s) => (
+                (s.len() - 1) as i64,
+                self.text.binary_search_by(|v| v.as_str().cmp(s)).is_ok(),
+            ),
             _ => return Err("KS_TYPE".into()),
         };
         if denied || self.min.is_some_and(|min| n < min) || self.max.is_some_and(|max| n > max) {

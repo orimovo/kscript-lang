@@ -185,7 +185,7 @@ mod tests {
         }
         for arg in [
             List(Shared::new(vec![Float(f64::NAN)])),
-            Val::Handle(String::new()),
+            Val::Handle("".into()),
         ] {
             assert_eq!(handler.call(vec![arg]), Err("KS_TYPE".into()));
         }

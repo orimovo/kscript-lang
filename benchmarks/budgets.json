@@ -29,7 +29,7 @@
     "blocks": {"calls": 15, "bytes": 2000},
     "text": {"calls": 25, "bytes": 2300},
     "aliases": {"calls": 90, "bytes": 2800000},
-    "types": {"calls": 40000, "bytes": 320000},
+    "types": {"calls": 32, "bytes": 4096},
     "gc": {"calls": 1250000, "bytes": 100000000},
     "inline": {"calls": 8, "bytes": 1500},
     "local": {"calls": 10, "bytes": 1750},
