@@ -186,8 +186,11 @@ else { echo redis.get("x") }
                 command.arg("--locked");
             }
             let child = thread::spawn(move || command.output().unwrap());
-            serve();
+            // Preserve diagnostics from the actual client when it exits
+            // before the fixture has seen every expected request.
+            let served = std::panic::catch_unwind(std::panic::AssertUnwindSafe(serve));
             let output = child.join().unwrap();
+            assert!(served.is_ok(), "{mode}, vm={vm}: {output:?}");
             assert_eq!(
                 output.status.code(),
                 Some(if error.is_some() { 3 } else { 0 }),

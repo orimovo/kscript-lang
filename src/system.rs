@@ -354,7 +354,7 @@ fn check(deadline: Instant) -> Checked<()> {
 
 // Let the kernel wake us when bytes arrive. Recompute the remaining time
 // before every partial transfer so slow peers cannot renew a request budget.
-pub(crate) struct TimedSocket<'a>(pub &'a TcpStream, pub Instant);
+struct TimedSocket<'a>(&'a TcpStream, Instant);
 
 impl TimedSocket<'_> {
     fn remaining(&self) -> io::Result<Duration> {
@@ -399,8 +399,8 @@ fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked
                     io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
                 ) =>
             {
-                // One-shot accept is nonblocking. Some platforms also use
-                // WouldBlock to report an expired socket timeout.
+                // One-shot accept and half-closed outbound sockets poll here.
+                // Some platforms also report timeouts as WouldBlock.
                 check(deadline)?;
                 std::thread::sleep(Duration::from_millis(1));
             }

@@ -1,6 +1,6 @@
 // One outbound connection to the exact numeric destination granted by the host.
 use crate::{
-    system::{TimedSocket, read_text, send},
+    system::{read_text, send},
     values::{MAX_BYTES, Val},
 };
 use std::{
@@ -41,10 +41,13 @@ pub fn exchange(
             "KS_IO"
         }
     })?;
-    send(TimedSocket(&socket, deadline), data.as_bytes(), deadline)?;
+    // This protocol half-closes our writer before draining the peer to EOF.
+    // Avoid changing socket options while a half-closed stream is draining.
+    socket.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    send(&socket, data.as_bytes(), deadline)?;
     socket.shutdown(Shutdown::Write).map_err(|_| "KS_IO")?;
     let end = (!delimiter.is_empty()).then_some(delimiter.as_bytes());
-    read_text(TimedSocket(&socket, deadline), end, deadline).map(|(text, _)| text)
+    read_text(socket, end, deadline).map(|(text, _)| text)
 }
 
 #[cfg(test)]
