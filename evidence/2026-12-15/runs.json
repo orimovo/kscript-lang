@@ -625,6 +625,288 @@
      30
     ]
    }
+  },
+  {
+   "cpus": 4,
+   "settings": {
+    "connections": 16,
+    "warmup": 1,
+    "timed": 2
+   },
+   "contracts": [
+    "baseline",
+    "pr",
+    "gofinal",
+    "fastify",
+    "go",
+    "aspnet",
+    "frankenphp",
+    "fastapi"
+   ],
+   "notes_before": 0,
+   "notes_after": 0,
+   "writes": [
+    [
+     0,
+     "baseline",
+     0,
+     0
+    ],
+    [
+     0,
+     "pr",
+     0,
+     0
+    ],
+    [
+     0,
+     "gofinal",
+     0,
+     0
+    ],
+    [
+     0,
+     "fastify",
+     0,
+     0
+    ],
+    [
+     0,
+     "go",
+     0,
+     0
+    ],
+    [
+     0,
+     "aspnet",
+     0,
+     0
+    ],
+    [
+     0,
+     "frankenphp",
+     0,
+     0
+    ],
+    [
+     0,
+     "fastapi",
+     0,
+     0
+    ],
+    [
+     1,
+     "fastapi",
+     0,
+     0
+    ],
+    [
+     1,
+     "frankenphp",
+     0,
+     0
+    ],
+    [
+     1,
+     "aspnet",
+     0,
+     0
+    ],
+    [
+     1,
+     "go",
+     0,
+     0
+    ],
+    [
+     1,
+     "fastify",
+     0,
+     0
+    ],
+    [
+     1,
+     "gofinal",
+     0,
+     0
+    ],
+    [
+     1,
+     "pr",
+     0,
+     0
+    ],
+    [
+     1,
+     "baseline",
+     0,
+     0
+    ],
+    [
+     2,
+     "go",
+     0,
+     0
+    ],
+    [
+     2,
+     "aspnet",
+     0,
+     0
+    ],
+    [
+     2,
+     "frankenphp",
+     0,
+     0
+    ],
+    [
+     2,
+     "fastapi",
+     0,
+     0
+    ],
+    [
+     2,
+     "baseline",
+     0,
+     0
+    ],
+    [
+     2,
+     "pr",
+     0,
+     0
+    ],
+    [
+     2,
+     "gofinal",
+     0,
+     0
+    ],
+    [
+     2,
+     "fastify",
+     0,
+     0
+    ],
+    [
+     3,
+     "fastify",
+     0,
+     0
+    ],
+    [
+     3,
+     "gofinal",
+     0,
+     0
+    ],
+    [
+     3,
+     "pr",
+     0,
+     0
+    ],
+    [
+     3,
+     "baseline",
+     0,
+     0
+    ],
+    [
+     3,
+     "fastapi",
+     0,
+     0
+    ],
+    [
+     3,
+     "frankenphp",
+     0,
+     0
+    ],
+    [
+     3,
+     "aspnet",
+     0,
+     0
+    ],
+    [
+     3,
+     "go",
+     0,
+     0
+    ]
+   ],
+   "suite": "final",
+   "source_sha256": "1e09ca8b50fa488caeb4bc3720c3908e7be1cbf2ab3bbc53b7ef55cfc719c5e4",
+   "proof": {
+    "baseline/api/many": [
+     30,
+     30
+    ],
+    "baseline/api/many-set": [
+     3,
+     30
+    ],
+    "pr/api/many": [
+     30,
+     30
+    ],
+    "pr/api/many-set": [
+     3,
+     30
+    ],
+    "gofinal/api/many": [
+     30,
+     30
+    ],
+    "gofinal/api/many-set": [
+     3,
+     30
+    ],
+    "fastify/api/many": [
+     30,
+     30
+    ],
+    "fastify/api/many-set": [
+     3,
+     30
+    ],
+    "go/api/many": [
+     30,
+     30
+    ],
+    "go/api/many-set": [
+     3,
+     30
+    ],
+    "aspnet/api/many": [
+     30,
+     30
+    ],
+    "aspnet/api/many-set": [
+     3,
+     30
+    ],
+    "frankenphp/api/many": [
+     30,
+     30
+    ],
+    "frankenphp/api/many-set": [
+     3,
+     30
+    ],
+    "fastapi/api/many": [
+     30,
+     30
+    ],
+    "fastapi/api/many-set": [
+     3,
+     30
+    ]
+   }
   }
  ]
 }
