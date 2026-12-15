@@ -263,7 +263,7 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
 /// supplied as data. Use the same dynamic casts and layout as a script caller.
-#[cfg(feature = "mcp")]
+#[cfg(any(feature = "mcp", feature = "lsp"))]
 pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
     let compiled = compile_with_root(std::slice::from_ref(module), |c| {
         let id = *c.cx.names[0]
@@ -1070,6 +1070,28 @@ impl Compiler<'_, '_> {
     }
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
         let (owner, name) = match &target.kind {
+            #[cfg(feature = "host")]
+            E::Name(n)
+                if self.module != 0
+                    && n.starts_with("host")
+                    && self.cx.modules[self.module].host_adapter() =>
+            {
+                let (count, result) = match n.as_str() {
+                    "hostRead" | "hostReceive" => (1, "string"),
+                    "hostWrite" => (2, "bool"),
+                    "hostSend" => (1, "bool"),
+                    _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
+                };
+                if args.len() != count || args.iter().any(|a| a.label.is_some()) {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                }
+                for arg in args {
+                    self.expr(&arg.value)?;
+                }
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok(result.into());
+            }
             E::Name(n) if n == "assert" => {
                 if args.len() != 1 || args[0].label.is_some() {
                     return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
@@ -1102,6 +1124,14 @@ impl Compiler<'_, '_> {
             .get(name.as_str())
             .ok_or_else(|| err("KS_CALL", span(target), "Unknown function"))?;
         let f = self.cx.functions[id - 1].1;
+        #[cfg(feature = "host")]
+        if self.module != 0 && owner != self.module && self.cx.modules[owner].host_adapter() {
+            return Err(err(
+                "KS_GRANT",
+                span(target),
+                "Only the application entry can invoke host adapters",
+            ));
+        }
         if owner != self.module && !f.export {
             return Err(err(
                 "KS_PRIVATE",

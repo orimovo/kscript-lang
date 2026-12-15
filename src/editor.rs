@@ -133,9 +133,10 @@ fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Func
 }
 
 fn imported(path: &Path, decls: Vec<Stmt>, alias: &str, dev: bool) -> Option<Vec<Stmt>> {
-    if !decls
-        .iter()
-        .any(|s| matches!(&s.kind, S::Import { alias: name, .. } if name == alias))
+    if path.as_os_str().is_empty()
+        || !decls
+            .iter()
+            .any(|s| matches!(&s.kind, S::Import { alias: name, .. } if name == alias))
     {
         return None;
     }

@@ -1,0 +1,300 @@
+//! LSP transport and compiler access. A URI is an opaque key, never a file path.
+use crate::{compiler, editor, embedded::Handler, frontend, modules, stdio, values::MAX_BYTES};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{self, BufRead, ErrorKind::InvalidData, Read, Write},
+    path::Path,
+};
+
+const HEADER_BYTES: u64 = 8192;
+
+fn frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+    let mut headers = input.by_ref().take(HEADER_BYTES);
+    let mut length = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if headers.read_line(&mut line)? == 0 && headers.limit() == HEADER_BYTES {
+            return Ok(None);
+        }
+        let field = line.strip_suffix("\r\n").ok_or(InvalidData)?;
+        if field.is_empty() {
+            break;
+        }
+        let (key, value) = field.split_once(':').ok_or(InvalidData)?;
+        if !field.is_ascii() || key.is_empty() || key.contains(char::is_whitespace) {
+            return Err(InvalidData.into());
+        }
+        if key.eq_ignore_ascii_case("Content-Length") {
+            let value = value.trim();
+            let size = value.parse::<usize>().map_err(|_| InvalidData)?;
+            if length.is_some() || size > MAX_BYTES || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(InvalidData.into());
+            }
+            length = Some(size);
+        }
+    }
+    let mut body = vec![0; length.ok_or(InvalidData)?];
+    input.read_exact(&mut body)?;
+    Ok(Some(body))
+}
+
+fn write_frame(output: &mut impl Write, reply: Value) -> io::Result<()> {
+    let body = serde_json::to_vec(&reply)?;
+    if body.len() > MAX_BYTES {
+        return Err(InvalidData.into());
+    }
+    write!(output, "Content-Length: {}\r\n\r\n", body.len())?;
+    output.write_all(&body)?;
+    output.flush()
+}
+
+pub(crate) fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut server = Server::new()?;
+    while let Some(body) = frame(&mut input)? {
+        let request = serde_json::from_slice::<Value>(&body);
+        let reply = match request {
+            Err(_) => server.error(&Value::Null, -32700, "Parse error")?,
+            Ok(request) => {
+                if request["jsonrpc"] == "2.0"
+                    && request["method"] == "exit"
+                    && request.get("id").is_none()
+                {
+                    return if server.shutdown {
+                        Ok(())
+                    } else {
+                        Err(InvalidData.into())
+                    };
+                }
+                let Some(reply) = server.handle(&request)? else {
+                    continue;
+                };
+                reply
+            }
+        };
+        write_frame(&mut output, reply)?;
+    }
+    Ok(())
+}
+
+// LSP positions count UTF-16 code units and treat CRLF as a single line break.
+fn starts(source: &str) -> impl Iterator<Item = usize> {
+    std::iter::once(0).chain(
+        source.match_indices(['\r', '\n']).filter_map(|(i, c)| {
+            (c != "\r" || !source[i + 1..].starts_with('\n')).then_some(i + 1)
+        }),
+    )
+}
+
+fn offset(source: &str, position: &Value) -> Option<usize> {
+    let start = starts(source).nth(position["line"].as_u64()?.try_into().ok()?)?;
+    let mut units = position["character"].as_u64()?;
+    let mut at = start;
+    for c in source[start..].chars() {
+        if units == 0 || matches!(c, '\r' | '\n') {
+            break;
+        }
+        units = units.checked_sub(c.len_utf16() as u64)?;
+        at += c.len_utf8();
+    }
+    (units == 0).then_some(at)
+}
+
+fn range(source: &str, span: &Value) -> Value {
+    let position = |byte: &Value| {
+        let at = byte.as_u64().unwrap_or_default() as usize;
+        let (line, start) = starts(source)
+            .enumerate()
+            .take_while(|&(_, start)| start <= at)
+            .last()
+            .unwrap();
+        let character = source
+            .get(start..at)
+            .unwrap_or_default()
+            .encode_utf16()
+            .count();
+        json!({"line":line, "character":character})
+    };
+    json!({"start":position(&span["start"]), "end":position(&span["end"])})
+}
+
+fn check(source: &str) -> crate::Result<()> {
+    let module = modules::memory(source)?;
+    if crate::host_call(&module) {
+        frontend::parse(source)?;
+    } else {
+        compiler::compile(&[module])?;
+    }
+    Ok(())
+}
+
+struct Document {
+    version: i64,
+    text: String,
+}
+
+impl Document {
+    // Edits are relative to the result of each preceding edit. Commit only
+    // after validating the entire batch, including Unicode boundaries.
+    fn changed(&self, version: i64, changes: &[Value]) -> Option<Self> {
+        if version <= self.version || changes.is_empty() || changes.len() > 256 {
+            return None;
+        }
+        let mut text = self.text.clone();
+        for change in changes {
+            let new = change["text"].as_str()?;
+            let (start, end) = match change.get("range") {
+                None => (0, text.len()),
+                Some(r) => (offset(&text, &r["start"])?, offset(&text, &r["end"])?),
+            };
+            if end < start || text.len() - (end - start) + new.len() > MAX_BYTES {
+                return None;
+            }
+            text.replace_range(start..end, new);
+        }
+        Some(Self { version, text })
+    }
+
+    fn complete(&self, position: &Value) -> Option<Value> {
+        let at = offset(&self.text, position)?;
+        let answer = editor::complete(Path::new(""), &self.text, at, false).ok()?;
+        // Bound expansion of source-defined labels into repeated text edits.
+        let mut budget = 64 * 1024_usize;
+        let all = answer["items"].as_array()?;
+        let items: Vec<_> = all
+            .iter()
+            .take(256)
+            .map_while(|item| {
+                let name = item.as_str()?;
+                budget = budget.checked_sub(name.len())?;
+                Some(name)
+            })
+            .collect();
+        Some(
+            json!({"items":items, "range":range(&self.text,&answer), "incomplete":items.len()<all.len()}),
+        )
+    }
+}
+
+struct Server {
+    protocol: Handler,
+    documents: HashMap<String, Document>,
+    initialized: bool,
+    shutdown: bool,
+}
+
+impl Server {
+    fn new() -> io::Result<Self> {
+        let source = include_str!("../libraries/kscript-lsp/src/index.kscript");
+        Ok(Self {
+            protocol: Handler::compile(source, "reply").map_err(io::Error::other)?,
+            documents: HashMap::new(),
+            initialized: false,
+            shutdown: false,
+        })
+    }
+
+    fn reply(&self, id: &Value, method: &str, data: Value) -> io::Result<Value> {
+        let args = [id.clone(), json!(method), data]
+            .into_iter()
+            .map(stdio::from_json)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io::Error::other)?;
+        self.protocol
+            .call(args)
+            .and_then(|v| stdio::to_json(&v))
+            .map_err(io::Error::other)
+    }
+
+    fn error(&self, id: &Value, code: i32, message: &str) -> io::Result<Value> {
+        self.reply(id, "error", json!({"code":code,"message":message}))
+    }
+
+    fn update(&mut self, method: &str, params: &Value) -> Option<Value> {
+        let doc = &params["textDocument"];
+        let uri = doc["uri"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 8192)?;
+        if method == "textDocument/didClose" {
+            self.documents.remove(uri)?;
+            return Some(json!({"uri":uri, "version":null, "issue":null}));
+        }
+        let version = doc["version"].as_i64()?;
+        let document = match method {
+            "textDocument/didOpen"
+                if self.documents.len() < 64 && !self.documents.contains_key(uri) =>
+            {
+                Document {
+                    version,
+                    text: doc["text"].as_str()?.into(),
+                }
+            }
+            "textDocument/didChange" => self
+                .documents
+                .get(uri)?
+                .changed(version, params["contentChanges"].as_array()?)?,
+            _ => return None,
+        };
+        let issue = check(&document.text).err().map(|e| {
+            let message = e["message"]
+                .as_str()
+                .filter(|s| s.len() <= 8192)
+                .unwrap_or("Invalid KScript");
+            json!({"range":range(&document.text,&e), "code":e["code"], "message":message})
+        });
+        self.documents.insert(uri.into(), document);
+        Some(json!({"uri":uri, "version":version, "issue":issue}))
+    }
+
+    fn handle(&mut self, request: &Value) -> io::Result<Option<Value>> {
+        let id = &request["id"];
+        let method = request["method"].as_str().unwrap_or_default();
+        let params = &request["params"];
+        if request["jsonrpc"] != "2.0"
+            || method.is_empty()
+            || !(id.is_null() || id.is_i64() || id.as_str().is_some_and(|s| s.len() <= 8192))
+        {
+            return self
+                .error(&Value::Null, -32600, "Invalid request")
+                .map(Some);
+        }
+        if request.get("id").is_none() {
+            if self.initialized
+                && !self.shutdown
+                && let Some(data) = self.update(method, params)
+            {
+                return self
+                    .reply(id, "textDocument/publishDiagnostics", data)
+                    .map(Some);
+            }
+            return Ok(None);
+        }
+        let reply = match method {
+            "initialize" if !self.initialized => {
+                self.initialized = true;
+                self.reply(id, method, json!(env!("CARGO_PKG_VERSION")))
+            }
+            _ if !self.initialized => self.error(id, -32002, "Server not initialized"),
+            _ if self.shutdown || method == "initialize" => {
+                self.error(id, -32600, "Invalid request")
+            }
+            "shutdown" => {
+                self.shutdown = true;
+                self.reply(id, method, Value::Null)
+            }
+            "textDocument/completion" => {
+                let result = params["textDocument"]["uri"]
+                    .as_str()
+                    .and_then(|uri| self.documents.get(uri))
+                    .and_then(|doc| doc.complete(&params["position"]));
+                match result {
+                    Some(data) => self.reply(id, method, data),
+                    None => self.error(id, -32602, "Invalid document or position"),
+                }
+            }
+            _ => self.error(id, -32601, "Method not found"),
+        };
+        reply.map(Some)
+    }
+}

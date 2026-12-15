@@ -20,6 +20,24 @@ pub fn emit(program: &Program) -> crate::Result<String> {
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
+    #[cfg(not(feature = "host"))]
+    let setup = "";
+    #[cfg(feature = "host")]
+    let mut setup = "";
+    #[cfg(feature = "host")]
+    if program
+        .bodies
+        .iter()
+        .any(|body| body.ops.iter().any(|op| matches!(op, Op::Host(_))))
+    {
+        writeln!(
+            source,
+            "pub mod system {{\n{}\n}}",
+            include_str!("system.rs")
+        )
+        .unwrap();
+        setup = r#"if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) { eprintln!("{code}"); std::process::exit(3); }"#;
+    }
     source.push_str(include_str!("standalone.in"));
     source.push_str("fn rules() -> Vec<refinement::Rule> { vec![");
     for rule in &program.rules {
@@ -90,7 +108,7 @@ pub fn emit(program: &Program) -> crate::Result<String> {
     }
     writeln!(
         source,
-        "fn main() {{ launch({}); }}",
+        "fn main() {{ {setup} launch({}); }}",
         program.bodies[0].slots
     )
     .unwrap();
@@ -238,6 +256,8 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
             string(k)
         ),
         Index => "{let i=s.pop()?;s.pop()?.index(&i)?}".into(),
+        #[cfg(feature = "host")]
+        Host(k) => format!("system::call({}, &mut s.stack)?", string(k)),
         Method(k, n) => format!("runtime::method(&mut s.stack,{}, {n})?", string(k)),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         Refine(k, nullable, choice) => {

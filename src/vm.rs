@@ -22,6 +22,8 @@ pub enum Op {
     Index,
     Field(usize, bool),
     LocalField(usize, usize, bool),
+    #[cfg(feature = "host")]
+    Host(usize),
     Method(usize, usize),
     Unary(usize),
     Binary(usize),
@@ -85,7 +87,7 @@ impl Program {
     }
 
     /// Only for a compiler-produced export entry. No execution state is reused.
-    #[cfg(feature = "mcp")]
+    #[cfg(any(feature = "mcp", feature = "lsp"))]
     pub(crate) fn call_export(&self, args: Vec<Val>) -> Result<Val, String> {
         if args.len() != self.bodies[0].slots {
             return Err("KS_ARGUMENT".into());
@@ -172,6 +174,8 @@ impl Program {
                         v.field(&strings[k])?
                     }
                 }
+                #[cfg(feature = "host")]
+                Host(k) => crate::system::call(&strings[k], &mut stack)?,
                 Method(k, n) => runtime::method(&mut stack, &strings[k], n)?,
                 Unary(k) => pop!().unary(&strings[k])?,
                 AddInt | SubInt | MulInt => {

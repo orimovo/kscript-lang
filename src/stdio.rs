@@ -1,11 +1,12 @@
 //! Bounded newline-delimited JSON for host-supplied streams and handlers.
-use crate::{
-    gc::Shared,
-    values::{MAX_BYTES, Val},
-};
+#[cfg(any(feature = "mcp", test))]
+use crate::values::MAX_BYTES;
+use crate::{gc::Shared, values::Val};
 use serde_json::Value;
+#[cfg(any(feature = "mcp", test))]
 use std::io::{self, BufRead, Read, Write};
 
+#[cfg(any(feature = "mcp", test))]
 const REQUEST_BYTES: usize = 64 * 1024;
 
 pub(crate) fn from_json(value: Value) -> Result<Val, String> {
@@ -81,6 +82,7 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
 
 /// Pass malformed frames as None and JSON null as Some(Val::Null).
 /// A null return suppresses the reply. Both byte limits include the newline.
+#[cfg(any(feature = "mcp", test))]
 pub(crate) fn serve(
     mut input: impl BufRead,
     mut output: impl Write,

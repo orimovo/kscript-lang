@@ -7,7 +7,8 @@ fn installed_command_preserves_plain_output_and_uses_its_own_global_root() {
     let bin = root.join("bin");
     fs::create_dir(&root).unwrap();
     fs::create_dir(&bin).unwrap();
-    let cli = bin.join(format!("kscript-lang{}", env::consts::EXE_SUFFIX));
+    let cli = bin.join(format!("kscript{}", env::consts::EXE_SUFFIX));
+    fs::write(bin.join(".kscript-install"), "0.1.0").unwrap();
     fs::copy(env!("CARGO_BIN_EXE_kscript"), &cli).unwrap();
     fs::write(
         root.join("kscript.json"),
@@ -27,7 +28,7 @@ fn installed_command_preserves_plain_output_and_uses_its_own_global_root() {
     };
     assert_eq!(
         invoke(&["--version"]),
-        format!("kscript-lang {}\n", env!("CARGO_PKG_VERSION"))
+        format!("kscript {}\n", env!("CARGO_PKG_VERSION"))
     );
     let version: Value = serde_json::from_str(&invoke(&["-V", "--json"])).unwrap();
     assert_eq!(version["result"]["version"], env!("CARGO_PKG_VERSION"));
@@ -39,5 +40,32 @@ fn installed_command_preserves_plain_output_and_uses_its_own_global_root() {
     fs::write(bin.join(file), "echo 'Joan'\necho ''").unwrap();
     assert_eq!(invoke(&[file]), "Joan\n\n");
     assert_eq!(invoke(&[file, "--json"]), invoke(&["run", file]));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn web_starter_is_offline_locked_and_refuses_replacement() {
+    let root = env::temp_dir().join(format!("ks-web-starter-{}", std::process::id()));
+    let cli = env!("CARGO_BIN_EXE_kscript");
+    let create = || {
+        Command::new(cli)
+            .args(["new", "--web"])
+            .arg(&root)
+            .output()
+            .unwrap()
+    };
+    assert!(create().status.success());
+    let app = root.join("web.kscript");
+    let check = Command::new(cli)
+        .arg("check")
+        .arg(&app)
+        .arg("--locked")
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+    fs::write(&app, "echo 42").unwrap();
+    assert!(!create().status.success());
+    assert_eq!(fs::read_to_string(app).unwrap(), "echo 42");
     fs::remove_dir_all(root).unwrap();
 }

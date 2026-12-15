@@ -224,6 +224,18 @@ impl<'a> Lexer<'a> {
                 return Err(self.token(start).error("Missing */"));
             };
             self.pos += n + 2;
+        } else if c == '`' && self.eat("``") {
+            // The label is a hint for editors. Contents are always literal data.
+            self.take(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '-' | '.'));
+            if !(self.eat("\n") || self.eat("\r\n")) {
+                return Err(self
+                    .token(start)
+                    .error("Expected newline after opening fence"));
+            }
+            let Some(end) = self.rest().find("```") else {
+                return Err(self.token(start).error("Unterminated text block"));
+            };
+            self.pos += end + 3;
         } else if c == '"' || c == '\'' {
             loop {
                 match self.advance() {
@@ -860,6 +872,18 @@ impl<'a> Parser<'a> {
                 self.bump();
                 self.string(t)
             }
+            s if s.starts_with("```") => {
+                self.bump();
+                let (_, raw) = s[..s.len() - 3]
+                    .split_once('\n')
+                    .ok_or_else(|| t.error("Expected text block"))?;
+                let body = raw.trim_end_matches([' ', '\t']);
+                let body = body
+                    .strip_suffix("\r\n")
+                    .or_else(|| body.strip_suffix('\n'))
+                    .unwrap_or(raw);
+                Ok(E::Str(body.to_owned()))
+            }
             s if s.starts_with('@') => {
                 self.bump();
                 Ok(E::Handle(s.into()))
@@ -1114,6 +1138,29 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_fences_preserve_data_and_suppress_editor_suggestions() {
+        for eol in ["\n", "\r\n"] {
+            let markup = r#"<p title="friend">{name} {assert(false)} 🦀</p>"#;
+            let program = format!("echo ```html{eol}{markup}{eol}  ```");
+            let stmts = parse(&program).unwrap();
+            assert!(
+                matches!(&stmts[0].kind,S::Echo(Expr {kind:E::Str(text),..}) if text == markup)
+            );
+            assert_eq!(format(&program).unwrap(), program);
+            assert!(cursor(&program[..program.len() - 3]).is_none());
+        }
+        for bad in [
+            "echo ```html",
+            "echo ```html\nmissing close",
+            "echo ```html x\n```",
+        ] {
+            let error = parse(bad).unwrap_err();
+            assert_eq!(error["start"], 5);
+            assert_eq!(error["code"], "KS_SYNTAX");
+        }
+    }
 
     #[test]
     fn canonical_layout() {

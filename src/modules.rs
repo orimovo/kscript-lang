@@ -20,6 +20,23 @@ pub struct Module {
     pub stmts: Vec<Stmt>,
 }
 
+// An application may pass data to these reviewed adapters. A dependency
+// cannot acquire their host interface by copying a name or changing code.
+#[cfg(feature = "host")]
+impl Module {
+    pub(crate) fn host_adapter(&self) -> bool {
+        match self.manifest.as_ref().and_then(|m| m["name"].as_str()) {
+            Some("kscript/io") => {
+                self.source == include_str!("../libraries/kscript-io/src/index.kscript")
+            }
+            Some("kscript/http") => {
+                self.source == include_str!("../libraries/kscript-http/src/index.kscript")
+            }
+            _ => false,
+        }
+    }
+}
+
 type Result<T> = std::result::Result<T, Value>;
 const MANIFEST: &str = "kscript.json";
 const MCP: &str = "kscript/mcp";
@@ -29,19 +46,17 @@ const DEV_LABELS: [&str; 2] = ["dev", "local"];
 const FMT_LABELS: [&str; 2] = ["dev", "ci"];
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Parse a single in-memory library without consulting the project or filesystem.
-#[cfg(feature = "mcp")]
-pub(crate) fn embedded(source: &str) -> Result<Module> {
+/// No path resolution, file reads, implicit imports or ambient project.
+#[cfg(any(feature = "mcp", feature = "lsp"))]
+pub(crate) fn memory(source: &str) -> Result<Module> {
     if source.len() as u64 > MAX_BYTES {
         return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
     }
     let stmts = syntax::parse(source)?;
-    for stmt in &stmts {
-        match stmt.kind {
-            S::Fn(_) | S::Type(_) => {}
-            S::Import { .. } => return Err(error("KS_IMPORT", "Embedded imports are disabled")),
-            _ => return Err(error("KS_MODULE_BODY", "Expected a function or type")),
-        }
+    if let Some(stmt) = stmts.iter().find(|s| matches!(s.kind, S::Import { .. })) {
+        return Err(
+            json!({"code":"KS_IMPORT","message":"Imports are disabled for isolated sources","start":stmt.start,"end":stmt.end}),
+        );
     }
     Ok(Module {
         path: "<embedded>".into(),
@@ -51,6 +66,18 @@ pub(crate) fn embedded(source: &str) -> Result<Module> {
         imports: BTreeMap::new(),
         stmts,
     })
+}
+#[cfg(any(feature = "mcp", feature = "lsp"))]
+pub(crate) fn embedded(source: &str) -> Result<Module> {
+    let module = memory(source)?;
+    if module
+        .stmts
+        .iter()
+        .any(|s| !matches!(s.kind, S::Fn(_) | S::Type(_)))
+    {
+        return Err(error("KS_MODULE_BODY", "Expected a function or type"));
+    }
+    Ok(module)
 }
 
 fn error(code: &str, message: &str) -> Value {

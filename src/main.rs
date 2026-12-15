@@ -3,21 +3,27 @@ mod compiler;
 mod domain;
 mod editor;
 mod email;
-#[cfg(feature = "mcp")]
+#[cfg(any(feature = "mcp", feature = "lsp"))]
 mod embedded;
 mod frontend;
 mod gc;
 mod host;
+#[cfg(feature = "lsp")]
+mod lsp;
 mod modules;
 mod native;
 mod refinement;
 mod runtime;
-#[cfg(feature = "mcp")]
+#[cfg(any(feature = "mcp", feature = "lsp"))]
 mod stdio;
 mod syntax;
+#[cfg(feature = "host")]
+mod system;
 mod values;
 mod version;
 mod vm;
+#[cfg(feature = "host")]
+mod web_starter;
 
 use frontend::catalog;
 use serde_json::{Value, json};
@@ -32,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "context",
     "describe",
     "mcp",
+    "lsp",
     "check",
     "explain",
     "fmt",
@@ -48,7 +55,18 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib get [--omit=LABEL,...], new --app DIR, build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE --read DIR --write DIR [--timeout-ms N] [--audit]."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib get [--omit=LABEL,...], new --app DIR, new --web DIR (host), build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--listen 127.0.0.1:PORT]."})
+}
+
+fn host_call(module: &modules::Module) -> bool {
+    let [stmt] = module.stmts.as_slice() else {
+        return false;
+    };
+    let syntax::S::Expr(e) = &stmt.kind else {
+        return false;
+    };
+    matches!(&e.kind,syntax::E::Method(v,name,_) if matches!(&v.kind,syntax::E::Name(n) if n=="folder") && name=="copy")
+        || matches!(&e.kind,syntax::E::Call(v,_) if matches!(&v.kind,syntax::E::Name(n) if n=="change"))
 }
 
 fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
@@ -59,7 +77,7 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     let [_, file, extra @ ..] = args else {
         return match action {
             "context" => Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":environment,"toolLibraries":{"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()}),
+                json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()}),
             ),
             "describe" => Ok(catalog()),
             _ => Err(usage()),
@@ -85,6 +103,13 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         }
         let root = if global { global_root()? } else { ".".into() };
         return modules::lib_get(&root, &omit);
+    }
+    #[cfg(feature = "host")]
+    if action == "new"
+        && file == "--web"
+        && let [directory] = extra
+    {
+        return web_starter::create(Path::new(directory));
     }
     if action == "new"
         && file == "--app"
@@ -161,11 +186,7 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         return Ok(json!({"modules":module_info()}));
     }
     // Isolate the existing host-call experiment. It is never available in imported code.
-    if modules[0].stmts.len() == 1
-        && let syntax::S::Expr(e) = &modules[0].stmts[0].kind
-        && (matches!(&e.kind,syntax::E::Method(v,name,_) if matches!(&v.kind,syntax::E::Name(n) if n=="folder") && name=="copy")
-            || matches!(&e.kind,syntax::E::Call(v,_) if matches!(&v.kind,syntax::E::Name(n) if n=="change")))
-    {
+    if host_call(&modules[0]) {
         let call = frontend::parse(&modules[0].source)?;
         return match action {
             "check" => Ok(json!({"diagnostics":[]})),
@@ -178,6 +199,20 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         };
     }
     let compiled = compiler::compile(&modules)?;
+    #[cfg(feature = "host")]
+    let extra = if action == "run"
+        && extra != ["--gc-stats"]
+        && compiled
+            .program
+            .bodies
+            .iter()
+            .any(|body| body.ops.iter().any(|op| matches!(op, vm::Op::Host(_))))
+    {
+        system::configure(extra).map_err(|code| json!({"code":code}))?;
+        &extra[..0]
+    } else {
+        extra
+    };
     let run = || {
         compiled
             .program
@@ -261,17 +296,12 @@ fn global_root() -> Result<std::path::PathBuf> {
     env::var_os("KSCRIPT_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| {
-            // The side-by-side installer owns ROOT/bin/kscript-lang. Its tools
-            // and selection must not share configuration with C# KScript.
             let exe = env::current_exe().ok()?;
-            if exe.file_stem()? != "kscript-lang" {
-                return None;
-            }
             let bin = exe.parent()?;
-            if bin.file_name()? == "bin" {
+            if bin.file_name()? == "bin" && bin.join(".kscript-install").is_file() {
                 Some(bin.parent()?.to_owned())
             } else {
-                env::home_dir().map(|home| home.join(".kscript-lang"))
+                None
             }
         })
         .or_else(|| env::home_dir().map(|home| home.join(".kscript")))
@@ -361,7 +391,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 json!({"schemaVersion":1,"result":{"version":version}})
             );
         } else {
-            println!("kscript-lang {version}");
+            println!("kscript {version}");
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -382,6 +412,30 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             );
         }
         return formatter(file);
+    }
+    if args.first().is_some_and(|s| s == "lsp") {
+        if args.len() != 1 {
+            return Err(usage());
+        }
+        if !matches!(environment, "dev" | "local") {
+            return Err(
+                json!({"code":"KS_LSP_ENVIRONMENT","message":"LSP requires dev or local."}),
+            );
+        }
+        #[cfg(feature = "lsp")]
+        return Ok(
+            match lsp::serve(std::io::stdin().lock(), std::io::stdout().lock()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => {
+                    eprintln!("KS_LSP_IO");
+                    ExitCode::FAILURE
+                }
+            },
+        );
+        #[cfg(not(feature = "lsp"))]
+        return Err(
+            json!({"code":"KS_LSP_UNAVAILABLE","message":"Install the development CLI with LSP support."}),
+        );
     }
     if args.first().is_some_and(|s| s == "mcp") {
         if args.len() != 1 {
