@@ -26,6 +26,8 @@ The [collection stress case](examples/bench/gc.kscript) creates 200,000 managed 
 
 The [package and language regressions](tests/language.rs) cover imported signature diagnostics, default instruction spans and suggestions after a dependency edit. [Choice group tests](tests/choices.rs) exercise dynamically computed false on both backends. The [refinement example](examples/refinements.kscript) defines three types and emits a single dynamic validation instruction. Imported functions enforce their own defining module's rules.
 
+The [MCP host CI run](https://github.com/orimovo/kscript-lang/actions/runs/49597820538) passed on Linux, macOS and Windows including the installer. The protocol is KScript. Rust supplies the bounded JSON transport and checked library call interface. The [KScript tests](tests/mcp.rs) also import the package as ordinary source. The [text allocation gate](docs/performance.md#text-extraction-after-the-first-benchmark-request) brings the Linux budget count to 43.
+
 ## Performance log
 
 The [Linux comparison](docs/performance.md#current-comparison-with-go-and-php) at `3bfb5c0` measured 16.63 ms for one million native square calls, down from the earlier 108.31 ms. Go took 2.55 ms on the latest run. One hundred thousand calls took 2.71 ms against 1.95 ms. Both sustained execution and build time still trail Go. The typed VM loop now makes 30,017 allocation calls including reallocations, down from 350,025. Peak VM memory on the large shared string case fell from 29,568 to 5,268 KiB. Simple native interpolation still took 6.2% longer than at `7fafa49`.

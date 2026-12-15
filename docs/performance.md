@@ -116,6 +116,12 @@ python3 -B evidence/2026-12-15/check_competition.py
 
 The last command checks binary identities and recomputes medians and p95 from the [build trials](../evidence/2026-12-15/build-probe.json), [typed processes](../evidence/2026-12-15/optimized-types.json), [startup and integer processes](../evidence/2026-12-15/optimized-squares.json) and the paired observations above. All timed samples are retained. Earlier experiments follow for context.
 
+## Text extraction after the first benchmark request
+
+The [fixture](../examples/bench/text.kscript) makes 200,000 method calls and checks every field. The VM and standalone emitter now borrow arguments from the operand stack. Both use a compile-time index of the same checked method signatures. On Linux x64 VM allocation calls including reallocations fell from 200,013 at `36b6585` to 13 at `1abd03e`. Allocated bytes fell from 6,401,520 to 1,520. CI limits this example to 25 calls and 2,300 bytes.
+
+A local 30-process trial took 68.908 ms on the VM and 63.282 ms standalone, compared with 76.866 and 71.437 ms before the change. PHP took 70.275 ms and Go 4.020 ms in the second trial. The second run used a working checkout with optional tools under development, disabled in the measured binary. Repeat on a clean revision before closing requests. This measures a small process, including startup. It does not predict web request performance.
+
 ## Active Linux x64 budgets
 
 `python3 -B tools/performance.py` builds two locked release binaries with the repository Rust toolchain. The [budget file](../benchmarks/budgets.json) sets ceilings for Ubuntu 24.04 x64. The [runner](../tools/performance.py) rejects missing metrics, invalid ceilings and incorrect output. The workflow shows raw timings in logs and totals in its job summary. An alternative file can be passed with `--budgets PATH` for local failure tests.

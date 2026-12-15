@@ -22,6 +22,10 @@ The [latest copy on GitHub](https://github.com/orimovo/kscript-lang/blob/main/SC
 
 ## Current handoff · 15 December 2026
 
+### HOST-1 · Compiler and tooling · MCP verified at `b6ad34c`
+
+`cargo test --locked --features mcp --test mcp --bin kscript` covers the reusable host and source package. The installed command uses the bundled copy. Never substitute a project source dependency for the executable service. The first benchmark follow-up at `1abd03e` removed 200,000 temporary allocations in the text workload. Reproduce with `python3 -B tools/performance.py`. The Go text gap remains open.
+
 ### PARITY-1 · Compiler and delivery · Integrated at `36b6585`
 
 Run the [paired suite](docs/status.md#reference-inventory-and-migration) with a clean `6e7ff412` reference. All 17 selected outputs and seven mapped failures agreed locally. The [helper regressions](tests/methods.rs) caught repeated completion entries for overloaded calls and the loss of typed money list methods. The [native tests](tests/native.rs) cover item limits, depth and overflow. Preserve the 32-byte value ceiling. The live installer fetched the pinned public revision into a disposable Linux directory and ran the versions example. The delivery owner should test signed distributions separately from these source installations.
