@@ -1,0 +1,2 @@
+let contact: email = " Joan.Smith@Example.COM "
+echo contact.domain

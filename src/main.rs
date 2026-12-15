@@ -1,4 +1,5 @@
 mod backend;
+mod email;
 mod frontend;
 mod host;
 mod mcp;
@@ -17,7 +18,14 @@ fn command(args: &[String]) -> Result<Value, Value> {
             json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":["context","describe","check","explain","fmt","complete","mcp","run","emit-rust"],"catalog":catalog()}),
         ),
         ("run", [file, grants @ ..]) => {
-            let ir = parse(&read(file)?)?.lower()?;
+            let source = read(file)?;
+            if let Some(program) = frontend::email_program(&source)? {
+                if !grants.is_empty() {
+                    return Err(usage);
+                }
+                return Ok(json!({"output":program.output()}));
+            }
+            let ir = parse(&source)?.lower()?;
             backend::run(&ir.bytecode(), grants)
                 .map(|files| json!({"files":files}))
                 .map_err(|code| json!({"code":code}))
@@ -26,6 +34,13 @@ fn command(args: &[String]) -> Result<Value, Value> {
         ("describe", []) => Ok(catalog()),
         ("check" | "fmt" | "explain", [file]) => {
             let source = read(file)?;
+            if let Some(program) = frontend::email_program(&source)? {
+                return Ok(match action.as_str() {
+                    "check" => json!({"diagnostics":[]}),
+                    "fmt" => json!({"formatted":program.format()}),
+                    _ => program.explain(),
+                });
+            }
             let call = parse(&source)?;
             match action.as_str() {
                 "check" => Ok(json!({"diagnostics":[]})),
