@@ -45,7 +45,7 @@ fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib get [--omit=LABEL,...], new --app DIR, build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE --read DIR --write DIR [--timeout-ms N] [--audit]."})
 }
 
-fn command(args: &[String], environment: &str) -> Result<Value> {
+fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     let dev = environment != "prod";
     let Some(action) = args.first().map(String::as_str) else {
         return Err(usage());
@@ -197,6 +197,7 @@ fn command(args: &[String], environment: &str) -> Result<Value> {
                 }
             }
         }
+        "run" if plain && extra.is_empty() => Ok(Value::String(run()?)),
         "run" if extra.is_empty() => {
             Ok(json!({"output":run()?.strip_suffix('\n').unwrap_or_default()}))
         }
@@ -253,6 +254,20 @@ fn emit(action: &str, args: &[String], source: String) -> Result<Value> {
 fn global_root() -> Result<std::path::PathBuf> {
     env::var_os("KSCRIPT_HOME")
         .map(std::path::PathBuf::from)
+        .or_else(|| {
+            // The side-by-side installer owns ROOT/bin/kscript-lang. Its tools
+            // and selection must not share configuration with C# KScript.
+            let exe = env::current_exe().ok()?;
+            if exe.file_stem()? != "kscript-lang" {
+                return None;
+            }
+            let bin = exe.parent()?;
+            if bin.file_name()? == "bin" {
+                Some(bin.parent()?.to_owned())
+            } else {
+                env::home_dir().map(|home| home.join(".kscript-lang"))
+            }
+        })
         .or_else(|| env::home_dir().map(|home| home.join(".kscript")))
         .filter(|home| home.is_absolute())
         .ok_or_else(|| json!({"code":"KS_HOME"}))
@@ -328,8 +343,27 @@ fn formatter(file: &str) -> Result<ExitCode> {
 }
 
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
-    if args.last().is_some_and(|s| s == "--json") {
+    let json_mode = args.last().is_some_and(|s| s == "--json");
+    if json_mode {
         args.pop();
+    }
+    if matches!(args.as_slice(), [s] if s == "--version" || s == "-V") {
+        let version = env!("CARGO_PKG_VERSION");
+        if json_mode {
+            println!(
+                "{}",
+                json!({"schemaVersion":1,"result":{"version":version}})
+            );
+        } else {
+            println!("kscript-lang {version}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let script = args
+        .first()
+        .is_some_and(|s| s.ends_with(".kscript") && !s.starts_with('-'));
+    if script {
+        args.insert(0, "run".to_owned());
     }
     let environment = environment(&mut args)?;
     if args.first().is_some_and(|s| s == "fmt") {
@@ -368,7 +402,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             json!({"code":"KS_MCP_UNAVAILABLE","message":"Install a development CLI built with the mcp feature."}),
         );
     }
-    let data = command(&args, environment)?;
+    let data = command(&args, environment, script && !json_mode)?;
+    if let Value::String(output) = &data {
+        print!("{output}");
+        return Ok(ExitCode::SUCCESS);
+    }
     println!("{}", json!({"schemaVersion":1,"result":data}));
     Ok(ExitCode::SUCCESS)
 }

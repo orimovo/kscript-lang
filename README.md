@@ -6,6 +6,34 @@ KScript should let someone automate a folder, build an API and ship a desktop ap
 
 Contributors can read the [shared scratch pad](SCRATCHPAD.md), the [suggestion tracker](SUGGESTIONS.md#implementation-status) and the [contribution guide](CONTRIBUTING.md).
 
+## Install beside C# KScript
+
+The [installer](install.py) builds this development version from source. It needs Python 3.10+, Git, rustup with Rust 1.91.1 and a native linker. Install the toolchain with `rustup toolchain install 1.91.1 --profile minimal` if needed. Use a trusted checkout or review the installer before executing downloaded code.
+
+**Linux and macOS**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | python3 -
+```
+
+**Windows PowerShell**
+
+```powershell
+Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | py -3 -
+```
+
+Run the PATH command printed by the installer, then try the following in a fresh directory.
+
+```sh
+kscript-lang --version
+kscript-lang new --app demo
+cd demo
+kscript-lang main.kscript
+kscript-lang fmt main.kscript --env dev
+```
+
+The script prints `Hello joan`. Use `kscript-lang run main.kscript` for JSON. Repeat the installation command to update. The default destination is `~/.kscript-lang/bin`. The existing `kscript` command and its configuration stay in place. See [installation options](docs/install.md) for local builds, pinning and production installs.
+
 ## Try KScript
 
 The [shop example](examples/shop/main.kscript) uses a separate [pricing library](examples/shop/packages/pricing/src/index.kscript) written in KScript. Run the following with Rust installed.
@@ -45,6 +73,7 @@ Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -
 
 | Document | Question it answers |
 | --- | --- |
+| [Installation](docs/install.md) | How can I try the Rust CLI alongside my current KScript? |
 | [Language and calls](docs/language.md) | What stays familiar and which changes break existing scripts? |
 | [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
 | [Compiler and platforms](docs/compiler.md) | How will scripts and native executables share semantics? |
