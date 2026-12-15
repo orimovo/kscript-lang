@@ -1,14 +1,50 @@
-# KScript
+<p align="center">
+  <a href="#install-kscript"><img src="docs/assets/kscript-logo.png" alt="KScript logo" width="128" height="128"></a>
+</p>
 
-KScript should let someone automate a folder, build an API and ship a desktop application using the same language. The design starts with values that understand their domain, calls that read clearly and a compiler that catches mistakes early.
+<h1 align="center">KScript</h1>
 
-**Early development.** These documents describe the next generation of [KScript](https://github.com/orimovo/kscript). Examples show proposed syntax unless marked as existing. See [progress](PROGRESS.md) and [development status](docs/status.md) for implemented checks and remaining work.
+<p align="center">
+  <sub>A programming language by <a href="https://orimovo.co.uk/open-source/"><img src="docs/assets/orimovo.png" alt="" width="14" height="14" align="center"> Orimovo</a></sub>
+</p>
 
-Contributors can read the [shared scratch pad](SCRATCHPAD.md), the [suggestion tracker](SUGGESTIONS.md#implementation-status) and the [contribution guide](CONTRIBUTING.md).
+<p align="center"><strong>Write a script. Give your data a type. Ship a standalone application.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/orimovo/kscript-lang/actions/workflows/ci.yml"><img src="https://github.com/orimovo/kscript-lang/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/orimovo/kscript-lang/releases"><img src="https://img.shields.io/github/v/release/orimovo/kscript-lang?include_prereleases&amp;label=preview&amp;color=8A50FF" alt="Latest preview"></a>
+  <a href="https://github.com/orimovo/kscript-libraries"><img src="https://img.shields.io/badge/kscript-libraries-245CFA" alt="KScript libraries"></a>
+  <a href="docs/install.md"><img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555" alt="macOS, Windows and Linux"></a>
+</p>
+
+<p align="center">
+  <a href="#install-kscript">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#native-types">Native types</a> ·
+  <a href="#editor-support">Editor support</a> ·
+  <a href="#read-the-plan">Documentation</a> ·
+  <a href="https://github.com/orimovo/kscript-lang/releases">Downloads</a>
+</p>
+
+---
+
+KScript is a typed scripting language for command-line programs and web services. Run a source file directly or turn it into a single executable. The developer installation includes the compiler, runtime and editor tools. You can write, check, test and build applications without installing Rust.
+
+```kscript
+let contact: email = "Joan@Example.COM"
+let price = GBP12.50
+let seats = 3
+
+echo "{contact.domain} owes {price * seats}"
+```
+
+Save this as `invoice.kscript` and run `kscript invoice.kscript`. It prints `example.com owes GBP 37.50`.
+
+> **Preview** · This repository is the new implementation of [KScript](https://github.com/orimovo/kscript). Existing C# projects need migration. Use trusted projects and review the [current limitations](docs/status.md) before deployment.
 
 ## Install KScript
 
-Choose a [prebuilt release](https://github.com/orimovo/kscript-lang/releases) for Linux, macOS or Windows on x64 or ARM64. The commands below detect the platform, verify the native installer and install KScript with its VS Code extension. VS Code must already be installed. No Python, npm, Git or Rust is needed to install or run scripts.
+Choose your platform. The installer downloads verified, prebuilt executables for x64 or ARM64. The commands below also install the KScript extension into an existing VS Code installation.
 
 **Linux and macOS**
 
@@ -22,50 +58,71 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer
 ```
 
-Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the [latest stable libraries](https://github.com/orimovo/kscript-libraries/releases/latest). Use `--production` or `-Production` for the minimal CLI without those downloads.
+Open a new terminal or use the activation command printed by the installer. Repeat the install to update. Omit the developer flag to skip VS Code. Use `--production` or `-Production` for the smaller runtime CLI. See [installation options](docs/install.md) for custom roots, PATH, offline installs and library versions.
 
-See [catalogue 13.1](docs/install.md#try-the-calendar-csv-and-query-libraries) to try the new calendar, CSV and URL query packages. For native builds see [build sessions and static Linux executables](docs/compiler.md#native-build-sessions).
-
-Run the PATH command printed by the installer, then try the following in a fresh directory.
+## Quick start
 
 ```sh
-kscript --version
+kscript --help
 kscript new --app demo
 cd demo
+kscript check main.kscript
 kscript main.kscript
-kscript fmt main.kscript --env dev
+kscript build main.kscript --out hello
+./hello
 ```
 
-The script prints `Hello joan`. Use `kscript run main.kscript` for JSON. Repeat the installation command to update. The default location is `~/.kscript/bin`. See [installation options](docs/install.md) for custom locations and the minimal production CLI.
+Both runs print `Hello joan`. In PowerShell, use `--out hello.exe` and run `.\hello.exe`. You can move the executable to a machine with the same target OS and processor architecture. It carries its own runtime.
 
-## Try KScript
+| I want to… | Command |
+| --- | --- |
+| See build options | `kscript help build` |
+| Check a dependency lock | `kscript check main.kscript --locked` |
+| Run tests in the current project | `kscript test` |
+| Inspect project dependencies | `kscript lib list` |
+| Find globally installed tools | `kscript lib list --global` |
+| Get structured results for automation | `kscript check main.kscript --json` |
 
-Create a [server-rendered page](docs/packages.md#web-starter) with `kscript new --web site`. The [KScript libraries](https://github.com/orimovo/kscript-libraries) repository owns the HTTP and file APIs, HTML rendering, typed components, MCP and LSP protocols.
+## Native types
 
-From this checkout, run `kscript examples/shop/main.kscript --locked` to try a [separate pricing library](examples/shop/packages/pricing/src/index.kscript). The result is `example.com owes GBP 67.50`.
+Write a rule once and use it in function signatures. The compiler checks literal values and the runtime checks dynamic inputs. A validated company ID keeps the integer representation.
 
 ```kscript
-import "acme/pricing" as pricing
-
-let contact: email = "Joan@Example.COM"
-let items = [1, 2, 3]
-var total = GBP0.00
-for quantity in items {
-    total += pricing.total(GBP10.00, quantity: quantity, ship)
+type CompanyId with [int] {
+    min: 1
 }
-assert(total == GBP67.50)
-echo "{contact.domain} owes {total}"
+
+fn label(company: CompanyId, owner: handle): string {
+    return "{owner.name} at company {company}"
+}
+
+echo label(company: 42, owner: @Joan)
 ```
 
-Try the [custom type example](examples/refinements.kscript) to define your own validated username and company ID. [See how validation is reused](docs/native-types.md#declare-a-native-refinement-today).
+Explore [custom types](examples/refinements.kscript), [interfaces and functions](examples/language.kscript) and a [shop with an imported pricing library](examples/shop/main.kscript). From a checkout, run `kscript examples/shop/main.kscript --locked`.
 
-Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler.md) and [security examples](docs/security.md). This is an experimental compiler. Run trusted code only.
+## Libraries and web services
 
-## What belongs in the core
+[Source libraries](https://github.com/orimovo/kscript-libraries) supply HTTP, file access, HTML components, tests and other APIs. The application declares what it imports. The person running it grants access to specific paths, addresses or executables.
 
-KScript targets the same application workflows as the original implementation. The new language and packages can evolve independently of C# syntax. The core owns language rules, types, execution, resource limits and permission enforcement. Keep framework features such as HTTP routing, database access, authentication and live UI in opt-in libraries. The CLI owns command names such as `kscript mcp`. Its [MCP library](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/src/index.kscript) supplies the protocol. Formatting uses a [separate executable](src/bin/kscript-fmt.rs).
+```sh
+kscript new --web site
+cd site
+kscript check web.kscript --locked
+kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked
+```
 
-Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -- run examples/issues/main.kscript --locked`. Team access and notification decisions live in a [KScript package](examples/issues/packages/issues/src/index.kscript). The [environment guide](docs/packages.md#choose-libraries-by-label) covers local and global tools, custom labels and `kscript lib get --omit=dev,local,ci`.
+Visit [localhost on port 8080](http://127.0.0.1:8080). The [web starter](docs/packages.md#web-starter) explains the routes and permissions. The [package guide](docs/packages.md#choose-libraries-by-label) covers dependency labels and omitting developer tools from deployment.
+
+## Editor support
+
+Open a `.kscript` file in a trusted VS Code workspace. Use **F12** for a definition, **F2** to rename a symbol, **Ctrl+F5** to run and **F5** to debug. The [extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes an offline reference, signature help and a Testing view for `*.test.kscript` files.
+
+Use `kscript ide install` to reinstall a registered extension. Other editors can start [the language server](docs/llm.md#connect-an-ide) with `kscript lsp --env dev`. The server analyses open buffers. Use **Check File** for a full project check.
+
+## Contributing
+
+Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRESS.md), [shared findings](SCRATCHPAD.md) and [suggestion tracker](SUGGESTIONS.md#implementation-status). The design chapters below distinguish working features from proposals.
 
 ## Read the plan
 

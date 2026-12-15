@@ -1,5 +1,6 @@
 [CmdletBinding()]
-param([switch] $Developer, [switch] $Production, [string] $Root, [string] $LibrariesTag)
+param([switch] $Developer, [switch] $Production, [ValidateNotNullOrEmpty()] [string] $Root, [string] $LibrariesTag,
+      [switch] $NoModifyPath)
 
 $ErrorActionPreference = 'Stop'
 if ($Developer -and $Production) { throw 'Select either -Developer or -Production.' }
@@ -9,7 +10,7 @@ if ($PSBoundParameters.ContainsKey('LibrariesTag')) {
         throw 'Expected -LibrariesTag catalog/NUMBER.NUMBER'
     }
 }
-$version = '0.1.4'
+$version = '0.1.5'
 $base = "https://github.com/orimovo/kscript-lang/releases/download/v$version"
 $arch = $env:PROCESSOR_ARCHITEW6432
 if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
@@ -79,6 +80,7 @@ try {
     $exe = Join-Path $temp $asset
     $options = @()
     if ($Root) { $options += @('--root', $Root) }
+    if ($NoModifyPath) { $options += '--no-modify-path' }
     if ($Production) {
         $options += '--production'
     } else {
@@ -94,6 +96,12 @@ try {
     }
     & $exe @options
     if ($LASTEXITCODE -ne 0) { throw "KScript installer exited with $LASTEXITCODE" }
+    if (-not $Root -and -not $NoModifyPath) {
+        $bin = Join-Path $env:USERPROFILE '.kscript\bin'
+        if (-not $bin.Contains(';') -and ($env:Path -split ';') -notcontains $bin) {
+            $env:Path = if ($env:Path) { "$bin;$env:Path" } else { $bin }
+        }
+    }
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force
 }

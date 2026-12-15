@@ -3,17 +3,19 @@
 install_kscript() (
     set -eu
     fail() { printf 'kscript install failed: %s\n' "$*" >&2; exit 1; }
-    version=0.1.4
+    version=0.1.5
     base="https://github.com/orimovo/kscript-lang/releases/download/v$version"
     libraries=https://github.com/orimovo/kscript-libraries/releases
     profile=dev
     developer=
+    no_modify_path=
     root=
     tag=
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --production) profile=prod ;;
             --developer) developer=yes ;;
+            --no-modify-path) no_modify_path=yes ;;
             --root)
                 [ -z "$root" ] && [ -n "${2:-}" ] || fail "--root requires one directory"
                 case "$2" in --*) fail "--root requires a directory" ;; esac
@@ -33,8 +35,9 @@ install_kscript() (
                 esac
                 shift ;;
             -h|--help)
-                echo "Usage: install.sh [--root DIR] [--production | [--developer] [--libraries-tag catalog/NUMBER.NUMBER]]"
+                echo "Usage: install.sh [--root DIR] [--no-modify-path] [--production | [--developer] [--libraries-tag catalog/NUMBER.NUMBER]]"
                 echo "Use --developer to add kscript/ide and install the editor extension."
+                echo "Use --no-modify-path to skip shell startup changes. Custom roots always skip them."
                 exit 0 ;;
             *) fail "Unexpected argument $1" ;;
         esac
@@ -104,6 +107,7 @@ install_kscript() (
         if [ -n "$developer" ]; then set -- "$@" --developer; fi
     fi
     if [ -n "$root" ]; then set -- "$@" --root "$root"; fi
+    if [ -n "$no_modify_path" ]; then set -- "$@" --no-modify-path; fi
     chmod 700 "$temp/$asset"
     "$temp/$asset" "$@"
 )

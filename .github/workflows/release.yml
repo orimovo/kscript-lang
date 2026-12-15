@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: orimovo/kscript-libraries/.github/actions/catalog@4e42eca87a30ae5d9a40380d0c8edc184275b075
+      - uses: orimovo/kscript-libraries/.github/actions/catalog@0b9f58df8d1eb70ec3005cc2b3061844e07855a9
 
   package:
     needs: catalog
@@ -47,7 +47,9 @@ jobs:
         if: matrix.os != 'ubuntu-24.04'
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - name: Build developer tools
-        run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide --bins
+        env:
+          KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+        run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: library-catalog

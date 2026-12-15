@@ -28,7 +28,8 @@ class InstallSmoke(unittest.TestCase):
         self.cli = self.bin / dist.CLI
         empty = self.home / "empty"
         empty.mkdir()
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("KSCRIPT_")}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("KSCRIPT_", "XDG_"))
+                    and k not in {"ZDOTDIR", "BASH_ENV", "ENV", "HISTFILE"}}
         self.env.update(PATH=str(empty), HOME=str(self.home), USERPROFILE=str(self.home))
 
     def asset(self, prod):
@@ -40,9 +41,10 @@ class InstallSmoke(unittest.TestCase):
         expected.update(self.asset(prod) for prod in (False, True))
         self.assertEqual(set(DIST.glob("kscript-*")), expected)
 
-    def invoke(self, *args, ok=True, error=None):
+    def invoke(self, *args, ok=True, error=None, stdin=None):
         result = subprocess.run(args, cwd=self.home, env=self.env,
-                                timeout=40, capture_output=True)
+                                timeout=40, capture_output=True, input=stdin)
+        self.last = result
         self.assertEqual(result.returncode == 0, ok, result)
         if error:
             self.assertIn(error.encode(), result.stderr)
@@ -61,7 +63,14 @@ class InstallSmoke(unittest.TestCase):
         program = self.home / "hello.kscript"
         program.write_text("echo 21+21")
         self.assertEqual(self.invoke(self.cli, program), "42")
+        self.assertIn("kscript help build", self.invoke(self.cli, "--help"))
+        self.assertIn("kscript ide install", self.invoke(self.cli, "ide"))
         if not prod:
+            # Empty PATH on every release platform. The builder cannot call rustc.
+            binary = self.home / ("hello-app" + dist.EXE)
+            if not binary.exists():
+                self.invoke(self.cli, "build", program, "--out", binary)
+            self.assertEqual(self.invoke(binary), "42")
             formatted = self.invoke(self.cli, "fmt", program, "--env", "dev")
             self.assertEqual(json.loads(formatted)["result"]["formatted"], "echo 21 + 21")
         else:
@@ -99,6 +108,7 @@ fn main() {
     assert_eq!(a[2],"--force");
     assert!(Path::new("ide.json").is_file());
     fs::copy(&a[1],"seen.vsix").unwrap();
+    eprintln!("test editor warning");
 }
 """)
         return stub
@@ -106,11 +116,16 @@ fn main() {
     def test_developer_calls_editor_after_registering_library(self):
         stub = self.editor_stub()
         self.env["KSCRIPT_CODE"] = str(self.home / "absent")
-        self.invoke(self.asset(False), "--developer", "--root", self.root, ok=False)
+        self.invoke(self.asset(False), "--developer", "--root", self.root, ok=False,
+                    error="KS_EDITOR_MISSING")
+        self.assertIn(b"CLI remains installed", self.last.stderr)
         self.verify(False)
         self.env["KSCRIPT_CODE"] = str(stub)
         for _ in range(2):
-            self.invoke(self.asset(False), "--developer", "--root", self.root)
+            summary = self.invoke(self.asset(False), "--developer", "--root", self.root)
+            self.assertIn("KScript extension installed", summary)
+            self.assertNotIn("schemaVersion", summary)
+            self.assertIn(b"test editor warning", self.last.stderr)
             self.assertEqual((self.root / "tools/seen.vsix").read_bytes(),
                              dist.EXTENSION.read_bytes())
         self.invoke(self.cli, "ide", "install")
@@ -119,12 +134,14 @@ fn main() {
         error = self.invoke(self.cli, "ide", "install", ok=False)
         self.assertEqual(json.loads(error)["diagnostics"][0]["code"], "KS_IDE_INTEGRITY")
 
-    def bootstrap(self, *args, ok=True, error=None):
+    def bootstrap(self, *args, ok=True, error=None, default_root=False):
         # Mock only the transfer. Record the release URL and requested bound
         # while exercising the real checksum, option and promotion paths.
         requests = self.home / "requests"
         requests.write_bytes(b"")
         if os.name == "nt":
+            # Smoke tests must never change the Windows runner's user PATH.
+            self.assertFalse(default_root)
             text = (REPO / "install.ps1").read_text()
             text = text[:text.index("function Get-KScriptAsset")] + """
 function Get-KScriptAsset($Name, $Limit) {
@@ -138,6 +155,7 @@ function Get-KScriptAsset($Name, $Limit) {
             script = self.home / "install.ps1"
             script.write_text(text)
             flags = {"--production": "-Production", "--developer": "-Developer",
+                     "--no-modify-path": "-NoModifyPath",
                      "--libraries-tag": "-LibrariesTag"}
             command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                        "-File", script, "-Root", self.root, *(flags.get(a, a) for a in args)]
@@ -148,11 +166,10 @@ function Get-KScriptAsset($Name, $Limit) {
         case "$base" in */kscript-lang/*) dir=lang ;; *) dir=libraries ;; esac
         cp "$dir/$1" "$temp/$1"
 """ + text[text.index('        [ "$(wc -c'):]
-            script = self.home / "install.sh"
-            script.write_text(text)
-            command = ["sh", script, "--root", self.root, *args]
+            root = [] if default_root else ["--root", self.root]
+            command = ["sh", "-s", "--", *root, *args]
         self.env["PATH"] = os.environ["PATH"]
-        self.invoke(*command, ok=ok, error=error)
+        self.invoke(*command, ok=ok, error=error, stdin=None if os.name == "nt" else text.encode())
         return requests.read_text().splitlines()
 
     def release(self, directory, *assets):
@@ -166,11 +183,128 @@ function Get-KScriptAsset($Name, $Limit) {
         manifest.write_bytes("".join(lines).encode())
         return manifest
 
+    @unittest.skipIf(os.name == "nt", "POSIX startup files")
+    def test_zsh_developer_bootstrap_persists_once_without_sourcing(self):
+        self.release("lang", self.asset(False))
+        self.release("libraries", dist.CATALOG, dist.EXTENSION)
+        dot = self.home / "zsh settings"
+        dot.mkdir()
+        self.env.update(SHELL="/bin/zsh", ZDOTDIR=str(dot),
+                        KSCRIPT_CODE=str(self.editor_stub()))
+        rc = dot / ".zshrc"
+        sentinel = ': > "$HOME/sourced"'
+        rc.write_text(sentinel)
+        for _ in range(2):
+            self.bootstrap("--developer", default_root=True)
+            self.assertNotIn(b"schemaVersion", self.last.stdout)
+            self.assertIn(b"export PATH=", self.last.stdout)
+            self.assertFalse((self.home / "sourced").exists())
+        self.assertTrue(rc.read_text().startswith(sentinel + "\n"))
+        self.assertFalse((self.home / ".zshrc").exists())
+        for name in (".zshrc", ".zprofile"):
+            self.assertEqual((dot / name).read_text().count("# KScript"), 1)
+
+        # Start from a clean PATH. The login and interactive startup files
+        # can both run without introducing duplicate entries.
+        self.env["PATH"] = "/usr/bin:/bin"
+        command = 'kscript --version && printf "%s\\n" "$PATH"'
+        if zsh := shutil.which("zsh"):
+            launches = [(zsh, flag, command) for flag in ("-ic", "-lc", "-lic")]
+        else:
+            launches = [("/bin/sh", "-c", '. "$ZDOTDIR/.zprofile"; . "$ZDOTDIR/.zshrc"; ' + command)]
+        for launch in launches:
+            lines = self.invoke(*launch).splitlines()
+            self.assertEqual(lines[-2], f"kscript {dist.VERSION}")
+            self.assertEqual(lines[-1].split(":").count(str(self.home / ".kscript/bin")), 1)
+        self.assertTrue((self.home / "sourced").exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX startup files")
+    def test_bash_login_and_interactive_path(self):
+        self.env.update(SHELL="/bin/bash", PATH="/usr/bin:/bin")
+        login = self.home / ".bash_login"
+        login.write_text("# keep")
+        profile = self.home / ".profile"
+        profile.write_text("# not selected")
+        self.invoke(self.asset(True))
+        self.assertFalse((self.home / ".bash_profile").exists())
+        self.assertEqual(profile.read_text(), "# not selected")
+        for name in (".bash_login", ".bashrc"):
+            self.assertIn("# KScript", (self.home / name).read_text())
+        for flag in ("-lc", "-ic"):
+            result = self.invoke("/bin/bash", flag, "kscript --version")
+            self.assertEqual(result.splitlines()[-1], f"kscript {dist.VERSION}")
+
+    @unittest.skipIf(os.name == "nt", "POSIX startup files")
+    def test_sh_quoting_and_no_path_changes_for_custom_root_or_opt_out(self):
+        self.env["SHELL"] = "/bin/sh"
+        prod = self.asset(True)
+        self.release("lang", prod)
+        self.bootstrap("--production", "--no-modify-path", default_root=True)
+        self.env["PATH"] = "/usr/bin:/bin"
+        custom = self.home / "bin ' $(touch injected)"
+        summary = self.invoke(prod, "--root", custom)
+        self.assertFalse((self.home / ".profile").exists())
+        activation = summary.splitlines()[-1]
+        result = self.invoke("/bin/sh", "-c", activation + "; kscript --version")
+        self.assertEqual(result, f"kscript {dist.VERSION}")
+        self.assertFalse((self.home / "injected").exists())
+        self.invoke(prod)
+        result = self.invoke("/bin/sh", "-c", '. "$HOME/.profile"; kscript --version')
+        self.assertEqual(result, f"kscript {dist.VERSION}")
+        self.env["PATH"] = str(self.home / ".kscript/bin")
+        self.assertNotIn("export PATH=", self.invoke(prod))
+
+    @unittest.skipIf(os.name == "nt", "POSIX startup files")
+    def test_linked_profile_left_untouched(self):
+        self.env["SHELL"] = "/bin/sh"
+        other = self.home / "other"
+        other.write_text("keep")
+        (self.home / ".profile").symlink_to(other)
+        self.invoke(self.asset(True), error="refusing a linked")
+        self.assertEqual(other.read_text(), "keep")
+
+    @unittest.skipIf(os.name == "nt", "POSIX startup files")
+    def test_fish_path(self):
+        config = self.home / "fish settings"
+        self.env.update(SHELL="/usr/bin/fish", XDG_CONFIG_HOME=str(config), PATH="/usr/bin:/bin")
+        for _ in range(2):
+            self.assertIn("set -gx PATH", self.invoke(self.asset(True)))
+        script = config / "fish/conf.d/kscript.fish"
+        self.assertEqual(script.read_text().count("# KScript"), 1)
+        if fish := shutil.which("fish"):
+            self.assertEqual(self.invoke(fish, "-c", "kscript --version"), f"kscript {dist.VERSION}")
+
+    @unittest.skipUnless(os.name == "nt", "Windows user PATH")
+    def test_user_path_merge_preserves_expansion_and_avoids_duplicates(self):
+        # Exercise the embedded function with an in-memory stand-in. Never
+        # open the Windows runner's actual environment registry key.
+        helper = (REPO / "tools/setup/path.ps1").read_text()
+        script = helper + r"""
+$key = [PSCustomObject]@{ Value = '%USERPROFILE%\tools;D:\old'; Writes = 0 }
+$key | Add-Member ScriptMethod GetValue { return $this.Value }
+$key | Add-Member ScriptMethod GetValueKind { return [Microsoft.Win32.RegistryValueKind]::ExpandString }
+$key | Add-Member ScriptMethod SetValue {
+    param($name, $value, $kind)
+    if ($name -ne 'Path' -or $kind -ne 'ExpandString') { throw 'Changed registry type' }
+    $this.Value = $value
+    $this.Writes++
+}
+$bin = Join-Path $env:USERPROFILE '.kscript\bin'
+Add-KScriptUserPath $key $bin
+Add-KScriptUserPath $key ($bin.ToUpperInvariant())
+if ($key.Writes -ne 1 -or $key.Value -cne ($bin + ';%USERPROFILE%\tools;D:\old')) { throw 'Wrong PATH' }
+$key.Value = 'D:\old;%USERPROFILE%\.kscript\bin\'
+Add-KScriptUserPath $key $bin
+if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
+"""
+        self.env["PATH"] = os.environ["PATH"]
+        self.invoke("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+
     def test_bootstrap_production(self):
         prod = self.asset(True)
         manifest = self.release("lang", prod)
         base = f"https://github.com/orimovo/kscript-lang/releases/download/v{dist.VERSION}"
-        self.assertEqual(self.bootstrap("--production"),
+        self.assertEqual(self.bootstrap("--production", "--no-modify-path"),
                          [f"{base}/SHA256SUMS 65536", f"{base}/{prod.name} 33554432"])
         self.verify(True)
         line = manifest.read_bytes()

@@ -2,6 +2,9 @@
 //! The downloader verifies the entire setup executable before running it.
 #![forbid(unsafe_code)]
 
+#[path = "setup/path.rs"]
+mod path;
+
 use std::{
     env, fs,
     io::{self, Write},
@@ -221,15 +224,30 @@ fn replace(bin: &Path, stage: &Path) -> Result<()> {
 fn install_ide(root: &Path) -> Result<()> {
     let cli = root.join("bin").join(CLI);
     for args in [&["lib", "add", "kscript/ide"][..], &["ide", "install"]] {
-        let status = Command::new(&cli)
+        let output = Command::new(&cli)
             .args(args)
             .current_dir(root)
             .env("KSCRIPT_HOME", root)
             .env("KSCRIPT_ENV", "dev")
-            .status();
-        let error = match status {
-            Ok(status) if status.success() => continue,
-            Ok(status) => status.to_string(),
+            .stderr(Stdio::inherit())
+            .output();
+        let error = match output {
+            Ok(output) if output.status.success() => {
+                // Only suppress the CLI's successful protocol records.
+                for line in output.stdout.split_inclusive(|b| *b == b'\n') {
+                    let text = line.trim_ascii();
+                    if !text.starts_with(br#"{"result":"#)
+                        || !text.ends_with(br#","schemaVersion":1}"#)
+                    {
+                        io::stdout().write_all(line)?;
+                    }
+                }
+                continue;
+            }
+            Ok(output) => {
+                io::stderr().write_all(&output.stdout)?;
+                output.status.to_string()
+            }
             Err(e) => e.to_string(),
         };
         return Err(format!(
@@ -240,26 +258,9 @@ fn install_ide(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn print_path(bin: &Path) {
-    // Quoting for the shell cannot escape a delimiter inside a PATH component.
-    let separator = if cfg!(windows) { ';' } else { ':' };
-    let Some(dir) = bin.to_str().filter(|dir| !dir.contains(separator)) else {
-        println!("Use the full executable path. This directory cannot be added to PATH safely.");
-        return;
-    };
-    println!("Run this command to add it to PATH in the current shell.");
-    #[cfg(windows)]
-    println!("$env:Path = '{};' + $env:Path", dir.replace('\'', "''"));
-    #[cfg(unix)]
-    println!(
-        "export PATH='{}'${{PATH:+\":$PATH\"}}",
-        dir.replace('\'', "'\\''")
-    );
-}
-
 #[cfg(test)]
 fn install(root: &Path, developer: bool) -> Result<()> {
-    install_with(root, developer, None)
+    install_with(root, developer, None, false)
 }
 
 #[cfg(not(production))]
@@ -272,7 +273,12 @@ fn copy_asset(source: &Path, dest: &Path, limit: u64) -> Result<()> {
     Ok(())
 }
 
-fn install_with(root: &Path, developer: bool, assets: Option<(PathBuf, PathBuf)>) -> Result<()> {
+fn install_with(
+    root: &Path,
+    developer: bool,
+    assets: Option<(PathBuf, PathBuf)>,
+    modify_path: bool,
+) -> Result<()> {
     if PRODUCTION && assets.is_some() {
         return Err("Production setup cannot install libraries".into());
     }
@@ -302,12 +308,22 @@ fn install_with(root: &Path, developer: bool, assets: Option<(PathBuf, PathBuf)>
     verify(&stage)?;
     fs::write(stage.join(MARKER), format!("{VERSION}\n"))?;
     replace(&bin, &stage)?;
-    println!("Installed kscript {VERSION} in {}", bin.display());
-    print_path(&bin);
-    if developer {
-        install_ide(root)?;
+    let profile = if PRODUCTION {
+        "production"
+    } else {
+        "developer"
+    };
+    println!("Installed KScript {VERSION} ({profile})");
+    println!("  CLI      {}", bin.join(CLI).display());
+    let activate = path::configure(&bin, modify_path);
+    let editor = if developer { install_ide(root) } else { Ok(()) };
+    if developer && editor.is_ok() {
+        println!("  VS Code  KScript extension installed");
     }
-    Ok(())
+    if let Some(command) = activate {
+        println!("\nTo use KScript in this terminal, run\n  {command}");
+    }
+    editor
 }
 
 fn run() -> Result<()> {
@@ -316,6 +332,7 @@ fn run() -> Result<()> {
     let mut catalog = None;
     let mut editor = None;
     let mut developer = false;
+    let mut modify_path = true;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--root") if root.is_none() => {
@@ -332,6 +349,7 @@ fn run() -> Result<()> {
                 editor = Some(PathBuf::from(args.next().ok_or("Expected editor path")?))
             }
             Some("--production") if PRODUCTION => {}
+            Some("--no-modify-path") => modify_path = false,
             Some("--production") => {
                 return Err("--production requires the production installer".into());
             }
@@ -345,8 +363,9 @@ fn run() -> Result<()> {
                 } else {
                     "--developer"
                 };
-                println!("Usage: kscript-setup [--root DIR] [{flag}]");
+                println!("Usage: kscript-setup [--root DIR] [--no-modify-path] [{flag}]");
                 println!("Install KScript {VERSION} in DIR/bin (default ~/.kscript/bin).");
+                println!("Use --no-modify-path to skip PATH setup. Custom roots always skip it.");
                 if !PRODUCTION {
                     println!(
                         "Use --developer to add kscript/ide and install the editor extension."
@@ -360,6 +379,7 @@ fn run() -> Result<()> {
     if developer && env::var("KSCRIPT_ENV").as_deref() == Ok("prod") {
         return Err("--developer is unavailable with KSCRIPT_ENV=prod".into());
     }
+    let modify_path = modify_path && root.is_none();
     let root = root.unwrap_or_else(|| PathBuf::from("~/.kscript"));
     let root = match root.strip_prefix("~") {
         Ok(relative) => env::home_dir()
@@ -373,7 +393,7 @@ fn run() -> Result<()> {
         (None, None) => None,
         _ => return Err("Catalogue and editor must be provided together".into()),
     };
-    install_with(&std::path::absolute(root)?, developer, assets)
+    install_with(&std::path::absolute(root)?, developer, assets, modify_path)
 }
 
 fn main() -> ExitCode {
