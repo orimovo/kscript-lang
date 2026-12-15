@@ -70,6 +70,8 @@ pub fn build(code: &str, dest: &std::path::Path) -> Result<(), String> {
                 "overflow-checks=yes",
                 "-C",
                 "debuginfo=0",
+                "-C",
+                "strip=symbols",
                 "-",
                 "-o",
             ])

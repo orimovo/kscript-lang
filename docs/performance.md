@@ -130,7 +130,7 @@ A local 30-process trial took 68.908 ms on the VM and 63.282 ms standalone, comp
 | --- | --- |
 | Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed, 220 for the collection stress loop and 115 for validated types and 14 for shared text. |
 | Package overhead | Imported median divided by local median must be at most 1.30. Both execute 100,000 function calls with the same answer. This excludes module loading. |
-| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation, 115 ms for validated types and 18 ms for shared text. Each file must fit in 5,000,000 bytes. |
+| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation, 115 ms for validated types and 18 ms for shared text. Each stripped file must fit in 1,100,000 bytes. The production CLI must fit in 2,000,000 bytes. |
 | Peak RAM | GNU time reports peak RSS for three fresh processes on both the alias and typed fixtures. Every run must fit in 12,288 KiB for the CLI or 10,240 KiB for native output. Check results on each launch. |
 | VM heap | A separate build enables `stats_alloc` for one execution after compilation. Count allocations plus reallocations, and bytes requested including positive growth. Check each fixture against its own limits, including the shop. These totals measure allocation traffic. They do not measure peak live memory. |
 
@@ -235,3 +235,14 @@ On Linux x64 with Rust 1.91.1 the initial prebuilt candidate measured 2,000,000 
 The [block loop](../examples/bench/blocks/main.kscript) passes a 44-byte literal to a package 100,000 times. The compiler emits the same operations, argument layout and literal pool as a direct call to `measure.docblock("The quick brown fox jumps over the lazy dog.")`. The VM shares long literals from the program pool. Standalone applications use static strings. Small VM strings still fit inline.
 
 On Linux x64 the initial direct call at `97637da` requested 100,006 allocations and reallocations totalling 6,401,328 bytes. With shared literals the fenced loop used six calls and 1,328 bytes. These are allocator requests during execution, excluding compilation. The [budgets](../benchmarks/budgets.json) cover execution time, allocations, standalone size and production CLI size.
+
+### Application size and development tools
+
+For a single printed `hello` line on Linux x64, Rust 1.91.1 and Go 1.27.5 produced the following sizes. Both programs ran and printed the same bytes.
+
+| Toolchain | Before stripping | Stripped |
+| --- | ---: | ---: |
+| KScript | 3,977,352 | 428,824 |
+| Go | 2,342,201 | 1,511,584 |
+
+The unstripped comparison used KScript at `f9a24cb` and default `go build`. For the stripped comparison use `kscript build hello.kscript --out hello` and `go build -ldflags="-s -w" -o go-hello hello.go` with a single `fmt.Println("hello")`. Rust now strips symbols on standalone and release builds. This removes debugging information. Development CLI builds keep symbols. KScript standalone emission contains runtime code and the checked program. Editor commands, LSP, MCP and the formatter are absent. This measures file size for a tiny application only.

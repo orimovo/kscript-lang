@@ -48,3 +48,5 @@ Use the [measurement protocol](docs/performance.md) for comparisons. Update this
 
 - Direct aliases can handle a matching fenced literal with an exported, typed `docblock` function. The compiler emits ordinary calls. VM, standalone, rejected signatures and completion tests passed on Linux.
 - A 100,000-call loop requested 1,328 bytes during VM execution. See [measurements and limits](docs/performance.md#library-docblocks). The optional LaTeX package lives in kscript-libraries.
+
+- Enabled symbol stripping in standalone and release builds. The Linux x64 hello executable fell from 3,977,352 to 428,824 bytes. The same output with stripped Go was 1,511,584 bytes. Size gates are tighter. Execution and RAM comparisons remain separate.
