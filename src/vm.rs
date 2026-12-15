@@ -29,6 +29,7 @@ pub enum Op {
     MulInt,
     RangeEnd(usize, usize, usize),
     Cast(usize),
+    CastChoice(usize),
     Assert,
     AssertBool,
     Advance(usize, usize, usize),
@@ -163,6 +164,7 @@ impl Program {
                     let right = pop!();
                     pop!().binary(&strings[k], right)?
                 }
+                CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
                 Cast(k) => {
                     let val = pop!();
                     let ty = &strings[k];

@@ -46,6 +46,13 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     }
     Ok(Val::Str(result))
 }
+pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
+    if matches!(value, Val::Null | Val::Bool(false)) {
+        Ok(Val::Null)
+    } else {
+        value.coerce(expected)
+    }
+}
 pub fn group(locals: &mut [Val], slots: &[usize], required: bool) -> Result<(), String> {
     let mut active = 0;
     for slot in slots {

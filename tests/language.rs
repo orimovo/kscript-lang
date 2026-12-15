@@ -248,6 +248,124 @@ fn package_boundary_and_content_lock() {
 }
 
 #[test]
+fn imported_signature_diagnostics_use_the_declaration_file() {
+    let script = Script::new("import \"./lib.kscript\" as math\necho math.value()");
+    for (declaration, code, location) in [
+        (
+            "export fn value(address: email = \"invalid\") => address.domain",
+            "KS_EMAIL",
+            "\"invalid\"",
+        ),
+        ("export fn value(x: bogus) => 1", "KS_TYPE", "x"),
+        ("export fn value(x: int, x: int) => 1", "KS_DUPLICATE", "x"),
+        (
+            "export fn value(x: int = 1 + 1) => x",
+            "KS_DEFAULT",
+            "1 + 1",
+        ),
+        (
+            "export fn value(): bogus => 1",
+            "KS_TYPE",
+            "export fn value(): bogus => 1",
+        ),
+        (
+            "export fn value() => 1\nfn value() => 2",
+            "KS_DUPLICATE",
+            "fn value() => 2",
+        ),
+    ] {
+        let source = format!("{}{}", "\n".repeat(80), declaration);
+        script.write("lib.kscript", &source);
+        let diagnostic = script.fails("check", code);
+        let start = source.rfind(location).unwrap();
+        assert_eq!(
+            diagnostic["file"],
+            json!(script.0.join("lib.kscript").canonicalize().unwrap()),
+            "{diagnostic}"
+        );
+        assert_eq!(diagnostic["start"], start, "{diagnostic}");
+        assert_eq!(diagnostic["end"], start + location.len(), "{diagnostic}");
+    }
+}
+
+#[test]
+fn imported_default_instructions_use_the_call_site() {
+    let main = "import \"./lib.kscript\" as math\necho math.value()";
+    let script = Script::new(main);
+    let source = format!(
+        "{}export fn value(address: email = \"a@Example.COM\") => address.domain",
+        "\n".repeat(80)
+    );
+    script.write("lib.kscript", &source);
+    assert_eq!(script.run(), "example.com");
+    let data = script.call("bytecode", &[], 0);
+    let ops = data["bodies"][0]["instructions"].as_array().unwrap();
+    for op in &ops[..3] {
+        assert_eq!(op["start"], main.find("math.value()").unwrap(), "{op}");
+        assert_eq!(op["end"], main.len(), "{op}");
+    }
+}
+
+#[test]
+fn imported_completion_skips_malformed_signatures_without_a_lock() {
+    let prefix = "import \"./lib.kscript\" as math\necho math.";
+    let script = Script::new(prefix);
+    let items = || script.call("complete", &[&prefix.len().to_string()], 0)["items"].clone();
+    script.write("lib.kscript", "export fn value() => 1");
+    assert_eq!(items(), json!(["value()"]));
+    script.write("lib.kscript", "export fn value(x: bogus) => x");
+    assert_eq!(items(), json!([]));
+    assert!(!script.0.join("kscript.lock").exists());
+}
+
+#[test]
+fn imported_completion_checks_the_whole_graph_at_a_midword_caret() {
+    let main = "import \"./lib.kscript\" as math\necho math.value(count: 1)\nimport \"./other.kscript\" as other";
+    let script = Script::new(main);
+    script.write("lib.kscript", "export fn value(count: int) => count");
+    script.write("other.kscript", "export fn other() => 0");
+    script.call("lock", &[], 0);
+    for word in ["value", "count"] {
+        let start = main.find(word).unwrap();
+        let at = (start + 2).to_string();
+        assert_eq!(
+            script.call("complete", &[&at], 0),
+            json!({"items":[word],"start":start,"end":start+word.len()})
+        );
+    }
+}
+
+#[test]
+fn imported_completion_checks_lock_without_hiding_local_symbols() {
+    let prefix = "import \"./lib.kscript\" as math\nfn local(limit: int) => limit\n";
+    let script = Script::new(&format!("{prefix}echo math.value(1)"));
+    let original = "export fn value(count: int) => count\nfn hidden() => 0";
+    script.write("lib.kscript", original);
+    script.call("lock", &[], 0);
+    let lockfile = script.0.join("kscript.lock");
+    let before = fs::read(&lockfile).unwrap();
+    let complete = |tail: &str| {
+        let text = format!("{prefix}{tail}");
+        script.write("main.kscript", &text);
+        script.call("complete", &[&text.len().to_string()], 0)["items"].clone()
+    };
+    assert_eq!(complete("echo math."), json!(["value()"]));
+    assert_eq!(complete("echo math.value("), json!(["count: "]));
+    script.write(
+        "lib.kscript",
+        "export fn value(total: int) => total\nexport fn added() => 0",
+    );
+    assert_eq!(complete("echo math."), json!([]));
+    assert_eq!(complete("echo math.value("), json!([]));
+    assert_eq!(complete("echo local("), json!(["limit: "]));
+    script.write("lib.kscript", "export fn broken(");
+    assert_eq!(complete("echo local("), json!(["limit: "]));
+    script.write("lib.kscript", original);
+    assert_eq!(complete("echo math."), json!(["value()"]));
+    assert_eq!(fs::read(lockfile).unwrap(), before);
+}
+
+#[test]
 fn group_cardinality_uses_values_for_dynamic_arguments() {
     let s = Script::new(
         r#"fn pick(add|remove: string) => add ?? remove

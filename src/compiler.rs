@@ -94,6 +94,54 @@ struct Context<'a> {
     program: Program,
     strings: HashMap<String, usize>,
 }
+
+// Validate each declaration before any caller binds arguments or emits
+// defaults. Completion uses the same checks without compiling function bodies.
+pub(crate) fn signatures(module: &Module, first_id: usize) -> Result<HashMap<&str, usize>> {
+    let mut names = HashMap::new();
+    for stmt in &module.stmts {
+        let S::Fn(function) = &stmt.kind else {
+            continue;
+        };
+        let at = (stmt.start, stmt.end);
+        let name = function.name.as_str();
+        if names.insert(name, first_id + names.len()).is_some()
+            || module.imports.contains_key(name)
+            || name == "assert"
+        {
+            return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
+        }
+        if function.result.as_deref().is_some_and(|t| !known(t)) {
+            return Err(err("KS_TYPE", at, "Unknown result type"));
+        }
+        let mut parameters = HashSet::new();
+        for p in &function.params {
+            let at = (p.start, p.end);
+            if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
+                return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
+            }
+            if !known(&p.ty) {
+                return Err(err("KS_TYPE", at, "Unknown parameter type"));
+            }
+            if let Some(default) = &p.default {
+                if p.group.is_some() {
+                    return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
+                }
+                literal(default)
+                    .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
+                    .and_then(|v| v.coerce(ty(&p.ty)))
+                    .map_err(|code| err(&code, span(default), "Invalid default"))?;
+            }
+        }
+    }
+    Ok(names)
+}
+
+fn in_module(module: &Module, mut diagnostic: Value) -> Value {
+    diagnostic["file"] = json!(module.path.to_string_lossy());
+    diagnostic
+}
+
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
     let mut cx = Context {
         modules,
@@ -104,26 +152,11 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
     };
     let mut symbols = vec![];
     for (m, module) in modules.iter().enumerate() {
-        let mut names = HashMap::new();
+        let names = signatures(module, cx.functions.len() + 1).map_err(|e| in_module(module, e))?;
         for s in &module.stmts {
             if let S::Fn(function) = &s.kind {
-                let id = cx.functions.len() + 1;
                 let name = function.name.as_str();
-                if names.insert(name, id).is_some()
-                    || module.imports.contains_key(name)
-                    || name == "assert"
-                {
-                    return Err(err(
-                        "KS_DUPLICATE",
-                        (s.start, s.end),
-                        "Duplicate or reserved function",
-                    ));
-                }
-                if let Some(t) = &function.result
-                    && !known(t)
-                {
-                    return Err(err("KS_TYPE", (s.start, s.end), "Unknown result type"));
-                }
+                let id = names[name];
                 cx.functions.push((m, function));
                 let params:Vec<_>=function.params.iter().map(|p|json!({"name":p.name,"type":p.ty,"optional":p.optional,"group":p.group,"default":p.default.is_some()})).collect();
                 symbols.push(json!({"id":id,"module":m,"name":name,"exported":function.export,"parameters":params,"result":function.result,"start":s.start,"end":s.end}));
@@ -154,10 +187,7 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
             spans: vec![],
             function,
         };
-        if let Err(mut e) = c.build(stmts) {
-            e["file"] = json!(modules[m].path);
-            return Err(e);
-        }
+        c.build(stmts).map_err(|e| in_module(&modules[m], e))?;
         sources.push((modules[m].path.display().to_string(), c.spans));
         c.cx.program.bodies.push(c.body);
     }
@@ -188,20 +218,6 @@ impl Compiler<'_, '_> {
             let mut groups = BTreeMap::new();
             for (i, p) in f.params.iter().enumerate() {
                 self.at = (p.start, p.end);
-                if !known(&p.ty) {
-                    return Err(err("KS_TYPE", self.at, "Unknown parameter type"));
-                }
-                if let Some(default) = &p.default {
-                    if p.group.is_some() {
-                        return Err(err("KS_DEFAULT", self.at, "A choice cannot have a default"));
-                    }
-                    literal(default)
-                        .ok_or_else(|| {
-                            err("KS_DEFAULT", span(default), "Expected a literal default")
-                        })?
-                        .and_then(|v| v.coerce(ty(&p.ty)))
-                        .map_err(|code| err(&code, span(default), "Invalid default"))?;
-                }
                 if let Some(g) = p.group {
                     let entry = groups.entry(g).or_insert((vec![], true));
                     entry.0.push(i);
@@ -931,7 +947,17 @@ impl Compiler<'_, '_> {
                 } else {
                     p.ty.clone()
                 };
-                self.cast(&actual, &expected, Some(&arg.value))?;
+                // A computed false is absent even when the choice expects a
+                // non-boolean value. Keep literal type errors at compile time.
+                let may_be_false = actual
+                    .split('|')
+                    .any(|part| matches!(part.trim_end_matches('?'), "any" | "bool"));
+                if p.group.is_some() && may_be_false && literal(&arg.value).is_none() {
+                    let ty = self.key(&expected);
+                    self.emit(Op::CastChoice(ty));
+                } else {
+                    self.cast(&actual, &expected, Some(&arg.value))?;
+                }
             }
             layout.push(i);
         }
@@ -943,10 +969,9 @@ impl Compiler<'_, '_> {
                 continue;
             }
             if let Some(d) = &p.default {
-                if literal(d).is_none() {
-                    return Err(err("KS_DEFAULT", self.at, "Expected literal default"));
-                }
-                let t = self.expr(d)?;
+                // The declaration was checked in its own file. Instructions
+                // inserted here belong to the caller's whole call expression.
+                let t = self.expression(d)?;
                 self.cast(&t, &p.ty, Some(d))?;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {

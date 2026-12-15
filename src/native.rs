@@ -92,6 +92,7 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
             "{{let args=s.stack.split_off(s.stack.len()-{n});s.pop()?.method({},args)?}}",
             string(k)
         ),
+        CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Cast(k) => format!("s.pop()?.coerce({})?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) => format!("{{let r=s.pop()?;s.pop()?.binary({},r)?}}", string(k)),

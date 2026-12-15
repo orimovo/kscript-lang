@@ -1,5 +1,5 @@
 use crate::{
-    modules,
+    compiler, modules,
     syntax::{self, E, S, Stmt},
     values::{FIELDS, METHODS},
 };
@@ -35,14 +35,22 @@ fn binding_type<'a>(decls: &'a [Stmt], var: &str) -> Option<&'a str> {
     })
 }
 
-fn functions(module: &modules::Module, public: bool) -> impl Iterator<Item = &syntax::Function> {
-    module
-        .stmts
-        .iter()
-        .filter_map(move |stmt| match &stmt.kind {
-            S::Fn(f) if !public || f.export => Some(f),
-            _ => None,
-        })
+fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Function> {
+    stmts.iter().filter_map(move |stmt| match &stmt.kind {
+        S::Fn(f) if !public || f.export => Some(f),
+        _ => None,
+    })
+}
+
+fn imported(path: &Path, source: &str, prefix: Vec<Stmt>, alias: &str) -> Option<Vec<Stmt>> {
+    // A lock covers imports after the caret too. For incomplete source,
+    // use the recovered prefix only if its graph still passes verification.
+    let decls = syntax::parse(source).unwrap_or(prefix);
+    let mut graph = modules::load_with(path, Some(decls)).ok()?;
+    let id = *graph[0].imports.get(alias)?;
+    modules::lock(&graph, false, false).ok()?;
+    compiler::signatures(&graph[id], 1).ok()?;
+    Some(graph.swap_remove(id).stmts)
 }
 
 // Only collect arguments at this call's nesting level.
@@ -112,10 +120,9 @@ pub fn complete(path: &Path, s: &str, pos: usize) -> crate::Result<Value> {
                 }
             }
         } else if *op == "."
-            && let Ok(graph) = modules::load_with(path, Some(decls))
-            && let Some(i) = graph[0].imports.get(*receiver)
+            && let Some(stmts) = imported(path, s, decls, receiver)
         {
-            for f in functions(&graph[*i], true) {
+            for f in functions(&stmts, true) {
                 offer(&f.name, parens)
             }
         }
@@ -130,20 +137,17 @@ pub fn complete(path: &Path, s: &str, pos: usize) -> crate::Result<Value> {
         let Some((at, args)) = call_args(&tokens) else {
             return Ok(empty);
         };
-        let Ok(graph) = modules::load_with(path, Some(decls)) else {
-            return Ok(empty);
-        };
-        let (id, name) = match &tokens[..at] {
+        let (stmts, public, name) = match &tokens[..at] {
             [.., alias, ".", name] => {
-                let Some(id) = graph[0].imports.get(*alias) else {
+                let Some(stmts) = imported(path, s, decls, alias) else {
                     return Ok(empty);
                 };
-                (*id, *name)
+                (stmts, true, *name)
             }
-            [.., name] => (0, *name),
+            [.., name] => (decls, false, *name),
             _ => return Ok(empty),
         };
-        let Some(fun) = functions(&graph[id], id != 0).find(|f| f.name == name) else {
+        let Some(fun) = functions(&stmts, public).find(|f| f.name == name) else {
             return Ok(empty);
         };
         let mut used = Vec::new();
