@@ -72,7 +72,7 @@ pub fn catalog() -> Value {
         })).collect();
         json!({"name":s.name,"parameters":params,"effects":s.effects})
     }).collect();
-    json!({"schemaVersion":1,"dialect":"call-prototype","calls":calls,"nativeTypes":[{"name":"email","fields":crate::email::FIELDS,"subset":"ASCII"}]})
+    json!({"schemaVersion":1,"dialect":"kscript","calls":calls,"types":crate::values::TYPES,"properties":crate::values::FIELDS,"methods":crate::values::METHODS,"nativeTypes":[{"name":"email","fields":crate::email::FIELDS,"subset":"ASCII"}]})
 }
 
 #[derive(Debug)]
@@ -299,93 +299,6 @@ pub fn parse(source: &str) -> Result<Call, Value> {
     Ok(call)
 }
 
-pub struct EmailProgram {
-    name: String,
-    field: String,
-    address: crate::email::Email,
-    literal: String,
-    span: Range<usize>,
-}
-impl EmailProgram {
-    pub fn output(&self) -> &str {
-        self.address
-            .field(&self.field)
-            .expect("field checked during binding")
-    }
-    pub fn format(&self) -> String {
-        format!(
-            "let {}: email = {}\necho {}.{}",
-            self.name, self.literal, self.name, self.field
-        )
-    }
-    pub fn explain(&self) -> Value {
-        json!({"type":"email","field":self.field,"resultType":"string","start":self.span.start,"end":self.span.end,"effects":[]})
-    }
-}
-
-fn declaration(p: &mut Parser) -> Result<(String, crate::email::Email, String), Value> {
-    p.expect("let")?;
-    let name = p.current().text.to_string();
-    if !name.starts_with(|c: char| c.is_ascii_lowercase())
-        || matches!(name.as_str(), "let" | "echo" | "not" | "true" | "false")
-    {
-        return Err(error("KS_NAME", p.current(), "Expected a binding name"));
-    }
-    p.i += 1;
-    p.expect(":")?;
-    p.expect("email")?;
-    p.expect("=")?;
-    let value = p.current();
-    let raw = serde_json::from_str::<String>(value.text)
-        .map_err(|_| error("KS_TYPE", value, "Expected a quoted email value"))?;
-    let address = crate::email::Email::parse(&raw).map_err(|code| {
-        error(
-            code,
-            value,
-            if code == "KS_EMAIL" {
-                "Invalid email address"
-            } else {
-                "Internationalised email is not supported in this prototype"
-            },
-        )
-    })?;
-    let literal = value.text.to_owned();
-    p.i += 1;
-    p.expect("echo")?;
-    p.expect(&name)?;
-    p.expect(".")?;
-    Ok((name, address, literal))
-}
-
-pub fn email_program(source: &str) -> Result<Option<EmailProgram>, Value> {
-    if !source.trim_start().starts_with("let") {
-        return Ok(None);
-    }
-    let mut p = Parser {
-        tokens: lex(source)?,
-        i: 0,
-    };
-    let (name, address, literal) = declaration(&mut p)?;
-    let field = p.current();
-    if address.field(field.text).is_none() {
-        return Err(error("KS_FIELD", field, "Expected an email property"));
-    }
-    if !p.tokens[p.i + 1].text.is_empty() {
-        return Err(error(
-            "KS_TRAILING",
-            &p.tokens[p.i + 1],
-            "Unexpected trailing input",
-        ));
-    }
-    Ok(Some(EmailProgram {
-        name,
-        address,
-        literal,
-        field: field.text.into(),
-        span: field.span.clone(),
-    }))
-}
-
 // Complete a property or argument label. Never guess inside a value or invalid expression.
 pub fn complete(source: &str, caret: usize) -> Option<Value> {
     let prefix = source.get(..caret)?;
@@ -393,23 +306,6 @@ pub fn complete(source: &str, caret: usize) -> Option<Value> {
         tokens: lex(prefix).ok()?,
         i: 0,
     };
-    if p.current().text == "let" {
-        declaration(&mut p).ok()?;
-        let field = p.current();
-        if p.i + 2 < p.tokens.len() || field.span.end != caret {
-            return None;
-        }
-        let end = caret
-            + source[caret..]
-                .bytes()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
-                .count();
-        let items: Vec<_> = crate::email::FIELDS
-            .into_iter()
-            .filter(|f| f.starts_with(field.text))
-            .collect();
-        return Some(json!({"start":field.span.start,"end":end,"items":items}));
-    }
     let mut call = Call {
         sig: p.signature().ok()?,
         args: vec![],

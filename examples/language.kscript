@@ -1,0 +1,18 @@
+fn fib(n: int): int {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn update(add|remove: string, notify: bool = true): string {
+    let action = add != null ? "add {add}" : "remove {remove}"
+    return notify ? "{action} and notify" : action
+}
+
+let first: email = " Joan.Smith@Example.COM "
+let login = @Joan
+let times = [5m, 30s]
+let info = {name: login.name, domain: first.domain}
+echo "{info.name} at {info.domain}"
+echo times->sum()
+echo update(add: "report", not notify)
+echo fib(10)

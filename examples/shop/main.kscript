@@ -1,0 +1,10 @@
+import "acme/pricing" as pricing
+
+let contact: email = "Joan@Example.COM"
+let items = [1, 2, 3]
+var total = GBP0.00
+for quantity in items {
+    total += pricing.total(GBP10.00, quantity: quantity, ship)
+}
+assert(total == GBP67.50)
+echo "{contact.domain} owes {total}"

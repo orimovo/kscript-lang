@@ -39,6 +39,54 @@ pub fn run(bytes: &[u8], grants: &[String]) -> Result<u32, &'static str> {
     }
 }
 
+pub fn build(code: &str, dest: &std::path::Path) -> Result<(), String> {
+    use std::{
+        fs,
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let target = std::path::absolute(dest).map_err(|e| e.to_string())?;
+    if target.try_exists().map_err(|e| e.to_string())? {
+        return Err("Output already exists".into());
+    }
+    let dir = target.with_file_name(format!(
+        ".kscript-build-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let binary = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        let mut child = Command::new("rustc")
+            .args([
+                "--edition=2024",
+                "--crate-name",
+                "kscript_app",
+                "-O",
+                "-C",
+                "overflow-checks=yes",
+                "-C",
+                "debuginfo=0",
+                "-",
+                "-o",
+            ])
+            .arg(&binary)
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Cannot launch rustc: {e}"))?;
+        let sent = child.stdin.take().unwrap().write_all(code.as_bytes());
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if !status.success() || sent.is_err() {
+            return Err("Native build failed".into());
+        }
+        fs::hard_link(&binary, target).map_err(|e| e.to_string())
+    })();
+    fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+    result
+}
 #[cfg(test)]
 mod tests {
     use super::*;

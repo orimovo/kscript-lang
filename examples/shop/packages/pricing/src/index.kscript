@@ -1,0 +1,9 @@
+fn delivery(): money => GBP2.50
+
+export fn total(price: money, quantity: int = 1, ship: bool = false): money {
+    let subtotal = price * quantity
+    if ship {
+        return subtotal + delivery()
+    }
+    return subtotal
+}

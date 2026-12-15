@@ -1,0 +1,331 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Script(PathBuf);
+impl Script {
+    fn new(source: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "ks-lang-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        let s = Self(path);
+        s.write("main.kscript", source);
+        s
+    }
+    fn write(&self, name: &str, source: &str) {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap()
+    }
+    fn call(&self, action: &str, args: &[&str], code: i32) -> Value {
+        invoke(&self.0.join("main.kscript"), action, args, code)
+    }
+    fn run(&self) -> Value {
+        self.call("run", &[], 0)["output"].clone()
+    }
+    fn fails(&self, act: &str, code: &str) -> Value {
+        let err = self.call(act, &[], 3);
+        assert_eq!(err["code"], code, "{err}");
+        err
+    }
+    fn native(&self, path: &Path, expected: &str, code: i32) {
+        let dest = self.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        let out = dest.to_str().unwrap();
+        invoke(path, "build", &["--out", out], 0);
+        let run = Command::new(&dest).current_dir(&self.0).output().unwrap();
+        assert_eq!(run.status.code(), Some(code), "{run:?}");
+        if code == 0 {
+            assert_eq!(String::from_utf8(run.stdout).unwrap(), expected)
+        } else {
+            assert!(String::from_utf8(run.stderr).unwrap().contains(expected))
+        }
+        assert_eq!(
+            invoke(path, "build", &["--out", out], 3)["code"],
+            "KS_BUILD"
+        );
+    }
+}
+impl Drop for Script {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn invoke(path: &Path, action: &str, args: &[&str], code: i32) -> Value {
+    let r = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg(action)
+        .arg(path)
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(code), "{r:?}");
+    let json: Value = serde_json::from_slice(&r.stdout).unwrap();
+    assert_eq!(json["schemaVersion"], 1);
+    if code == 0 {
+        json["result"].clone()
+    } else {
+        json["diagnostics"][0].clone()
+    }
+}
+#[test]
+fn typed_properties_and_offsets() {
+    for eol in ["\n", "\r\n"] {
+        let src = format!(
+            "let address: email = \" Joan.Smith@Example.COM \"{eol}echo address.local{eol}echo address.domain"
+        );
+        let s = Script::new(&src);
+        assert_eq!(s.run(), "Joan.Smith\nexample.com");
+        assert_eq!(
+            s.call("fmt", &[], 0)["formatted"],
+            src.replace("\r\n", "\n")
+        );
+        let start = src.rfind("domain").unwrap();
+        assert_eq!(
+            s.call("complete", &[&(start + 2).to_string()], 0),
+            json!({"start":start,"end":start+6,"items":["domain"]})
+        );
+        let comment = "// echo address.do";
+        s.write("main.kscript", comment);
+        assert_eq!(
+            s.call("complete", &[&comment.len().to_string()], 0)["items"],
+            json!([])
+        );
+    }
+    for addr in [
+        "email",
+        "a@@b.com",
+        "a..b@test.net",
+        "a@b..net",
+        "a@-b.org",
+        "a@b.3",
+        "a@b",
+    ] {
+        let src = format!("let x: email = \"{addr}\"\necho x.local");
+        let e = Script::new(&src).fails("check", "KS_EMAIL");
+        assert_eq!(e["start"], 15);
+        assert_eq!(e["end"], 17 + addr.len());
+    }
+}
+
+#[test]
+fn native_and_vm_agree() {
+    for (path, want) in [
+        ("examples/shop/main.kscript", "example.com owes GBP 67.50"),
+        (
+            "examples/language.kscript",
+            "joan at example.com\n5m30s\nadd report\n55",
+        ),
+    ] {
+        let path = Path::new(path);
+        assert_eq!(invoke(path, "run", &[], 0)["output"], want);
+        let generated = invoke(path, "emit-rust", &[], 0);
+        let code = generated["source"].as_str().unwrap();
+        assert!(!code.contains("enum Op") && !code.contains("mod vm"));
+        Script::new("").native(path, &format!("{want}\n"), 0);
+    }
+}
+#[test]
+fn checked_failures() {
+    for (source, code) in [
+        ("echo 9223372036854775807 + 1", "KS_OVERFLOW"),
+        ("echo 1 / 0", "KS_DIV_ZERO"),
+        ("echo [1][1]", "KS_INDEX"),
+        ("echo GBP1.50 + USD1.50", "KS_CURRENCY"),
+        ("assert(false)", "KS_ASSERT"),
+        ("fn loop() => loop()\nloop()", "KS_RESOURCE_LIMIT"),
+        ("let input = \"bad\"\nlet addr: email = input", "KS_EMAIL"),
+    ] {
+        let s = Script::new(source);
+        let err = s.fails("run", code);
+        assert!(
+            err["start"].as_u64().unwrap() < err["end"].as_u64().unwrap(),
+            "{err}"
+        );
+        if code == "KS_OVERFLOW" {
+            s.native(&s.0.join("main.kscript"), code, 3);
+        }
+    }
+}
+
+#[test]
+fn scope_ranges_and_short_circuit() {
+    let s = Script::new(
+        r#"
+var n = 0
+for i in 5..=1 {
+    if i == 4 { continue }
+    if i == 2 { break }
+    n += i
+}
+for i in 9223372036854775807..=9223372036854775807 { n += 1 }
+while n < 12 { n += 1 }
+if true { let n = 7; echo n }
+echo n
+echo false and 1 / 0 == 0
+echo true or 1 / 0 == 0
+let mail: email? = null
+echo mail?.domain ?? "anonymous"
+"#,
+    );
+    assert_eq!(s.run(), "7\n12\nfalse\ntrue\nanonymous");
+    s.native(
+        &s.0.join("main.kscript"),
+        "7\n12\nfalse\ntrue\nanonymous\n",
+        0,
+    );
+    Script::new("let n = 0\nn += 1").fails("check", "KS_IMMUTABLE");
+    Script::new("echo unknown").fails("check", "KS_NAME");
+    Script::new("if true { let x = 2 }\necho x").fails("check", "KS_NAME");
+}
+
+#[test]
+fn choice_groups_and_flags() {
+    let decl = r#"fn file(add|remove: string, notify: bool = true): string {
+    return notify ? "send" : "silent"
+}
+"#;
+    let script = |tail: &str| Script::new(&format!("{decl}{tail}"));
+    assert_eq!(script("echo file(add: \"x\", not notify)").run(), "silent");
+    assert_eq!(script("echo file(remove: \"x\")").run(), "send");
+    script("file()").fails("check", "KS_MISSING");
+    script("file(add: \"x\", remove: \"y\")").fails("check", "KS_GROUP_CONFLICT");
+    script("file(add: \"x\", notify, not notify)").fails("check", "KS_DUPLICATE");
+    let tail = "echo file(add: \"x\", ";
+    assert_eq!(
+        script(tail).call("complete", &[&(decl.len() + tail.len()).to_string()], 0)["items"],
+        json!(["notify"])
+    );
+    assert_eq!(
+        Script::new("fn choose(a|b?: int) => a ?? b ?? 10\necho choose()").run(),
+        "10"
+    );
+}
+
+#[test]
+fn package_boundary_and_content_lock() {
+    let s = Script::new("import \"acme/math\" as math\necho math.answer()");
+    s.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"packages/math"}}}"#,
+    );
+    let manifest = "packages/math/kscript.json";
+    let contents = r#"{"schemaVersion":1,"kind":"library","name":"acme/math","version":"1.0.0","exports":{".":"src/index.kscript"},"capabilities":[]}"#;
+    s.write(manifest, contents);
+    let lib = "packages/math/src/index.kscript";
+    s.write(lib, "export fn answer() => 41\nfn hidden() => 0");
+    assert_eq!(s.call("run", &["--locked"], 3)["code"], "KS_LOCK_MISSING");
+    s.call("lock", &[], 0);
+    assert_eq!(s.call("run", &["--locked"], 0)["output"], "41");
+    let prefix = "import \"acme/math\" as math\necho math.";
+    s.write("main.kscript", prefix);
+    assert_eq!(
+        s.call("complete", &[&prefix.len().to_string()], 0)["items"],
+        json!(["answer()"])
+    );
+    s.write("main.kscript", &format!("{prefix}answer()"));
+    s.write(lib, "export fn answer() => 42\nfn hidden() => 0");
+    s.fails("run", "KS_LOCK_DRIFT");
+    s.call("lock", &[], 0);
+    assert_eq!(s.run(), "42");
+    s.write("main.kscript", &format!("{prefix}hidden()"));
+    s.fails("check", "KS_PRIVATE");
+    s.write(lib, "echo 1");
+    s.fails("check", "KS_MODULE_BODY");
+    s.write(manifest, &contents.replace("[]", "[\"network\"]"));
+    s.fails("check", "KS_MANIFEST");
+}
+
+#[test]
+fn group_cardinality_uses_values_for_dynamic_arguments() {
+    let s = Script::new(
+        r#"fn pick(add|remove: string) => add ?? remove
+let a: string? = null
+let b: string? = "old"
+echo pick(add: a, remove: b)"#,
+    );
+    assert_eq!(s.run(), "old");
+    s.write(
+        "main.kscript",
+        r#"fn pick(add|remove: string) => add ?? remove
+let a: string? = "new"
+let b: string? = "old"
+echo pick(add: a, remove: b)"#,
+    );
+    s.fails("run", "KS_GROUP_CONFLICT");
+}
+
+#[test]
+fn typed_list_and_union_parameters() {
+    let s = Script::new(
+        r#"fn total(items: int[]): int => items->sum()
+fn show(value: int|string) => value->toString()
+echo total([1, 2, 3])
+echo show("four")
+echo show(5)"#,
+    );
+    assert_eq!(s.run(), "6\nfour\n5");
+    s.write(
+        "main.kscript",
+        r#"fn total(items: int[]): int => items->sum()
+echo total([1, "wrong"])"#,
+    );
+    s.fails("check", "KS_TYPE");
+}
+
+#[test]
+fn limits_and_type_errors() {
+    for (program, code) in [
+        ("echo [1] + [2]", "KS_OPERATOR"),
+        ("echo 1 and true", "KS_TYPE"),
+        ("echo not 1", "KS_TYPE"),
+        ("fn f(a: int) => a\necho f(false)", "KS_TYPE"),
+        (
+            "let address: email? = null\necho address.domain",
+            "KS_NULLABLE",
+        ),
+    ] {
+        Script::new(program).fails("check", code);
+    }
+}
+
+#[test]
+fn inspect_real_instructions() {
+    let s = Script::new("echo 2 + 3");
+    let data = s.call("bytecode", &[], 0);
+    let ops = data["bodies"][0]["instructions"].as_array().unwrap();
+    let names: Vec<_> = ops.iter().map(|op| op["op"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Int(2)", "Int(3)", "AddInt", "Echo", "Halt"]);
+    assert_eq!(ops[2]["start"], 5);
+    assert_eq!(ops[2]["end"], 10);
+}
+#[test]
+fn scaffold_new_library() {
+    let s = Script::new("import \"acme/math\" as math\necho math.double(21)");
+    let create = || {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .args(["new", "--lib", "acme/math", "math"])
+            .current_dir(&s.0)
+            .output()
+            .unwrap()
+    };
+    assert!(create().status.success());
+    assert!(!create().status.success());
+    s.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"math"}}}"#,
+    );
+    s.call("lock", &[], 0);
+    assert_eq!(s.run(), "42");
+}

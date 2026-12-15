@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "name": "acme/pricing",
+  "kind": "library",
+  "version": "1.0.0",
+  "exports": { ".": "src/index.kscript" },
+  "dependencies": {},
+  "capabilities": []
+}

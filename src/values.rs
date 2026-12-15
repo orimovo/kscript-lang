@@ -1,0 +1,837 @@
+// Shared by the checker, interpreter and standalone Rust output.
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+pub const TYPES: &[&str] = &[
+    "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
+    "email", "filePath",
+];
+
+pub const FIELDS: &[(&str, &str, &str)] = &[
+    ("email", "local", "string"),
+    ("email", "domain", "string"),
+    ("handle", "name", "string"),
+    ("money", "currency", "string"),
+    ("money", "amount", "float"),
+    ("duration", "ms", "int"),
+    ("duration", "seconds", "float"),
+    ("duration", "minutes", "float"),
+    ("duration", "hours", "float"),
+    ("duration", "days", "float"),
+    ("filePath", "name", "string"),
+    ("filePath", "extension", "string"),
+    ("filePath", "stem", "string"),
+    ("list", "length", "int"),
+    ("map", "length", "int"),
+    ("string", "length", "int"),
+];
+
+pub const METHODS: &[(&str, &str, usize, &str)] = &[
+    ("int", "abs", 0, "int"),
+    ("float", "abs", 0, "float"),
+    ("float", "round", 0, "float"),
+    ("float", "floor", 0, "float"),
+    ("float", "ceil", 0, "float"),
+    ("string", "trim", 0, "string"),
+    ("string", "upper", 0, "string"),
+    ("string", "lower", 0, "string"),
+    ("string", "startsWith", 1, "bool"),
+    ("string", "endsWith", 1, "bool"),
+    ("string", "contains", 1, "bool"),
+    ("string", "split", 1, "list"),
+    ("string", "replace", 2, "string"),
+    ("string", "length", 0, "int"),
+    ("email", "upper", 0, "string"),
+    ("email", "lower", 0, "string"),
+    ("email", "split", 1, "list"),
+    ("email", "startsWith", 1, "bool"),
+    ("email", "endsWith", 1, "bool"),
+    ("email", "contains", 1, "bool"),
+    ("handle", "upper", 0, "string"),
+    ("handle", "startsWith", 1, "bool"),
+    ("handle", "endsWith", 1, "bool"),
+    ("handle", "contains", 1, "bool"),
+    ("list", "length", 0, "int"),
+    ("list", "contains", 1, "bool"),
+    ("list", "join", 1, "string"),
+    ("list", "sum", 0, "any"),
+    ("list", "first", 0, "any"),
+    ("list", "last", 0, "any"),
+    ("map", "keys", 0, "list"),
+    ("map", "values", 0, "list"),
+    ("map", "contains", 1, "bool"),
+    ("money", "split", 1, "list"),
+    ("money", "add", 1, "money"),
+    ("money", "subtract", 1, "money"),
+    ("duration", "add", 1, "duration"),
+    ("duration", "subtract", 1, "duration"),
+    ("int", "toString", 0, "string"),
+    ("float", "toString", 0, "string"),
+    ("bool", "toString", 0, "string"),
+    ("string", "toString", 0, "string"),
+    ("list", "toString", 0, "string"),
+    ("map", "toString", 0, "string"),
+    ("handle", "toString", 0, "string"),
+    ("email", "toString", 0, "string"),
+    ("money", "toString", 0, "string"),
+    ("duration", "toString", 0, "string"),
+    ("filePath", "toString", 0, "string"),
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Val {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Null,
+    Str(String),
+    List(Rc<Vec<Val>>),
+    Map(Rc<BTreeMap<String, Val>>),
+    Money(String, i64), // integer minor units
+    Duration(i64),      // fixed milliseconds
+    Handle(String),
+    Email(String),
+    Path(String),
+}
+
+type ValueResult = Result<Val, String>;
+use Val::*;
+
+const LIMIT: &str = "KS_VALUE_LIMIT";
+const OVERFLOW: &str = "KS_OVERFLOW";
+const ZERO: &str = "KS_DIV_ZERO";
+const MAX_BYTES: usize = 1 << 20;
+const MAX_ITEMS: usize = 10000;
+const UNITS: &[(&str, i64)] = &[
+    ("w", 604800000),
+    ("d", 86400000),
+    ("h", 3600000),
+    ("m", 60000),
+    ("s", 1000),
+    ("ms", 1),
+];
+
+// A finite prototype catalogue. Never guess the precision of an unknown currency.
+fn digits(code: &str) -> Result<u32, String> {
+    match code {
+        "JPY" | "KRW" | "XAU" | "XAG" | "XDR" | "XAF" | "XPF" | "XOF" | "VND" | "CLP" => Ok(0),
+        "GBP" | "EUR" | "USD" | "CAD" | "AUD" | "NZD" | "INR" | "CHF" | "CNY" | "HKD" | "SGD"
+        | "ZAR" | "MXN" | "BRL" | "PLN" | "SEK" | "DKK" | "NOK" | "AED" | "THB" | "CZK" | "XCD"
+        | "BTN" => Ok(2),
+        "KWD" | "BHD" | "OMR" | "JOD" | "TND" => Ok(3),
+        _ => Err("KS_CURRENCY".into()),
+    }
+}
+
+// Convert decimal text to an integer ratio without floating point.
+fn decimal(text: &str) -> Result<(i128, i128), String> {
+    let (whole, frac) = match text.split_once('.') {
+        Some((_, "")) => return Err("KS_DECIMAL".into()),
+        Some(parts) => parts,
+        None => (text, ""),
+    };
+    if whole.is_empty()
+        || !whole
+            .bytes()
+            .chain(frac.bytes())
+            .all(|c| c.is_ascii_digit())
+    {
+        return Err("KS_DECIMAL".into());
+    }
+    let scale = 10i128.checked_pow(frac.len() as u32).ok_or(OVERFLOW)?;
+    let n = format!("{whole}{frac}").parse().map_err(|_| OVERFLOW)?;
+    Ok((n, scale))
+}
+
+fn money(text: &str) -> ValueResult {
+    let (code, num) = match text.chars().next() {
+        Some('£') => ("GBP", &text['£'.len_utf8()..]),
+        Some('€') => ("EUR", &text['€'.len_utf8()..]),
+        Some('¥') => ("JPY", &text['¥'.len_utf8()..]),
+        Some('$') => ("USD", &text[1..]),
+        Some(c) if c.is_ascii_alphabetic() => text.split_at_checked(3).ok_or("KS_MONEY")?,
+        _ => {
+            let (num, code) = text
+                .split_at_checked(text.len().saturating_sub(3))
+                .ok_or("KS_MONEY")?;
+            (code, num)
+        }
+    };
+    let code = code.to_ascii_uppercase();
+    let unit = 10i128.pow(digits(&code)?);
+    let num = num.trim();
+    let (n, scale) = decimal(num.strip_prefix('-').unwrap_or(num))?;
+    if scale > unit {
+        return Err("KS_MONEY_PRECISION".into());
+    }
+    let minor = n.checked_mul(unit / scale).ok_or(OVERFLOW)?;
+    let minor = if num.starts_with('-') { -minor } else { minor };
+    Ok(Money(code, i64::try_from(minor).map_err(|_| OVERFLOW)?))
+}
+
+fn duration(text: &str) -> ValueResult {
+    let mut part = text.strip_prefix('-').unwrap_or(text);
+    if part.is_empty() {
+        return Err("KS_DURATION".into());
+    }
+    let mut ms = 0i128;
+    while !part.is_empty() {
+        let end = part
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(part.len());
+        let (n, scale) = decimal(&part[..end])?;
+        let unit = part[end..].trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        let label = &part[end..part.len() - unit.len()];
+        let factor = UNITS
+            .iter()
+            .find(|(u, _)| *u == label)
+            .ok_or("KS_DURATION")?
+            .1;
+        let raw = n.checked_mul(factor.into()).ok_or(OVERFLOW)?;
+        if raw % scale != 0 {
+            return Err("KS_DURATION_PRECISION".into());
+        }
+        ms = ms.checked_add(raw / scale).ok_or(OVERFLOW)?;
+        part = unit;
+    }
+    if text.starts_with('-') {
+        ms = -ms;
+    }
+    Ok(Duration(i64::try_from(ms).map_err(|_| OVERFLOW)?))
+}
+
+fn append(to: &mut String, s: &str) -> Result<(), String> {
+    if s.len() > MAX_BYTES - to.len() {
+        return Err(LIMIT.into());
+    }
+    to.push_str(s);
+    Ok(())
+}
+
+fn finite(n: f64) -> ValueResult {
+    if n.is_finite() {
+        Ok(Float(n))
+    } else {
+        Err(OVERFLOW.into())
+    }
+}
+
+impl Val {
+    pub fn ty(&self) -> &'static str {
+        match self {
+            Int(_) => "int",
+            Float(_) => "float",
+            Bool(_) => "bool",
+            Null => "null",
+            Str(_) => "string",
+            List(_) => "list",
+            Map(_) => "map",
+            Money(..) => "money",
+            Duration(_) => "duration",
+            Email(_) => "email",
+            Handle(_) => "handle",
+            Path(_) => "filePath",
+        }
+    }
+
+    pub fn literal(text: &str) -> ValueResult {
+        if text.len() > MAX_BYTES {
+            return Err(LIMIT.into());
+        }
+        match text {
+            "true" => Ok(Bool(true)),
+            "false" => Ok(Bool(false)),
+            "null" => Ok(Null),
+            _ if text.starts_with('@') => Str(text.into()).coerce("handle"),
+            _ if text
+                .get(..3)
+                .is_some_and(|c| c.bytes().all(|b| b.is_ascii_uppercase())) =>
+            {
+                money(text)
+            }
+            _ if text.ends_with(['d', 'w', 'm', 'h', 's']) => duration(text),
+            _ if text.contains(['.', 'e', 'E']) => finite(text.parse().map_err(|_| "KS_NUMBER")?),
+            _ => text.parse().map(Int).map_err(|_| OVERFLOW.into()),
+        }
+    }
+
+    pub fn coerce(self, ty: &str) -> ValueResult {
+        if ty.ends_with('?') && self == Null {
+            return Ok(self);
+        }
+        let ty = ty.strip_suffix('?').unwrap_or(ty);
+        if ty.contains('|') {
+            if ty.split('|').any(|part| part == self.ty()) {
+                return Ok(self);
+            }
+            return ty
+                .split('|')
+                .find_map(|part| self.clone().coerce(part).ok())
+                .ok_or_else(|| "KS_TYPE".into());
+        }
+        if let Some(inner) = ty.strip_suffix("[]") {
+            let List(items) = self else {
+                return Err("KS_TYPE".into());
+            };
+            let checked = items
+                .iter()
+                .map(|v| v.clone().coerce(inner))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(List(Rc::new(checked)));
+        }
+        let ty = match ty {
+            "text" => "string",
+            "number" => "float",
+            _ => ty,
+        };
+        if ty == "any" || ty == self.ty() {
+            return Ok(self);
+        }
+        match (ty, self) {
+            ("float", Int(n)) => Ok(Float(n as f64)),
+            ("string", v @ (Email(_) | Handle(_) | Path(_) | Money(..) | Duration(_))) => {
+                Ok(Str(v.checked_text()?))
+            }
+            (_, Str(s)) if s.len() > MAX_BYTES => Err(LIMIT.into()),
+            ("email", Str(s)) => {
+                let e = crate::email::Email::parse(&s)?;
+                Ok(Email(format!(
+                    "{}@{}",
+                    e.field("local").unwrap(),
+                    e.field("domain").unwrap()
+                )))
+            }
+            ("handle", Str(s)) => {
+                let name = s.trim().strip_prefix('@').ok_or("KS_HANDLE")?;
+                if !(1..=30).contains(&name.len())
+                    || name.starts_with(['.', '-'])
+                    || name.ends_with(['.', '-'])
+                    || name.contains("..")
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                {
+                    return Err("KS_HANDLE".into());
+                }
+                Ok(Handle(format!("@{}", name.to_ascii_lowercase())))
+            }
+            ("filePath", Str(s)) if !s.trim().is_empty() && !s.contains('\0') => Ok(Path(s)),
+            ("money", Str(s)) => money(s.trim()),
+            ("duration", Str(s)) => duration(s.trim()),
+            ("duration", Int(n)) => Ok(Duration(n.checked_mul(1000).ok_or(OVERFLOW)?)),
+            _ => Err("KS_TYPE".into()),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        self.checked_text()
+            .unwrap_or_else(|_| "<value exceeds limit>".into())
+    }
+
+    pub fn checked_text(&self) -> Result<String, String> {
+        let mut out = String::new();
+        self.render(&mut out, 0)?;
+        Ok(out)
+    }
+
+    fn render(&self, out: &mut String, depth: usize) -> Result<(), String> {
+        if depth > 64 {
+            return Err(LIMIT.into());
+        }
+        match self {
+            Str(s) | Email(s) | Handle(s) | Path(s) => append(out, s),
+            Bool(b) => append(out, if *b { "true" } else { "false" }),
+            Null => append(out, "null"),
+            Int(n) => append(out, &n.to_string()),
+            Float(n) => append(out, &n.to_string()),
+            Money(code, n) => {
+                let places = digits(code)? as usize;
+                let scale = 10u64.pow(places as u32);
+                let mag = n.unsigned_abs();
+                let sign = if *n < 0 { "-" } else { "" };
+                append(out, &format!("{code} {sign}{}", mag / scale))?;
+                if places > 0 {
+                    append(out, &format!(".{:0places$}", mag % scale))?;
+                }
+                Ok(())
+            }
+            Duration(n) => {
+                if *n == 0 {
+                    return append(out, "0s");
+                }
+                if *n < 0 {
+                    append(out, "-")?;
+                }
+                let mut left = n.unsigned_abs();
+                for &(unit, size) in UNITS {
+                    if unit == "s" {
+                        if left != 0 {
+                            append(out, &format!("{}s", left as f64 / 1000.0))?;
+                        }
+                        break;
+                    }
+                    let count = left / size as u64;
+                    if count > 0 {
+                        append(out, &format!("{count}{unit}"))?;
+                    }
+                    left %= size as u64;
+                }
+                Ok(())
+            }
+            List(xs) => {
+                if xs.len() > MAX_ITEMS {
+                    return Err(LIMIT.into());
+                }
+                append(out, "[")?;
+                for (i, v) in xs.iter().enumerate() {
+                    if i > 0 {
+                        append(out, ", ")?;
+                    }
+                    v.render(out, depth + 1)?;
+                }
+                append(out, "]")
+            }
+            Map(xs) => {
+                if xs.len() > MAX_ITEMS {
+                    return Err(LIMIT.into());
+                }
+                append(out, "{")?;
+                for (i, (k, v)) in xs.iter().enumerate() {
+                    if i > 0 {
+                        append(out, ", ")?;
+                    }
+                    append(out, k)?;
+                    append(out, ": ")?;
+                    v.render(out, depth + 1)?;
+                }
+                append(out, "}")
+            }
+        }
+    }
+
+    pub fn unary(self, op: &str) -> ValueResult {
+        match (op, self) {
+            ("!" | "not", Bool(x)) => Ok(Bool(!x)),
+            ("+", x @ (Int(_) | Float(_))) => Ok(x),
+            ("-", Int(n)) => Ok(Int(n.checked_neg().ok_or(OVERFLOW)?)),
+            ("-", Float(n)) => finite(-n),
+            ("-", Money(c, n)) => Ok(Money(c, n.checked_neg().ok_or(OVERFLOW)?)),
+            ("-", Duration(n)) => Ok(Duration(n.checked_neg().ok_or(OVERFLOW)?)),
+            _ => Err("KS_OPERATOR".into()),
+        }
+    }
+
+    fn compare(&self, r: &Self) -> Option<Ordering> {
+        match (self, r) {
+            (Int(a), Int(b)) | (Duration(a), Duration(b)) => Some(a.cmp(b)),
+            (Float(a), Float(b)) => a.partial_cmp(b),
+            (Int(a), Float(b)) => {
+                // Preserve integer comparisons beyond f64's exact mantissa.
+                let cmp = (*a as i128).cmp(&(*b as i128));
+                if cmp == Ordering::Equal {
+                    (*a as f64).partial_cmp(b)
+                } else {
+                    Some(cmp)
+                }
+            }
+            (Float(_), Int(_)) => r.compare(self).map(Ordering::reverse),
+            (Money(c, a), Money(d, b)) if c == d => Some(a.cmp(b)),
+            (Str(a), Str(b))
+            | (Email(a), Email(b))
+            | (Handle(a), Handle(b))
+            | (Path(a), Path(b)) => Some(a.cmp(b)),
+            _ => None,
+        }
+    }
+
+    fn equals(&self, r: &Self) -> bool {
+        match (self, r) {
+            (Str(_), Email(_) | Handle(_) | Money(..) | Path(_) | Duration(_)) => {
+                self.clone().coerce(r.ty()).as_ref() == Ok(r)
+            }
+            (_, Str(_)) if !matches!(self, Str(_)) => r.equals(self),
+            (Int(_), Float(_)) | (Float(_), Int(_)) => self.compare(r) == Some(Ordering::Equal),
+            _ => self == r,
+        }
+    }
+
+    pub fn binary(self, op: &str, right: Self) -> ValueResult {
+        match op {
+            "==" | "!=" | "===" | "!==" => {
+                let eq = if op.len() == 3 {
+                    self == right
+                } else {
+                    self.equals(&right)
+                };
+                return Ok(Bool(eq != op.starts_with('!')));
+            }
+            "<" | ">" | "<=" | ">=" => {
+                let cmp = self.compare(&right).ok_or("KS_COMPARE")?;
+                return Ok(Bool(match op {
+                    "<" => cmp.is_lt(),
+                    ">" => cmp.is_gt(),
+                    "<=" => cmp.is_le(),
+                    _ => cmp.is_ge(),
+                }));
+            }
+            "??" => return Ok(if self == Null { right } else { self }),
+            "in" => return right.method("contains", vec![self]),
+            "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
+                let mut s = self.checked_text()?;
+                right.render(&mut s, 0)?;
+                return Ok(Str(s));
+            }
+            _ => {}
+        }
+        match (self, op, right) {
+            (Bool(a), "and" | "&&", Bool(b)) => Ok(Bool(a && b)),
+            (Bool(a), "or" | "||", Bool(b)) => Ok(Bool(a || b)),
+            (Int(a), ".." | "..=", Int(b)) => {
+                let count = a.abs_diff(b).saturating_add(u64::from(op == "..="));
+                if count > MAX_ITEMS as u64 {
+                    return Err(LIMIT.into());
+                }
+                Ok(List(Rc::new(
+                    (0..count as i64)
+                        .map(|i| Int(if a <= b { a + i } else { a - i }))
+                        .collect(),
+                )))
+            }
+            (Int(a), "+", Int(b)) => Ok(Int(a.checked_add(b).ok_or(OVERFLOW)?)),
+            (Int(a), "-", Int(b)) => Ok(Int(a.checked_sub(b).ok_or(OVERFLOW)?)),
+            (Int(a), "*", Int(b)) => Ok(Int(a.checked_mul(b).ok_or(OVERFLOW)?)),
+            (Int(a), "%", Int(b)) => Ok(Int(a.checked_rem(b).ok_or(if b == 0 {
+                ZERO
+            } else {
+                OVERFLOW
+            })?)),
+            (Int(a), "**", Int(b)) if b >= 0 => Ok(Int(a
+                .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
+                .ok_or(OVERFLOW)?)),
+            (a @ (Int(_) | Float(_)), _, b @ (Int(_) | Float(_))) => {
+                let Float(a) = a.coerce("float")? else {
+                    unreachable!()
+                };
+                let Float(b) = b.coerce("float")? else {
+                    unreachable!()
+                };
+                finite(match op {
+                    "/" | "%" if b == 0.0 => return Err(ZERO.into()),
+                    "+" => a + b,
+                    "-" => a - b,
+                    "*" => a * b,
+                    "/" => a / b,
+                    "%" => a % b,
+                    "**" => a.powf(b),
+                    _ => return Err("KS_OPERATOR".into()),
+                })
+            }
+            (Money(c, a), _, Money(d, b)) => {
+                if c != d {
+                    return Err("KS_CURRENCY".into());
+                }
+                match op {
+                    "+" => Ok(Money(c, a.checked_add(b).ok_or(OVERFLOW)?)),
+                    "-" => Ok(Money(c, a.checked_sub(b).ok_or(OVERFLOW)?)),
+                    "/" => Int(a).binary("/", Int(b)),
+                    _ => Err("KS_OPERATOR".into()),
+                }
+            }
+            (Duration(a), "/", Duration(b)) => Int(a).binary("/", Int(b)),
+            (Duration(a), "+" | "-" | "%", Duration(b)) => {
+                let Int(n) = Int(a).binary(op, Int(b))? else {
+                    unreachable!()
+                };
+                Ok(Duration(n))
+            }
+            (f @ (Int(_) | Float(_)), "*", v @ (Money(..) | Duration(_))) => v.binary("*", f),
+            (v @ (Money(..) | Duration(_)), "*" | "/", f @ (Int(_) | Float(_))) => {
+                let (mut n, mut d) = decimal(f.text().trim_start_matches('-'))?;
+                if matches!(f,Int(x) if x<0) || matches!(f,Float(x) if x<0.0) {
+                    n = -n;
+                }
+                if op == "/" {
+                    std::mem::swap(&mut n, &mut d);
+                }
+                if d == 0 {
+                    return Err(ZERO.into());
+                }
+                let scale = |amount: i64| -> Result<i64, String> {
+                    let raw = n.checked_mul(amount.into()).ok_or(OVERFLOW)?;
+                    let mut q = raw / d;
+                    if (raw % d).unsigned_abs() >= d.unsigned_abs().div_ceil(2) {
+                        q += raw.signum() * d.signum();
+                    }
+                    q.try_into().map_err(|_| OVERFLOW.into())
+                };
+                match v {
+                    Money(c, a) => Ok(Money(c, scale(a)?)),
+                    Duration(a) => Ok(Duration(scale(a)?)),
+                    _ => unreachable!(),
+                }
+            }
+            _ => Err("KS_OPERATOR".into()),
+        }
+    }
+
+    pub fn field(&self, name: &str) -> ValueResult {
+        match (self, name) {
+            (Email(s), "domain" | "local") => {
+                let (local, domain) = s.split_once('@').ok_or("KS_EMAIL")?;
+                Ok(Str(if name == "local" { local } else { domain }.into()))
+            }
+            (Handle(s), "name") => Ok(Str(s.trim_start_matches('@').into())),
+            (Money(c, _), "currency") => Ok(Str(c.clone())),
+            (Money(c, n), "amount") => finite(*n as f64 / 10u64.pow(digits(c)?) as f64),
+            (Duration(n), "ms") => Ok(Int(*n)),
+            (Duration(n), _) => finite(
+                *n as f64
+                    / match name {
+                        "seconds" => 1000.,
+                        "minutes" => 60000.,
+                        "hours" => 3600000.,
+                        "days" => 86400000.,
+                        _ => return Err("KS_FIELD".into()),
+                    },
+            ),
+            (Path(s), _) => {
+                let last = s
+                    .trim_end_matches(['/', '\\'])
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("");
+                let (stem, ext) = last
+                    .rsplit_once('.')
+                    .filter(|(s, _)| !s.is_empty())
+                    .unwrap_or((last, ""));
+                Ok(Str(match name {
+                    "name" => last,
+                    "stem" => stem,
+                    "extension" => ext,
+                    _ => return Err("KS_FIELD".into()),
+                }
+                .into()))
+            }
+            (Str(s), "length") => Ok(Int(s.chars().count() as i64)),
+            (List(xs), "length") => Ok(Int(xs.len() as i64)),
+            (Map(xs), k) if xs.contains_key(k) => Ok(xs[k].clone()),
+            (Map(xs), "length") => Ok(Int(xs.len() as i64)),
+            _ => Err("KS_FIELD".into()),
+        }
+    }
+
+    pub fn index(&self, idx: &Self) -> ValueResult {
+        match (self, idx) {
+            (List(xs), Int(n)) => xs
+                .get(usize::try_from(*n).map_err(|_| "KS_INDEX")?)
+                .cloned(),
+            (Str(s), Int(n)) => s
+                .chars()
+                .nth(usize::try_from(*n).map_err(|_| "KS_INDEX")?)
+                .map(|c| Str(c.to_string())),
+            (Map(xs), Str(k)) => xs.get(k).cloned(),
+            _ => None,
+        }
+        .ok_or("KS_INDEX".into())
+    }
+
+    pub fn method(self, name: &str, args: Vec<Self>) -> ValueResult {
+        if !METHODS
+            .iter()
+            .any(|&(ty, m, n, _)| ty == self.ty() && m == name && args.len() == n)
+        {
+            return Err("KS_METHOD".into());
+        }
+        match (self, name, args.as_slice()) {
+            (v, "toString", _) => Ok(Str(v.checked_text()?)),
+            (v, "length", _) => v.field("length"),
+            (Int(n), "abs", _) => Ok(Int(n.checked_abs().ok_or(OVERFLOW)?)),
+            (Float(n), "abs", _) => finite(n.abs()),
+            (Float(n), "round", _) => finite(n.round()),
+            (Float(n), "floor", _) => finite(n.floor()),
+            (Float(n), "ceil", _) => finite(n.ceil()),
+            (Email(s) | Handle(s), _, _) => Str(s).method(name, args),
+            (Str(s), "trim", _) => Ok(Str(s.trim().into())),
+            (Str(s), "upper" | "lower", _) => {
+                let out = if name == "upper" {
+                    s.to_uppercase()
+                } else {
+                    s.to_lowercase()
+                };
+                if out.len() > MAX_BYTES {
+                    return Err(LIMIT.into());
+                }
+                Ok(Str(out))
+            }
+            (Str(s), "startsWith", [Str(t)]) => Ok(Bool(s.starts_with(t))),
+            (Str(s), "endsWith", [Str(t)]) => Ok(Bool(s.ends_with(t))),
+            (Str(s), "contains", [Str(t)]) => Ok(Bool(s.contains(t))),
+            (Str(s), "split", [Str(t)]) => {
+                let v: Vec<_> = s
+                    .split(t)
+                    .take(MAX_ITEMS + 1)
+                    .map(|s| Str(s.into()))
+                    .collect();
+                if v.len() > MAX_ITEMS {
+                    return Err(LIMIT.into());
+                }
+                Ok(List(Rc::new(v)))
+            }
+            (Str(s), "replace", [Str(from), Str(to)]) => {
+                let mut out = String::new();
+                for (i, item) in s.split(from).enumerate() {
+                    if i > 0 {
+                        append(&mut out, to)?;
+                    }
+                    append(&mut out, item)?;
+                }
+                Ok(Str(out))
+            }
+            (List(xs), "contains", [x]) => Ok(Bool(xs.iter().any(|item| item.equals(x)))),
+            (List(xs), "first", _) => Ok(xs.first().cloned().unwrap_or(Null)),
+            (List(xs), "last", _) => Ok(xs.last().cloned().unwrap_or(Null)),
+            (List(xs), "sum", _) => {
+                let mut iter = xs.iter().cloned();
+                let start = iter.next().unwrap_or(Int(0));
+                iter.try_fold(start, |a, b| a.binary("+", b))
+            }
+            (List(xs), "join", [Str(sep)]) => {
+                let mut out = String::new();
+                for (i, item) in xs.iter().enumerate() {
+                    if i > 0 {
+                        append(&mut out, sep)?;
+                    }
+                    item.render(&mut out, 0)?;
+                }
+                Ok(Str(out))
+            }
+            (Map(xs), "keys", _) => Ok(List(Rc::new(xs.keys().cloned().map(Str).collect()))),
+            (Map(xs), "values", _) => Ok(List(Rc::new(xs.values().cloned().collect()))),
+            (Map(xs), "contains", [Str(k)]) => Ok(Bool(xs.contains_key(k))),
+            (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Rc::new(
+                (0..*p)
+                    .map(|i| {
+                        Money(
+                            c.clone(),
+                            n / p + if i < (n % p).abs() { n.signum() } else { 0 },
+                        )
+                    })
+                    .collect(),
+            ))),
+            (v, "add" | "subtract", [other]) if v.ty() == other.ty() => {
+                v.binary(if name == "add" { "+" } else { "-" }, other.clone())
+            }
+            _ => Err("KS_ARGUMENT".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn money_keeps_minor_units() {
+        let price = Val::literal("GBP19.99").unwrap();
+        assert_eq!(
+            price.clone().binary("*", Int(3)).unwrap().text(),
+            "GBP 59.97"
+        );
+        let half = price
+            .clone()
+            .unary("-")
+            .unwrap()
+            .binary("/", Int(2))
+            .unwrap();
+        assert_eq!(half.text(), "GBP -10.00");
+        let shares = price.clone().method("split", vec![Int(3)]).unwrap();
+        assert_eq!(shares.method("sum", vec![]).unwrap(), price);
+        assert!(price.binary("+", Val::literal("EUR1").unwrap()).is_err());
+        assert_eq!(Val::literal("JPY124").unwrap().text(), "JPY 124");
+        for invalid in [
+            "JPY1.2",
+            "BAD1",
+            "GBP1.005",
+            "GBP1.",
+            "GBP92233720368547758.08",
+        ] {
+            assert!(Val::literal(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn durations_normalize_and_check_precision() {
+        let total = Val::literal("5m")
+            .unwrap()
+            .binary("+", Val::literal("30s").unwrap())
+            .unwrap();
+        assert_eq!(total.text(), "5m30s");
+        assert_eq!(total.field("minutes"), Ok(Float(5.5)));
+        assert_eq!(total.binary("==", Str("330s".into())), Ok(Bool(true)));
+        assert_eq!(
+            Val::literal("1h30m").unwrap().field("seconds"),
+            Ok(Float(5400.0))
+        );
+        for invalid in ["1xs", "0.0001s", "9223372036854775808ms", "1.2.3s"] {
+            assert!(Val::literal(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn normalized_names_compare_as_text() {
+        let address = Str(" Joan@ExAmple.com ".into()).coerce("email").unwrap();
+        assert_eq!(address.field("local"), Ok(Str("Joan".into())));
+        assert_eq!(address.field("domain"), Ok(Str("example.com".into())));
+        assert_eq!(
+            address.binary("==", Str("Joan@EXAMPLE.com".into())),
+            Ok(Bool(true))
+        );
+        let h = Val::literal("@Joan").unwrap();
+        assert_eq!(h.field("name"), Ok(Str("joan".into())));
+        assert_eq!(h.clone().method("upper", vec![]), Ok(Str("@JOAN".into())));
+        assert!(h.method("trim", vec![]).is_err());
+        for invalid in ["@-joan", "@a..b", "@", "@bad#"] {
+            assert!(Val::literal(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn arithmetic_errors_are_checked() {
+        for result in [
+            Int(i64::MAX).binary("+", Int(1)),
+            Int(i64::MIN).binary("%", Int(-1)),
+            Int(i64::MIN).unary("-"),
+            Int(1).binary("/", Int(0)),
+            Int(2).binary("**", Int(100)),
+            Float(f64::MAX).binary("*", Float(2.0)),
+            Duration(i64::MIN).binary("/", Int(-1)),
+            Duration(i64::MAX).binary("*", Int(2)),
+        ] {
+            assert!(result.is_err());
+        }
+        assert_eq!(
+            Int(9007199254740993).binary(">", Float(9007199254740992.)),
+            Ok(Bool(true))
+        );
+    }
+
+    #[test]
+    fn unicode_and_limits() {
+        let s = Str("a🧭".into());
+        assert_eq!(s.field("length"), Ok(Int(2)));
+        assert_eq!(s.index(&Int(1)), Ok(Str("🧭".into())));
+        assert!(s.index(&Int(-1)).is_err());
+        assert!(Int(i64::MIN).binary("..=", Int(i64::MAX)).is_err());
+        assert!(
+            Str("aa".into())
+                .method("replace", vec![Str("a".into()), Str("x".repeat(MAX_BYTES))])
+                .is_err()
+        );
+        let mut nested = Null;
+        for _ in 0..65 {
+            nested = List(Rc::new(vec![nested]));
+        }
+        assert_eq!(nested.checked_text(), Err(LIMIT.into()));
+    }
+}

@@ -1,0 +1,58 @@
+use values::Val;
+use runtime::{LIMIT,boolean};
+
+struct State {
+    locals: Vec<Val>,
+    stack: Vec<Val>,
+    output: String,
+    depth: usize,
+    remaining: usize,
+    location: (usize, usize),
+}
+
+impl State {
+    fn pop(&mut self) -> Result<Val, String> {
+        self.stack.pop().ok_or_else(|| "KS_STACK".into())
+    }
+
+    fn top(&self) -> Result<&Val, String> {
+        self.stack.last().ok_or_else(|| "KS_STACK".into())
+    }
+
+    fn tick(&mut self, function: usize, offset: usize) -> Result<(), String> {
+        self.location = (function, offset);
+        self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
+        if self.stack.len() > 65_536 { return Err(LIMIT.into()) }
+        Ok(())
+    }
+
+    fn enter(&mut self, slots: usize, args: &[usize]) -> Result<usize, String> {
+        let base = self.locals.len();
+        if self.depth >= 256 || base + slots > 65_536 { return Err(LIMIT.into()) }
+        self.depth += 1;
+        self.locals.resize(base + slots, Val::Null);
+        for slot in args.iter().rev() {
+            self.locals[base + slot] = self.pop()?;
+        }
+        Ok(base)
+    }
+
+    fn leave(&mut self, base: usize) {
+        self.locals.truncate(base);
+        self.depth -= 1;
+    }
+}
+
+fn launch(slots: usize) {
+    let mut state = State {
+        locals: vec![Val::Null; slots], stack: Vec::with_capacity(32),
+        output: String::new(), depth: 0, remaining: runtime::STEPS, location: (0, 0)
+    };
+    match f0(&mut state, 0) {
+        Ok(()) => print!("{}", state.output),
+        Err(code) => {
+            eprintln!("{code} (function {}, instruction {})", state.location.0, state.location.1);
+            std::process::exit(3)
+        }
+    }
+}

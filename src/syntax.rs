@@ -1,0 +1,1100 @@
+//! KScript syntax. Spans use zero-based byte offsets and exclusive ends.
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stmt {
+    pub kind: S,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum S {
+    Bind {
+        mode: String,
+        name: String,
+        ty: Option<String>,
+        value: Expr,
+    },
+    Assign {
+        name: String,
+        op: String,
+        value: Expr,
+    },
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    While(Expr, Vec<Stmt>),
+    For(String, Expr, Vec<Stmt>),
+    Break,
+    Continue,
+    Return(Option<Expr>),
+    Echo(Expr),
+    Expr(Expr),
+    Fn(Function),
+    Import {
+        path: String,
+        alias: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Function {
+    pub name: String,
+    pub export: bool,
+    pub params: Vec<Param>,
+    pub result: Option<String>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub ty: String,
+    pub optional: bool,
+    pub default: Option<Expr>,
+    /// Members of a named choice share a zero-based group ID.
+    pub group: Option<usize>,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expr {
+    pub kind: E,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum E {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Interpolate(Vec<Expr>),
+    Handle(String),
+    Duration(String),
+    Money(String),
+    Name(String),
+    List(Vec<Expr>),
+    Map(Vec<(String, Expr)>),
+    Unary(String, Box<Expr>),
+    Binary(Box<Expr>, String, Box<Expr>),
+    Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
+    Property(Box<Expr>, String, bool), // optional access
+    Method(Box<Expr>, String, Vec<Arg>),
+    Call(Box<Expr>, Vec<Arg>),
+    Index(Box<Expr>, Box<Expr>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arg {
+    pub label: Option<String>,
+    // Bare flags stay Name or Unary("not", Name) until signature resolution.
+    pub value: Expr,
+    pub start: usize,
+    pub end: usize,
+}
+
+type Result<T> = std::result::Result<T, Value>;
+
+const LIMIT: usize = 48;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Token<'a> {
+    text: &'a str,
+    start: usize,
+    end: usize,
+    newline: bool,
+    // Set by the grammar so e.g. calls and grouped expressions format differently.
+    left: bool,
+    right: bool,
+    block: bool,
+    statement: bool,
+}
+
+impl Token<'_> {
+    fn error(self, message: &str) -> Value {
+        json!({"code":"KS_SYNTAX","message":message,"start":self.start,"end":self.end})
+    }
+    fn word(self) -> bool {
+        self.text
+            .starts_with(|c: char| c.is_alphabetic() || c == '_')
+    }
+    fn comment(self) -> bool {
+        self.text.starts_with("//") || self.text.starts_with("/*")
+    }
+}
+
+// A cursor always points at the beginning of a UTF-8 scalar.
+struct Lexer<'a> {
+    source: &'a str,
+    pos: usize,
+}
+
+impl<'a> Lexer<'a> {
+    fn rest(&self) -> &'a str {
+        &self.source[self.pos..]
+    }
+    fn token(&self, start: usize) -> Token<'a> {
+        Token {
+            text: &self.source[start..self.pos],
+            start,
+            end: self.pos,
+            ..Token::default()
+        }
+    }
+    fn eat(&mut self, s: &str) -> bool {
+        if self.rest().starts_with(s) {
+            self.pos += s.len();
+            true
+        } else {
+            false
+        }
+    }
+    fn advance(&mut self) -> Option<char> {
+        let c = self.rest().chars().next()?;
+        self.pos += c.len_utf8();
+        Some(c)
+    }
+    fn take(&mut self, test: impl Fn(char) -> bool) {
+        while self.rest().starts_with(&test) {
+            self.advance();
+        }
+    }
+    fn digit(&self) -> bool {
+        self.rest()
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_digit)
+    }
+    fn number(&mut self) {
+        self.take(|x| x.is_ascii_digit());
+        if self.rest().starts_with('.')
+            && self
+                .rest()
+                .as_bytes()
+                .get(1)
+                .is_some_and(u8::is_ascii_digit)
+        {
+            self.pos += 1;
+            self.take(|x| x.is_ascii_digit());
+        }
+    }
+    // Return the matching brace, ignoring braces inside strings or comments.
+    fn interpolation(&mut self, level: usize) -> Result<usize> {
+        let mut braces = 0;
+        loop {
+            let token = self.next(level)?;
+            match token.text {
+                "" => return Err(token.error("Missing } in interpolation")),
+                "{" => braces += 1,
+                "}" if braces == 0 => return Ok(token.start),
+                "}" => braces -= 1,
+                _ => {}
+            }
+        }
+    }
+    fn next(&mut self, level: usize) -> Result<Token<'a>> {
+        let from = self.pos;
+        self.take(char::is_whitespace);
+        let start = self.pos;
+        let Some(c) = self.advance() else {
+            return Ok(self.token(start));
+        };
+        if level > LIMIT {
+            return Err(self.token(start).error("Nesting limit exceeded"));
+        }
+        let ident = |x: char| x.is_alphanumeric() || x == '_';
+        if c == '/' && self.eat("/") {
+            self.take(|x| x != '\n' && x != '\r');
+        } else if c == '/' && self.eat("*") {
+            let Some(n) = self.rest().find("*/") else {
+                return Err(self.token(start).error("Missing */"));
+            };
+            self.pos += n + 2;
+        } else if c == '"' || c == '\'' {
+            loop {
+                match self.advance() {
+                    Some(x) if x == c => break,
+                    Some('\\') => {
+                        self.advance();
+                    }
+                    Some('{') if c == '"' => {
+                        self.interpolation(level + 1)?;
+                    }
+                    Some('\n' | '\r') | None => {
+                        return Err(self.token(start).error("Unterminated string"));
+                    }
+                    _ => {}
+                }
+            }
+        } else if c == '@' {
+            self.take(ident);
+            if self.pos == start + 1 {
+                return Err(self.token(start).error("Expected handle name"));
+            }
+        } else if c.is_ascii_digit() {
+            self.number();
+            if self.rest().starts_with(['e', 'E']) {
+                let checkpoint = self.pos;
+                self.pos += 1;
+                if !self.eat("-") {
+                    self.eat("+");
+                }
+                if self.digit() {
+                    self.take(|x| x.is_ascii_digit())
+                } else {
+                    self.pos = checkpoint
+                }
+            }
+            while self.rest().starts_with(|x: char| x.is_ascii_alphabetic()) {
+                let suffix = self.pos;
+                self.take(|x| x.is_ascii_alphabetic());
+                if !matches!(self.token(suffix).text, "ms" | "s" | "m" | "h" | "d" | "w") {
+                    return Err(self.token(suffix).error("Unknown number suffix"));
+                }
+                if !self.digit() {
+                    break;
+                }
+                self.number();
+                if !self.rest().starts_with(|x: char| x.is_ascii_alphabetic()) {
+                    return Err(self.token(start).error("Expected duration unit"));
+                }
+            }
+        } else if c.is_ascii_uppercase()
+            && self.rest().as_bytes().get(..3).is_some_and(|s| {
+                s[0].is_ascii_uppercase() && s[1].is_ascii_uppercase() && s[2].is_ascii_digit()
+            })
+        {
+            self.pos += 2;
+            self.number();
+        } else if c.is_alphabetic() || c == '_' {
+            self.take(ident);
+        } else if "(){}[]+-*/%=!<>.:,;?|&".contains(c) {
+            for op in [
+                "..=", "===", "!==", "->", "=>", "**", "..", "?.", "??", "&&", "||", "==", "!=",
+                "<=", ">=", "+=", "-=", "*=", "/=", "%=",
+            ] {
+                if self.source[start..].starts_with(op) {
+                    self.pos = start + op.len();
+                    break;
+                }
+            }
+        } else {
+            return Err(self.token(start).error("Unexpected character"));
+        }
+        Ok(Token {
+            newline: self.source[from..start].contains(['\r', '\n']),
+            ..self.token(start)
+        })
+    }
+}
+
+struct Parser<'a> {
+    source: &'a str,
+    tokens: Vec<Token<'a>>,
+    comments: Vec<Token<'a>>,
+    at: usize,
+    depth: usize,
+    height: usize,
+}
+impl<'a> Parser<'a> {
+    fn new(source: &'a str, start: usize, depth: usize) -> Result<Self> {
+        let mut lexer = Lexer { source, pos: start };
+        let mut tokens = Vec::new();
+        let mut comments = Vec::new();
+        let mut newline = false;
+        loop {
+            let mut t = lexer.next(depth)?;
+            if tokens.len() + comments.len() >= 150_000 {
+                return Err(t.error("Token budget exceeded"));
+            }
+            if t.comment() {
+                comments.push(t);
+                newline |= t.newline || t.text.contains(['\r', '\n']);
+            } else {
+                t.newline |= newline;
+                newline = false;
+                tokens.push(t);
+                if t.text.is_empty() {
+                    break;
+                }
+            }
+        }
+        Ok(Self {
+            source,
+            tokens,
+            comments,
+            at: 0,
+            depth,
+            height: 0,
+        })
+    }
+    fn peek(&self) -> Token<'a> {
+        self.tokens[self.at]
+    }
+    fn text(&self) -> &'a str {
+        self.peek().text
+    }
+    fn ahead(&self, n: usize) -> &'a str {
+        self.tokens.get(self.at + n).map_or("", |t| t.text)
+    }
+    fn end(&self) -> usize {
+        self.tokens[self.at - 1].end
+    }
+    fn bump(&mut self) -> Token<'a> {
+        let t = self.peek();
+        if !t.text.is_empty() {
+            self.at += 1
+        }
+        t
+    }
+    fn take(&mut self, s: &str) -> bool {
+        if self.text() == s {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+    fn need(&mut self, s: &str) -> Result<()> {
+        if self.take(s) {
+            Ok(())
+        } else {
+            Err(self.peek().error(&format!("Expected {s}")))
+        }
+    }
+    fn name(&mut self) -> Result<String> {
+        if !self.peek().word()
+            || matches!(
+                self.text(),
+                "true"
+                    | "false"
+                    | "null"
+                    | "not"
+                    | "let"
+                    | "var"
+                    | "const"
+                    | "if"
+                    | "else"
+                    | "while"
+                    | "for"
+                    | "fn"
+                    | "break"
+                    | "continue"
+                    | "return"
+                    | "echo"
+                    | "export"
+                    | "import"
+            )
+        {
+            Err(self.peek().error("Expected a name"))
+        } else {
+            Ok(self.bump().text.to_owned())
+        }
+    }
+    fn enter(&mut self) -> Result<()> {
+        if self.depth >= LIMIT {
+            return Err(self.peek().error("Nesting limit exceeded"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+    fn statements(&mut self, top: bool) -> Result<Vec<Stmt>> {
+        let mut result = vec![];
+        while !self.text().is_empty() && (top || self.text() != "}") {
+            self.tokens[self.at].statement = true;
+            result.push(self.statement(top)?);
+            if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
+                return Err(self.peek().error("Expected a newline or ;"));
+            }
+        }
+        Ok(result)
+    }
+    fn block(&mut self) -> Result<Vec<Stmt>> {
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let body = self.statements(false)?;
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        Ok(body)
+    }
+    fn statement(&mut self, top: bool) -> Result<Stmt> {
+        self.enter()?;
+        let start = self.peek().start;
+        let kind = match self.text() {
+            "let" | "var" | "const" => {
+                let mode = self.bump().text.into();
+                let name = self.name()?;
+                let ty = self.result_type()?;
+                self.need("=")?;
+                S::Bind {
+                    mode,
+                    name,
+                    ty,
+                    value: self.expr(0)?,
+                }
+            }
+            "if" => {
+                self.bump();
+                let test = self.expr(0)?;
+                let yes = self.block()?;
+                let no = if self.take("else") {
+                    if self.text() == "if" {
+                        vec![self.statement(false)?]
+                    } else {
+                        self.block()?
+                    }
+                } else {
+                    vec![]
+                };
+                S::If(test, yes, no)
+            }
+            "while" => {
+                self.bump();
+                S::While(self.expr(0)?, self.block()?)
+            }
+            "for" => {
+                self.bump();
+                let name = self.name()?;
+                self.need("in")?;
+                S::For(name, self.expr(0)?, self.block()?)
+            }
+            "break" => {
+                self.bump();
+                S::Break
+            }
+            "continue" => {
+                self.bump();
+                S::Continue
+            }
+            "return" => {
+                self.bump();
+                S::Return(
+                    if self.peek().newline || matches!(self.text(), ";" | "}" | "") {
+                        None
+                    } else {
+                        Some(self.expr(0)?)
+                    },
+                )
+            }
+            "echo" => {
+                self.bump();
+                S::Echo(self.expr(0)?)
+            }
+            "fn" | "export" | "import" if !top => {
+                return Err(self.peek().error("Only allowed at top level"));
+            }
+            "import" => {
+                self.bump();
+                let t = self.bump();
+                let path = if t.text.starts_with(['\'', '"'])
+                    && let E::Str(path) = self.string(t)?
+                {
+                    path
+                } else {
+                    return Err(t.error("Expected a literal import path"));
+                };
+                self.need("as")?;
+                S::Import {
+                    path,
+                    alias: self.name()?,
+                }
+            }
+            "fn" | "export" => S::Fn(self.function()?),
+            _ if self.peek().word()
+                && matches!(self.ahead(1), "=" | "+=" | "-=" | "*=" | "/=" | "%=") =>
+            {
+                S::Assign {
+                    name: self.name()?,
+                    op: self.bump().text.into(),
+                    value: self.expr(0)?,
+                }
+            }
+            _ => S::Expr(self.expr(0)?),
+        };
+        self.depth -= 1;
+        Ok(Stmt {
+            kind,
+            start,
+            end: self.end(),
+        })
+    }
+    fn result_type(&mut self) -> Result<Option<String>> {
+        if self.take(":") {
+            Ok(Some(self.ty()?))
+        } else {
+            Ok(None)
+        }
+    }
+    fn ty(&mut self) -> Result<String> {
+        let mut ty = String::new();
+        loop {
+            ty += &self.name()?;
+            while self.text() == "[" {
+                self.tokens[self.at].left = true;
+                self.bump();
+                self.need("]")?;
+                ty += "[]";
+            }
+            if self.take("?") {
+                self.tokens[self.at - 1].left = true;
+                ty.push('?')
+            }
+            if self.text() != "|" || self.ahead(2) == ":" {
+                break;
+            }
+            self.join();
+            ty.push('|');
+        }
+        Ok(ty)
+    }
+    fn join(&mut self) {
+        self.tokens[self.at].left = true;
+        self.tokens[self.at].right = true;
+        self.bump();
+    }
+    fn function(&mut self) -> Result<Function> {
+        let export = self.take("export");
+        self.need("fn")?;
+        let name = self.name()?;
+        self.tokens[self.at].left = true;
+        self.need("(")?;
+        let mut params = vec![];
+        let mut group = 0;
+        while self.text() != ")" {
+            let wrapped = self.take("(");
+            let first = params.len();
+            let mut optional = false;
+            let mut mixed = false;
+            loop {
+                let mut names = vec![];
+                loop {
+                    let t = self.peek();
+                    names.push((t, self.name()?));
+                    if self.text() != "|" {
+                        break;
+                    }
+                    self.join();
+                }
+                if self.take("?") {
+                    self.tokens[self.at - 1].left = true;
+                    optional = true
+                }
+                self.need(":")?;
+                let ty = self.ty()?;
+                if names.len().saturating_mul(ty.len()) > 1024 * 1024 {
+                    return Err(self.peek().error("Expanded choice type exceeds 1 MiB"));
+                }
+                for (t, name) in names {
+                    params.push(Param {
+                        name,
+                        ty: ty.clone(),
+                        optional: false,
+                        group: None,
+                        default: None,
+                        start: t.start,
+                        end: t.end,
+                    });
+                }
+                if !self.take("|") {
+                    break;
+                }
+                mixed = true;
+            }
+            if mixed && (optional || (!wrapped && (first > 0 || self.text() == ","))) {
+                return Err(self.peek().error("Parenthesise the choice group"));
+            }
+            if wrapped {
+                self.need(")")?;
+                if self.take("?") {
+                    self.tokens[self.at - 1].left = true;
+                    optional = true
+                }
+            }
+            if params.len() - first > 1 {
+                if self.text() == "=" {
+                    return Err(self.peek().error("Choices cannot have defaults"));
+                }
+                for param in &mut params[first..] {
+                    param.group = Some(group);
+                    param.optional = optional;
+                }
+                group += 1;
+            } else {
+                if wrapped {
+                    return Err(self.peek().error("Expected two or more choices"));
+                }
+                params[first].optional = optional;
+                if self.take("=") {
+                    params[first].default = Some(self.expr(0)?)
+                }
+            }
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        let result = if self.take("->") {
+            Some(self.ty()?)
+        } else {
+            self.result_type()?
+        };
+        let body = if self.take("=>") {
+            let expr = self.expr(0)?;
+            vec![Stmt {
+                start: expr.start,
+                end: expr.end,
+                kind: S::Return(Some(expr)),
+            }]
+        } else {
+            self.block()?
+        };
+        Ok(Function {
+            name,
+            export,
+            params,
+            result,
+            body,
+        })
+    }
+    fn string(&mut self, t: Token<'a>) -> Result<E> {
+        let end = t.end - 1;
+        let mut start = t.start + 1;
+        if t.text.starts_with('\'') {
+            let mut value = String::new();
+            let mut chars = self.source[start..end].chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '\\' && matches!(chars.peek(), Some('\'' | '\\')) {
+                    value.push(chars.next().unwrap())
+                } else {
+                    value.push(c)
+                }
+            }
+            return Ok(E::Str(value));
+        }
+        let decode = |a, b| {
+            serde_json::from_str::<String>(&format!("\"{}\"", &self.source[a..b]))
+                .map_err(|_| t.error("Invalid string escape"))
+        };
+        let mut parts = vec![];
+        let mut cursor = Lexer {
+            source: self.source,
+            pos: start,
+        };
+        while cursor.pos < end {
+            match cursor.advance() {
+                Some('\\') => {
+                    cursor.advance();
+                }
+                Some('{') => {
+                    let mut stop = cursor.pos - 1;
+                    if stop > start && self.source.as_bytes()[stop - 1] == b'$' {
+                        stop -= 1
+                    }
+                    if stop > start {
+                        parts.push(Expr {
+                            start,
+                            end: stop,
+                            kind: E::Str(decode(start, stop)?),
+                        })
+                    }
+                    let offset = cursor.pos;
+                    let close = cursor.interpolation(self.depth + 1)?;
+                    let mut p = Parser::new(&self.source[..close], offset, self.depth)?;
+                    parts.push(p.expr(0)?);
+                    self.height = self.height.max(p.height);
+                    p.need("")?;
+                    start = cursor.pos;
+                }
+                _ => {}
+            }
+        }
+        if parts.is_empty() {
+            return Ok(E::Str(decode(start, end)?));
+        }
+        if start < end {
+            parts.push(Expr {
+                start,
+                end,
+                kind: E::Str(decode(start, end)?),
+            })
+        }
+        Ok(E::Interpolate(parts))
+    }
+
+    fn atom(&mut self) -> Result<E> {
+        let t = self.peek();
+        match t.text {
+            "null" => {
+                self.bump();
+                Ok(E::Null)
+            }
+            "true" | "false" => {
+                self.bump();
+                Ok(E::Bool(t.text == "true"))
+            }
+            "not" | "!" | "-" | "+" => {
+                self.tokens[self.at].right = t.text != "not";
+                self.bump();
+                Ok(E::Unary(t.text.into(), Box::new(self.expr(12)?)))
+            }
+            "(" => {
+                self.bump();
+                let x = self.expr(0)?;
+                self.need(")")?;
+                Ok(x.kind)
+            }
+            "[" => {
+                self.bump();
+                let mut items = vec![];
+                while self.text() != "]" {
+                    items.push(self.expr(0)?);
+                    if !self.take(",") {
+                        break;
+                    }
+                }
+                self.need("]")?;
+                Ok(E::List(items))
+            }
+            "{" => {
+                self.bump();
+                let mut items = vec![];
+                while self.text() != "}" {
+                    let key = self.bump();
+                    let name = if key.word() {
+                        key.text.into()
+                    } else if key.text.starts_with(['\'', '"'])
+                        && let E::Str(s) = self.string(key)?
+                    {
+                        s
+                    } else {
+                        return Err(key.error("Expected a literal map key"));
+                    };
+                    self.need(":")?;
+                    items.push((name, self.expr(0)?));
+                    if !self.take(",") {
+                        break;
+                    }
+                }
+                self.need("}")?;
+                Ok(E::Map(items))
+            }
+            s if s.starts_with(['\'', '"']) => {
+                self.bump();
+                self.string(t)
+            }
+            s if s.starts_with('@') => {
+                self.bump();
+                Ok(E::Handle(s.into()))
+            }
+            s if s.starts_with(|c: char| c.is_ascii_digit()) => {
+                self.bump();
+                if s.ends_with(|c: char| c.is_ascii_alphabetic()) {
+                    Ok(E::Duration(s.into()))
+                } else if s.contains(['.', 'e', 'E']) {
+                    s.parse::<f64>()
+                        .ok()
+                        .filter(|x| x.is_finite())
+                        .map(E::Float)
+                        .ok_or_else(|| t.error("Invalid float"))
+                } else {
+                    s.parse()
+                        .map(E::Int)
+                        .map_err(|_| t.error("Integer overflow"))
+                }
+            }
+            s if s.as_bytes().get(..4).is_some_and(|a| {
+                a[..3].iter().all(u8::is_ascii_uppercase) && a[3].is_ascii_digit()
+            }) =>
+            {
+                self.bump();
+                Ok(E::Money(s.into()))
+            }
+            _ => Ok(E::Name(self.name()?)),
+        }
+    }
+
+    fn args(&mut self) -> Result<Vec<Arg>> {
+        self.tokens[self.at].left = true;
+        self.need("(")?;
+        let mut args = vec![];
+        while self.text() != ")" {
+            let start = self.peek().start;
+            let label = if self.peek().word() && self.ahead(1) == ":" {
+                let name = self.name()?;
+                self.bump();
+                Some(name)
+            } else {
+                None
+            };
+            let value = self.expr(0)?;
+            args.push(Arg {
+                start,
+                end: value.end,
+                label,
+                value,
+            });
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        Ok(args)
+    }
+
+    fn expr(&mut self, min: u8) -> Result<Expr> {
+        self.enter()?;
+        let start = self.peek().start;
+        // Also track constructed tree height. An outer chain can extend an
+        // already deep left operand even after its parser frame has returned.
+        let sibling_height = std::mem::take(&mut self.height);
+        let mut node = Expr {
+            start,
+            kind: self.atom()?,
+            end: self.end(),
+        };
+        self.height += 1;
+        loop {
+            let op = self.text();
+            let prec = match op {
+                "?" => 1,
+                "??" => 2,
+                "or" | "||" => 3,
+                "and" | "&&" => 4,
+                "==" | "!=" | "===" | "!==" => 5,
+                "<" | ">" | "<=" | ">=" | "in" => 6,
+                ".." | "..=" => 7,
+                "+" | "-" if self.peek().newline => break,
+                "+" | "-" => 8,
+                "*" | "/" | "%" => 9,
+                "**" => 10,
+                "(" | "[" if self.peek().newline => break,
+                "(" | "[" | "." | "?." | "->" => 13,
+                _ => break,
+            };
+            if prec < min {
+                break;
+            }
+            if self.height >= LIMIT {
+                return Err(self.peek().error("Expression chain exceeds nesting limit"));
+            }
+            let left = Box::new(node);
+            let kind = match op {
+                "(" => E::Call(left, self.args()?),
+                "[" => {
+                    self.tokens[self.at].left = true;
+                    self.bump();
+                    let index = self.expr(0)?;
+                    self.need("]")?;
+                    E::Index(left, Box::new(index))
+                }
+                "." | "?." => {
+                    self.join();
+                    E::Property(left, self.name()?, op == "?.")
+                }
+                "->" => {
+                    self.join();
+                    E::Method(left, self.name()?, self.args()?)
+                }
+                "?" => {
+                    self.bump();
+                    let yes = self.expr(0)?;
+                    self.need(":")?;
+                    E::Ternary(left, Box::new(yes), Box::new(self.expr(1)?))
+                }
+                _ => {
+                    self.bump();
+                    let right = self.expr(if matches!(op, "**" | "??") {
+                        prec
+                    } else {
+                        prec + 1
+                    })?;
+                    E::Binary(left, op.into(), Box::new(right))
+                }
+            };
+            self.height += 1;
+            node = Expr {
+                kind,
+                start,
+                end: self.end(),
+            };
+        }
+        if self.height > LIMIT {
+            return Err(self.peek().error("Expression exceeds nesting limit"));
+        }
+        self.height = self.height.max(sibling_height);
+        self.depth -= 1;
+        Ok(node)
+    }
+}
+
+pub fn parse(source: &str) -> Result<Vec<Stmt>> {
+    Parser::new(source, 0, 0)?.statements(true)
+}
+
+/// Keep literal spelling and comments. Block and operator spacing comes from
+/// the parser, since '{', '-' and '(' have several grammatical roles.
+pub fn format(source: &str) -> Result<String> {
+    let mut parser = Parser::new(source, 0, 0)?;
+    parser.statements(true)?;
+    let mut tokens = parser.tokens;
+    tokens.extend(parser.comments);
+    tokens.sort_unstable_by_key(|t| t.start);
+    let mut out = String::new();
+    let mut prev = Token::default();
+    let mut indent = 0;
+    for t in tokens {
+        if t.text.is_empty() || t.text == ";" {
+            continue;
+        }
+        let close = t.block && t.text == "}";
+        if close {
+            indent -= 1
+        }
+        let newline = t.statement
+            || close
+            || prev.text.starts_with("//")
+            || (t.comment() && (t.newline || prev.block && prev.text == "{"));
+        if !out.is_empty() {
+            if newline {
+                out.push('\n');
+                for _ in 0..indent {
+                    out.push_str("    ")
+                }
+            } else if !t.left
+                && !prev.right
+                && !matches!(t.text, "," | ":" | ")" | "]")
+                && !matches!(prev.text, "(" | "[")
+            {
+                out.push(' ');
+            }
+        }
+        out.push_str(t.text);
+        if t.block && t.text == "{" {
+            indent += 1
+        }
+        prev = t;
+    }
+    Ok(out)
+}
+
+/// Preserve complete declarations before an unfinished expression. A caret
+/// inside a comment or an unterminated literal has no completion context.
+pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
+    let mut parser = Parser::new(prefix, 0, 0).ok()?;
+    if parser
+        .comments
+        .last()
+        .is_some_and(|t| t.end == prefix.len() && t.text.starts_with("//"))
+    {
+        return None;
+    }
+    let mut declarations = vec![];
+    while !parser.text().is_empty() {
+        let Ok(stmt) = parser.statement(true) else {
+            break;
+        };
+        declarations.push(stmt);
+        parser.take(";");
+    }
+    let tokens = parser
+        .tokens
+        .iter()
+        .filter(|t| !t.text.is_empty())
+        .map(|t| t.text)
+        .collect();
+    Some((declarations, tokens))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_layout() {
+        let input = "fn go( a : int, flags? : bool ) : int{var x= -a;while x<0{x+=1};return x}\n// α\necho go(3,not flags)";
+        let output = format(input).unwrap();
+        assert_eq!(
+            output,
+            "fn go(a: int, flags?: bool): int {\n    var x = -a\n    while x < 0 {\n        x += 1\n    }\n    return x\n}\n// α\necho go(3, not flags)"
+        );
+        assert_eq!(format(&output).unwrap(), output);
+    }
+
+    #[test]
+    fn choices_unions_flags_and_defaults() {
+        let src = "fn send(to: int|uuid, (text: string | template: Template)?, now|later?: bool, copies: int = 2) {}";
+        let S::Fn(f) = &parse(src).unwrap()[0].kind else {
+            panic!()
+        };
+        assert_eq!(f.params[0].ty, "int|uuid");
+        for (i, p) in f.params[1..5].iter().enumerate() {
+            assert_eq!(p.group, Some(i / 2));
+            assert!(p.optional);
+            assert_eq!(src[p.start..p.end], p.name);
+        }
+        assert!(f.params[5].default.is_some());
+        for src in ["fn f(a|b: int = 1) {}", "fn g(x: int, a: int | b: bool) {}"] {
+            assert!(parse(src).is_err());
+        }
+    }
+
+    #[test]
+    fn static_imports_and_exports() {
+        let src = r#"import "acme/math" as math; export fn twice(i: int) => math.double(i)"#;
+        let nodes = parse(src).unwrap();
+        assert!(
+            matches!(&nodes[0].kind,S::Import{path,alias} if path=="acme/math" && alias=="math")
+        );
+        assert!(matches!(&nodes[1].kind,S::Fn(f) if f.export));
+        for bad in [
+            "if true { import 'a/b' as b }",
+            "import expr as m",
+            r#"import "{path}" as m"#,
+        ] {
+            assert!(parse(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn expressions_and_precise_spans() {
+        let src = r#"echo "π {1+2*3}""#;
+        let S::Echo(Expr {
+            kind: E::Interpolate(parts),
+            ..
+        }) = &parse(src).unwrap()[0].kind
+        else {
+            panic!()
+        };
+        let E::Binary(_, op, right) = &parts[1].kind else {
+            panic!()
+        };
+        assert_eq!(op, "+");
+        assert_eq!(&src[right.start..right.end], "2*3");
+        let err = parse("echo 'π'; f(a: )").unwrap_err();
+        assert_eq!(err["start"], 16);
+        assert_eq!(err["end"], 17);
+        for src in [
+            "echo 1h30m; -1",
+            "for i in 1..=10 { if i == 2 { break } else { continue } }",
+            "echo { names: [@Kyle, GBP19.99, 2.5, 30m] }.names[0]",
+            "let path: string? = null; echo path?.length ?? 0",
+            "folder\n ->copy(to: destination, not recursive)",
+            "echo 'literal {no}' // end",
+        ] {
+            let text = format(src).unwrap();
+            assert_eq!(format(&text).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn limit_recursion_and_iterative_chains() {
+        let chain = ".x".repeat(30);
+        assert!(parse(&format!("(x{chain}){chain}")).is_err());
+        for fragment in ["(", "{", "!", "1 + ", "x.", "f(", "if true {", "x->f()."] {
+            assert!(parse(&fragment.repeat(500)).is_err());
+        }
+    }
+}

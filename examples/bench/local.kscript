@@ -1,0 +1,7 @@
+fn square(x: int): int => x * x
+var total = 0
+for i in 0..100000 {
+    total += square(i)
+}
+assert(total == 333328333350000)
+echo total

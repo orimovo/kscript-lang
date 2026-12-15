@@ -1,0 +1,245 @@
+// Only compiler-created instructions reach this interpreter. No external bytecode loader.
+use crate::runtime::{self, LIMIT, boolean};
+use crate::values::Val;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Op {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Null,
+    String(usize),
+    Literal(usize),
+    Load(usize),
+    Store(usize),
+    Pop,
+    Echo,
+    List(usize),
+    Map(usize),
+    Join(usize),
+    Index,
+    Field(usize, bool),
+    Method(usize, usize),
+    Unary(usize),
+    Binary(usize),
+    AddInt,
+    SubInt,
+    MulInt,
+    RangeEnd(usize, usize, usize),
+    Cast(usize),
+    Assert,
+    AssertBool,
+    Advance(usize, usize, usize),
+    Jump(usize),
+    BranchFalse(usize),
+    KeepTrue(usize),
+    KeepFalse(usize),
+    KeepValue(usize),
+    Call(usize, usize),
+    Group(usize, bool),
+    Return,
+    Halt,
+}
+#[derive(Debug)]
+pub struct Body {
+    pub slots: usize,
+    pub ops: Vec<Op>,
+}
+#[derive(Debug, Default)]
+pub struct Program {
+    pub bodies: Vec<Body>,
+    pub strings: Vec<String>,
+    pub slots: Vec<Vec<usize>>,
+}
+#[derive(Debug)]
+pub struct Fault {
+    pub code: String,
+    pub body: usize,
+    pub pc: usize,
+}
+struct Frame {
+    body: usize,
+    pc: usize,
+    base: usize,
+}
+impl Program {
+    pub fn run(&self) -> Result<String, Fault> {
+        let mut here = Frame {
+            body: 0,
+            pc: 0,
+            base: 0,
+        };
+        self.execute(&mut here).map_err(|code| Fault {
+            code,
+            body: here.body,
+            pc: here.pc.saturating_sub(1),
+        })
+    }
+
+    fn execute(&self, f: &mut Frame) -> Result<String, String> {
+        use Op::*;
+        let mut output = std::string::String::new();
+        let mut frames = Vec::new();
+        let mut locals = vec![Val::Null; self.bodies[0].slots];
+        let mut stack: Vec<Val> = Vec::with_capacity(32);
+        macro_rules! pop {
+            () => {
+                stack.pop().ok_or("KS_STACK")?
+            };
+        }
+        let strings = &self.strings;
+        let mut ops = &self.bodies[0].ops;
+        for _ in 0..runtime::STEPS {
+            if stack.len() > 65_536 {
+                return Err(LIMIT.into());
+            }
+            let op = *ops.get(f.pc).ok_or("KS_INSTRUCTION")?;
+            f.pc += 1;
+            let value = match op {
+                Halt => return Ok(output),
+                Int(n) => Val::Int(n),
+                Float(n) => Val::Float(n),
+                Bool(b) => Val::Bool(b),
+                Null => Val::Null,
+                String(i) => Val::Str(strings[i].clone()),
+                Literal(i) => Val::literal(&strings[i])?,
+                Load(i) => locals[f.base + i].clone(),
+                Store(i) => {
+                    locals[f.base + i] = pop!();
+                    continue;
+                }
+                Pop => {
+                    pop!();
+                    continue;
+                }
+                Echo => {
+                    runtime::echo(&mut output, pop!())?;
+                    continue;
+                }
+                List(n) => runtime::list(&mut stack, n)?,
+                Map(n) => runtime::map(&mut stack, n)?,
+                Join(n) => runtime::join(&mut stack, n)?,
+                Index => {
+                    let idx = pop!();
+                    pop!().index(&idx)?
+                }
+                Field(k, optional) => {
+                    let v = pop!();
+                    if optional && v == Val::Null {
+                        v
+                    } else {
+                        v.field(&strings[k])?
+                    }
+                }
+                Method(k, n) => {
+                    let args = stack.split_off(stack.len() - n);
+                    pop!().method(&strings[k], args)?
+                }
+                Unary(k) => pop!().unary(&strings[k])?,
+                AddInt | SubInt | MulInt => {
+                    let (Val::Int(rhs), Val::Int(lhs)) = (pop!(), pop!()) else {
+                        return Err("KS_TYPE".into());
+                    };
+                    let n = match op {
+                        AddInt => lhs.checked_add(rhs),
+                        SubInt => lhs.checked_sub(rhs),
+                        _ => lhs.checked_mul(rhs),
+                    };
+                    Val::Int(n.ok_or("KS_OVERFLOW")?)
+                }
+                RangeEnd(counter, bound, end) => {
+                    if locals[f.base + counter] == locals[f.base + bound] {
+                        f.pc = end;
+                    }
+                    continue;
+                }
+                Binary(k) => {
+                    let right = pop!();
+                    pop!().binary(&strings[k], right)?
+                }
+                Cast(k) => {
+                    let val = pop!();
+                    let ty = &strings[k];
+                    if val == Val::Null && ty.ends_with('?') {
+                        val
+                    } else {
+                        val.coerce(ty.trim_end_matches('?'))?
+                    }
+                }
+                Assert => {
+                    if !boolean(&pop!())? {
+                        return Err("KS_ASSERT".into());
+                    }
+                    Val::Null
+                }
+                AssertBool => {
+                    boolean(stack.last().ok_or("KS_STACK")?)?;
+                    continue;
+                }
+                Advance(counter, bound, exit) => {
+                    if !runtime::advance(&mut locals[f.base..], counter, bound)? {
+                        f.pc = exit
+                    }
+                    continue;
+                }
+                Jump(dest) => {
+                    f.pc = dest;
+                    continue;
+                }
+                BranchFalse(dest) => {
+                    if !boolean(&pop!())? {
+                        f.pc = dest
+                    }
+                    continue;
+                }
+                KeepTrue(dest) | KeepFalse(dest) | KeepValue(dest) => {
+                    let val = stack.last().ok_or("KS_STACK")?;
+                    let keep = if matches!(op, KeepValue(_)) {
+                        !matches!(val, Val::Null)
+                    } else {
+                        boolean(val)? == matches!(op, KeepTrue(_))
+                    };
+                    if keep {
+                        f.pc = dest
+                    } else {
+                        pop!();
+                    }
+                    continue;
+                }
+                Call(id, layout) => {
+                    let base = locals.len();
+                    let count = self.bodies[id].slots;
+                    if frames.len() >= 256 || base + count > 65_536 {
+                        return Err(LIMIT.into());
+                    }
+                    locals.resize(base + count, Val::Null);
+                    for slot in self.slots[layout].iter().rev() {
+                        locals[base + slot] = pop!();
+                    }
+                    frames.push(std::mem::replace(
+                        f,
+                        Frame {
+                            body: id,
+                            pc: 0,
+                            base,
+                        },
+                    ));
+                    ops = &self.bodies[id].ops;
+                    continue;
+                }
+                Group(layout, required) => {
+                    runtime::group(&mut locals[f.base..], &self.slots[layout], required)?;
+                    continue;
+                }
+                Return => {
+                    locals.truncate(f.base);
+                    *f = frames.pop().ok_or("KS_RETURN")?;
+                    ops = &self.bodies[f.body].ops;
+                    continue;
+                }
+            };
+            stack.push(value)
+        }
+        Err("KS_STEP_LIMIT".into())
+    }
+}

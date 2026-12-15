@@ -65,13 +65,13 @@ def main():
     chapters = sorted((ROOT / "docs").rglob("*.md"))
     if not chapters:
         raise ValueError("missing design chapters")
-    for path in [ROOT / "README.md", ROOT / "AGENTS.md", *chapters]:
+    for path in [ROOT / "README.md", ROOT / "AGENTS.md", ROOT / "PROGRESS.md", *chapters]:
         check_doc(path, ROOT)
         if path in chapters and f"({path.relative_to(ROOT).as_posix()})" not in index:
             raise ValueError(f"{path}: not indexed in README")
     if {p.stem for p in (ROOT / "tests/reference").glob("*.kscript")} != set(CASES):
         raise ValueError("reference fixtures and cases differ")
-    print(f"Checked {len(chapters)+2} documents and {len(CASES)} fixture registrations")
+    print(f"Checked {len(chapters)+3} documents and {len(CASES)} fixture registrations")
     if args.reference:
         check_reference(args.reference.resolve())
     else:

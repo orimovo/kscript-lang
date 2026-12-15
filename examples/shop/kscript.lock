@@ -1,0 +1,25 @@
+{
+  "entry": "main.kscript",
+  "files": {
+    "main.kscript": {
+      "imports": {
+        "pricing": "packages/pricing/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "a01e04e36d50eb4cb43a00bb0acffbe478ccb130edadd3ca407fef504504d4c8",
+        "version": null
+      }
+    },
+    "packages/pricing/src/index.kscript": {
+      "imports": {},
+      "manifest": {
+        "name": "acme/pricing",
+        "sha256": "1efc7ed6a70fd1c0f48aa3e02048e15b2125de2af8914859b759c4ee726cbd74",
+        "version": "1.0.0"
+      },
+      "sha256": "720ad2f2472ac3cff6cd3d746365f021c19f24080ee1a3e7e2c7318eab5864c6"
+    }
+  },
+  "schemaVersion": 1
+}

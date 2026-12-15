@@ -1,0 +1,752 @@
+//! Resolve local source imports once, before binding. The entry's directory is
+//! the project root. Like the copy prototype, this assumes a stationary tree.
+use crate::syntax::{self, S, Stmt};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+#[derive(Debug)]
+pub struct Module {
+    pub path: PathBuf,
+    manifest: Option<Rc<Value>>,
+    pub source: String,
+    pub imports: BTreeMap<String, usize>,
+    pub stmts: Vec<Stmt>,
+}
+
+type Result<T> = std::result::Result<T, Value>;
+const MANIFEST: &str = "kscript.json";
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+fn error(code: &str, message: &str) -> Value {
+    json!({"code":code, "message":message})
+}
+
+fn at(mut diagnostic: Value, path: &Path, stmt: Option<&Stmt>) -> Value {
+    if diagnostic.get("file").is_none() {
+        diagnostic["file"] = json!(path.to_string_lossy());
+        if let Some(stmt) = stmt {
+            diagnostic["start"] = json!(stmt.start);
+            diagnostic["end"] = json!(stmt.end);
+        }
+    }
+    diagnostic
+}
+
+fn denied() -> Value {
+    error(
+        "KS_IMPORT_PATH",
+        "Expected a local path inside the package without links",
+    )
+}
+
+fn regular(path: &Path) -> Result<fs::Metadata> {
+    let meta = path.symlink_metadata().map_err(|_| denied())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(denied());
+        }
+    }
+    if meta.is_symlink() || !(meta.is_dir() || meta.is_file()) {
+        return Err(denied());
+    }
+    Ok(meta)
+}
+
+fn has_manifest(dir: &Path) -> Result<bool> {
+    match dir.join(MANIFEST).symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(denied()),
+    }
+}
+
+fn read(path: &Path, budget: &mut u64) -> Result<String> {
+    let meta = regular(path)?;
+    if !meta.is_file() {
+        return Err(denied());
+    }
+    let limit = || error("KS_MODULE_LIMIT", "Module graph exceeds size limit");
+    if meta.len() > *budget {
+        return Err(limit());
+    }
+    let mut text = String::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(*budget + 1).read_to_string(&mut text))
+        .map_err(|_| error("KS_INPUT", "Cannot read UTF-8 source"))?;
+    *budget = budget.checked_sub(text.len() as u64).ok_or_else(limit)?;
+    Ok(text)
+}
+
+// Manifest paths always descend. A source can also use ../ up to its
+// own package root. Reject Windows drive prefixes and alternate streams
+// on every host so an accepted import stays portable.
+fn local_path(path: &str) -> bool {
+    path.len() <= 1024
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && !part.ends_with(['.', ' '])
+                && !part.contains([':', '\\'])
+                && !part.chars().any(char::is_control)
+        })
+}
+
+fn resolve_path(owner: &Package, mut dir: &Path, mut spec: &str, package: bool) -> Result<PathBuf> {
+    if !package {
+        while let Some(rest) = spec.strip_prefix("../") {
+            if dir == owner.root {
+                return Err(denied());
+            }
+            dir = dir.parent().ok_or_else(denied)?;
+            spec = rest;
+        }
+    }
+    let spec = spec.strip_prefix("./").unwrap_or(spec);
+    if !local_path(spec) || (!package && !spec.ends_with(".kscript")) {
+        return Err(denied());
+    }
+    let mut path = dir.to_owned();
+    let mut parts = spec.split('/').peekable();
+    while let Some(part) = parts.next() {
+        path.push(part);
+        if parts.peek().is_some() {
+            if owner.dependency_roots.contains(&path)
+                || !regular(&path)?.is_dir()
+                || has_manifest(&path)?
+            {
+                return Err(denied());
+            }
+        } else if package && !regular(&path)?.is_dir() {
+            return Err(denied());
+        }
+    }
+    Ok(path)
+}
+
+struct Package {
+    manifest: Option<Rc<Value>>,
+    name: Option<String>,
+    root: PathBuf,
+    entry: PathBuf,
+    dependencies: BTreeMap<String, String>,
+    dependency_roots: BTreeSet<PathBuf>,
+}
+
+fn identity(name: &str) -> bool {
+    let Some((owner, package)) = name.split_once('/') else {
+        return false;
+    };
+    owner != "std"
+        && [owner, package].iter().all(|part| {
+            !part.is_empty()
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+// serde_json keeps the last occurrence of a repeated key. Count object
+// members before and after decoding to catch even differently escaped keys.
+fn member_count(text: &str) -> usize {
+    let mut quoted = false;
+    let mut bytes = text.bytes();
+    let mut count = 0;
+    while let Some(b) = bytes.next() {
+        match b {
+            b'\\' if quoted => {
+                bytes.next();
+            }
+            b'"' => quoted = !quoted,
+            b':' if !quoted => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+fn manifest_error() -> Value {
+    error(
+        "KS_MANIFEST",
+        "Invalid local kscript.json or unsupported fields",
+    )
+}
+
+impl Package {
+    fn load(root: PathBuf, expected: Option<&str>, entry: PathBuf) -> Result<Self> {
+        let mut package = Self {
+            manifest: None,
+            name: None,
+            root,
+            entry,
+            dependencies: BTreeMap::new(),
+            dependency_roots: BTreeSet::new(),
+        };
+        if expected.is_none() && !has_manifest(&package.root)? {
+            return Ok(package);
+        }
+        let path = package.root.join(MANIFEST);
+        let text = read(&path, &mut (64 * 1024)).map_err(|e| at(e, &path, None))?;
+        package
+            .validate(&text, expected)
+            .map_err(|e| at(e, &path, None))?;
+        Ok(package)
+    }
+
+    fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
+        let data: Value = serde_json::from_str(text).map_err(|_| manifest_error())?;
+        let fields = data.as_object().ok_or_else(manifest_error)?;
+        if data["schemaVersion"] != 1
+            || fields.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "schemaVersion"
+                        | "name"
+                        | "version"
+                        | "kind"
+                        | "exports"
+                        | "dependencies"
+                        | "capabilities"
+                )
+            })
+            || member_count(text) != member_count(&data.to_string())
+            || fields.get("capabilities").is_some_and(|v| v != &json!([]))
+        {
+            return Err(manifest_error());
+        }
+        let name = data["name"].as_str();
+        if fields.contains_key("name") && !name.is_some_and(identity) {
+            return Err(manifest_error());
+        }
+        self.name = name.map(str::to_owned);
+        self.manifest = Some(Rc::new(
+            json!({"name":name,"version":data["version"],"sha256":digest(text)}),
+        ));
+        if expected.is_some() || fields.contains_key("version") {
+            let version = data["version"].as_str().ok_or_else(manifest_error)?;
+            if version.split('.').count() != 3
+                || !version.split('.').all(|v| {
+                    !v.is_empty()
+                        && (v == "0" || !v.starts_with('0'))
+                        && v.bytes().all(|b| b.is_ascii_digit())
+                })
+            {
+                return Err(manifest_error());
+            }
+        }
+        if let Some(deps) = fields.get("dependencies") {
+            for (id, declaration) in deps.as_object().ok_or_else(manifest_error)? {
+                if !identity(id) || declaration.as_object().is_none_or(|v| v.len() != 1) {
+                    return Err(manifest_error());
+                }
+                let path = declaration["path"].as_str().ok_or_else(manifest_error)?;
+                let path = path.strip_prefix("./").unwrap_or(path);
+                if !local_path(path) || !self.dependency_roots.insert(self.root.join(path)) {
+                    return Err(denied());
+                }
+                self.dependencies.insert(id.clone(), path.to_owned());
+            }
+        }
+        if let Some(id) = expected {
+            if name != Some(id) || data["kind"] != "library" {
+                return Err(error(
+                    "KS_PACKAGE_ID",
+                    "Expected the declared library identity",
+                ));
+            }
+            let exports = data["exports"]
+                .as_object()
+                .filter(|e| e.len() == 1)
+                .ok_or_else(manifest_error)?;
+            let export = exports
+                .get(".")
+                .and_then(Value::as_str)
+                .ok_or_else(manifest_error)?;
+            self.entry = resolve_path(self, &self.root, export, false)?;
+        } else if fields.contains_key("exports")
+            || fields.get("kind").is_some_and(|k| k != "application")
+        {
+            return Err(manifest_error());
+        }
+        Ok(())
+    }
+}
+
+struct Graph {
+    partial: Option<Vec<Stmt>>,
+    modules: Vec<Module>,
+    // A pending index marks the current DFS chain, distinguishing cycles
+    // from a shared dependency that has already been parsed.
+    seen: BTreeMap<PathBuf, Option<usize>>,
+    packages: BTreeMap<String, Rc<Package>>,
+    budget: u64,
+}
+
+impl Graph {
+    fn import(
+        &mut self,
+        package: &Package,
+        from: &Path,
+        spec: &str,
+        depth: usize,
+    ) -> Result<usize> {
+        if spec.starts_with("./") || spec.starts_with("../") {
+            let path = resolve_path(package, from.parent().ok_or_else(denied)?, spec, false)?;
+            return self.visit(package, path, depth);
+        }
+        let path = package.dependencies.get(spec).ok_or_else(|| {
+            error(
+                "KS_IMPORT",
+                "Expected a declared dependency or a relative .kscript file",
+            )
+        })?;
+        let root = resolve_path(package, &package.root, path, true)?;
+        let dependency = if let Some(loaded) = self.packages.get(spec) {
+            if loaded.root != root {
+                return Err(error(
+                    "KS_PACKAGE_CONFLICT",
+                    "Package resolves to multiple locations",
+                ));
+            }
+            Rc::clone(loaded)
+        } else {
+            let loaded = Rc::new(Package::load(root, Some(spec), PathBuf::new())?);
+            self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
+            loaded
+        };
+        self.visit(&dependency, dependency.entry.clone(), depth)
+    }
+
+    fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
+        if let Some(id) = self.seen.get(&path) {
+            return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
+        }
+        let id = self.modules.len();
+        if depth > 32 || id >= 256 {
+            return Err(error(
+                "KS_MODULE_LIMIT",
+                "Too many modules or imports too deeply nested",
+            ));
+        }
+        let source = read(&path, &mut self.budget)?;
+        let stmts = if let Some(stmts) = self.partial.take() {
+            stmts
+        } else {
+            syntax::parse(&source).map_err(|e| at(e, &path, None))?
+        };
+        self.seen.insert(path.clone(), None);
+        self.modules.push(Module {
+            manifest: package.manifest.clone(),
+            path: path.clone(),
+            source,
+            imports: BTreeMap::new(),
+            stmts: Vec::new(),
+        });
+        let mut imports = BTreeMap::new();
+        let mut targets = BTreeSet::new();
+        for stmt in &stmts {
+            let here = |e| at(e, &path, Some(stmt));
+            match &stmt.kind {
+                S::Import { path: spec, alias } => {
+                    let duplicate = || {
+                        here(error(
+                            "KS_DUPLICATE_IMPORT",
+                            "Repeated import or module alias",
+                        ))
+                    };
+                    if imports.contains_key(alias) {
+                        return Err(duplicate());
+                    }
+                    let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
+                    if !targets.insert(target) {
+                        return Err(duplicate());
+                    }
+                    imports.insert(alias.clone(), target);
+                }
+                S::Fn(_) => {}
+                _ if id != 0 => {
+                    return Err(here(error(
+                        "KS_MODULE_BODY",
+                        "Imported modules may only declare functions and imports",
+                    )));
+                }
+                _ => {}
+            }
+        }
+        self.modules[id].stmts = stmts;
+        self.modules[id].imports = imports;
+        self.seen.insert(path, Some(id));
+        Ok(id)
+    }
+}
+
+pub fn load(path: &Path) -> Result<Vec<Module>> {
+    load_with(path, None)
+}
+
+pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>) -> Result<Vec<Module>> {
+    let input = || error("KS_INPUT", "Cannot read source file");
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let root = dir.canonicalize().map_err(|_| input())?;
+    let entry = root.join(path.file_name().ok_or_else(input)?);
+    entry.symlink_metadata().map_err(|_| input())?;
+    let app = Rc::new(Package::load(root, None, entry)?);
+    let mut graph = Graph {
+        partial,
+        modules: Vec::new(),
+        seen: BTreeMap::new(),
+        packages: BTreeMap::new(),
+        budget: MAX_BYTES,
+    };
+    if let Some(name) = &app.name {
+        graph.packages.insert(name.clone(), Rc::clone(&app));
+    }
+    graph.visit(&app, app.entry.clone(), 0)?;
+    Ok(graph.modules)
+}
+
+fn digest(data: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(data.as_bytes()))
+}
+
+// Pin the actual bytes parsed, not a second read of potentially changed files.
+pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
+    use std::io::Write;
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let path = root.join("kscript.lock");
+    let exists = match path.symlink_metadata() {
+        Ok(_) => {
+            if !regular(&path)?.is_file() {
+                return Err(denied());
+            }
+            true
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => false,
+        _ => return Err(denied()),
+    };
+    if !write && !exists {
+        if required {
+            return Err(error(
+                "KS_LOCK_MISSING",
+                "Expected kscript.lock next to the entry point",
+            ));
+        }
+        return Ok(Value::Null);
+    }
+    let relative = |p: &Path| {
+        p.strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .map(|s| s.replace('\\', "/"))
+            .ok_or_else(denied)
+    };
+    let mut files = BTreeMap::new();
+    for (i, m) in modules.iter().enumerate() {
+        let mut edges = BTreeMap::new();
+        for (alias, id) in &m.imports {
+            edges.insert(alias, relative(&modules[*id].path)?);
+        }
+        let mut file = json!({"imports":edges,"manifest":m.manifest.as_deref()});
+        if i != 0 {
+            file["sha256"] = json!(digest(&m.source));
+        }
+        files.insert(relative(&m.path)?, file);
+    }
+    let data = json!({"schemaVersion":1,"entry":relative(&modules[0].path)?,"files":files});
+    let text = serde_json::to_string_pretty(&data).unwrap() + "\n";
+    if text.len() > 4 * 1024 * 1024 {
+        return Err(error("KS_LOCK", "Lockfile too large"));
+    }
+    if write {
+        let tmp = root.join(format!(".kscript-lock-{}", std::process::id()));
+        let fail = |_| error("KS_LOCK", "Cannot write lockfile");
+        let mut file = fs::File::create_new(&tmp).map_err(fail)?;
+        let result = file
+            .write_all(text.as_bytes())
+            .and_then(|_| file.sync_all());
+        drop(file);
+        if result.and_then(|_| fs::rename(&tmp, &path)).is_err() {
+            let _ = fs::remove_file(tmp);
+            return Err(error("KS_LOCK", "Cannot commit lockfile"));
+        }
+    } else if read(&path, &mut (4 * 1024 * 1024))? != text {
+        return Err(error(
+            "KS_LOCK_DRIFT",
+            "Dependency graph or content changed. Review before regenerating kscript.lock",
+        ));
+    }
+    Ok(data)
+}
+
+/// Create only a new directory and known files. No network, external
+/// templates, dependency hooks or modification of the consuming application.
+pub fn new_library(name: &str, root: &Path) -> Result<Value> {
+    use std::io::Write;
+    if !identity(name) {
+        return Err(error(
+            "KS_PACKAGE_ID",
+            "Use a qualified name such as acme/math",
+        ));
+    }
+    let manifest = json!({"schemaVersion":1,"name":name,"version":"0.1.0","kind":"library","exports":{".":"src/index.kscript"},"capabilities":[],"dependencies":{}});
+    let text = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
+    let fail = |_| {
+        error(
+            "KS_CREATE",
+            "Use a new directory under an existing trusted parent",
+        )
+    };
+    fs::create_dir(root).map_err(fail)?;
+    fs::create_dir(root.join("src")).map_err(fail)?;
+    for (path, contents) in [
+        (MANIFEST, text.as_str()),
+        (
+            "src/index.kscript",
+            "export fn double(value: int): int => value * 2\n",
+        ),
+    ] {
+        fs::File::create_new(root.join(path))
+            .and_then(|mut file| file.write_all(contents.as_bytes()))
+            .map_err(fail)?;
+    }
+    Ok(json!({"name":name,"directory":root,"manifest":manifest}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APP: &str =
+        r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"packages/math"}}}"#;
+    const LIB: &str = r#"{"schemaVersion":1,"name":"acme/math","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"},"dependencies":{},"capabilities":[]}"#;
+    const IMPORT: &str = r#"import "acme/math" as math"#;
+    const INDEX: &str = "packages/math/src/index.kscript";
+    const MANIFEST_PATH: &str = "packages/math/kscript.json";
+
+    struct Project(PathBuf);
+    impl Project {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static ID: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "kscript-modules-{}-{}",
+                std::process::id(),
+                ID.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn write(&self, file: &str, source: &str) {
+            let path = self.0.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        }
+        fn parse(&self, code: &str) -> Result<Vec<Module>> {
+            self.write("main.kscript", code);
+            load(&self.0.join("main.kscript"))
+        }
+        fn denied(&self, code: &str, expected: &str) -> Value {
+            let diagnostic = self.parse(code).unwrap_err();
+            assert_eq!(diagnostic["code"], expected, "{diagnostic}");
+            diagnostic
+        }
+    }
+    impl Drop for Project {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn declared_export_and_private_helper_are_loaded_once() {
+        let project = Project::new();
+        project.write(MANIFEST, APP);
+        project.write(MANIFEST_PATH, LIB);
+        project.write(INDEX, "import \"./internal/add.kscript\" as add\nexport fn double(x: int): int { return add.sum(x,x) }");
+        project.write(
+            "packages/math/src/internal/add.kscript",
+            "export fn sum(a: int,b: int): int { return a + b }",
+        );
+        project.write("consumer.kscript", IMPORT);
+        let code =
+            format!("{IMPORT}\nimport \"./consumer.kscript\" as consumer\necho math.double(2)");
+        let graph = project.parse(&code).unwrap();
+        assert_eq!(graph.len(), 4);
+        assert_eq!(graph[0].source, code);
+        assert!(graph[1].path.ends_with(INDEX));
+        assert_eq!(graph[0].imports["math"], 1);
+        assert_eq!(graph[1].imports["add"], 2);
+        assert_eq!(graph[3].imports["math"], 1);
+        project.denied(
+            "import \"./packages/math/src/internal/add.kscript\" as private",
+            "KS_IMPORT_PATH",
+        );
+        project.denied("import \"acme/math/internal\" as private", "KS_IMPORT");
+    }
+
+    #[test]
+    fn package_authors_can_change_an_export_without_rebuilding_the_toolchain() {
+        let project = Project::new();
+        project.write(MANIFEST, APP);
+        project.write(MANIFEST_PATH, LIB);
+        let code = format!("{IMPORT}\necho math.answer()");
+        for number in [41, 42] {
+            project.write(
+                INDEX,
+                &format!("export fn answer(): int {{ return {number} }}"),
+            );
+            let graph = project.parse(&code).unwrap();
+            let compiled = crate::compiler::compile(&graph).unwrap();
+            assert_eq!(compiled.program.run().unwrap(), format!("{number}\n"));
+        }
+        project.write(INDEX, "fn answer(): int { return 42 }");
+        let graph = project.parse(&code).unwrap();
+        let err = crate::compiler::compile(&graph).err().unwrap();
+        assert_eq!(err["code"], "KS_PRIVATE");
+    }
+
+    #[test]
+    fn rejects_duplicate_edges_cycles_and_dependency_statements_at_their_source() {
+        let project = Project::new();
+        let code = "import \"./a.kscript\" as a";
+        project.write("a.kscript", "echo 9");
+        let diag = project.denied(code, "KS_MODULE_BODY");
+        assert!(diag["file"].as_str().unwrap().ends_with("a.kscript"));
+        assert_eq!(diag["start"], 0);
+        assert_eq!(diag["end"], 6);
+        project.write("a.kscript", "import \"./main.kscript\" as main");
+        project.denied(code, "KS_IMPORT_CYCLE");
+        project.write("a.kscript", "fn local() {}");
+        for second in ["import \"./a.kscript\" as b", "import \"./b.kscript\" as a"] {
+            let diag = project.denied(&format!("{code}\n{second}"), "KS_DUPLICATE_IMPORT");
+            assert_eq!(diag["start"], code.len() + 1);
+        }
+    }
+
+    #[test]
+    fn validates_manifests_without_running_hooks() {
+        let project = Project::new();
+        project.denied(IMPORT, "KS_IMPORT");
+        for app in [
+            APP.replace("acme/", "std/"),
+            APP.replace("1,", "2,"),
+            APP.replace("1,", "1,\"schemaVersi\\u006fn\":1,"),
+            APP.replace("1,", "1,\"hooks\":{},"),
+            APP.replace("1,", "1,\"capabilities\":[\"network\"],"),
+        ] {
+            project.write(MANIFEST, &app);
+            project.denied(IMPORT, "KS_MANIFEST");
+        }
+        project.write(MANIFEST, APP);
+        project.write(INDEX, "fn foo() {}");
+        for (library, expected) in [
+            (LIB.replace("acme/math", "other/lib"), "KS_PACKAGE_ID"),
+            (LIB.replace("1.0.0", "latest"), "KS_MANIFEST"),
+            (LIB.replace("\".\"", "\"private\""), "KS_MANIFEST"),
+            (LIB.replace("src/", "../"), "KS_IMPORT_PATH"),
+            (LIB.replace("[]", "[\"read\"]"), "KS_MANIFEST"),
+        ] {
+            project.write(MANIFEST_PATH, &library);
+            project.denied(IMPORT, expected);
+        }
+    }
+
+    #[test]
+    fn binds_each_identity_to_one_package_across_the_graph() {
+        let project = Project::new();
+        project.write(MANIFEST, &APP.replace("1,", "1,\"name\":\"acme/math\","));
+        project.write(MANIFEST_PATH, LIB);
+        project.write(INDEX, "fn local() {}");
+        project.denied(IMPORT, "KS_PACKAGE_CONFLICT");
+
+        project.write(MANIFEST, r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"packages/math"},"acme/helper":{"path":"helper"}}}"#);
+        let helper = LIB.replace("acme/math", "acme/helper").replace(
+            "\"dependencies\":{}",
+            r#""dependencies":{"acme/math":{"path":"vendored"}}"#,
+        );
+        project.write("helper/kscript.json", &helper);
+        project.write("helper/src/index.kscript", IMPORT);
+        project.write("helper/vendored/kscript.json", LIB);
+        project.write("helper/vendored/src/index.kscript", "fn local() {}");
+        project.denied(
+            &format!("{IMPORT}\nimport \"acme/helper\" as helper"),
+            "KS_PACKAGE_CONFLICT",
+        );
+    }
+
+    #[test]
+    fn relative_imports_cannot_leave_their_package() {
+        let project = Project::new();
+        project.write("a.kscript", "fn local() {}");
+        project.write("src/b.kscript", "import \"../a.kscript\" as a");
+        assert_eq!(
+            project
+                .parse("import \"./src/b.kscript\" as b")
+                .unwrap()
+                .len(),
+            3
+        );
+        for path in [
+            "../a.kscript",
+            "./src/../a.kscript",
+            "./C:/file.kscript",
+            ".//file.kscript",
+            "./src/b.txt",
+        ] {
+            project.denied(&format!("import \"{path}\" as other"), "KS_IMPORT_PATH");
+        }
+        project.write(MANIFEST, APP);
+        project.write(INDEX, "fn local() {}");
+        project.denied(
+            "import \"./packages/math/src/index.kscript\" as direct",
+            "KS_IMPORT_PATH",
+        );
+        project.write(MANIFEST_PATH, LIB);
+        project.write(INDEX, "import \"../../../a.kscript\" as stolen");
+        project.denied(IMPORT, "KS_IMPORT_PATH");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_modules_directories_and_manifests() {
+        use std::os::unix::fs::symlink;
+        let project = Project::new();
+        project.write("src/lib.kscript", "fn local() {}");
+        symlink("src/lib.kscript", project.0.join("link.kscript")).unwrap();
+        symlink("src", project.0.join("linked")).unwrap();
+        project.denied("import \"./link.kscript\" as lib", "KS_IMPORT_PATH");
+        project.denied("import \"./linked/lib.kscript\" as lib", "KS_IMPORT_PATH");
+        project.write("alternate.json", APP);
+        symlink("alternate.json", project.0.join(MANIFEST)).unwrap();
+        project.denied(IMPORT, "KS_IMPORT_PATH");
+    }
+
+    #[test]
+    fn rejects_deep_imports_and_oversize_files() {
+        let project = Project::new();
+        for i in 0..33 {
+            project.write(
+                &format!("{i}.kscript"),
+                &format!("import \"./{}.kscript\" as next", i + 1),
+            );
+        }
+        project.denied("import \"./0.kscript\" as first", "KS_MODULE_LIMIT");
+        fs::File::create(project.0.join("big.kscript"))
+            .unwrap()
+            .set_len(MAX_BYTES)
+            .unwrap();
+        project.denied("import \"./big.kscript\" as big", "KS_MODULE_LIMIT");
+    }
+}

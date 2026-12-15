@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "dependencies": {
+    "acme/pricing": { "path": "packages/pricing" }
+  }
+}

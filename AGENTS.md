@@ -1,6 +1,6 @@
 # Working on KScript
 
-Start with [the design record](README.md), [delivery order](docs/roadmap.md) and [quality gates](docs/ci-cd.md). Read each chapter that owns the behaviour you are changing. Identify the milestone, relevant rule and acceptance case before editing. Keep changes small enough to verify against that case.
+Update [progress](PROGRESS.md) with verified changes, gaps and reproducible checks. Start with [the design record](README.md), [delivery order](docs/roadmap.md) and [quality gates](docs/ci-cd.md). Read each chapter that owns the behaviour you are changing. Identify the milestone, relevant rule and acceptance case before editing. Keep changes small enough to verify against that case.
 
 ## Follow the design
 
