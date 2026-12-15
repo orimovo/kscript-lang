@@ -1,0 +1,25 @@
+{
+  "entry": "main.kscript",
+  "files": {
+    "main.kscript": {
+      "imports": {
+        "integers": "packages/integer-math/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "6448215133de9ed48dc3a7e4339915dbda86a3a638e04597134ae388ff2c76fb",
+        "version": null
+      }
+    },
+    "packages/integer-math/src/index.kscript": {
+      "imports": {},
+      "manifest": {
+        "name": "orimovo/integer-math",
+        "sha256": "76e7732bc72824ad8ed2ee69468b5222e88f5a58d2fa367b872b81ca685ed4a7",
+        "version": "0.1.0"
+      },
+      "sha256": "01be95600a7496bb7c8db95e386cd5735402bc2de677fc8a02832e1d89d2802a"
+    }
+  },
+  "schemaVersion": 1
+}

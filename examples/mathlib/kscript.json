@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "dependencies": {
+    "orimovo/integer-math": { "path": "packages/integer-math" }
+  }
+}

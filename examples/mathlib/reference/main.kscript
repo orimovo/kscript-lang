@@ -1,0 +1,15 @@
+import "integer-math/index.kscript" as integers
+
+echo @integers.gcd(b: -84, a: 30)
+echo @integers.gcd(0, 0)
+echo @integers.gcd(9007199254740991, 0)
+echo @integers.gcd(12.9, -18.4)
+echo @integers.lcm(-84, 30)
+echo @integers.lcm(0, -9)
+echo @integers.lcm(9007199254740991, 9007199254740991)
+echo @integers.factorial(0)
+echo @integers.factorial(5)
+echo @integers.factorial(18)
+echo @integers.factorial(20)
+echo @integers.factorial(21)
+echo @integers.factorial(170)
