@@ -1,18 +1,18 @@
 # KScript implementation progress
 
-Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completion. The new engine is experimental. Keep existing applications on the original KScript until their compatibility reports pass.
+Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completion. The new engine is experimental. C# examples are comparison fixtures. The new language has no backward compatibility requirement.
 
 **All seven milestones have runnable examples or tests.** Each still has work before it meets the [exit criteria](docs/roadmap.md#delivery-order). Track individual performance proposals in the [suggestions register](SUGGESTIONS.md#implementation-status).
 
 | Milestone | Working now | Still needed |
 | --- | --- | --- |
 | 0 · Foundation | Hosted CI, pinned [C# inventory](tests/compatibility/inventory.json) of 2,017 files, [34 migration decisions](tests/compatibility/ledger.json), 17 paired programs and seven mapped failures, locked Rust dependencies, Linux release budgets | Broader executable parity, enforced merge gates and performance baselines per platform |
-| 1 · Language | Parser, functions, typed arguments, optional choices and flags, control flow, [native refinements](docs/native-types.md#declare-a-native-refinement-today), diagnostics, [scoped completion](tests/completion.rs), standalone formatter and optional [KScript MCP library](libraries/kscript-mcp/src/index.kscript) | General expression inference, records, closures, full static analysis, editor and agent parity |
+| 1 · Language | Parser, functions, typed arguments, optional choices and flags, control flow, [native refinements](docs/native-types.md#declare-a-native-refinement-today), diagnostics, [scoped completion](tests/completion.rs), standalone formatter, [LSP](docs/llm.md#connect-an-ide) and optional [KScript MCP library](libraries/kscript-mcp/src/index.kscript) | General expression inference, records, closures, full static analysis, editor and agent parity |
 | 2 · Execution | Bounded VM, checked integer code generation, standalone builds via Rust, [copy experiment](tests/copy.rs) with cooperative cancellation and audit | Handle-based file broker for untrusted inputs and evaluation of direct LLVM lowering |
 | 3 · Packages | Local source libraries, [integer math](examples/mathlib/README.md), explicit exports, static linking, [labelled selection](docs/packages.md#choose-libraries-by-label), project and global tools, separate development and production graph locks, dependency explanations | Authenticated registry, signed tool distribution, isolated providers and revocation |
 | 4 · Runtime | Checked arithmetic, shared immutable text, list and map collection, scope cleanup, GC telemetry, native email, handle, [UUID](docs/native-types.md#uuid-values-today), [seven more checked types](docs/native-types.md#additional-checked-types), filePath, money and duration subset | Cycle strategy before mutable graphs, full native catalogue, structured concurrency, error handling and standard libraries |
-| 5 · Applications | [Issue policy library](examples/issues/main.kscript) tests team isolation and duplicate notification suppression using fixture data | Separately imported HTTP, persistence, identity, delivery workers, live UI and desktop packages |
-| 6 · Delivery | [Side-by-side installer](docs/install.md). [Unsigned preview rehearsal](docs/status.md#unsigned-preview-rehearsal) verifies ZIP contents, checksum and smoke test in the OS matrix | Migration tooling, independent reproducibility, signed installers, upgrade and rollback drills, support policy |
+| 5 · Applications | [Web starter](docs/packages.md#web-starter), file and loopback HTTP libraries, typed HTML components, [issue policy](examples/issues/main.kscript) | Production server, persistence, identity, workers, live UI and desktop packages |
+| 6 · Delivery | [Prebuilt installer](docs/install.md) for the `kscript` command. [Unsigned preview rehearsal](docs/status.md#unsigned-preview-rehearsal) verifies ZIP contents, checksum and smoke test in the OS matrix | Migration tooling, independent reproducibility, signed installers, upgrade and rollback drills, support policy |
 
 See the [shared scratch pad](SCRATCHPAD.md) for active investigations and reproduction steps.
 

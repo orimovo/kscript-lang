@@ -1,0 +1,87 @@
+name: Prebuilt KScript
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kscript-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build production
+        run: cargo build --locked --release --no-default-features --bin kscript
+      - name: Package production
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+      - name: Build developer tools
+        run: cargo build --locked --release --features host,fmt,mcp,lsp --bins
+      - name: Package developer tools
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+      - name: Install and run both archives
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: kscript-${{ matrix.os }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require a successful main push CI run at this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list --workflow ci.yml --event push --branch main --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$run"
+          gh run watch "$run" --exit-status --interval 20
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: kscript-*
+          merge-multiple: true
+          path: dist
+      - name: Publish a new preview after verifying all platform pairs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          tag="v$version"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag already exists" >&2
+            exit 1
+          fi
+          cd dist
+          files=(kscript-{linux,macos,windows}-{x64,arm64}-{dev,prod}.zip)
+          test "$(find . -type f | wc -l)" -eq 12
+          for file in "${files[@]}"; do unzip -tq "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --draft \
+            --title "KScript $version preview" \
+            --notes "Prebuilt KScript for Linux, macOS and Windows on x64 and ARM64. See the [installation guide](https://github.com/$GITHUB_REPOSITORY/blob/$tag/docs/install.md) for profiles, requirements and limitations." \
+            SHA256SUMS "${files[@]}"
+          gh release edit "$tag" --draft=false --prerelease

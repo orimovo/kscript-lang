@@ -4,7 +4,7 @@
 
 ## Working helper examples
 
-The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript-lang examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. An empty typed list returns null. Use `kscript-lang describe` for the current receiver, name, positional argument count and return type.
+The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
 
 Port named helper flags explicitly. For example `'archive.tar.gz'->before('.', last)` becomes `'archive.tar.gz'->before('.', true)`. Function choice groups and named arguments still use the normal binder. Method callbacks, variadic push beyond two arguments and general named method flags remain open. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
 

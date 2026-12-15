@@ -2,6 +2,36 @@
 
 [Plan](../README.md) · [Security](security.md) · [Native types](native-types.md)
 
+## Web starter
+
+The [libraries repository](https://github.com/orimovo/kscript-libraries) owns the KScript packages. The language repository maintains a [reviewed snapshot](../libraries/README.md) so the developer CLI can create a complete working project offline.
+
+```sh
+kscript new --web site
+cd site
+kscript check web.kscript --locked
+kscript run web.kscript --read data --listen 127.0.0.1:8080 --locked
+```
+
+Send `curl http://127.0.0.1:8080/` from a second terminal within five seconds. The example serves one request. Change `serve(1)` to `serve(3)` to reuse the listener for three requests. Filesystem and network access need separate explicit grants. See the [limits](security.md#grants-for-library-adapters) before using the prototype.
+
+The [entry point](../libraries/web.kscript) imports the file and HTTP adapters, calls [the home component](../libraries/_components/home.kscript) and replies with HTML. Components are ordinary checked functions. In the [card](../libraries/_components/hello-card.kscript), the fenced literal passes text unchanged to the [renderer](../libraries/kscript-html/src/index.kscript). Text slots are escaped once. No JavaScript, YAML, XML script interpreter or automatic folder discovery is involved.
+
+````kscript
+import "kscript/html" as html
+
+export fn render(name: string): string {
+    let card = ```html
+<article class="hello-card">
+  <h1>Hello, {name}!</h1>
+</article>
+```
+    return html.render(card, {name: name})
+}
+````
+
+An input of `Jo & <friends>` renders as `Jo &amp; &lt;friends&gt;`. Use trusted templates. The renderer restricts substitutions to text positions. Attribute slots, script tags and style tags are unsupported. Keep application logic and loops in KScript. Dynamic event handlers, live state and automatic component tags remain future work.
+
 ## Build a local library today
 
 With the compiled `kscript` on your PATH, start in an empty directory. Run `kscript new --lib acme/math math`. The generated `math/kscript.json` declares a library whose entry point is `math/src/index.kscript`.
@@ -84,9 +114,9 @@ flowchart TD
 
 ### Install and select tools
 
-From a trusted checkout, build the development toolchain with `cargo build --locked --release --features fmt,mcp --bins`. Use the [side-by-side installer](install.md) to keep the original C# command. Substitute `kscript-lang` for `kscript` in these examples when using the installed CLI. A CI installation can select only `fmt`. The default production build needs neither feature.
+Use the [prebuilt installer](install.md) to install `kscript`. The developer profile includes the formatter, the two protocol packages and host support. The production CLI excludes these features.
 
-An absolute `KSCRIPT_HOME` overrides the user configuration directory. The CLI uses the current directory's manifest for tool declarations. If there is no manifest there, the installed `kscript-lang` checks its installation root, normally `~/.kscript-lang/kscript.json`. A development build named `kscript` still uses `~/.kscript/kscript.json`. To enable user-wide tools, put the [starter declarations](../examples/starter/kscript.json) there and run `kscript lib get --global`. A local project takes precedence even when its pin is invalid or omitted. Application imports never search user-wide tools. Keep the installation directory trusted.
+An absolute `KSCRIPT_HOME` overrides the user configuration directory. The CLI uses the current directory's manifest for tool declarations. If there is no local manifest, the installed CLI checks its installation root, normally `~/.kscript/kscript.json`. To enable user-wide tools, put the [starter declarations](../examples/starter/kscript.json) there and run `kscript lib get --global`. A local project takes precedence even when its pin is invalid or omitted. Application imports never search user-wide tools. Keep the installation directory trusted.
 
 | Command | Where it runs |
 | --- | --- |

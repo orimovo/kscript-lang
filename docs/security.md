@@ -127,6 +127,24 @@ assert(issues.read(ticket, viewerTeam: 9) == null)
 
 `--audit` on the copy example emits a structured event with the operation, recursion flag, outcome and file count or failure code. It excludes paths. On `KS_CANCELLED` the host removes its newly created destination. Cleanup failure returns `KS_CLEANUP`. The [copy tests](../tests/copy.rs) check both backends and the [host test](../src/host.rs) interrupts a partially written file.
 
+### Grants for library adapters
+
+```mermaid
+flowchart LR
+    A["Application entry"] --> B{"Reviewed adapter bytes and package name?"}
+    B -- no --> C["No host call"]
+    B -- yes --> D{"Explicit read, write or listen grant?"}
+    D -- no --> E["KS_GRANT"]
+    D -- yes --> F["Bounded host operation"]
+    G["Ordinary dependency"] --> E
+```
+
+The optional [host](../src/system.rs) supplies text file and loopback stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Only the entry module can call the pinned adapters. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
+
+`--read DIR` permits regular UTF-8 files up to 1 MiB. `--write DIR` creates new files only. Use trusted, stationary directories. The portable checks reject links and traversal but cannot prevent concurrent replacement. Hard link checks currently use Unix metadata. The five-second file deadline applies between synchronous OS calls. This prototype is unsuitable for hostile directory trees.
+
+`--listen 127.0.0.1:PORT` enables a local IPv4 listener. A receive waits up to five seconds for the connection and a delimiter within 64 KiB. The KScript HTTP package handles a small subset of GET requests, closes after a reply and has no TLS or concurrency support. Keep it on loopback. An application chooses what it sends to a client. Grant only a directory containing intended public data.
+
 ### What would count as more secure?
 
 Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.

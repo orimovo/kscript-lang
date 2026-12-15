@@ -4,7 +4,7 @@
 
 ## Delivery order
 
-Each milestone ends in runnable evidence. Keep the existing KScript project supported while exploring the new engine. Milestones are dependencies, without calendar estimates.
+Each milestone ends in runnable evidence. Build the new language independently. The original C# implementation supplies examples and historical measurements. Milestones are dependencies, without calendar estimates.
 
 | Milestone | Work | Exit evidence |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Each milestone ends in runnable evidence. Keep the existing KScript project supp
 
 ## Deliver parity through libraries
 
-Use the [compatibility ledger](../tests/compatibility/ledger.json) to track observable results, diagnostics, permission requirements and known migration blockers against C# KScript. A moved API still needs equivalent behaviour or a documented migration. An application must pass its own acceptance tests before switching.
+The [historical ledger](../tests/compatibility/ledger.json) records comparisons with selected C# examples. There is no backwards compatibility requirement. Use the new language specification and application acceptance tests for release decisions. The CLI has one script format, `.kscript`. Components use fenced text and a front-end package. XML is a data format.
 
 | Milestone | Boundary and next proof |
 | --- | --- |
@@ -33,13 +33,9 @@ Use the [compatibility ledger](../tests/compatibility/ledger.json) to track obse
 
 Use a temporary directory containing one nested file. Grant access to the fixture alone. Parse `folder->copy(to: destination, recursive)`, show its signature and inferred effects, bind the flag, lower to IR and run both backends. Compare copied bytes, return value, diagnostics and audit events. Repeat with recursion disabled, an existing destination, denied access and cancellation. Confirm cleanup and no writes outside the granted location. Keep unquoted path parsing as a separate grammar experiment.
 
-## Migration contract
+## Application migration
 
-1. Pin a known working existing compiler and project revision. Inventory scripts, XML, templates, embedded expressions, public APIs, custom native types, packages, providers and generated documents. Maintain a feature ledger with preserved, changed, deferred and unsupported rows and a fixture for each.
-2. Parse using the source dialect. Generate a dry-run symbol-aware migration for sigils, camelCase, methods and imports. Detect collisions such as `user_id` and `userId`. Preserve strings, handles, comments, serialized keys, route labels and external names. Require review where meaning is ambiguous.
-3. Never silently convert `compile` packaging to native builds, change numeric precision or drop XML, debugger, provider or UI behaviour. Supply adapters or mark the project blocked with source locations. Keep original applications runnable.
-4. Run old and migrated projects on isolated copies of data. Compare stdout, errors, HTTP responses, database changes, component state and package effects. Document every intentional difference. Repeat migration and require an empty second diff.
-5. Roll out by project with version pins, backups and a tested return path. Publish deprecation windows and support policy before removing compatibility. No production migration follows automatically from a successful prototype.
+Treat migrations as explicit application projects. Inventory current behaviour and decide what the new project needs. Adapt identifiers, calls and package imports deliberately. Compare outputs and permissions on disposable test data. Use backups and a rollback plan before switching a running application. C# availability is optional for language CI.
 
 ## Decisions before freezing version 1
 

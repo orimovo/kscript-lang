@@ -1,57 +1,53 @@
-# Installing kscript-lang
+# Install KScript
 
-[Quick start](../README.md#install-beside-c-kscript) · [Packages and tools](packages.md#choose-libraries-by-label) · [Development status](status.md)
+[Quick start](../README.md#install-kscript) · [Release downloads](https://github.com/orimovo/kscript-lang/releases) · [Package selection](packages.md#choose-libraries-by-label)
 
-The same [Python installer](../install.py) works from a checkout or standard input. It builds from source for the host OS and CPU using Cargo.lock. This preview needs Python 3.10 or later, rustup with Rust 1.91.1 and a native linker. The remote command also needs Git. The first build needs access to the dependencies unless Cargo has cached them. On Linux use a C compiler toolchain, on macOS use Xcode Command Line Tools and on Windows use Visual Studio Build Tools with the C++ workload and Windows SDK.
+The [installer](../install.py) uses Python 3.10+ and the standard library. It selects a prebuilt archive for the operating system, CPU and profile. There is no compilation, toolchain bootstrap, dependency restore or fallback to source. The command is `kscript`.
 
-## Install and update
-
-Check that `rustup run 1.91.1 rustc --version` works. If the toolchain is missing, run `rustup toolchain install 1.91.1 --profile minimal`. Run the appropriate command below to install or update. Both download and execute the installer from the main branch. Review it first when using a new source.
+## Install or update
 
 **Linux and macOS**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | python3 -
-export PATH="$HOME/.kscript-lang/bin:$PATH"
-kscript-lang --version
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | python3 -I -
+export PATH="$HOME/.kscript/bin:$PATH"
+kscript --version
 ```
 
 **Windows PowerShell**
 
 ```powershell
-Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | py -3 -
-$env:Path = "$HOME\.kscript-lang\bin;" + $env:Path
-kscript-lang --version
+Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | py -3 -I -
+$env:Path = "$HOME\.kscript\bin;" + $env:Path
+kscript --version
 ```
 
-The PATH change lasts for this shell. To keep it, add the bin directory to your user PATH or the export command to your shell profile. The installer prints the correct command for a custom location. It does not edit your profile, require administrator permissions or replace the original `kscript`.
+These commands execute a downloaded installer. Review it before use. Use a release tag such as `v0.1.0` in place of `main` to pin the installer and its release version. The installer checks the selected ZIP against the release's `SHA256SUMS`, permits only the expected regular executable files, then checks the staged version and tool profile. Checksums from the same GitHub release detect corruption. Publisher signatures and notarisation remain future work.
 
-From a trusted local checkout run `python3 install.py` or `py -3 install.py`. A checkout at a reviewed commit pins both installer and sources. Pass `--revision` followed by a full 40-character Git commit to fetch that source revision from GitHub. This option pins the source only when the installer comes from a moving URL. Use `--source DIR` instead to select a trusted checkout. Avoid running either form from an untrusted project.
+The PATH commands affect this shell. To make the change persistent add the printed bin directory to your user PATH. Repeating the install command upgrades a managed installation. The default root is `~/.kscript`. An unmanaged or linked bin directory is refused. To choose a different location, append `--root DIR` after the final `-`. The installer prints the corresponding shell command. Stop running commands before updating on Windows. Preserve project sources and user configuration when uninstalling.
 
-| Option | Result |
-| --- | --- |
-| Default | Developer CLI with optional MCP linked, plus the sibling formatter |
-| `--root DIR` | Use DIR/bin for the installation. Reserve this bin directory for the installer. |
-| `--production` | Build without either tool, removing the previously managed formatter on upgrade |
+## Select a profile
 
-For example, run `python3 install.py --production --root "$HOME/.kscript-lang-prod"` in a checkout. Keep a separate developer installation if you still need the tools. Installation replaces the managed bin directory only after a successful build and tool profile check. Stop running commands before updating, especially on Windows. An unrelated bin directory or a legacy installation is refused.
+| Profile | Contents | Intended use |
+| --- | --- | --- |
+| Default | Prebuilt CLI with host support, web starter, MCP and LSP, plus `kscript-fmt` | Local development and CI |
+| `--production` | Prebuilt CLI with optional tools and host adapters excluded | Scripts that need no file or socket grants |
 
-## Run an application
+Append `--production` after the final `-` to switch profiles. Switching replaces the managed binaries, preserving user manifests. A standalone web program built on a development machine carries the host support it needs. The production CLI cannot run the web starter.
+
+## Try the installation
 
 ```sh
-kscript-lang new --app demo
+kscript new --app demo
 cd demo
-kscript-lang lib get
-kscript-lang main.kscript
-kscript-lang run main.kscript
-kscript-lang fmt main.kscript --env dev
-kscript-lang mcp --env local
+kscript lib get
+kscript main.kscript
+kscript run main.kscript
+kscript fmt main.kscript --env dev
 ```
 
-Direct execution prints the program output. `run` returns JSON. The last command waits for JSON-RPC input on standard input. Formatter and MCP commands require a developer installation and the current project's selection. The default environment is production.
+Direct invocation prints the program output. The `run` command returns JSON. The IDE command is `kscript lsp --env dev`. To serve the read-only model catalogue, use `kscript mcp --env local` in the starter. Both commands wait for requests over standard input.
 
-Use `kscript-lang lib get --omit=dev,local,ci` followed by `kscript-lang lock main.kscript`, review the lock and run `kscript-lang build main.kscript --out demo --locked`. Use `demo.exe` on Windows. Native emission invokes the `rustc` on PATH and needs a working linker. The resulting program runs independently.
+Run `kscript new --web site` with the developer profile for a [working component and HTTP example](packages.md#web-starter). These workflows run in the included VM. The separate command `kscript build main.kscript --out demo` compiles your own standalone application and currently requires Rust and a native linker on the build machine. Use `demo.exe` on Windows.
 
-The installed command reads user-wide tool declarations from the installation root, usually `~/.kscript-lang/kscript.json`. A local project manifest takes precedence. An absolute `KSCRIPT_HOME` explicitly overrides the user tool directory. See [selection and permissions](packages.md#choose-libraries-by-label).
-
-To remove the installation, remove its PATH entry and the managed bin directory. Keep any user manifests, project sources and lockfiles you need. The original C# installation remains independent.
+The installed command checks its installation root for user-wide tool declarations. A local project manifest takes precedence. An absolute `KSCRIPT_HOME` overrides the user directory.

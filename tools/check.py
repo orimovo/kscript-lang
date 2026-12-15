@@ -19,16 +19,20 @@ CASES = {
 
 def check_doc(path, root):
     fence = None
+    width = 0
     lines = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if line.startswith("```"):
             if fence is None:
-                fence = line[3:].strip()
+                width = len(line) - len(line.lstrip("`"))
+                fence = line[width:].strip()
                 lines = []
-            else:
+            elif line.rstrip() == "`" * width:
                 if fence == "json":
                     json.loads("\n".join(lines))
                 fence = None
+            else:
+                lines.append(line)
         elif fence is not None:
             lines.append(line)
         else:

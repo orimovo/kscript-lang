@@ -6,45 +6,39 @@ KScript should let someone automate a folder, build an API and ship a desktop ap
 
 Contributors can read the [shared scratch pad](SCRATCHPAD.md), the [suggestion tracker](SUGGESTIONS.md#implementation-status) and the [contribution guide](CONTRIBUTING.md).
 
-## Install beside C# KScript
+## Install KScript
 
-The [installer](install.py) builds this development version from source. It needs Python 3.10+, Git, rustup with Rust 1.91.1 and a native linker. Install the toolchain with `rustup toolchain install 1.91.1 --profile minimal` if needed. Use a trusted checkout or review the installer before executing downloaded code.
+The [installer](install.py) downloads and verifies a [prebuilt release](https://github.com/orimovo/kscript-lang/releases) for Linux, macOS or Windows on x64 or ARM64. It uses Python 3.10+ and needs no Git, Rust or native linker.
 
 **Linux and macOS**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | python3 -
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | python3 -I -
 ```
 
 **Windows PowerShell**
 
 ```powershell
-Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | py -3 -
+Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.py | py -3 -I -
 ```
 
 Run the PATH command printed by the installer, then try the following in a fresh directory.
 
 ```sh
-kscript-lang --version
-kscript-lang new --app demo
+kscript --version
+kscript new --app demo
 cd demo
-kscript-lang main.kscript
-kscript-lang fmt main.kscript --env dev
+kscript main.kscript
+kscript fmt main.kscript --env dev
 ```
 
-The script prints `Hello joan`. Use `kscript-lang run main.kscript` for JSON. Repeat the installation command to update. The default destination is `~/.kscript-lang/bin`. The existing `kscript` command and its configuration stay in place. See [installation options](docs/install.md) for local builds, pinning and production installs.
+The script prints `Hello joan`. Use `kscript run main.kscript` for JSON. Repeat the installation command to update. The default location is `~/.kscript/bin`. See [installation options](docs/install.md) for custom locations and the minimal production CLI.
 
 ## Try KScript
 
-The [shop example](examples/shop/main.kscript) uses a separate [pricing library](examples/shop/packages/pricing/src/index.kscript) written in KScript. Run the following with Rust installed.
+Create a [server-rendered page](docs/packages.md#web-starter) with `kscript new --web site`. The [KScript libraries](https://github.com/orimovo/kscript-libraries) repository owns the HTTP and file APIs, HTML rendering, typed components, MCP and LSP protocols.
 
-```sh
-cargo run --release --locked -- run examples/shop/main.kscript --locked
-cargo run --release --locked -- bytecode examples/loop.kscript
-cargo run --release --locked -- build examples/shop/main.kscript --out shop --locked
-```
-
-Use a fresh output path and name it `shop.exe` on Windows. The first command returns `example.com owes GBP 67.50` in a JSON result. The standalone executable prints the same text and needs no KScript installation.
+From this checkout, run `kscript examples/shop/main.kscript --locked` to try a [separate pricing library](examples/shop/packages/pricing/src/index.kscript). The result is `example.com owes GBP 67.50`.
 
 ```kscript
 import "acme/pricing" as pricing
@@ -65,7 +59,7 @@ Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler
 
 ## What belongs in the core
 
-Our migration goal is to support the workflows people use in C# KScript. The core owns language rules, types, execution, resource limits and permission enforcement. Keep framework features such as HTTP routing, database access, authentication and live UI in opt-in libraries. The CLI owns command names such as `kscript mcp`. Its [MCP library](libraries/kscript-mcp/src/index.kscript) supplies the protocol. Formatting uses a [separate executable](src/bin/kscript-fmt.rs).
+KScript targets the same application workflows as the original implementation. The new language and packages can evolve independently of C# syntax. The core owns language rules, types, execution, resource limits and permission enforcement. Keep framework features such as HTTP routing, database access, authentication and live UI in opt-in libraries. The CLI owns command names such as `kscript mcp`. Its [MCP library](libraries/kscript-mcp/src/index.kscript) supplies the protocol. Formatting uses a [separate executable](src/bin/kscript-fmt.rs).
 
 Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -- run examples/issues/main.kscript --locked`. Team access and notification decisions live in a [KScript package](examples/issues/packages/issues/src/index.kscript). The [environment guide](docs/packages.md#choose-libraries-by-label) covers local and global tools, custom labels and `kscript lib get --omit=dev,local,ci`.
 
@@ -94,6 +88,6 @@ Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -
 | Prototype first | Rust frontend, typed intermediate representation, bytecode VM and LLVM backend. Measure against the C# implementation before committing to replacement. |
 | Package boundary | Keep framework and developer tooling optional. Ship production builds without the formatter executable or MCP implementation. A project can narrow tool availability through labels. |
 | Runtime prototype | [Reference counting](docs/compiler.md#automatic-memory-reclamation) for immutable lists and maps, lexical cleanup and optional GC telemetry on both execution paths. |
-| Open | Cycle collection for mutable graphs, unquoted paths, error propagation, platform minimums, extension isolation technology and compatibility period. |
+| Open | Cycle collection for mutable graphs, unquoted paths, error propagation, platform minimums, extension isolation technology. |
 
 Start with [milestone 0](docs/roadmap.md). Keep the existing implementation available throughout migration. For each decision that changes observable behaviour, record the old behaviour, new rule, example, migration and test in the relevant chapter.

@@ -20,31 +20,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orimovo/kscript-libraries
+          ref: 781bc90cc0a58404fab9196d4865ac130428cf48
+          path: upstream
+          persist-credentials: false
+      - name: Compare vendored package bytes to the reviewed revision
+        run: |
+          git ls-files -z libraries | while IFS= read -r -d '' file; do
+            if [[ "$file" != libraries/README.md ]]; then cmp "$file" "upstream/$file" || exit 1; fi
+          done
       - run: python3 -B tools/check.py
       - run: python3 -B -m unittest discover -s benchmarks -p test_agent.py
-
-  reference:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: orimovo/kscript
-          ref: 6e7ff4127702ed66397373fea0394cd889768e38
-          path: reference
-          persist-credentials: false
-      - run: python3 -B tools/compatibility.py reference
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        with:
-          dotnet-version: 11.0.100
-      - run: dotnet build KScriptApp -c Release
-        working-directory: reference
-      - run: cargo build --locked --release --no-default-features
-      - name: Compare original scripts, migrated VM outputs and standalone programs
-        run: python3 -B tools/check.py --reference reference/KScriptApp/bin/Release/net11.0/KScript --reference-tree reference --kscript target/release/kscript
 
   frontend:
     strategy:
@@ -52,7 +40,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -60,19 +48,20 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked
-      - run: cargo test --locked --features mcp --bin kscript
-      - run: cargo test --locked --features mcp,fmt --test mcp --test formatter --test profiles
+      - run: cargo test --locked --features host,lsp,mcp,fmt --bin kscript --test mcp --test formatter --test profiles --test lsp --test io --test cli
       - run: cargo test --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json
       - run: cargo build --locked --release --no-default-features
       - name: Rehearse unsigned production preview
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
-      - name: Test side-by-side developer and production installs
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-          CARGO_NET_OFFLINE: "true"
+      - name: Package production
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+      - run: cargo build --locked --release --features host,mcp,fmt,lsp --bins
+      - name: Package developer tools
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+      - name: Install prebuilt archives without build tools
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
 
   performance:
     runs-on: ubuntu-24.04
@@ -85,13 +74,12 @@ jobs:
 
   required:
     if: always()
-    needs: [quick, reference, frontend, performance]
+    needs: [quick, frontend, performance]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$QUICK" = success && test "$REFERENCE" = success && test "$FRONTEND" = success && test "$PERFORMANCE" = success
+      - run: test "$QUICK" = success && test "$FRONTEND" = success && test "$PERFORMANCE" = success
         env:
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
           QUICK: ${{ needs.quick.result }}
-          REFERENCE: ${{ needs.reference.result }}

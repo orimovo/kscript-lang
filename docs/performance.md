@@ -225,3 +225,7 @@ Linux x86-64, existing [benchmark runner](https://github.com/orimovo/kscript/tre
 | Distribution | Standalone CLI executable without separately installed language runtime |
 
 Publish results by platform and workload including losses. Revisit targets after baseline measurement. Security checks, numeric correctness and API behaviour remain enabled.
+
+## Prebuilt CLI profiles
+
+On Linux x64 with Rust 1.91.1 the initial prebuilt candidate measured 2,000,000 bytes for the production CLI and 2,245,168 bytes for the developer CLI plus 735,664 for the formatter. The earlier production CLI at `36b6585` was 1,989,832 bytes. The difference includes method dispatch, tool discovery and general fenced literals. These are executable sizes. Measure memory and concurrent web traffic separately. Reproduce with `cargo build --locked --release --no-default-features --bin kscript`, record the size, then repeat with `--features host,fmt,lsp,mcp --bins`.

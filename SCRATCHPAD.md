@@ -77,3 +77,7 @@ Files and base revision
 Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
+
+### RELEASE-1 · Distribution and libraries · Preview candidate
+
+Use `kscript` for the installed command. The release workflow builds separate archives for each supported OS, CPU and profile. `python3 -B tests/installer/smoke.py --dist dist` expects the two prebuilt local archives. Test both upgrades and rejection of a replaced formatter. The developer profile includes the offline `new --web` starter. Its pinned KScript sources come from the [libraries repository](https://github.com/orimovo/kscript-libraries/tree/781bc90cc0a58404fab9196d4865ac130428cf48). The language has one script format. The old XML translation prototype was discarded.

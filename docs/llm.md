@@ -14,6 +14,16 @@ Install the [development toolchain](packages.md#install-and-select-tools) and ru
 
 `kscript complete FILE OFFSET` accepts a UTF-8 byte offset. [Completion tests](../tests/completion.rs) exercise unfinished blocks, parameters, local shadowing, missing receivers, comments, strings and replacement of the full identifier under the caret.
 
+## Connect an IDE
+
+Configure a standard LSP client to launch the developer CLI with the following process settings. The exact configuration keys depend on the editor.
+
+```json
+{"command":"kscript","args":["lsp","--env","dev"],"transport":"stdio"}
+```
+
+The [KScript protocol package](../libraries/kscript-lsp/src/index.kscript) and [compiler host](../src/lsp.rs) handle open, incremental or full edits, completion, close and shutdown. Positions use UTF-16 code units. The server keeps unsaved documents in memory and sends the first compiler error for each version. It never executes scripts. Imports are disabled in this isolated editor mode. Use `kscript check` for a project graph. The [client tests](../tests/lsp.rs) cover emoji offsets, invalid frames, edits and diagnostic clearing.
+
 ## First five minutes
 
 Proposed CLI contract, also available as read-only MCP queries and editor actions.

@@ -1,150 +1,197 @@
-"""Exercise install.py against the local candidate on Linux, macOS and Windows."""
+"""Exercise this host's two release ZIPs without network access or a build toolchain."""
+import argparse
+from contextlib import redirect_stdout
+from hashlib import sha256
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
-import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile, ZipInfo
 
 REPO = Path(__file__).resolve().parents[2]
-INSTALLER = REPO / "install.py"
-WINDOWS = os.name == "nt"
-EXE = ".exe" if WINDOWS else ""
+sys.path.insert(0, str(REPO))
+import install
+
+RELEASE = "https://github.com/orimovo/kscript-lang/releases/download/v0.1.0/"
+EXE = ".exe" if os.name == "nt" else ""
+DIST = REPO / "target/dist"
 
 
-def mirror(path):
-    # Include the candidate's local edits. Never require a published installer or a GitHub token.
-    for name in ("src", "libraries", "examples/starter"):
-        shutil.copytree(REPO / name, path / name)
-    for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "install.py"):
-        shutil.copyfile(REPO / name, path / name)
-
-    def git(*args):
-        return subprocess.check_output(["git", *args], cwd=path, text=True).strip()
-
-    git("init", "--quiet", "--initial-branch=main")
-    git("add", ".")
-    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
-        "commit", "--quiet", "-m", "Local installer smoke fixture")
-    os.environ.update(
-        GIT_CONFIG_COUNT="1",
-        GIT_CONFIG_KEY_0=f"url.{path.as_uri()}.insteadOf",
-        GIT_CONFIG_VALUE_0="https://github.com/orimovo/kscript-lang.git",
-        GIT_ALLOW_PROTOCOL="file",
-    )
-    return git("rev-parse", "HEAD")
+def manifest(assets):
+    return "".join(f"{sha256(data).hexdigest()}  {name}\n"
+                   for name, data in assets.items()).encode("ascii")
 
 
 class InstallSmoke(unittest.TestCase):
-    def invoke(self, *args, stdin=None, status=0):
-        proc = subprocess.run(args, cwd=self.home, input=stdin, capture_output=True, timeout=300)
-        self.assertEqual(proc.returncode, status, f"{args!r}\n{proc.stdout!r}\n{proc.stderr!r}")
-        return (proc.stdout if status == 0 else proc.stderr).decode("utf-8")
+    @classmethod
+    def setUpClass(cls):
+        cls.dev = install.archive_name(False)
+        cls.prod = install.archive_name(True)
+        cls.assets = {name: (DIST / name).read_bytes() for name in (cls.dev, cls.prod)}
 
-    def install(self, *args, remote=False, status=0):
-        return self.invoke(sys.executable, "-B", "-" if remote else INSTALLER, *args,
-                           stdin=INSTALLER.read_bytes() if remote else None, status=status)
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="kscript smoke ")
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.root = self.home / ".kscript"
+        empty = self.home / "empty"
+        empty.mkdir()
+        env = patch.dict(os.environ, PATH=str(empty), HOME=str(self.home), USERPROFILE=str(self.home))
+        env.start()
+        self.addCleanup(env.stop)
+        for key in list(os.environ):
+            if key.startswith("KSCRIPT_"):
+                del os.environ[key]
+        self.files = {**self.assets, "SHA256SUMS": manifest(self.assets)}
+        self.downloads = []
 
-    def check_install(self, root, output, production=False):
+        def fixture(url, timeout):
+            self.assertTrue(url.startswith(RELEASE), url)
+            name = url[len(RELEASE):]
+            self.downloads.append(name)
+            return BytesIO(self.files[name])
+
+        offline = patch("urllib.request.OpenerDirector.open", side_effect=fixture)
+        offline.start()
+        self.addCleanup(offline.stop)
+
+    def install(self, *args):
+        self.downloads.clear()
+        with patch.object(sys, "argv", ["install.py", *map(str, args)]), redirect_stdout(StringIO()) as log:
+            install.main()
+        expected = self.prod if "--production" in args else self.dev
+        self.assertEqual(self.downloads, ["SHA256SUMS", expected])
+        self.assertIn("$env:Path" if os.name == "nt" else "export PATH=", log.getvalue())
+
+    def check_install(self, root, *, production=False):
         bin_dir = root / "bin"
-        self.assertIn(str(bin_dir), output)
-        self.assertIn("$env:Path" if WINDOWS else "export PATH=", output)
-        # Set the parent PATH too, since CreateProcess resolves executables before passing env.
-        with patch.dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"]):
-            self.assertEqual(Path(shutil.which("kscript-lang")), bin_dir / ("kscript-lang" + EXE))
-            legacy_cmd = ("cmd.exe", "/d", "/c", "kscript") if WINDOWS else ("kscript",)
-            self.assertEqual(self.invoke(*legacy_cmd).strip(), "legacy")
-            info = json.loads(self.invoke("kscript-lang", "context"))["result"]
-            self.assertIn(info["version"], self.invoke("kscript-lang", "--version"))
-            tools = info["toolLibraries"]
-            self.assertIs(tools["kscript/mcp"]["linked"], not production)
-            self.assertIs(tools["kscript/fmt"]["dispatch"], not production)
-            self.assertEqual((bin_dir / ("kscript-fmt" + EXE)).exists(), not production)
-            result = json.loads(self.invoke("kscript-lang", "run", "hello.kscript"))
-            self.assertEqual(result["result"]["output"], "42")
-            self.assertEqual(self.invoke("kscript-lang", "hello.kscript").strip(), "42")
-            if not production:
-                # Global selection belongs to this installation, independent of ~/.kscript.
-                shutil.copyfile(REPO / "examples/starter/kscript.json", root / "kscript.json")
-                self.invoke("kscript-lang", "lib", "get", "--global")
-                self.assertTrue((root / "kscript.libs.lock").is_file())
-                direct = self.invoke("kscript-fmt", "hello.kscript")
-                wrapper = self.invoke("kscript-lang", "fmt", "hello.kscript", "--env", "dev")
-                self.assertEqual(json.loads(direct), json.loads(wrapper))
-                self.assertEqual(json.loads(wrapper)["result"]["formatted"], "echo 21 + 21")
-        self.assertEqual(self.legacy_files(), self.baseline)
+        files = {"kscript" + EXE, ".kscript-install"}
+        if not production:
+            files.add("kscript-fmt" + EXE)
+        self.assertEqual({p.name for p in bin_dir.iterdir()}, files)
+        # Windows resolves the command against the parent process PATH.
+        with patch.dict(os.environ, PATH=str(bin_dir)):
+            def invoke(*args):
+                self.assertEqual(Path(shutil.which(args[0])), bin_dir / (args[0] + EXE))
+                return subprocess.check_output(args, cwd=self.home, timeout=15).decode("utf-8").strip()
 
-    def legacy_files(self):
-        return {path: path.read_bytes() for folder in self.legacy for path in folder.rglob("*")
-                if path.is_file()}
-
-    def test_install_and_upgrade(self):
-        with tempfile.TemporaryDirectory(prefix="kscript smoke ") as temp, patch.dict(os.environ):
-            self.home = Path(temp).resolve()
-            for key in list(os.environ):
-                if key.startswith(("GIT_", "KSCRIPT_")):
-                    del os.environ[key]
-            os.environ.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
-            os.environ.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
-            os.environ.setdefault("CARGO_TARGET_DIR", str(self.home / "target"))
-            local = self.home / "Local"
-            os.environ.update(HOME=str(self.home), USERPROFILE=str(self.home),
-                              LOCALAPPDATA=str(local), PYTHONUTF8="1", GIT_CONFIG_NOSYSTEM="1")
-            old = self.home / ".kscript"
-            windows_old = local / "Programs/kscript"
-            legacy_bin = windows_old if WINDOWS else old / "bin"
-            self.legacy = (old, windows_old)
-            legacy_bin.mkdir(parents=True)
-            old.mkdir(exist_ok=True)
-            (old / "kscript.json").write_text("legacy config", encoding="utf-8")
-            legacy = legacy_bin / ("kscript.cmd" if WINDOWS else "kscript")
-            legacy.write_text("@echo legacy\n" if WINDOWS else "#!/bin/sh\necho legacy\n",
-                              encoding="ascii")
-            legacy.chmod(0o755)
-            self.baseline = self.legacy_files()
-            os.environ.update(PATH=str(legacy_bin) + os.pathsep + os.environ["PATH"],
-                              KSCRIPT_INSTALL=str(legacy_bin.parent if not WINDOWS else legacy_bin))
+            self.assertEqual(invoke("kscript", "--version"), "kscript 0.1.0")
+            info = json.loads(invoke("kscript", "context"))["result"]
+            self.assertIs(info["host"], not production)
+            for tool, flag in (("mcp", "linked"), ("lsp", "linked"), ("fmt", "dispatch")):
+                self.assertIs(info["toolLibraries"]["kscript/" + tool][flag], not production)
             (self.home / "hello.kscript").write_text("echo 21+21", encoding="utf-8")
+            self.assertEqual(invoke("kscript", "hello.kscript"), "42")
+            self.assertEqual(json.loads(invoke("kscript", "run", "hello.kscript"))["result"]["output"], "42")
+            if not production:
+                shutil.copyfile(REPO / "examples/starter/kscript.json", root / "kscript.json")
+                invoke("kscript", "lib", "get", "--global")
+                self.assertTrue((root / "kscript.libs.lock").is_file())
+                direct = json.loads(invoke("kscript-fmt", "hello.kscript"))
+                wrapper = json.loads(invoke("kscript", "fmt", "hello.kscript", "--env", "dev"))
+                self.assertEqual(direct, wrapper)
+                self.assertEqual(wrapper["result"]["formatted"], "echo 21 + 21")
 
-            default = self.home / ".kscript-lang"
-            self.check_install(default, self.install())
-            self.check_install(default, self.install("--source", REPO))
-            self.assertIn("separate", self.install("--root", old, status=1))
-            self.assertIn("separate", self.install("--root", windows_old, status=1))
-            self.assertIn("full 40-hex", self.install("--revision", "main", remote=True, status=2))
-            other = self.home / "unmanaged"
-            (other / "bin").mkdir(parents=True)
-            existing = other / "bin" / ("kscript-fmt" + EXE)
-            existing.write_bytes(b"unrelated formatter")
-            self.assertIn("unmanaged files", self.install("--root", other, "--production", status=1))
-            self.assertEqual(existing.read_bytes(), b"unrelated formatter")
-            self.check_install(default, self.install("--production"), production=True)
-            self.assertTrue((default / "kscript.libs.lock").is_file())
+    def test_install_and_change_profile(self):
+        self.install()
+        self.check_install(self.root)
+        lock = self.root / "kscript.libs.lock"
+        original = lock.read_bytes()
+        self.install("--production")
+        self.assertEqual(lock.read_bytes(), original)
+        self.check_install(self.root, production=True)
+        self.install()
+        self.check_install(self.root)
+        custom = self.home / "custom root"
+        self.install("--root", custom)
+        self.check_install(custom)
 
-            fixture = self.home / "mirror"
-            revision = mirror(fixture)
-            custom = self.home / "custom installation"
-            dev = self.install("--root", custom, remote=True)
-            self.assertIn(revision, dev)
-            self.check_install(custom, dev)
-            # Drift in the local copy must neither change its lock nor damage the installed CLI.
-            lock = fixture / "Cargo.lock"
-            stale = re.sub(rb'(name = "kscript"\s+version = ")[^"]+', rb'\g<1>0.0.0-stale',
-                           lock.read_bytes())
-            lock.write_bytes(stale)
-            error = self.install("--root", custom, "--source", fixture, "--production", status=1)
-            self.assertIn("--locked", error)
-            self.assertEqual(lock.read_bytes(), stale)
-            self.check_install(custom, dev)
-            output = self.install("--root", custom, "--revision", revision,
-                                  "--production", remote=True)
-            self.assertIn(revision, output)
-            self.check_install(custom, output, production=True)
+    def test_unmanaged_directory(self):
+        directory = self.root / "bin"
+        directory.mkdir(parents=True)
+        existing = directory / ("kscript" + EXE)
+        existing.write_bytes(b"unmanaged")
+        with self.assertRaisesRegex(ValueError, "unmanaged"):
+            self.install()
+        self.assertEqual(existing.read_bytes(), b"unmanaged")
+        self.assertEqual(self.downloads, [])
+
+    def test_failed_upgrade_keeps_cli_and_formatter(self):
+        self.install()
+        self.files[self.prod] += b"tamper"
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.install("--production")
+        self.files[self.prod] = self.assets[self.prod]
+        self.files["SHA256SUMS"] *= 2
+        with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+            self.install("--production")
+        # A valid checksum alone cannot authorise the wrong build profile.
+        with ZipFile(BytesIO(self.assets[self.dev])) as dev:
+            cli = dev.read("kscript" + EXE)
+        for name, mode, message in (
+            ("../kscript" + EXE, stat.S_IFREG, "archive"),
+            ("kscript" + EXE, stat.S_IFLNK, "archive"),
+            ("kscript" + EXE, stat.S_IFREG, "profile"),
+        ):
+            with self.subTest(name=name, mode=mode):
+                buffer = BytesIO()
+                with ZipFile(buffer, "w") as archive:
+                    info = ZipInfo(name)
+                    info.external_attr = (mode | 0o755) << 16
+                    archive.writestr(info, cli)
+                self.files[self.prod] = buffer.getvalue()
+                self.files["SHA256SUMS"] = manifest({self.prod: self.files[self.prod]})
+                with self.assertRaisesRegex(ValueError, message):
+                    self.install("--production")
+        self.check_install(self.root)
+
+    def test_rename_failure_restores_previous_install(self):
+        self.install()
+        rename = Path.rename
+
+        def fail_stage(path, target):
+            if path.name == "bin" and target == self.root / "bin":
+                raise PermissionError("busy installation")
+            return rename(path, target)
+
+        with patch.object(Path, "rename", fail_stage), self.assertRaisesRegex(PermissionError, "busy"):
+            self.install("--production")
+        self.check_install(self.root)
+
+    def test_wrong_formatter_cannot_replace_an_install(self):
+        self.install("--production")
+        with ZipFile(BytesIO(self.assets[self.dev])) as dev:
+            cli = dev.read("kscript" + EXE)
+            buffer = BytesIO()
+            with ZipFile(buffer, "w") as archive:
+                for entry in dev.infolist():
+                    archive.writestr(entry, cli)
+        self.files[self.dev] = buffer.getvalue()
+        self.files["SHA256SUMS"] = manifest({self.dev: self.files[self.dev]})
+        with self.assertRaisesRegex(ValueError, "formatter"):
+            self.install()
+        self.check_install(self.root, production=True)
+
+    def test_platform_selection(self):
+        for system, os_name in (("Linux", "linux"), ("Darwin", "macos"), ("Windows", "windows")):
+            for machine, cpu in (("AMD64", "x64"), ("x86_64", "x64"), ("aarch64", "arm64"), ("ARM64", "arm64")):
+                with patch("platform.system", return_value=system), patch("platform.machine", return_value=machine):
+                    self.assertEqual(install.archive_name(False), f"kscript-{os_name}-{cpu}-dev.zip")
+                    self.assertEqual(install.archive_name(True), f"kscript-{os_name}-{cpu}-prod.zip")
+        with patch("platform.machine", return_value="i386"), self.assertRaisesRegex(ValueError, "Unsupported"):
+            self.install()
+        self.assertEqual(self.downloads, [])
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist", type=Path, default=DIST, help="Directory containing both host ZIPs")
+    DIST = parser.parse_args().dist.resolve()
+    unittest.main(argv=[sys.argv[0]], verbosity=2)

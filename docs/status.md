@@ -19,7 +19,7 @@ python3 -B tools/check.py --reference ../reference/KScriptApp/bin/Release/net11.
 | flags | One named alternative and negated flag produce silent | Preserve binding, remove sigils |
 | conflict | Exit 3 and argument diagnostic at line 4 column 27 | Preserve rejection, remap spans |
 
-The CI workflow aggregates the quick, reference, platform and [performance](performance.md) jobs. The Rust tests target hosted Linux, macOS and Windows. Run `python3 -B tools/performance.py` on Linux x64 to reproduce the release checks. Branch protection, full feature inventory, broader architecture coverage, per-platform baselines and release automation remain outstanding.
+The CI workflow aggregates the quick, platform and [performance](performance.md) jobs. The Rust tests target hosted Linux, macOS and Windows. Run `python3 -B tools/performance.py` on Linux x64 to reproduce the release checks. Branch protection, full feature inventory, broader architecture coverage, per-platform baselines and release signing remain outstanding.
 
 ### Reference inventory and migration
 
@@ -33,7 +33,7 @@ python3 -B tools/check.py --reference ../reference/KScriptApp/bin/Release/net11.
 
 The [comparison runner](../tools/parity.py) checks the pinned inventory before executing the selected scripts. Thirteen unmodified suites run 92 tests in C# alone. The three-way comparison checks 12 adaptations from the tour and ten language suites, four method-guide examples and the [integer library](../examples/mathlib/README.md). Every success must print the expected text including the final newline on C#, the VM and the standalone program. Seven failures have explicit mappings. Invalid types and conflicting arguments can fail during compilation. Runtime assertions must fail on both execution paths.
 
-Each entry in the [manifest](../examples/compatibility/cases.json) identifies its upstream source. The original-dialect scripts extract inputs and functions and replace the C# test harness with print statements. The migrated versions remove sigils, use camelCase and explicit declarations and preserve the checked results. The tour starts its running total at `0.0` because the accumulator receives fractional values. Run `kscript-lang examples/compatibility/tour.kscript` from this checkout to try it. Partial extracts do not establish suite-wide parity.
+Each entry in the [manifest](../examples/compatibility/cases.json) identifies its upstream source. The original-dialect scripts extract inputs and functions and replace the C# test harness with print statements. The migrated versions remove sigils, use camelCase and explicit declarations and preserve the checked results. The tour starts its running total at `0.0` because the accumulator receives fractional values. Run `kscript examples/compatibility/tour.kscript` from this checkout to try it. Partial extracts do not establish suite-wide parity.
 
 ## Milestone 1 prototype
 
@@ -43,8 +43,7 @@ With rustup installed, the repository pins Rust 1.91.1. Run the same checks as C
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked
-cargo test --locked --features mcp --bin kscript
-cargo test --locked --features mcp,fmt --test mcp --test formatter --test profiles
+cargo test --locked --features host,lsp,mcp,fmt --bin kscript --test mcp --test formatter --test profiles --test lsp --test io --test cli
 cargo test --locked --features fmt --test formatter
 cargo run --locked -- check examples/copy.kscript --json
 cargo run --locked -- explain examples/copy.kscript
@@ -100,4 +99,4 @@ python3 -B tools/preview.py --out target/preview
 python3 -B tools/preview.py --verify target/preview
 ```
 
-Choose a fresh output directory. The [rehearsal](../tools/preview.py) constructs the same ZIP twice from identical local inputs, checks the complete byte stream and checksum, then runs the packaged CLI against an email script in a fresh directory. It rejects extras, replaced checksums, MCP-enabled builds and formatter dispatch. Verification requires the trusted local inputs. Independent build reproducibility, signing, rollback and publication are future gates.
+Choose a fresh output directory. The [rehearsal](../tools/preview.py) constructs the same ZIP twice from identical local inputs, checks the complete byte stream and checksum, then runs the packaged CLI against an email script in a fresh directory. It rejects extras, replaced checksums, MCP-enabled builds and formatter dispatch. Verification requires the trusted local inputs. Independent build reproducibility, signing and release rollback are future gates. The [prebuilt installer](install.md) uses separately verified platform ZIPs.

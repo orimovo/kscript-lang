@@ -1,87 +1,119 @@
 #!/usr/bin/env python3
-"""Build and install kscript-lang alongside the original kscript."""
+"""Install a prebuilt KScript release for Linux, macOS or Windows."""
 import argparse
+from hashlib import sha256
+from http.client import HTTPException
+from io import BytesIO
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+from urllib.request import HTTPRedirectHandler, build_opener
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-REPOSITORY = "https://github.com/orimovo/kscript-lang.git"
-TOOLCHAIN = "1.91.1"
+VERSION = "0.1.0"
+RELEASE = f"https://github.com/orimovo/kscript-lang/releases/download/v{VERSION}"
 EXE = ".exe" if os.name == "nt" else ""
-CLI = "kscript-lang" + EXE
+CLI = "kscript" + EXE
 FORMATTER = "kscript-fmt" + EXE
-MARKER = ".kscript-lang-install"
+MARKER = ".kscript-install"
+MAX_BYTES = 32 * 1024 * 1024
 
 
-def checkout(directory, revision):
-    """Fetch one commit into a fresh repository, even when run inside another checkout."""
-    env = {k: v for k, v in os.environ.items() if k not in {
-        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-        "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    }}
+def archive_name(production):
+    system, machine = platform.system(), platform.machine()
+    os_name = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(system)
+    cpu = {"x86_64": "x64", "amd64": "x64", "x64": "x64",
+           "aarch64": "arm64", "arm64": "arm64"}.get(machine.lower())
+    if not os_name or not cpu:
+        raise ValueError(f"Unsupported platform {system} {machine}")
+    profile = "prod" if production else "dev"
+    return f"kscript-{os_name}-{cpu}-{profile}.zip"
 
-    def git(*args):
+
+def binaries(production):
+    return (CLI,) if production else (CLI, FORMATTER)
+
+
+class HttpsRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise ValueError("Insecure release redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def download(name, limit):
+    url = f"{RELEASE}/{name}"
+    with build_opener(HttpsRedirect).open(url, timeout=60) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{name} exceeds the download limit")
+    return data
+
+
+def verified_archive(production):
+    name = archive_name(production)
+    manifest = download("SHA256SUMS", 64 * 1024).decode("ascii")
+    matches = re.findall(rf"^([a-fA-F0-9]{{64}}) [ *]{re.escape(name)}\r?$", manifest, re.M)
+    if len(matches) != 1:
+        raise ValueError(f"Expected one SHA256SUMS entry for {name}")
+    data = download(name, MAX_BYTES)
+    if sha256(data).hexdigest() != matches[0].lower():
+        raise ValueError(f"SHA-256 mismatch for {name}")
+    return data
+
+
+def unpack(data, stage, production):
+    # Write only fixed, expected filenames. Never use paths from the archive.
+    expected = binaries(production)
+    with ZipFile(BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if (sorted(item.orig_filename for item in entries) != sorted(expected)
+                or sum(item.file_size for item in entries) > MAX_BYTES
+                or any(not stat.S_ISREG(item.external_attr >> 16)
+                       or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                       or item.flag_bits & 1 for item in entries)):
+            raise ValueError("Unexpected files or metadata in release archive")
+        for name in expected:
+            path = stage / name
+            path.write_bytes(archive.read(name))
+            path.chmod(0o755)
+
+
+def verify_profile(stage, production):
+    def run(command, argument, environment="prod"):
         return subprocess.check_output(
-            ["git", "-c", "core.hooksPath=.git/disabled-hooks", *args],
-            cwd=directory, env=env, text=True,
-        ).strip()
+            [stage / command, argument], cwd=stage, timeout=15,
+            env=dict(os.environ, KSCRIPT_ENV=environment),
+        )
 
-    git("init", "--quiet")
-    git("-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--no-tags", "--depth=1",
-        "--no-recurse-submodules", REPOSITORY, revision.lower() if revision else "refs/heads/main")
-    commit = git("rev-parse", "--verify", "FETCH_HEAD^{commit}")
-    if revision and commit != revision.lower():
-        raise ValueError("Fetched commit differs from the requested revision")
-    git("checkout", "--quiet", "--detach", "--no-recurse-submodules", commit)
-    print(f"Building {REPOSITORY} at {commit}", flush=True)
-
-
-def build(source, stage, production):
-    outputs = {"kscript": CLI}
-    args = ["rustup", "run", TOOLCHAIN, "cargo", "build", "--locked", "--release",
-            "--no-default-features", "--message-format=json-render-diagnostics"]
-    if not production:
-        args.extend(["--features", "fmt,mcp"])
-        outputs["kscript-fmt"] = FORMATTER
-    for name in outputs:
-        args.extend(["--bin", name])
-    # Cargo reports the exact artifacts, including when CARGO_TARGET_DIR is set.
-    messages = subprocess.check_output(args, cwd=source)
-    for line in messages.splitlines():
-        event = json.loads(line)
-        if event["reason"] != "compiler-artifact" or not event["executable"]:
-            continue
-        name = outputs[event["target"]["name"]]
-        shutil.copyfile(event["executable"], stage / name)
-        (stage / name).chmod(0o755)
-    for name in outputs.values():
-        if not (stage / name).is_file():
-            raise ValueError(f"Cargo did not produce {name}")
-    context = subprocess.check_output([stage / CLI, "context"], cwd=stage,
-                                      env=dict(os.environ, KSCRIPT_ENV="prod"))
-    info = json.loads(context)["result"]
+    if run(CLI, "--version").strip() != f"kscript {VERSION}".encode("ascii"):
+        raise ValueError("Unexpected KScript version")
+    info = json.loads(run(CLI, "context"))["result"]
     tools = info["toolLibraries"]
-    if (tools["kscript/mcp"]["linked"] != (not production)
-            or tools["kscript/fmt"]["dispatch"] != (not production)):
-        raise ValueError("Unexpected developer tools in the selected build")
-    (stage / MARKER).write_text(info["version"] + "\n", encoding="utf-8")
-    return info["version"]
+    dev = not production
+    if (info["version"] != VERSION or info["host"] is not dev
+            or tools["kscript/mcp"]["linked"] is not dev
+            or tools["kscript/lsp"]["linked"] is not dev
+            or tools["kscript/fmt"]["dispatch"] is not dev):
+        raise ValueError("Unexpected KScript build profile")
+    if dev:
+        sample = stage / "smoke.kscript"
+        sample.write_text("echo 21+21", encoding="ascii")
+        result = json.loads(run(FORMATTER, sample.name, "dev"))
+        sample.unlink()
+        if result != {"schemaVersion": 1, "result": {"formatted": "echo 21 + 21"}}:
+            raise ValueError("Unexpected KScript formatter result")
 
 
 def check_destination(root):
-    legacy = [Path.home() / ".kscript"]
-    if os.environ.get("LOCALAPPDATA"):
-        legacy.append(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "kscript")
-    if os.environ.get("KSCRIPT_INSTALL"):
-        legacy.append(Path(os.environ["KSCRIPT_INSTALL"]).expanduser())
-    if any(root.is_relative_to(path.resolve()) for path in legacy):
-        raise ValueError("Choose a separate --root outside the original KScript installation")
     bin_dir = root / "bin"
     if bin_dir.is_symlink() or bin_dir.resolve() != bin_dir:
         raise ValueError(f"Refusing linked bin directory {bin_dir}")
@@ -94,18 +126,19 @@ def check_destination(root):
     return bin_dir
 
 
-def install(source, root, production):
-    if not all((source / name).is_file() for name in ("Cargo.toml", "Cargo.lock")):
-        raise ValueError(f"Expected Cargo.toml and Cargo.lock in {source}")
+def install(root, production):
     bin_dir = check_destination(root)
+    data = verified_archive(production)
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as work:
         stage = Path(work) / "bin"
         stage.mkdir()
-        version = build(source, stage, production)
-        # Keep the existing install live until the complete replacement has run.
+        unpack(data, stage, production)
+        verify_profile(stage, production)
+        (stage / MARKER).write_text(VERSION + "\n", encoding="ascii")
         check_destination(root)
-        previous = Path(work) / "previous"
+        # Preserve the old installation even if restoring it fails on Windows.
+        previous = root / (Path(work).name + ".previous")
         if bin_dir.exists():
             bin_dir.rename(previous)
         try:
@@ -114,7 +147,9 @@ def install(source, root, production):
             if previous.exists():
                 previous.rename(bin_dir)
             raise
-    print(f"Installed kscript-lang {version} in {bin_dir}")
+        if previous.exists():
+            shutil.rmtree(previous)
+    print(f"Installed kscript {VERSION} in {bin_dir}")
     print("Run this command to add it to PATH in the current shell.")
     if os.name == "nt":
         quoted = str(bin_dir).replace("'", "''")
@@ -125,27 +160,15 @@ def install(source, root, production):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--root", type=Path, default=Path.home() / ".kscript-lang",
-                        help="Installation directory (default: ~/.kscript-lang)")
-    parser.add_argument("--production", action="store_true", help="Omit formatter and MCP")
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument("--source", type=Path, help="Build a trusted local checkout")
-    source.add_argument("--revision", help="Fetch a specific full 40-hex Git commit")
+    parser.add_argument("--root", type=Path, default=Path.home() / ".kscript",
+                        help="Installation directory (default: ~/.kscript)")
+    parser.add_argument("--production", action="store_true", help="Omit host, formatter, LSP and MCP")
     args = parser.parse_args()
-    if args.revision is not None and not re.fullmatch("[0-9a-fA-F]{40}", args.revision):
-        parser.error("--revision requires a full 40-hex Git commit")
-    root = args.root.expanduser().resolve()
-    if args.source or (not args.revision and globals().get("__file__", "<stdin>") != "<stdin>"):
-        directory = args.source or Path(__file__).resolve().parent
-        install(directory.expanduser().resolve(), root, args.production)
-    else:
-        with tempfile.TemporaryDirectory() as directory:
-            checkout(directory, args.revision)
-            install(Path(directory), root, args.production)
+    install(args.root.expanduser().resolve(), args.production)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        sys.exit(f"kscript-lang install failed: {error}")
+    except (OSError, ValueError, KeyError, HTTPException, BadZipFile, subprocess.SubprocessError) as error:
+        sys.exit(f"kscript install failed: {error}")
