@@ -72,7 +72,27 @@ pub fn catalog() -> Value {
         })).collect();
         json!({"name":s.name,"parameters":params,"effects":s.effects})
     }).collect();
-    json!({"schemaVersion":1,"dialect":"kscript","calls":calls,"types":crate::values::TYPES,"properties":crate::values::FIELDS,"methods":crate::values::METHODS,"nativeTypes":[{"name":"email","fields":crate::email::FIELDS,"subset":"ASCII"},{"name":"uuid","fields":crate::values::FIELDS.iter().filter_map(|&(kind,field,_)| (kind=="uuid").then_some(field)).collect::<Vec<_>>(),"subset":"versions 1 to 8 plus nil and max"}]})
+    let natives = crate::values::TYPES
+        .iter()
+        .filter(|name| crate::compiler::text_native(name))
+        .map(|&name| {
+            let fields = crate::values::FIELDS
+                .iter()
+                .filter_map(|&(ty, field, _)| (ty == name).then_some(field))
+                .collect::<Vec<_>>();
+            let mut data = json!({"name":name,"fields":fields});
+            if name == "email" {
+                data["subset"] = json!("ASCII");
+            }
+            if name == "uuid" {
+                data["subset"] = json!("versions 1 to 8 plus nil and max");
+            }
+            data
+        })
+        .collect::<Vec<_>>();
+    json!({"schemaVersion":1,"dialect":"kscript","calls":calls,
+        "types":crate::values::TYPES,"properties":crate::values::FIELDS,
+        "methods":crate::domain::methods().collect::<Vec<_>>(),"nativeTypes":natives})
 }
 
 #[derive(Debug)]

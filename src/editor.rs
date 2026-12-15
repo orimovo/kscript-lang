@@ -1,7 +1,7 @@
 use crate::{
     compiler, modules,
     syntax::{self, E, S, Stmt},
-    values::{FIELDS, METHODS},
+    values::FIELDS,
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
@@ -210,7 +210,7 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
         };
         if let Some(kind) = binding_type(&tree, start, receiver, op) {
             if *op == "->" {
-                for &(recv, n, _, _) in METHODS {
+                for (recv, n, _, _) in crate::domain::methods() {
                     if compiler::accepts_receiver(recv, kind) {
                         offer(n, parens)
                     }

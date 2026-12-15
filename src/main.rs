@@ -1,5 +1,6 @@
 mod backend;
 mod compiler;
+mod domain;
 mod editor;
 mod email;
 mod frontend;
@@ -11,6 +12,7 @@ mod refinement;
 mod runtime;
 mod syntax;
 mod values;
+mod version;
 mod vm;
 
 use frontend::catalog;

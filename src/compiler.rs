@@ -3,7 +3,7 @@ use crate::{
     modules::Module,
     refinement::Rule,
     syntax::{Arg, E, Expr, Function, S, Stmt},
-    values::{FIELDS, METHODS, TYPES, Val},
+    values::{FIELDS, TYPES, Val},
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::{Value, json};
@@ -31,11 +31,12 @@ fn known(t: &str) -> bool {
         })
 }
 // Native values with checked text input and a canonical string representation.
-fn text_native(ty: &str) -> bool {
-    matches!(
-        ty,
-        "handle" | "email" | "money" | "duration" | "filePath" | "uuid"
-    )
+pub(crate) fn text_native(ty: &str) -> bool {
+    crate::domain::TYPES.contains(&ty)
+        || matches!(
+            ty,
+            "handle" | "email" | "money" | "duration" | "filePath" | "uuid"
+        )
 }
 pub(crate) fn receiver(t: &str) -> &str {
     let base = t.trim_end_matches('?');
@@ -538,7 +539,10 @@ impl Compiler<'_, '_> {
             || (receiver(actual) == "list" && receiver(base) == "list")
             || actual.ends_with('?')
             || (actual == "null" && expected.ends_with('?'))
-            || matches!((actual, base), ("int", "float" | "duration"))
+            || matches!(
+                (actual, base),
+                ("int", "float" | "duration" | "port") | ("port", "int")
+            )
             || (actual == "string" && text_native(base))
             || (text_native(actual) && base == "string"))
         {
@@ -802,6 +806,8 @@ impl Compiler<'_, '_> {
             ("int", "+" | "-" | "*" | "%", "int") => "int",
             ("int", "**", "int") => "any",
             ("float" | "int", "+" | "-" | "*" | "/" | "%" | "**", "float" | "int") => "float",
+            ("ip", "+" | "-", "int") | ("int", "+", "ip") => "ip",
+            ("ip", "-", "ip") => "int",
             ("money", "+" | "-", "money") => "money",
             ("duration", "+" | "-" | "%", "duration") => "duration",
             ("money", "/", "money") | ("duration", "/", "duration") => "float",
@@ -988,8 +994,7 @@ impl Compiler<'_, '_> {
                 let kind = if receiver(&t) == "any" {
                     "any"
                 } else {
-                    METHODS
-                        .iter()
+                    crate::domain::methods()
                         .find(|(recv, n, count, _)| {
                             accepts_receiver(recv, &t) && n == name && *count == args.len()
                         })

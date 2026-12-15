@@ -156,7 +156,7 @@ impl Program {
                 }
                 Method(k, n) => {
                     let args = stack.split_off(stack.len() - n);
-                    pop!().method(&strings[k], args)?
+                    crate::domain::call(pop!(), &strings[k], args)?
                 }
                 Unary(k) => pop!().unary(&strings[k])?,
                 AddInt | SubInt | MulInt => {

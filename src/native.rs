@@ -10,6 +10,8 @@ pub fn emit(program: &Program) -> crate::Result<String> {
         "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
     );
     for (name, code) in [
+        ("domain", include_str!("domain.rs")),
+        ("version", include_str!("version.rs")),
         ("email", include_str!("email.rs")),
         ("gc", include_str!("gc.rs")),
         ("refinement", include_str!("refinement.rs")),
@@ -237,7 +239,7 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
         ),
         Index => "{let i=s.pop()?;s.pop()?.index(&i)?}".into(),
         Method(k, n) => format!(
-            "{{let args=s.stack.split_off(s.stack.len()-{n});s.pop()?.method({},args)?}}",
+            "{{let args=s.stack.split_off(s.stack.len()-{n});domain::call(s.pop()?,{},args)?}}",
             string(k)
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),

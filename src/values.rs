@@ -1,12 +1,12 @@
 // Shared by the checker, interpreter and standalone Rust output.
-use crate::gc::Shared;
+use crate::{domain::Domain, gc::Shared};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
-    "email", "uuid", "filePath",
+    "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -14,6 +14,19 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ("email", "domain", "string"),
     ("handle", "name", "string"),
     ("uuid", "version", "int"),
+    ("ip", "version", "int"),
+    ("ip", "isPrivate", "bool"),
+    ("ip", "isLoopback", "bool"),
+    ("cidr", "network", "ip"),
+    ("cidr", "last", "ip"),
+    ("cidr", "prefix", "int"),
+    ("cidr", "size", "any"),
+    ("hex", "bytes", "int"),
+    ("slug", "words", "list"),
+    ("semver", "major", "int"),
+    ("semver", "minor", "int"),
+    ("semver", "patch", "int"),
+    ("semver", "prerelease", "string"),
     ("money", "currency", "string"),
     ("money", "amount", "float"),
     ("duration", "ms", "int"),
@@ -244,6 +257,7 @@ pub enum Val {
     Handle(String),
     Email(String),
     Uuid(Text),
+    Native(Domain),
     Path(String),
 }
 
@@ -471,6 +485,7 @@ impl Val {
             Email(_) => "email",
             Handle(_) => "handle",
             Uuid(_) => "uuid",
+            Native(n) => n.ty(),
             Path(_) => "filePath",
         }
     }
@@ -531,11 +546,17 @@ impl Val {
         match (ty, self) {
             ("float", Int(n)) => Ok(Float(n as f64)),
             ("string", Uuid(s)) => Ok(Str(s)),
+            ("string", Native(n)) => Ok(Str(n.text())),
+            ("port", Int(n)) => Ok(Native(Domain::port(n)?)),
+            ("int", Native(Domain::Port(n))) => Ok(Int(n.into())),
             ("string", v @ (Email(_) | Handle(_) | Path(_) | Money(..) | Duration(_))) => {
                 Ok(Str(v.checked_text()?.into()))
             }
             (_, Str(s)) if s.len() > MAX_BYTES => Err(LIMIT.into()),
             ("uuid", Str(s)) => Ok(Uuid(uuid(s)?)),
+            (kind, Str(s)) if crate::domain::TYPES.contains(&kind) => {
+                Ok(Native(Domain::parse(kind, &s)?))
+            }
             ("email", Str(s)) => {
                 let e = crate::email::Email::parse(&s)?;
                 Ok(Email(format!(
@@ -602,6 +623,7 @@ impl Val {
         }
         match self {
             Str(s) | Uuid(s) => out.push(s),
+            Native(n) => out.push(&n.text()),
             Email(s) | Handle(s) | Path(s) => out.push(s),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
             Null => out.push("null"),
@@ -699,6 +721,11 @@ impl Val {
             }
             (Float(_), Int(_)) => r.compare(self).map(Ordering::reverse),
             (Money(c, a), Money(d, b)) if c == d => Some(a.cmp(b)),
+            (Native(a), Native(b)) => a.compare(b),
+            (Native(a), Str(b)) => a.compare(&Domain::parse(a.ty(), b).ok()?),
+            (Str(_), Native(_)) => r.compare(self).map(Ordering::reverse),
+            (Native(Domain::Port(n)), Int(m)) => Some(i64::from(*n).cmp(m)),
+            (Int(_), Native(Domain::Port(_))) => r.compare(self).map(Ordering::reverse),
             (Str(a), Str(b)) | (Uuid(a), Uuid(b)) => Some(a.cmp(b)),
             (Str(_), Uuid(_)) => self.clone().coerce("uuid").ok()?.compare(r),
             (Uuid(_), Str(_)) => r.compare(self).map(Ordering::reverse),
@@ -709,6 +736,7 @@ impl Val {
 
     fn equals(&self, r: &Self) -> bool {
         match (self, r) {
+            (Native(_), _) | (_, Native(_)) => self.compare(r) == Some(Ordering::Equal),
             (Str(_), Email(_) | Handle(_) | Uuid(_) | Money(..) | Path(_) | Duration(_)) => {
                 self.clone().coerce(r.ty()).as_ref() == Ok(r)
             }
@@ -738,7 +766,7 @@ impl Val {
                 }));
             }
             "??" => return Ok(if self == Null { right } else { self }),
-            "in" => return right.method("contains", vec![self]),
+            "in" => return crate::domain::call(right, "contains", vec![self]),
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
                 let mut s = self.checked_text()?;
                 right.append_text(&mut s, LIMIT)?;
@@ -747,6 +775,11 @@ impl Val {
             _ => {}
         }
         match (self, op, right) {
+            (Native(Domain::Ip(ip)), "+", Int(n)) | (Int(n), "+", Native(Domain::Ip(ip))) => {
+                Domain::offset(ip, n.into())
+            }
+            (Native(Domain::Ip(ip)), "-", Int(n)) => Domain::offset(ip, -i128::from(n)),
+            (Native(Domain::Ip(a)), "-", Native(Domain::Ip(b))) => Domain::distance(a, b),
             (Bool(a), "and" | "&&", Bool(b)) => Ok(Bool(a && b)),
             (Bool(a), "or" | "||", Bool(b)) => Ok(Bool(a || b)),
             (Int(a), ".." | "..=", Int(b)) => {
@@ -839,6 +872,7 @@ impl Val {
 
     pub fn field(&self, name: &str) -> ValueResult {
         match (self, name) {
+            (Native(n), _) => n.field(name),
             (Email(s), "domain" | "local") => {
                 let (local, domain) = s.split_once('@').ok_or("KS_EMAIL")?;
                 Ok(Str(if name == "local" { local } else { domain }.into()))

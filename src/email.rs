@@ -1,5 +1,4 @@
 // ASCII subset of the pinned KScript EmailAddress contract.
-pub const FIELDS: [&str; 2] = ["local", "domain"];
 
 pub struct Email {
     local: String,
