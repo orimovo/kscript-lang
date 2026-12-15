@@ -16,6 +16,10 @@ use frontend::catalog;
 use serde_json::{Value, json};
 use std::{env, fs, path::Path, process::ExitCode};
 
+#[cfg(feature = "stats_alloc")]
+#[global_allocator]
+static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
+
 const COMMANDS: &[&str] = &[
     "context",
     "describe",
@@ -132,7 +136,16 @@ fn command(args: &[String]) -> Result<Value> {
         ),
         "build" | "emit-rust" => emit(action, extra, native::emit(&compiled.program)?),
         "bench" => {
+            #[cfg(feature = "stats_alloc")]
+            let region = stats_alloc::Region::new(HEAP);
             let expected = run()?;
+            #[cfg(feature = "stats_alloc")]
+            let heap = {
+                let stats = region.change();
+                json!({"allocations":stats.allocations,"reallocations":stats.reallocations,"bytes":stats.bytes_allocated})
+            };
+            #[cfg(not(feature = "stats_alloc"))]
+            let heap = Value::Null;
             let mut samples = vec![];
             for _ in 0..9 {
                 let t = std::time::Instant::now();
@@ -144,7 +157,7 @@ fn command(args: &[String]) -> Result<Value> {
             }
             samples.sort_unstable();
             Ok(
-                json!({"medianNs":samples[4],"samplesNs":samples,"output":expected,"modules":modules.len()}),
+                json!({"heap":heap,"medianNs":samples[4],"samplesNs":samples,"output":expected,"modules":modules.len()}),
             )
         }
         _ => Err(usage()),

@@ -1,0 +1,10 @@
+let contact: email = "Joan@Example.COM"
+let price = GBP19.50
+let duration = 5m
+let user = @Joan
+let slots = [1, 2, 3]
+var line = ""
+for i in 0..10000 {
+    line = "{i}: {user} {contact} {duration} {price} {slots} ✓"
+}
+echo line
