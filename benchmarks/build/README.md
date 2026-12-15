@@ -33,3 +33,11 @@ During warmup the probe splits the non-host [emitter](../../src/native.rs) outpu
 Compare `linked` with `kscript` and `go` directly. Adding its two nested timings would count work twice. Parsing is only one part of `emit_rust`. A grammar change that leaves the generated Rust unchanged can only affect a fraction of that time. Compare execution time and executable bytes too, since splitting crates may affect optimisation.
 
 The archive lives in a private temporary directory for one run. A change to its digest or the runtime source stops the probe. A production cache would need a trusted origin, a key covering toolchain, target, flags, source and runtime ABI, and tests for invalidation and reproducibility. This experiment covers a single trusted fixture with no host operations and leaves the compiler unchanged.
+
+## Measure edited sessions
+
+```sh
+python3 -B benchmarks/build/session.py --kscript target/release/kscript > session.json
+```
+
+The [session probe](session.py) executes the installed build protocol. It times the first build including process creation, the same five changes to ID values as the main probe, and a final changed expression that doubles the checksum. It requires a cache hit for all five operand edits and a miss for the structural change. Go runs its ordinary cached build for each input. Every output is executed and validated. Timed execution rotates the edited executables in 30 pairs. Report first and structural builds separately alongside the five-sample median. Warm toolchain caches and an active KScript session do not measure cold installation or a fresh KScript process per edit.

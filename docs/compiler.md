@@ -138,3 +138,17 @@ The next steps for the team issue tracker are live services. A user creates a ty
 The parser, editor and resolver handle untrusted input. [Rust ownership](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html) supports enforcing object lifetimes during compilation. Forbid unsafe code in the prototype crate and generated application. Review dependencies and any future backend boundary separately. Memory safety alone cannot enforce package permissions or protect against resource exhaustion.
 
 C++ offers direct access to the [LLVM C++ APIs](https://llvm.org/docs/ProgrammersManual.html). Keep the backend replaceable and measure binding maintenance, compilation latency, debugging and generated application performance before choosing a permanent integration. The current Rust source emitter is a reversible experiment for general scripts and the isolated copy case. It leaves the direct LLVM decision open.
+
+## Native build sessions
+
+`kscript build app.kscript --out app` makes a fully optimized one-shot executable. On Linux x64 you can append `--target x86_64-unknown-linux-musl` for a static Linux executable when that Rust target is installed. The KScript installer and ordinary script execution need no Rust toolchain.
+
+For an editor or watcher, start one `kscript build app.kscript --session` process and send a JSON object per line on standard input. Each line requests a fresh output path. Wait for its one-line JSON result before updating sources for the next build. Close input to end the session.
+
+```sh
+printf '%s\n' '{"out":"app-1"}' '{"out":"app-2"}' | kscript build app.kscript --session
+```
+
+The first result has `reused: false`. Each request reloads all files, checks the module graph and optional lock, and lowers the checked program. The compiler separates the integer and text operands it can safely substitute into a small link unit. It hashes the remaining generated Rust, including every guard, embedded constant, refinement, host configuration and operation. When this matches the previous native image and that archive still has its original SHA-256, it compiles and links only the operand unit. The executable is self-contained and reports `reused: true` in the build response. Some constant changes alter optimized code and trigger a full rebuild. The separate copy experiment always rebuilds.
+
+Choose `--target`, `--env` and `--locked` at launch, in that order. Each request accepts only `out`, with a maximum line size of 64 KiB. Build failures return a diagnostic and leave existing executables alone. Use trusted compiler tools and a private temporary directory. The process creates a new workspace, keeps one archive, never imports another session's cache and cleans up on normal exit. Restart it after changing the build toolchain. An abrupt process kill can leave temporary files. The process listens on no network port and never runs the output. See the [session tests](../tests/build_session.rs).

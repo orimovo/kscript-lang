@@ -67,7 +67,7 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib add PACKAGE, lib get [--omit=LABEL,...], test [FILE|DIR], ide install, new --app DIR, new --web DIR (host), build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--exec ABSOLUTE_FILE] [--connect IP:PORT] [--listen 127.0.0.1:PORT | --listen-public IPV4:PORT] [--serve [--workers 1..32]]."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib add PACKAGE, lib get [--omit=LABEL,...], test [FILE|DIR], ide install, new --app DIR, new --web DIR (host), build FILE (--out PATH | --session) [--target x86_64-unknown-linux-musl] [--locked], complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--exec ABSOLUTE_FILE] [--connect IP:PORT] [--listen 127.0.0.1:PORT | --listen-public IPV4:PORT] [--serve [--workers 1..32]]."})
 }
 
 fn host_call(module: &modules::Module) -> bool {
@@ -316,17 +316,85 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         _ => Err(usage()),
     }
 }
+// A request is a single JSON object with only an output path. The caller
+// controls the input module and deployment policy once on the command line.
+fn build_session(file: &str, environment: &str, locked: bool, musl: bool) -> Result<ExitCode> {
+    use std::io::{BufRead, Read, Write};
+    let mut session = backend::Session::new(musl);
+    let mut request = |line: &str| -> Result<Value> {
+        let payload: Value = serde_json::from_str(line).map_err(|_| usage())?;
+        let out = payload
+            .as_object()
+            .filter(|m| m.len() == 1)
+            .and_then(|m| m.get("out"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(usage)?;
+        let modules = modules::load(Path::new(file), environment != "prod")?;
+        modules::lock(&modules, false, locked)?;
+        let error = |message: String| json!({"code":"KS_BUILD","message":message});
+        let target = Path::new(out);
+        let reused = if host_call(&modules[0]) {
+            let source = frontend::parse(&modules[0].source)?.lower()?.rust_source();
+            backend::build(&source, target, musl).map_err(error)?;
+            false
+        } else {
+            let compiled = compiler::compile(&modules)?;
+            let (image, entry) = native::split(&compiled.program)?;
+            session.build(&image, &entry, target).map_err(error)?
+        };
+        Ok(json!({"executable":out,"reused":reused}))
+    };
+    let mut input = std::io::stdin().lock();
+    let mut stdout = std::io::stdout().lock();
+    let io_error = |_| json!({"code":"KS_BUILD_IO"});
+    loop {
+        let mut line = String::new();
+        let bytes = input
+            .by_ref()
+            .take(65537)
+            .read_line(&mut line)
+            .map_err(io_error)?;
+        if bytes == 0 {
+            return Ok(ExitCode::SUCCESS);
+        }
+        if bytes > 65536 {
+            return Err(usage());
+        }
+        let reply = match request(&line) {
+            Ok(data) => json!({"schemaVersion":1,"result":data}),
+            Err(diag) => json!({"schemaVersion":1,"diagnostics":[diag]}),
+        };
+        writeln!(stdout, "{reply}")
+            .and_then(|_| stdout.flush())
+            .map_err(io_error)?;
+    }
+}
+
+fn build_target(args: &[String]) -> (&[String], bool) {
+    if let [rest @ .., flag, target] = args
+        && flag == "--target"
+        && target == "x86_64-unknown-linux-musl"
+        && cfg!(all(target_os = "linux", target_arch = "x86_64"))
+    {
+        (rest, true)
+    } else {
+        (args, false)
+    }
+}
+
 fn emit(action: &str, args: &[String], source: String) -> Result<Value> {
     if action == "emit-rust" {
         return Ok(json!({"source":source}));
     }
+    let (args, musl) = build_target(args);
     let [flag, out] = args else {
         return Err(usage());
     };
     if flag != "--out" {
         return Err(usage());
     }
-    backend::build(&source, Path::new(out))
+    backend::build(&source, Path::new(out), musl)
         .map_err(|message| json!({"code":"KS_BUILD","message":message}))?;
     Ok(json!({"executable":out}))
 }
@@ -461,6 +529,15 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "testing")]
     let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");
     let environment = environment(&mut args)?;
+    if let [action, file, options @ ..] = args.as_slice()
+        && action == "build"
+    {
+        let locked = options.last().is_some_and(|s| s == "--locked");
+        let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
+        if flags == ["--session"] {
+            return build_session(file, environment, locked, musl);
+        }
+    }
     #[cfg(feature = "testing")]
     if args.first().is_some_and(|s| s == "test") {
         if environment == "prod" && !implicit {

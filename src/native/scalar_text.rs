@@ -21,6 +21,7 @@ pub(super) fn emit(
     pc: usize,
     blocks: &BTreeSet<usize>,
     pure: bool,
+    operands: &mut super::Operands,
 ) -> Option<String> {
     use Op::*;
     let ops = &p.bodies[id].ops;
@@ -163,12 +164,12 @@ pub(super) fn emit(
         let d = stack.len();
         peak = peak.max(d);
         let (kind, rhs) = match op {
-            Int(n) => (Kind::Int, format!("{n}i64")),
+            Int(n) => (Kind::Int, operands.int(n)),
             String(k) => {
                 if name(k).len() > 256 {
                     return None;
                 }
-                (Kind::Text, format!("{:?}", name(k)))
+                (Kind::Text, operands.text(p, k))
             }
             Load(i) => {
                 let kind = if let Some(&k) = temps.get(&i) {

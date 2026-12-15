@@ -7,6 +7,84 @@ use std::{collections::BTreeSet, fmt::Write};
 mod scalar_text;
 
 pub fn emit(program: &Program) -> crate::Result<String> {
+    generate(program, &mut Operands::default())
+}
+
+// Only actual operands go in the link unit. Guards, unrolling decisions,
+// refinements, instruction ordering and host policy stay in the image.
+// Never parse or rewrite arbitrary generated Rust to discover constants.
+#[derive(Default)]
+struct Operands {
+    separate: bool,
+    ints: Vec<i64>,
+    strings: Vec<usize>,
+}
+
+impl Operands {
+    fn int(&mut self, n: i64) -> String {
+        if !self.separate {
+            return format!("{n}i64");
+        }
+        let slot = self.ints.len();
+        self.ints.push(n);
+        format!("integers[{slot}]")
+    }
+
+    fn text(&mut self, p: &Program, k: usize) -> String {
+        if !self.separate {
+            return format!("{:?}", p.strings[k]);
+        }
+        let slot = self.strings.len();
+        self.strings.push(k);
+        format!("strings[{slot}]")
+    }
+
+    // Discard operands produced by unsuccessful speculative lowerings.
+    fn attempt<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let sizes = (self.ints.len(), self.strings.len());
+        let result = f(self);
+        if result.is_none() {
+            self.ints.truncate(sizes.0);
+            self.strings.truncate(sizes.1);
+        }
+        result
+    }
+}
+
+pub fn split(program: &Program) -> crate::Result<(String, String)> {
+    let mut operands = Operands {
+        separate: true,
+        ..Default::default()
+    };
+    let mut image = generate(program, &mut operands)?;
+    let (n, m) = (operands.ints.len(), operands.strings.len());
+    writeln!(
+        image,
+        r#"
+type Numbers = &'static [i64; {n}];
+type Strings = &'static [&'static str; {m}];
+static INPUTS: std::sync::OnceLock<(Numbers, Strings)> = std::sync::OnceLock::new();
+pub fn start(numbers: Numbers, strings: Strings) {{
+    assert!(INPUTS.set((numbers,strings)).is_ok());
+    main();
+}}"#
+    )
+    .unwrap();
+    let mut entry = format!(
+        "#![forbid(unsafe_code)]\nfn main() {{ kscript_image::start(&{:?}, &[",
+        operands.ints
+    );
+    for k in operands.strings {
+        write!(entry, "{:?},", program.strings[k]).unwrap();
+        if entry.len() + image.len() > 16 * 1024 * 1024 {
+            return Err(json!({"code":"KS_NATIVE_LIMIT","message":"Generated program too large"}));
+        }
+    }
+    entry.push_str("]); }\n");
+    Ok((image, entry))
+}
+
+fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
         "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
     );
@@ -115,6 +193,9 @@ pub fn emit(program: &Program) -> crate::Result<String> {
             "fn f{id}(s:&mut State,base:usize)->Result<(),String>{{ let mut block=0usize;"
         )
         .unwrap();
+        if operands.separate {
+            source.push_str("let &(integers,strings)=INPUTS.get().unwrap();\n");
+        }
         // Consider complete basic blocks only. A deadline or a jump into the
         // middle of the loop disallows reusing earlier iterations.
         let mut periodic = std::collections::BTreeMap::new();
@@ -150,16 +231,21 @@ pub fn emit(program: &Program) -> crate::Result<String> {
                         p.counter, p.bound, p.acc, p.steps, p.period, p.slope, p.subtract).unwrap();
                 }
                 let pure = setup.is_empty();
-                if let Some(batch) = range_batch(program, id, pc, &blocks, pure) {
+                if let Some(batch) =
+                    operands.attempt(|o| range_batch(program, id, pc, &blocks, pure, o))
+                {
                     source.push_str(&batch);
                 } else if !periodic.contains_key(&pc)
-                    && let Some(batch) = scalar_text::emit(program, id, pc, &blocks, pure)
+                    && let Some(batch) =
+                        operands.attempt(|o| scalar_text::emit(program, id, pc, &blocks, pure, o))
                 {
                     source.push_str(&batch);
                 }
             }
             terminates = matches!(op, Op::Return | Op::Jump(_) | Op::Halt);
-            if let Some((code, end)) = scalar_assignment(program, id, pc, &blocks) {
+            if let Some((code, end)) =
+                operands.attempt(|o| scalar_assignment(program, id, pc, &blocks, o))
+            {
                 source.push_str(&code);
                 pc = end + 1;
             } else if let [Op::Load(receiver), Op::Load(index), Op::Index, ..] = &body.ops[pc..]
@@ -177,7 +263,7 @@ pub fn emit(program: &Program) -> crate::Result<String> {
                 if matches!(op, Op::LocalField(..)) {
                     writeln!(source, "s.tick({id},{pc})?;").unwrap();
                 }
-                instruction(&mut source, program, op);
+                instruction(&mut source, program, op, operands);
                 pc += 1;
             }
             if source.len() > 16 * 1024 * 1024 {
@@ -207,6 +293,7 @@ fn scalar_assignment(
     id: usize,
     pc: usize,
     blocks: &BTreeSet<usize>,
+    operands: &mut Operands,
 ) -> Option<(String, usize)> {
     use Op::*;
     let ops = &p.bodies[id].ops;
@@ -224,6 +311,7 @@ fn scalar_assignment(
         return None;
     }
     let mut run = Scalars {
+        operands,
         code: "{\n".into(),
         depth: 0,
         batch: None,
@@ -233,7 +321,8 @@ fn scalar_assignment(
     Some((run.code, end))
 }
 
-struct Scalars {
+struct Scalars<'a> {
+    operands: &'a mut Operands,
     code: String,
     depth: usize,
     batch: Option<Batch>,
@@ -257,6 +346,7 @@ fn range_batch(
     pc: usize,
     blocks: &BTreeSet<usize>,
     no_host: bool,
+    operands: &mut Operands,
 ) -> Option<String> {
     use Op::*;
     let ops = &p.bodies[id].ops;
@@ -282,6 +372,7 @@ fn range_batch(
         begin += 1;
     }
     let mut run = Scalars {
+        operands,
         code: std::string::String::new(),
         depth: 0,
         batch: Some(Batch {
@@ -373,7 +464,7 @@ fn range_batch(
     Some(out)
 }
 
-impl Scalars {
+impl Scalars<'_> {
     // t0, t1, ... are virtual stack entries. A failed integer extraction is
     // reported at the consuming operator, just as for a normal Load.
     fn expression(
@@ -395,8 +486,8 @@ impl Scalars {
                 writeln!(self.code, "s.tick_at({id},{pc},{d})?;").unwrap();
             }
             let rhs = match ops[pc] {
-                Int(n) if self.batch.is_some() => format!("{n}i64"),
-                Int(n) => format!("Some({n}i64)"),
+                Int(n) if self.batch.is_some() => self.operands.int(n),
+                Int(n) => format!("Some({})", self.operands.int(n)),
                 Load(i) if leaf => format!("arg{i}"),
                 Load(i) => {
                     if let Some(batch) = &mut self.batch {
@@ -501,15 +592,16 @@ fn checked_method(op: Op) -> &'static str {
     }
 }
 
-fn instruction(code: &mut String, p: &Program, op: Op) {
+fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) {
     use Op::*;
     let string = |i: usize| format!("{:?}", p.strings[i]);
     let text = match op {
+        Int(n) if operands.separate => format!("Val::Int({})", operands.int(n)),
         Int(n) => format!("Val::Int({n})"),
         Float(n) => format!("Val::Float({n:?})"),
         Null => "Val::Null".into(),
         Bool(b) => format!("Val::Bool({b})"),
-        String(i) => format!("Val::Str(values::Text::literal({}))", string(i)),
+        String(i) => format!("Val::Str(values::Text::literal({}))", operands.text(p, i)),
         Literal(i) => format!("Val::literal({})?", string(i)),
         Load(i) => format!("s.locals[base+{i}].clone()"),
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
