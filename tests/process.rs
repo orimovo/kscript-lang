@@ -234,7 +234,27 @@ if mode == "ok" {
                 }
                 scope.spawn(move || {
                     let start = Instant::now();
-                    let output = command.output().unwrap();
+                    // A Windows grandchild can inherit the test runner's own
+                    // capture pipes. Measure the CLI's exit independently of
+                    // EOF on those outer pipes. The helper's two inner pipes
+                    // must still be drained under the original host deadline.
+                    let output = if cfg!(windows) && mode == "inherit" {
+                        let directory = command.get_current_dir().unwrap();
+                        let stdout = directory.join(format!("out-{vm}"));
+                        let stderr = directory.join(format!("err-{vm}"));
+                        let status = command
+                            .stdout(fs::File::create(&stdout).unwrap())
+                            .stderr(fs::File::create(&stderr).unwrap())
+                            .status()
+                            .unwrap();
+                        std::process::Output {
+                            status,
+                            stdout: fs::read(stdout).unwrap(),
+                            stderr: fs::read(stderr).unwrap(),
+                        }
+                    } else {
+                        command.output().unwrap()
+                    };
                     assert!(
                         start.elapsed() < Duration::from_secs(10),
                         "{mode}: {command:?}"

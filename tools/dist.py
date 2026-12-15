@@ -116,7 +116,9 @@ def setup(bin_dir, dest, production):
     with tempfile.TemporaryDirectory() as directory:
         test = Path(directory) / ("verify" + EXE)
         subprocess.run([*flags, "--test", "-o", test], env=env, check=True)
-        subprocess.run([test], env=env, check=True, timeout=90)
+        # Staging tests launch fresh executables. A parallel fork can briefly
+        # inherit another test's open writer and make exec fail with ETXTBSY.
+        subprocess.run([test, "--test-threads=1"], env=env, check=True, timeout=90)
     subprocess.run([*flags, "-Copt-level=s", "-Cstrip=symbols", "-o", dest], env=env, check=True)
     print(f"{sha256(dest.read_bytes()).hexdigest()}  {dest.name}")
 
