@@ -1,6 +1,6 @@
 // Shared value and effect checks for both execution backends.
 use crate::gc::Shared;
-use crate::values::{MAX_BYTES, TextOutput, Val};
+use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment};
 use std::collections::BTreeMap;
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
@@ -64,18 +64,39 @@ pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
 // Render short joins into a stack buffer. Spill once on larger output.
 // No fragment is split across buffers or UTF-8 code points.
 struct JoinBuffer {
-    bytes: [u8; 128],
+    bytes: [u8; JOIN_BYTES],
     len: usize,
     spill: String,
 }
 
 impl JoinBuffer {
+    // A signed 64-bit decimal, including the sign, fits in 20 bytes.
+    // Keep the spill path on the ordinary bounded formatter.
+    fn push_integer(&mut self, n: i64) -> bool {
+        let mut digits = [0; 20];
+        let mut start = digits.len();
+        let mut value = n.unsigned_abs();
+        loop {
+            start -= 1;
+            digits[start] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        if n < 0 {
+            start -= 1;
+            digits[start] = b'-';
+        }
+        self.push_short(&digits[start..])
+    }
+
     fn push_short(&mut self, s: &[u8]) -> bool {
         let end = self.len + s.len();
         if end > self.bytes.len() || !self.spill.is_empty() {
             return false;
         }
-        self.bytes[self.len..end].copy_from_slice(s);
+        copy_fragment(&mut self.bytes[self.len..end], s);
         self.len = end;
         true
     }
@@ -102,27 +123,27 @@ impl TextOutput for JoinBuffer {
     }
 }
 
-impl std::fmt::Write for JoinBuffer {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        self.push_checked(s).map_err(|_| std::fmt::Error)
-    }
-}
 pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
+    let start = stack.len().checked_sub(n).ok_or("KS_STACK")?;
+    let operands = stack.drain(start..);
     let mut result = JoinBuffer {
-        bytes: [0; 128],
+        bytes: [0; JOIN_BYTES],
         len: 0,
         spill: String::new(),
     };
-    for v in stack.drain(stack.len() - n..) {
-        use std::fmt::Write;
-        match v {
-            Val::Str(s) | Val::Handle(s) if result.push_short(s.as_bytes()) => (),
-            Val::Email(s) | Val::Path(s) if result.push_short(s.as_bytes()) => (),
-            Val::Int(n) => write!(result, "{n}").map_err(|_| LIMIT)?,
-            _ => v.append_text(&mut result, LIMIT)?,
+    for v in operands.as_slice() {
+        let appended = match v {
+            Val::Str(s) | Val::Handle(s) | Val::Email(s) | Val::Path(s) | Val::Uuid(s) => {
+                result.push_short(s.as_bytes())
+            }
+            Val::Int(n) => result.push_integer(*n),
+            _ => false,
+        };
+        if !appended {
+            v.append_text(&mut result, LIMIT)?;
         }
     }
-    Ok(Val::Str(result.text().into()))
+    Ok(Val::Str(Text::joined(result.text())))
 }
 pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
     if matches!(value, Val::Null | Val::Bool(false)) {
@@ -193,10 +214,31 @@ mod tests {
     #[test]
     fn join_preserves_operands_below_the_stack_slice() {
         let mut stack = vec![Int(42)];
+        assert_eq!(join(&mut stack, usize::MAX), Err("KS_STACK".into()));
         assert_eq!(join(&mut stack, 0), Ok(Str("".into())));
         stack.extend([Str("".into()), Int(i64::MIN), Str("".into())]);
         assert_eq!(join(&mut stack, 3), Ok(Str(i64::MIN.to_string().into())));
         assert_eq!(stack, [Int(42)]);
+    }
+
+    #[test]
+    fn joined_integers_match_the_formatter_before_and_after_spill() {
+        for n in [i64::MIN, -100, -9, -1, 0, 9, 10, 100, i64::MAX] {
+            let digits = n.to_string();
+            for len in [
+                0,
+                JOIN_BYTES - digits.len(),
+                JOIN_BYTES - digits.len() + 1,
+                JOIN_BYTES + 1,
+            ] {
+                let prefix = "x".repeat(len);
+                let mut stack = vec![Str(prefix.as_str().into()), Int(n)];
+                assert_eq!(
+                    join(&mut stack, 2),
+                    Ok(Str(format!("{prefix}{digits}").into()))
+                );
+            }
+        }
     }
 
     #[test]

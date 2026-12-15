@@ -98,6 +98,29 @@ echo "{empty}{empty}"
 }
 
 #[test]
+fn repeated_joins_preserve_aliases_and_unicode_lengths() {
+    parity(
+        r#"
+let prefix = "🦀🦀🦀🦀🦀"
+var line = "{prefix}/00"
+let saved = [line]
+let path: filePath = line
+for i in 100..110 {
+    line = "{prefix}{i}"
+}
+let price = KWD1.001
+let address: email = "LongName@EXAMPLE-DOMAIN.COM"
+echo "{saved[0]} {line} {path.name} {line.length}"
+echo "{address} {price} {address.domain} {price.currency}"
+"#,
+        Ok(concat!(
+            "🦀🦀🦀🦀🦀/00 🦀🦀🦀🦀🦀109 00 8\n",
+            "LongName@example-domain.com KWD 1.001 example-domain.com KWD"
+        )),
+    );
+}
+
+#[test]
 fn interpolation_workloads() {
     parity(
         include_str!("../examples/bench/interpolate.kscript"),

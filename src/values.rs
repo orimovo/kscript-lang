@@ -3,6 +3,7 @@ use crate::{domain::Domain, gc::Shared};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
+use std::rc::Rc;
 
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
@@ -228,6 +229,47 @@ fn accepts_method(kind: &str, name: &str, arity: usize) -> bool {
 // Immutable UTF-8. Keep short strings in the space already required by
 // a money value and share larger strings between locals, calls and lists.
 const INLINE: usize = 22;
+pub(crate) const JOIN_BYTES: usize = 128;
+
+// Small variable-length copies are costly on musl. The fixed-width copies
+// overlap with identical bytes. Decode UTF-8 only after copying both ends.
+#[inline]
+pub(crate) fn copy_fragment(dst: &mut [u8], src: &[u8]) {
+    #[inline]
+    fn edges<const N: usize>(dst: &mut [u8], src: &[u8]) {
+        let last = src.len() - N;
+        dst[..N].copy_from_slice(&src[..N]);
+        dst[last..].copy_from_slice(&src[last..]);
+    }
+    let dst = &mut dst[..src.len()];
+    match src.len() {
+        0 => (),
+        1 => dst[0] = src[0],
+        2..=3 => edges::<2>(dst, src),
+        4..=7 => edges::<4>(dst, src),
+        8..=15 => edges::<8>(dst, src),
+        16..=31 => edges::<16>(dst, src),
+        _ => dst.copy_from_slice(src),
+    }
+}
+
+// Keep at most one short join allocation per worker. A live alias prevents
+// recycling, and the spare never retains text from a previous request.
+thread_local! {
+    static SPARE: std::cell::Cell<Option<Rc<[u8]>>> = const { std::cell::Cell::new(None) };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Joined(Rc<[u8]>);
+
+impl Drop for Joined {
+    fn drop(&mut self) {
+        if let Some(bytes) = Rc::get_mut(&mut self.0) {
+            bytes.fill(0);
+            let _ = SPARE.try_with(|slot| slot.set(Some(self.0.clone())));
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Text(Storage);
@@ -242,14 +284,15 @@ impl PartialEq for Text {
 #[derive(Clone, Debug, PartialEq)]
 enum Storage {
     Inline(u8, [u8; INLINE]),
-    Shared(std::rc::Rc<str>),
+    Shared(Rc<str>),
     Static(&'static str),
+    Joined(Joined),
 }
 
 // Long VM literals already have an interned allocation. Keep short values
 // inline so common string operands need no reference-count traffic.
-impl From<&std::rc::Rc<str>> for Text {
-    fn from(s: &std::rc::Rc<str>) -> Self {
+impl From<&Rc<str>> for Text {
+    fn from(s: &Rc<str>) -> Self {
         if s.len() <= INLINE {
             Self::from(s.as_ref())
         } else {
@@ -263,7 +306,7 @@ impl From<&str> for Text {
             return Self(Storage::Shared(s.into()));
         }
         let mut bytes = [0; INLINE];
-        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        copy_fragment(&mut bytes, s.as_bytes());
         Self(Storage::Inline(s.len() as u8, bytes))
     }
 }
@@ -275,6 +318,20 @@ impl From<String> for Text {
 }
 
 impl Text {
+    pub(crate) fn joined(s: &str) -> Self {
+        if s.len() <= INLINE || s.len() > JOIN_BYTES {
+            return s.into();
+        }
+        let bytes = match SPARE.take() {
+            Some(mut bytes) if bytes.len() == s.len() => {
+                copy_fragment(Rc::make_mut(&mut bytes), s.as_bytes());
+                bytes
+            }
+            _ => Rc::from(s.as_bytes()),
+        };
+        Self(Storage::Joined(Joined(bytes)))
+    }
+
     #[allow(dead_code)] // Called by standalone programs for compile-time constants.
     pub fn literal(s: &'static str) -> Self {
         Self(Storage::Static(s))
@@ -286,6 +343,7 @@ impl Text {
             Storage::Inline(len, bytes) => &bytes[..*len as usize],
             Storage::Shared(s) => s.as_bytes(),
             Storage::Static(s) => s.as_bytes(),
+            Storage::Joined(s) => &s.0,
         }
     }
 
@@ -335,6 +393,7 @@ impl std::ops::Deref for Text {
                 .expect("inline text is copied from a complete str"),
             Storage::Shared(s) => s,
             Storage::Static(s) => s,
+            Storage::Joined(s) => std::str::from_utf8(&s.0).expect("whole UTF-8 fragments"),
         }
     }
 }
@@ -348,13 +407,13 @@ pub enum Val {
     Str(Text),
     List(Shared<Vec<Val>>),
     Map(Shared<BTreeMap<String, Val>>),
-    Money(String, i64), // integer minor units
-    Duration(i64),      // fixed milliseconds
+    Money(Text, i64), // integer minor units
+    Duration(i64),    // fixed milliseconds
     Handle(Text),
-    Email(String),
+    Email(Text),
     Uuid(Text),
     Native(Domain),
-    Path(String),
+    Path(Text),
 }
 
 type ValueResult = Result<Val, String>;
@@ -429,7 +488,10 @@ fn money(text: &str) -> ValueResult {
     }
     let minor = n.checked_mul(unit / scale).ok_or(OVERFLOW)?;
     let minor = if num.starts_with('-') { -minor } else { minor };
-    Ok(Money(code, i64::try_from(minor).map_err(|_| OVERFLOW)?))
+    Ok(Money(
+        code.into(),
+        i64::try_from(minor).map_err(|_| OVERFLOW)?,
+    ))
 }
 
 fn duration(text: &str) -> ValueResult {
@@ -655,11 +717,14 @@ impl Val {
             }
             ("email", Str(s)) => {
                 let e = crate::email::Email::parse(&s)?;
-                Ok(Email(format!(
-                    "{}@{}",
-                    e.field("local").unwrap(),
-                    e.field("domain").unwrap()
-                )))
+                Ok(Email(
+                    format!(
+                        "{}@{}",
+                        e.field("local").unwrap(),
+                        e.field("domain").unwrap()
+                    )
+                    .into(),
+                ))
             }
             ("handle", Str(s)) => {
                 let text = s.trim();
@@ -683,9 +748,7 @@ impl Val {
                 let normalized = std::str::from_utf8(result).expect("validated ASCII handle");
                 Ok(Handle(normalized.into()))
             }
-            ("filePath", Str(s)) if !s.trim().is_empty() && !s.contains('\0') => {
-                Ok(Path(s.to_string()))
-            }
+            ("filePath", Str(s)) if !s.trim().is_empty() && !s.contains('\0') => Ok(Path(s)),
             ("money", Str(s)) => money(s.trim()),
             ("duration", Str(s)) => duration(s.trim()),
             ("duration", Int(n)) => Ok(Duration(n.checked_mul(1000).ok_or(OVERFLOW)?)),
@@ -726,9 +789,8 @@ impl Val {
             return Err(LIMIT.into());
         }
         match self {
-            Str(s) | Uuid(s) | Handle(s) => out.push(s),
+            Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) => out.push(s),
             Native(n) => out.push(&n.text()),
-            Email(s) | Path(s) => out.push(s),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
             Null => out.push("null"),
             Int(n) => out.format(format_args!("{n}")),
@@ -738,7 +800,7 @@ impl Val {
                 let scale = 10u64.pow(places as u32);
                 let mag = n.unsigned_abs();
                 let sign = if *n < 0 { "-" } else { "" };
-                out.format(format_args!("{code} {sign}{}", mag / scale))?;
+                out.format(format_args!("{} {sign}{}", code.as_str(), mag / scale))?;
                 if places > 0 {
                     out.format(format_args!(".{:0places$}", mag % scale))?;
                 }
@@ -989,7 +1051,7 @@ impl Val {
                 .and_then(|&b| char::from(b).to_digit(16))
                 .map(|version| Int(version.into()))
                 .ok_or_else(|| "KS_UUID".into()),
-            (Money(c, _), "currency") => Ok(Str(c.as_str().into())),
+            (Money(c, _), "currency") => Ok(Str(c.clone())),
             (Money(c, n), "amount") => finite(*n as f64 / 10u64.pow(digits(c)?) as f64),
             (Duration(n), "ms") => Ok(Int(*n)),
             (Duration(n), _) => finite(
@@ -1063,9 +1125,7 @@ impl Val {
             (Float(n), "round", _) => finite(n.round()),
             (Float(n), "floor", _) => finite(n.floor()),
             (Float(n), "ceil", _) => finite(n.ceil()),
-            (Email(s), _, _) => Str(s.into()).method(name, args),
-            (Handle(s), _, _) => Str(s).method(name, args),
-            (Uuid(s), _, _) => Str(s).method(name, args),
+            (Email(s) | Handle(s) | Uuid(s), _, _) => Str(s).method(name, args),
             (Str(s), "before" | "after", [Str(t)] | [Str(t), Bool(_)]) => {
                 let last = matches!(args.get(1), Some(Bool(true)));
                 Ok(Str(s.part(t, name == "before", last)))
@@ -1872,6 +1932,44 @@ mod tests {
             Int(9007199254740993).binary(">", Float(9007199254740992.)),
             Ok(Bool(true))
         );
+    }
+
+    #[test]
+    fn short_copies_cover_every_byte_without_touching_surrounding_text() {
+        let source = std::array::from_fn::<_, JOIN_BYTES, _>(|i| i as u8);
+        for n in 0..=JOIN_BYTES {
+            let mut dst = [255; JOIN_BYTES + 2];
+            copy_fragment(&mut dst[1..], &source[..n]);
+            assert_eq!(&dst[1..1 + n], &source[..n]);
+            assert_eq!(dst[0], 255);
+            assert!(dst[1 + n..].iter().all(|&b| b == 255));
+        }
+    }
+
+    #[test]
+    fn only_the_last_join_alias_releases_a_cleared_short_buffer() {
+        SPARE.set(None);
+        for len in [INLINE, INLINE + 1, JOIN_BYTES, JOIN_BYTES + 1] {
+            let source = "x".repeat(len - 4) + "🦀";
+            let text = Text::joined(&source);
+            let copy = text.clone();
+            drop(text);
+            assert!(SPARE.take().is_none());
+            assert_eq!(copy.as_str(), source);
+            drop(copy);
+            let spare = SPARE.take();
+            assert_eq!(spare.is_some(), (INLINE + 1..=JOIN_BYTES).contains(&len));
+            if let Some(bytes) = spare {
+                assert_eq!(bytes.len(), len);
+                assert!(bytes.iter().all(|&b| b == 0));
+                let address = bytes.as_ptr();
+                SPARE.set(Some(bytes));
+                let next = Text::joined(&"y".repeat(len));
+                assert_eq!(next.as_ptr(), address);
+                drop(next);
+                SPARE.set(None);
+            }
+        }
     }
 
     #[test]
