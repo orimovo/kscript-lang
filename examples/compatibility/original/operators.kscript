@@ -1,0 +1,10 @@
+// Adapted from samples/scripts/tests/language/expression-operators.test.kscript
+$price = 12
+$quantity = 3
+$delivery = 4
+echo $delivery + $quantity * $price
+echo ($delivery + $price) * $quantity
+echo 2 ** 3 ** 2
+echo (2 ** 3) ** 2
+echo -(2 ** 2)
+echo (-2) ** 2

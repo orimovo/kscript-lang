@@ -1,0 +1,66 @@
+{
+  "one-of": {
+    "source": "samples/scripts/tests/language/one-of-parameters.test.kscript",
+    "stdout": "4: added plan.png, told\n4: removed old.png\n5: removed old.png, told\n6: removed x.png, told\nada: stand up, now\nben: 5 minutes, lunch\ncy: call, 9am\n"
+  },
+  "recursion": {
+    "source": "samples/scripts/tests/language/recursion-and-scope.test.kscript",
+    "stdout": "10\n6\ntrue\nfalse\nfalse\ntrue\n"
+  },
+  "loops": {
+    "source": "samples/scripts/tests/language/control-flow.test.kscript",
+    "stdout": "1,3,5\n3,2,1\n"
+  },
+  "interpolation": {
+    "source": "samples/scripts/tests/language/fast-loops.test.kscript",
+    "stdout": "start-0-2-4\n3\nx0133\n"
+  },
+  "operators": {
+    "source": "samples/scripts/tests/language/expression-operators.test.kscript",
+    "stdout": "40\n48\n512\n64\n-4\n4\n"
+  },
+  "billing": {
+    "source": "samples/scripts/tests/language/money-literals.test.kscript",
+    "stdout": "GBP 1.00\nGBP\n12\nGBP 1.25\nJPY -3\nGBP 4.05\n"
+  },
+  "native-values": {
+    "source": "samples/scripts/tests/language/native-values.test.kscript",
+    "stdout": "Jo\nexample.com\njo at example.com\nGBP 10.00\n"
+  },
+  "settings": {
+    "source": "samples/scripts/tests/language/map-updates.test.kscript",
+    "stdout": "true\nfalse\n10\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\n"
+  },
+  "text": {
+    "source": "samples/scripts/tests/language/text-and-collection-helpers.test.kscript",
+    "stdout": "joan\nexample.com\narchive.tar\ngz\nno match\n3\ntoo many spaces\nHello|world|A|well-known|phrase\n"
+  },
+  "lists": {
+    "source": "samples/scripts/tests/language/text-and-collection-helpers.test.kscript",
+    "stdout": "9,7\n7,9,3\n1,2,2,3,3,4\n1,2,3,4\n"
+  },
+  "whole-sum": {
+    "source": "samples/scripts/tests/language/typed-loops.test.kscript",
+    "stdout": "9007199256739000\n"
+  },
+  "tour": {
+    "source": "samples/scripts/tour.kscript",
+    "stdout": "items\n3 21\ngreen\nJoan is 82\n"
+  },
+  "versions": {
+    "source": "docs/methods/semver.md",
+    "stdout": "1.5.0\n2.0.0\n1.4.2\n-1\n1\ntrue\nfalse\ntrue\n"
+  },
+  "addresses": {
+    "source": "docs/methods/ip.md",
+    "stdout": "true\nfalse\ntrue\nfalse\n4\n192.168.0.15\n"
+  },
+  "networks": {
+    "source": "docs/methods/cidr.md",
+    "stdout": "true\nfalse\n10.0.0.0\n10.255.255.255\n8\n16777216\n"
+  },
+  "hex": {
+    "source": "docs/methods/hex.md",
+    "stdout": "65408\n256\n1\n"
+  }
+}

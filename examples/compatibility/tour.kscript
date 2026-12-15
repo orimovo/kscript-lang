@@ -1,0 +1,17 @@
+let n = 3
+let name = 'Kyle'
+if n < 10 and name != '' { echo "{ n == 1 ? 'item' : 'items' }" }
+let price = 2.5
+let qty = 4
+var total = 0.0
+total = total + price * qty
+total += 1
+var x = 3
+x += 1
+x = 3
+total += price * qty
+echo "{ x } { total }"
+let colours = ['red', 'green', 'blue']
+echo colours[1]
+let person = { name: 'Joan', age: 82 }
+echo "{ person.name } is { person['age'] }"

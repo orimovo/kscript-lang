@@ -1,0 +1,14 @@
+// Adapted from samples/scripts/tests/language/map-updates.test.kscript
+$settings = { retries: null, alerts: false }
+echo $settings->get('retries', 3) == null
+echo $settings->get('alerts', true)
+echo $settings->get('limit', 10)
+echo $settings->has('retries')
+echo $settings->has('limit')
+$labels = { team: 'support' }
+$key = 'after-hours'
+$shift = $labels->set($key, true)
+echo $shift[$key]
+echo $labels->has($key)
+echo $shift->remove($key) == $labels
+echo $shift->has($key)

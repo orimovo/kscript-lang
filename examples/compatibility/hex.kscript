@@ -1,0 +1,5 @@
+let flag: hex = '0xFF80'
+echo flag->toNumber()
+let small: hex = 'ff'
+echo small->toNumber() + 1
+echo small.bytes

@@ -1,0 +1,27 @@
+// Adapted from samples/scripts/tests/language/recursion-and-scope.test.kscript
+fn total_branch(branch: map) {
+  $total = $branch.hours
+  for child in $branch.children {
+    $total += @total_branch($child)
+  }
+  return $total
+}
+
+fn even_count(n: int) {
+  if $n == 0 => return true
+  return @odd_count($n - 1)
+}
+
+fn odd_count(n: int) {
+  if $n == 0 => return false
+  return @even_count($n - 1)
+}
+
+
+$tree = { hours: 1, children: [{ hours: 4, children: [{ hours: 2, children: [] }] }, { hours: 3, children: [] }] }
+echo @total_branch($tree)
+echo @total_branch($tree.children[0])
+echo @even_count(0)
+echo @odd_count(0)
+echo @even_count(3)
+echo @odd_count(5)

@@ -1,0 +1,7 @@
+// Adapted from samples/scripts/tests/language/native-values.test.kscript
+$address: email = ' Jo@EXAMPLE.com '
+echo $address.local
+echo $address.domain
+echo $address->lower()->split('@')->join(' at ')
+$amounts: money[] = ['GBP 9.50', 'GBP 0.50']
+echo $amounts->total()->to_string()

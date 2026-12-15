@@ -1,0 +1,11 @@
+// Adapted from docs/methods/semver.md
+$current: semver = '1.4.2-beta.1'
+echo $current->bump('minor')
+echo $current->bump('major')
+echo $current->bump('patch')
+echo $current->compare('1.4.2')
+echo $current->compare('1.3.9')
+$installed: semver = '1.4.2'
+echo $installed->satisfies('^1.2.0')
+echo $installed->satisfies('~1.2')
+echo $installed->satisfies('<1.0.0 || 1.x')

@@ -1,0 +1,8 @@
+// Adapted from docs/methods/ip.md
+$visitor: ip = '192.168.0.12'
+echo $visitor->in('192.168.0.0/16')
+echo $visitor->in('10.0.0.0/8')
+echo $visitor.is_private
+echo $visitor.is_loopback
+echo $visitor.version
+echo $visitor + 3

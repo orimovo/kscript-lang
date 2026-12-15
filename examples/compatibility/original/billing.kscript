@@ -1,0 +1,9 @@
+// Adapted from samples/scripts/tests/language/money-literals.test.kscript
+fn credit_amount(balance: money, amount: money) => $balance + $amount
+$price = GBP1.0
+echo $price->to_string()
+echo $price.currency->to_string()
+echo GBP12.amount
+echo (GBP1.0 + GBP0.25)->to_string()
+echo (-JPY3)->to_string()
+echo @credit_amount(GBP4, amount: GBP0.05)->to_string()

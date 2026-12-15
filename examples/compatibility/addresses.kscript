@@ -1,0 +1,7 @@
+let visitor: ip = '192.168.0.12'
+echo visitor->in('192.168.0.0/16')
+echo visitor->in('10.0.0.0/8')
+echo visitor.isPrivate
+echo visitor.isLoopback
+echo visitor.version
+echo visitor + 3

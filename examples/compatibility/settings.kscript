@@ -1,0 +1,13 @@
+let settings = { retries: null, alerts: false }
+echo settings->get('retries', 3) == null
+echo settings->get('alerts', true)
+echo settings->get('limit', 10)
+echo settings->has('retries')
+echo settings->has('limit')
+let labels = { team: 'support' }
+let key = 'after-hours'
+let shift = labels->set(key, true)
+echo shift[key]
+echo labels->has(key)
+echo shift->remove(key) == labels
+echo shift->has(key)

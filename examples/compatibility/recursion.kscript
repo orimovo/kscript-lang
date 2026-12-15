@@ -1,0 +1,26 @@
+fn totalBranch(branch: map) {
+  var total = branch.hours
+  for child in branch.children {
+    total += totalBranch(child)
+  }
+  return total
+}
+
+fn evenCount(n: int) {
+  if n == 0 { return true }
+  return oddCount(n - 1)
+}
+
+fn oddCount(n: int) {
+  if n == 0 { return false }
+  return evenCount(n - 1)
+}
+
+
+let tree = { hours: 1, children: [{ hours: 4, children: [{ hours: 2, children: [] }] }, { hours: 3, children: [] }] }
+echo totalBranch(tree)
+echo totalBranch(tree.children[0])
+echo evenCount(0)
+echo oddCount(0)
+echo evenCount(3)
+echo oddCount(5)

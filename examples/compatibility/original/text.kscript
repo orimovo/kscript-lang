@@ -1,0 +1,9 @@
+// Adapted from samples/scripts/tests/language/text-and-collection-helpers.test.kscript
+echo 'joan@example.com'->before('@')
+echo 'joan@example.com'->after('@')
+echo 'archive.tar.gz'->before('.', last)
+echo 'archive.tar.gz'->after('.', last)
+echo 'no match'->after('#')
+echo 'a/b/c'->index_of('/', last)
+echo '  too   many    spaces '->squish()
+echo 'Hello, world! A well-known phrase.'->words()->join('|')

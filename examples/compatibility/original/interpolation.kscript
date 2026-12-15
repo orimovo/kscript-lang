@@ -1,0 +1,16 @@
+// Adapted from samples/scripts/tests/language/fast-loops.test.kscript
+$label = 'start'
+for i in 0..3 {
+  $label = "{ $label }-{ $i * 2 }"
+}
+
+$total = 0
+$parts = 'x'
+for i in 0..4 {
+  $total += $i % 3
+  $parts += "{ $total }"
+}
+
+echo $label
+echo $total
+echo $parts

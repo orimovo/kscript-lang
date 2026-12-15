@@ -1,0 +1,8 @@
+echo 'joan@example.com'->before('@')
+echo 'joan@example.com'->after('@')
+echo 'archive.tar.gz'->before('.', true)
+echo 'archive.tar.gz'->after('.', true)
+echo 'no match'->after('#')
+echo 'a/b/c'->indexOf('/', false, true)
+echo '  too   many    spaces '->squish()
+echo 'Hello, world! A well-known phrase.'->words()->join('|')

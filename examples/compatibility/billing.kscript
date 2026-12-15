@@ -1,0 +1,8 @@
+fn creditAmount(balance: money, amount: money) => balance + amount
+let price = GBP1.0
+echo price->toString()
+echo price.currency->toString()
+echo GBP12.amount
+echo (GBP1.0 + GBP0.25)->toString()
+echo (-JPY3)->toString()
+echo creditAmount(GBP4, amount: GBP0.05)->toString()

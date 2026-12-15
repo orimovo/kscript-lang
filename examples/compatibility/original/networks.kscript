@@ -1,0 +1,8 @@
+// Adapted from docs/methods/cidr.md
+$office: cidr = '10.0.0.0/8'
+echo $office->contains('10.20.30.40')
+echo $office->contains('192.168.0.1')
+echo $office.network
+echo $office.last
+echo $office.prefix
+echo $office.size

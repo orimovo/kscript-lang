@@ -1,0 +1,6 @@
+// Adapted from samples/scripts/tests/language/typed-loops.test.kscript
+$big = 9007199254740000
+for i in 0..2000 {
+  $big += $i
+}
+echo $big

@@ -1,0 +1,6 @@
+// Adapted from docs/methods/hex.md
+$flag: hex = '0xFF80'
+echo $flag->to_number()
+$small: hex = 'ff'
+echo $small->to_number() + 1
+echo $small.bytes
