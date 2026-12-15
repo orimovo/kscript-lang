@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 
 Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the [latest stable libraries](https://github.com/orimovo/kscript-libraries/releases/latest). Use `--production` or `-Production` for the minimal CLI without those downloads.
 
-The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.2` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
+The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.3` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
 
 The POSIX bootstrap can also run from a local file with curl or wget and a system SHA-256 tool. Windows uses PowerShell and system libraries. For a machine without these utilities, download and verify the appropriate `kscript-setup-OS-CPU-PROFILE` file on a trusted machine, transfer it and run it directly. Windows files end in `.exe`. On Unix mark the file executable using `chmod +x`. Linux builds currently target glibc. The OS and CPU must match.
 

@@ -9,7 +9,31 @@ fn reductions_and_checked_remainder_match_vm() {
     fs::create_dir(&temp).unwrap();
     let source = temp.join("case.kscript");
     let cli = env!("CARGO_BIN_EXE_kscript");
+    let nested = r#"type User with [handle] {
+  min: 2
+  not: [@blocked]
+}
+type Id with [int] { min: 1 }
+let users = ["@Leo","@AnNa"]
+let labels = ["猫","é🎸"]
+var total = 0
+for i in 0..12 {
+    let id: Id = i + 1
+    let key = i % 2
+    let user: User = users[key]
+    for j in 4..1 {
+        var label = user.name
+        let length = label.length
+        let col = j % 2
+        label = labels[col]
+        total += length + label.length + j + id
+    }
+}
+echo total"#;
+    let denied = nested.replace("@AnNa", "@blocked");
     for (i, (script, expected)) in [
+        (nested, "516"),
+        (denied.as_str(), "KS_REFINEMENT"),
         (
             r#"let rows = ["a|é!", "b|猫猫!", "c|🎸ab!", "d|Z", "e|!", "absent"]
 let expected = ["é", "猫猫", "🎸ab", "Z", "", "absent"]
@@ -85,6 +109,16 @@ echo total"#,
     {
         fs::write(&source, script).unwrap();
         if i == 0 {
+            let emitted = Command::new(cli).arg("emit-rust").arg(&source).output().unwrap();
+            let code: Value = serde_json::from_slice(&emitted.stdout).unwrap();
+            let body = code["result"]["source"].as_str().unwrap();
+            // The 49-op outer iteration includes one 27-op inner iteration.
+            // Add two more, a final header and three fused fields per pass.
+            assert!(body.contains("s.remaining/113"));
+            assert!(body.contains(".len() as i64"));
+            assert!(body.contains(".chars().count() as i64"));
+        }
+        if i == 2 {
             let emitted = Command::new(cli).arg("emit-rust").arg(&source).output().unwrap();
             let code: Value = serde_json::from_slice(&emitted.stdout).unwrap();
             let body = code["result"]["source"].as_str().unwrap();

@@ -27,7 +27,7 @@ pub(super) fn emit(
     let RangeEnd(counter, bound, exit) = ops[pc] else {
         return None;
     };
-    if exit <= pc + 3 || exit - pc > 64 || blocks.range(pc + 1..exit).next().is_some() {
+    if exit <= pc + 3 || exit - pc > 64 {
         return None;
     }
     let [body @ .., Clear(start, end), Advance(c, b, d), Jump(back)] = &ops[pc + 1..exit] else {
@@ -37,6 +37,104 @@ pub(super) fn emit(
     {
         return None;
     }
+    let mut steps = exit - pc;
+    let mut expanded = Vec::new();
+    let mut extra_guard = std::string::String::new();
+    let mut commit = std::string::String::new();
+    let mut temp_end = *end;
+    let mut charged_fields = 0;
+    let body = if let Some(&inner) = blocks.range(pc + 1..exit).next() {
+        // Only unroll a final, straight-line, constant range. Preserve its
+        // header exit, virtual steps, temporaries and post-loop slots.
+        if inner > exit - 3 {
+            return None;
+        }
+        let [prefix @ .., Int(lo), Store(a), Int(hi), Store(b)] = &ops[pc + 1..inner] else {
+            return None;
+        };
+        let [
+            RangeEnd(c, d, e),
+            inner_ops @ ..,
+            Clear(t, u),
+            Advance(i, j, f),
+            Jump(k),
+        ] = &ops[inner..exit - 3]
+        else {
+            return None;
+        };
+        if (a, b, c, d, e, i, j, f, k) != (end, &(*end + 1), a, b, &(exit - 3), a, b, e, &inner)
+            || *t != *b + 1
+            || *u < *t
+            || *u - *t > 64
+            || blocks.range(inner + 1..*e).next().is_some()
+        {
+            return None;
+        }
+        let count = usize::try_from(lo.abs_diff(*hi)).ok()?;
+        if !(1..=16).contains(&count) || count * inner_ops.len() > 256 {
+            return None;
+        }
+        // Keep inner control slots intact on every guarded failure.
+        write!(extra_guard," && s.locals[base+{a}..base+{t}].iter().all(|v|matches!(v,Val::Null|Val::Int(_))) && s.locals[base+{t}..base+{u}].iter().all(|v|matches!(v,Val::Null))").unwrap();
+        write!(
+            commit,
+            "if done>0 {{s.store_int(base+{a},{hi}); s.store_int(base+{b},{hi});}}"
+        )
+        .unwrap();
+        temp_end = *u;
+        steps += (count - 1) * (*e - inner) + 1;
+        expanded.extend_from_slice(prefix);
+        // Hoist only complete local bindings whose reads and outputs stay
+        // unchanged through the loop. Preserve the original step cost.
+        let mut cut = 0;
+        let mut fields = 0;
+        let mut assigned = BTreeSet::new();
+        let mut changed = BTreeSet::new();
+        // Prove every inner temporary read is dominated by a store in
+        // this iteration. An unrolled copy may never borrow a stale value.
+        for &op in inner_ops {
+            if let Load(slot) | LocalField(slot, _, _) = op
+                && slot >= *t
+                && !assigned.contains(&slot)
+            {
+                return None;
+            }
+            if let Store(slot) = op
+                && (!assigned.insert(slot) || slot < *t)
+            {
+                changed.insert(slot);
+            }
+        }
+        for (pos, &op) in inner_ops.iter().enumerate() {
+            match op {
+                Load(i) | LocalField(i, _, _) if i == *a || changed.contains(&i) => break,
+                LocalField(..) => fields += 1,
+                Refine(..) | Assert | Pop => break,
+                Store(i) if changed.contains(&i) => break,
+                Store(_) => {
+                    cut = pos + 1;
+                    charged_fields = (count - 1) * fields;
+                }
+                _ => {}
+            }
+        }
+        expanded.extend_from_slice(&inner_ops[..cut]);
+        let inner_ops = &inner_ops[cut..];
+        for n in 0..count as i64 {
+            let index = if lo < hi { *lo + n } else { *lo - n };
+            for &op in inner_ops {
+                expanded.push(match op {
+                    Load(slot) if slot == *a => Int(index),
+                    Store(slot) if (*start..*t).contains(&slot) => return None,
+                    _ => op,
+                });
+            }
+        }
+        expanded.as_slice()
+    } else {
+        body
+    };
+    steps += charged_fields;
     let mut inputs = BTreeMap::from([(counter, Kind::Int), (bound, Kind::Int)]);
     let mut writes = BTreeSet::new();
     let mut temps = BTreeMap::new();
@@ -44,9 +142,9 @@ pub(super) fn emit(
     let mut code = std::string::String::new();
     let mut caches = 0;
     let mut skip = 0;
-    let mut steps = exit - pc;
-    let mut peak = 0;
+    let mut peak = 1;
     let mut text = false;
+    let mut ascii = BTreeSet::new();
     let name = |k: usize| &*p.strings[k];
     for (pos, &op) in body.iter().enumerate() {
         if skip > 0 {
@@ -81,7 +179,27 @@ pub(super) fn emit(
                     Kind::Int
                 };
                 input(i, kind)?;
+                if kind == Kind::Handle {
+                    return None;
+                }
                 (kind, format!("v{i}"))
+            }
+            Refine(k, false, false) if d > 0 => {
+                let (kind, source, variant) = match (p.rules[k].base, stack.pop()?) {
+                    ("int", Kind::Int) => (Kind::Int, format!("Val::Int(t{})", d - 1), "Int"),
+                    ("handle", Kind::Text) => (
+                        Kind::Handle,
+                        format!("Val::Str(t{}.into())", d - 1),
+                        "Handle",
+                    ),
+                    _ => return None,
+                };
+                (
+                    kind,
+                    format!(
+                        "match s.rules[{k}].check({source},false,false,&s.rules) {{ Ok(Val::{variant}(v))=>v, _=>break }}"
+                    ),
+                )
             }
             Index if stack.ends_with(&[Kind::List, Kind::Int]) => {
                 stack.truncate(d - 2);
@@ -140,7 +258,14 @@ pub(super) fn emit(
                 input(i, Kind::Text)?;
                 peak = peak.max(d + 1);
                 steps += 1;
-                (Kind::Int, format!("v{i}.chars().count() as i64"))
+                (
+                    Kind::Int,
+                    if ascii.contains(&i) {
+                        format!("v{i}.len() as i64")
+                    } else {
+                        format!("v{i}.chars().count() as i64")
+                    },
+                )
             }
             LocalField(i, k, false) if name(k) == "name" => {
                 input(i, Kind::Handle)?;
@@ -194,10 +319,21 @@ pub(super) fn emit(
                     ),
                 )
             }
+            Cast(k) if name(k) == "string" && stack.last() == Some(&Kind::Text) => continue,
             Cast(k) if name(k) == "int" && stack.last() == Some(&Kind::Int) => continue,
             Store(i) if d == 1 => {
                 let k = stack.pop()?;
-                if (*start..*end).contains(&i) {
+                ascii.remove(&i);
+                // Only a validated handle produces an ASCII name. An
+                // assignment from arbitrary text must count Unicode scalars.
+                if let Some(LocalField(receiver, field, false)) =
+                    pos.checked_sub(1).map(|prev| body[prev])
+                    && name(field) == "name"
+                    && temps.get(&receiver) == Some(&Kind::Handle)
+                {
+                    ascii.insert(i);
+                }
+                if (*start..temp_end).contains(&i) {
                     temps.insert(i, k);
                 } else if i < counter && k == Kind::Int {
                     input(i, Kind::Int)?;
@@ -219,6 +355,7 @@ pub(super) fn emit(
     let mut out = format!(
         "if s.stack.len()+{peak}<=65536 && s.locals[base+{start}..base+{end}].iter().all(|v|matches!(v,Val::Null))"
     );
+    out.push_str(&extra_guard);
     for (&i, &kind) in &inputs {
         let pat = match kind {
             Kind::Int => format!("&Val::Int(mut r{i})"),
@@ -252,6 +389,7 @@ pub(super) fn emit(
         "r{counter}+=delta;done+=1;}}s.remaining-=done as usize*{steps};"
     )
     .unwrap();
+    out.push_str(&commit);
     for slot in writes.iter().chain([&counter]) {
         writeln!(out, "s.store_int(base+{slot},r{slot});").unwrap();
     }

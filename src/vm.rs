@@ -4,6 +4,7 @@ use crate::values::Val;
 
 mod cycle;
 mod integers;
+mod nested;
 pub(crate) mod periodic;
 pub(crate) mod reduction;
 mod text;
@@ -115,7 +116,8 @@ impl Ranges {
             self.cycle.observe(plan, locals, remaining);
         } else if scalar_limits
             && (reduction::apply(program, range, locals, remaining).is_some()
-                || integers::apply(program, range, locals, remaining).is_some())
+                || integers::apply(program, range, locals, remaining).is_some()
+                || nested::apply(program, range, locals, remaining).is_some())
         {
             // The expression has already advanced the counter to its bound.
         } else if let Some(plan) = periodic::analyze(program, range) {

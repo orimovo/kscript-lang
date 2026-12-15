@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent
+import footprint
 
 
 def fixtures(samples=30):
@@ -21,6 +22,31 @@ def fixtures(samples=30):
 
 
 class CompetitionTests(unittest.TestCase):
+    def test_peak_memory_checks_every_launch_and_rejects_stale_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "peak"
+            seen = []
+
+            def measure(command, engine, expected):
+                self.assertEqual(command[:5], ["/usr/bin/time", "-f", "%M", "-o", path])
+                self.assertEqual(expected, "7")
+                seen.append(engine)
+                path.write_text(str(200 + len(seen)))
+
+            commands = {"go": ["first"], "kscript_native": ["second"]}
+            with patch.object(agent.peers, "measure", measure):
+                results = footprint.sample(commands, "7", 2, path)
+            self.assertEqual(seen, ["go", "kscript_native", "kscript_native", "go"])
+            self.assertEqual(results["go"], {"samples": [201, 204], "median": 202.5, "max": 204})
+            with patch.object(agent.peers, "measure"), self.assertRaises(FileNotFoundError):
+                footprint.sample(commands, "7", 1, path)
+
+    def test_peak_memory_requires_positive_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "peak"
+            with patch.object(agent.peers, "measure", lambda *_: path.write_text("0")), self.assertRaises(ValueError):
+                footprint.sample({"go": ["unused"]}, "7", 1, path)
+
     def test_wins_and_ties_exclude_repeated_conversions(self):
         cases = fixtures()
         cases["types"]["process"]["go"] = agent.peers.summary([110] * 30)

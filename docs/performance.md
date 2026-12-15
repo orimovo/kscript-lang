@@ -17,9 +17,15 @@ Open `target/competition/competition.md` for the work list and `competition.json
 
 At `36b6585`, the local run verified 660 timed outputs and 22 preflights. It generated 11 requests in 20 comparisons. The [hosted workflow](https://github.com/orimovo/kscript-lang/actions/runs/49595085336) provides a separate set of timings. Compare results from the same host.
 
+### Process memory and executable size
+
+Run `python3 -B benchmarks/footprint.py --samples 30` on Linux with GNU time after the same production build. This [separate pass](../benchmarks/footprint.py) measures peak resident memory for every checked process. It reports per-engine samples, median and maximum in KiB and the sizes of stripped application executables. It passes `-ldflags="-s -w"` to Go. The ordinary KScript build already strips symbols. The [nightly job](../.github/workflows/competition.yml) saves these measurements in `footprint.json`. Keep the VM CLI size and server measurements separate.
+
 ### Limits on loop optimizations
 
 The interpreter can keep an integer recurrence in registers when the multiplier, offset and divisor stay fixed. The divisor may come from a variable. Every iteration checks the original arithmetic and accumulator. For changing list indices the interpreter may keep up to 16 successful results of a pure expression in a range. The standalone compiler borrows slices for string operations and retains up to four entries per lookup at two lookup sites. The caches end with the batch. Unvisited entries never need validation. Neither path may skip checks on changing inputs.
+
+For two nested ranges the [VM](../src/vm/nested.rs) can split the outer counter into at most 16 groups with a common remainder. Within each group, it permits integer expressions with a constant rate of change and checks their endpoints. Denied interior values prevent this shortcut. The inner range is limited to 32 iterations. It checks each distinct assertion and bounds all partial sums before committing. The [native generator](../src/native/scalar_text.rs) can unroll a straight-line final inner range of up to 16 iterations and 256 expanded instructions. It charges the original steps and retains validation and overflow checks. Unknown operations fall back to normal execution.
 
 Failed speculation discards tentative updates and leaves the original operation to report the fault. The VM disables batching during observed execution and active host deadlines. Standalone host batches stop before the next deadline poll. See the [arithmetic cases](../tests/vm_recurrence.rs), [native error cases](../tests/native_text.rs) and [VM cache checks](../src/vm/text.rs).
 
