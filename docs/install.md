@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer
 ```
 
-Omit `--developer` or `-Developer` to skip editor setup. For the smallest CLI, use `--production` or `-Production`.
+Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the [latest stable libraries](https://github.com/orimovo/kscript-libraries/releases/latest). Use `--production` or `-Production` for the minimal CLI without those downloads.
 
 The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.1` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
 
@@ -57,4 +57,8 @@ The installed command checks its installation root for user-wide tool declaratio
 
 ## How the developer package is built
 
-The [IDE library build](https://github.com/orimovo/kscript-libraries/tree/ad897e0fb8388bb9c9d5b45fafc5dab4a09469c4/.github/actions/build-library) checks two builds byte for byte and publishes a VSIX artifact. The release jobs consume the same artifact on every OS. Its [reviewed digest](../tools/ide.sha256) must match during packaging and before `kscript ide install` invokes the editor. Release ZIPs and native setup include the file only in the developer profile. The installed CLI can run applications without reading it.
+The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/181216a77028fd56d7a34bb769412dc657b48afa/.github/actions/catalog) builds the IDE extension and collects 19 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
+
+The online bootstrap downloads `kscript-libraries-v1.json` and `kscript-ide.vsix` from the latest stable library release. Use `--libraries-tag catalog/NUMBER.ATTEMPT` or `-LibrariesTag catalog/NUMBER.ATTEMPT` with a tag from [library releases](https://github.com/orimovo/kscript-libraries/releases) to pin that channel separately. A compiler tag alone pins only the CLI. For a fully offline installation use the native setup file directly.
+
+Both downloads must match the library release checksums. The staged CLI verifies the editor digest, compiler-specific adapter hashes and protocol entry points. An incompatible release stops the upgrade. The developer installation reads its own files when needed. The production profile skips both downloads. Updating the installer leaves existing applications and their locks unchanged.

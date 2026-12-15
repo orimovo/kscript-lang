@@ -186,7 +186,12 @@ struct Server {
 
 impl Server {
     fn new() -> io::Result<Self> {
-        let source = include_str!("../libraries/kscript-lsp/src/index.kscript");
+        let libraries =
+            crate::catalogue::Catalogue::load().map_err(|e| io::Error::other(e.to_string()))?;
+        let source = libraries
+            .package("kscript/lsp")
+            .map_err(|e| io::Error::other(e.to_string()))?
+            .1;
         Ok(Self {
             protocol: Handler::compile(source, "reply").map_err(io::Error::other)?,
             documents: HashMap::new(),

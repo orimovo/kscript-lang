@@ -35,10 +35,12 @@ class InstallSmoke(unittest.TestCase):
         name = dist.archive_name(prod).replace("kscript-", "kscript-setup-")
         return DIST / (name.removesuffix(".zip") + dist.EXE)
 
-    def invoke(self, *args, ok=True):
+    def invoke(self, *args, ok=True, error=None):
         result = subprocess.run(args, cwd=self.home, env=self.env,
                                 timeout=40, capture_output=True)
         self.assertEqual(result.returncode == 0, ok, result)
+        if error:
+            self.assertIn(error.encode(), result.stderr)
         return result.stdout.decode().strip()
 
     def verify(self, prod):
@@ -80,7 +82,7 @@ class InstallSmoke(unittest.TestCase):
         self.invoke(self.asset(False), "--root", self.root, ok=False)
         self.assertEqual(self.cli.read_bytes(), b"existing")
 
-    def test_developer_calls_editor_after_registering_library(self):
+    def editor_stub(self):
         # Build a fake editor once on the builder, never in the installer.
         stub = self.home / ("code" + dist.EXE)
         subprocess.run(["rustc", "--edition=2024", "-o", stub, "-"], check=True, input=b"""
@@ -94,6 +96,10 @@ fn main() {
     fs::copy(&a[1],"seen.vsix").unwrap();
 }
 """)
+        return stub
+
+    def test_developer_calls_editor_after_registering_library(self):
+        stub = self.editor_stub()
         self.env["KSCRIPT_CODE"] = str(self.home / "absent")
         self.invoke(self.asset(False), "--developer", "--root", self.root, ok=False)
         self.verify(False)
@@ -108,43 +114,143 @@ fn main() {
         error = self.invoke(self.cli, "ide", "install", ok=False)
         self.assertEqual(json.loads(error)["diagnostics"][0]["code"], "KS_IDE_INTEGRITY")
 
-    def test_bootstrap(self):
-        # Substitute just the downloader with local release bytes. Keep the
-        # real platform, checksum, argument handling and promotion path.
-        prod = self.asset(True)
-        payload = self.home / prod.name
-        shutil.copyfile(prod, payload)
-        manifest = self.home / "SHA256SUMS"
-        line = f"{sha256(payload.read_bytes()).hexdigest()}  {prod.name}\n"
-        manifest.write_bytes(line.encode())
+    def bootstrap(self, *args, ok=True, error=None):
+        # Mock only the transfer. Record the release URL and requested bound
+        # while exercising the real checksum, option and promotion paths.
+        requests = self.home / "requests"
+        requests.write_bytes(b"")
         if os.name == "nt":
             text = (REPO / "install.ps1").read_text()
             text = text[:text.index("function Get-KScriptAsset")] + """
 function Get-KScriptAsset($Name, $Limit) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $Name) -Destination $temp
+    Add-Content -LiteralPath requests -Value "$base/$Name $Limit" -Encoding Ascii
+    $dir = if ($base.Contains('kscript-lang/')) { 'lang' } else { 'libraries' }
+    $source = Join-Path $dir $Name
+    if ((Get-Item -LiteralPath $source).Length -gt $Limit) { throw "Oversized $Name" }
+    Copy-Item -LiteralPath $source -Destination $temp
 }
-""" + text[text.index("\ntry {"):]
+""" + text[text.index("function Get-VerifiedAsset"):]
             script = self.home / "install.ps1"
             script.write_text(text)
+            flags = {"--production": "-Production", "--developer": "-Developer",
+                     "--libraries-tag": "-LibrariesTag"}
             command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                       "-File", script, "-Production", "-Root", self.root]
+                       "-File", script, "-Root", self.root, *(flags.get(a, a) for a in args)]
         else:
             text = (REPO / "install.sh").read_text()
-            text = text[:text.index("    download()")] + """
-    download() { cp "./$1" "$temp/$1"; }
-""" + text[text.index("    download SHA256SUMS"):]
+            text = text[:text.index("        if command -v curl")] + """
+        echo "$base/$1 $2" >> requests
+        case "$base" in */kscript-lang/*) dir=lang ;; *) dir=libraries ;; esac
+        cp "$dir/$1" "$temp/$1"
+""" + text[text.index('        [ "$(wc -c'):]
             script = self.home / "install.sh"
             script.write_text(text)
-            command = ["sh", script, "--production", "--root", self.root]
+            command = ["sh", script, "--root", self.root, *args]
         self.env["PATH"] = os.environ["PATH"]
-        self.invoke(*command)
+        self.invoke(*command, ok=ok, error=error)
+        return requests.read_text().splitlines()
+
+    def release(self, directory, *assets):
+        folder = self.home / directory
+        folder.mkdir(exist_ok=True)
+        lines = []
+        for asset in assets:
+            shutil.copyfile(asset, folder / asset.name)
+            lines.append(f"{sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n")
+        manifest = folder / "SHA256SUMS"
+        manifest.write_bytes("".join(lines).encode())
+        return manifest
+
+    def test_bootstrap_production(self):
+        prod = self.asset(True)
+        manifest = self.release("lang", prod)
+        base = f"https://github.com/orimovo/kscript-lang/releases/download/v{dist.VERSION}"
+        self.assertEqual(self.bootstrap("--production"),
+                         [f"{base}/SHA256SUMS 65536", f"{base}/{prod.name} 33554432"])
         self.verify(True)
-        manifest.write_bytes((line + line).encode())
-        self.invoke(*command, ok=False)
-        manifest.write_bytes(line.encode())
-        payload.write_bytes(b"corrupt")
-        self.invoke(*command, ok=False)
+        line = manifest.read_bytes()
+        manifest.write_bytes(line * 2)
+        self.bootstrap("--production", ok=False, error="SHA256SUMS")
+        manifest.write_bytes(line)
+        (manifest.parent / prod.name).write_bytes(b"corrupt")
+        self.bootstrap("--production", ok=False, error="SHA-256 mismatch")
         self.verify(True)
+
+    def test_bootstrap_development(self):
+        self.release("lang", self.asset(False))
+        self.release("libraries", dist.CATALOG, dist.EXTENSION)
+        base = "https://github.com/orimovo/kscript-libraries/releases"
+
+        def expected(channel):
+            return [f"{base}/{channel}/{name} {limit}" for name, limit in
+                    (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 4194304),
+                     ("kscript-ide.vsix", 65536))]
+
+        self.assertEqual(self.bootstrap()[2:], expected("latest/download"))
+        self.verify(False)
+
+        # Publish a newer package and a distinct VSIX in the mock release.
+        # Both must replace the offline snapshots on the next installation.
+        editor = self.home / dist.VSIX
+        shutil.copyfile(dist.EXTENSION, editor)
+        with ZipFile(editor, "a") as archive:
+            archive.comment = b"Updated library release"
+        catalog = self.home / dist.CATALOG.name
+        data = json.loads(dist.CATALOG.read_bytes())
+        key = "kscript-graph/kscript.json"
+        graph = json.loads(data["files"][key])
+        graph["version"] = "0.9.8"
+        data["files"][key] = json.dumps(graph)
+        data["ideSha256"] = sha256(editor.read_bytes()).hexdigest()
+        catalog.write_bytes(json.dumps(data).encode())
+        self.release("libraries", catalog, editor)
+        self.env["KSCRIPT_CODE"] = str(self.editor_stub())
+        self.assertEqual(self.bootstrap("--developer")[2:], expected("latest/download"))
+        self.assertEqual((self.root / "tools/seen.vsix").read_bytes(), editor.read_bytes())
+        added = json.loads(self.invoke(self.cli, "lib", "add", "kscript/graph@latest"))
+        self.assertEqual(added["result"]["version"], graph["version"])
+
+        tag = "catalog/1234567.2"
+        self.assertEqual(self.bootstrap("--libraries-tag", tag)[2:], expected("download/" + tag))
+        self.assertEqual((self.bin / catalog.name).read_bytes(), catalog.read_bytes())
+
+    def test_bootstrap_rejects_invalid_libraries(self):
+        self.release("lang", self.asset(False))
+        manifest = self.release("libraries", dist.CATALOG, dist.EXTENSION)
+        lines = manifest.read_bytes().splitlines(keepends=True)
+        for i, asset in enumerate((dist.CATALOG, dist.EXTENSION)):
+            with self.subTest(asset=asset.name):
+                manifest.write_bytes(lines[1 - i])
+                self.bootstrap(ok=False, error="SHA256SUMS")
+                manifest.write_bytes(b"".join(lines) + lines[i])
+                self.bootstrap(ok=False, error="SHA256SUMS")
+                manifest.write_bytes(b"".join(lines))
+                payload = manifest.parent / asset.name
+                payload.write_bytes(asset.read_bytes() + b"\n")
+                self.bootstrap(ok=False, error="SHA-256 mismatch")
+                shutil.copyfile(asset, payload)
+        self.assertFalse(self.bin.exists())
+
+    def test_bootstrap_rejects_incompatible_release_before_promotion(self):
+        self.invoke(self.asset(True), "--root", self.root)
+        self.release("lang", self.asset(False))
+        catalog = self.home / dist.CATALOG.name
+        data = json.loads(dist.CATALOG.read_bytes())
+        data["files"]["kscript-io/src/index.kscript"] += "\n"
+        catalog.write_bytes(json.dumps(data).encode())
+        self.release("libraries", catalog, dist.EXTENSION)
+        self.bootstrap(ok=False)
+        self.verify(True)
+
+    def test_bootstrap_rejects_invalid_options_before_download(self):
+        for args in (("--catalog", "file"), ("--editor", "file"),
+                     ("--production", "--libraries-tag", "catalog/1.2"),
+                     ("--libraries-tag", "catalog/../latest"),
+                     ("--libraries-tag", "catalog/1.2.3"),
+                     ("--libraries-tag", "catalog/.1"),
+                     ("--libraries-tag", "other/1.2")):
+            with self.subTest(args=args):
+                self.assertEqual(self.bootstrap(*args, ok=False), [])
 
 
 if __name__ == "__main__":

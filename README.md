@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer
 ```
 
-Omit `--developer` or `-Developer` to skip editor setup. For the smallest CLI, use `--production` or `-Production`.
+Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the [latest stable libraries](https://github.com/orimovo/kscript-libraries/releases/latest). Use `--production` or `-Production` for the minimal CLI without those downloads.
 
 Run the PATH command printed by the installer, then try the following in a fresh directory.
 
@@ -61,7 +61,7 @@ Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler
 
 ## What belongs in the core
 
-KScript targets the same application workflows as the original implementation. The new language and packages can evolve independently of C# syntax. The core owns language rules, types, execution, resource limits and permission enforcement. Keep framework features such as HTTP routing, database access, authentication and live UI in opt-in libraries. The CLI owns command names such as `kscript mcp`. Its [MCP library](libraries/kscript-mcp/src/index.kscript) supplies the protocol. Formatting uses a [separate executable](src/bin/kscript-fmt.rs).
+KScript targets the same application workflows as the original implementation. The new language and packages can evolve independently of C# syntax. The core owns language rules, types, execution, resource limits and permission enforcement. Keep framework features such as HTTP routing, database access, authentication and live UI in opt-in libraries. The CLI owns command names such as `kscript mcp`. Its [MCP library](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/src/index.kscript) supplies the protocol. Formatting uses a [separate executable](src/bin/kscript-fmt.rs).
 
 Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -- run examples/issues/main.kscript --locked`. Team access and notification decisions live in a [KScript package](examples/issues/packages/issues/src/index.kscript). The [environment guide](docs/packages.md#choose-libraries-by-label) covers local and global tools, custom labels and `kscript lib get --omit=dev,local,ci`.
 
@@ -69,7 +69,7 @@ Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -
 
 | Document | Question it answers |
 | --- | --- |
-| [Installation](docs/install.md) | How can I try the Rust CLI alongside my current KScript? |
+| [Installation](docs/install.md) | How do I install or update KScript? |
 | [Language and calls](docs/language.md) | What stays familiar and which changes break existing scripts? |
 | [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
 | [Compiler and platforms](docs/compiler.md) | How will scripts and native executables share semantics? |

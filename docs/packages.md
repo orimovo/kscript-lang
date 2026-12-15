@@ -4,7 +4,7 @@
 
 ## Web starter
 
-The [libraries repository](https://github.com/orimovo/kscript-libraries) owns the KScript packages. The language repository maintains a [reviewed snapshot](../libraries/README.md) so the developer CLI can create a complete working project offline.
+The [libraries repository](https://github.com/orimovo/kscript-libraries) owns the KScript packages. The [installer](install.md) fetches the latest stable library catalogue. The developer CLI reads it on demand to create a working project offline. Applications use their own dependencies and graph locks.
 
 ```sh
 kscript new --web site
@@ -15,7 +15,7 @@ kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked
 
 Try `curl http://127.0.0.1:8080/`, `curl -I http://127.0.0.1:8080/health` and `curl -d hello http://127.0.0.1:8080/echo`. With `--serve` the listener stays open between requests. Omit that option to handle a single request. See the [grant and resource limits](security.md#grants-for-library-adapters).
 
-The [entry point](../libraries/web.kscript) imports the file and HTTP adapters, calls [the home component](../libraries/_components/home.kscript) and replies with HTML. Components are ordinary checked functions. In the [card](../libraries/_components/hello-card.kscript), the fenced literal passes text unchanged to the [renderer](../libraries/kscript-html/src/index.kscript). Text slots are escaped once. No JavaScript, YAML, XML script interpreter or automatic folder discovery is involved.
+The [entry point](https://github.com/orimovo/kscript-libraries/blob/main/libraries/web.kscript) imports the file and HTTP adapters, calls [the home component](https://github.com/orimovo/kscript-libraries/blob/main/libraries/_components/home.kscript) and replies with HTML. Components are ordinary checked functions. In the [card](https://github.com/orimovo/kscript-libraries/blob/main/libraries/_components/hello-card.kscript), the fenced literal passes text unchanged to the [renderer](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-html/src/index.kscript). Text slots are escaped once. No JavaScript, YAML, XML script interpreter or automatic folder discovery is involved.
 
 ````kscript
 import "kscript/html" as html
@@ -195,7 +195,7 @@ Port `integer-math` as a pure library, `app-cache` with a narrow cache interface
 
 ## Library commands and imported methods
 
-The developer distribution carries a reviewed offline catalogue. Run `kscript lib add kscript/test` or `kscript lib add kscript/http@^0.2.0` in your project. Application dependencies are local paths. The command preserves existing user files and reports the manifest and source digests. Run `kscript lock main.kscript` after reviewing new imports and require `--locked` for deployment. The included version must match your selector.
+Developer installs include a separate offline catalogue. Run `kscript lib add kscript/test` or `kscript lib add kscript/http@^0.2.0` in your project. Application dependencies are local paths. The command preserves existing user files and reports the manifest and source digests. Run `kscript lock main.kscript` after reviewing new imports and require `--locked` for deployment. The included version must match your selector.
 
 A self-contained library can register a command by adding `"commands": {"greet": "run"}` to its library manifest. Its exported entry point can be as simple as
 
@@ -238,7 +238,7 @@ export fn environment(name: string): docker.Environment {
 }
 ```
 
-The project exports a function returning a typed environment. A [library manifest](../libraries/kscript-docker/kscript.json) names the command, selector option, input file, project export and handler. The compiler binds both calls in one graph. For this library the result is equivalent to `docker.deploy(name, environment(name))`. The selector is a string value, never generated source code. The host rejects top-level statements, output and host effects in the planning graph. A different library can register another command using the same contract. See [the custom command test](../tests/commands.rs).
+The project exports a function returning a typed environment. A [library manifest](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-docker/kscript.json) names the command, selector option, input file, project export and handler. The compiler binds both calls in one graph. For this library the result is equivalent to `docker.deploy(name, environment(name))`. The selector is a string value, never generated source code. The host rejects top-level statements, output and host effects in the planning graph. A different library can register another command using the same contract. See [the custom command test](../tests/commands.rs).
 
 The default operation returns a JSON plan. `--env production` identifies the target. It does not switch the caller's dependency profile. Running the command under `KSCRIPT_ENV=prod` is denied. Omission of the development dependencies also disables it. Use a development or CI environment to build and approve the plan.
 
@@ -256,7 +256,7 @@ Review the project entry, dependencies, plan and image digests. Supply an instal
 
 ## Select a package version
 
-`kscript lib add kscript/graph@latest` selects the stable snapshot shipped with your CLI. The offline catalogue contains one version of each included library. `stable` is an alias for `latest`. Use `alpha`, `beta`, `rc` or `preview` to opt into the corresponding prereleases. A missing version fails. Exact versions, caret and tilde ranges, wildcard components, comparisons and alternatives such as `'>=0.2.0 <0.3.0 || ^1.0.0'` are supported. A range only admits a prerelease when its matching branch names a prerelease of that same major, minor and patch. Metadata has no precedence. Exact package pins include metadata.
+`kscript lib add kscript/graph@latest` selects the stable version from your installed catalogue. Update the catalogue by running the installer again. The offline catalogue contains one version of each included library. `stable` is an alias for `latest`. Use `alpha`, `beta`, `rc` or `preview` to opt into the corresponding prereleases. A missing version fails. Exact versions, caret and tilde ranges, wildcard components, comparisons and alternatives such as `'>=0.2.0 <0.3.0 || ^1.0.0'` are supported. A range only admits a prerelease when its matching branch names a prerelease of that same major, minor and patch. Metadata has no precedence. Exact package pins include metadata.
 
 The CLI records the selected version, manifest digest and entry source digest in the application and `kscript.libs.lock`. A modified pinned file fails selection and loading. Existing local files and user declarations are preserved. Use `kscript lib add kscript/mcp`, `kscript/lsp`, `kscript/fmt` or `kscript/debug` for declarations that select tools supplied with the distribution. Adding a library never runs a build script. A [package-specific CI build](https://github.com/orimovo/kscript-libraries#custom-ci-builds) prepares extra artifacts on the publisher's builder.
 

@@ -8,7 +8,7 @@ Keep the existing [generated agent guides](https://github.com/orimovo/kscript/bl
 
 ## Use the offline catalogue
 
-All builds support `kscript context` and `kscript describe`. The command list reports what the CLI understands. `environment` and `toolLibraries` identify the selected scope and build support. The [separate MCP library](../libraries/kscript-mcp/src/index.kscript) receives the same catalogue directly from the compiler. No developer machine needs a running language server to inspect it.
+All builds support `kscript context` and `kscript describe`. The command list reports what the CLI understands. `environment` and `toolLibraries` identify the selected scope and build support. The [separate MCP library](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/src/index.kscript) receives the same catalogue directly from the compiler. No developer machine needs a running language server to inspect it.
 
 Install the [development toolchain](packages.md#install-and-select-tools) and run `kscript mcp --env local` inside a starter project. A client can set `KSCRIPT_ENV=dev` and invoke `kscript mcp`. The project or user declaration must include `kscript/mcp` at version `0.1.0` and its labels must survive selection. The server exposes the single read-only resource `kscript://language/calls` on stdio with a 64 KiB line limit. Production and CI reject this command. [Transcript tests](../tests/mcp.rs) compare the resource to `describe`.
 
@@ -22,7 +22,7 @@ Configure a standard LSP client to launch the developer CLI with the following p
 {"command":"kscript","args":["lsp","--env","dev"],"transport":"stdio"}
 ```
 
-The [KScript protocol package](../libraries/kscript-lsp/src/index.kscript) and [compiler host](../src/lsp.rs) handle open, incremental or full edits, completion, close and shutdown. Positions use UTF-16 code units. The server keeps unsaved documents in memory and sends the first compiler error for each version. It never executes scripts. Imports are disabled in this isolated editor mode. Use `kscript check` for a project graph. The [client tests](../tests/lsp.rs) cover emoji offsets, invalid frames, edits and diagnostic clearing.
+The [KScript protocol package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-lsp/src/index.kscript) and [compiler host](../src/lsp.rs) handle open, incremental or full edits, completion, close and shutdown. Positions use UTF-16 code units. The server keeps unsaved documents in memory and sends the first compiler error for each version. It never executes scripts. Imports are disabled in this isolated editor mode. Use `kscript check` for a project graph. The [client tests](../tests/lsp.rs) cover emoji offsets, invalid frames, edits and diagnostic clearing.
 
 ## First five minutes
 
@@ -72,6 +72,6 @@ Run deterministic transcript, schema, stale-index, redaction and example tests o
 
 ### Reuse the MCP implementation
 
-The [KScript package](../libraries/kscript-mcp/kscript.json) exports `reply(request, parseError, catalog, version)`. The development host compiles the bundled source once. It supplies bounded JSON data and a catalogue string. A null return suppresses output. The [host tests](../src/embedded.rs) exercise a second, unrelated library. The default build excludes both the handler and the protocol.
+The [KScript package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/kscript.json) exports `reply(request, parseError, catalog, version)`. The development host compiles the installed protocol handler once per session. It supplies bounded JSON data and a catalogue string. A null return suppresses output. The [host tests](../src/embedded.rs) exercise a second, unrelated library. The default build excludes both the handler and the protocol.
 
 For a script that tests the protocol, copy the package beneath your project and declare `"devDependencies":{"kscript/mcp":{"path":"libraries/kscript-mcp"}}`. Run the script with `--env dev`. This source dependency cannot enable the CLI service or replace the bundled code. The [transcript tests](../tests/mcp.rs) cover both installation modes.

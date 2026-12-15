@@ -97,7 +97,7 @@ The result is 5. A handler must be public, take exactly one required string and 
 
 ## Public library types
 
-A library can export a refinement, a string-backed enum or a structural interface. Use the import alias to qualify types and enum members. The [HTTP package](../libraries/kscript-http/src/index.kscript) exports `StatusCode`, `Method` and `Request`.
+A library can export a refinement, a string-backed enum or a structural interface. Use the import alias to qualify types and enum members. The [HTTP package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-http/src/index.kscript) exports `StatusCode`, `Method` and `Request`.
 
 ```kscript
 import "kscript/http" as http

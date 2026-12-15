@@ -9,9 +9,7 @@ mod project;
 pub(crate) use project::dispatch;
 
 const IDE: &str = "kscript/ide";
-const VSIX_HASH: &str = include_str!("../tools/ide.sha256");
-const IDE_MANIFEST: &str = include_str!("../libraries/kscript-ide/kscript.json");
-const IDE_SOURCE: &str = include_str!("../libraries/kscript-ide/src/index.kscript");
+use crate::catalogue::Catalogue;
 
 pub(crate) fn valid(command: &str) -> bool {
     command.len() <= 64 && identifier_part(command) && !crate::COMMANDS.contains(&command)
@@ -59,36 +57,6 @@ fn store(path: &Path, bytes: &[u8]) -> Result<()> {
     f.write_all(bytes)
         .and_then(|_| f.sync_all())
         .map_err(|_| error("KS_WRITE", "Cannot save package"))
-}
-
-fn catalog(name: &str) -> Option<(&'static str, &'static str)> {
-    macro_rules! packages {
-        ($($lib:literal),*)=>{
-            match name {
-                $(concat!("kscript/",$lib)=>Some((
-                    include_str!(concat!("../libraries/kscript-",$lib,"/kscript.json")),
-                    include_str!(concat!("../libraries/kscript-",$lib,"/src/index.kscript"))
-                )),)*
-                _=>None
-            }
-        }
-    }
-    packages!(
-        "docker",
-        "graph",
-        "mask",
-        "net",
-        "redis",
-        "process",
-        "test",
-        "latex",
-        "html",
-        "io",
-        "http",
-        "xml",
-        "providers",
-        "ide"
-    )
 }
 
 // Copy the reviewed package without fetching a repository or running any hook.
@@ -194,7 +162,9 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         return Ok(json!({"package":name, "version":TOOL_VERSION}));
     }
     let (manifest, source, local);
-    if let Some((m, s)) = catalog(name) {
+    if name.starts_with("kscript/") {
+        let libraries = Catalogue::load()?;
+        let (m, s) = libraries.package(name).map_err(|_| unavailable())?;
         manifest = m.to_owned();
         source = s.to_owned();
         local = false;
@@ -301,9 +271,11 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
     }
     if command == "ide" {
         check_tool(&crate::tool_root()?, IDE, "KS_IDE_OMITTED")?;
+        let libraries = Catalogue::load()?;
+        let (ide_manifest, ide_source) = libraries.package(IDE)?;
         if stored["package"] != IDE
-            || source != IDE_SOURCE
-            || stored["manifestSha256"] != digest(IDE_MANIFEST)
+            || source != ide_source
+            || stored["manifestSha256"] != digest(ide_manifest)
             || export != "command"
         {
             return Err(error(
@@ -374,23 +346,7 @@ fn editor() -> Option<Command> {
 fn install_editor(dir: &Path) -> Result<Value> {
     let mut cmd=editor().ok_or_else(||error("KS_EDITOR_MISSING","Install VS Code or set KSCRIPT_CODE to its absolute CLI path, then run kscript ide install"))?;
     let path = dir.join(format!("kscript-ide-{}.vsix", std::process::id()));
-    use sha2::{Digest, Sha256};
-    let failure = || {
-        error(
-            "KS_IDE_INTEGRITY",
-            "Reinstall the developer distribution to restore the verified IDE library",
-        )
-    };
-    let file = env::current_exe()
-        .map_err(|_| failure())?
-        .with_file_name("kscript-ide.vsix");
-    if !regular(&file).is_ok_and(|m| m.is_file() && m.len() <= 65536) {
-        return Err(failure());
-    }
-    let bytes = fs::read(file).map_err(|_| failure())?;
-    if format!("{:x}", Sha256::digest(&bytes)) != VSIX_HASH.trim() {
-        return Err(failure());
-    }
+    let bytes = Catalogue::load()?.editor()?;
     store(&path, &bytes)?;
     let result = cmd
         .current_dir(dir)

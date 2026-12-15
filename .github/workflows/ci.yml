@@ -13,13 +13,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  editor:
+  catalog:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: orimovo/kscript-libraries/.github/actions/build-library@ad897e0fb8388bb9c9d5b45fafc5dab4a09469c4
-        with:
-          library: ide
+      - uses: orimovo/kscript-libraries/.github/actions/catalog@181216a77028fd56d7a34bb769412dc657b48afa
 
   quick:
     runs-on: ubuntu-24.04
@@ -28,23 +26,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: orimovo/kscript-libraries
-          ref: ad897e0fb8388bb9c9d5b45fafc5dab4a09469c4
-          path: upstream
-          persist-credentials: false
-      - name: Compare vendored package bytes to the reviewed revision
-        run: |
-          test -z "$(git ls-files '*.vsix')"
-          git ls-files -z libraries | while IFS= read -r -d '' file; do
-            if [[ "$file" != libraries/README.md ]]; then cmp "$file" "upstream/$file" || exit 1; fi
-          done
+      - name: Keep framework packages and generated assets outside the compiler tree
+        run: test -z "$(git ls-files libraries '*.vsix' 'kscript-libraries-v*.json')"
       - run: python3 -B tools/check.py
       - run: python3 -B -m unittest discover -s benchmarks -p test_agent.py
 
   frontend:
-    needs: editor
+    needs: catalog
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
     strategy:
       fail-fast: false
       matrix:
@@ -55,10 +45,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: library-catalog
+          path: target
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked
-      - run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide --bin kscript --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test cli
+      - run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide --bin kscript --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test cli
       - run: cargo test --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json
@@ -68,10 +62,6 @@ jobs:
       - name: Package production
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - run: cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide --bins
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: library-ide
-          path: target
       - name: Package developer tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install prebuilt archives without build tools

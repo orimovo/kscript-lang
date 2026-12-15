@@ -25,25 +25,26 @@ pub struct Module {
 #[cfg(feature = "host")]
 impl Module {
     pub(crate) fn host_adapter(&self) -> bool {
-        match self.manifest.as_ref().and_then(|m| m["name"].as_str()) {
-            Some("kscript/io") => {
-                self.source == include_str!("../libraries/kscript-io/src/index.kscript")
-            }
-            Some("kscript/net") => {
-                self.source == include_str!("../libraries/kscript-net/src/index.kscript")
-            }
-            Some("kscript/redis") => {
-                self.source == include_str!("../libraries/kscript-redis/src/index.kscript")
-            }
-            Some("kscript/process") => {
-                self.source == include_str!("../libraries/kscript-process/src/index.kscript")
-            }
-            Some("kscript/http") => {
-                self.source == include_str!("../libraries/kscript-http/src/index.kscript")
-            }
-            _ => false,
-        }
+        self.manifest
+            .as_ref()
+            .and_then(|m| m["name"].as_str())
+            .is_some_and(|name| reviewed(name, &self.source))
     }
+}
+
+// Authority belongs to the compiler. Installing a new catalogue cannot
+// whitelist an altered host adapter, even if it reuses a package name.
+#[cfg(feature = "host")]
+pub(crate) fn reviewed(name: &str, source: &str) -> bool {
+    let expected = match name {
+        "kscript/io" => "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7",
+        "kscript/net" => "a1e198615eee2251bf09a5b6edf0f8b8ef65542e5065cfba130df6e2e5a8104d",
+        "kscript/redis" => "cca6d34d2a7e028291ec423043fdf11ee7fe0540e43a0e41150d5a4a684380e2",
+        "kscript/process" => "2fa25693359cc57222d475e6748c94082b98b9292d897754bf553526c564c89f",
+        "kscript/http" => "33a3d5081edbda16e9cca1a675a9ce3a20c8b536da41824f0dab6eb7d793a27d",
+        _ => return false,
+    };
+    digest(source) == expected
 }
 
 type Result<T> = std::result::Result<T, Value>;

@@ -433,7 +433,12 @@ impl Session {
 }
 
 pub(crate) fn serve(input: impl BufRead, output: impl Write) -> io::Result<()> {
-    let source = include_str!("../libraries/kscript-debug/src/index.kscript");
+    let libraries =
+        crate::catalogue::Catalogue::load().map_err(|e| io::Error::other(e.to_string()))?;
+    let source = libraries
+        .package("kscript/debug")
+        .map_err(|e| io::Error::other(e.to_string()))?
+        .1;
     let protocol = Handler::compile(source, "reply").map_err(io::Error::other)?;
     let mut io = Channel {
         input,

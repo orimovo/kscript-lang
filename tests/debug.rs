@@ -1,3 +1,5 @@
+#[cfg(all(feature = "host", feature = "debug"))]
+mod support;
 use serde_json::Value;
 use std::process::Command;
 
@@ -395,17 +397,7 @@ mod protocol {
     fn launch_never_grants_file_access() {
         let mut client = Client::start("import \"kscript/io\" as io\necho io.readText('secret')\n");
         let root = client.file.parent().unwrap();
-        fs::create_dir_all(root.join("io/src")).unwrap();
-        fs::copy(
-            "libraries/kscript-io/kscript.json",
-            root.join("io/kscript.json"),
-        )
-        .unwrap();
-        fs::copy(
-            "libraries/kscript-io/src/index.kscript",
-            root.join("io/src/index.kscript"),
-        )
-        .unwrap();
+        crate::support::adapter("io", &root.join("io"));
         fs::write(
             root.join("kscript.json"),
             r#"{"schemaVersion":1,"dependencies":{"kscript/io":{"path":"io"}}}"#,

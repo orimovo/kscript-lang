@@ -17,7 +17,7 @@ Read the [shared scratch pad](SCRATCHPAD.md) before parallel work. Check for ove
 - Follow the [package](docs/packages.md) and [security](docs/security.md) boundaries. Never grant broader access, skip checks or run dependency hooks to make a test pass.
 - Distinguish agreed decisions, proposed experiments and open questions. Test open questions with reversible experiments. Avoid unrelated syntax, dependencies, features and architectural changes.
 
-- Develop KScript packages in [kscript-libraries](https://github.com/orimovo/kscript-libraries). Update the [reviewed snapshot](libraries/README.md) deliberately. Keep HTML rendering and XML data processing in libraries. Do not introduce an XML script dialect.
+- Develop KScript packages in [kscript-libraries](https://github.com/orimovo/kscript-libraries). Keep package sources and generated assets out of this repository. Pin the upstream catalogue action for offline releases and test current downloads against the same host permissions. Keep HTML rendering and XML data processing in libraries. Do not introduce an XML script dialect.
 - Distribute the `kscript` command as prebuilt release archives. The installer must never fetch source, invoke a compiler or install build tools. Verify archive integrity, platform, profile, upgrades and rollback.
 
 ## Exceptions

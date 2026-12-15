@@ -1,3 +1,4 @@
+mod support;
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};
 
@@ -12,16 +13,8 @@ impl Project {
         ));
         fs::create_dir(&root).unwrap();
         let project = Self(root);
-        for name in ["net", "redis", "io"] {
-            let package = project.0.join(name);
-            fs::create_dir_all(package.join("src")).unwrap();
-            for file in ["kscript.json", "src/index.kscript"] {
-                fs::copy(
-                    format!("libraries/kscript-{name}/{file}"),
-                    package.join(file),
-                )
-                .unwrap();
-            }
+        for adapter in ["net", "redis", "io"] {
+            support::adapter(adapter, &project.0.join(adapter));
         }
         project.write(
             "kscript.json",

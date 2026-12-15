@@ -4,12 +4,8 @@ use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path};
 
 pub(crate) fn create(root: &Path) -> crate::Result<Value> {
-    macro_rules! snapshot {
-        ($($path:literal),+ $(,)?) => {
-            [$(($path, include_bytes!(concat!("../libraries/", $path)).as_slice())),+]
-        }
-    }
-    let files = snapshot!(
+    let libs = crate::catalogue::Catalogue::load()?;
+    let files = [
         "web.kscript",
         "kscript.json",
         "kscript.lock",
@@ -21,7 +17,10 @@ pub(crate) fn create(root: &Path) -> crate::Result<Value> {
         "kscript-http/src/index.kscript",
         "kscript-io/kscript.json",
         "kscript-io/src/index.kscript",
-    );
+    ]
+    .into_iter()
+    .map(|key| Ok((key, libs.file(key)?.as_bytes())))
+    .collect::<crate::Result<Vec<_>>>()?;
     let fail = |_| json!({"code":"KS_CREATE","message":"Use a fresh application directory."});
     fs::create_dir(root).map_err(fail)?;
     for (name, data) in files

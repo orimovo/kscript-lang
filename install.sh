@@ -5,10 +5,44 @@ install_kscript() (
     fail() { printf 'kscript install failed: %s\n' "$*" >&2; exit 1; }
     version=0.1.1
     base="https://github.com/orimovo/kscript-lang/releases/download/v$version"
+    libraries=https://github.com/orimovo/kscript-libraries/releases
     profile=dev
-    for arg in "$@"; do
-        case "$arg" in --production) profile=prod ;; esac
+    developer=
+    root=
+    tag=
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --production) profile=prod ;;
+            --developer) developer=yes ;;
+            --root)
+                [ -z "$root" ] && [ -n "${2:-}" ] || fail "--root requires one directory"
+                case "$2" in --*) fail "--root requires a directory" ;; esac
+                root=$2
+                shift ;;
+            --libraries-tag)
+                [ -z "$tag" ] || fail "Duplicate --libraries-tag"
+                tag=${2:-}
+                case "$tag" in
+                    catalog/*) number=${tag#catalog/} ;;
+                    *) fail "Expected --libraries-tag catalog/NUMBER.NUMBER" ;;
+                esac
+                case "$number" in
+                    *[!0-9.]*|.*|*.|*.*.*) fail "Invalid libraries tag" ;;
+                    *.*) ;;
+                    *) fail "Invalid libraries tag" ;;
+                esac
+                shift ;;
+            -h|--help)
+                echo "Usage: install.sh [--root DIR] [--production | [--developer] [--libraries-tag catalog/NUMBER.NUMBER]]"
+                echo "Use --developer to add kscript/ide and install the editor extension."
+                exit 0 ;;
+            *) fail "Unexpected argument $1" ;;
+        esac
+        shift
     done
+    if [ "$profile" = prod ] && [ -n "$developer$tag" ]; then
+        fail "--production cannot be combined with --developer or --libraries-tag"
+    fi
     case $(uname -s) in
         Linux) os=linux ;;
         Darwin) os=macos ;;
@@ -34,27 +68,42 @@ install_kscript() (
         fi
         [ "$(wc -c < "$temp/$1")" -le "$2" ] || fail "Oversized $1"
     }
+    verified() {
+        expected=
+        while read -r hash name; do
+            [ "$name" = "$1" ] || continue
+            [ -z "$expected" ] || fail "Duplicate SHA256SUMS entry"
+            case "$hash" in *[!0-9a-f]*) fail "Invalid SHA256SUMS" ;; esac
+            [ "${#hash}" = 64 ] || fail "Invalid SHA256SUMS"
+            expected=$hash
+        done < "$temp/SHA256SUMS"
+        [ -n "$expected" ] || fail "Missing SHA256SUMS entry for $1"
+        download "$1" "$2"
+        if command -v sha256sum >/dev/null 2>&1; then
+            digest=$(sha256sum < "$temp/$1")
+        elif command -v shasum >/dev/null 2>&1; then
+            digest=$(shasum -a 256 < "$temp/$1")
+        elif command -v openssl >/dev/null 2>&1; then
+            digest=$(openssl dgst -sha256 -r < "$temp/$1")
+        else
+            fail "Cannot verify SHA-256. Use the standalone download on a host with a checksum tool."
+        fi
+        [ "${digest%% *}" = "$expected" ] || fail "SHA-256 mismatch for $1"
+    }
     download SHA256SUMS 65536
-    expected=
-    while read -r hash name; do
-        [ "$name" = "$asset" ] || continue
-        [ -z "$expected" ] || fail "Duplicate SHA256SUMS entry"
-        case "$hash" in *[!0-9a-f]*) fail "Invalid SHA256SUMS" ;; esac
-        [ "${#hash}" = 64 ] || fail "Invalid SHA256SUMS"
-        expected=$hash
-    done < "$temp/SHA256SUMS"
-    [ -n "$expected" ] || fail "Missing SHA256SUMS entry for $asset"
-    download "$asset" 33554432
-    if command -v sha256sum >/dev/null 2>&1; then
-        digest=$(sha256sum < "$temp/$asset")
-    elif command -v shasum >/dev/null 2>&1; then
-        digest=$(shasum -a 256 < "$temp/$asset")
-    elif command -v openssl >/dev/null 2>&1; then
-        digest=$(openssl dgst -sha256 -r < "$temp/$asset")
+    verified "$asset" 33554432
+    if [ "$profile" = prod ]; then
+        set -- --production
     else
-        fail "Cannot verify SHA-256. Use the standalone download on a host with a checksum tool."
+        base="$libraries/latest/download"
+        if [ -n "$tag" ]; then base="$libraries/download/$tag"; fi
+        download SHA256SUMS 65536
+        verified kscript-libraries-v1.json 4194304
+        verified kscript-ide.vsix 65536
+        set -- --catalog "$temp/kscript-libraries-v1.json" --editor "$temp/kscript-ide.vsix"
+        if [ -n "$developer" ]; then set -- "$@" --developer; fi
     fi
-    [ "${digest%% *}" = "$expected" ] || fail "SHA-256 mismatch for $asset"
+    if [ -n "$root" ]; then set -- "$@" --root "$root"; fi
     chmod 700 "$temp/$asset"
     "$temp/$asset" "$@"
 )

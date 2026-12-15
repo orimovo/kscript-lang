@@ -94,3 +94,9 @@ Named extension dispatch now checks the receiver declaration. `cargo test --lock
 ### IDE-2 · Distribution · 15 December 2026
 
 The [library build](https://github.com/orimovo/kscript-libraries/actions/runs/49614539612) discovers `ci/build.sh` in each package. The IDE build matched the pinned SHA-256. Run `python3 -B tools/builds.py ide --output target/editor` in the libraries checkout. Copy the verified result into the language checkout's ignored target directory for local packaging. A production install contains no VSIX. The Windows bootstrap now uses the system SHA-256 implementation.
+
+## Catalogue cutover · 15 December
+
+The compiler checkout should contain no package copies. CI consumes the upstream catalogue action at `181216a`. Set `KSCRIPT_CATALOG` to an absolute verified catalogue path for development tests. A managed installation only uses its own files. Updating protocol or application code belongs in the library repository. Changes to privileged adapter bytes also require deliberate review of [compiler permissions](src/modules.rs) and the [installer rejection tests](tests/installer/smoke.py).
+
+For application migrations, run the [aggregate scan](docs/status.md#site-migration-check) on a private checkout. Keep site data out of fixtures. The library repository has an independent localized HTTP example. Its routes use restricted ASCII paths. Test the application-specific paths and service grants separately before approving a migration.

@@ -1,8 +1,14 @@
 [CmdletBinding()]
-param([switch] $Developer, [switch] $Production, [string] $Root)
+param([switch] $Developer, [switch] $Production, [string] $Root, [string] $LibrariesTag)
 
 $ErrorActionPreference = 'Stop'
 if ($Developer -and $Production) { throw 'Select either -Developer or -Production.' }
+if ($PSBoundParameters.ContainsKey('LibrariesTag')) {
+    if ($Production) { throw 'Cannot combine -Production with -LibrariesTag.' }
+    if ($LibrariesTag -cnotmatch '\Acatalog/[0-9]+\.[0-9]+\z') {
+        throw 'Expected -LibrariesTag catalog/NUMBER.NUMBER'
+    }
+}
 $version = '0.1.1'
 $base = "https://github.com/orimovo/kscript-lang/releases/download/v$version"
 $arch = $env:PROCESSOR_ARCHITEW6432
@@ -49,28 +55,43 @@ function Get-KScriptAsset([string] $Name, [int] $Limit) {
     throw 'Too many redirects'
 }
 
-try {
-    Get-KScriptAsset SHA256SUMS 65536
+function Get-VerifiedAsset([string] $Name, [int] $Limit) {
     $lines = @(Get-Content -LiteralPath (Join-Path $temp 'SHA256SUMS') |
-        Where-Object { $_ -cmatch ('^[0-9a-f]{64}  ' + [regex]::Escape($asset) + '$') })
-    if ($lines.Count -ne 1) { throw "Expected one SHA256SUMS entry for $asset" }
-    Get-KScriptAsset $asset 33554432
-    $exe = Join-Path $temp $asset
+        Where-Object { $_ -cmatch ('^[0-9a-f]{64}  ' + [regex]::Escape($Name) + '$') })
+    if ($lines.Count -ne 1) { throw "Expected one SHA256SUMS entry for $Name" }
+    Get-KScriptAsset $Name $Limit
     # Also works when the optional PowerShell utility module is unavailable.
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        $file = [IO.File]::OpenRead($exe)
+        $file = [IO.File]::OpenRead((Join-Path $temp $Name))
         try {
             $digest = [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '')
         } finally { $file.Dispose() }
     } finally { $sha.Dispose() }
     if ($digest -ne $lines[0].Substring(0, 64)) {
-        throw "SHA-256 mismatch for $asset"
+        throw "SHA-256 mismatch for $Name"
     }
+}
+
+try {
+    Get-KScriptAsset SHA256SUMS 65536
+    Get-VerifiedAsset $asset 33554432
+    $exe = Join-Path $temp $asset
     $options = @()
     if ($Root) { $options += @('--root', $Root) }
-    if ($Developer) { $options += '--developer' }
-    if ($Production) { $options += '--production' }
+    if ($Production) {
+        $options += '--production'
+    } else {
+        $libraries = 'https://github.com/orimovo/kscript-libraries/releases'
+        $base = if ($LibrariesTag) { "$libraries/download/$LibrariesTag" } else { "$libraries/latest/download" }
+        Remove-Item -LiteralPath (Join-Path $temp 'SHA256SUMS')
+        Get-KScriptAsset SHA256SUMS 65536
+        Get-VerifiedAsset kscript-libraries-v1.json 4194304
+        Get-VerifiedAsset kscript-ide.vsix 65536
+        $options += @('--catalog', (Join-Path $temp 'kscript-libraries-v1.json'),
+                      '--editor', (Join-Path $temp 'kscript-ide.vsix'))
+        if ($Developer) { $options += '--developer' }
+    }
     & $exe @options
     if ($LASTEXITCODE -ne 0) { throw "KScript installer exited with $LASTEXITCODE" }
 } finally {

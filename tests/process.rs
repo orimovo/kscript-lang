@@ -1,3 +1,4 @@
+mod support;
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};
 
@@ -13,15 +14,7 @@ impl Project {
         fs::create_dir(&dir).unwrap();
         let project = Self(dir);
         for adapter in ["process", "io"] {
-            let dest = project.0.join(adapter);
-            fs::create_dir_all(dest.join("src")).unwrap();
-            for file in ["src/index.kscript", "kscript.json"] {
-                fs::copy(
-                    format!("libraries/kscript-{adapter}/{file}"),
-                    dest.join(file),
-                )
-                .unwrap();
-            }
+            support::adapter(adapter, &project.0.join(adapter));
         }
         project.write(
             "kscript.json",
@@ -69,13 +62,10 @@ fn only_the_reviewed_adapter_can_call_host_process() {
     if !cfg!(feature = "host") {
         project.check_error("KS_CALL");
     }
-    project.write(
-        "process/src/index.kscript",
-        concat!(
-            include_str!("../libraries/kscript-process/src/index.kscript"),
-            "// altered\n"
-        ),
-    );
+    let path = "process/src/index.kscript";
+    let mut altered = fs::read_to_string(project.0.join(path)).unwrap();
+    altered.push_str("\n// changed\n");
+    project.write(path, &altered);
     project.check_error("KS_CALL");
     project.write("main.kscript", "echo hostProcess([])");
     project.check_error("KS_CALL");

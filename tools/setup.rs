@@ -21,6 +21,7 @@ const FORMATTER: &str = if cfg!(windows) {
 } else {
     "kscript-fmt"
 };
+const CATALOG: &str = "kscript-libraries-v1.json";
 const EXTENSION: &str = "kscript-ide.vsix";
 const MARKER: &str = ".kscript-install";
 const PRODUCTION: bool = cfg!(production);
@@ -57,7 +58,7 @@ fn check_destination(bin: &Path) -> Result<bool> {
         let name = entry.file_name();
         if linked(&meta)
             || !meta.is_file()
-            || ![MARKER, CLI, FORMATTER, EXTENSION]
+            || ![MARKER, CLI, FORMATTER, EXTENSION, CATALOG]
                 .iter()
                 .any(|n| name == *n)
         {
@@ -121,6 +122,7 @@ fn probe(stage: &Path, tool: &str, arg: &str, environment: &str) -> Result<Strin
     let mut child = Command::new(stage.join(tool))
         .arg(arg)
         .current_dir(stage)
+        .env_remove("KSCRIPT_CATALOG")
         .env("KSCRIPT_HOME", stage)
         .env("KSCRIPT_ENV", environment)
         .stdin(Stdio::null())
@@ -175,11 +177,15 @@ fn verify(stage: &Path) -> Result<()> {
         return Err("Unexpected KScript script result".into());
     }
     #[cfg(not(production))]
-    if probe(stage, FORMATTER, sample, "dev")?.trim()
+    if probe(stage, FORMATTER, sample, "dev")
+        .map_err(|e| format!("Verifying formatter failed: {e}"))?
+        .trim()
         != r#"{"result":{"formatted":"echo 21 + 21"},"schemaVersion":1}"#
     {
         return Err("Unexpected KScript formatter result".into());
     }
+    #[cfg(not(production))]
+    probe(stage, CLI, "--verify-libraries", "dev")?;
     fs::remove_file(stage.join(sample))?;
     Ok(())
 }
@@ -251,7 +257,25 @@ fn print_path(bin: &Path) {
     );
 }
 
+#[cfg(test)]
 fn install(root: &Path, developer: bool) -> Result<()> {
+    install_with(root, developer, None)
+}
+
+#[cfg(not(production))]
+fn copy_asset(source: &Path, dest: &Path, limit: u64) -> Result<()> {
+    let meta = source.symlink_metadata()?;
+    if linked(&meta) || !meta.is_file() || meta.len() == 0 || meta.len() > limit {
+        return Err("Expected a bounded, regular library asset".into());
+    }
+    fs::write(dest, fs::read(source)?)?;
+    Ok(())
+}
+
+fn install_with(root: &Path, developer: bool, assets: Option<(PathBuf, PathBuf)>) -> Result<()> {
+    if PRODUCTION && assets.is_some() {
+        return Err("Production setup cannot install libraries".into());
+    }
     let bin = root.join("bin");
     check_destination(&bin)?;
     fs::create_dir_all(root)?;
@@ -262,10 +286,19 @@ fn install(root: &Path, developer: bool) -> Result<()> {
     #[cfg(not(production))]
     executable(&stage.join(FORMATTER), include_bytes!(env!("KSCRIPT_FMT")))?;
     #[cfg(not(production))]
-    fs::write(
-        stage.join(EXTENSION),
-        include_bytes!(env!("KSCRIPT_IDE_VSIX")),
-    )?;
+    if let Some((catalog, editor)) = assets {
+        copy_asset(&catalog, &stage.join(CATALOG), 4 * 1024 * 1024)?;
+        copy_asset(&editor, &stage.join(EXTENSION), 65536)?;
+    } else {
+        fs::write(
+            stage.join(CATALOG),
+            include_bytes!(env!("KSCRIPT_RELEASE_CATALOG")),
+        )?;
+        fs::write(
+            stage.join(EXTENSION),
+            include_bytes!(env!("KSCRIPT_IDE_VSIX")),
+        )?;
+    }
     verify(&stage)?;
     fs::write(stage.join(MARKER), format!("{VERSION}\n"))?;
     replace(&bin, &stage)?;
@@ -280,6 +313,8 @@ fn install(root: &Path, developer: bool) -> Result<()> {
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let mut root = None;
+    let mut catalog = None;
+    let mut editor = None;
     let mut developer = false;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -289,6 +324,12 @@ fn run() -> Result<()> {
                     .filter(|s| !s.is_empty() && !s.to_string_lossy().starts_with("--"))
                     .ok_or("--root requires a directory")?;
                 root = Some(PathBuf::from(path));
+            }
+            Some("--catalog") if !PRODUCTION && catalog.is_none() => {
+                catalog = Some(PathBuf::from(args.next().ok_or("Expected catalogue path")?))
+            }
+            Some("--editor") if !PRODUCTION && editor.is_none() => {
+                editor = Some(PathBuf::from(args.next().ok_or("Expected editor path")?))
             }
             Some("--production") if PRODUCTION => {}
             Some("--production") => {
@@ -327,7 +368,12 @@ fn run() -> Result<()> {
             .join(relative),
         Err(_) => root,
     };
-    install(&std::path::absolute(root)?, developer)
+    let assets = match (catalog, editor) {
+        (Some(catalog), Some(editor)) => Some((catalog, editor)),
+        (None, None) => None,
+        _ => return Err("Catalogue and editor must be provided together".into()),
+    };
+    install_with(&std::path::absolute(root)?, developer, assets)
 }
 
 fn main() -> ExitCode {
@@ -382,9 +428,10 @@ mod tests {
             fs::read_to_string(bin.join(MARKER))?,
             format!("{VERSION}\n")
         );
-        assert_eq!(fs::read_dir(&bin)?.count(), if PRODUCTION { 2 } else { 4 });
+        assert_eq!(fs::read_dir(&bin)?.count(), if PRODUCTION { 2 } else { 5 });
         assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
+        assert_eq!(bin.join(CATALOG).exists(), !PRODUCTION);
         assert!(!root.0.join(".kscript-setup").exists());
         Ok(())
     }

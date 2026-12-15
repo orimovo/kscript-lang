@@ -33,7 +33,7 @@ pub fn grant(value: &str) -> Checked<PathBuf> {
     }
     let name = path.file_name().and_then(|s| s.to_str()).ok_or(DENIED)?;
     // Path::file_name strips trailing separators and "." components.
-    if !value.ends_with(name) {
+    if value.ends_with(['/', '\\']) || !value.ends_with(name) {
         return Err(DENIED);
     }
     let parent = path.parent().and_then(Path::to_str).ok_or(DENIED)?;

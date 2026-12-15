@@ -1,4 +1,6 @@
 mod backend;
+#[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
+mod catalogue;
 mod compiler;
 #[cfg(feature = "host")]
 mod connect;
@@ -391,6 +393,11 @@ fn formatter(file: &str) -> Result<ExitCode> {
 }
 
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
+    #[cfg(feature = "ide")]
+    if args == ["--verify-libraries"] {
+        catalogue::Catalogue::load()?.verify()?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let json_mode = args.last().is_some_and(|s| s == "--json");
     if json_mode {
         args.pop();
@@ -512,7 +519,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         {
             use values::Val;
             let handler = embedded::Handler::compile(
-                include_str!("../libraries/kscript-mcp/src/index.kscript"),
+                catalogue::Catalogue::load()?.package("kscript/mcp")?.1,
                 "reply",
             )
             .map_err(|code| json!({"code":code}))?;

@@ -43,7 +43,9 @@ With rustup installed, the repository pins Rust 1.91.1. Run the same checks as C
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked
-cargo test --locked --features host,lsp,mcp,fmt --bin kscript --test mcp --test formatter --test profiles --test lsp --test io --test cli
+# For service tests, point to a verified catalogue from a developer install.
+export KSCRIPT_CATALOG="$HOME/.kscript/bin/kscript-libraries-v1.json"
+cargo test --locked --features host,lsp,mcp,fmt,debug,ide --bin kscript --test catalogue --test commands --test connect --test process --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test cli
 cargo test --locked --features fmt --test formatter
 cargo run --locked -- check examples/copy.kscript --json
 cargo run --locked -- explain examples/copy.kscript
@@ -100,3 +102,7 @@ python3 -B tools/preview.py --verify target/preview
 ```
 
 Choose a fresh output directory. The [rehearsal](../tools/preview.py) constructs the same ZIP twice from identical local inputs, checks the complete byte stream and checksum, then runs the packaged CLI against an email script in a fresh directory. It rejects extras, replaced checksums, MCP-enabled builds and formatter dispatch. Verification requires the trusted local inputs. Independent build reproducibility, signing and release rollback are future gates. The [prebuilt installer](install.md) uses separately verified platform ZIPs.
+
+## Site migration check
+
+Run `python3 -B tools/site_parity.py --kscript /absolute/path/to/kscript /path/to/site` against a separate checkout. The [checker](../tools/site_parity.py) parses scripts without running them and reports aggregate counts for rejected scripts, legacy views and service hints. Exit 1 means migration work remains. Exit 2 means the scan was incomplete. Exit 0 still requires behaviour tests for routes, identity, storage, workers, responses and deployment. Keep application data and scans private.

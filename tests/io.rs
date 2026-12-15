@@ -1,3 +1,4 @@
+mod support;
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};
 
@@ -12,14 +13,7 @@ impl Project {
         ));
         fs::create_dir(&root).unwrap();
         let project = Self(root);
-        fs::create_dir_all(project.0.join("io/src")).unwrap();
-        for file in ["kscript.json", "src/index.kscript"] {
-            fs::copy(
-                format!("libraries/kscript-io/{file}"),
-                project.0.join("io").join(file),
-            )
-            .unwrap();
-        }
+        support::adapter("io", &project.0.join("io"));
         project.write(
             "kscript.json",
             r#"{"schemaVersion":1,"dependencies":{"kscript/io":{"path":"io"}}}"#,
@@ -68,13 +62,10 @@ fn raw_effects_reject_an_application_and_a_changed_adapter() {
     if !cfg!(feature = "host") {
         project.error("KS_CALL");
     }
-    project.write(
-        "io/src/index.kscript",
-        concat!(
-            include_str!("../libraries/kscript-io/src/index.kscript"),
-            "\n// changed\n"
-        ),
-    );
+    let path = "io/src/index.kscript";
+    let mut altered = fs::read_to_string(project.0.join(path)).unwrap();
+    altered.push_str("\n// changed\n");
+    project.write(path, &altered);
     project.error("KS_CALL");
     project.write("main.kscript", r#"echo hostRead("name")"#);
     project.error("KS_CALL");

@@ -1,4 +1,8 @@
-use serde_json::{Value, json};
+#[cfg(feature = "mcp")]
+mod support;
+use serde_json::Value;
+#[cfg(feature = "mcp")]
+use serde_json::json;
 use std::{
     fs,
     path::PathBuf,
@@ -27,17 +31,11 @@ impl Project {
         fs::write(self.0.join("kscript.json"), contents).unwrap();
     }
 
+    #[cfg(feature = "mcp")]
     fn with_source(main: &str) -> Self {
         let project = Self::new();
         project.manifest(r#"{"schemaVersion":1,"devDependencies":{"kscript/mcp":{"path":"mcp"}}}"#);
-        fs::create_dir_all(project.0.join("mcp/src")).unwrap();
-        for file in ["kscript.json", "src/index.kscript"] {
-            fs::copy(
-                format!("libraries/kscript-mcp/{file}"),
-                project.0.join("mcp").join(file),
-            )
-            .unwrap();
-        }
+        support::adapter("mcp", &project.0.join("mcp"));
         fs::write(project.0.join("main.kscript"), main).unwrap();
         project
     }
@@ -160,6 +158,7 @@ fn a_dev_dependency_cannot_enable_an_unlinked_library() {
     rejected(project.mcp(Some("dev"), &[]), "KS_MCP_UNAVAILABLE");
 }
 
+#[cfg(feature = "mcp")]
 #[test]
 fn protocol_is_reusable_as_a_locked_source_library_on_both_backends() {
     let project = Project::with_source(
@@ -232,6 +231,7 @@ echo resource.uri
     assert!(native.stderr.is_empty());
 }
 
+#[cfg(feature = "mcp")]
 #[test]
 fn local_source_obeys_selection_and_does_not_enable_the_server() {
     let source = "import \"kscript/mcp\" as mcp\necho mcp.";
