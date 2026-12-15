@@ -88,7 +88,25 @@ def main():
                 row = paired[tag][name][mode]
                 print(tag, name, mode, "median and p95 ms", *[
                     tuple(x / 1e6 for x in samples(row[k])) for k in ("before", "after")])
-    print("Verified", REV, "and 49 production budget rows")
+    public = json.loads((HERE / "published.json").read_text())
+    release = public["competition"]
+    artifact = "046e41aeefe6c8ca94b88e2ebd07ccc934d9d9b498bbd18a666d30f8aa71fed6"
+    require(release["revision"] == REV and not release["dirty"] and release["app_target"] == TARGET
+            and release["fixture_sha256"] == first["fixture_sha256"]
+            and release["kscript_sha256"] == artifact, "Published CLI identity")
+    import sys
+    sys.path.insert(0, str(ROOT / "benchmarks"))
+    import review
+    rows = review.compare(release, public["footprint"], public["session"])
+    require(len(rows) == 46 and sorted(r["metric"] for r in rows if "request" in r) ==
+            sorted(["one-shot build"] * 7 + ["first build", "structural edit"]), "Public gaps")
+    for row in rows:
+        if "request" not in row:
+            require(row["ratio"] < 1, row["metric"])
+    for w in release["workloads"].values():
+        for key in BACKENDS:
+            require(w["process"][key]["median_ms"] < w["process"]["go"]["median_ms"], key)
+    print("Verified", REV, "and 49 production budget rows, plus the published Linux x64 CLI")
 
 
 if __name__ == "__main__":

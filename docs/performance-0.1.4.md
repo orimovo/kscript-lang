@@ -4,6 +4,21 @@ On a dedicated 16-vCPU AMD EPYC 9354 Linux x64 machine, [aad6c7d](https://github
 
 These are measurements of small programs on warm filesystems. They do not establish how a whole API, website or long-running service performs. See the [0.1.3 report](performance-2026-12-15.md) for earlier HTTP measurements. The [raw data](../evidence/2026-12-15/preview4/epyc.json) includes executable and source hashes, 49 budget results and per-process samples. The toolchains were Rust 1.91.1, Go 1.27.5, PHP 8.5.4 with `-n` and Python 3.14.4.
 
+## Public release cross-check
+
+A third 30-round run used the exact `kscript` executable from the [published Linux x64 production ZIP](https://github.com/orimovo/kscript-lang/releases/tag/v0.1.4). The [additional data](../evidence/2026-12-15/preview4/published.json) records the published binary digest separately from the two local builds of the same commit on the benchmark host. All 14 process medians, 14 p95s, 14 median peak memory comparisons and seven stripped size comparisons again favoured KScript.
+
+| Public binary on this machine | KScript | Go |
+| --- | ---: | ---: |
+| Standalone startup median | 0.923 ms | 2.985 ms |
+| Standalone startup p95 | 1.282 ms | 3.941 ms |
+| Standalone startup median peak RSS | 392 KiB | 1,980 KiB |
+| First typed build in session | 2,541 ms | 201 ms |
+| Typed operand edit median | 86.6 ms | 207.6 ms |
+| Typed structural edit | 2,602 ms | 222 ms |
+
+Go led in all seven one-shot builds. The first and structural session requests also favoured Go. These nine gaps remain in the [nightly review](performance.md#check-for-gaps-beyond-process-medians).
+
 ## Process time
 
 Each cell gives series A / B in milliseconds. The [runner](../benchmarks/agent.py) alternates engines and verifies output on each launch. Each series covers 30 fresh processes per engine and workload, plus preflights. KScript VM includes reading and compiling source and writing the JSON result. Go and standalone KScript use prebuilt executables. Both KScript paths use static Linux x64 builds. The development CLI and the ordinary GNU application target were outside this comparison.
