@@ -4,7 +4,7 @@
 
 The Linux x64 production CLI and standalone apps built with `--target x86_64-unknown-linux-musl` use static linking. Reproduce the production checks, two process series, memory measurements and two edited-build series with `sh benchmarks/build/musl.sh`. Install the Rust target with `rustup target add x86_64-unknown-linux-musl` on the benchmark machine. See [build sessions](compiler.md#native-build-sessions) for cache limits.
 
-Read the [0.1.4 results](performance-0.1.4.md) for current Linux process measurements, native builds and the separate VM experiment. Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
+The [0.1.5 report](performance-0.1.5.md) measures the developer CLI's default standalone builds, structural edits and the resulting applications against Go and the previous KScript backend. The [0.1.4 results](performance-0.1.4.md) cover native builds and the earlier VM experiment. Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
 
 ## Nightly performance requests
 

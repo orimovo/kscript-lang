@@ -4,6 +4,8 @@ This file is the handoff between contributors working in different checkouts. Re
 
 ## Pull the latest findings
 
+**15 December · 0.1.5 verification.** Use the [published data](evidence/2026-12-15/preview5/published.json) and [offline verifier](evidence/2026-12-15/preview5/verify.py) for developer build comparisons. Keep the nightly production backend comparison separate. The next performance checks should cover larger applications, the 1M square sum, repeated text and the two runtime slot transitions. On macOS supply the canonical temporary directory in positive grant tests. The host deliberately rejects symlinked path components.
+
 **15 December · build and editor integration.** Compiler owners can reproduce shell and toolchain checks with [installer smoke](tests/installer/smoke.py), [fast builds](tests/fast_build.rs) and [paired comparisons](benchmarks/build/compare.py). The literal-output executable changes to the general VM on the first structural edit, so that request correctly reports `reused: false`. Editor owners should test the [0.2.0 library pair](https://github.com/orimovo/kscript-libraries/tree/0b9f58df8d1eb70ec3005cc2b3061844e07855a9) together. Remaining work includes closed-file navigation and workspace-wide rename. Use a checked graph for disk-backed analysis and keep document-open notifications free of file access.
 
 From a Git checkout, use these commands even when you have uncommitted work. They update the remote reference and print the last pushed notes without changing your working files.

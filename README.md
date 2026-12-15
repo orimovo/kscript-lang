@@ -149,7 +149,8 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [Security](docs/security.md) | What may each dependency do and how do we prove the limits hold? |
 | [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
-| [Performance](docs/performance.md) | How will we compare with Go, PHP and current KScript? |
+| [Performance](docs/performance.md) | How do we measure speed, memory and executable size against Go and PHP? |
+| [0.1.5 performance](docs/performance-0.1.5.md) | How fast are first builds and structural edits, and what does the bundled runtime cost? |
 | [0.1.4 performance](docs/performance-0.1.4.md) | Which Linux workloads led Go on execution and memory, and when does Go build faster? |
 | [Linux performance report](docs/performance-2026-12-15.md) | Where did 0.1.3 lead Go and PHP and which gaps remain? |
 | [Delivery and migration](docs/roadmap.md) | What gets built first and when can an existing project switch? |

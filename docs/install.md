@@ -24,7 +24,7 @@ Omit `--developer` or `-Developer` to skip editor setup. Both developer options 
 
 Run `kscript help` for examples and `kscript help lib` to inspect package options. Interactive output is formatted for the terminal. Use `--json` as the final argument for tooling. Protocol traffic and build sessions keep their own framing.
 
-The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.4` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
+The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.5` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
 
 The POSIX bootstrap can also run from a local file with curl or wget and a system SHA-256 tool. Windows uses PowerShell and system libraries. For a machine without these utilities, download and verify the appropriate `kscript-setup-OS-CPU-PROFILE` file on a trusted machine, transfer it and run it directly. Windows files end in `.exe`. On Unix mark the file executable using `chmod +x`. The Linux x64 production CLI and its native installer use static musl. The developer CLI and Linux ARM64 packages use glibc. The OS and CPU must match.
 
@@ -32,13 +32,13 @@ The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override i
 
 ## Try the calendar, CSV and query libraries
 
-With 0.1.4 or newer, select [catalogue 13.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog/13.1) to try the release candidates. This selects the entire catalogue, including the HTTP release candidate. The ordinary online install keeps the stable catalogue. Production needs no catalogue to run an application with local dependencies.
+With 0.1.5, select [catalogue 14.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog/14.1) to try the release candidates. This selects the entire catalogue, including the HTTP release candidate. The ordinary online install keeps the stable catalogue. Production needs no catalogue to run an application with local dependencies.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/v0.1.4/install.sh | sh -s -- --libraries-tag catalog/13.1
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/v0.1.5/install.sh | sh -s -- --libraries-tag catalog/14.1
 ```
 
-In PowerShell use `-LibrariesTag catalog/13.1`. After setting PATH, try these commands in a fresh directory.
+In PowerShell use `-LibrariesTag catalog/14.1`. After setting PATH, try these commands in a fresh directory.
 
 ```sh
 kscript new --app calendar-demo
@@ -71,7 +71,7 @@ kscript run main.kscript
 kscript fmt main.kscript --env dev
 ```
 
-Direct invocation prints the program output. The `run` command returns JSON. The IDE command is `kscript lsp --env dev`. To serve the read-only model catalogue, use `kscript mcp --env local` in the starter. Both commands wait for requests over standard input.
+Direct invocation prints the program output. In a terminal, `kscript run main.kscript` also displays the output. Use `kscript run main.kscript --json` for a structured reply. Editors can start the language server with `kscript lsp --env dev`. To serve the read-only model catalogue, use `kscript mcp --env local` in the starter. Both commands wait for requests over standard input.
 
 Run `kscript new --web site` with the developer profile for a [working component and HTTP example](packages.md#web-starter). These workflows run in the included VM. The developer CLI builds a [standalone application](compiler.md#self-contained-builds) with `kscript build main.kscript --out demo` without Rust. The optional `--native` backend and the minimal production CLI’s build command require Rust. Use `demo.exe` on Windows.
 
