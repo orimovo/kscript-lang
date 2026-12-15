@@ -83,6 +83,7 @@ struct Binding {
 }
 #[derive(Default)]
 struct Loop {
+    first_local: usize,
     breaks: Vec<usize>,
     continues: Vec<usize>,
 }
@@ -142,6 +143,8 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
             cx: &mut cx,
             module: m,
             scopes: vec![HashMap::new()],
+            live: 0,
+            allocated: 0,
             body: Body {
                 slots: 0,
                 ops: vec![],
@@ -169,6 +172,10 @@ struct Compiler<'a, 'b> {
     module: usize,
     function: Option<&'a Function>,
     scopes: Vec<HashMap<String, Binding>>,
+    // Nested scopes use the live prefix of a frame. Keep the existing
+    // declaration budget independent of the peak frame size.
+    live: usize,
+    allocated: usize,
     body: Body,
     loops: Vec<Loop>,
     at: Span,
@@ -266,11 +273,13 @@ impl Compiler<'_, '_> {
         }
     }
     fn slot(&mut self) -> Result<usize> {
-        let i = self.body.slots;
-        if i >= 4096 {
+        if self.allocated >= 4096 {
             return Err(err("KS_LIMIT", self.at, "Too many locals"));
         }
-        self.body.slots += 1;
+        self.allocated += 1;
+        let i = self.live;
+        self.live += 1;
+        self.body.slots = self.body.slots.max(self.live);
         Ok(i)
     }
     fn declare(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
@@ -364,9 +373,33 @@ impl Compiler<'_, '_> {
     }
     fn block(&mut self, body: &[Stmt]) -> Result<()> {
         self.scopes.push(HashMap::new());
-        self.statements(body)?;
+        self.scoped_statements(body)?;
         self.scopes.pop();
         Ok(())
+    }
+    fn clear_from(&mut self, start: usize) {
+        if start < self.live {
+            self.emit(Op::Clear(start, self.live));
+        }
+    }
+    fn scoped_statements(&mut self, body: &[Stmt]) -> Result<()> {
+        let start = self.live;
+        self.statements(body)?;
+        // Loop jumps clean up before branching. Return drops the whole frame.
+        if !matches!(
+            body.last().map(|s| &s.kind),
+            Some(S::Break | S::Continue | S::Return(_))
+        ) {
+            self.clear_from(start);
+        }
+        self.live = start;
+        Ok(())
+    }
+    fn begin_loop_body(&mut self) {
+        self.loops.push(Loop {
+            first_local: self.live,
+            ..Loop::default()
+        });
     }
     fn statements(&mut self, body: &[Stmt]) -> Result<()> {
         for stmt in body {
@@ -455,17 +488,19 @@ impl Compiler<'_, '_> {
                     let begin = self.body.ops.len();
                     self.condition(e)?;
                     let end = self.emit(Op::BranchFalse(0));
-                    self.loops.push(Loop::default());
+                    self.begin_loop_body();
                     self.block(stmts)?;
                     self.loop_end(begin, Some(end), None)?;
                 }
                 S::For(name, e, stmts) => self.for_loop(name, e, stmts)?,
                 S::Break | S::Continue => {
-                    let mark = self.emit(Op::Jump(0));
-                    let l = self
+                    let active = self
                         .loops
-                        .last_mut()
+                        .last()
                         .ok_or_else(|| err("KS_LOOP", self.at, "Expected an enclosing loop"))?;
+                    self.clear_from(active.first_local);
+                    let mark = self.emit(Op::Jump(0));
+                    let l = self.loops.last_mut().unwrap();
                     if matches!(stmt.kind, S::Break) {
                         l.breaks.push(mark)
                     } else {
@@ -549,9 +584,15 @@ impl Compiler<'_, '_> {
                 },
             );
         }
-        self.loops.push(Loop::default());
-        self.statements(stmts)?;
+        self.begin_loop_body();
+        self.scoped_statements(stmts)?;
         self.loop_end(begin, end, Some((counter, bound)))?;
+        // Empty, exhausted and broken iterations join here. The collection
+        // and current item occupy consecutive slots after the two integers.
+        if let Some(slot) = collection {
+            self.clear_from(slot);
+        }
+        self.live = counter;
         self.scopes.pop();
         Ok(())
     }

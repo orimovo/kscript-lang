@@ -12,6 +12,8 @@ pub enum Op {
     Literal(usize),
     Load(usize),
     Store(usize),
+    /// Drop roots in the frame-relative, half-open interval [start, end).
+    Clear(usize, usize),
     Pop,
     Echo,
     List(usize),
@@ -106,6 +108,10 @@ impl Program {
                 Load(i) => locals[f.base + i].clone(),
                 Store(i) => {
                     locals[f.base + i] = pop!();
+                    continue;
+                }
+                Clear(start, end) => {
+                    locals[f.base + start..f.base + end].fill(Val::Null);
                     continue;
                 }
                 Pop => {

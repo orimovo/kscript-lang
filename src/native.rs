@@ -108,6 +108,9 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
         _ => {
             let stmt = match op {
                 Store(i) => format!("s.locals[base+{i}]=s.pop()?;"),
+                Clear(start, end) => {
+                    format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")
+                }
                 Pop => "s.pop()?;".into(),
                 Echo => "let v=s.pop()?;runtime::echo(&mut s.output,v)?;".into(),
                 Jump(d) => format!("block={d};continue;"),
