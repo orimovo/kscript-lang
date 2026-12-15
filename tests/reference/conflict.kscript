@@ -1,0 +1,4 @@
+fn change(add|remove: string, notify: bool = true) {
+    return $notify ? 'notify' : 'silent'
+}
+echo @change(add: 'plan', remove: 'old')

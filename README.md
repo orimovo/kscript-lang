@@ -2,7 +2,7 @@
 
 KScript should let someone automate a folder, build an API and ship a desktop application using the same language. The design starts with values that understand their domain, calls that read clearly and a compiler that catches mistakes early.
 
-**Planning repository.** These documents describe the next generation of [KScript](https://github.com/orimovo/kscript). Examples show proposed syntax unless marked as existing. No compiler, CI workflow or release has been delivered here yet.
+**Early development.** These documents describe the next generation of [KScript](https://github.com/orimovo/kscript). Examples show proposed syntax unless marked as existing. See [development status](docs/status.md) for implemented checks and remaining work.
 
 ```kscript
 let contact: email = "Joan@Example.COM"

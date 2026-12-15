@@ -1,0 +1,86 @@
+"""Offline repository checks and optional legacy KScript compatibility tests."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+CASES = {
+    "email": (0, "example.com"),
+    "flags": (0, "silent"),
+    "conflict": (3, "4:27: Argument: @change() takes add: or remove:, not both."),
+}
+
+
+def check_doc(path, root):
+    fence = None
+    lines = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.startswith("```"):
+            if fence is None:
+                fence = line[3:].strip()
+                lines = []
+            else:
+                if fence == "json":
+                    json.loads("\n".join(lines))
+                fence = None
+        elif fence is not None:
+            lines.append(line)
+        else:
+            for target in re.findall(r"\]\(([^)]+)\)", line):
+                if target.startswith(("https://", "http://", "#")):
+                    continue
+                dest = (path.parent / target.split("#")[0]).resolve()
+                if not dest.is_relative_to(root) or not dest.is_file():
+                    raise ValueError(f"{path}:{number}: invalid local link {target}")
+    if fence is not None:
+        raise ValueError(f"{path}: unclosed code fence")
+
+
+def check_reference(binary):
+    directory = ROOT / "tests/reference"
+    for name, (code, expected) in CASES.items():
+        run = subprocess.run(
+            [binary, directory / f"{name}.kscript"], timeout=15,
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        matches = (expected in run.stderr and not run.stdout.strip()
+                   if code else run.stdout.strip() == expected and not run.stderr.strip())
+        if run.returncode != code or not matches:
+            raise ValueError(f"{name}: exit {run.returncode}, stdout {run.stdout!r}, stderr {run.stderr!r}")
+        print(f"reference {name} passed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", type=Path, help="Path to the original KScript executable")
+    args = parser.parse_args()
+    suite = unittest.defaultTestLoader.discover(str(ROOT / "tools"))
+    if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
+        return 1
+    index = (ROOT / "README.md").read_text(encoding="utf-8")
+    chapters = sorted((ROOT / "docs").rglob("*.md"))
+    if not chapters:
+        raise ValueError("missing design chapters")
+    for path in [ROOT / "README.md", ROOT / "AGENTS.md", *chapters]:
+        check_doc(path, ROOT)
+        if path in chapters and f"({path.relative_to(ROOT).as_posix()})" not in index:
+            raise ValueError(f"{path}: not indexed in README")
+    if {p.stem for p in (ROOT / "tests/reference").glob("*.kscript")} != set(CASES):
+        raise ValueError("reference fixtures and cases differ")
+    print(f"Checked {len(chapters)+2} documents and {len(CASES)} fixture registrations")
+    if args.reference:
+        check_reference(args.reference.resolve())
+    else:
+        print("Reference execution skipped. Supply --reference to run it.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        sys.exit(str(error))
