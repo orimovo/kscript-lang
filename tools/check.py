@@ -40,6 +40,22 @@ def check_doc(path, root):
         raise ValueError(f"{path}: unclosed code fence")
 
 
+def check_suggestions(body):
+    headings = re.findall(r"^## (\d+)\. ", body, re.M)
+    entries = re.findall(r"^\| (\d+) \| [^|]+ \| ([^|]+?) \| [^|]+ \| (.*) \|$", body, re.M)
+    if not headings or len(set(headings)) != len(headings) or [e[0] for e in entries] != headings:
+        raise ValueError("Each numbered suggestion needs one matching status row")
+    for number, status, evidence in entries:
+        if status not in {"Proposed", "In progress", "Implemented", "Rejected", "Superseded"}:
+            raise ValueError(f"Suggestion {number} has an unknown status")
+        if status == "Implemented" and not all(
+                link in evidence for link in ("](src/", "](tests/", "](evidence/")):
+            raise ValueError(f"Suggestion {number} requires code, tests and evidence links")
+    count = sum(e[1] == "Implemented" for e in entries)
+    if f"**{count} of {len(entries)} implemented**" not in body:
+        raise ValueError("Stale suggestion count")
+
+
 def check_reference(binary):
     directory = ROOT / "tests/reference"
     for name, (code, expected) in CASES.items():
@@ -61,17 +77,21 @@ def main():
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tools"))
     if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
         return 1
+    check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))
     if not chapters:
         raise ValueError("missing design chapters")
-    for path in [ROOT / "README.md", ROOT / "AGENTS.md", ROOT / "PROGRESS.md", *chapters]:
+    documents = [ROOT / name for name in (
+        "README.md", "AGENTS.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md")]
+    documents.extend(sorted((ROOT / "evidence").rglob("*.md")))
+    for path in [*documents, *chapters]:
         check_doc(path, ROOT)
         if path in chapters and f"({path.relative_to(ROOT).as_posix()})" not in index:
             raise ValueError(f"{path}: not indexed in README")
     if {p.stem for p in (ROOT / "tests/reference").glob("*.kscript")} != set(CASES):
         raise ValueError("reference fixtures and cases differ")
-    print(f"Checked {len(chapters)+3} documents and {len(CASES)} fixture registrations")
+    print(f"Checked {len(chapters)+len(documents)} documents and {len(CASES)} fixture registrations")
     if args.reference:
         check_reference(args.reference.resolve())
     else:

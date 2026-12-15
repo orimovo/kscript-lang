@@ -1,8 +1,22 @@
 # Performance suggestions for KScript contributors and agents
 
-Start with the shared Rust formatter. It is the one suggestion below measured in this repository's VM and native code. The application results came from a separate KScript-to-Go prototype. Use them to select experiments for Rust. **No Rust web benchmark or competitive lead has been established.**
+## Implementation status
 
-Read [progress](PROGRESS.md), [compiler design](docs/compiler.md), [security boundaries](docs/security.md) and the [measurement protocol](docs/performance.md) first. These ideas are proposals. Preserve the checked execution model and compare identical work before changing defaults.
+Updated 15 December 2026. **1 of 5 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
+
+| ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
+| --- | --- | --- | --- | --- |
+| 1 | [Bounded interpolation](#1-write-interpolated-values-into-one-bounded-string) | Implemented | 2, 4 | [Shared runtime](src/runtime.rs), [parity tests](tests/interpolation.rs), [release measurements](evidence/2026-12-15/formatter-pairs.json) and [CI budgets](benchmarks/budgets.json) |
+| 2 | [Prepared statements](#2-reuse-prepared-postgresql-statements-per-physical-connection) | Proposed | 5 | Build the database interface, then compare 30 sequential calls with three set queries while checking identical rows. |
+| 3 | [Escaped rows](#3-render-simple-rows-directly-into-escaped-output) | Proposed | 5 | Verify byte-for-byte escaping, layouts, cancellation and backpressure in the template renderer. |
+| 4 | [Connection reuse and request verification](#4-reuse-outbound-connections-and-verify-every-signed-request) | Proposed | 5 | Test pool isolation and verify every request. The token optimisation has inconclusive results. |
+| 5 | [Interrupted writes](#5-treat-interrupted-writes-as-a-correctness-gate) | Proposed | 4, 5 | Exercise disconnects and rollback against the future database host. Verify rows and pool recovery after every burst. |
+
+Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
+
+The shared formatter is the first measured and adopted change in this Rust runtime. The application results came from a separate KScript-to-Go prototype. Use them to select experiments for Rust. **No Rust web benchmark or competitive lead has been established.**
+
+Read [progress](PROGRESS.md), [compiler design](docs/compiler.md), [security boundaries](docs/security.md) and the [measurement protocol](docs/performance.md) first. Preserve the checked execution model and compare identical work before changing defaults.
 
 ## Adding an entry
 
@@ -11,6 +25,12 @@ Use the [required template and evidence rules](CONTRIBUTING.md#adding-a-performa
 The [15 December evidence bundle](evidence/2026-12-15/README.md) covers the experiments below. Recalculate the tables with `python3 -B evidence/2026-12-15/verify.py`.
 
 ## 1. Write interpolated values into one bounded string
+
+**Implemented on 15 December 2026.** [Change 1d3d6d0](https://github.com/orimovo/kscript-lang/commit/1d3d6d0bdc98ddb79fb535d11acf6d0159d0079c) extends the trial to every value kind and reserves a small initial buffer. [The renderer](src/values.rs) tracks the size of each value separately while writing into the combined string. It finishes validating the current operand even if the result is full. This preserves which error the caller sees. Ordinary interpolation performs no HTML escaping.
+
+The [release comparison](docs/performance.md#bounded-interpolation) against `c6265a5` measured elapsed reductions of 48.2% for warm VM runs and 49.3% for native processes. [Raw pairs and allocation counters](evidence/2026-12-15/formatter-pairs.json) include the mixed-type fixture. Recompute with `python3 -B evidence/2026-12-15/check_release.py`. The [regression tests](tests/interpolation.rs) cover both execution paths. Repeat the performance measurements on Windows and macOS.
+
+### Original isolated experiment
 
 **Measured in an isolated Rust build.** [Trial patch](evidence/2026-12-15/interpolation.patch) · [Raw samples](evidence/2026-12-15/samples.json) · [Independent rerun on the same host](evidence/2026-12-15/replay-samples.json)
 
@@ -44,7 +64,7 @@ target/release/kscript bench interpolate.kscript
 
 Build each copy once. Alternate which copy runs first for 30 pairs. For each invocation of `bench`, record `result.medianNs` after its warmup and nine samples. Time the native child from launch to exit, including stdout collection. Exclude compilation. Verify `<li>99999: User 99999</li>` plus a newline every time. The p95 above is the 29th of 30 sorted observations. Calculate the change within each pair before taking the median.
 
-**Before adopting it**, share the byte limits and error handling with the existing formatter. Test multibyte strings just below, at and above 1 MiB. Preserve `KS_VALUE_LIMIT` for oversized individual values and `KS_RESOURCE_LIMIT` for an oversized join. Cover empty values, negative integers including the minimum, nested collections, money, duration, depth limits and error precedence. Check both execution paths for identical output and diagnostics. Measure allocations and a mixed-type workload. Keep normal interpolation separate from context-sensitive HTML escaping.
+**Original acceptance criteria.** Share the byte limits and error handling with the existing formatter. Test multibyte strings just below, at and above 1 MiB. Preserve `KS_VALUE_LIMIT` for oversized individual values and `KS_RESOURCE_LIMIT` for an oversized join. Cover empty values, negative integers including the minimum, nested collections, money, duration, depth limits and error precedence. Check both execution paths for identical output and diagnostics. Measure allocations and a mixed-type workload. Keep normal interpolation separate from context-sensitive HTML escaping.
 
 ## 2. Reuse prepared PostgreSQL statements per physical connection
 

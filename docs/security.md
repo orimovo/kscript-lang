@@ -4,6 +4,120 @@
 
 Aim to prevent specific failures in ordinary projects. A stronger default is a testable property of a particular workflow. No language or pipeline can guarantee zero defects.
 
+## What the current engine enforces
+
+Consider [a checkout application](../examples/shop/main.kscript) that uses a pricing library. The library needs an amount and a quantity. It has no reason to receive the customer's email address, the database or the machine's credentials.
+
+```kscript
+import "acme/pricing" as pricing
+
+let contact: email = "Joan@Example.COM"
+let total = pricing.total(GBP10.00, quantity: 2, ship)
+echo "{contact.domain} owes {total}"
+```
+
+This prints `example.com owes GBP 22.50` beside the shop manifest. The function receives its arguments in a separate frame. It cannot look up the caller's local variables. The application still controls which data it chooses to pass.
+
+### 1. Check the library before running the application
+
+```mermaid
+flowchart TD
+    A["import acme/pricing"] --> B{"Declared in kscript.json?"}
+    B -- no --> X["Stop with a diagnostic"]
+    B -- yes --> C{"Local path inside package, no links?"}
+    C -- no --> X
+    C -- yes --> D{"Expected name and export, no hooks or capabilities?"}
+    D -- no --> X
+    D -- yes --> E{"Only functions and imports at top level?"}
+    E -- no --> X
+    E -- yes --> F{"With --locked, does the reviewed graph match?"}
+    F -- no --> X
+    F -- yes --> G{"Is the called function exported?"}
+    G -- no --> X
+    G -- yes --> H["Bind function ID and argument slots"]
+    H --> I["Execute in VM or compile native functions"]
+```
+
+A library can declare a private helper. Only the public function can be called from another module.
+
+```kscript
+fn delivery(): money => GBP2.50
+
+export fn total(price: money, quantity: int = 1, ship: bool = false): money {
+    let subtotal = price * quantity
+    if ship {
+        return subtotal + delivery()
+    }
+    return subtotal
+}
+```
+
+| Change to the fixture | Observable protection |
+| --- | --- |
+| Call `pricing.delivery()` | `KS_PRIVATE` stops binding at the call site. |
+| Insert `echo "loaded"` at the top level of the imported file | `KS_MODULE_BODY` prevents import-time execution. |
+| Add a build hook or request a network capability in the library manifest | `KS_MANIFEST` rejects the unsupported request. |
+| Change only the calculation in an imported file after locking | `KS_LOCK_DRIFT` stops execution before calling the library. |
+| Delete the dependency lock and run with `--locked` | `KS_LOCK_MISSING` stops execution. |
+
+The loader verifies hashes of the same bytes it parsed. It permits only local source dependencies. No registry downloads, package install scripts, FFI plugins or arbitrary Rust snippets are available in this path. Native generation uses numeric function IDs and quotes source strings as data. A library can still produce bad calculations, print data passed to it or exhaust resources. Review dependencies before trusting them.
+
+**A lockfile has to come from a trusted review.** It covers the loaded dependency sources, manifests and import edges. It does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
+
+### 2. Validate values at the point where they acquire meaning
+
+```mermaid
+flowchart LR
+    L["Quoted literal"] --> C["Compiler checks native type"]
+    D["Computed text"] --> R["Runtime checks native type"]
+    C --> V{"Valid?"}
+    R --> V
+    V -- yes --> N["Normalised typed value"]
+    V -- no --> E["Stop with code and source location"]
+    N --> U["Typed operations"]
+    U --> O{"Overflow, bad index or invalid currency?"}
+    O -- yes --> E
+    O -- no --> A["Return result"]
+```
+
+The checker rejects the first program at the literal. The second passes static analysis and fails during the conversion at runtime. Neither diagnostic needs to print the input.
+
+```kscript
+let address: email = "bad"
+echo address.domain
+```
+
+```kscript
+let raw = "bad"
+let address: email = raw
+echo address.domain
+```
+
+Parsing an address is a format check. It proves neither ownership nor authorisation. The implementation currently supports ASCII email addresses. Likewise a valid `filePath` is data and conveys no authority.
+
+### 3. Keep host operations behind a separate boundary
+
+```mermaid
+flowchart TD
+    A["Trusted caller"] --> R["--read source directory"]
+    A --> W["--write new destination"]
+    R --> B{"Both grants supplied?"}
+    W --> B
+    B -- no --> X["KS_GRANT"]
+    B -- yes --> P{"Directory, destination and link checks"}
+    P -- fail --> Y["Reject or clean up"]
+    P -- pass --> C["Copy within size, entry and depth limits"]
+    K["Imported KScript library"] --> Z["No host copy API in a library"]
+```
+
+The isolated [copy fixture](../examples/copy.kscript) accepts only the predefined destination binding and refuses overwrite. This is an explicit host experiment. It does not enforce general per-package capabilities or protect against concurrent path replacement. The planned broker below needs handle-based checks before running hostile code.
+
+Both general backends check integer addition, subtraction and multiplication, validate indices, and limit calls, steps and output. One test runs `echo 9223372036854775807 + 1` through each and requires `KS_OVERFLOW`. These limits do not bound total allocation or wall time. See the [executable regressions](../tests/language.rs) and [loader tests](../src/modules.rs).
+
+### What would count as more secure?
+
+Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.
+
 ## Comparisons worth proving
 
 | Reference behaviour | Proposed KScript guarantee | Release evidence |
@@ -15,7 +129,7 @@ Aim to prevent specific failures in ordinary projects. A stronger default is a t
 
 Compare pinned versions and document default versus hardened configurations, dependencies and platform differences. Publish only reproduced results. These are design goals, with no comparative security claim yet.
 
-## Threat model and authority
+## Planned threat model and authority
 
 Protect source, credentials, user data, filesystem, build runners, signing keys and published artifacts. Assume malformed input, an untrusted project opened in an editor, a compromised dependency, a hostile archive or a faulty extension. Trusted components include the verified compiler, host broker, OS isolation and approved signing roots. Document residual risk from compromise of those components, side channels and deliberate disclosure through legitimately granted resources.
 

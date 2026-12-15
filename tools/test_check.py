@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import check_doc
+from check import check_doc, check_suggestions
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -27,3 +27,13 @@ class MarkdownChecks(unittest.TestCase):
     def test_malformed_manifest(self):
         with self.assertRaises(ValueError):
             self.validate("```json\n{bad}\n```")
+
+
+class SuggestionChecks(unittest.TestCase):
+    def test_tracking_and_evidence(self):
+        body = "**0 of 1 implemented**\n| 1 | Name | Proposed | 2 | Try it |\n## 1. Name"
+        check_suggestions(body)
+        for broken in (body.replace("0 of", "1 of"), body.replace("## 1.", "## 2."),
+                       body.replace("Proposed", "Unknown"), body.replace("Proposed", "Implemented")):
+            with self.assertRaises(ValueError):
+                check_suggestions(broken)

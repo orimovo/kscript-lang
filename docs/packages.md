@@ -2,6 +2,37 @@
 
 [Plan](../README.md) · [Security](security.md) · [Native types](native-types.md)
 
+## Build a local library today
+
+With the compiled `kscript` on your PATH, start in an empty directory. Run `kscript new --lib acme/math math`. The generated `math/kscript.json` declares a library whose entry point is `math/src/index.kscript`.
+
+```kscript
+export fn double(value: int): int => value * 2
+```
+
+In the application directory beside `math/`, save this as `kscript.json`.
+
+```json
+{"schemaVersion":1,"dependencies":{"acme/math":{"path":"math"}}}
+```
+
+Save this as `main.kscript`.
+
+```kscript
+import "acme/math" as math
+echo math.double(21)
+```
+
+```sh
+kscript lock main.kscript
+kscript tree main.kscript --locked
+kscript run main.kscript --locked
+```
+
+The output field is `42`. Review and commit the lockfile. Editing the library requires a deliberate lock refresh. Keep helpers private by omitting `export`. The compiler loads each reachable module once and binds calls to numeric function IDs before execution. A loop can call an imported function without resolving the package on every iteration. The [performance gate](performance.md) compares imported and local calls.
+
+Only local source packages and relative source imports work today. See the [shop](../examples/shop/main.kscript) for money, named parameters and flags. Read the [lockfile trust boundary](security.md) before using external code.
+
 ## What changes
 
 The existing system has several useful concepts. [Runtime packages](https://github.com/orimovo/kscript/blob/master/KScript.IO/IOPackage.cs) register commands and implementations in C#. [Source libraries](https://github.com/orimovo/kscript/blob/master/docs/projects.md) use library discovery and `lib add`. [Providers](https://github.com/orimovo/kscript/blob/master/docs/environments.md) have a separate installation lifecycle. [Extensions](https://github.com/orimovo/kscript/blob/master/docs/extending.md) can add methods to types.

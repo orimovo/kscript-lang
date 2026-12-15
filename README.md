@@ -4,14 +4,32 @@ KScript should let someone automate a folder, build an API and ship a desktop ap
 
 **Early development.** These documents describe the next generation of [KScript](https://github.com/orimovo/kscript). Examples show proposed syntax unless marked as existing. See [progress](PROGRESS.md) and [development status](docs/status.md) for implemented checks and remaining work.
 
-```kscript
-let contact: email = "Joan@Example.COM"
-echo contact.domain
-let destination: filePath = "/backup"
-folder->copy(to: destination, recursive, not overwrite)
+## Try KScript
+
+The [shop example](examples/shop/main.kscript) uses a separate [pricing library](examples/shop/packages/pricing/src/index.kscript) written in KScript. Run the following with Rust installed.
+
+```sh
+cargo run --release --locked -- run examples/shop/main.kscript --locked
+cargo run --release --locked -- bytecode examples/loop.kscript
+cargo run --release --locked -- build examples/shop/main.kscript --out shop --locked
 ```
 
-Here `folder` is a folder supplied by the caller. A valid destination still needs write permission.
+Use a fresh output path and name it `shop.exe` on Windows. The first command returns `example.com owes GBP 67.50` in a JSON result. The standalone executable prints the same text and needs no KScript installation.
+
+```kscript
+import "acme/pricing" as pricing
+
+let contact: email = "Joan@Example.COM"
+let items = [1, 2, 3]
+var total = GBP0.00
+for quantity in items {
+    total += pricing.total(GBP10.00, quantity: quantity, ship)
+}
+assert(total == GBP67.50)
+echo "{contact.domain} owes {total}"
+```
+
+Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler.md) and [security examples](docs/security.md). This is an experimental compiler. Run trusted code only.
 
 ## Read the plan
 

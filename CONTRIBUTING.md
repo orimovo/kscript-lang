@@ -4,7 +4,7 @@ Read [the project guidance](AGENTS.md), [delivery plan](docs/roadmap.md) and [cu
 
 ## Adding a performance suggestion
 
-Use [SUGGESTIONS.md](SUGGESTIONS.md) to record a specific experiment another contributor or coding agent can evaluate. Check for an existing entry first. Extend the same entry when a result changes. Keep earlier findings and explain any contradiction. A suggestion does not authorise a language change or override the design and security rules.
+Use [SUGGESTIONS.md](SUGGESTIONS.md) to record a specific experiment another contributor or coding agent can evaluate. Check for an existing entry first. Extend the same entry when a result changes. Keep the [implementation status table](SUGGESTIONS.md#implementation-status) and its count in sync. Link adopted changes to implementation, tests and evidence. Keep earlier findings and explain any contradiction. A suggestion does not authorise a language change or override the design and security rules.
 
 ### Required entry structure
 

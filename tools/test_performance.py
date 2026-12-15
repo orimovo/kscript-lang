@@ -1,0 +1,67 @@
+import json
+import unittest
+from unittest.mock import patch
+
+import performance as perf
+
+
+class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.limits = json.loads(perf.BUDGETS.read_text(encoding="utf-8"))
+        perf.validate(self.limits)
+
+    def test_invalid_or_missing_budget_fails(self):
+        for invalid in (float("nan"), float("inf"), True, -1, 0, "1", None):
+            self.limits["vm_ms"]["imported"] = invalid
+            with self.assertRaises(ValueError):
+                perf.validate(self.limits)
+        del self.limits["vm_ms"]["imported"]
+        with self.assertRaises(ValueError):
+            perf.validate(self.limits)
+
+    def test_confirmed_timing_failures(self):
+        for values, failed in [([1], False), ([2, 2], True), ([2, 1, 1], False),
+                               ([2, 1, 2], True)]:
+            self.assertEqual(perf.check_time("test", 1, iter(values).__next__),
+                             (values, failed))
+        with self.assertRaises(ValueError):
+            perf.check_time("test", 1, lambda: float("nan"))
+
+    def test_bad_output_and_incomplete_work_fail(self):
+        good = dict(output=perf.SQUARE, samplesNs=[1]*9, medianNs=1, modules=2, heap=None)
+        perf.vm_result("imported", good, False)
+        for change in (dict(output=""), dict(samplesNs=[1]*8), dict(modules=1),
+                       dict(medianNs=2), dict(heap={})):
+            with self.assertRaises(ValueError):
+                perf.vm_result("imported", good | change, False)
+        for heap in (None, {}, dict(allocations=0, bytes=1, reallocations=0)):
+            with self.assertRaises(ValueError):
+                perf.vm_result("imported", good | dict(heap=heap), True)
+        with patch.object(perf, "execute", return_value=b"wrong\n"), self.assertRaises(ValueError):
+            perf.native("app", "imported")
+
+    def test_real_gate_rejects_each_metric(self):
+        import contextlib
+        import io
+        from pathlib import Path
+        import tempfile
+
+        def fake_vm(cli, name, metered=False):
+            return {"heap": {"allocations": 1, "reallocations": 1, "bytes": 1},
+                    "samplesNs": [1000000]*9}
+
+        with (tempfile.TemporaryDirectory() as directory,
+              contextlib.redirect_stdout(io.StringIO()),
+              patch.dict(perf.os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+              patch.object(perf, "vm", fake_vm),
+              patch.object(perf, "native", return_value=[1000000]*9),
+              patch.object(perf, "execute", side_effect=lambda cmd, **kw: cmd[-1].write_bytes(b"ok"))):
+            perf.check(self.limits, "cli", "meter", Path(directory))
+            self.limits["vm_heap"]["imported"]["calls"] = 1
+            self.limits["vm_heap"]["shop"]["bytes"] = 0.5
+            self.limits["vm_ms"]["inline"] = 0.5
+            self.limits["native_ms"]["startup"] = 0.5
+            self.limits["native_bytes"] = 1
+            self.limits["package_ratio"] = 0.5
+            with self.assertRaisesRegex(ValueError, "allocation calls.*allocated bytes.*VM ms.*imported / local.*executable bytes.*native ms"):
+                perf.check(self.limits, "cli", "meter", Path(directory))

@@ -6,6 +6,35 @@
 
 The C# implementation already has an interpreter, [optimised execution paths](https://github.com/orimovo/kscript/blob/master/KScript.Core/Runtime/FastBlocks.cs) and a native host. Existing [compile](https://github.com/orimovo/kscript/blob/master/docs/compile.md) distributes a reduced host with application inputs. Measure startup, sustained execution and packaging independently. Preserve the existing implementation as the compatibility oracle for unchanged semantics.
 
+## Running today
+
+```mermaid
+flowchart LR
+    S["KScript files"] --> P["Parse each module"]
+    P --> C["Resolve calls, check types, lower operations"]
+    C --> B["In-memory instructions and source ranges"]
+    B --> V["run · Rust VM"]
+    B --> R["build · Rust functions and basic blocks"]
+    R --> N["rustc · host executable"]
+    B --> D["bytecode · JSON inspection"]
+```
+
+The two execution paths share checked operations, value formatting and resource limits. The standalone binary contains the generated functions and runtime support. It needs no bytecode interpreter or installed KScript runtime. The current instruction stream is an internal representation with no loader for external bytecode. The isolated copy experiment uses a separate [four-byte program](../src/backend.rs).
+
+Run `kscript bytecode examples/loop.kscript` to see the [loop](../examples/loop.kscript), including source byte ranges. After the initial values are stored in slots 0–2, these are the remaining instructions.
+
+```text
+ 6  Load(0)            total
+ 7  Load(1)            counter
+ 8  AddInt             checked addition
+ 9  Store(0)           update total
+10  Advance(1, 2, 12)  finish at the inclusive bound or advance
+11  Jump(6)            repeat
+12  Load(0)
+13  Echo               print 6
+14  Halt
+```
+
 ## Proposed pipeline
 
 ```text
@@ -62,4 +91,4 @@ Use a reference app for a team issue tracker. A user creates a typed ticket, ano
 
 The parser, editor and resolver handle untrusted input. [Rust ownership](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html) supports enforcing object lifetimes during compilation. Forbid unsafe code in the prototype crate and generated application. Review dependencies and any future backend boundary separately. Memory safety alone cannot enforce package permissions or protect against resource exhaustion.
 
-C++ offers direct access to the [LLVM C++ APIs](https://llvm.org/docs/ProgrammersManual.html). Keep the backend replaceable and measure binding maintenance, compilation latency, debugging and generated application performance before choosing a permanent integration. The current Rust source emitter is a reversible experiment for one operation. It leaves the direct LLVM decision open.
+C++ offers direct access to the [LLVM C++ APIs](https://llvm.org/docs/ProgrammersManual.html). Keep the backend replaceable and measure binding maintenance, compilation latency, debugging and generated application performance before choosing a permanent integration. The current Rust source emitter is a reversible experiment for general scripts and the isolated copy case. It leaves the direct LLVM decision open.

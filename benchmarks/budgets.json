@@ -1,0 +1,24 @@
+{
+  "vm_ms": {
+    "inline": 26,
+    "local": 35,
+    "imported": 35,
+    "interpolate": 55,
+    "mixed": 18
+  },
+  "native_ms": {
+    "startup": 10,
+    "imported": 32,
+    "interpolate": 48
+  },
+  "package_ratio": 1.30,
+  "native_bytes": 5000000,
+  "vm_heap": {
+    "inline": {"calls": 8, "bytes": 1500},
+    "local": {"calls": 10, "bytes": 1750},
+    "imported": {"calls": 10, "bytes": 1750},
+    "shop": {"calls": 70, "bytes": 2600},
+    "interpolate": {"calls": 480000, "bytes": 6800000},
+    "mixed": {"calls": 120000, "bytes": 1600000}
+  }
+}

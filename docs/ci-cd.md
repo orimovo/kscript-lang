@@ -4,6 +4,12 @@
 
 Prevent known failures from reaching users and make new failures cheap to diagnose. The existing [CI workflow](https://github.com/orimovo/kscript/blob/master/.github/workflows/ci.yml) provides a reference for affected tests, samples and merge checks. Build a new pipeline for this toolchain. All times below are proposed p95 targets, measured separately from queue delay.
 
+## Active checks
+
+The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests and merge groups. Its `required` job checks the results of quick checks, pinned C# compatibility, Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). Failed, skipped and cancelled dependencies cannot produce a successful aggregate. Repository rules must separately require this status before merge. A check on a direct push reports a failure after the push.
+
+Use `python3 -B tools/performance.py` for the timing and allocation gate. The job reports observed values and ceilings in the Actions summary. One slow sample cannot fail a timing check. A wrong result or an exceeded allocation budget fails the run without a retry. The quick job tests the decision logic with deliberately failing measurements.
+
 ## First engineering change
 
 Before accepting a compiler feature, add a pinned toolchain, committed dependency lock, one local check runner, CI workflows and an always-required aggregate result for the exact candidate revision. Start with Markdown links, fenced JSON, schema fixtures and a trivial positive and negative language case as soon as parsing exists. Add each gate with its subsystem. Unimplemented features have explicit roadmap entries and cannot be advertised as verified.

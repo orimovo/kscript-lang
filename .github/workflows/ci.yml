@@ -54,19 +54,29 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json
 
+  performance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -B tools/performance.py
+
   required:
     if: always()
-    needs: [quick, reference, frontend]
+    needs: [quick, reference, frontend, performance]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$QUICK" = success && test "$REFERENCE" = success && test "$FRONTEND" = success
+      - run: test "$QUICK" = success && test "$REFERENCE" = success && test "$FRONTEND" = success && test "$PERFORMANCE" = success
         env:
+          PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
           QUICK: ${{ needs.quick.result }}
           REFERENCE: ${{ needs.reference.result }}

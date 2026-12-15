@@ -18,7 +18,7 @@ python3 -B tools/check.py --reference ../reference/KScriptApp/bin/Release/net11.
 | flags | One named alternative and negated flag produce silent | Preserve binding, remove sigils |
 | conflict | Exit 3 and argument diagnostic at line 4 column 27 | Preserve rejection, remap spans |
 
-The CI workflow runs both lanes and aggregates their results. Branch protection, full feature inventory, cross-platform execution, reproducible performance baselines and release automation remain outstanding.
+The CI workflow aggregates the quick, reference, platform and [performance](performance.md) jobs. The Rust tests target hosted Linux, macOS and Windows. Run `python3 -B tools/performance.py` on Linux x64 to reproduce the release checks. Branch protection, full feature inventory, broader architecture coverage, per-platform baselines and release automation remain outstanding.
 
 ## Milestone 1 prototype
 
@@ -26,7 +26,7 @@ With rustup installed, the repository pins Rust 1.91.1. Run the same checks as C
 
 ```sh
 cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked
 cargo run --locked -- check examples/copy.kscript --json
 cargo run --locked -- explain examples/copy.kscript
@@ -34,9 +34,21 @@ cargo run --locked -- complete examples/copy.kscript 32
 cargo run --locked -- context
 ```
 
-The call prototype accepts one named call per file. Try `folder->copy(to: destination, recursive)` or `change(add: "plan", not notify)`. The latter is a synthetic signature for binding tests. Double-quoted values use JSON escapes. Paths accept a nonempty string without NUL or the predefined destination name. Full path validation, variable declarations and general expressions are still pending.
+The [language example](../examples/language.kscript) exercises functions, recursion, maps, lists, native values, interpolation and one-of groups. Programs support `let`, `var`, literal and pure-expression `const` declarations, typed parameters and results, optional arguments and defaults, list types, unions, arithmetic, short-circuit operators, conditionals, collection and range loops, `break`, `continue`, `return`, `echo` and `assert`. Functions use local scopes. There are no closures or mutable global captures.
 
-The CLI emits JSON by default. Exit codes are 0 for success, 2 for invocation or input errors and 3 for diagnostics. Spans use zero-based UTF-8 bytes with exclusive ends. `fmt FILE` returns canonical source without modifying files. `complete FILE OFFSET` targets argument labels. `describe` and the read-only `mcp` stdio resource `kscript://language/calls` share the binder's catalogue. No package code runs during inspection.
+| Command | Current behaviour |
+| --- | --- |
+| `run FILE` | Resolve and compile, then execute the in-memory instruction stream |
+| `check FILE` | Parse and check every reachable module without executing it. Dynamically resolved operations still require runtime checks. |
+| `build FILE --out PATH` | Generate direct Rust functions, then invoke rustc on this host. Choose a fresh output path. |
+| `bytecode FILE` | Show the instructions, source ranges, call layouts and string pool. Treat this output as source code for privacy. |
+| `emit-rust FILE` | Inspect generated Rust without invoking the toolchain |
+| `describe FILE`, `explain FILE`, `tree FILE` | Inspect symbols or the module graph. `describe` without a file returns the catalogue. |
+| `fmt FILE`, `complete FILE OFFSET` | Return formatted text or basic field, method, export and argument completions. Partial editor support covers simple receivers and previous top-level declarations. |
+| `new --lib NAME DIR`, `lock FILE` | Create a source library or deliberately refresh its consumer’s dependency lock |
+| `bench FILE` | One warmup and nine executions of the same compiled VM program, with output checks |
+
+The CLI emits JSON. Exit codes are 0 for success, 2 for invocation or input errors and 3 for diagnostics. Spans use zero-based UTF-8 bytes with exclusive ends. `describe` and the read-only `mcp` stdio resource `kscript://language/calls` share catalogue metadata. Run `cargo run --locked --` before a command when developing from source. A trailing `--locked` on KScript execution requires the application's lock. The Cargo option applies to the Rust toolchain dependencies.
 
 ## Milestone 2 copy experiment
 
@@ -54,6 +66,6 @@ The host rejects existing destinations, nested output, special files and links e
 
 ### Native email fixture
 
-Run `cargo run --locked -- run examples/email.kscript`. The prototype accepts a single typed email binding followed by echo of its local or domain property. Constant evaluation trims surrounding whitespace and lowercases the domain. Formatting preserves the original literal. Property completion and the offline catalogue expose the same fields. This covers ASCII only. Internationalised and punycode domains receive an explicit unsupported diagnostic pending IDNA parity. This example runs in the frontend and does not use the copy backends.
+Run `cargo run --locked -- run examples/email.kscript`. A typed email binding supports the local and domain properties. Conversion trims surrounding whitespace and lowercases the domain. Formatting preserves the original literal. Property completion and the offline catalogue expose the same fields. This covers ASCII only. Internationalised and punycode domains receive an explicit unsupported diagnostic pending IDNA parity. This example runs on both general backends.
 
 The pinned reference tree contains 579 KScript sample files and 532 C# files across the two test projects. These are inventory counts, not passing test counts. Start migration with the three fixtures above. Track invalid input and intentional differences alongside working examples.
