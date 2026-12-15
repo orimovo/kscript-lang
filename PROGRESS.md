@@ -4,6 +4,8 @@ Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completio
 
 **All seven milestones have runnable examples or tests.** Each still has work before it meets the [exit criteria](docs/roadmap.md#delivery-order). Track individual performance proposals in the [suggestions register](SUGGESTIONS.md#implementation-status).
 
+**Library primitives, 15 December.** The [method tests](tests/methods.rs) and completion suite pass on Linux. Checked integer floor division and bounded UTF-8 conversion let calendar and query packages work without host permissions. Package tests and publication are tracked separately in [kscript-libraries](https://github.com/orimovo/kscript-libraries).
+
 | Milestone | Working now | Still needed |
 | --- | --- | --- |
 | 0 · Foundation | Hosted CI, pinned [C# inventory](tests/compatibility/inventory.json) of 2,017 files, [34 migration decisions](tests/compatibility/ledger.json), 17 paired programs and seven mapped failures, locked Rust dependencies, Linux release budgets | Broader executable parity, enforced merge gates and performance baselines per platform |

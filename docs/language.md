@@ -6,6 +6,10 @@
 
 The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
 
+Use `text->utf8Bytes()` for an `int[]` of UTF-8 bytes. The 10,000-item limit counts bytes here, so `'é'->utf8Bytes()` uses two items. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
+
+Use `n->divFloor(divisor)` for exact integer division rounded towards negative infinity. For example, `(-7)->divFloor(3)` returns −3. Zero and signed overflow produce `KS_DIV_ZERO` and `KS_OVERFLOW` respectively.
+
 Use `value->containsOnly(allowed)` to check that every Unicode scalar in a string belongs to a set of allowed characters. It is case sensitive. Empty text passes, so a required digit sequence needs `value != "" and value->containsOnly("0123456789")`.
 
 Port named helper flags explicitly. For example `'archive.tar.gz'->before('.', last)` becomes `'archive.tar.gz'->before('.', true)`. Function choice groups and named arguments still use the normal binder. Method callbacks, variadic push beyond two arguments and general named method flags remain open. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.

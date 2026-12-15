@@ -177,12 +177,47 @@ echo 'collections'
 }
 
 #[test]
+fn exact_integer_division_and_strict_utf8() {
+    parity(
+        r#"
+assert(7->divFloor(3) == 2)
+assert((-7)->divFloor(3) == -3)
+assert((-6)->divFloor(3) == -2)
+assert(7->divFloor(-3) == -3)
+assert((-7)->divFloor(-3) == 2)
+let min = -9223372036854775807 - 1
+assert(min->divFloor(1) == min)
+assert(9223372036854775807->divFloor(min) == -1)
+let bytes: int[] = 'Aé猫🎵'->utf8Bytes()
+assert(bytes == [65,195,169,231,140,171,240,159,142,181])
+assert(bytes->utf8Text() == 'Aé猫🎵')
+assert([0]->utf8Text()->utf8Bytes() == [0])
+assert(''->utf8Bytes()->utf8Text() == '')
+assert('é'->repeat(5000)->utf8Bytes()->length() == 10000)
+assert([256]->utf8Text() == null and [-1]->utf8Text() == null)
+assert(['0']->utf8Text() == null and [1.0]->utf8Text() == null)
+assert([192,128]->utf8Text() == null and [237,160,128]->utf8Text() == null)
+assert([240,159,142]->utf8Text() == null)
+echo 'strict'
+"#,
+        "strict",
+    );
+}
+
+#[test]
 fn invalid_bounds_and_conversions_report_the_call() {
     for (expr, code) in [
         ("['a']->replaceAt(3, 'b')", "KS_ARGUMENT"),
         ("[1]->replaceAt(-2, 3)", "KS_ARGUMENT"),
         ("[1]->window(1, 0)", "KS_ARGUMENT"),
         ("[1]->window(-1)", "KS_ARGUMENT"),
+        ("1->divFloor(0)", "KS_DIV_ZERO"),
+        ("1->divFloor('1')", "KS_ARGUMENT"),
+        ("(-9223372036854775807 - 1)->divFloor(-1)", "KS_OVERFLOW"),
+        (
+            "'é'->repeat(5000)->replace('é','€')->utf8Bytes()",
+            "KS_VALUE_LIMIT",
+        ),
         ("[1]->common(-1)", "KS_ARGUMENT"),
         ("'word'->wrap(0)", "KS_ARGUMENT"),
         ("'x'->toInt()", "KS_TYPE"),
@@ -230,6 +265,9 @@ fn signatures_and_caret_edits_follow_the_receiver_and_arity() {
     let catalog = cli(&["describe"], 0);
     let methods = catalog["methods"].as_array().unwrap();
     for (kind, name, arity, result) in [
+        ("int", "divFloor", 1, "int"),
+        ("string", "utf8Bytes", 0, "int[]"),
+        ("list", "utf8Text", 0, "string?"),
         ("string", "isNumeric", 0, "bool"),
         ("string", "toInt", 0, "int"),
         ("list", "replaceAt", 2, "list"),
@@ -243,6 +281,9 @@ fn signatures_and_caret_edits_follow_the_receiver_and_arity() {
         assert!(methods.contains(&json!([kind, name, arity, result])));
     }
     for (kind, partial, suffix, expected) in [
+        ("int", "divF", "", json!(["divFloor()"])),
+        ("string", "utf", "", json!(["utf8Bytes()"])),
+        ("int[]", "utf", "", json!(["utf8Text()"])),
         ("string", "isN", "", json!(["isNumeric()"])),
         ("list", "replaceA", "", json!(["replaceAt()"])),
         ("int[]", "win", "()", json!(["window"])),
@@ -260,6 +301,9 @@ fn signatures_and_caret_edits_follow_the_receiver_and_arity() {
         );
     }
     for expr in [
+        "1->divFloor()",
+        "1->utf8Text()",
+        "[]->utf8Bytes()",
         "[1]->total()",
         "[1]->window()",
         "[1]->replace_at(0,1)",

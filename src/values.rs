@@ -44,6 +44,7 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
 
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("int", "abs", 0, "int"),
+    ("int", "divFloor", 1, "int"),
     ("float", "abs", 0, "float"),
     ("float", "round", 0, "float"),
     ("float", "floor", 0, "float"),
@@ -86,6 +87,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "slice", 1, "string"),
     ("string", "slice", 2, "string"),
     ("string", "chars", 0, "list"),
+    ("string", "utf8Bytes", 0, "int[]"),
     ("string", "lines", 0, "list"),
     ("string", "blocks", 0, "list"),
     ("string", "grid", 0, "list"),
@@ -113,6 +115,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("uuid", "endsWith", 1, "bool"),
     ("uuid", "contains", 1, "bool"),
     ("list", "length", 0, "int"),
+    ("list", "utf8Text", 0, "string?"),
     ("list", "contains", 1, "bool"),
     ("list", "join", 1, "string"),
     ("list", "sum", 0, "any"),
@@ -1049,6 +1052,13 @@ impl Val {
             (v, "toString", _) => Ok(Str(v.checked_text()?.into())),
             (v, "length", _) => v.field("length"),
             (Int(n), "abs", _) => Ok(Int(n.checked_abs().ok_or(OVERFLOW)?)),
+            (Int(_), "divFloor", [Int(0)]) => Err(ZERO.into()),
+            (Int(n), "divFloor", [Int(divisor)]) => {
+                let quotient = n.checked_div(*divisor).ok_or(OVERFLOW)?;
+                // Truncation and floor differ only for negative, inexact results.
+                let round_down = (n < 0) != (*divisor < 0) && n % divisor != 0;
+                Ok(Int(quotient - i64::from(round_down)))
+            }
             (Float(n), "abs", _) => finite(n.abs()),
             (Float(n), "round", _) => finite(n.round()),
             (Float(n), "floor", _) => finite(n.floor()),
@@ -1266,6 +1276,12 @@ fn slice_bounds(args: &[Val], len: usize) -> Result<std::ops::Range<usize>, Stri
 
 fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
+        ("utf8Bytes", []) => {
+            if s.as_bytes().len() > MAX_ITEMS {
+                return Err(LIMIT.into());
+            }
+            list(s.as_bytes().iter().map(|&b| Int(i64::from(b))))
+        }
         ("containsOnly", [Str(allowed)]) => {
             // Avoid allocating a list of characters or repeatedly scanning a long alphabet.
             if allowed.as_bytes().is_ascii() {
@@ -1497,6 +1513,19 @@ fn pluck(xs: &[Val], selector: &Val) -> ValueResult {
 
 fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
+        ("utf8Text", []) => {
+            let mut bytes = Vec::with_capacity(xs.len());
+            for x in xs {
+                let Int(b @ 0..=255) = x else {
+                    return Ok(Null);
+                };
+                bytes.push(*b as u8);
+            }
+            Ok(match std::str::from_utf8(&bytes) {
+                Ok(s) => Str(s.into()),
+                Err(_) => Null,
+            })
+        }
         ("count", _) => Ok(Int(xs.len() as i64)),
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
         ("contains", [x]) => Ok(Bool(xs.iter().any(|item| item.equals(x)))),
