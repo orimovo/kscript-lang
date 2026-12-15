@@ -68,6 +68,8 @@ def verify_profile(stage, production):
     tools = info["toolLibraries"]
     dev = not production
     if (info["version"] != VERSION or info["host"] is not dev
+            or tools["kscript/ide"]["linked"] is not dev
+            or tools["kscript/debug"]["linked"] is not dev
             or tools["kscript/mcp"]["linked"] is not dev
             or tools["kscript/lsp"]["linked"] is not dev
             or tools["kscript/fmt"]["dispatch"] is not dev):

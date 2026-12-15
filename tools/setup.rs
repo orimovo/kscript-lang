@@ -157,6 +157,8 @@ fn expected_profile(context: &str) -> bool {
         ))
         && tools.contains(&format!(r#""kscript/fmt":{{"dispatch":{dev}}}"#))
         && tools.contains(&format!(r#""kscript/lsp":{{"linked":{dev}}}"#))
+        && tools.contains(&format!(r#""kscript/ide":{{"linked":{dev}}}"#))
+        && tools.contains(&format!(r#""kscript/debug":{{"linked":{dev}}}"#))
         && tools.contains(&format!(r#""kscript/mcp":{{"linked":{dev}}}"#))
 }
 
@@ -468,6 +470,8 @@ mod tests {
             r#""host":"#,
             r#""kscript/fmt":{"dispatch":"#,
             r#""kscript/lsp":{"linked":"#,
+            r#""kscript/ide":{"linked":"#,
+            r#""kscript/debug":{"linked":"#,
             r#""kscript/mcp":{"linked":"#,
         ] {
             let wrong = extended.replace(

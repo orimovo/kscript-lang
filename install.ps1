@@ -56,7 +56,15 @@ try {
     if ($lines.Count -ne 1) { throw "Expected one SHA256SUMS entry for $asset" }
     Get-KScriptAsset $asset 33554432
     $exe = Join-Path $temp $asset
-    if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $lines[0].Substring(0, 64)) {
+    # Also works when the optional PowerShell utility module is unavailable.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $file = [IO.File]::OpenRead($exe)
+        try {
+            $digest = [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '')
+        } finally { $file.Dispose() }
+    } finally { $sha.Dispose() }
+    if ($digest -ne $lines[0].Substring(0, 64)) {
         throw "SHA-256 mismatch for $asset"
     }
     $options = @()
