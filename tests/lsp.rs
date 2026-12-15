@@ -53,7 +53,11 @@ mod protocol {
 
     impl Client {
         fn start() -> Self {
-            let mut server = cli()
+            Self::launch(&mut cli())
+        }
+
+        fn launch(command: &mut Command) -> Self {
+            let mut server = command
                 .args(["lsp", "--env", "dev"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -97,8 +101,8 @@ mod protocol {
             reply
         }
 
-        fn initialize(&mut self) {
-            self.send(json!({"id":0,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}));
+        fn initialize(&mut self) -> Value {
+            self.send(json!({"id":0,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{},"initializationOptions":{"codeLens":true}}}));
             let reply = self.read();
             assert_eq!(reply["id"], 0);
             let capabilities = &reply["result"]["capabilities"];
@@ -109,6 +113,71 @@ mod protocol {
             );
             assert!(capabilities["completionProvider"].is_object());
             self.send(json!({"method":"initialized","params":{}}));
+            capabilities.clone()
+        }
+
+        fn request(&mut self, method: &str, params: Value) -> Value {
+            self.send(json!({"method":method,"id":11,"params":params}));
+            let reply = self.read();
+            assert_eq!(reply["id"], 11);
+            assert!(reply.get("error").is_none(), "{method}: {reply}");
+            reply["result"].clone()
+        }
+
+        fn open(&mut self, uri: &str, text: &str) -> Value {
+            self.send(
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                    "uri":uri,"version":1,"languageId":"kscript","text":text
+                }}}),
+            );
+            let reply = self.read();
+            assert_eq!(reply["method"], "textDocument/publishDiagnostics");
+            reply["params"]["diagnostics"].clone()
+        }
+
+        fn editor() -> Option<Self> {
+            let mut client = Self::start();
+            let capabilities = client.initialize();
+            let sibling = std::path::Path::new(env!("CARGO_BIN_EXE_kscript"))
+                .with_file_name("kscript-libraries-v1.json");
+            let catalog = if sibling.is_file() {
+                sibling
+            } else {
+                std::env::var_os("KSCRIPT_CATALOG").unwrap().into()
+            };
+            let data: Value = serde_json::from_slice(&std::fs::read(catalog).unwrap()).unwrap();
+            let package: Value =
+                serde_json::from_str(data["files"]["kscript-lsp/kscript.json"].as_str().unwrap())
+                    .unwrap();
+            if package["version"] == "0.1.0" {
+                assert!(capabilities.get("hoverProvider").is_none());
+                client.send(json!({"method":"textDocument/hover","id":44}));
+                assert_eq!(client.read()["error"]["code"], -32601);
+                client.finish();
+                return None;
+            }
+            for key in [
+                "hoverProvider",
+                "definitionProvider",
+                "typeDefinitionProvider",
+                "referencesProvider",
+                "documentHighlightProvider",
+                "documentSymbolProvider",
+                "workspaceSymbolProvider",
+                "inlayHintProvider",
+                "foldingRangeProvider",
+            ] {
+                assert_eq!(capabilities[key], true, "{key}");
+            }
+            assert_eq!(capabilities["renameProvider"]["prepareProvider"], true);
+            assert_eq!(capabilities["semanticTokensProvider"]["full"], true);
+            assert_eq!(capabilities["experimental"]["kscriptDocs"], true);
+            assert_eq!(
+                capabilities["documentFormattingProvider"],
+                cfg!(feature = "fmt")
+            );
+            assert!(capabilities["codeLensProvider"].is_object());
+            Some(client)
         }
 
         fn finish(mut self) {
@@ -278,5 +347,420 @@ mod protocol {
                 "KS_LSP_IO"
             );
         }
+    }
+
+    fn point(uri: &str, line: u32, character: u32) -> Value {
+        json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}})
+    }
+
+    #[test]
+    fn compiler_hover_definitions_signature_and_utf16_edits() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:🦀";
+        let text = "type Count with [int] { min: 0 }\r\n/// Doubles a count.\r\nfn double(value: Count): int {\r\n    return value * 2\r\n}\r\nlet count: Count = 3\r\nlet result = double(count)\r\necho '🧭'; echo result";
+        assert_eq!(c.open(uri, text), json!([]));
+        let value = point(uri, 7, 17);
+        let hover = c.request("textDocument/hover", value.clone());
+        assert_eq!(
+            hover["contents"],
+            json!({"kind":"plaintext","value":"let result: int"})
+        );
+        assert_eq!(hover["range"], span(7, 16, 22));
+        assert_eq!(
+            c.request("textDocument/definition", value.clone()),
+            json!({"uri":uri,"range":span(6,4,10)})
+        );
+        assert_eq!(
+            c.request("textDocument/typeDefinition", point(uri, 6, 21))["range"],
+            span(0, 5, 10)
+        );
+        let info = c.request("textDocument/hover", point(uri, 6, 15));
+        assert_eq!(
+            info["contents"]["value"],
+            "fn double(value: Count): int\n\nDoubles a count."
+        );
+        let help = c.request("textDocument/signatureHelp", point(uri, 6, 22));
+        assert_eq!(
+            help["signatures"][0]["parameters"][0]["label"],
+            json!([10, 15])
+        );
+        assert_eq!(help["signatures"][0]["documentation"], "Doubles a count.");
+        let symbols = c.request("textDocument/documentSymbol", value.clone());
+        assert_eq!(symbols[1]["children"][0]["selectionRange"], span(2, 10, 15));
+        assert_eq!(symbols[1]["kind"], 12);
+        assert_eq!(
+            c.request("textDocument/foldingRange", value.clone())[0]["endLine"],
+            4
+        );
+        let mut hints = value.clone();
+        hints["range"] = span(6, 0, 12);
+        assert_eq!(
+            c.request("textDocument/inlayHint", hints),
+            json!([{"kind":1,"label":": int","position":{"line":6,"character":10},"paddingRight":false}])
+        );
+        let tokens = c.request("textDocument/semanticTokens/full", value.clone());
+        assert_eq!(tokens["data"].as_array().unwrap().len() % 5, 0);
+        assert!(tokens["data"].as_array().unwrap().len() > 20);
+        let lenses = c.request("textDocument/codeLens", value.clone());
+        assert_eq!(lenses[1]["command"]["command"], "kscript.showReferences");
+        assert_eq!(
+            lenses[1]["command"]["arguments"][2][0]["range"],
+            span(6, 13, 19)
+        );
+        c.send(json!({"method":"textDocument/hover","id":6,"params":point(uri,7,7)}));
+        assert_eq!(c.read()["error"]["code"], -32602);
+        c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"range":span(6,13,26),"text":"'hi'"}]}}));
+        assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+        assert_eq!(
+            c.request("textDocument/hover", value)["contents"]["value"],
+            "let result: string"
+        );
+        c.finish();
+    }
+
+    #[test]
+    fn lexical_rename_disallows_capture_and_tracks_interpolation_and_named_parameters() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:rename";
+        let source = "fn inc(value: int): int => value + 1\nlet x = 1\nif true {\n    let x = x + 1\n    echo x\n}\nlet y = inc(value: x)\necho \"🧭{x}\" // x\necho 'x'";
+        assert_eq!(c.open(uri, source), json!([]));
+        let mut p = point(uri, 1, 4);
+        p["context"] = json!({"includeDeclaration":false});
+        let refs = c.request("textDocument/references", p.clone());
+        assert_eq!(refs.as_array().unwrap().len(), 3);
+        assert_eq!(refs[0]["range"], span(3, 12, 13));
+        assert_eq!(refs[2]["range"], span(7, 9, 10));
+        let highlights = c.request("textDocument/documentHighlight", p.clone());
+        assert_eq!(highlights[0]["kind"], 3);
+        assert_eq!(highlights[1]["kind"], 2);
+        assert_eq!(
+            c.request("textDocument/definition", point(uri, 4, 9))["range"],
+            span(3, 8, 9)
+        );
+        assert_eq!(
+            c.request("textDocument/prepareRename", p.clone())["placeholder"],
+            "x"
+        );
+        assert_eq!(
+            c.request("textDocument/prepareRename", point(uri, 8, 6)),
+            Value::Null
+        );
+        for invalid in ["y", "if", "x; echo 0", "1abc", ""] {
+            p["newName"] = json!(invalid);
+            c.send(json!({"id":1,"method":"textDocument/rename","params":p}));
+            assert_eq!(c.read()["error"]["code"], -32803, "{invalid}");
+        }
+        p["newName"] = json!("outer");
+        let edits = c.request("textDocument/rename", p);
+        assert_eq!(edits["changes"][uri].as_array().unwrap().len(), 4);
+        let mut param = point(uri, 6, 13);
+        param["newName"] = json!("amount");
+        let params = c.request("textDocument/rename", param);
+        assert_eq!(params["changes"][uri].as_array().unwrap().len(), 3);
+        assert_eq!(params["changes"][uri][2]["range"], span(6, 12, 17));
+        let other = "untitled:capture";
+        assert_eq!(
+            c.open(other, "let x = 1\nif true { let y = 2; echo x }"),
+            json!([])
+        );
+        c.send(json!({"id":1,"method":"textDocument/rename","params":{"textDocument":{"uri":other},"position":{"line":0,"character":4},"newName":"y"}}));
+        assert_eq!(c.read()["error"]["code"], -32803);
+        c.finish();
+    }
+
+    #[test]
+    fn calls_completion_and_offline_documentation_obey_the_caret() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:docs";
+        let source =
+            "let mail: email = 'a@b.co'\necho mail.domain\necho 'mail.domain' // mail.domain\n";
+        assert_eq!(c.open(uri, source), json!([]));
+        let p = point(uri, 1, 12);
+        let items = c.request("textDocument/completion", p.clone());
+        assert_eq!(items["items"][0]["kind"], 10);
+        assert_eq!(items["items"][0]["detail"], "email.domain: string");
+        assert_eq!(
+            items["items"][0]["textEdit"],
+            json!({"range":span(1,10,16),"newText":"domain"})
+        );
+        let target = c.request("kscript/docsAt", p.clone());
+        assert_eq!(target, json!({"name":"email.domain","range":span(1,10,16)}));
+        let docs = c.request("kscript/docs", target);
+        assert_eq!(docs["signature"], items["items"][0]["detail"]);
+        assert_eq!(
+            c.request("kscript/searchDocs", json!({"query":"email.","limit":1}))
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let suggestion = c.request(
+            "kscript/docsForSuggestion",
+            json!({"textDocument":{"uri":uri},"range":span(1,10,16),"text":"local"}),
+        );
+        assert_eq!(suggestion["name"], "email.local");
+        for col in [13, 28] {
+            let p = point(uri, 2, col);
+            assert_eq!(
+                c.request("textDocument/completion", p.clone())["items"],
+                json!([])
+            );
+            assert_eq!(c.request("textDocument/hover", p), Value::Null);
+        }
+        let calls = "untitled:calls";
+        let text = "fn send(to: string, now?: bool, cc?: string): string => to\nlet value = send('x'->replace('x', 'y'), cc: ";
+        assert_eq!(c.open(calls, text)[0]["code"], "KS_SYNTAX");
+        let end = text.lines().last().unwrap().len() as u32;
+        let help = c.request("textDocument/signatureHelp", point(calls, 1, end));
+        assert_eq!(help["activeParameter"], 2);
+        assert_eq!(
+            help["signatures"][0]["label"],
+            text.lines().next().unwrap().split(" =>").next().unwrap()
+        );
+        let help = c.request("textDocument/signatureHelp", point(calls, 1, 35));
+        assert_eq!(help["activeParameter"], 1);
+        assert!(
+            help["signatures"][0]["label"]
+                .as_str()
+                .unwrap()
+                .starts_with("string->replace(")
+        );
+        c.finish();
+    }
+
+    #[test]
+    fn open_workspace_only_actions_links_tests_and_formatting() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "file:///folder/one.test.kscript";
+        let p = point(uri, 0, 0);
+        assert_eq!(
+            c.open(
+                uri,
+                "fn testFirst(){assert(true)}\nlet count = 1\ncount += 2"
+            )[0]["code"],
+            "KS_IMMUTABLE"
+        );
+        let actions = c.request(
+            "textDocument/codeAction",
+            json!({"textDocument":{"uri":uri},"range":span(2,0,5),"context":{"only":["quickfix"]}}),
+        );
+        assert_eq!(
+            actions[0]["edit"]["changes"][uri][0],
+            json!({"range":span(1,0,3),"newText":"var"})
+        );
+        assert_eq!(
+            c.request("kscript/tests", p.clone())["tests"][0]["name"],
+            "testFirst"
+        );
+        assert_eq!(
+            c.request("kscript/blocks", p.clone())["blocks"][0]["range"],
+            span(0, 0, 28)
+        );
+        if cfg!(feature = "fmt") {
+            let edits = c.request("textDocument/formatting", p.clone());
+            let formatted = c.request("kscript/formatWithFences", p.clone());
+            assert_eq!(edits[0]["newText"], formatted["text"]);
+            assert_eq!(formatted["version"], 1);
+            assert!(
+                formatted["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("    assert(true)")
+            );
+        }
+        let second = "file:///folder/two.kscript";
+        assert_eq!(c.open(second,"import './one.test.kscript' as one\nimport '../outside.kscript' as other\nfn testSecond() {}")[0]["code"],"KS_IMPORT");
+        let links = c.request("textDocument/documentLink", point(second, 0, 1));
+        assert_eq!(links.as_array().unwrap().len(), 1);
+        assert_eq!(links[0]["target"], uri);
+        let renames = c.request(
+            "workspace/willRenameFiles",
+            json!({"files":[
+                {"oldUri":uri,"newUri":"file:///folder/new.test.kscript"}
+            ]}),
+        );
+        assert_eq!(
+            renames["changes"][second],
+            json!([{
+                "newText":"./new.test.kscript","range":span(0,8,26)
+            }])
+        );
+        for target in [
+            "file:///other/new.kscript",
+            "file:///folder/../outside.kscript",
+            "file:///folder/a'code.kscript",
+            "https://example.com/remote.kscript",
+        ] {
+            let edits = c.request(
+                "workspace/willRenameFiles",
+                json!({"files":[{"oldUri":uri,"newUri":target}]}),
+            );
+            assert_eq!(edits, json!({"changes":{}}));
+        }
+        let query = json!({"query":"TEST"});
+        assert_eq!(
+            c.request("workspace/symbol", query.clone())
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
+        assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+        let matches = c.request("workspace/symbol", query);
+        assert_eq!(matches.as_array().unwrap().len(), 1);
+        assert_eq!(matches[0]["location"]["uri"], second);
+        c.finish();
+    }
+
+    #[cfg(feature = "fmt")]
+    #[test]
+    fn formatter_selection_applies_to_unsaved_buffers() {
+        let project = std::env::temp_dir().join(format!("ks-lsp-fmt-{}", std::process::id()));
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(
+            project.join("kscript.json"),
+            r#"{"schemaVersion":1,"dependencies":{"kscript/fmt":{"version":"0.1.0"}}}"#,
+        )
+        .unwrap();
+        let selected = cli()
+            .current_dir(&project)
+            .args(["lib", "get", "--omit=ci"])
+            .output()
+            .unwrap();
+        assert!(selected.status.success(), "{selected:?}");
+        let mut client = Client::launch(cli().current_dir(&project));
+        let capabilities = client.initialize();
+        assert_ne!(capabilities["documentFormattingProvider"], true);
+        assert_ne!(
+            capabilities["experimental"]["kscriptFormatWithFences"],
+            true
+        );
+        let uri = "untitled:omitted";
+        assert_eq!(client.open(uri, "echo  1"), json!([]));
+        for method in ["textDocument/formatting", "kscript/formatWithFences"] {
+            client.send(json!({"id":1,"method":method,"params":point(uri,0,0)}));
+            assert_eq!(client.read()["error"]["code"], -32601);
+        }
+        client.finish();
+        std::fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
+    fn member_details_and_inferred_types_survive_unfinished_lines() {
+        let Some(mut client) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:fields";
+        let source = "enum Mode { read, write }\ninterface User { name: string, mode: Mode }\nlet user: User = {name: 'a', mode: Mode.read}\necho user.mode\nlet upper = 'a'->upper()\necho upper->";
+        assert_eq!(client.open(uri, source)[0]["code"], "KS_SYNTAX");
+        assert_eq!(
+            client.request("textDocument/definition", point(uri, 3, 12))["range"],
+            span(1, 31, 35)
+        );
+        assert_eq!(
+            client.request("textDocument/typeDefinition", point(uri, 3, 12))["range"],
+            span(0, 5, 9)
+        );
+        assert_eq!(
+            client.request("textDocument/hover", point(uri, 2, 41))["contents"]["value"],
+            "Mode.read"
+        );
+        let data = client.request("textDocument/completion", point(uri, 3, 11));
+        assert_eq!(data["items"][0]["detail"], "User.mode: Mode");
+        assert_eq!(
+            client.request("textDocument/hover", point(uri, 4, 5))["contents"]["value"],
+            "let upper: string"
+        );
+        let items = client.request("textDocument/completion", point(uri, 5, 12));
+        assert!(
+            items["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["detail"] == "string->lower(): string")
+        );
+        client.finish();
+    }
+
+    #[test]
+    fn navigation_uses_only_open_same_directory_exports_without_resolving_imports() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let source = "file:///folder/one.kscript";
+        let lib = "file:///folder/two.kscript";
+        let main = "import './two.kscript' as helper\necho helper.price(2)\necho helper.hidden()";
+        assert_eq!(c.open(source, main)[0]["code"], "KS_IMPORT");
+        let p = point(source, 1, 13);
+        assert_eq!(c.request("textDocument/definition", p.clone()), Value::Null);
+        let library = "export type Count with [int] { min: 0 }\n/// The price.\nexport fn price(n: int): Count => n\nfn hidden(): int => 1";
+        assert_eq!(c.open(lib, library), json!([]));
+        assert_eq!(
+            c.request("textDocument/definition", p.clone()),
+            json!({"uri":lib,"range":span(2,10,15)})
+        );
+        assert_eq!(
+            c.request("textDocument/typeDefinition", p.clone()),
+            json!({"uri":lib,"range":span(0,12,17)})
+        );
+        assert_eq!(
+            c.request("textDocument/hover", p.clone())["contents"]["value"],
+            "export fn price(n: int): Count\n\nThe price."
+        );
+        assert_eq!(
+            c.request("textDocument/definition", point(source, 2, 13)),
+            Value::Null
+        );
+        let other = "file:///folder/elsewhere/three.kscript";
+        assert_eq!(
+            c.open(other, &main.replace("./two", "../two"))[0]["code"],
+            "KS_IMPORT"
+        );
+        assert_eq!(
+            c.request("textDocument/definition", point(other, 1, 13)),
+            Value::Null
+        );
+        c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":lib}}}));
+        assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+        assert_eq!(c.request("textDocument/definition", p), Value::Null);
+        c.finish();
+    }
+
+    #[test]
+    fn long_lines_split_utf8_at_checkpoint_boundaries_without_rounding_positions() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:long";
+        let source = format!("let x = 1\recho '{}🦀'; echo x", "a".repeat(239));
+        assert_eq!(c.open(uri, &source), json!([]));
+        let at = source.split_once('\r').unwrap().1.encode_utf16().count() as u32 - 1;
+        let p = point(uri, 1, at);
+        assert_eq!(
+            c.request("textDocument/hover", p.clone())["range"],
+            span(1, at, at + 1)
+        );
+        let tokens = c.request("textDocument/semanticTokens/full", p);
+        let mut line = 0;
+        let mut col = 0;
+        for item in tokens["data"].as_array().unwrap().chunks_exact(5) {
+            let delta = item[0].as_u64().unwrap();
+            line += delta;
+            if delta != 0 {
+                col = 0;
+            }
+            col += item[1].as_u64().unwrap();
+        }
+        assert_eq!((line, col), (1, u64::from(at)));
+        c.finish();
     }
 }

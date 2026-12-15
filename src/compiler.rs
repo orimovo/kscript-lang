@@ -239,15 +239,18 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
     literal(e, blocks)
 }
 
+pub(crate) const REFINEMENT_BASES: &[&str] = &["int", "handle", "string"];
+
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
     let blocks = &cx.blocks[owner];
     let base = match decl.base.as_str() {
-        "int" => "int",
-        "handle" => "handle",
-        "string" => "string",
         "enum" if !decl.members.is_empty() => "string",
         "interface" if !decl.members.is_empty() => "map",
-        _ => return Err(err("KS_TYPE", at, "Expected int, handle or string")),
+        other => REFINEMENT_BASES
+            .iter()
+            .copied()
+            .find(|&name| name == other)
+            .ok_or_else(|| err("KS_TYPE", at, "Expected int, handle or string"))?,
     };
     if decl.min.zip(decl.max).is_some_and(|(min, max)| min > max)
         || base != "int" && [decl.min, decl.max].into_iter().flatten().any(|n| n < 0)
@@ -513,10 +516,29 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
     diagnostic
 }
 
+// Collect the same expression types used for code generation. Keep the
+// successful prefix available when a later expression is still being edited.
+#[cfg(feature = "lsp")]
+pub(crate) type ExpressionTypes = HashMap<Span, String>;
+
+#[cfg(feature = "lsp")]
+pub(crate) fn check_editor(module: &Module, types: &mut ExpressionTypes) -> Result<()> {
+    compile_with_root(
+        std::slice::from_ref(module),
+        #[cfg(feature = "debug")]
+        None,
+        Some(types),
+        |c| c.build(&module.stmts),
+    )
+    .map(|_| ())
+}
+
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
     compile_with_root(
         modules,
         #[cfg(feature = "debug")]
+        None,
+        #[cfg(feature = "lsp")]
         None,
         |c| c.build(&modules[0].stmts),
     )
@@ -524,7 +546,7 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
 
 #[cfg(feature = "debug")]
 pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
-    compile_with_root(modules, Some(info), |c| c.build(&modules[0].stmts))
+    compile_with_root(modules, Some(info), None, |c| c.build(&modules[0].stmts))
 }
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
@@ -565,6 +587,8 @@ pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
         std::slice::from_ref(module),
         #[cfg(feature = "debug")]
         None,
+        #[cfg(feature = "lsp")]
+        None,
         entry,
     )?;
     Ok(compiled.program)
@@ -593,6 +617,8 @@ pub(crate) fn compile_command(
     let compiled = compile_with_root(
         modules,
         #[cfg(feature = "debug")]
+        None,
+        #[cfg(feature = "lsp")]
         None,
         |c| {
             let function = |module: usize, name: &str, arity: usize| {
@@ -660,6 +686,7 @@ pub(crate) fn compile_command(
 fn compile_with_root(
     modules: &[Module],
     #[cfg(feature = "debug")] mut debug: Option<&mut Vec<DebugInfo>>,
+    #[cfg(feature = "lsp")] mut expression_types: Option<&mut ExpressionTypes>,
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
     let mut cx = Context::new(modules, 0)?;
@@ -720,6 +747,8 @@ fn compile_with_root(
             (m, Some(f), f.body.as_slice())
         };
         let mut c = Compiler {
+            #[cfg(feature = "lsp")]
+            expression_types: expression_types.as_deref_mut(),
             #[cfg(feature = "debug")]
             debug: debug.as_mut().map(|info| {
                 info.push(DebugInfo {
@@ -761,6 +790,8 @@ fn compile_with_root(
     })
 }
 struct Compiler<'a, 'b> {
+    #[cfg(feature = "lsp")]
+    expression_types: Option<&'b mut ExpressionTypes>,
     #[cfg(feature = "debug")]
     debug: Option<&'b mut DebugInfo>,
     cx: &'b mut Context<'a>,
@@ -1373,6 +1404,22 @@ impl Compiler<'_, '_> {
         let saved = self.at;
         self.at = span(e);
         let t = self.expression(e)?;
+        #[cfg(feature = "lsp")]
+        if let Some(types) = &mut self.expression_types
+            && types.len() < 8192
+        {
+            let name = match rule_id(&t) {
+                Some(id) => self.cx.declarations[id].name.as_str(),
+                None => t.as_str(),
+            };
+            if name.len() <= 256 {
+                let nullable = t.ends_with('?') && !name.ends_with('?');
+                types.insert(
+                    span(e),
+                    format!("{name}{}", if nullable { "?" } else { "" }),
+                );
+            }
+        }
         self.at = saved;
         Ok(t)
     }

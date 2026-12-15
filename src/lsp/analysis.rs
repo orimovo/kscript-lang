@@ -1,0 +1,589 @@
+//! Single-buffer symbol analysis. Never resolve a URI through the filesystem.
+//! Definitions come from the parser, inferred types from the compiler. A use
+//! points at a declaration ID so two scopes can safely share a spelling.
+use super::{Document, starts};
+use crate::{
+    compiler,
+    syntax::{self, Arg, E, Expr, S, Stmt},
+    values::{FIELDS, TYPES},
+};
+use serde_json::{Value, json};
+use std::{collections::HashMap, ops::Range};
+
+pub(super) type Span = Range<usize>;
+type Scope = HashMap<String, usize>;
+const CHECKPOINT: usize = 256;
+
+pub(super) struct Symbol {
+    pub name: String,
+    pub kind: &'static str,
+    pub ty: String,
+    pub signature: String,
+    pub docs: String,
+    pub span: Span,
+    pub selection: Span,
+    pub parent: Option<usize>,
+    pub exported: bool,
+    pub visible: Span,
+    pub parameters: Vec<usize>,
+}
+
+pub(super) struct Usage {
+    pub span: Span,
+    pub id: usize,
+    pub write: bool,
+}
+
+pub(super) struct Analysis<'a> {
+    pub doc: &'a Document,
+    pub source: &'a str,
+    pub tokens: Vec<(usize, &'a str)>,
+    pub symbols: Vec<Symbol>,
+    pub uses: Vec<Usage>,
+    pub functions: Scope,
+    pub types: Scope,
+    pub members: HashMap<usize, Scope>,
+    pub hints: Vec<(usize, String, &'static str)>,
+    pub imports: Vec<(Span, String, String)>,
+    pub builtin: HashMap<usize, (Span, String)>,
+    pub blocks: Vec<(Span, String)>,
+    lines: Vec<usize>,
+    utf16_prefix: Vec<usize>,
+    scopes: Vec<Scope>,
+    parent: Option<usize>,
+}
+
+fn docs(source: &str, at: usize) -> String {
+    let prefix = &source[..at];
+    let mut lines: Vec<_> = prefix
+        .lines()
+        .rev()
+        .skip(usize::from(!prefix.ends_with(['\r', '\n'])))
+        .map_while(|line| {
+            line.trim()
+                .strip_prefix("//")
+                .map(|s| s.trim_start_matches('/').trim())
+        })
+        .take(32)
+        .collect();
+    lines.reverse();
+    let text = lines.join("\n");
+    text[..text.floor_char_boundary(4096)].to_owned()
+}
+
+pub(super) fn comment(token: &str) -> bool {
+    token.starts_with("//") || token.starts_with("/*")
+}
+
+pub(super) fn name_span(source: &str, span: Span, name: &str) -> Option<Span> {
+    let start = span.start;
+    syntax::editor_tokens(source.get(span)?)
+        .find(|(_, t)| *t == name)
+        .map(|(i, _)| start + i..start + i + name.len())
+}
+
+/// Use complete declarations before unfinished code. Keep the lexer's
+/// comment and literal boundaries even when the last token doesn't close.
+pub(super) fn prefix(source: &str) -> Vec<Stmt> {
+    let end = syntax::editor_tokens(source)
+        .filter(|(_, token)| !comment(token))
+        .last()
+        .map_or(0, |(i, token)| i + token.len());
+    syntax::cursor(&source[..end])
+        .map(|(tree, _)| tree)
+        .unwrap_or_default()
+}
+
+impl<'a> Analysis<'a> {
+    pub fn new(doc: &'a Document) -> Self {
+        let source = &doc.text;
+        // Long lines must not make semantic token and reference conversion
+        // rescan the entire document once per occurrence.
+        let mut utf16_prefix = vec![];
+        let (mut last, mut units) = (0, 0);
+        for i in (0..=source.len()).step_by(CHECKPOINT) {
+            let end = source.floor_char_boundary(i);
+            units += source[last..end].encode_utf16().count();
+            utf16_prefix.push(units);
+            last = end;
+        }
+        let mut this = Self {
+            utf16_prefix,
+            doc,
+            source,
+            lines: starts(source).collect(),
+            tokens: syntax::editor_tokens(source).collect(),
+            symbols: vec![],
+            uses: vec![],
+            hints: vec![],
+            imports: vec![],
+            blocks: vec![],
+            builtin: HashMap::new(),
+            functions: Scope::new(),
+            types: Scope::new(),
+            members: HashMap::new(),
+            scopes: vec![Scope::new()],
+            parent: None,
+        };
+        let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
+        this.declarations(&tree);
+        this.statements(&tree, source.len());
+        this.uses.sort_unstable_by_key(|u| u.span.start);
+        this.hints.sort_by_key(|hint| hint.0);
+        this
+    }
+
+    pub fn utf16(&self, at: usize) -> usize {
+        let checkpoint = at / CHECKPOINT;
+        let start = self.source.floor_char_boundary(checkpoint * CHECKPOINT);
+        self.utf16_prefix[checkpoint] + self.source[start..at].encode_utf16().count()
+    }
+
+    pub fn position(&self, at: usize) -> Value {
+        let line = self.lines.partition_point(|&i| i <= at) - 1;
+        let character = self.utf16(at) - self.utf16(self.lines[line]);
+        json!({"line":line,"character":character})
+    }
+
+    pub fn range(&self, span: &Span) -> Value {
+        json!({"start": self.position(span.start), "end":self.position(span.end)})
+    }
+
+    pub fn selected(&self, at: usize) -> Option<&Usage> {
+        self.uses
+            .iter()
+            .find(|u| u.span.start <= at && at <= u.span.end)
+    }
+
+    pub fn visible(&self, at: usize) -> impl Iterator<Item = (usize, &Symbol)> {
+        let owner = self
+            .symbols
+            .iter()
+            .position(|s| s.kind == "function" && s.span.contains(&at));
+        self.symbols.iter().enumerate().rev().filter(move |(_, s)| {
+            s.kind == "function"
+                || (s.parent == owner
+                    && s.visible.contains(&at)
+                    && matches!(s.kind, "variable" | "constant" | "parameter"))
+        })
+    }
+
+    fn declare(
+        &mut self,
+        span: Span,
+        selection: Span,
+        kind: &'static str,
+        ty: &str,
+        signature: String,
+    ) -> usize {
+        let id = self.symbols.len();
+        self.symbols.push(Symbol {
+            name: self.source[selection.clone()].into(),
+            kind,
+            // Inferred types can be reused by many aliases. Never expand a
+            // malformed, arbitrarily long annotation once for every use.
+            ty: if ty.len() <= 256 {
+                ty.into()
+            } else {
+                "any".into()
+            },
+            signature,
+            docs: if kind == "parameter" {
+                String::new()
+            } else {
+                docs(self.source, span.start)
+            },
+            visible: span.clone(),
+            parent: self.parent,
+            exported: false,
+            parameters: vec![],
+            span,
+            selection: selection.clone(),
+        });
+        self.record(selection, id, true);
+        id
+    }
+
+    fn record(&mut self, span: Span, id: usize, write: bool) {
+        self.uses.push(Usage { span, id, write });
+    }
+
+    fn lookup(&self, name: &str) -> Option<usize> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+    }
+
+    fn declarations(&mut self, tree: &[Stmt]) {
+        for s in tree {
+            let span = s.start..s.end;
+            let (name, kind, ty) = match &s.kind {
+                S::Fn(f) => (&f.name, "function", f.result.as_deref().unwrap_or("any")),
+                S::Type(t) => (
+                    &t.name,
+                    match t.base.as_str() {
+                        "interface" => "interface",
+                        "enum" => "enum",
+                        _ => "type",
+                    },
+                    t.name.as_str(),
+                ),
+                S::Import { path, alias } => {
+                    if let Some((i, t)) = syntax::editor_tokens(&self.source[span.clone()])
+                        .find(|(_, t)| t.starts_with(['\'', '"']))
+                    {
+                        self.imports.push((
+                            s.start + i + 1..s.start + i + t.len() - 1,
+                            path.clone(),
+                            alias.clone(),
+                        ));
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            let Some((offset, _)) = syntax::editor_tokens(&self.source[span.clone()])
+                .filter(|(_, token)| !comment(token) && *token != "export")
+                .nth(1)
+                .filter(|(_, token)| *token == name)
+            else {
+                continue;
+            };
+            let selection = s.start + offset..s.start + offset + name.len();
+            let end = syntax::editor_tokens(&self.source[selection.end..s.end])
+                .find(|(_, t)| matches!(*t, "{" | "=>"))
+                .map_or(s.end, |(i, _)| i + selection.end);
+            let signature = self.source[s.start..end].trim_end().to_owned();
+            let id = self.declare(span, selection, kind, ty, signature);
+            if let S::Fn(f) = &s.kind {
+                self.symbols[id].exported = f.export;
+                self.functions.insert(name.clone(), id);
+                self.parent = Some(id);
+                for p in &f.params {
+                    let mut ty = p.ty.clone();
+                    if (p.group.is_some() || p.optional && p.default.is_none())
+                        && !ty.ends_with('?')
+                    {
+                        ty.push('?');
+                    }
+                    let param = self.declare(
+                        p.start..p.end,
+                        p.start..p.end,
+                        "parameter",
+                        &ty,
+                        format!("{}: {ty}", p.name),
+                    );
+                    self.symbols[param].visible = end..s.end;
+                    self.symbols[id].parameters.push(param);
+                }
+                self.parent = None;
+            } else if let S::Type(t) = &s.kind {
+                self.symbols[id].exported = t.export;
+                self.types.insert(name.clone(), id);
+                self.parent = Some(id);
+                let mut fields = Scope::new();
+                let mut tokens = syntax::editor_tokens(&self.source[end..s.end])
+                    .filter(|(_, token)| !comment(token));
+                for (field, ty) in &t.members {
+                    let Some((index, _)) = tokens.find(|(_, token)| *token == field) else {
+                        break;
+                    };
+                    let at = end + index..end + index + field.len();
+                    let (kind, actual, signature) = if t.base == "enum" {
+                        ("enumMember", &t.name, format!("{}.{field}", t.name))
+                    } else {
+                        ("property", ty, format!("{}.{field}: {ty}", t.name))
+                    };
+                    let member = self.declare(at.clone(), at, kind, actual, signature);
+                    fields.insert(field.clone(), member);
+                    if t.base == "interface" {
+                        // A field and the previous field's type can have the same name.
+                        tokens.next();
+                        tokens.next();
+                    }
+                }
+                self.members.insert(id, fields);
+                self.parent = None;
+            }
+        }
+    }
+
+    fn annotations(&mut self, start: usize, end: usize) {
+        let mut annotation = false;
+        for (offset, token) in syntax::editor_tokens(&self.source[start..end]) {
+            if comment(token) {
+                continue;
+            }
+            if annotation {
+                let span = start + offset..start + offset + token.len();
+                if let Some(&id) = self.types.get(token) {
+                    self.record(span, id, false);
+                } else if TYPES.contains(&token) {
+                    self.builtin.insert(span.start, (span, token.into()));
+                }
+            }
+            annotation = matches!(token, ":" | "->");
+        }
+    }
+
+    fn block(&mut self, tree: &[Stmt], end: usize) {
+        self.scopes.push(Scope::new());
+        self.statements(tree, end);
+        self.scopes.pop();
+    }
+
+    fn statements(&mut self, tree: &[Stmt], end: usize) {
+        for s in tree {
+            let span = s.start..s.end;
+            if self.parent.is_none() && self.scopes.len() == 1 {
+                let label = self.source[span.clone()]
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(80)
+                    .collect();
+                self.blocks.push((span.clone(), label));
+            }
+            match &s.kind {
+                S::Fn(f) => {
+                    let Some(&id) = self.functions.get(&f.name) else {
+                        continue;
+                    };
+                    if self.symbols[id].span != span {
+                        continue;
+                    }
+                    self.annotations(s.start, s.start + self.symbols[id].signature.len());
+                    let params = self.symbols[id]
+                        .parameters
+                        .iter()
+                        .map(|&p| (self.symbols[p].name.clone(), p))
+                        .collect();
+                    // No top-level captures inside a function.
+                    let outside = std::mem::replace(&mut self.scopes, vec![params]);
+                    self.parent = Some(id);
+                    for p in &f.params {
+                        if let Some(default) = &p.default {
+                            self.expr(default);
+                        }
+                    }
+                    self.statements(&f.body, s.end);
+                    self.parent = None;
+                    self.scopes = outside;
+                }
+                S::Type(t) if t.base == "interface" => self.annotations(s.start, s.end),
+                S::Bind {
+                    mode,
+                    name,
+                    ty,
+                    value,
+                } => {
+                    let Some(selection) = name_span(self.source, s.start..value.start, name) else {
+                        continue;
+                    };
+                    self.annotations(selection.end, value.start);
+                    let inferred = self.expr(value);
+                    let kind = if mode == "const" {
+                        "constant"
+                    } else {
+                        "variable"
+                    };
+                    let actual = ty.as_deref().unwrap_or(&inferred);
+                    if ty.is_none() && !matches!(actual, "any" | "null") {
+                        self.hints
+                            .push((selection.end, format!(": {actual}"), "type"));
+                    }
+                    let id = self.declare(
+                        span,
+                        selection,
+                        kind,
+                        actual,
+                        format!("{mode} {name}: {actual}"),
+                    );
+                    self.symbols[id].visible = s.end..end + 1;
+                    self.scopes.last_mut().unwrap().insert(name.clone(), id);
+                }
+                S::Assign { name, value, .. } => {
+                    if let Some(id) = self.lookup(name) {
+                        self.record(s.start..s.start + name.len(), id, true);
+                    }
+                    self.expr(value);
+                }
+                S::For(name, items, body) => {
+                    self.expr(items);
+                    self.scopes.push(Scope::new());
+                    if let Some(selection) = name_span(self.source, s.start..items.start, name) {
+                        let ty = if matches!(&items.kind,E::Binary(_,op,_) if matches!(op.as_str(),".."|"..="))
+                        {
+                            "int"
+                        } else {
+                            "any"
+                        };
+                        let id = self.declare(
+                            span,
+                            selection,
+                            "variable",
+                            ty,
+                            format!("for {name}: {ty}"),
+                        );
+                        self.symbols[id].visible = items.end..s.end;
+                        self.scopes.last_mut().unwrap().insert(name.clone(), id);
+                    }
+                    self.block(body, s.end);
+                    self.scopes.pop();
+                }
+                S::If(test, yes, no) => {
+                    self.expr(test);
+                    self.block(yes, yes.last().map_or(s.end, |s| s.end));
+                    self.block(no, s.end);
+                }
+                S::While(test, body) => {
+                    self.expr(test);
+                    self.block(body, s.end);
+                }
+                S::Expr(e) | S::Echo(e) | S::Return(Some(e)) => {
+                    self.expr(e);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn argument(&mut self, function: Option<usize>, position: usize, arg: &Arg) {
+        let possible_flag = match &arg.value.kind {
+            E::Name(n) => Some(n),
+            E::Unary(op, e) if op == "not" => {
+                if let E::Name(n) = &e.kind {
+                    Some(n)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(function) = function {
+            let params = &self.symbols[function].parameters;
+            let named = params.iter().copied().find(|&id| {
+                let p = &self.symbols[id];
+                arg.label.as_ref() == Some(&p.name)
+                    || arg.label.is_none()
+                        && possible_flag == Some(&p.name)
+                        && p.ty.trim_end_matches('?') == "bool"
+            });
+            if let Some(id) = named {
+                if let Some(span) =
+                    name_span(self.source, arg.start..arg.end, &self.symbols[id].name)
+                {
+                    self.record(span, id, false);
+                }
+                if arg.label.is_none() {
+                    return;
+                }
+            } else if arg.label.is_none()
+                && let Some(&param) = params.get(position)
+            {
+                let name = &self.symbols[param].name;
+                if name.len() <= 256 && !matches!(&arg.value.kind,E::Name(n) if n==name) {
+                    self.hints
+                        .push((arg.start, format!("{name}:"), "parameter"));
+                }
+            }
+        }
+        self.expr(&arg.value);
+    }
+
+    fn expr(&mut self, e: &Expr) -> String {
+        let span = e.start..e.end;
+        let mut ty = "any".to_owned();
+        match &e.kind {
+            E::Name(name) => {
+                if let Some(id) = self.lookup(name).or_else(|| self.types.get(name).copied())
+                    && let Some(at) = name_span(self.source, span, name)
+                {
+                    self.record(at, id, false);
+                    ty = self.symbols[id].ty.clone();
+                }
+            }
+            E::List(items) | E::Interpolate(items) => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            E::Map(items) => {
+                for (_, item) in items {
+                    self.expr(item);
+                }
+            }
+            E::Unary(_, item) => {
+                self.expr(item);
+            }
+            E::Binary(left, _, right) | E::Index(left, right) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            E::Ternary(test, yes, no) => {
+                self.expr(test);
+                self.expr(yes);
+                self.expr(no);
+            }
+            E::Call(target, args) => {
+                let mut function = None;
+                if let E::Name(name) = &target.kind {
+                    function = self.functions.get(name).copied();
+                    if let Some(at) = name_span(self.source, target.start..target.end, name) {
+                        if let Some(id) = function {
+                            self.record(at, id, false);
+                            ty = self.symbols[id].ty.clone();
+                        } else if matches!(name.as_str(), "assert" | "change") {
+                            self.builtin.insert(at.start, (at, name.clone()));
+                        }
+                    }
+                } else {
+                    self.expr(target);
+                }
+                for (i, arg) in args.iter().enumerate() {
+                    self.argument(function, i, arg);
+                }
+            }
+            E::Property(receiver, name, _) | E::Method(receiver, name, _) => {
+                let base = self.expr(receiver);
+                let method = matches!(e.kind, E::Method(..));
+                let kind = if let E::Name(n) = &receiver.kind
+                    && n == "folder"
+                    && name == "copy"
+                {
+                    "folder"
+                } else {
+                    compiler::receiver(&base)
+                };
+                if let Some(at) = name_span(self.source, receiver.end..e.end, name) {
+                    if !method
+                        && let Some(&id) = self
+                            .types
+                            .get(kind)
+                            .and_then(|id| self.members.get(id))
+                            .and_then(|fields| fields.get(name))
+                    {
+                        self.record(at, id, false);
+                        ty = self.symbols[id].ty.clone();
+                    } else {
+                        let qualified = format!("{kind}{}{name}", if method { "->" } else { "." });
+                        self.builtin.insert(at.start, (at, qualified));
+                    }
+                }
+                if let E::Method(_, _, args) = &e.kind {
+                    for arg in args {
+                        self.expr(&arg.value);
+                    }
+                } else if let Some((_, _, field_ty)) =
+                    FIELDS.iter().find(|(r, n, _)| *r == kind && *n == name)
+                {
+                    ty = (*field_ty).into();
+                }
+            }
+            _ => {}
+        }
+        self.doc.types.get(&(e.start, e.end)).cloned().unwrap_or(ty)
+    }
+}

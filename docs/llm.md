@@ -22,7 +22,11 @@ Configure a standard LSP client to launch the developer CLI with the following p
 {"command":"kscript","args":["lsp","--env","dev"],"transport":"stdio"}
 ```
 
-The [KScript protocol package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-lsp/src/index.kscript) and [compiler host](../src/lsp.rs) handle open, incremental or full edits, completion, close and shutdown. Positions use UTF-16 code units. The server keeps unsaved documents in memory and sends the first compiler error for each version. It never executes scripts. Imports are disabled in this isolated editor mode. Use `kscript check` for a project graph. The [client tests](../tests/lsp.rs) cover emoji offsets, invalid frames, edits and diagnostic clearing.
+The [kscript/lsp library](https://github.com/orimovo/kscript-libraries/blob/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/libraries/kscript-lsp/src/index.kscript) declares the capabilities and builds protocol replies. The optional [host](../src/lsp.rs) handles bounded transport, UTF-16 positions, document snapshots and compiler queries. The production build leaves the server out. Older catalogues retain diagnostics and completion.
+
+With 0.2.0, editors can request hover, signatures, detailed completions, definitions, type definitions, references, highlights, local rename, outline, folding, hints, semantic tokens, quick fixes, formatting, links, code lenses and offline docs. See [transcript tests](../tests/lsp.rs). Formatting respects the formatter selection. Workspace symbols cover open buffers. Open sibling files can supply exported definitions and same-directory file renames can update relative imports in open buffers.
+
+Full parity with the C# server remains open. There is no background disk index, workspace-wide symbol rename, field rename or execution of documentation examples. The isolated server reports the first error and does not load imports from disk. Use `kscript check FILE --env dev` for the full dependency graph. Semantic highlighting returns at most 2,000 tokens. Legacy XML scripts are outside the language design.
 
 ## First five minutes
 

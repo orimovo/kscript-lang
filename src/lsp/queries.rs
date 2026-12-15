@@ -1,0 +1,541 @@
+//! Read-only compiler queries and checked, same-buffer refactor previews.
+use super::{
+    Document,
+    analysis::{Analysis, Span, Symbol},
+    offset,
+};
+use crate::{
+    compiler, domain, frontend,
+    syntax::{self, S},
+    values::{FIELDS, MAX_BYTES, TYPES},
+};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+fn entry(name: &str, signature: &str, description: &str) -> Value {
+    json!({"name":name,"signature":signature,"description":description})
+}
+
+fn method(receiver: &str, name: &str, count: usize, result: &str) -> Value {
+    let qualified = format!("{receiver}->{name}");
+    let args: Vec<_> = (1..=count).map(|n| format!("arg{n}")).collect();
+    let mut data = entry(
+        &qualified,
+        &format!("{qualified}({}): {result}", args.join(", ")),
+        &format!("A {receiver} method taking {count} positional arguments. Returns {result}."),
+    );
+    data["parameters"] = json!(args);
+    data
+}
+
+pub(super) fn documentation() -> Vec<Value> {
+    let mut items = vec![entry(
+        "assert",
+        "assert(condition: bool)",
+        "Requires the condition to be true.",
+    )];
+    items[0]["parameters"] = json!(["condition: bool"]);
+    for &name in TYPES {
+        let fields: Vec<_> = FIELDS
+            .iter()
+            .filter_map(|(t, f, _)| (*t == name).then_some(*f))
+            .collect();
+        let mut text = format!("KScript {name} type.");
+        if !fields.is_empty() {
+            text += &format!(" Properties: {}.", fields.join(", "));
+        }
+        items.push(entry(name, name, &text));
+    }
+    for &(name, field, result) in FIELDS {
+        let key = format!("{name}.{field}");
+        items.push(entry(
+            &key,
+            &format!("{key}: {result}"),
+            &format!("A {name} property of type {result}."),
+        ));
+    }
+    for (recv, name, count, ty) in domain::methods() {
+        items.push(method(recv, name, count, ty));
+    }
+    for call in frontend::catalog()["calls"].as_array().unwrap() {
+        let name = call["name"].as_str().unwrap();
+        let args: Vec<_> = call["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let optional = if p["required"] == true || p["groupRequired"] == true {
+                    ""
+                } else {
+                    "?"
+                };
+                format!(
+                    "{}{optional}: {}",
+                    p["name"].as_str().unwrap(),
+                    p["type"].as_str().unwrap()
+                )
+            })
+            .collect();
+        let mut data = entry(
+            name,
+            &format!("{name}({})", args.join(", ")),
+            &format!("Effects: {}", call["effects"]),
+        );
+        data["parameters"] = json!(args);
+        items.push(data);
+    }
+    items
+}
+
+struct Call<'a> {
+    name: &'a str,
+    receiver: Option<&'a str>,
+    position: usize,
+    label: Option<&'a str>,
+}
+
+fn active_call<'a>(tokens: &[&'a str]) -> Option<Call<'a>> {
+    let (mut depth, mut commas, mut last) = (0, 0, None);
+    for (i, t) in tokens.iter().enumerate().rev() {
+        match *t {
+            ")" | "]" | "}" => depth += 1,
+            "(" | "[" | "{" if depth > 0 => depth -= 1,
+            "," if depth == 0 => {
+                commas += 1;
+                last.get_or_insert(i + 1);
+            }
+            "[" | "{" => return None,
+            "(" => {
+                let (name, before) = tokens[..i].split_last()?;
+                if matches!(before.last(), Some(&"fn" | &"." | &"?.")) {
+                    return None;
+                }
+                let receiver = match before {
+                    [.., receiver, "->"] => Some(*receiver),
+                    _ => None,
+                };
+                let label = match &tokens[last.unwrap_or(i + 1)..] {
+                    [label, ":", ..] | ["not", label] | [label] => Some(*label),
+                    _ => None,
+                };
+                return Some(Call {
+                    name,
+                    receiver,
+                    position: commas,
+                    label,
+                });
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn rich_item(name: &str, kind: &str, detail: &str, docs: &str) -> Value {
+    json!({"label":name,"category":kind,"detail":detail,"documentation":docs})
+}
+
+impl Analysis<'_> {
+    fn receiver(&self, token: &str, at: usize) -> String {
+        if let Some((_, s)) = self.visible(at).find(|(_, s)| s.name == token) {
+            return s.ty.trim_end_matches('?').into();
+        }
+        if token.starts_with(['\'', '"']) {
+            "string".into()
+        } else if token.starts_with('@') {
+            "handle".into()
+        } else if token.parse::<i64>().is_ok() {
+            "int".into()
+        } else {
+            token.to_owned()
+        }
+    }
+
+    fn qualified(&self, call: &Call<'_>, at: usize) -> String {
+        match call.receiver {
+            Some(recv) => format!("{}->{}", self.receiver(recv, at), call.name),
+            None => call.name.into(),
+        }
+    }
+
+    pub fn signature(&self, at: usize, docs: &[Value]) -> Value {
+        let Some((_, tokens)) = syntax::cursor(&self.source[..at]) else {
+            return Value::Null;
+        };
+        let Some(call) = active_call(&tokens) else {
+            return Value::Null;
+        };
+        let name = self.qualified(&call, at);
+        let mut active = call.position;
+        let mut signatures = Vec::new();
+        if let Some(&id) = self.functions.get(&name) {
+            let s = &self.symbols[id];
+            let params: Vec<_> = s.parameters.iter().map(|&i| &self.symbols[i]).collect();
+            if let Some(index) = params
+                .iter()
+                .position(|p| Some(p.name.as_str()) == call.label)
+            {
+                active = index;
+            }
+            let labels: Vec<_> = params
+                .iter()
+                .map(|p| {
+                    let from = self.utf16(p.selection.start) - self.utf16(s.span.start);
+                    let to = from + p.name.encode_utf16().count();
+                    json!({"label":[from,to],"documentation":p.signature})
+                })
+                .collect();
+            signatures
+                .push(json!({"label":s.signature,"documentation":s.docs,"parameters":labels}));
+        } else {
+            for data in docs
+                .iter()
+                .filter(|d| d["name"] == name && d["parameters"].is_array())
+            {
+                let params: Vec<_> = data["parameters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| json!({"label":p}))
+                    .collect();
+                if let Some(label) = call.label
+                    && let Some(i) = params.iter().position(|p| {
+                        p["label"]
+                            .as_str()
+                            .is_some_and(|s| s.split(['?', ':']).next() == Some(label))
+                    })
+                {
+                    active = i;
+                }
+                signatures.push(json!({"label":data["signature"],"documentation":data["description"],"parameters":params}));
+            }
+        }
+        if signatures.is_empty() {
+            return Value::Null;
+        }
+        let best = signatures
+            .iter()
+            .position(|s| s["parameters"].as_array().unwrap().len() > active)
+            .unwrap_or_default();
+        let n = signatures[best]["parameters"].as_array().unwrap().len();
+        json!({"signatures":signatures,"activeSignature":best,"activeParameter":active.min(n.saturating_sub(1))})
+    }
+
+    pub fn enrich(&self, mut data: Value, at: usize, docs: &[Value]) -> Value {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let start = self.source[..at].trim_end_matches(word).len();
+        let prefix = &self.source[start..at];
+        let Some((_, tokens)) = syntax::cursor(&self.source[..start]) else {
+            data["items"] = json!([]);
+            return data;
+        };
+        let member = match tokens.as_slice() {
+            [.., recv, op @ ("." | "?." | "->")] => Some((
+                self.receiver(recv, start),
+                if *op == "->" { "->" } else { "." },
+            )),
+            _ => None,
+        };
+        let function = active_call(&tokens)
+            .and_then(|call| self.functions.get(call.name))
+            .map(|&i| &self.symbols[i]);
+        let mut items = Vec::new();
+        let mut budget = 120_000usize;
+        let mut original = std::mem::take(&mut data["items"]);
+        let suffix = if self.source[at..]
+            .trim_start_matches(word)
+            .trim_start()
+            .starts_with('(')
+        {
+            ""
+        } else {
+            "()"
+        };
+        // The cursor parser can recover the binding without knowing the
+        // result of a binary expression or method chain. Use the checked
+        // receiver only for a direct access on that same visible variable.
+        if let Some(labels) = original.as_array_mut()
+            && !matches!(tokens.as_slice(), [.., "." | "?." | "->", _, _])
+            && let [.., name, op @ ("." | "?." | "->")] = tokens.as_slice()
+            && let Some((_, symbol)) = self
+                .visible(start)
+                .find(|(_, s)| s.name == *name && s.kind != "function")
+        {
+            let mut seen: HashSet<String> = labels
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim_end_matches("()").to_owned())
+                .collect();
+            if *op == "->" {
+                for (recv, method, _, _) in domain::methods() {
+                    if compiler::accepts_receiver(recv, &symbol.ty)
+                        && method.starts_with(prefix)
+                        && seen.insert(method.into())
+                    {
+                        labels.push(json!(format!("{method}{suffix}")));
+                    }
+                }
+            } else if *op == "?." || !symbol.ty.ends_with('?') {
+                for &(recv, field, _) in FIELDS {
+                    if recv == compiler::receiver(&symbol.ty)
+                        && field.starts_with(prefix)
+                        && seen.insert(field.into())
+                    {
+                        labels.push(json!(field));
+                    }
+                }
+            }
+        }
+        let mut append = |item: Value| {
+            let size = item.to_string().len();
+            if size <= budget && items.len() < 256 {
+                budget -= size;
+                items.push(item);
+            } else {
+                data["incomplete"] = json!(true);
+            }
+        };
+        for v in original.as_array().unwrap() {
+            let label = v.as_str().unwrap();
+            let name = label.trim_end_matches("()").trim_end_matches(": ");
+            let mut detail = rich_item(label, "parameter", name, "");
+            if let Some((recv, op)) = &member {
+                let category = if *op == "." { "property" } else { "method" };
+                let key = format!("{recv}{op}{name}");
+                if *op == "."
+                    && let Some(&id) = self
+                        .types
+                        .get(recv)
+                        .and_then(|id| self.members.get(id))
+                        .and_then(|fields| fields.get(name))
+                {
+                    let m = &self.symbols[id];
+                    detail = rich_item(label, m.kind, &m.signature, &m.docs);
+                } else if let Some(d) = docs.iter().find(|d| d["name"] == key) {
+                    detail = rich_item(
+                        label,
+                        category,
+                        d["signature"].as_str().unwrap(),
+                        d["description"].as_str().unwrap(),
+                    );
+                } else {
+                    detail = rich_item(label, category, &key, "");
+                }
+            } else if let Some(p) = function.and_then(|f| {
+                f.parameters
+                    .iter()
+                    .map(|&i| &self.symbols[i])
+                    .find(|p| p.name == name)
+            }) {
+                detail = rich_item(label, "parameter", &p.signature, &p.docs);
+            } else if let Some(&id) = self.types.get(name) {
+                let ty = &self.symbols[id];
+                detail = rich_item(label, ty.kind, &ty.signature, &ty.docs);
+            }
+            append(detail);
+        }
+        // Keep the compiler's filtering for argument labels, fields and methods.
+        // Add lexical bindings only where an expression can start.
+        if member.is_none()
+            && !prefix.is_empty()
+            && matches!(
+                tokens.last().copied(),
+                None | Some(
+                    "echo"
+                        | "return"
+                        | "="
+                        | "=>"
+                        | "if"
+                        | "while"
+                        | "in"
+                        | "+"
+                        | "-"
+                        | "*"
+                        | "/"
+                        | "=="
+                        | "!="
+                        | "??"
+                        | "{"
+                        | ";"
+                )
+            )
+        {
+            let mut seen = HashSet::new();
+            for (_, s) in self
+                .visible(start)
+                .filter(|(_, s)| s.name.starts_with(prefix))
+            {
+                if seen.insert(&s.name) {
+                    let label = if s.kind == "function" {
+                        format!("{}{suffix}", s.name)
+                    } else {
+                        s.name.clone()
+                    };
+                    append(rich_item(&label, s.kind, &s.signature, &s.docs));
+                }
+            }
+        }
+        data["items"] = json!(items);
+        data
+    }
+
+    pub fn rename(&self, uri: &str, id: usize, name: &str) -> Option<Value> {
+        // Reject syntax injection, duplicate declarations, and subtle capture in
+        // either direction by rebinding the proposed source and comparing IDs.
+        if name.is_empty()
+            || name.len() > 256
+            || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
+            || !matches!(syntax::parse(&format!("let {name} = 1")).ok()?.as_slice(),[s] if matches!(&s.kind,S::Bind{name:n,..} if n==name))
+        {
+            return None;
+        }
+        let mut text = String::new();
+        let mut edits = Vec::new();
+        let mut start = 0;
+        for u in self.uses.iter().filter(|u| u.id == id) {
+            if edits.len() >= 1024 || u.span.start < start {
+                return None;
+            }
+            text.push_str(&self.source[start..u.span.start]);
+            text.push_str(name);
+            start = u.span.end;
+            edits.push(json!({"range":self.range(&u.span),"newText":name}));
+        }
+        text.push_str(&self.source[start..]);
+        if text.len() > MAX_BYTES {
+            return None;
+        }
+        let mut doc = Document::new(self.doc.version, text);
+        doc.check().ok()?;
+        let after = Analysis::new(&doc);
+        if self.symbols.len() != after.symbols.len()
+            || !self
+                .uses
+                .iter()
+                .map(|u| u.id)
+                .eq(after.uses.iter().map(|u| u.id))
+        {
+            return None;
+        }
+        Some(json!({"uri":uri,"edits":edits}))
+    }
+
+    pub fn symbol(&self, s: &Symbol) -> Value {
+        json!({"name":s.name,"detail":s.signature,"category":s.kind,"range":self.range(&s.span),"selectionRange":self.range(&s.selection)})
+    }
+
+    pub fn outline(&self) -> Value {
+        let mut outline = vec![];
+        let mut children: HashMap<usize, Vec<Value>> = HashMap::new();
+        for s in self.symbols.iter().take(512) {
+            if let Some(id) = s.parent {
+                children.entry(id).or_default().push(self.symbol(s));
+            }
+        }
+        for (id, s) in self
+            .symbols
+            .iter()
+            .take(512)
+            .enumerate()
+            .filter(|(_, s)| s.parent.is_none())
+        {
+            let mut symbol = self.symbol(s);
+            if let Some(items) = children.remove(&id) {
+                symbol["children"] = json!(items);
+            }
+            outline.push(symbol);
+        }
+        outline.sort_unstable_by_key(|s| {
+            (
+                s["range"]["start"]["line"].as_u64(),
+                s["range"]["start"]["character"].as_u64(),
+            )
+        });
+        json!(outline)
+    }
+
+    pub fn at(
+        &self,
+        method: &str,
+        uri: &str,
+        params: &Value,
+        at: usize,
+        docs: &[Value],
+    ) -> Option<Value> {
+        if method == "textDocument/signatureHelp" {
+            return Some(self.signature(at, docs));
+        }
+        let Some(u) = self.selected(at) else {
+            if matches!(method, "textDocument/hover" | "kscript/docsAt")
+                && let Some((span, name)) = self
+                    .builtin
+                    .values()
+                    .find(|(s, _)| s.start <= at && at <= s.end)
+                && let Some(info) = docs.iter().find(|d| d["name"] == *name)
+            {
+                if method == "kscript/docsAt" {
+                    return Some(json!({"name":name,"range":self.range(span)}));
+                }
+                return Some(
+                    json!({"range":self.range(span),"text":format!("{}\n\n{}",info["signature"].as_str()?,info["description"].as_str()?)}),
+                );
+            }
+            return Some(
+                if matches!(
+                    method,
+                    "textDocument/references" | "textDocument/documentHighlight"
+                ) {
+                    json!([])
+                } else {
+                    Value::Null
+                },
+            );
+        };
+        let s = &self.symbols[u.id];
+        // Structural map keys and enum values can also occur as data.
+        let renameable = self.doc.valid && !matches!(s.kind, "property" | "enumMember");
+        let location = |span: &Span| json!({"uri":uri,"range":self.range(span)});
+        Some(match method {
+            "textDocument/hover" => {
+                json!({"text":format!("{}\n\n{}",s.signature,s.docs).trim_end(),"range":self.range(&u.span)})
+            }
+            "textDocument/definition" => location(&s.selection),
+            "textDocument/typeDefinition" => self
+                .types
+                .get(s.ty.trim_end_matches('?'))
+                .map_or(Value::Null, |&id| location(&self.symbols[id].selection)),
+            "textDocument/prepareRename" if renameable => {
+                json!({"range":self.range(&u.span),"placeholder":s.name})
+            }
+            "textDocument/rename" if renameable => {
+                self.rename(uri, u.id, params["newName"].as_str()?)?
+            }
+            "textDocument/references" | "textDocument/documentHighlight" => {
+                let highlights = method == "textDocument/documentHighlight";
+                let include = highlights || params["context"]["includeDeclaration"] != false;
+                let results: Vec<_> = self
+                    .uses
+                    .iter()
+                    .filter(|r| r.id == u.id && (include || r.span != s.selection))
+                    .take((MAX_BYTES / (uri.len() + 256)).min(2048))
+                    .map(|r| {
+                        if highlights {
+                            json!({"range":self.range(&r.span),"write":r.write})
+                        } else {
+                            location(&r.span)
+                        }
+                    })
+                    .collect();
+                json!(results)
+            }
+            _ => Value::Null,
+        })
+    }
+
+    pub fn requested_range(&self, params: &Value) -> Option<Span> {
+        let r = &params["range"];
+        let start = offset(self.source, &r["start"])?;
+        let end = offset(self.source, &r["end"])?;
+        (start <= end).then_some(start..end)
+    }
+}

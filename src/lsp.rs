@@ -7,6 +7,10 @@ use std::{
     path::Path,
 };
 
+mod analysis;
+mod features;
+mod queries;
+
 const HEADER_BYTES: u64 = 8192;
 
 pub(crate) fn frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
@@ -119,22 +123,36 @@ fn range(source: &str, span: &Value) -> Value {
     json!({"start":position(&span["start"]), "end":position(&span["end"])})
 }
 
-fn check(source: &str) -> crate::Result<()> {
-    let module = modules::memory(source)?;
-    if crate::host_call(&module) {
-        frontend::parse(source)?;
-    } else {
-        compiler::compile(&[module])?;
-    }
-    Ok(())
-}
-
 struct Document {
     version: i64,
     text: String,
+    valid: bool,
+    issue: Value,
+    types: compiler::ExpressionTypes,
 }
 
 impl Document {
+    fn new(version: i64, text: String) -> Self {
+        Self {
+            version,
+            text,
+            valid: false,
+            issue: Value::Null,
+            types: compiler::ExpressionTypes::new(),
+        }
+    }
+
+    fn check(&mut self) -> crate::Result<()> {
+        let module = modules::memory(&self.text)?;
+        if crate::host_call(&module) {
+            frontend::parse(&self.text)?;
+        } else {
+            compiler::check_editor(&module, &mut self.types)?;
+        }
+        self.valid = true;
+        Ok(())
+    }
+
     // Edits are relative to the result of each preceding edit. Commit only
     // after validating the entire batch, including Unicode boundaries.
     fn changed(&self, version: i64, changes: &[Value]) -> Option<Self> {
@@ -153,7 +171,7 @@ impl Document {
             }
             text.replace_range(start..end, new);
         }
-        Some(Self { version, text })
+        Some(Self::new(version, text))
     }
 
     fn complete(&self, position: &Value) -> Option<Value> {
@@ -179,6 +197,10 @@ impl Document {
 
 struct Server {
     protocol: Handler,
+    editor: bool,
+    formatting: bool,
+    docs: Vec<Value>,
+    legend: Value,
     documents: HashMap<String, Document>,
     initialized: bool,
     shutdown: bool,
@@ -195,6 +217,11 @@ impl Server {
         Ok(Self {
             protocol: Handler::compile(source, "reply").map_err(io::Error::other)?,
             documents: HashMap::new(),
+            editor: false,
+            formatting: cfg!(feature = "fmt")
+                && crate::tool_root().is_ok_and(|root| modules::check_fmt(&root).is_ok()),
+            docs: vec![],
+            legend: Value::Null,
             initialized: false,
             shutdown: false,
         })
@@ -226,14 +253,11 @@ impl Server {
             return Some(json!({"uri":uri, "version":null, "issue":null}));
         }
         let version = doc["version"].as_i64()?;
-        let document = match method {
+        let mut document = match method {
             "textDocument/didOpen"
                 if self.documents.len() < 64 && !self.documents.contains_key(uri) =>
             {
-                Document {
-                    version,
-                    text: doc["text"].as_str()?.into(),
-                }
+                Document::new(version, doc["text"].as_str()?.into())
             }
             "textDocument/didChange" => self
                 .documents
@@ -241,7 +265,16 @@ impl Server {
                 .changed(version, params["contentChanges"].as_array()?)?,
             _ => return None,
         };
-        let issue = check(&document.text).err().map(|e| {
+        let issue = document.check().err().map(|e| {
+            document.issue = e.clone();
+            if e["code"] == "KS_SYNTAX"
+                && let Some(last) = analysis::prefix(&document.text).last()
+                && let Ok(module) = modules::memory(&document.text[..last.end])
+            {
+                // Preserve types for earlier expressions while typing an
+                // unfinished call, without clearing the actual diagnostic.
+                let _ = compiler::check_editor(&module, &mut document.types);
+            }
             let message = e["message"]
                 .as_str()
                 .filter(|s| s.len() <= 8192)
@@ -278,7 +311,26 @@ impl Server {
         let reply = match method {
             "initialize" if !self.initialized => {
                 self.initialized = true;
-                self.reply(id, method, json!(env!("CARGO_PKG_VERSION")))
+                // A 0.1 protocol library has only the original initialization
+                // method. Probe the rich contract without changing that call.
+                let version = env!("CARGO_PKG_VERSION");
+                let init = self.reply(
+                    id,
+                    "initializeEditor",
+                    json!({
+                        "version":version,"format":self.formatting,
+                        "codeLens":params["initializationOptions"]["codeLens"]==true
+                    }),
+                )?;
+                if init["result"]["capabilities"].is_object() {
+                    self.editor = true;
+                    self.docs = queries::documentation();
+                    self.legend =
+                        init["result"]["capabilities"]["semanticTokensProvider"]["legend"].clone();
+                    Ok(init)
+                } else {
+                    self.reply(id, method, json!(version))
+                }
             }
             _ if !self.initialized => self.error(id, -32002, "Server not initialized"),
             _ if self.shutdown || method == "initialize" => {
@@ -288,7 +340,7 @@ impl Server {
                 self.shutdown = true;
                 self.reply(id, method, Value::Null)
             }
-            "textDocument/completion" => {
+            "textDocument/completion" if !self.editor => {
                 let result = params["textDocument"]["uri"]
                     .as_str()
                     .and_then(|uri| self.documents.get(uri))
@@ -296,6 +348,65 @@ impl Server {
                 match result {
                     Some(data) => self.reply(id, method, data),
                     None => self.error(id, -32602, "Invalid document or position"),
+                }
+            }
+            "textDocument/completion"
+            | "textDocument/hover"
+            | "textDocument/signatureHelp"
+            | "textDocument/definition"
+            | "textDocument/typeDefinition"
+            | "textDocument/references"
+            | "textDocument/documentHighlight"
+            | "textDocument/prepareRename"
+            | "textDocument/rename"
+            | "textDocument/documentSymbol"
+            | "textDocument/foldingRange"
+            | "textDocument/inlayHint"
+            | "textDocument/semanticTokens/full"
+            | "textDocument/documentLink"
+            | "textDocument/codeLens"
+            | "textDocument/codeAction"
+            | "workspace/symbol"
+            | "workspace/willRenameFiles"
+            | "kscript/blocks"
+            | "kscript/tests"
+            | "kscript/docs"
+            | "kscript/searchDocs"
+            | "kscript/docsAt"
+            | "kscript/docsForSuggestion"
+            | "kscript/docsAssets"
+            | "kscript/manifestOptions"
+            | "kscript/runExample"
+            | "kscript/convertExample"
+            | "textDocument/formatting"
+            | "kscript/formatWithFences"
+                if self.editor
+                    && (self.formatting
+                        || !matches!(
+                            method,
+                            "textDocument/formatting" | "kscript/formatWithFences"
+                        )) =>
+            {
+                match self.query(method, params) {
+                    Some(data) => {
+                        let operation = if method == "textDocument/completion" {
+                            "editorCompletion"
+                        } else {
+                            method
+                        };
+                        match self.reply(id, operation, data) {
+                            Ok(reply) if reply.to_string().len() <= MAX_BYTES => Ok(reply),
+                            _ => self.error(
+                                id,
+                                -32803,
+                                "The editor response exceeds the protocol limits",
+                            ),
+                        }
+                    }
+                    None if method == "textDocument/rename" => {
+                        self.error(id, -32803, "Invalid name or conflicting declaration")
+                    }
+                    None => self.error(id, -32602, "Invalid document, position or range"),
                 }
             }
             _ => self.error(id, -32601, "Method not found"),
