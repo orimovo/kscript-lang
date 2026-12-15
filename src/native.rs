@@ -54,7 +54,9 @@ pub fn emit(program: &Program) -> crate::Result<String> {
         }
         writeln!(source,"fn f{id}(s:&mut State,base:usize)->Result<(),String>{{ let mut block=0usize; loop {{ match block {{").unwrap();
         let mut terminates = true;
-        for (pc, &op) in body.ops.iter().enumerate() {
+        let mut pc = 0;
+        while pc < body.ops.len() {
+            let op = body.ops[pc];
             if blocks.contains(&pc) {
                 if !terminates {
                     writeln!(source, "block={pc};").unwrap();
@@ -65,11 +67,17 @@ pub fn emit(program: &Program) -> crate::Result<String> {
                 writeln!(source, "{pc}=>{{").unwrap();
             }
             terminates = matches!(op, Op::Return | Op::Jump(_) | Op::Halt);
-            writeln!(source, "s.tick({id},{pc})?;").unwrap();
-            if matches!(op, Op::LocalField(..)) {
+            if let Some((code, end)) = scalar_assignment(program, id, pc, &blocks) {
+                source.push_str(&code);
+                pc = end + 1;
+            } else {
                 writeln!(source, "s.tick({id},{pc})?;").unwrap();
+                if matches!(op, Op::LocalField(..)) {
+                    writeln!(source, "s.tick({id},{pc})?;").unwrap();
+                }
+                instruction(&mut source, program, op);
+                pc += 1;
             }
-            instruction(&mut source, program, op);
             if source.len() > 16 * 1024 * 1024 {
                 return Err(
                     json!({"code":"KS_NATIVE_LIMIT","message":"Generated program too large"}),
@@ -85,6 +93,124 @@ pub fn emit(program: &Program) -> crate::Result<String> {
     )
     .unwrap();
     Ok(source)
+}
+
+// Bound speculative work and generated code growth. Larger assignments or
+// callees, incoming branches and non-arithmetic effects keep the stack path.
+const ASSIGNMENT_OPS: usize = 24;
+const LEAF_OPS: usize = 8;
+
+fn scalar_assignment(
+    p: &Program,
+    id: usize,
+    pc: usize,
+    blocks: &BTreeSet<usize>,
+) -> Option<(String, usize)> {
+    use Op::*;
+    let ops = &p.bodies[id].ops;
+    if !matches!(ops[pc], Load(_) | Int(_)) {
+        return None;
+    }
+    let end = pc
+        + ops[pc..]
+            .iter()
+            .take(ASSIGNMENT_OPS)
+            .position(|op| matches!(op, Store(_)))?;
+    if !matches!(ops[end - 1], AddInt | SubInt | MulInt | Call(..))
+        || blocks.range(pc + 1..=end).next().is_some()
+    {
+        return None;
+    }
+    let mut run = Scalars {
+        code: "{\n".into(),
+        depth: 0,
+    };
+    run.expression(p, id, pc..end + 1, false)?;
+    run.code.push_str("}\n");
+    Some((run.code, end))
+}
+
+struct Scalars {
+    code: String,
+    depth: usize,
+}
+
+impl Scalars {
+    // t0, t1, ... are virtual stack entries. A failed integer extraction is
+    // reported at the consuming operator, just as for a normal Load.
+    fn expression(
+        &mut self,
+        p: &Program,
+        id: usize,
+        range: std::ops::Range<usize>,
+        leaf: bool,
+    ) -> Option<()> {
+        use Op::*;
+        let entry = self.depth;
+        let ops = &p.bodies[id].ops;
+        for pc in range {
+            let d = self.depth;
+            writeln!(self.code, "s.tick_at({id},{pc},{d})?;").unwrap();
+            let rhs = match ops[pc] {
+                Int(n) => format!("Some({n}i64)"),
+                Load(i) if leaf => format!("arg{i}"),
+                Load(i) => format!("match s.locals[base+{i}]{{ Val::Int(n)=>Some(n), _=>None }}"),
+                AddInt | SubInt | MulInt if d >= entry + 2 => {
+                    self.depth -= 2;
+                    let method = checked_method(ops[pc]);
+                    format!(
+                        "Some(t{}.ok_or(\"KS_TYPE\")?.{method}(t{}.ok_or(\"KS_TYPE\")?).ok_or(\"KS_OVERFLOW\")?)",
+                        d - 2,
+                        d - 1
+                    )
+                }
+                Call(target, layout) if !leaf => {
+                    let callee = &p.bodies[target];
+                    let args = &p.slots[layout];
+                    if args.len() != callee.slots || args.len() > LEAF_OPS {
+                        return None;
+                    }
+                    self.depth = d.checked_sub(args.len())?;
+                    writeln!(self.code, "s.check_frame({})?;", callee.slots).unwrap();
+                    for (index, slot) in args.iter().enumerate() {
+                        writeln!(self.code, "let arg{slot}=t{};", self.depth + index).unwrap();
+                    }
+                    // A leaf cannot enter another frame, mutate locals, or
+                    // observe the frame other than by loading its arguments.
+                    self.expression(p, target, 0..callee.ops.len().min(LEAF_OPS), true)?;
+                    continue;
+                }
+                Return
+                    if leaf
+                        && d == entry + 1
+                        && matches!(ops[pc - 1], AddInt | SubInt | MulInt) =>
+                {
+                    return Some(());
+                }
+                Store(slot) if !leaf && d == 1 => {
+                    writeln!(
+                        self.code,
+                        "s.store_int(base+{slot},t0.ok_or(\"KS_TYPE\")?);"
+                    )
+                    .unwrap();
+                    return Some(());
+                }
+                _ => return None,
+            };
+            writeln!(self.code, "let t{}={rhs};", self.depth).unwrap();
+            self.depth += 1;
+        }
+        None
+    }
+}
+
+fn checked_method(op: Op) -> &'static str {
+    match op {
+        Op::AddInt => "checked_add",
+        Op::SubInt => "checked_sub",
+        Op::MulInt => "checked_mul",
+        _ => unreachable!(),
+    }
 }
 
 fn instruction(code: &mut String, p: &Program, op: Op) {
@@ -123,11 +249,7 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) => format!("{{let r=s.pop()?;s.pop()?.binary({},r)?}}", string(k)),
         AddInt | SubInt | MulInt => {
-            let method = match op {
-                AddInt => "checked_add",
-                SubInt => "checked_sub",
-                _ => "checked_mul",
-            };
+            let method = checked_method(op);
             format!(
                 "{{let (Val::Int(r),Val::Int(l))=(s.pop()?,s.pop()?) else{{return Err(\"KS_TYPE\".into())}};Val::Int(l.{method}(r).ok_or(\"KS_OVERFLOW\")?)}}"
             )

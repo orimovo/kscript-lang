@@ -110,7 +110,7 @@ impl Program {
                 Float(n) => Val::Float(n),
                 Bool(b) => Val::Bool(b),
                 Null => Val::Null,
-                String(i) => Val::Str(strings[i].clone()),
+                String(i) => Val::Str(strings[i].as_str().into()),
                 Literal(i) => Val::literal(&strings[i])?,
                 Load(i) => locals[f.base + i].clone(),
                 Store(i) => {

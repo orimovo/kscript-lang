@@ -80,13 +80,61 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("filePath", "toString", 0, "string"),
 ];
 
+// Immutable UTF-8. Keep short strings in the space already required by
+// a money value and share larger strings between locals, calls and lists.
+const INLINE: usize = 22;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Text(Storage);
+
+#[derive(Clone, Debug, PartialEq)]
+enum Storage {
+    Inline(u8, [u8; INLINE]),
+    Shared(std::rc::Rc<str>),
+}
+
+impl From<&str> for Text {
+    fn from(s: &str) -> Self {
+        if s.len() > INLINE {
+            return Self(Storage::Shared(s.into()));
+        }
+        let mut bytes = [0; INLINE];
+        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        Self(Storage::Inline(s.len() as u8, bytes))
+    }
+}
+
+impl From<String> for Text {
+    fn from(s: String) -> Self {
+        Self::from(s.as_str())
+    }
+}
+
+impl Text {
+    fn as_str(&self) -> &str {
+        self
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match &self.0 {
+            Storage::Inline(len, bytes) => std::str::from_utf8(&bytes[..*len as usize])
+                .expect("inline text is copied from a complete str"),
+            Storage::Shared(s) => s,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
     Int(i64),
     Float(f64),
     Bool(bool),
     Null,
-    Str(String),
+    Str(Text),
     List(Shared<Vec<Val>>),
     Map(Shared<BTreeMap<String, Val>>),
     Money(String, i64), // integer minor units
@@ -210,11 +258,21 @@ fn append(to: &mut String, s: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+pub(crate) trait TextOutput {
+    fn push_checked(&mut self, text: &str) -> Result<(), &'static str>;
+}
+
+impl TextOutput for String {
+    fn push_checked(&mut self, text: &str) -> Result<(), &'static str> {
+        append(self, text)
+    }
+}
+
 // Track the current operand independently from the aggregate. Once the
 // aggregate fills, validate the rest of this operand without copying it.
 // A malformed or oversized operand must still win over a full join.
 struct Renderer<'a> {
-    out: &'a mut String,
+    out: &'a mut dyn TextOutput,
     remaining: usize,
     overflowed: bool,
 }
@@ -223,7 +281,7 @@ impl Write for Renderer<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         self.remaining = self.remaining.checked_sub(s.len()).ok_or(fmt::Error)?;
         if !self.overflowed {
-            self.overflowed = append(self.out, s).is_err();
+            self.overflowed = self.out.push_checked(s).is_err();
         }
         Ok(())
     }
@@ -321,7 +379,7 @@ impl Val {
         match (ty, self) {
             ("float", Int(n)) => Ok(Float(n as f64)),
             ("string", v @ (Email(_) | Handle(_) | Path(_) | Money(..) | Duration(_))) => {
-                Ok(Str(v.checked_text()?))
+                Ok(Str(v.checked_text()?.into()))
             }
             (_, Str(s)) if s.len() > MAX_BYTES => Err(LIMIT.into()),
             ("email", Str(s)) => {
@@ -346,7 +404,9 @@ impl Val {
                 }
                 Ok(Handle(format!("@{}", name.to_ascii_lowercase())))
             }
-            ("filePath", Str(s)) if !s.trim().is_empty() && !s.contains('\0') => Ok(Path(s)),
+            ("filePath", Str(s)) if !s.trim().is_empty() && !s.contains('\0') => {
+                Ok(Path(s.to_string()))
+            }
             ("money", Str(s)) => money(s.trim()),
             ("duration", Str(s)) => duration(s.trim()),
             ("duration", Int(n)) => Ok(Duration(n.checked_mul(1000).ok_or(OVERFLOW)?)),
@@ -367,7 +427,7 @@ impl Val {
 
     pub(crate) fn append_text(
         &self,
-        out: &mut String,
+        out: &mut dyn TextOutput,
         aggregate_limit: &str,
     ) -> Result<(), String> {
         let mut target = Renderer {
@@ -387,7 +447,8 @@ impl Val {
             return Err(LIMIT.into());
         }
         match self {
-            Str(s) | Email(s) | Handle(s) | Path(s) => out.push(s),
+            Str(s) => out.push(s),
+            Email(s) | Handle(s) | Path(s) => out.push(s),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
             Null => out.push("null"),
             Int(n) => out.format(format_args!("{n}")),
@@ -484,10 +545,8 @@ impl Val {
             }
             (Float(_), Int(_)) => r.compare(self).map(Ordering::reverse),
             (Money(c, a), Money(d, b)) if c == d => Some(a.cmp(b)),
-            (Str(a), Str(b))
-            | (Email(a), Email(b))
-            | (Handle(a), Handle(b))
-            | (Path(a), Path(b)) => Some(a.cmp(b)),
+            (Str(a), Str(b)) => Some(a.cmp(b)),
+            (Email(a), Email(b)) | (Handle(a), Handle(b)) | (Path(a), Path(b)) => Some(a.cmp(b)),
             _ => None,
         }
     }
@@ -527,7 +586,7 @@ impl Val {
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
                 let mut s = self.checked_text()?;
                 right.append_text(&mut s, LIMIT)?;
-                return Ok(Str(s));
+                return Ok(Str(s.into()));
             }
             _ => {}
         }
@@ -629,7 +688,7 @@ impl Val {
                 Ok(Str(if name == "local" { local } else { domain }.into()))
             }
             (Handle(s), "name") => Ok(Str(s.trim_start_matches('@').into())),
-            (Money(c, _), "currency") => Ok(Str(c.clone())),
+            (Money(c, _), "currency") => Ok(Str(c.as_str().into())),
             (Money(c, n), "amount") => finite(*n as f64 / 10u64.pow(digits(c)?) as f64),
             (Duration(n), "ms") => Ok(Int(*n)),
             (Duration(n), _) => finite(
@@ -676,8 +735,8 @@ impl Val {
             (Str(s), Int(n)) => s
                 .chars()
                 .nth(usize::try_from(*n).map_err(|_| "KS_INDEX")?)
-                .map(|c| Str(c.to_string())),
-            (Map(xs), Str(k)) => xs.get(k).cloned(),
+                .map(|c| Str(c.to_string().into())),
+            (Map(xs), Str(k)) => xs.get(k.as_str()).cloned(),
             _ => None,
         }
         .ok_or_else(|| "KS_INDEX".into())
@@ -691,14 +750,14 @@ impl Val {
             return Err("KS_METHOD".into());
         }
         match (self, name, args.as_slice()) {
-            (v, "toString", _) => Ok(Str(v.checked_text()?)),
+            (v, "toString", _) => Ok(Str(v.checked_text()?.into())),
             (v, "length", _) => v.field("length"),
             (Int(n), "abs", _) => Ok(Int(n.checked_abs().ok_or(OVERFLOW)?)),
             (Float(n), "abs", _) => finite(n.abs()),
             (Float(n), "round", _) => finite(n.round()),
             (Float(n), "floor", _) => finite(n.floor()),
             (Float(n), "ceil", _) => finite(n.ceil()),
-            (Email(s) | Handle(s), _, _) => Str(s).method(name, args),
+            (Email(s) | Handle(s), _, _) => Str(s.into()).method(name, args),
             (Str(s), "trim", _) => Ok(Str(s.trim().into())),
             (Str(s), "upper" | "lower", _) => {
                 let out = if name == "upper" {
@@ -709,14 +768,14 @@ impl Val {
                 if out.len() > MAX_BYTES {
                     return Err(LIMIT.into());
                 }
-                Ok(Str(out))
+                Ok(Str(out.into()))
             }
-            (Str(s), "startsWith", [Str(t)]) => Ok(Bool(s.starts_with(t))),
-            (Str(s), "endsWith", [Str(t)]) => Ok(Bool(s.ends_with(t))),
-            (Str(s), "contains", [Str(t)]) => Ok(Bool(s.contains(t))),
+            (Str(s), "startsWith", [Str(t)]) => Ok(Bool(s.starts_with(t.as_str()))),
+            (Str(s), "endsWith", [Str(t)]) => Ok(Bool(s.ends_with(t.as_str()))),
+            (Str(s), "contains", [Str(t)]) => Ok(Bool(s.contains(t.as_str()))),
             (Str(s), "split", [Str(t)]) => {
                 let v: Vec<_> = s
-                    .split(t)
+                    .split(t.as_str())
                     .take(MAX_ITEMS + 1)
                     .map(|s| Str(s.into()))
                     .collect();
@@ -727,13 +786,13 @@ impl Val {
             }
             (Str(s), "replace", [Str(from), Str(to)]) => {
                 let mut out = String::new();
-                for (i, item) in s.split(from).enumerate() {
+                for (i, item) in s.split(from.as_str()).enumerate() {
                     if i > 0 {
                         append(&mut out, to)?;
                     }
                     append(&mut out, item)?;
                 }
-                Ok(Str(out))
+                Ok(Str(out.into()))
             }
             (List(xs), "contains", [x]) => Ok(Bool(xs.iter().any(|item| item.equals(x)))),
             (List(xs), "first", _) => Ok(xs.first().cloned().unwrap_or(Null)),
@@ -751,11 +810,13 @@ impl Val {
                     }
                     item.append_text(&mut out, LIMIT)?;
                 }
-                Ok(Str(out))
+                Ok(Str(out.into()))
             }
-            (Map(xs), "keys", _) => Ok(List(Shared::new(xs.keys().cloned().map(Str).collect()))),
+            (Map(xs), "keys", _) => Ok(List(Shared::new(
+                xs.keys().map(|k| Str(k.as_str().into())).collect(),
+            ))),
             (Map(xs), "values", _) => Ok(List(Shared::new(xs.values().cloned().collect()))),
-            (Map(xs), "contains", [Str(k)]) => Ok(Bool(xs.contains_key(k))),
+            (Map(xs), "contains", [Str(k)]) => Ok(Bool(xs.contains_key(k.as_str()))),
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)
                     .map(|i| {
@@ -864,6 +925,25 @@ mod tests {
     }
 
     #[test]
+    fn immutable_text_preserves_unicode_and_shares_large_copies() {
+        for len in [INLINE - 1, INLINE, INLINE + 1, 128, 129, 8192] {
+            let source = "x".repeat(len - 4) + "🦀";
+            let text = Text::from(source.as_str());
+            let copy = text.clone();
+            assert_eq!(text, Text::from(source.clone()));
+            assert_eq!(copy.as_str(), source);
+            if len > INLINE {
+                assert_eq!(text.as_ptr(), copy.as_ptr());
+            }
+            assert_eq!(Str(text).field("length"), Ok(Int((len - 3) as i64)));
+        }
+        assert_eq!(
+            Str("a".into()).binary("<", Str("z".repeat(50).into())),
+            Ok(Bool(true))
+        );
+    }
+
+    #[test]
     fn unicode_and_limits() {
         let s = Str("a🧭".into());
         assert_eq!(s.field("length"), Ok(Int(2)));
@@ -872,7 +952,10 @@ mod tests {
         assert!(Int(i64::MIN).binary("..=", Int(i64::MAX)).is_err());
         assert!(
             Str("aa".into())
-                .method("replace", vec![Str("a".into()), Str("x".repeat(MAX_BYTES))])
+                .method(
+                    "replace",
+                    vec![Str("a".into()), Str("x".repeat(MAX_BYTES).into())]
+                )
                 .is_err()
         );
         let mut nested = Null;

@@ -20,16 +20,34 @@ impl State {
         self.stack.last().ok_or_else(|| "KS_STACK".into())
     }
 
-    fn tick(&mut self, function: usize, offset: usize) -> Result<(), String> {
+    fn tick(&mut self, function: usize, offset: usize) -> Result<(), &'static str> {
+        self.tick_at(function, offset, 0)
+    }
+
+    // Scalar temporaries count against the same limit as stack operands.
+    fn tick_at(&mut self, function: usize, offset: usize, extra: usize) -> Result<(), &'static str> {
         self.location = (function, offset);
         self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
-        if self.stack.len() > 65_536 { return Err(LIMIT.into()) }
+        if self.stack.len() + extra > 65_536 { return Err(LIMIT) }
         Ok(())
     }
 
+    fn check_frame(&self, slots: usize) -> Result<(), &'static str> {
+        if self.depth >= 256 || self.locals.len() + slots > 65_536 { return Err(LIMIT) }
+        Ok(())
+    }
+
+    fn store_int(&mut self, slot: usize, value: i64) {
+        match &mut self.locals[slot] {
+            Val::Int(old) => *old = value,
+            // A reused slot can still hold a different kind of value.
+            other => *other = Val::Int(value),
+        }
+    }
+
     fn enter(&mut self, slots: usize, args: &[usize]) -> Result<usize, String> {
+        self.check_frame(slots)?;
         let base = self.locals.len();
-        if self.depth >= 256 || base + slots > 65_536 { return Err(LIMIT.into()) }
         self.depth += 1;
         self.locals.resize(base + slots, Val::Null);
         for slot in args.iter().rev() {

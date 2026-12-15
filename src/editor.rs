@@ -4,43 +4,122 @@ use crate::{
     values::{FIELDS, METHODS},
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
-fn binding_type<'a>(decls: &'a [Stmt], var: &str) -> Option<&'a str> {
-    decls.iter().rev().find_map(|stmt| {
-        let S::Bind {
-            name, ty, value, ..
-        } = &stmt.kind
-        else {
-            return None;
-        };
-        if name != var {
-            return None;
-        }
-        if let Some(t) = ty {
-            let declared = t.trim_end_matches('?');
-            for stmt in decls {
-                if let S::Type(rule) = &stmt.kind
-                    && rule.name == declared
-                {
-                    return Some(rule.base.as_str());
-                }
+// cursor() can only return finished top-level statements. Give the parser a
+// complete member and close the surrounding expression and blocks so it can
+// recover the enclosing declarations even while the user is still typing.
+fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
+    if let Ok(tree) = syntax::parse(source) {
+        return Some(tree);
+    }
+    let mut close = Vec::new();
+    for &token in tokens {
+        match token {
+            "(" => close.push(')'),
+            "[" => close.push(']'),
+            "{" => close.push('}'),
+            ")" | "]" | "}" => {
+                close.pop()?;
             }
-            return Some(declared);
+            _ => {}
         }
-        Some(match value.kind {
-            E::Bool(_) => "bool",
-            E::Int(_) => "int",
-            E::Float(_) => "float",
-            E::Str(_) | E::Interpolate(_) => "string",
-            E::Money(_) => "money",
-            E::Duration(_) => "duration",
-            E::Handle(_) => "handle",
-            E::List(_) => "list",
-            E::Map(_) => "map",
-            _ => return None,
-        })
+    }
+    let mut recovered = source[..at].to_owned();
+    recovered.push_str(if tokens.last() == Some(&"->") {
+        "_()"
+    } else {
+        "_"
+    });
+    recovered.extend(close.into_iter().rev());
+    syntax::parse(&recovered).ok().or_else(|| {
+        // A condition or iterable can still be missing its block.
+        recovered.insert_str(recovered.trim_end_matches('}').len(), " {}");
+        syntax::parse(&recovered).ok()
     })
+}
+
+// The second component records nullability introduced by optional parameters
+// and choices, which is not spelled in the declared type.
+type Scope<'a> = HashMap<&'a str, (&'a str, bool)>;
+
+fn inferred<'a>(value: &E, bindings: &Scope<'a>) -> (&'a str, bool) {
+    let ty = match value {
+        E::Name(name) => {
+            return bindings
+                .get(name.as_str())
+                .copied()
+                .unwrap_or(("any", false));
+        }
+        E::Bool(_) => "bool",
+        E::Int(_) => "int",
+        E::Float(_) => "float",
+        E::Str(_) | E::Interpolate(_) => "string",
+        E::Money(_) => "money",
+        E::Duration(_) => "duration",
+        E::Handle(_) => "handle",
+        E::List(_) => "list",
+        E::Map(_) => "map",
+        _ => "any",
+    };
+    (ty, false)
+}
+
+fn binding_type<'a>(decls: &'a [Stmt], at: usize, var: &str, op: &str) -> Option<&'a str> {
+    // Follow only the path to the caret. Unknown values must still shadow
+    // outer names. An initializer sees the previous binding, if any.
+    let mut bindings = Scope::new();
+    let mut block = decls;
+    loop {
+        let (before, rest) = block.split_at(block.partition_point(|s| s.end <= at));
+        for stmt in before {
+            if let S::Bind {
+                name, ty, value, ..
+            } = &stmt.kind
+            {
+                let binding = ty
+                    .as_deref()
+                    .map_or_else(|| inferred(&value.kind, &bindings), |ty| (ty, false));
+                bindings.insert(name, binding);
+            }
+        }
+        let contains = |body: &[Stmt]| {
+            body.first().is_some_and(|s| s.start <= at) && body.last().is_some_and(|s| at < s.end)
+        };
+        block = match &rest.first()?.kind {
+            S::Fn(f) if contains(&f.body) => {
+                bindings.clear(); // Functions do not capture top-level bindings.
+                for p in &f.params {
+                    let nullable = p.group.is_some() || p.optional && p.default.is_none();
+                    bindings.insert(&p.name, (&p.ty, nullable));
+                }
+                &f.body
+            }
+            S::Fn(_) | S::Type(_) | S::Import { .. } => return None,
+            S::If(_, yes, _) if contains(yes) => yes,
+            S::If(_, _, no) if contains(no) => no,
+            S::While(_, body) if contains(body) => body,
+            S::For(name, items, body) if contains(body) => {
+                let range = matches!(&items.kind, E::Binary(_, op, _) if matches!(op.as_str(), ".." | "..="));
+                bindings.insert(name, (if range { "int" } else { "any" }, false));
+                body
+            }
+            _ => break,
+        };
+    }
+    let &(ty, nullable) = bindings.get(var)?;
+    if op == "." && (nullable || ty.ends_with('?')) {
+        return None;
+    }
+    let kind = compiler::receiver(ty);
+    for stmt in decls {
+        if let S::Type(rule) = &stmt.kind
+            && rule.name == kind
+        {
+            return Some(&rule.base);
+        }
+    }
+    Some(kind)
 }
 
 fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Function> {
@@ -50,10 +129,13 @@ fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Func
     })
 }
 
-fn imported(path: &Path, source: &str, prefix: Vec<Stmt>, alias: &str) -> Option<Vec<Stmt>> {
-    // A lock covers imports after the caret too. For incomplete source,
-    // use the recovered prefix only if its graph still passes verification.
-    let decls = syntax::parse(source).unwrap_or(prefix);
+fn imported(path: &Path, decls: Vec<Stmt>, alias: &str) -> Option<Vec<Stmt>> {
+    if !decls
+        .iter()
+        .any(|s| matches!(&s.kind, S::Import { alias: name, .. } if name == alias))
+    {
+        return None;
+    }
     let mut graph = modules::load_with(path, Some(decls)).ok()?;
     let id = *graph[0].imports.get(alias)?;
     modules::lock(&graph, false, false).ok()?;
@@ -77,6 +159,7 @@ fn call_args<'a>(tokens: &'a [&'a str]) -> Option<(usize, Vec<&'a [&'a str]>)> {
                 return Some((i, args));
             }
             "(" | "[" | "{" if depth > 0 => depth -= 1,
+            "[" | "{" => return None,
             "," if depth == 0 => {
                 if i + 1 < end {
                     args.push(&tokens[i + 1..end])
@@ -113,7 +196,13 @@ pub fn complete(path: &Path, s: &str, pos: usize) -> crate::Result<Value> {
     };
     let parens = if after.starts_with('(') { "" } else { "()" };
     if let [.., receiver, op @ ("." | "?." | "->")] = tokens.as_slice() {
-        if let Some(kind) = binding_type(&decls, receiver) {
+        if matches!(tokens.as_slice(), [.., "." | "?." | "->", _, _]) {
+            return Ok(empty);
+        }
+        let Some(tree) = member_tree(s, start, &tokens) else {
+            return Ok(empty);
+        };
+        if let Some(kind) = binding_type(&tree, start, receiver, op) {
             if *op == "->" {
                 for &(recv, n, _, _) in METHODS {
                     if recv == kind {
@@ -128,7 +217,7 @@ pub fn complete(path: &Path, s: &str, pos: usize) -> crate::Result<Value> {
                 }
             }
         } else if *op == "."
-            && let Some(stmts) = imported(path, s, decls, receiver)
+            && let Some(stmts) = imported(path, tree, receiver)
         {
             for f in functions(&stmts, true) {
                 offer(&f.name, parens)
@@ -146,8 +235,11 @@ pub fn complete(path: &Path, s: &str, pos: usize) -> crate::Result<Value> {
             return Ok(empty);
         };
         let (stmts, public, name) = match &tokens[..at] {
+            [.., "->" | "?." | "fn", _] => return Ok(empty),
             [.., alias, ".", name] => {
-                let Some(stmts) = imported(path, s, decls, alias) else {
+                // A lock covers imports after the caret too. Use a recovered
+                // prefix only if the complete source cannot be parsed.
+                let Some(stmts) = imported(path, syntax::parse(s).unwrap_or(decls), alias) else {
                     return Ok(empty);
                 };
                 (stmts, true, *name)

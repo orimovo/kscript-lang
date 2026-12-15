@@ -30,7 +30,7 @@ fn known(t: &str) -> bool {
             base == "any" || TYPES.contains(&ty(base))
         })
 }
-fn receiver(t: &str) -> &str {
+pub(crate) fn receiver(t: &str) -> &str {
     let base = t.trim_end_matches('?');
     if base.contains('|') {
         "any"
@@ -46,7 +46,7 @@ fn literal(e: &Expr) -> Option<std::result::Result<Val, String>> {
         E::Bool(b) => Ok(Val::Bool(*b)),
         E::Float(n) => Ok(Val::Float(*n)),
         E::Null => Ok(Val::Null),
-        E::Str(s) => Ok(Val::Str(s.clone())),
+        E::Str(s) => Ok(Val::Str(s.as_str().into())),
         E::Money(s) | E::Duration(s) | E::Handle(s) => Val::literal(s),
         _ => return None,
     })
@@ -139,7 +139,8 @@ fn make_rule(decl: &crate::syntax::Refinement, at: Span) -> Result<Rule> {
             .map_err(|code| err(&code, span(item), "Invalid exclusion"))?;
         match value {
             Val::Int(n) => rule.numbers.push(n),
-            Val::Handle(s) | Val::Str(s) => rule.text.push(s),
+            Val::Handle(s) => rule.text.push(s),
+            Val::Str(s) => rule.text.push(s.to_string()),
             _ => return Err(err("KS_TYPE", span(item), "Invalid exclusion")),
         }
     }

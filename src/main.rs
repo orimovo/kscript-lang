@@ -41,7 +41,7 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Expected a command and source file. build FILE --out PATH, complete FILE BYTE_OFFSET, run FILE [--gc-stats] [--locked] or run FILE --read DIR --write DIR."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Expected a command and source file. build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE --read DIR --write DIR."})
 }
 
 fn command(args: &[String]) -> Result<Value> {
@@ -81,6 +81,12 @@ fn command(args: &[String]) -> Result<Value> {
     } else {
         extra
     };
+    if action == "tree"
+        && let [flag, package] = extra
+        && flag == "--why"
+    {
+        return modules::why(&modules::load(path)?, package);
+    }
     if action != "run" && action != "build" && !extra.is_empty() {
         return Err(usage());
     }

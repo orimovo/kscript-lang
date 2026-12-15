@@ -27,6 +27,23 @@ class BudgetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             perf.check_time("test", 1, lambda: float("nan"))
 
+    def test_rss_requires_checked_output_and_positive_measurement(self):
+        def measured(command):
+            command[4].write_text(raw)
+            return output
+
+        with patch.object(perf, "execute", side_effect=measured):
+            raw = "1234\n"
+            output = b'{"result":{"output":"524288"}}'
+            self.assertEqual(perf.peak_kib("cli", "aliases", "vm"), 1234)
+            with self.assertRaisesRegex(ValueError, "output mismatch"):
+                perf.peak_kib("app", "aliases", "native")
+            output = b"524288\n"
+            self.assertEqual(perf.peak_kib("app", "aliases", "native"), 1234)
+            for raw in ("", "0", "-1", "KiB", "1\n2"):
+                with self.assertRaisesRegex(ValueError, "invalid peak"):
+                    perf.peak_kib("app", "aliases", "native")
+
     def test_bad_output_and_incomplete_work_fail(self):
         good = dict(output=perf.SQUARE, samplesNs=[1]*9, medianNs=1, modules=2, heap=None)
         perf.vm_result("imported", good, False)
@@ -54,9 +71,14 @@ class BudgetTests(unittest.TestCase):
               contextlib.redirect_stdout(io.StringIO()),
               patch.dict(perf.os.environ, {"GITHUB_STEP_SUMMARY": ""}),
               patch.object(perf, "vm", fake_vm),
+              patch.object(perf, "peak_kib", return_value=1024) as rss,
               patch.object(perf, "native", return_value=[1000000]*9),
               patch.object(perf, "execute", side_effect=lambda cmd, **kw: cmd[-1].write_bytes(b"ok"))):
             perf.check(self.limits, "cli", "meter", Path(directory))
+            rss.side_effect = [1024, 1024, 13000] + [1024] * 9
+            with self.assertRaisesRegex(ValueError, "types vm peak RSS"):
+                perf.check(self.limits, "cli", "meter", Path(directory))
+            rss.side_effect = None
             self.limits["vm_heap"]["imported"]["calls"] = 1
             self.limits["vm_heap"]["shop"]["bytes"] = 0.5
             self.limits["vm_ms"]["inline"] = 0.5

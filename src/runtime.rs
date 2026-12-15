@@ -1,6 +1,6 @@
 // Shared value and effect checks for both execution backends.
 use crate::gc::Shared;
-use crate::values::{MAX_BYTES, Val};
+use crate::values::{MAX_BYTES, TextOutput, Val};
 use std::collections::BTreeMap;
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
@@ -42,19 +42,56 @@ pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
         let Some(Val::Str(key)) = stack.pop() else {
             return Err("KS_KEY".into());
         };
-        items.insert(key, value);
+        items.insert(key.to_string(), value);
     }
     let v = Val::Map(Shared::new(items));
     v.checked_text()?;
     Ok(v)
 }
+// Render short joins into a stack buffer. Spill once on larger output.
+// No fragment is split across buffers or UTF-8 code points.
+struct JoinBuffer {
+    bytes: [u8; 128],
+    len: usize,
+    spill: String,
+}
+
+impl JoinBuffer {
+    fn text(&self) -> &str {
+        if self.spill.is_empty() {
+            std::str::from_utf8(&self.bytes[..self.len]).expect("whole UTF-8 fragments")
+        } else {
+            &self.spill
+        }
+    }
+}
+
+impl TextOutput for JoinBuffer {
+    fn push_checked(&mut self, s: &str) -> Result<(), &'static str> {
+        if !self.spill.is_empty() {
+            return self.spill.push_checked(s);
+        }
+        let end = self.len + s.len();
+        if end <= self.bytes.len() {
+            self.bytes[self.len..end].copy_from_slice(s.as_bytes());
+            self.len = end;
+            return Ok(());
+        }
+        self.spill = self.text().to_owned();
+        self.spill.push_checked(s)
+    }
+}
+
 pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
-    // Reserve a small initial buffer for short fragments, capped at 128 bytes.
-    let mut result = String::with_capacity(n.min(16) * 8);
+    let mut result = JoinBuffer {
+        bytes: [0; 128],
+        len: 0,
+        spill: String::new(),
+    };
     for v in stack.drain(stack.len() - n..) {
         v.append_text(&mut result, LIMIT)?;
     }
-    Ok(Val::Str(result))
+    Ok(Val::Str(result.text().into()))
 }
 pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
     if matches!(value, Val::Null | Val::Bool(false)) {
@@ -98,17 +135,26 @@ mod tests {
     use Val::{Int, List, Money, Null, Str};
 
     #[test]
+    fn join_spills_only_between_complete_utf8_fragments() {
+        for n in [0, 18, 19, 124, 125, 128, 129, 1024] {
+            let prefix = "x".repeat(n);
+            let mut stack = vec![Str(prefix.clone().into()), Str("🦀".into()), Int(42)];
+            assert_eq!(join(&mut stack, 3), Ok(Str(format!("{prefix}🦀42").into())));
+        }
+    }
+
+    #[test]
     fn join_preserves_operands_below_the_stack_slice() {
         let mut stack = vec![Int(42)];
-        assert_eq!(join(&mut stack, 0), Ok(Str(String::new())));
-        stack.extend([Str(String::new()), Int(i64::MIN), Str(String::new())]);
-        assert_eq!(join(&mut stack, 3), Ok(Str(i64::MIN.to_string())));
+        assert_eq!(join(&mut stack, 0), Ok(Str("".into())));
+        stack.extend([Str("".into()), Int(i64::MIN), Str("".into())]);
+        assert_eq!(join(&mut stack, 3), Ok(Str(i64::MIN.to_string().into())));
         assert_eq!(stack, [Int(42)]);
     }
 
     #[test]
     fn join_checks_each_operand_before_reporting_aggregate_overflow() {
-        let full = Str("🦀".repeat(MAX_BYTES / 4));
+        let full = Str("🦀".repeat(MAX_BYTES / 4).into());
         let mut nested = Null;
         for _ in 0..64 {
             nested = List(Shared::new(vec![nested]));

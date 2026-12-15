@@ -1,0 +1,13 @@
+// Keep the same half-megabyte string alive across 48 call frames.
+fn lengthAtDepth(text: string, depth: int): int {
+    if depth == 0 { return text.length }
+    let count = lengthAtDepth(text, depth - 1)
+    assert(text.length == count)
+    return count
+}
+
+var payload = "abcd"
+for i in 0..17 {
+    payload = payload + payload
+}
+echo lengthAtDepth(payload, 48)

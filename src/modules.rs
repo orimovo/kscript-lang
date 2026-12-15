@@ -3,7 +3,7 @@
 use crate::syntax::{self, S, Stmt};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
@@ -488,6 +488,68 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
         ));
     }
     Ok(data)
+}
+
+/// Follow the graph generated from the parsed sources only after comparing
+/// the entire lock. No paths or hashes are taken from an untrusted lockfile.
+pub fn why(modules: &[Module], package: &str) -> Result<Value> {
+    let data = lock(modules, false, true)?;
+    if !identity(package) {
+        return Err(error(
+            "KS_PACKAGE_ID",
+            "Use a qualified name such as acme/math",
+        ));
+    }
+    let files = data["files"].as_object().unwrap();
+    let app = data["entry"].as_str().unwrap();
+    let missing = || {
+        error(
+            "KS_PACKAGE_NOT_FOUND",
+            "No reachable dependency with that name",
+        )
+    };
+    if files[app]["manifest"]["name"] == package {
+        return Err(missing());
+    }
+
+    // Breadth-first traversal with sorted aliases gives one stable shortest
+    // explanation even for shared modules with many possible import chains.
+    let mut parents = BTreeMap::new();
+    let mut queue = VecDeque::from([app]);
+    let entry = loop {
+        let path = queue.pop_front().ok_or_else(missing)?;
+        if files[path]["manifest"]["name"] == package {
+            break path;
+        }
+        for (alias, child) in files[path]["imports"].as_object().unwrap() {
+            let child = child.as_str().unwrap();
+            if let Entry::Vacant(edge) = parents.entry(child) {
+                edge.insert((path, alias));
+                queue.push_back(child);
+            }
+        }
+    };
+
+    let mut chain = Vec::new();
+    let mut to = entry;
+    while let Some(&(from, alias)) = parents.get(to) {
+        chain.push(json!({
+            "from":from, "alias":alias, "to":to, "package":files[to]["manifest"]["name"]
+        }));
+        to = from;
+    }
+    chain.reverse();
+    let manifest = &files[entry]["manifest"];
+    let sources: BTreeMap<_, _> = files
+        .iter()
+        .filter(|(_, file)| file["manifest"]["name"] == package)
+        .map(|(path, file)| (path, &file["sha256"]))
+        .collect();
+    Ok(json!({
+        "package":package, "version":manifest["version"], "origin":"local",
+        "entry":entry, "manifestSha256":manifest["sha256"], "sourceSha256":sources,
+        "effectiveGrants":[], "chain":chain
+    }))
 }
 
 /// Create only a new directory and known files. No network, external

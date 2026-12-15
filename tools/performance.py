@@ -18,6 +18,7 @@ EXPECTED = {
     "startup": "6\n",
     "gc": "2500000000\n",
     "types": "501475000\n",
+    "aliases": "524288\n",
     "inline": SQUARE,
     "local": SQUARE,
     "imported": SQUARE,
@@ -25,8 +26,9 @@ EXPECTED = {
     "interpolate": "<li>99999: User 99999</li>\n",
     "mixed": "9999: @joan Joan@example.com 5m GBP 19.50 [1, 2, 3] ✓\n",
 }
-VM = ("inline", "local", "imported", "interpolate", "mixed", "gc", "types")
-NATIVE = ("startup", "imported", "interpolate", "types")
+VM = ("inline", "local", "imported", "interpolate", "mixed", "gc", "types", "aliases")
+NATIVE = ("startup", "imported", "interpolate", "types", "aliases")
+RSS = ("types", "aliases")
 HEAP = (*VM, "shop")
 
 
@@ -44,6 +46,7 @@ def validate(limits):
         "native_ms": dict.fromkeys(NATIVE),
         "package_ratio": None,
         "native_bytes": None,
+        "peak_kib": dict.fromkeys(RSS, {"vm": None, "native": None}),
         "vm_heap": dict.fromkeys(HEAP, {"calls": None, "bytes": None}),
     }
 
@@ -101,6 +104,22 @@ def native(binary, case):
         if i:
             samples.append(elapsed)
     return samples
+
+
+def peak_kib(binary, case, backend):
+    """Measure a single process separately from wall time and allocator events."""
+    command = [binary] if backend == "native" else [binary, "run", fixture(case)]
+    with tempfile.TemporaryDirectory(prefix="kscript-rss-") as directory:
+        report = Path(directory) / "peak"
+        output = execute(["/usr/bin/time", "-f", "%M", "-o", report, *command])
+        raw = report.read_text(encoding="ascii").strip()
+    if not raw.isdecimal() or int(raw) <= 0:
+        raise ValueError(f"{case} {backend} invalid peak RSS")
+    if backend == "vm":
+        output = (json.loads(output)["result"]["output"] + "\n").encode()
+    if output != EXPECTED[case].encode():
+        raise ValueError(f"{case} {backend} RSS output mismatch")
+    return int(raw)
 
 
 def check_time(label, limit, measure):
@@ -169,6 +188,11 @@ def check(limits, cli, meter, directory):
             return statistics.median(samples) / 1e6
 
         timing(f"{name} native ms", limits["native_ms"][name], sample_process)
+        if name in RSS:
+            for backend, app in (("vm", cli), ("native", binary)):
+                samples = [peak_kib(app, name, backend) for _ in range(3)]
+                limit = limits["peak_kib"][name][backend]
+                record(f"{name} {backend} peak RSS KiB", samples, limit, max(samples) > limit)
 
     summary = "\n".join(rows) + "\n"
     print(summary)
