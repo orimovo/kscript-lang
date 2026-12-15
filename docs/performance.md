@@ -11,11 +11,37 @@ cargo build --release --locked --no-default-features
 python3 -B benchmarks/agent.py --samples 30
 ```
 
+The benchmark agent uses `php -n` for all five workloads so optional PHP extensions do not inflate process startup. Pass `--system-php` to measure the host configuration separately. The report records which invocation was used.
+
 Open `target/competition/competition.md` for the work list and `competition.json` for the data. In CI use the job summary or download the `competition-<commit>` artifact. A slower median creates a request with the workload, backend, peer, size of gap and investigation target. Repeat small or noisy differences before optimisation. Close a request after two independent 30-round runs on the same host meet or beat the peer while preserving outputs and release budgets. Each report describes that run. It does not send messages, open GitHub issues or automatically close older requests. The fixed release budgets remain blocking.
 
 At `36b6585`, the local run verified 660 timed outputs and 22 preflights. It generated 11 requests in 20 comparisons. The [hosted workflow](https://github.com/orimovo/kscript-lang/actions/runs/49595085336) provides a separate set of timings. Compare results from the same host.
 
-## Current comparison with Go and PHP
+## Serial HTTP health check
+
+The [Linux benchmark](../benchmarks/http/bench.py) exercises a locked `kscript/http` handler, the standalone build of the same handler, Go net/http and the PHP CLI server. Each service gets four starts with 250 warmups and 2,000 timed requests per start. Order rotates. Every request opens a fresh loopback connection and must return HTTP 200, the expected headers and exactly `ok`. Use a new directory with a verified developer CLI and catalogue. Go, PHP, Python and Rust are required on the benchmark machine.
+
+```sh
+work=$(mktemp -d)
+cp benchmarks/http/* "$work/"
+cp "$HOME/.kscript/bin/kscript" "$HOME/.kscript/bin/kscript-libraries-v1.json" "$work/"
+cd "$work"
+python3 -B bench.py --build
+python3 -B bench.py
+```
+
+On the shared Linux x64 host, the old socket polling loop slept for a millisecond when the request had yet to arrive. Both KScript medians were about 1,206 µs. Waiting on the socket with the remaining request budget produced the following results. RSS is the median sampled resident size of the server process, including its shared pages.
+
+| Backend | Median µs | p95 µs | RSS KiB |
+| --- | ---: | ---: | ---: |
+| KScript standalone | 120 | 226 | 3,654 |
+| KScript VM | 121 | 237 | 5,052 |
+| Go 1.27.5 | 112 | 218 | 12,764 |
+| PHP 8.4.22 CLI with `-n` | 127 | 215 | 15,834 |
+
+The [measurements](../evidence/2026-12-15/http.json) cover 8,000 verified requests per engine in each run. This measures one client, one small response and no TLS. It leaves concurrency, database calls and real application routes unmeasured.
+
+## Earlier comparison with Go and system PHP
 
 On 15 December 2026 the [measured revision](https://github.com/orimovo/kscript-lang/commit/3bfb5c00f874822558773367bd5f4cb55548aca8) generated checked integer temporaries for bounded arithmetic assignments and short calls. It also shared immutable strings over 22 bytes. These results precede the subsequent tool and package changes. Medians cover 30 fresh processes with checked results on a shared Linux x86-64 i9-11950H, Rust 1.91.1, Python 3.14.4 and a warm filesystem. VM measurements include loading, compilation and JSON.
 

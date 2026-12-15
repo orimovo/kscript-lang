@@ -169,7 +169,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostSend", [Val::Str(text)]) => {
             host.listen.ok_or(DENIED)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
-            send(stream.socket, payload(text)?, deadline)?;
+            send(
+                TimedSocket(&stream.socket, deadline),
+                payload(text)?,
+                deadline,
+            )?;
             Ok(Val::Bool(true))
         }
         _ => Err("KS_TYPE"),
@@ -303,8 +307,12 @@ impl Host {
         if addr.ip().is_loopback() && !peer.ip().is_loopback() {
             return Err(DENIED);
         }
-        stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
-        let (value, remainder) = read_text(&stream, Some(delimiter.as_bytes()), deadline)?;
+        stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
+        let (value, remainder) = read_text(
+            TimedSocket(&stream, deadline),
+            Some(delimiter.as_bytes()),
+            deadline,
+        )?;
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
@@ -320,7 +328,9 @@ impl Host {
         if size > MAX_BYTES {
             return Err(LIMIT);
         }
-        let mut input = pending.as_slice().chain(&stream.socket);
+        let mut input = pending
+            .as_slice()
+            .chain(TimedSocket(&stream.socket, deadline));
         let mut bytes = vec![0; size];
         let mut offset = 0;
         while offset < size {
@@ -342,6 +352,37 @@ fn check(deadline: Instant) -> Checked<()> {
     Ok(())
 }
 
+// Let the kernel wake us when bytes arrive. Recompute the remaining time
+// before every partial transfer so slow peers cannot renew a request budget.
+pub(crate) struct TimedSocket<'a>(pub &'a TcpStream, pub Instant);
+
+impl TimedSocket<'_> {
+    fn remaining(&self) -> io::Result<Duration> {
+        self.1
+            .checked_duration_since(Instant::now())
+            .filter(|t| !t.is_zero())
+            .ok_or(io::ErrorKind::TimedOut.into())
+    }
+}
+
+impl Read for TimedSocket<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.set_read_timeout(Some(self.remaining()?))?;
+        self.0.read(buf)
+    }
+}
+
+impl Write for TimedSocket<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.set_write_timeout(Some(self.remaining()?))?;
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
 // Keep one deadline across partial transfers. File calls are synchronous
 // and can only be checked between OS operations.
 fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked<T> {
@@ -352,7 +393,15 @@ fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked
                 check(deadline)?;
                 return Ok(value);
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                // One-shot accept is nonblocking. Some platforms also use
+                // WouldBlock to report an expired socket timeout.
+                check(deadline)?;
                 std::thread::sleep(Duration::from_millis(1));
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -682,6 +731,20 @@ mod tests {
             writer.join().unwrap().unwrap();
             assert_eq!(invoke("hostSend", &["x"]), Err("KS_STREAM".into()));
         }
+    }
+
+    #[test]
+    fn delayed_body_keeps_the_original_deadline() {
+        let addr = listen();
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"head\nA").unwrap();
+        assert_eq!(invoke("hostReceive", &["\n"]), Ok(text("head\n")));
+        let deadline = Instant::now() + Duration::from_millis(40);
+        let result = HOST.with_borrow_mut(|host| host.receive_bytes(2, deadline));
+        assert_eq!(result, Err("KS_TIMEOUT"));
+        assert!(Instant::now() >= deadline);
+        assert_eq!(invoke("hostReceive", &["\n"]), Err("KS_STREAM".into()));
+        configure(&[]).unwrap();
     }
 
     #[test]

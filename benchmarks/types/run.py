@@ -42,7 +42,7 @@ def verify_bindings(cli, source, inside):
         raise ValueError(f"Unexpected placement of refinement checks in {source.name}")
 
 
-def benchmark(tmp, cli, samples):
+def benchmark(tmp, cli, samples, *, php=("php",)):
     script = HERE / "main.kscript"
     control = tmp / "repeated.kscript"
     control.write_text(repeated(script.read_text(encoding="utf-8")), encoding="utf-8")
@@ -57,10 +57,10 @@ def benchmark(tmp, cli, samples):
                  "PHP CLI includes parsing. Build times are single observations using existing caches.",
         "records": 10000, "uses_per_record": 10, "expected_output": ANSWER,
     }
-    for version in [["go", "version"], ["rustc", "--version"], ["php", "--version"]]:
+    for version in [["go", "version"], ["rustc", "--version"], [*php, "--version"]]:
         metadata[version[0]] = execute(version)[1].decode().splitlines()[0]
 
-    builds, runs = {}, {"php": ["php", HERE / "main.php"]}
+    builds, runs = {}, {"php": [*php, HERE / "main.php"]}
     for engine, source in [("go", HERE / "main.go"), ("kscript_native", script),
                            ("kscript_native_repeat", control)]:
         app = tmp / engine

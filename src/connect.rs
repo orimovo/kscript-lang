@@ -1,6 +1,6 @@
 // One outbound connection to the exact numeric destination granted by the host.
 use crate::{
-    system::{read_text, send},
+    system::{TimedSocket, read_text, send},
     values::{MAX_BYTES, Val},
 };
 use std::{
@@ -41,11 +41,10 @@ pub fn exchange(
             "KS_IO"
         }
     })?;
-    socket.set_nonblocking(true).map_err(|_| "KS_IO")?;
-    send(&socket, data.as_bytes(), deadline)?;
+    send(TimedSocket(&socket, deadline), data.as_bytes(), deadline)?;
     socket.shutdown(Shutdown::Write).map_err(|_| "KS_IO")?;
     let end = (!delimiter.is_empty()).then_some(delimiter.as_bytes());
-    read_text(socket, end, deadline).map(|(text, _)| text)
+    read_text(TimedSocket(&socket, deadline), end, deadline).map(|(text, _)| text)
 }
 
 #[cfg(test)]

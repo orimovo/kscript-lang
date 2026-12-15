@@ -8,7 +8,7 @@ From the repository root, run `python3 -B evidence/2026-12-15/verify.py`. It rea
 
 ## Checked arithmetic, shared text and tool selection
 
-Run `python3 -B evidence/2026-12-15/check_scalar.py` for the [latest process measurements](../../docs/performance.md#current-comparison-with-go-and-php). It checks the paired samples at `067ffb5` and `3bfb5c0` against the earlier binary digest and matches the final trial to the Go and PHP comparison files. The [tool profiles](tool-profiles.json) at `4ddac12` form a separate experiment. The verifier checks the recorded application digests and byte counts, then recomputes peak RSS medians and installed size savings. See [the reproduction commands](../../docs/performance.md#tooling-and-server-footprint) to collect new samples.
+Run `python3 -B evidence/2026-12-15/check_scalar.py` for the [latest process measurements](../../docs/performance.md#earlier-comparison-with-go-and-system-php). It checks the paired samples at `067ffb5` and `3bfb5c0` against the earlier binary digest and matches the final trial to the Go and PHP comparison files. The [tool profiles](tool-profiles.json) at `4ddac12` form a separate experiment. The verifier checks the recorded application digests and byte counts, then recomputes peak RSS medians and installed size savings. See [the reproduction commands](../../docs/performance.md#tooling-and-server-footprint) to collect new samples.
 
 ## Rust interpolation trial
 

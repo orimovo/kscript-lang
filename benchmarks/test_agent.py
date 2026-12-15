@@ -49,11 +49,15 @@ class CompetitionTests(unittest.TestCase):
             self.assertEqual(request["possible_noise"], modest)
             self.assertEqual(request["elapsed_change_pct"], 1 if modest else 100)
             self.assertEqual(request["ratio"], 1.01 if modest else 2)
-        report = dict(samples=30, comparisons=rows, requests=requests, revision="123", dirty=False)
+        report = dict(samples=30, comparisons=rows, requests=requests, revision="123", dirty=False, php_command=["php", "-n"])
         summary = agent.markdown(report)
         self.assertEqual(summary.count("- [ ]"), len(requests))
         self.assertIn("Possible noise", summary)
         self.assertIn(agent.CLOSE, summary)
+        self.assertIn("`php -n`", summary)
+        self.assertNotIn("--system-php", summary)
+        report["php_command"] = ["php"]
+        self.assertIn("--system-php", agent.markdown(report))
 
     def test_inconsistent_or_short_runs_get_repeat_requests(self):
         for raw in ([50] * 14 + [200] * 16, [200] * 3):
@@ -104,12 +108,14 @@ class CompetitionTests(unittest.TestCase):
         order = {answer: [] for answer, _ in agent.FIXTURES.values()}
 
         def measure(command, engine, expected):
+            if engine == "php":
+                self.assertEqual(command[:2], ["php", "-n"])
             order[expected].append(engine)
             return 10
 
         with (tempfile.TemporaryDirectory() as tmp, patch.object(agent.peers, "execute", build),
               patch.object(agent.peers, "measure", measure)):
-            result = agent.peers.benchmark(Path(tmp), "cli", 4, agent.FIXTURES)
+            result = agent.peers.benchmark(Path(tmp), "cli", 4, agent.FIXTURES, php=("php", "-n"))
         self.assertEqual(set(result), set(agent.FIXTURES))
         for engines in order.values():
             self.assertEqual(len(engines), 20)  # preflight + 4 measured rounds

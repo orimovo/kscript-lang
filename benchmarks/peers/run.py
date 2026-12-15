@@ -101,7 +101,7 @@ def summary(data):
     }
 
 
-def benchmark(directory, cli, samples, fixtures=None):
+def benchmark(directory, cli, samples, fixtures=None, *, php=("php",)):
     def portable_command(command):
         return [str(x).replace(str(directory), "$TMP").replace(str(ROOT), "$ROOT")
                 if x != cli else "$KSCRIPT" for x in command]
@@ -123,7 +123,7 @@ def benchmark(directory, cli, samples, fixtures=None):
         build_ms = {engine: execute(cmd)[0] / 1e6 for engine, cmd in builds.items()}
         commands[name] = {
             "go": [go],
-            "php": ["php", folder / "main.php"],
+            "php": [*php, folder / "main.php"],
             "kscript_vm": [cli, "run", script],
             "kscript_native": [native],
         }

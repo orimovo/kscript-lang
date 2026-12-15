@@ -1,0 +1,10 @@
+import "kscript/http" as http
+
+let req = http.receive()
+if req.status != 200 {
+    assert(http.respond(req, req.status))
+} else if req.method == http.Method.GET and req.path == "/health" {
+    assert(http.respond(req, 200, "ok"))
+} else {
+    assert(http.respond(req, 404))
+}

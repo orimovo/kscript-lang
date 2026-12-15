@@ -1,0 +1,346 @@
+{
+  "before": {
+    "meta": {
+      "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+      "startUTC": "2026-12-15T18:54:04Z",
+      "cpu": "model name\t: 11th Gen Intel(R) Core(TM) i9-11950H @ 2.60GHz",
+      "versions": [
+        "3.14.4",
+        "go version go1.27.5 linux/amd64",
+        "PHP 8.4.22 (cli) (built: Jun 17 2026 03:16:31) (NTS)",
+        "kscript 0.1.1",
+        "rustc 1.91.1 (ed61e7d7e 2025-11-07)"
+      ],
+      "artifacts": {
+        "bench.py": {
+          "bytes": 6653,
+          "sha256": "dd8191090824d4c6b15f05a6d67454628155721c35f5711a1b1201bba4496b8b"
+        },
+        "health.go": {
+          "bytes": 470,
+          "sha256": "450d132ee9566a5aea53068220de96e644e44edd31bf488eff404efd44f7afb0"
+        },
+        "health.php": {
+          "bytes": 321,
+          "sha256": "8cfe35a65df43bf1ff824bf3a78f07091a29a6eb684d96d820381f32e6cbfe4a"
+        },
+        "app/health.kscript": {
+          "bytes": 276,
+          "sha256": "3f84422e06769414c494df0478e21542a699347edd046305a2137aac69c54f2b"
+        },
+        "app/kscript.lock": {
+          "bytes": 664,
+          "sha256": "d7e23687841cb27e16fae319511eb655ce60819c6659fa22b43287922e996a9a"
+        },
+        "app/kscript-http/src/index.kscript": {
+          "bytes": 6325,
+          "sha256": "33a3d5081edbda16e9cca1a675a9ce3a20c8b536da41824f0dab6eb7d793a27d"
+        },
+        "kscript-libraries-v1.json": {
+          "bytes": 89434,
+          "sha256": "d6bab25a080381686b228fc72d0bac25f3bb27c5edff3cebfcdb700403c381c6"
+        },
+        "kscript": {
+          "bytes": 2417752,
+          "sha256": "7c4469667ddfd931967a4d72cff1c6579d42f09c6ae3985dd4f28d951a04d490"
+        },
+        "health-go": {
+          "bytes": 8653954,
+          "sha256": "5d0949ff5dea999b99ff2c7d284ecf1c81ccca440c3d26f6e13afcde8ec96eb7"
+        },
+        "health-native": {
+          "bytes": 1137560,
+          "sha256": "ce11cfbb948d238494611801aec634c8eb93400329c903066c2935151b83c454"
+        },
+        "php": {
+          "bytes": 6129232,
+          "sha256": "d1fcdb936b29716cb601c21d1ec92e12a0d60ce5adafd33b00f3e9f65f6ae3c6"
+        }
+      },
+      "commands": {
+        "Go": [
+          "./health-go",
+          "{}"
+        ],
+        "PHP": [
+          "php",
+          "-n",
+          "-S",
+          "{}",
+          "health.php"
+        ],
+        "VM": [
+          "./kscript",
+          "run",
+          "app/health.kscript",
+          "--serve",
+          "--listen",
+          "{}",
+          "--locked"
+        ],
+        "standalone": [
+          "./health-native",
+          "--serve",
+          "--listen",
+          "{}"
+        ]
+      },
+      "request": "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+      "warmup": 250,
+      "rounds": 8,
+      "perBatch": 250,
+      "concurrency": 1,
+      "load": [
+        8.1455078125,
+        5.404296875,
+        4.41796875
+      ]
+    },
+    "results": {
+      "Go": {
+        "verified": 8000,
+        "errors": 0,
+        "medianUs": 115.9895,
+        "p95Us": 171.674,
+        "p99Us": 272.2,
+        "serialRps": 7696,
+        "readyMedianKiB": 7968.0,
+        "warmMedianKiB": 9194.0,
+        "rssMedianKiB": 12996.0,
+        "rssSampleMaxKiB": 14156,
+        "trialMedianUs": [
+          110.987,
+          118.449,
+          109.912,
+          119.0005
+        ]
+      },
+      "PHP": {
+        "verified": 8000,
+        "errors": 0,
+        "medianUs": 126.8315,
+        "p95Us": 169.033,
+        "p99Us": 198.102,
+        "serialRps": 7243,
+        "readyMedianKiB": 15816.0,
+        "warmMedianKiB": 15832.0,
+        "rssMedianKiB": 15870.0,
+        "rssSampleMaxKiB": 15960,
+        "trialMedianUs": [
+          126.019,
+          125.357,
+          129.031,
+          130.05
+        ]
+      },
+      "VM": {
+        "verified": 8000,
+        "errors": 0,
+        "medianUs": 1205.6985,
+        "p95Us": 1302.357,
+        "p99Us": 1374.194,
+        "serialRps": 937,
+        "readyMedianKiB": 5108.0,
+        "warmMedianKiB": 5180.0,
+        "rssMedianKiB": 5180.0,
+        "rssSampleMaxKiB": 5260,
+        "trialMedianUs": [
+          1197.899,
+          1209.246,
+          1206.9365,
+          1204.0465
+        ]
+      },
+      "standalone": {
+        "verified": 8000,
+        "errors": 0,
+        "medianUs": 1206.5845,
+        "p95Us": 1315.349,
+        "p99Us": 1398.226,
+        "serialRps": 976,
+        "readyMedianKiB": 3588.0,
+        "warmMedianKiB": 3680.0,
+        "rssMedianKiB": 3680.0,
+        "rssSampleMaxKiB": 3716,
+        "trialMedianUs": [
+          1206.321,
+          1206.0225,
+          1206.606,
+          1206.7555
+        ]
+      }
+    }
+  },
+  "after": {
+    "meta": {
+      "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+      "startUTC": "2026-12-15T18:56:17Z",
+      "cpu": "model name\t: 11th Gen Intel(R) Core(TM) i9-11950H @ 2.60GHz",
+      "versions": [
+        "3.14.4",
+        "go version go1.27.5 linux/amd64",
+        "PHP 8.4.22 (cli) (built: Jun 17 2026 03:16:31) (NTS)",
+        "kscript 0.1.1",
+        "rustc 1.91.1 (ed61e7d7e 2025-11-07)"
+      ],
+      "artifacts": {
+        "bench.py": {
+          "bytes": 6653,
+          "sha256": "dd8191090824d4c6b15f05a6d67454628155721c35f5711a1b1201bba4496b8b"
+        },
+        "health.go": {
+          "bytes": 470,
+          "sha256": "450d132ee9566a5aea53068220de96e644e44edd31bf488eff404efd44f7afb0"
+        },
+        "health.php": {
+          "bytes": 321,
+          "sha256": "8cfe35a65df43bf1ff824bf3a78f07091a29a6eb684d96d820381f32e6cbfe4a"
+        },
+        "app/health.kscript": {
+          "bytes": 276,
+          "sha256": "3f84422e06769414c494df0478e21542a699347edd046305a2137aac69c54f2b"
+        },
+        "app/kscript.lock": {
+          "bytes": 664,
+          "sha256": "d7e23687841cb27e16fae319511eb655ce60819c6659fa22b43287922e996a9a"
+        },
+        "app/kscript-http/src/index.kscript": {
+          "bytes": 6325,
+          "sha256": "33a3d5081edbda16e9cca1a675a9ce3a20c8b536da41824f0dab6eb7d793a27d"
+        },
+        "kscript-libraries-v1.json": {
+          "bytes": 89434,
+          "sha256": "d6bab25a080381686b228fc72d0bac25f3bb27c5edff3cebfcdb700403c381c6"
+        },
+        "kscript": {
+          "bytes": 2424312,
+          "sha256": "7b325f563bb4d36980427ca0a12eb825e9b20875f6f709ba6c5fa9754d921fec"
+        },
+        "health-go": {
+          "bytes": 8653618,
+          "sha256": "4da6c509bd3d817b50beff3f53da17e7fdbe2daf93dde492c5d0fafb1171d754"
+        },
+        "health-native": {
+          "bytes": 1136800,
+          "sha256": "fb1253eb4b63a2ec15df40d6bc1db0e8527499a3607fd3609bda43f25a1fc8b3"
+        },
+        "php": {
+          "bytes": 6129232,
+          "sha256": "d1fcdb936b29716cb601c21d1ec92e12a0d60ce5adafd33b00f3e9f65f6ae3c6"
+        }
+      },
+      "commands": {
+        "Go": [
+          "./health-go",
+          "{}"
+        ],
+        "PHP": [
+          "php",
+          "-n",
+          "-S",
+          "{}",
+          "health.php"
+        ],
+        "VM": [
+          "./kscript",
+          "run",
+          "app/health.kscript",
+          "--serve",
+          "--listen",
+          "{}",
+          "--locked"
+        ],
+        "standalone": [
+          "./health-native",
+          "--serve",
+          "--listen",
+          "{}"
+        ]
+      },
+      "request": "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+      "warmup": 250,
+      "rounds": 8,
+      "perBatch": 250,
+      "concurrency": 1,
+      "load": [
+        8.5458984375,
+        6.25146484375,
+        4.8349609375
+      ]
+    },
+    "results": {
+      "Go": {
+        "verified": 8000,
+        "errors": 0,
+        "medianUs": 112.091,
+        "p95Us": 217.847,
+        "p99Us": 297.468,
+        "serialRps": 7735,
+        "readyMedianKiB": 7924.0,
+        "warmMedianKiB": 9260.0,
+        "rssMedianKiB": 12764.0,
+        "rssSampleMaxKiB": 14140,
+        "trialMedianUs": [
+          113.599,
+          114.462,
+          116.8265,
+          106.5845
+        ]
+      },
+      "PHP": {
+        "verified": 8000,
+        "errors": 0,
+        "medianUs": 127.4455,
+        "p95Us": 215.056,
+        "p99Us": 282.156,
+        "serialRps": 6827,
+        "readyMedianKiB": 15784.0,
+        "warmMedianKiB": 15800.0,
+        "rssMedianKiB": 15834.0,
+        "rssSampleMaxKiB": 15944,
+        "trialMedianUs": [
+          137.927,
+          124.708,
+          129.052,
+          125.9695
+        ]
+      },
+      "VM": {
+        "verified": 8000,
+        "errors": 0,
+        "medianUs": 121.016,
+        "p95Us": 237.382,
+        "p99Us": 260.844,
+        "serialRps": 7259,
+        "readyMedianKiB": 5040.0,
+        "warmMedianKiB": 5052.0,
+        "rssMedianKiB": 5052.0,
+        "rssSampleMaxKiB": 5124,
+        "trialMedianUs": [
+          125.806,
+          120.0365,
+          120.8785,
+          119.253
+        ]
+      },
+      "standalone": {
+        "verified": 8000,
+        "errors": 0,
+        "medianUs": 120.068,
+        "p95Us": 226.02,
+        "p99Us": 292.212,
+        "serialRps": 7323,
+        "readyMedianKiB": 3626.0,
+        "warmMedianKiB": 3654.0,
+        "rssMedianKiB": 3654.0,
+        "rssSampleMaxKiB": 3712,
+        "trialMedianUs": [
+          122.7515,
+          119.92,
+          119.972,
+          118.6315
+        ]
+      }
+    }
+  }
+}

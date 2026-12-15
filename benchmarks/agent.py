@@ -117,14 +117,16 @@ def compare(workloads, samples):
     return comparisons, requests
 
 
-def measure(cli, samples):
+def measure(cli, samples, *, system_php=False):
+    # Ignore machine-specific extensions and preload scripts in the baseline.
+    php = ("php",) if system_php else ("php", "-n")
     revision = peers.execute(["git", "rev-parse", "HEAD"])[1].decode().strip()
     dirty = bool(peers.execute(["git", "status", "--porcelain"])[1])
     digest = typed.digest(cli)
     with tempfile.TemporaryDirectory(prefix="kscript-competition-") as directory:
         tmp = Path(directory)
-        workloads = peers.benchmark(tmp, cli, samples, FIXTURES)
-        types = typed.benchmark(tmp, cli, samples)
+        workloads = peers.benchmark(tmp, cli, samples, FIXTURES, php=php)
+        types = typed.benchmark(tmp, cli, samples, php=php)
     metadata = types["metadata"]
     if digest != metadata["kscript_sha256"] or digest != typed.digest(cli):
         raise ValueError("KScript binary changed between suites")
@@ -132,6 +134,7 @@ def measure(cli, samples):
     comparisons, requests = compare(workloads, samples)
     return {
         "revision": revision, "dirty": dirty, "host": platform.platform(),
+        "php_command": list(php),
         "versions": {key: metadata[key] for key in ("python", "go", "php", "rustc")},
         "kscript_sha256": digest, "samples": samples,
         "fixture_sha256": {
@@ -148,13 +151,15 @@ def markdown(report):
         return f"{value:+,.2f}%" if abs(value) >= 0.01 else f"{value:+.3g}%"
 
     requests = report["requests"]
+    php = " ".join(report["php_command"])
+    php_flag = " --system-php" if php == "php" else ""
     lines = [
         "## KScript process comparisons", "",
         f"Revision `{report['revision']}`" + (" with local changes" if report["dirty"] else ""),
         "",
         f"Each engine ran {report['samples']} checked processes per workload after one preflight. "
         "Go and native KScript were prebuilt. VM times include loading, compilation and JSON. "
-        "PHP times include parsing. Build times and repeated-conversion controls are excluded.",
+        f"PHP runs with `{php}` and includes parsing. Build times and repeated-conversion controls are excluded.",
         "",
         "| Workload | KScript | Peer | Median ms | Peer ms | Elapsed change | Result |",
         "| --- | --- | --- | ---: | ---: | ---: | --- |",
@@ -180,7 +185,7 @@ def markdown(report):
     lines.extend([
         "Raw timings, p95, versions, fixture hashes and requests are in `competition.json`.", "",
         "```sh", "cargo build --locked --release --no-default-features",
-        f"python3 -B benchmarks/agent.py --samples {report['samples']}", "```", "",
+        f"python3 -B benchmarks/agent.py --samples {report['samples']}{php_flag}", "```", "",
     ])
     return "\n".join(lines)
 
@@ -189,11 +194,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kscript", type=Path, default=ROOT / "target/release/kscript")
     parser.add_argument("--samples", type=int, default=30)
+    parser.add_argument("--system-php", action="store_true",
+                        help="Use the machine's PHP configuration instead of php -n")
     parser.add_argument("--out", type=Path, default=ROOT / "target/competition")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
-    report = measure(args.kscript.resolve(strict=True), args.samples)
+    report = measure(args.kscript.resolve(strict=True), args.samples, system_php=args.system_php)
     summary = markdown(report)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "competition.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
