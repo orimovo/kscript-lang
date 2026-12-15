@@ -30,6 +30,8 @@
 
 KScript is a typed scripting language for command-line programs and web services. Run a source file directly or turn it into a single executable. The developer installation includes the compiler, runtime and editor tools. You can write, check, test and build applications without installing Rust.
 
+Email addresses and money are native types. KScript validates the address, exposes its domain and keeps the currency when you multiply a price by a quantity.
+
 ```kscript
 let contact: email = "Joan@Example.COM"
 let price = GBP12.50
@@ -62,17 +64,28 @@ Open a new terminal or use the activation command printed by the installer. Repe
 
 ## Quick start
 
+With the developer CLI installed, create a project, lock its dependencies and build your first executable.
+
 ```sh
 kscript --help
 kscript new --app demo
 cd demo
-kscript check main.kscript
+kscript lock main.kscript
+kscript check main.kscript --locked
 kscript main.kscript
-kscript build main.kscript --out hello
+kscript build main.kscript --out hello --locked
 ./hello
 ```
 
 Both runs print `Hello joan`. In PowerShell, use `--out hello.exe` and run `.\hello.exe`. You can move the executable to a machine with the same target OS and processor architecture. It carries its own runtime.
+
+To test the invoice calculation, save this as `invoice.test.kscript` in `demo` and run `kscript test`.
+
+```kscript
+fn testInvoice() {
+    assert(GBP12.50 * 3 == GBP37.50)
+}
+```
 
 | I want to… | Command |
 | --- | --- |

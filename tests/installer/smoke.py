@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -41,8 +42,8 @@ class InstallSmoke(unittest.TestCase):
         expected.update(self.asset(prod) for prod in (False, True))
         self.assertEqual(set(DIST.glob("kscript-*")), expected)
 
-    def invoke(self, *args, ok=True, error=None, stdin=None):
-        result = subprocess.run(args, cwd=self.home, env=self.env,
+    def invoke(self, *args, ok=True, error=None, stdin=None, cwd=None):
+        result = subprocess.run(args, cwd=cwd or self.home, env=self.env,
                                 timeout=40, capture_output=True, input=stdin)
         self.last = result
         self.assertEqual(result.returncode == 0, ok, result)
@@ -89,6 +90,29 @@ class InstallSmoke(unittest.TestCase):
         (self.home / "math.test.kscript").write_text(
             'import "kscript/test" as test\nfn testSum() { test.equal(21+21, 42) }')
         self.assertEqual(json.loads(self.invoke(self.cli, "test"))["result"]["passed"], 1)
+
+    def test_readme_quick_start(self):
+        # Run the checked-in snippets with the actual installed developer CLI.
+        # Never execute shell blocks from Markdown or give scripts host grants.
+        self.invoke(self.asset(False), "--root", self.root)
+        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        invoice, test, types = re.findall(r"^```kscript\n(.*?)^```$", readme, re.M | re.S)
+        for name, source, expected in (("invoice", invoice, "example.com owes GBP 37.50"),
+                                       ("types", types, "joan at company 42")):
+            path = self.home / (name + ".kscript")
+            path.write_text(source, encoding="utf-8")
+            self.assertEqual(self.invoke(self.cli, path), expected)
+        self.invoke(self.cli, "new", "--app", "demo")
+        demo = self.home / "demo"
+        binary = "hello" + dist.EXE
+        self.invoke(self.cli, "lock", "main.kscript", cwd=demo)
+        self.invoke(self.cli, "check", "main.kscript", "--locked", cwd=demo)
+        self.assertEqual(self.invoke(self.cli, "main.kscript", cwd=demo), "Hello joan")
+        self.invoke(self.cli, "build", "main.kscript", "--out", binary, "--locked", cwd=demo)
+        self.assertEqual(self.invoke(demo / binary, cwd=demo), "Hello joan")
+        (demo / "invoice.test.kscript").write_text(test, encoding="utf-8")
+        result = json.loads(self.invoke(self.cli, "test", cwd=demo))["result"]
+        self.assertEqual((result["passed"], result["failed"]), (1, 0))
 
     def test_refuse_unmanaged(self):
         self.bin.mkdir(parents=True)
