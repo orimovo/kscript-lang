@@ -16,4 +16,4 @@ Follow the plan unless the user explicitly changes it or a concrete blocker make
 
 ## Verify the work
 
-Run `python3 -B tools/check.py` and the relevant milestone tests. Add a failing regression for each confirmed defect. For language changes cover valid and invalid inputs, source spans, editor suggestions and executable examples. Keep [performance measurements](docs/performance.md) reproducible. Report actual commands, failures and untested platforms. Keep future gates labelled as planned until implemented.
+Run `python3 -B tools/check.py` and the [Rust checks](docs/status.md) for frontend changes. Add a failing regression for each confirmed defect. For language changes cover valid and invalid inputs, source spans, editor suggestions and executable examples. Keep [performance measurements](docs/performance.md) reproducible. Report actual commands, failures and untested platforms. Keep future gates labelled as planned until implemented.

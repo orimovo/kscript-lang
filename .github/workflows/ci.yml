@@ -42,13 +42,30 @@ jobs:
         working-directory: reference
       - run: python3 -B tools/check.py --reference reference/KScriptApp/bin/Release/net11.0/KScript
 
+  frontend:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo run --locked -- check examples/copy.kscript --json
+
   required:
     if: always()
-    needs: [quick, reference]
+    needs: [quick, reference, frontend]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$QUICK" = success && test "$REFERENCE" = success
+      - run: test "$QUICK" = success && test "$REFERENCE" = success && test "$FRONTEND" = success
         env:
+          FRONTEND: ${{ needs.frontend.result }}
           QUICK: ${{ needs.quick.result }}
           REFERENCE: ${{ needs.reference.result }}

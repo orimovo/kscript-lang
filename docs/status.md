@@ -19,3 +19,21 @@ python3 -B tools/check.py --reference ../reference/KScriptApp/bin/Release/net11.
 | conflict | Exit 3 and argument diagnostic at line 4 column 27 | Preserve rejection, remap spans |
 
 The CI workflow runs both lanes and aggregates their results. Branch protection, full feature inventory, cross-platform execution, reproducible performance baselines and release automation remain outstanding.
+
+## Milestone 1 prototype
+
+With rustup installed, the repository pins Rust 1.91.1. Run the same checks as CI.
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo run --locked -- check examples/copy.kscript --json
+cargo run --locked -- explain examples/copy.kscript
+cargo run --locked -- complete examples/copy.kscript 32
+cargo run --locked -- context
+```
+
+This frontend accepts exactly one named call. Try `folder->copy(to: destination, recursive)` or `change(add: "plan", not notify)`. The latter is a synthetic signature for binding tests. Double-quoted values use JSON escapes. Paths accept a nonempty string without NUL or the predefined destination name. Full path validation, variable declarations and general expressions are still pending.
+
+The CLI emits JSON by default. Exit codes are 0 for success, 2 for invocation or input errors and 3 for diagnostics. Spans use zero-based UTF-8 bytes with exclusive ends. `fmt FILE` returns canonical source without modifying files. `complete FILE OFFSET` targets argument labels. `describe` and the read-only `mcp` stdio resource `kscript://language/calls` share the binder's catalogue. No package code runs during inspection.
