@@ -129,7 +129,9 @@ fn installed_libraries_pin_both_files_and_reject_unreviewed_edits() {
 #[test]
 fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
     let p = Project::new("services");
-    for id in ["fmt", "lsp", "debug", "mcp"] {
+    let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
+    assert!(matches!(lsp["version"].as_str(), Some("0.1.0" | "0.2.0")));
+    for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
         assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
     }
@@ -324,5 +326,35 @@ fn main(){
     assert_eq!(
         run("sensitive-failure")["diagnostics"][0]["code"],
         "KS_COMMAND_EXIT"
+    );
+}
+
+#[test]
+fn inventory_is_read_only_and_never_returns_command_source() {
+    let p = Project::new("inventory");
+    assert_eq!(
+        p.invoke(&["lib", "list", "--global"], true)["libraries"],
+        json!([])
+    );
+    assert!(!p.0.join("home").exists());
+    p.invoke(&["lib", "add", "kscript/ide"], true);
+    let global = p.invoke(&["lib", "ls", "--global", "--json"], true);
+    assert_eq!(global["libraries"][0]["command"], "ide");
+    assert!(global["libraries"][0].get("source").is_none());
+    p.invoke(&["lib", "add", "kscript/test"], true);
+    p.invoke(&["lib", "add", "kscript/fmt"], true);
+    p.invoke(&["lib", "get", "--omit=dev"], true);
+    let lock = p.0.join("kscript.libs.lock");
+    let bytes = fs::read(&lock).unwrap();
+    let project = p.invoke(&["lib", "list"], true);
+    assert_eq!(project["libraries"].as_array().unwrap().len(), 2);
+    assert_eq!(project["libraries"][0]["package"], "kscript/fmt");
+    assert_eq!(project["libraries"][1]["status"], "omitted");
+    assert_eq!(fs::read(&lock).unwrap(), bytes);
+    assert_eq!(p.invoke(&["lib", "list", "--omit=dev"], false), "KS_USAGE");
+    fs::write(p.0.join("home/tools/ide.json"), "{}").unwrap();
+    assert_eq!(
+        p.invoke(&["lib", "list", "--global"], false),
+        "KS_LOCK_DRIFT"
     );
 }

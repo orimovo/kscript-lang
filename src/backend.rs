@@ -100,10 +100,14 @@ fn compile(
         arg.push(path);
         cmd.arg("--extern").arg(arg);
     }
+    cmd.arg("-O");
+    link(cmd, code, output)
+}
+
+fn link(mut cmd: Command, code: &str, output: &Path) -> Result<(), String> {
     let mut child = cmd
         .args([
             "--edition=2024",
-            "-O",
             "-C",
             "overflow-checks=yes",
             "-C",
@@ -204,6 +208,77 @@ impl Session {
         Ok(reused)
     }
 }
+#[cfg(feature = "fast-build")]
+#[derive(Default)]
+pub struct Fast(Option<&'static [u8]>);
+
+#[cfg(feature = "fast-build")]
+impl Fast {
+    pub fn link(
+        &mut self,
+        image: &crate::image::Image,
+        dest: &Path,
+        musl: bool,
+    ) -> Result<bool, String> {
+        if musl && !cfg!(fast_musl) {
+            return Err("This build has no static Linux runtime".into());
+        }
+        let size = image.bytes.len();
+        use crate::image::Kind;
+        let template: &'static [u8] = match image.kind {
+            Kind::Copy => include_bytes!(concat!(env!("OUT_DIR"), "/copy")),
+            Kind::Scalar => include_bytes!(concat!(env!("OUT_DIR"), "/scalar")),
+            Kind::Pure if size <= crate::image_codec::INLINE => {
+                include_bytes!(concat!(env!("OUT_DIR"), "/small"))
+            }
+            Kind::Pure if size <= 262144 => include_bytes!(concat!(env!("OUT_DIR"), "/medium")),
+            Kind::Pure => include_bytes!(concat!(env!("OUT_DIR"), "/large")),
+            #[cfg(feature = "host")]
+            Kind::Host if size <= 262144 => include_bytes!(concat!(env!("OUT_DIR"), "/host")),
+            #[cfg(feature = "host")]
+            Kind::Host => include_bytes!(concat!(env!("OUT_DIR"), "/host-large")),
+        };
+        let reused = self.0.is_some_and(|old| std::ptr::eq(old, template));
+        let (data, meta) = template.split_at(template.len() - 8);
+        let offset = u32::from_le_bytes(meta[..4].try_into().unwrap()) as usize;
+        let capacity = u32::from_le_bytes(meta[4..].try_into().unwrap()) as usize;
+        output(dest, |binary| {
+            use std::io::{Seek, SeekFrom};
+            let write = || -> std::io::Result<()> {
+                let mut file = fs::File::create_new(binary)?;
+                file.write_all(&data[..offset])?;
+                file.write_all(&(size as u32).to_le_bytes())?;
+                file.write_all(&image.bytes)?;
+                file.seek(SeekFrom::Current((capacity - size) as i64))?;
+                file.write_all(&data[offset..])?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut permissions = file.metadata()?.permissions();
+                    permissions.set_mode(permissions.mode() | ((permissions.mode() & 0o444) >> 2));
+                    file.set_permissions(permissions)?;
+                }
+                Ok(())
+            };
+            write().map_err(|e| e.to_string())?;
+            #[cfg(target_os = "macos")]
+            if !Command::new("/usr/bin/codesign")
+                .args(["--force", "--sign", "-"])
+                .arg(binary)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                return Err("Could not ad-hoc sign the application with macOS codesign".into());
+            }
+            Ok(())
+        })?;
+        self.0 = Some(template);
+        Ok(reused)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

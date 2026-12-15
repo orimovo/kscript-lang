@@ -61,7 +61,7 @@ fn store(path: &Path, bytes: &[u8]) -> Result<()> {
 
 // Copy the reviewed package without fetching a repository or running any hook.
 // Existing files and existing dependency declarations are never overwritten.
-fn dependency(name: &str, files: Option<(&str, &str)>) -> Result<()> {
+fn dependency(name: &str, tool_version: &str, files: Option<(&str, &str)>) -> Result<()> {
     let root = Path::new(".");
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(false)?.into_iter().collect();
@@ -114,7 +114,7 @@ fn dependency(name: &str, files: Option<(&str, &str)>) -> Result<()> {
     } else {
         // Versioned tool declarations select an already installed service.
         // The user may keep custom labels on an existing declaration.
-        json!({"version":TOOL_VERSION, "labels":if name==FMT { FMT_LABELS } else { DEV_LABELS }})
+        json!({"version":tool_version, "labels":if name==FMT { FMT_LABELS } else { DEV_LABELS }})
     };
     if existing.is_none() {
         data["dependencies"][name] = declaration;
@@ -155,11 +155,23 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         )
     };
     if matches!(name, MCP | FMT | "kscript/lsp" | "kscript/debug") {
-        if !permitted(TOOL_VERSION, selector)? {
+        let version = if name == "kscript/lsp" {
+            let libraries = Catalogue::load()?;
+            let (raw, _) = libraries.package(name)?;
+            let manifest: Value = serde_json::from_str(raw).map_err(|_| manifest_error())?;
+            match manifest["version"].as_str() {
+                Some("0.2.0") => "0.2.0",
+                Some(TOOL_VERSION) => TOOL_VERSION,
+                _ => return Err(unavailable()),
+            }
+        } else {
+            TOOL_VERSION
+        };
+        if !permitted(version, selector)? {
             return Err(unavailable());
         }
-        dependency(name, None)?;
-        return Ok(json!({"package":name, "version":TOOL_VERSION}));
+        dependency(name, version, None)?;
+        return Ok(json!({"package":name, "version":version}));
     }
     let (manifest, source, local);
     if name.starts_with("kscript/") {
@@ -206,7 +218,7 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
             return Err(manifest_error());
         }
         installed["commands"] = json!(entries.keys().collect::<Vec<_>>());
-        dependency(id, Some((&manifest, &source)))?;
+        dependency(id, TOOL_VERSION, Some((&manifest, &source)))?;
     } else if id == IDE || local {
         let entries = data["commands"]
             .as_object()
@@ -235,7 +247,7 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         snapshot["source"] = json!(source);
         commit_lock(&path, &snapshot.to_string())?;
     } else {
-        dependency(id, Some((&manifest, &source)))?;
+        dependency(id, TOOL_VERSION, Some((&manifest, &source)))?;
     }
     Ok(installed)
 }
@@ -354,9 +366,28 @@ fn install_editor(dir: &Path) -> Result<Value> {
         .arg(&path)
         .arg("--force")
         .stdout(std::process::Stdio::null())
-        .status();
+        .output();
     let _ = fs::remove_file(path);
-    if !result.is_ok_and(|s| s.success()) {
+    if let Ok(output) = &result {
+        // Only hide the known VS Code Node launcher deprecation on success.
+        // Keep unexpected warnings and full diagnostics on failure.
+        let mut trace = false;
+        for line in String::from_utf8_lossy(&output.stderr).lines() {
+            if output.status.success() {
+                if line.starts_with("(node:") && line.contains("[DEP0169] DeprecationWarning:") {
+                    trace = true;
+                    continue;
+                }
+                if trace && line.starts_with("(Use ") && line.contains("--trace-deprecation") {
+                    trace = false;
+                    continue;
+                }
+            }
+            trace = false;
+            eprintln!("{line}");
+        }
+    }
+    if !result.is_ok_and(|s| s.status.success()) {
         return Err(error(
             "KS_EDITOR_INSTALL",
             "VS Code did not install the KScript extension",

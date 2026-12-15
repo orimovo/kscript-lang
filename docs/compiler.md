@@ -14,12 +14,14 @@ flowchart LR
     P --> C["Resolve calls, check types, lower operations"]
     C --> B["In-memory instructions and source ranges"]
     B --> V["run · Rust VM"]
-    B --> R["build · Rust functions and basic blocks"]
+    B --> A["build · prebuilt runtime and typed program"]
+    A --> E["Standalone executable"]
+    B --> R["build --native · Rust functions and basic blocks"]
     R --> N["rustc · host executable"]
     B --> D["bytecode · JSON inspection"]
 ```
 
-The two execution paths share checked operations, value formatting and resource limits. [The standalone template](../src/standalone.in) is Rust source included by the emitter using `include_str!`. Its `.in` suffix marks it as generator input. It supplies the entry point, local frames and limits. The [emitter](../src/native.rs) appends the program functions. Use `kscript emit-rust FILE` to inspect the combined source. The standalone binary contains the generated functions and runtime support. It needs no bytecode interpreter or installed KScript runtime. The current instruction stream is an internal representation with no loader for external bytecode. The isolated copy experiment uses a separate [four-byte program](../src/backend.rs).
+The execution paths share checked operations, value formatting and resource limits. [The standalone template](../src/standalone.in) is Rust source included by the emitter using `include_str!`. Its `.in` suffix marks it as generator input. It supplies the entry point, local frames and limits. The [emitter](../src/native.rs) appends the program functions. Use `kscript emit-rust FILE` to inspect the combined source. The standalone binary contains the generated functions and runtime support. It needs no bytecode interpreter or installed KScript runtime. The current instruction stream is an internal representation with no loader for external bytecode. The isolated copy experiment uses a separate [four-byte program](../src/backend.rs).
 
 Run `kscript bytecode examples/loop.kscript` to see the [loop](../examples/loop.kscript), including source byte ranges. After the initial values are stored in slots 0–2, these are the remaining instructions.
 
@@ -139,14 +141,25 @@ The parser, editor and resolver handle untrusted input. [Rust ownership](https:/
 
 C++ offers direct access to the [LLVM C++ APIs](https://llvm.org/docs/ProgrammersManual.html). Keep the backend replaceable and measure binding maintenance, compilation latency, debugging and generated application performance before choosing a permanent integration. The current Rust source emitter is a reversible experiment for general scripts and the isolated copy case. It leaves the direct LLVM decision open.
 
+## Self-contained builds
+
+The developer installation defaults to `kscript build app.kscript --out app`. The explicit spelling is `--fast`. The publisher uses [build.rs](../build.rs) and the pinned toolchain to compile executable templates once per platform. Linux x64 ships a static musl application runtime. End users need no Rust installation, source checkout or linker. macOS uses the operating system’s `/usr/bin/codesign` to refresh the local ad hoc signature after the program changes. Distribution signing remains a separate step.
+
+1. The compiler resolves imports, verifies any required locks, checks the program and lowers it to typed operations. The [encoder](../src/image.rs) stores numbers, strings, bindings, refinements and instructions as data.
+2. A bounded sequence of primitive literal outputs can use the scalar runtime. General applications use the VM. Only checked host operations select a host-enabled VM. The copy prototype uses a dedicated runtime. The executable still needs explicit runtime grants for file, network and process access.
+3. The [builder](../src/backend.rs) chooses a prelinked executable, fills its read-only data slot and publishes a new file without overwriting existing output. Slots reserve 4 KiB, 256 KiB or 16 MiB, so large programs can increase the apparent size in steps. Unused padding is omitted from the CLI. The application reads only its own slot. No project cache, external bytecode loader or application-side compilation is involved.
+4. `kscript build app.kscript --session` accepts the JSON lines below. Every request rechecks the source and lock. The reuse flag indicates whether the same runtime template served the previous successful build. Structural changes can reuse it. A change in program size or runtime requirements can switch templates.
+
+The [regressions](../tests/fast_build.rs) build with an empty PATH and check the standalone output, limits and diagnostics. The minimal production CLI omits these templates to stay small. Build on the developer installation and copy the result to the target host.
+
 ## Native build sessions
 
-`kscript build app.kscript --out app` makes a fully optimized one-shot executable. On Linux x64 you can append `--target x86_64-unknown-linux-musl` for a static Linux executable when that Rust target and the Rust toolchain’s bundled `rust-lld` linker are installed. The KScript installer and ordinary script execution need no Rust toolchain.
+`kscript build app.kscript --out app --native` selects the separate optimizing Rust backend. On Linux x64 append `--target x86_64-unknown-linux-musl` for a static executable with the installed Rust target and bundled `rust-lld`. The production CLI and source builds without the `fast-build` feature default to this backend.
 
-For an editor or watcher, start one `kscript build app.kscript --session` process and send a JSON object per line on standard input. Each line requests a fresh output path. Wait for its one-line JSON result before updating sources for the next build. Close input to end the session.
+For native builds in an editor or watcher, start one `kscript build app.kscript --session --native` process and send a JSON object per line on standard input. Each line requests a fresh output path. Wait for its one-line JSON result before updating sources for the next build. Close input to end the session.
 
 ```sh
-printf '%s\n' '{"out":"app-1"}' '{"out":"app-2"}' | kscript build app.kscript --session
+printf '%s\n' '{"out":"app-1"}' '{"out":"app-2"}' | kscript build app.kscript --session --native
 ```
 
 The first result has `reused: false`. Each request reloads all files, checks the module graph and optional lock, and lowers the checked program. The compiler separates the integer and text operands it can safely substitute into a small link unit. It hashes the remaining generated Rust, including every guard, embedded constant, refinement, host configuration and operation. When this matches the previous native image and that archive still has its original SHA-256, it compiles and links only the operand unit. The executable is self-contained and reports `reused: true` in the build response. Some constant changes alter optimized code and trigger a full rebuild. The separate copy experiment always rebuilds.

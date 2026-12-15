@@ -123,6 +123,7 @@ struct Transform {
 }
 
 impl Transform {
+    #[inline(always)]
     fn eval(&self, input: i64) -> Option<i64> {
         let n = input
             .checked_mul(self.multiplier)?

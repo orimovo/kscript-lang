@@ -14,7 +14,7 @@ fn sessions_check_source_and_archive_before_reuse() {
     let write = |text: &str| fs::write(&script, text).unwrap();
     write("echo 3\necho 'one'");
     let mut child = Command::new(env!("CARGO_BIN_EXE_kscript"))
-        .args(["build", "app.kscript", "--session"])
+        .args(["build", "app.kscript", "--session", "--native"])
         .current_dir(&tmp)
         .env("TMPDIR", &tmp)
         .env("TMP", &tmp)

@@ -27,7 +27,14 @@ fn formatted() -> Result<String, Value> {
 }
 
 fn main() -> ExitCode {
+    use std::io::IsTerminal;
+    let human =
+        std::io::stdout().is_terminal() && env::args_os().next_back().is_none_or(|s| s != "--json");
     match formatted() {
+        Ok(text) if human => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
         Ok(text) => {
             println!("{}", json!({"schemaVersion":1,"result":{"formatted":text}}));
             ExitCode::SUCCESS
@@ -38,7 +45,15 @@ fn main() -> ExitCode {
             } else {
                 3
             };
-            println!("{}", json!({"schemaVersion":1,"diagnostics":[error]}));
+            if human {
+                eprintln!(
+                    "Error  {}  {}",
+                    error["code"].as_str().unwrap_or_default(),
+                    error["message"].as_str().unwrap_or_default()
+                );
+            } else {
+                println!("{}", json!({"schemaVersion":1,"diagnostics":[error]}));
+            }
             ExitCode::from(status)
         }
     }

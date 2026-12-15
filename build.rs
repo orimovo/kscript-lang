@@ -1,0 +1,128 @@
+// Build the optional application runtime once on the publisher's machine.
+// Its only inputs are this crate's checked-in sources and the pinned toolchain.
+// Embed it in the build-capable CLI so linking never trusts project archives.
+#![forbid(unsafe_code)]
+use std::{env, path::PathBuf, process::Command};
+#[path = "src/image_codec.rs"]
+mod image_codec;
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=KSCRIPT_FAST_TARGET");
+    println!("cargo:rustc-check-cfg=cfg(fast_musl)");
+    if env::var_os("CARGO_FEATURE_FAST_BUILD").is_none() {
+        return;
+    }
+    println!("cargo:rerun-if-changed=src");
+    let host = env::var("TARGET").unwrap();
+    let target = env::var("KSCRIPT_FAST_TARGET")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| host.clone());
+    if target == "x86_64-unknown-linux-musl" {
+        assert!(host == target || host == "x86_64-unknown-linux-gnu");
+        println!("cargo:rustc-cfg=fast_musl");
+    } else {
+        assert_eq!(host, target, "Unsupported fast-build target");
+    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    templates(&out, &target, false);
+    if env::var_os("CARGO_FEATURE_HOST").is_some() {
+        templates(&out, &target, true)
+    }
+}
+
+fn templates(out: &std::path::Path, target: &str, host: bool) {
+    let mut rustc = Command::new(env::var_os("RUSTC").unwrap());
+    if host {
+        rustc.args(["--cfg", "feature=\"host\""]);
+    }
+    let status = rustc
+        .args([
+            "--edition=2024",
+            "--target",
+            target,
+            "--crate-name=ks_image",
+            "--crate-type=rlib",
+            "-Copt-level=s",
+            "-Ccodegen-units=1",
+            "-Cembed-bitcode=no",
+            "-Cpanic=abort",
+            "-Coverflow-checks=yes",
+            "-Cdebuginfo=0",
+            "-Funsafe_code",
+            "src/image_runtime.rs",
+            "-o",
+        ])
+        .arg(out.join("libks_image.rlib"))
+        .status()
+        .expect("Cannot launch rustc to build the KScript runtime");
+    assert!(status.success(), "Failed to build the KScript runtime");
+    use image_codec::{INLINE, LIMIT, MARKER};
+    use std::fs;
+    let variants: &[(&str, usize)] = if host {
+        &[("host", 256 * 1024), ("host-large", LIMIT)]
+    } else {
+        &[
+            ("copy", INLINE),
+            ("scalar", INLINE),
+            ("small", INLINE),
+            ("medium", 256 * 1024),
+            ("large", LIMIT),
+        ]
+    };
+    for &(name, cap) in variants {
+        let app = out.join(format!("{name}.exe"));
+        let slot = out.join("capacity");
+        fs::write(slot.with_extension("rs"), cap.to_string()).unwrap();
+        let mut command = Command::new(env::var_os("RUSTC").unwrap());
+        let mut archive = std::ffi::OsString::from("ks_image=");
+        archive.push(out.join("libks_image.rlib"));
+        command
+            .env("KSCRIPT_SLOT", slot)
+            .args([
+                "--edition=2024",
+                "--target",
+                target,
+                "-Copt-level=s",
+                "-Cpanic=abort",
+                "-Coverflow-checks=yes",
+                "-Cstrip=symbols",
+                "--extern",
+            ])
+            .arg(archive);
+        if target == "x86_64-unknown-linux-musl" {
+            command.arg("-Clinker=rust-lld");
+        }
+        if matches!(name, "scalar" | "copy") {
+            command.arg("--cfg").arg(name);
+        }
+        assert!(
+            command
+                .arg("src/image_template.rs")
+                .arg("-o")
+                .arg(&app)
+                .status()
+                .unwrap()
+                .success()
+        );
+        // Remove padding while embedded in the CLI. Store the only insertion
+        // point at build time, never search for markers in user data.
+        let mut bytes = fs::read(app).unwrap();
+        let mut offsets = bytes
+            .windows(MARKER.len())
+            .enumerate()
+            .filter_map(|(n, s)| (s == MARKER).then_some(n));
+        let index = offsets.next().expect("Missing program slot");
+        assert!(offsets.next().is_none());
+        assert!(
+            bytes[index + MARKER.len()..index + 4 + cap]
+                .iter()
+                .all(|&b| b == 0)
+        );
+        bytes.drain(index..index + 4 + cap);
+        bytes.extend_from_slice(&(index as u32).to_le_bytes());
+        bytes.extend_from_slice(&(cap as u32).to_le_bytes());
+        fs::write(out.join(name), bytes).unwrap();
+    }
+}

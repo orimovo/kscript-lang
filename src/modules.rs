@@ -58,6 +58,9 @@ pub(crate) fn reviewed(name: &str, source: &str) -> bool {
 type Result<T> = std::result::Result<T, Value>;
 const MANIFEST: &str = "kscript.json";
 const TOOL_VERSION: &str = "0.1.0";
+#[path = "inventory.rs"]
+mod inventory;
+pub use inventory::lib_list;
 const MCP: &str = "kscript/mcp";
 const FMT: &str = "kscript/fmt";
 #[cfg(feature = "ide")]
@@ -222,6 +225,7 @@ struct Package {
 type Labels = BTreeSet<String>;
 
 struct Dependency {
+    tool_version: Option<String>,
     // Only source libraries have a local path. Tools never enter a source graph.
     path: Option<String>,
     labels: Labels,
@@ -272,7 +276,11 @@ impl Dependency {
                 )
                 && fields.contains_key("version"))
         {
-            if !application || value["version"] != TOOL_VERSION {
+            if !application
+                || (value["version"] != TOOL_VERSION
+                    && !(matches!(id, "kscript/lsp" | "kscript/ide")
+                        && value["version"] == "0.2.0"))
+            {
                 return Err(manifest_error());
             }
             if explicit.is_none() {
@@ -297,6 +305,7 @@ impl Dependency {
             path,
             labels,
             pin: pin.cloned(),
+            tool_version: value["version"].as_str().map(str::to_owned),
         })
     }
 }

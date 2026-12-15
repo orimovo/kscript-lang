@@ -93,7 +93,7 @@ fn suite(file: &Path, mut report: impl FnMut(&str, Result<String>)) -> Result<()
     Ok(())
 }
 
-pub(crate) fn run(path: &Path) -> Result<std::process::ExitCode> {
+pub(crate) fn run(human: bool, path: &Path) -> Result<std::process::ExitCode> {
     let mut files = Vec::new();
     discover(path, 0, &mut 100_000, &mut files)?;
     files.sort();
@@ -104,11 +104,13 @@ pub(crate) fn run(path: &Path) -> Result<std::process::ExitCode> {
     let mut failed = 0;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     let io = |_| json!({"code":"KS_OUTPUT"});
-    write!(out, "{{\"schemaVersion\":1,\"result\":{{\"cases\":[").map_err(io)?;
+    if !human {
+        write!(out, "{{\"schemaVersion\":1,\"result\":{{\"cases\":[").map_err(io)?;
+    }
     let mut broken = false;
     for file in files {
         let mut report = |name: &str, result: Result<String>| {
-            if passed + failed != 0 && write!(out, ",").is_err() {
+            if !human && passed + failed != 0 && write!(out, ",").is_err() {
                 broken = true;
             }
             let mut case = json!({"file":file,"name":name,"passed":result.is_ok()});
@@ -124,7 +126,26 @@ pub(crate) fn run(path: &Path) -> Result<std::process::ExitCode> {
                     case["diagnostic"] = e;
                 }
             }
-            if write!(out, "{case}").is_err() {
+            if human {
+                let status = if case["passed"] == true {
+                    "PASS"
+                } else {
+                    "FAIL"
+                };
+                if writeln!(
+                    out,
+                    "{status}  {}  {}",
+                    crate::terminal::clean(&file.to_string_lossy()),
+                    crate::terminal::clean(name)
+                )
+                .is_err()
+                {
+                    broken = true
+                }
+                if status == "FAIL" {
+                    crate::terminal::diagnostic(&case["diagnostic"]);
+                }
+            } else if write!(out, "{case}").is_err() {
                 broken = true;
             }
         };
@@ -135,7 +156,11 @@ pub(crate) fn run(path: &Path) -> Result<std::process::ExitCode> {
             return Err(json!({"code":"KS_OUTPUT"}));
         }
     }
-    writeln!(out, "],\"passed\":{passed},\"failed\":{failed}}}}}").map_err(io)?;
+    if human {
+        writeln!(out, "\n{passed} passed, {failed} failed").map_err(io)?;
+    } else {
+        writeln!(out, "],\"passed\":{passed},\"failed\":{failed}}}}}").map_err(io)?;
+    }
     out.flush().map_err(io)?;
     Ok(std::process::ExitCode::from(u8::from(failed > 0)))
 }

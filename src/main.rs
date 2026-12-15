@@ -13,7 +13,12 @@ mod email;
 mod embedded;
 mod frontend;
 mod gc;
+mod help;
 mod host;
+#[cfg(feature = "fast-build")]
+mod image;
+#[cfg(feature = "fast-build")]
+mod image_codec;
 #[cfg(feature = "lsp")]
 mod lsp;
 mod modules;
@@ -27,6 +32,7 @@ mod stdio;
 mod syntax;
 #[cfg(feature = "host")]
 mod system;
+mod terminal;
 #[cfg(feature = "testing")]
 mod test_runner;
 mod values;
@@ -45,6 +51,7 @@ use syntax::read;
 static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
 
 const COMMANDS: &[&str] = &[
+    "help",
     "context",
     "describe",
     "mcp",
@@ -67,7 +74,7 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib add PACKAGE, lib get [--omit=LABEL,...], test [FILE|DIR], ide install, new --app DIR, new --web DIR (host), build FILE (--out PATH | --session) [--target x86_64-unknown-linux-musl] [--locked], complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--exec ABSOLUTE_FILE] [--connect IP:PORT] [--listen 127.0.0.1:PORT | --listen-public IPV4:PORT] [--serve [--workers 1..32]]."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
 }
 
 fn host_call(module: &modules::Module) -> bool {
@@ -99,6 +106,15 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         return Err(usage());
     }
     if action == "lib" {
+        if matches!(file.as_str(), "list" | "ls") {
+            let global = match extra {
+                [] => false,
+                [a] if a == "--global" => true,
+                _ => return Err(usage()),
+            };
+            let root = if global { global_root()? } else { ".".into() };
+            return modules::lib_list(&root, global);
+        }
         if file != "get" {
             return Err(usage());
         }
@@ -175,7 +191,7 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     {
         return modules::why(&modules::load(path, dev)?, package);
     }
-    if action != "run" && action != "build" && !extra.is_empty() {
+    if action != "run" && !extra.is_empty() {
         return Err(usage());
     }
     let modules = modules::load(path, dev)?;
@@ -206,7 +222,7 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
             "run" => backend::run(&call.lower()?.bytecode(), extra)
                 .map(|files| json!({"files":files}))
                 .map_err(|code| json!({"code":code})),
-            "build" | "emit-rust" => emit(action, extra, call.lower()?.rust_source()),
+            "emit-rust" => Ok(json!({"source":call.lower()?.rust_source()})),
             _ => Err(usage()),
         };
     }
@@ -287,7 +303,7 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         "explain" | "describe" => Ok(
             json!({"modules":module_info(),"functions":compiled.symbols,"types":compiled.types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()}),
         ),
-        "build" | "emit-rust" => emit(action, extra, native::emit(&compiled.program)?),
+        "emit-rust" => Ok(json!({"source":native::emit(&compiled.program)?})),
         "bench" => {
             #[cfg(feature = "stats_alloc")]
             let region = stats_alloc::Region::new(HEAP);
@@ -318,9 +334,17 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
 }
 // A request is a single JSON object with only an output path. The caller
 // controls the input module and deployment policy once on the command line.
-fn build_session(file: &str, environment: &str, locked: bool, musl: bool) -> Result<ExitCode> {
+fn build_session(
+    file: &str,
+    environment: &str,
+    locked: bool,
+    musl: bool,
+    fast: bool,
+) -> Result<ExitCode> {
     use std::io::{BufRead, Read, Write};
     let mut session = backend::Session::new(musl);
+    #[cfg(feature = "fast-build")]
+    let mut runtime = backend::Fast::default();
     let mut request = |line: &str| -> Result<Value> {
         let payload: Value = serde_json::from_str(line).map_err(|_| usage())?;
         let out = payload
@@ -334,7 +358,14 @@ fn build_session(file: &str, environment: &str, locked: bool, musl: bool) -> Res
         modules::lock(&modules, false, locked)?;
         let error = |message: String| json!({"code":"KS_BUILD","message":message});
         let target = Path::new(out);
-        let reused = if host_call(&modules[0]) {
+        let reused = if fast {
+            #[cfg(feature = "fast-build")]
+            {
+                fast_build(&modules, target, musl, &mut runtime)?
+            }
+            #[cfg(not(feature = "fast-build"))]
+            return Err(usage());
+        } else if host_call(&modules[0]) {
             let source = frontend::parse(&modules[0].source)?.lower()?.rust_source();
             backend::build(&source, target, musl).map_err(error)?;
             false
@@ -371,6 +402,27 @@ fn build_session(file: &str, environment: &str, locked: bool, musl: bool) -> Res
     }
 }
 
+#[cfg(feature = "fast-build")]
+fn fast_build(
+    modules: &[modules::Module],
+    target: &Path,
+    musl: bool,
+    runtime: &mut backend::Fast,
+) -> Result<bool> {
+    let source = if host_call(&modules[0]) {
+        let copy = frontend::parse(&modules[0].source)?.lower()?;
+        image::Image {
+            kind: image::Kind::Copy,
+            bytes: vec![copy.recursive.into()],
+        }
+    } else {
+        image::emit(&compiler::compile(modules)?.program)?
+    };
+    runtime
+        .link(&source, target, musl)
+        .map_err(|message| json!({"code":"KS_BUILD","message":message}))
+}
+
 fn build_target(args: &[String]) -> (&[String], bool) {
     if let [rest @ .., flag, target] = args
         && flag == "--target"
@@ -381,22 +433,6 @@ fn build_target(args: &[String]) -> (&[String], bool) {
     } else {
         (args, false)
     }
-}
-
-fn emit(action: &str, args: &[String], source: String) -> Result<Value> {
-    if action == "emit-rust" {
-        return Ok(json!({"source":source}));
-    }
-    let (args, musl) = build_target(args);
-    let [flag, out] = args else {
-        return Err(usage());
-    };
-    if flag != "--out" {
-        return Err(usage());
-    }
-    backend::build(&source, Path::new(out), musl)
-        .map_err(|message| json!({"code":"KS_BUILD","message":message}))?;
-    Ok(json!({"executable":out}))
 }
 
 // Only explicitly requested global tool management and tool commands outside
@@ -461,7 +497,7 @@ fn environment(args: &mut Vec<String>) -> Result<&'static str> {
     Ok(ambient.unwrap_or("prod"))
 }
 
-fn formatter(file: &str) -> Result<ExitCode> {
+fn formatter(file: &str, json_mode: bool) -> Result<ExitCode> {
     modules::check_fmt(&tool_root()?)?;
     let unavailable = || json!({"code":"KS_FMT_UNAVAILABLE","message":"Install the CLI and kscript-fmt together with the fmt feature."});
     #[cfg(feature = "fmt")]
@@ -474,6 +510,7 @@ fn formatter(file: &str) -> Result<ExitCode> {
         }
         let status = std::process::Command::new(helper)
             .arg(file)
+            .args(json_mode.then_some("--json"))
             .status()
             .map_err(|_| unavailable())?;
         Ok(ExitCode::from(
@@ -482,7 +519,7 @@ fn formatter(file: &str) -> Result<ExitCode> {
     }
     #[cfg(not(feature = "fmt"))]
     {
-        let _ = file;
+        let _ = (file, json_mode);
         Err(unavailable())
     }
 }
@@ -493,6 +530,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         catalogue::Catalogue::load()?.verify()?;
         return Ok(ExitCode::SUCCESS);
     }
+    let human = terminal::interactive(&args);
     let json_mode = args.last().is_some_and(|s| s == "--json");
     if json_mode {
         args.pop();
@@ -509,6 +547,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    if help::show(&args, json_mode)? {
+        return Ok(ExitCode::SUCCESS);
+    }
     let script = args
         .first()
         .is_some_and(|s| s.ends_with(".kscript") && !s.starts_with('-'));
@@ -523,7 +564,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         && modules::commands::valid(name)
         && let Some(value) = modules::commands::dispatch(name, rest)?
     {
-        println!("{}", json!({"schemaVersion":1,"result":value}));
+        terminal::result(&args, &value, human);
         return Ok(ExitCode::SUCCESS);
     }
     #[cfg(feature = "testing")]
@@ -534,9 +575,45 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
-        if flags == ["--session"] {
-            return build_session(file, environment, locked, musl);
+        let (flags, fast) = match flags {
+            [base @ .., mode]
+                if matches!(mode.as_str(), "--native" | "--fast")
+                    && (base == ["--session"] || matches!(base, [flag,_] if flag=="--out")) =>
+            {
+                (base, mode == "--fast")
+            }
+            _ => (flags, cfg!(feature = "fast-build")),
+        };
+        if fast && !cfg!(feature = "fast-build") {
+            return Err(
+                json!({"code":"KS_FAST_UNAVAILABLE","message":"Install the developer CLI to build without Rust."}),
+            );
         }
+        if flags == ["--session"] {
+            return build_session(file, environment, locked, musl, fast);
+        }
+        let loaded = modules::load(Path::new(file), environment != "prod")?;
+        modules::lock(&loaded, false, locked)?;
+        if let [flag, out] = flags
+            && flag == "--out"
+        {
+            #[cfg(feature = "fast-build")]
+            if fast {
+                fast_build(&loaded, Path::new(out), musl, &mut backend::Fast::default())?;
+                terminal::result(&args, &json!({"executable":out}), human);
+                return Ok(ExitCode::SUCCESS);
+            }
+            let code = if host_call(&loaded[0]) {
+                frontend::parse(&loaded[0].source)?.lower()?.rust_source()
+            } else {
+                native::emit(&compiler::compile(&loaded)?.program)?
+            };
+            backend::build(&code, Path::new(out), musl)
+                .map_err(|message| json!({"code":"KS_BUILD","message":message}))?;
+            terminal::result(&args, &json!({"executable":out}), human);
+            return Ok(ExitCode::SUCCESS);
+        }
+        return Err(usage());
     }
     #[cfg(feature = "testing")]
     if args.first().is_some_and(|s| s == "test") {
@@ -544,11 +621,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Err(json!({"code":"KS_TEST_ENVIRONMENT"}));
         }
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
-        return test_runner::run(match args.as_slice() {
-            [_] => Path::new("."),
-            [_, path] => Path::new(path),
-            _ => return Err(usage()),
-        });
+        return test_runner::run(
+            human,
+            match args.as_slice() {
+                [_] => Path::new("."),
+                [_, path] => Path::new(path),
+                _ => return Err(usage()),
+            },
+        );
     }
     if args.first().is_some_and(|s| s == "fmt") {
         let [_, file] = args.as_slice() else {
@@ -559,7 +639,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 json!({"code":"KS_FMT_ENVIRONMENT","message":"Formatting is available in dev, local and ci."}),
             );
         }
-        return formatter(file);
+        return formatter(file, json_mode);
     }
     if args.first().is_some_and(|s| s == "debug") {
         if args.len() != 1 {
@@ -665,7 +745,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             } else {
                 modules::commands::invoke(first, rest)?
             };
-            println!("{}", json!({"schemaVersion":1,"result":value}));
+            terminal::result(&args, &value, human);
             return Ok(ExitCode::SUCCESS);
         }
     }
@@ -674,12 +754,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         print!("{output}");
         return Ok(ExitCode::SUCCESS);
     }
-    println!("{}", json!({"schemaVersion":1,"result":data}));
+    terminal::result(&args, &data, human);
     Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
-    match dispatch(env::args().skip(1).collect()) {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    let human = terminal::interactive(&args);
+    match dispatch(args) {
         Ok(status) => status,
         Err(error) => {
             let status = if matches!(error["code"].as_str(), Some("KS_INPUT" | "KS_USAGE")) {
@@ -687,7 +769,11 @@ fn main() -> ExitCode {
             } else {
                 3
             };
-            println!("{}", json!({"schemaVersion":1,"diagnostics":[error]}));
+            if human {
+                terminal::diagnostic(&error);
+            } else {
+                println!("{}", json!({"schemaVersion":1,"diagnostics":[error]}));
+            }
             ExitCode::from(status)
         }
     }

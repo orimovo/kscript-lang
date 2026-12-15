@@ -68,6 +68,14 @@ The `--why` query requires an intact lock even if you omit `--locked`. It walks 
 
 ## Choose libraries by label
 
+### Inspect installed libraries
+
+Run `kscript lib list` (or `kscript lib ls`) at the project root. It reads direct declarations and the current selection. A package excluded by a label is shown as omitted. `kscript lib list --global` shows user-wide declarations and installed command snapshots, including the IDE. The inventory excludes catalogue entries that have never been added. Use `kscript tree main.kscript` to follow imports.
+
+Neither list command creates a directory, modifies a lock or executes a command. Append `--json` to read `result.libraries` in a script. The [inventory test](../tests/commands.rs) checks that listing cannot restore omitted tools or expose stored command source.
+
+### Select labels
+
 Start with `kscript new --app demo` and enter the new directory. The [starter manifest](../examples/starter/kscript.json) includes two tools. Add local libraries under the same `dependencies` key. For example, an application with a pricing library and an optional batch processor could use the following manifest.
 
 ```json

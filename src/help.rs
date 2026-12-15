@@ -1,0 +1,185 @@
+// Offline help must work even in a broken project and never start a tool.
+use crate::{COMMANDS, Result};
+use serde_json::json;
+const OVERVIEW: &str = r#"
+Usage
+  kscript FILE.kscript               Run a script and print its output
+  kscript COMMAND [OPTIONS]          Run a command
+  kscript help COMMAND               Show options and examples
+
+Start a project
+  kscript new --app demo
+  cd demo
+  kscript main.kscript
+
+Development
+  new         Create an application or a library
+  run         Run a file with explicit permissions
+  check       Check a file and its imports without running it
+  build       Create a standalone executable
+  bench       Measure execution time over nine runs
+
+Libraries
+  lib         Add, list or select libraries
+  tree        Show imports and explain a dependency
+  lock        Record the checked dependency graph
+
+Developer tools
+  test        Run .test.kscript files
+  fmt         Format a source file
+  ide         Install the VS Code extension
+  lsp         Start the language server
+  debug       Start the debug adapter
+  mcp         Start the Model Context Protocol server
+
+Inspect
+  context     Show the CLI version, environment and linked tools
+  describe    List language features or describe a program
+  explain     Show functions, types and instruction counts
+  complete    List completions at a UTF-8 byte offset
+  bytecode    Show compiled instructions
+  emit-rust   Print the generated Rust source
+
+Options
+  -h, --help       Show help
+  -V, --version    Print the installed version
+  --env NAME       Select prod, dev, local or ci
+  --json           Request machine-readable output as the last option
+
+Try 'kscript help build' or 'kscript lib --help'.
+"#;
+
+fn topic(name: &str) -> Result<&'static str> {
+    Ok(match name {
+        "help" => "kscript help [COMMAND]\n  kscript COMMAND --help",
+        "run" => {
+            r#"kscript run FILE [--gc-stats] [--locked]
+  kscript FILE.kscript
+
+Permissions for host programs
+  --read DIR           Allow reads below a directory
+  --write DIR          Allow writes below a directory
+  --exec ABSOLUTE_FILE Allow a specific executable
+  --connect IP:PORT    Allow an outbound connection
+  --listen 127.0.0.1:PORT
+  --listen-public IPV4:PORT
+  --serve [--workers 1..32]
+
+Example
+  kscript run main.kscript --gc-stats"#
+        }
+        "build" if cfg!(feature = "fast-build") => {
+            r#"kscript build FILE (--out PATH | --session) [--fast | --native] [--locked]
+
+  --out PATH   Write a new executable without replacing an existing file
+  --session    Read one JSON request per line, e.g. {"out":"demo"}
+  --fast       Use the bundled runtime (default)
+  --native     Compile generated Rust with an external compiler and linker
+  --locked     Verify the dependency lock before each build
+
+Example
+  kscript build main.kscript --out demo"#
+        }
+        "build" => {
+            "kscript build FILE (--out PATH | --session) [--locked]\n\nThis minimal CLI uses rustc. Install the developer CLI for bundled builds."
+        }
+        "lib" => {
+            r#"kscript lib list [--global]
+  kscript lib add PACKAGE[@VERSION]
+  kscript lib get [--global] [--omit=LABEL,...]
+
+  list, ls  Show project libraries or global tools without changing selection
+  add       Add a package from the installed catalogue or a local directory
+  get       Save the selection for the current manifest
+
+Examples
+  kscript lib add kscript/ide
+  kscript lib list --global
+  kscript lib get --omit=dev,local,ci"#
+        }
+        "ide" => {
+            r#"kscript ide install
+
+Install or update the KScript extension for VS Code.
+The extension starts the installed language server and debug adapter.
+
+Setup
+  kscript lib add kscript/ide
+  kscript ide install
+
+Set KSCRIPT_CODE to the absolute VS Code launcher path if needed."#
+        }
+        "new" => {
+            "kscript new --app DIR\n  kscript new --lib NAME DIR\n  kscript new --web DIR    (developer CLI)\n\nChoose a new directory."
+        }
+        "test" => {
+            "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
+        }
+        "check" => {
+            "kscript check FILE [--locked]\n\nCheck source and imports without executing the program."
+        }
+        "lock" => {
+            "kscript lock FILE\n\nWrite the dependency lock. Use --locked on subsequent checks."
+        }
+        "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
+        "fmt" => {
+            "kscript fmt FILE --env dev\n\nPrint formatted source without overwriting the file."
+        }
+        "debug" => {
+            "kscript debug --env dev\n\nServe the debug adapter protocol over standard input and output."
+        }
+        "lsp" => "kscript lsp --env dev\n\nServe editor requests over standard input and output.",
+        "mcp" => {
+            "kscript mcp --env local\n\nServe the language catalogue over standard input and output."
+        }
+        "context" => {
+            "kscript context [--env NAME]\n\nInspect available commands and tool libraries."
+        }
+        "describe" => "kscript describe [FILE]\n\nOmit FILE for the language catalogue.",
+        "explain" => "kscript explain FILE [--locked]",
+        "complete" => "kscript complete FILE BYTE_OFFSET\n\nUse a zero-based UTF-8 byte offset.",
+        "bench" => {
+            "kscript bench FILE [--locked]\n\nTime nine runs and verify that their outputs agree."
+        }
+        "emit-rust" => "kscript emit-rust FILE [--locked]",
+        "bytecode" => "kscript bytecode FILE [--locked]",
+        _ => {
+            return Err(
+                json!({"code":"KS_USAGE","message":"Unknown help topic. Run kscript --help to list commands."}),
+            );
+        }
+    })
+}
+
+pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
+    let flag = |s: &str| matches!(s, "--help" | "-h");
+    let name = match args {
+        [] if !json_mode => None,
+        [a] if a == "help" || flag(a) => None,
+        [a] if a == "ide" => Some("ide"),
+        [a, b] if a == "help" || flag(a) => Some(b.as_str()),
+        [a, b] if flag(b) && (COMMANDS.contains(&a.as_str()) || a == "ide") => Some(a.as_str()),
+        [a, ..] if a == "help" => return Err(crate::usage()),
+        _ => return Ok(false),
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    let mut text = match name {
+        None => format!("KScript {version}\n{OVERVIEW}"),
+        Some(name) => format!(
+            "KScript {version}   /   {name}\n\nUsage\n  {}\n",
+            topic(name)?
+        ),
+    };
+    if name.is_none() && !cfg!(feature = "ide") {
+        text.push_str("Developer tools require the developer installation.\n");
+    }
+    if json_mode {
+        println!(
+            "{}",
+            json!({"schemaVersion":1,"result":{"version":version,"commands":COMMANDS,"topic":name,"help":text}})
+        );
+    } else {
+        print!("{text}");
+    }
+    Ok(true)
+}

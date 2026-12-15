@@ -1,0 +1,209 @@
+#![forbid(unsafe_code)]
+#![allow(dead_code)]
+// The publisher produces separate pure and host-enabled runtimes. Neither
+// accepts external instruction files. Host permissions are always explicit.
+#[cfg(feature = "host")]
+mod connect;
+mod domain;
+mod email;
+mod gc;
+mod host;
+#[cfg(feature = "host")]
+mod process;
+mod refinement;
+mod runtime;
+#[cfg(feature = "host")]
+mod system;
+mod values;
+mod version;
+mod vm;
+
+mod image_codec;
+use image_codec::instructions;
+use refinement::Rule;
+use vm::{Body, Op, Program};
+
+struct Input(&'static [u8]);
+impl Input {
+    fn take(&mut self, len: usize) -> Option<&'static [u8]> {
+        let (head, tail) = self.0.split_at_checked(len)?;
+        self.0 = tail;
+        Some(head)
+    }
+    fn usize(&mut self) -> Option<usize> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?) as usize)
+    }
+    fn bool(&mut self) -> Option<bool> {
+        match self.take(1)?[0] {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+    fn i64(&mut self) -> Option<i64> {
+        Some(i64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+    fn f64(&mut self) -> Option<f64> {
+        Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+    fn bound(&mut self) -> Option<Option<i64>> {
+        if self.bool()? {
+            Some(Some(self.i64()?))
+        } else {
+            Some(None)
+        }
+    }
+    fn text(&mut self) -> Option<&'static str> {
+        let len = self.usize()?;
+        std::str::from_utf8(self.take(len)?).ok()
+    }
+    fn list<T>(&mut self, f: impl Fn(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        let n = self.usize()?;
+        if n > self.0.len() {
+            return None;
+        }
+        (0..n).map(|_| f(self)).collect()
+    }
+    fn op(&mut self) -> Option<Op> {
+        macro_rules! read_ops {
+            ($($tag:literal $op:ident $(($($arg:ident:$kind:ident),+))?),*) => {
+                match self.take(1)?[0] {
+                    $($tag => Some(Op::$op $(($(self.$kind()?),+))?),)*
+                    #[cfg(feature="host")]
+                    40=>Some(Op::Host(self.usize()?)),
+                    _ => None,
+                }
+            }
+        }
+        instructions!(read_ops)
+    }
+    fn program(mut self) -> Option<Program> {
+        let bodies = self.list(|r| {
+            Some(Body {
+                slots: r.usize()?,
+                ops: r.list(Self::op)?,
+            })
+        })?;
+        let strings = self.list(|r| Some(r.text()?.into()))?;
+        let slots = self.list(|r| r.list(Self::usize))?;
+        let rules = self.list(|r| {
+            Some(Rule {
+                base: r.text()?,
+                min: r.bound()?,
+                max: r.bound()?,
+                numbers: r.list(Self::i64)?,
+                text: r.list(|r| Some(r.text()?.to_owned()))?,
+                variants: r.list(|r| Some(r.text()?.to_owned()))?,
+                fields: r
+                    .list(|r| Some((r.text()?.to_owned(), r.text()?.to_owned())))?
+                    .into_iter()
+                    .collect(),
+            })
+        })?;
+        (self.0.is_empty() && !bodies.is_empty()).then_some(Program {
+            bodies,
+            strings,
+            slots,
+            rules,
+        })
+    }
+}
+
+pub fn start(bytes: &'static [u8]) {
+    let program = Input(bytes).program().unwrap_or_else(|| invalid());
+    #[cfg(not(feature = "host"))]
+    launch(|| program.run());
+    #[cfg(feature = "host")]
+    {
+        if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) {
+            eprintln!("{code}");
+            std::process::exit(3);
+        }
+        launch(|| {
+            system::run(
+                || program.run(),
+                || {
+                    let local = Input(bytes).program().unwrap_or_else(|| invalid());
+                    move || local.run()
+                },
+                |fault| &fault.code,
+            )
+        });
+    }
+}
+
+pub fn copy(bytes: &[u8]) {
+    let recursive = match bytes {
+        [0] => false,
+        [1] => true,
+        _ => invalid(),
+    };
+    match host::execute(recursive, &std::env::args().skip(1).collect::<Vec<_>>()) {
+        Ok(files) => println!("{files}"),
+        Err(code) => {
+            eprintln!("{code}");
+            std::process::exit(3)
+        }
+    }
+}
+
+fn invalid() -> ! {
+    eprintln!("KS_IMAGE");
+    std::process::exit(3)
+}
+
+// A program of primitive literal outputs needs no frames or value stack.
+// The compiler proves the full instruction and depth bound before selecting it.
+pub fn print_scalars(bytes: &'static [u8]) {
+    use values::{Text, Val};
+    let mut input = Input(bytes);
+    launch(|| {
+        let mut output = String::new();
+        let mut i = 0;
+        while !input.0.is_empty() {
+            let value = match input.take(1).unwrap()[0] {
+                0 => Val::Int(input.i64().unwrap()),
+                1 => Val::Float(input.f64().unwrap()),
+                2 => Val::Bool(input.bool().unwrap()),
+                3 => Val::Null,
+                4 => Val::Str(Text::literal(input.text().unwrap())),
+                5 => Val::Handle(Text::literal(input.text().unwrap())),
+                _ => invalid(),
+            };
+            runtime::echo(&mut output, value).map_err(|code| vm::Fault {
+                code,
+                body: 0,
+                pc: 2 * i + 1,
+            })?;
+            i += 1;
+        }
+        Ok(output)
+    })
+}
+
+fn launch(run: impl FnOnce() -> Result<String, vm::Fault>) {
+    // Match standalone.in, including collection telemetry on failed runs.
+    let result = if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--gc-stats")
+    {
+        let (result, stats) = gc::measure(run);
+        eprintln!(
+            r#"{{"gc":{{"strategy":"referenceCounting","created":{},"reclaimed":{},"peakLive":{},"live":{}}}}}"#,
+            stats.created,
+            stats.reclaimed,
+            stats.peak_live,
+            stats.live()
+        );
+        result
+    } else {
+        run()
+    };
+    match result {
+        Ok(text) => print!("{text}"),
+        Err(e) => {
+            eprintln!("{} (function {}, instruction {})", e.code, e.body, e.pc);
+            std::process::exit(3)
+        }
+    }
+}

@@ -1,0 +1,28 @@
+// Private compiler/runtime ABI. One table determines both directions. No
+// transmute, enum layout assumptions, public bytecode input.
+pub const LIMIT: usize = 16 * 1024 * 1024;
+#[allow(dead_code)]
+pub const MARKER: &[u8; 32] = b"KScript-application-slot-v1-7Lc!";
+pub const INLINE: usize = 4096;
+
+#[allow(unused_macros)]
+macro_rules! instructions {
+    ($visitor:ident) => {
+        $visitor! {
+            0 Int(n:i64), 1 Float(n:f64), 2 Bool(b:bool), 3 Null,
+            4 String(k:usize), 5 Literal(k:usize), 6 Load(i:usize), 7 Store(i:usize),
+            8 Clear(a:usize,b:usize), 9 Pop, 10 Echo, 11 List(n:usize), 12 Map(n:usize),
+            13 Join(n:usize), 14 Index, 15 Field(k:usize,opt:bool),
+            16 LocalField(i:usize,k:usize,opt:bool), 17 Method(k:usize,n:usize),
+            18 Unary(k:usize), 19 Binary(k:usize), 20 AddInt, 21 SubInt, 22 MulInt,
+            23 RangeEnd(a:usize,b:usize,end:usize), 24 Cast(k:usize), 25 CastChoice(k:usize),
+            26 Handle(k:usize), 27 Refine(k:usize,opt:bool,choice:bool), 28 Assert,
+            29 AssertBool, 30 Advance(a:usize,b:usize,end:usize), 31 Jump(d:usize),
+            32 BranchFalse(d:usize), 33 KeepTrue(d:usize), 34 KeepFalse(d:usize),
+            35 KeepValue(d:usize), 36 Call(id:usize,layout:usize),
+            37 Group(layout:usize,required:bool), 38 Return, 39 Halt
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use instructions;

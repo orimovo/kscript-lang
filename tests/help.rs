@@ -1,0 +1,58 @@
+use std::process::Command;
+
+fn invoke(args: &[&str], status: i32) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(args)
+        .env("KSCRIPT_ENV", "prod")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
+    assert!(output.stderr.is_empty());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn help_is_human_readable_and_consistent() {
+    let text = invoke(&["--help"], 0);
+    assert!(text.starts_with(concat!("KScript ", env!("CARGO_PKG_VERSION"))));
+    assert!(!text.contains("diagnostics"));
+    for args in [&[][..], &["-h"], &["help"]] {
+        assert_eq!(text, invoke(args, 0));
+    }
+    for example in [
+        "Usage",
+        "kscript new --app demo",
+        "kscript main.kscript",
+        "kscript help build",
+        "--version",
+        "--json",
+    ] {
+        assert!(text.contains(example), "{example}: {text}");
+    }
+    let json: serde_json::Value = serde_json::from_str(&invoke(&["help", "--json"], 0)).unwrap();
+    assert_eq!(json["schemaVersion"], 1);
+    assert_eq!(json["result"]["help"], text);
+    for name in json["result"]["commands"].as_array().unwrap() {
+        let name = name.as_str().unwrap();
+        assert!(text.contains(name));
+        assert!(invoke(&["help", name], 0).contains(&format!("kscript {name}")));
+    }
+}
+
+#[test]
+fn topic_help_never_launches_a_tool_or_creates_a_project() {
+    for name in ["run", "new", "build", "lib", "ide", "mcp", "lsp", "debug"] {
+        let help = invoke(&["help", name], 0);
+        assert_eq!(help, invoke(&[name, "-h"], 0));
+        assert_eq!(help, invoke(&[name, "--help"], 0));
+        assert!(help.contains(&format!("kscript {name}")));
+    }
+    assert!(invoke(&["lib", "--help"], 0).contains("--omit="));
+    assert!(invoke(&["run", "--help"], 0).contains("--gc-stats"));
+    let build = invoke(&["build", "--help"], 0);
+    assert!(build.contains("--out") && build.contains("--session"));
+    assert_eq!(build.contains("--fast"), cfg!(feature = "fast-build"));
+    for args in [&["help", "missing"][..], &["help", "new", "demo"]] {
+        assert!(invoke(args, 2).contains("KS_USAGE"));
+    }
+}

@@ -5,7 +5,7 @@ resolver = "3"
 [package]
 name = "kscript"
 default-run = "kscript"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 publish = false
 
@@ -20,7 +20,7 @@ sha2 = { version = "0.10.9", default-features = false }
 stats_alloc = { version = "0.1.10", optional = true }
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 overflow-checks = true
@@ -30,6 +30,7 @@ unsafe_code = "forbid"
 
 [features]
 default = []
+fast-build = []
 fmt = []
 mcp = []
 stats_alloc = ["dep:stats_alloc"]
