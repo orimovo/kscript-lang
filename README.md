@@ -4,6 +4,8 @@ KScript should let someone automate a folder, build an API and ship a desktop ap
 
 **Early development.** These documents describe the next generation of [KScript](https://github.com/orimovo/kscript). Examples show proposed syntax unless marked as existing. See [progress](PROGRESS.md) and [development status](docs/status.md) for implemented checks and remaining work.
 
+Contributors can read the [shared scratch pad](SCRATCHPAD.md), the [suggestion tracker](SUGGESTIONS.md#implementation-status) and the [contribution guide](CONTRIBUTING.md).
+
 ## Try KScript
 
 The [shop example](examples/shop/main.kscript) uses a separate [pricing library](examples/shop/packages/pricing/src/index.kscript) written in KScript. Run the following with Rust installed.
@@ -53,6 +55,7 @@ Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler
 | Design baseline | Use camelCase for new APIs. Remove mandatory variable and function sigils while retaining handle literals. Require migration tooling and ambiguity tests before freezing the grammar. |
 | Required from the first change | Fast checks, reproducible builds, secure package boundaries and a regression test for every confirmed defect. |
 | Prototype first | Rust frontend, typed intermediate representation, bytecode VM and LLVM backend. Measure against the C# implementation before committing to replacement. |
-| Open | Memory management, unquoted paths, error propagation, platform minimums, extension isolation technology and compatibility period. |
+| Runtime prototype | [Reference counting](docs/compiler.md#automatic-memory-reclamation) for immutable lists and maps, lexical cleanup and optional GC telemetry on both execution paths. |
+| Open | Cycle collection for mutable graphs, unquoted paths, error propagation, platform minimums, extension isolation technology and compatibility period. |
 
 Start with [milestone 0](docs/roadmap.md). Keep the existing implementation available throughout migration. For each decision that changes observable behaviour, record the old behaviour, new rule, example, migration and test in the relevant chapter.

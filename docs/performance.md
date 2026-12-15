@@ -8,7 +8,7 @@
 
 | Metric | Decision |
 | --- | --- |
-| Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation and 18 mixed. |
+| Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed and 220 for the collection stress loop. |
 | Package overhead | Imported median divided by local median must be at most 1.30. Both execute 100,000 function calls with the same answer. This excludes module loading. |
 | Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares and 48 ms for interpolation. Each file must fit in 5,000,000 bytes. |
 | VM heap | A separate build enables `stats_alloc` for one execution after compilation. Count allocations plus reallocations, and bytes requested including positive growth. Check each fixture against its own limits, including the shop. These totals measure allocation traffic. They do not measure peak live memory. |

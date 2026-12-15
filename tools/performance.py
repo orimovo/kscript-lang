@@ -16,6 +16,7 @@ BUDGETS = ROOT / "benchmarks/budgets.json"
 SQUARE = "333328333350000\n"
 EXPECTED = {
     "startup": "6\n",
+    "gc": "2500000000\n",
     "inline": SQUARE,
     "local": SQUARE,
     "imported": SQUARE,
@@ -23,7 +24,7 @@ EXPECTED = {
     "interpolate": "<li>99999: User 99999</li>\n",
     "mixed": "9999: @joan Joan@example.com 5m GBP 19.50 [1, 2, 3] ✓\n",
 }
-VM = ("inline", "local", "imported", "interpolate", "mixed")
+VM = ("inline", "local", "imported", "interpolate", "mixed", "gc")
 NATIVE = ("startup", "imported", "interpolate")
 HEAP = (*VM, "shop")
 

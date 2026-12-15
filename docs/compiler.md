@@ -35,6 +35,42 @@ Run `kscript bytecode examples/loop.kscript` to see the [loop](../examples/loop.
 14  Halt
 ```
 
+## Automatic memory reclamation
+
+KScript currently has immutable lists and maps. The [shared handle](../src/gc.rs) uses reference counting. Copying a handle, passing a list into a function and returning it all preserve the underlying object. Dropping the last handle frees it and releases its children. Text uses ordinary owned strings. Numbers and booleans are inline values. No script has to trigger collection.
+
+```kscript
+var saved = []
+if true {
+    let rows = [[7, 8], [9, 10]]
+    saved = rows[0]
+}
+echo saved[1]
+```
+
+```mermaid
+flowchart LR
+    A["Inside the block"] --> B["rows holds two lists"]
+    B --> C["saved also holds the first list"]
+    C --> D["Clear the rows slot at block exit"]
+    D --> E["Outer list and second list reclaimed"]
+    D --> F["saved still holds the first list"]
+    F --> G["Print 8"]
+    G --> H["Last reference released at exit"]
+```
+
+The compiler emits `Clear(start, end)` for dead local slots at block and loop exits, including `break` and `continue`. Calls release their frames on return. Program termination and checked failures drop the remaining stack and frames. The [scope tests](../tests/scope.rs) verify that outer aliases survive. Live top-level bindings may stay allocated until the script ends. The compiler does not yet compute the last use of each variable within a block.
+
+Use `kscript run examples/bench/gc.kscript --gc-stats`. For a standalone build, use `kscript build examples/bench/gc.kscript --out gc-demo` and `./gc-demo --gc-stats`. The VM reports `gc` in the result or runtime diagnostic. Standalone executables write a JSON line to standard error so the script output is unchanged.
+
+```json
+{"gc":{"strategy":"referenceCounting","created":200000,"reclaimed":200000,"peakLive":2,"live":0}}
+```
+
+The [stress case](../examples/bench/gc.kscript) creates one list and one map per iteration. The counts refer to distinct collection objects in one execution. `peakLive` measures the high-water mark. `live` measures what remains after teardown. Run `cargo test --locked --test gc --test scope` to check aliases, nested control flow, errors and identical reports from both paths. Use the [allocation gate](performance.md) to track allocator traffic separately. Neither measure alone establishes total resident memory or bounds an untrusted program.
+
+Objects can only reference older objects today. A mutable reference from a child back to its parent would need cycle handling. Before enabling such references, compare tracing and cycle-aware reference counting on request-sized heaps, retained graphs and long-lived services. Include pause times, peak live bytes, teardown cost and a cycle leak test. The current implementation is single-threaded. File and network handles will require explicit lifetime rules independent of collection.
+
 ## Proposed pipeline
 
 ```text

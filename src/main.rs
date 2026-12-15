@@ -3,6 +3,7 @@ mod compiler;
 mod editor;
 mod email;
 mod frontend;
+mod gc;
 mod host;
 mod mcp;
 mod modules;
@@ -39,7 +40,7 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Expected a command and source file. build FILE --out PATH, complete FILE BYTE_OFFSET, run FILE [--read DIR --write DIR]."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Expected a command and source file. build FILE --out PATH, complete FILE BYTE_OFFSET, run FILE [--gc-stats] [--locked] or run FILE --read DIR --write DIR."})
 }
 
 fn command(args: &[String]) -> Result<Value> {
@@ -127,6 +128,23 @@ fn command(args: &[String]) -> Result<Value> {
     };
     match action {
         "bytecode" => Ok(compiled.disassemble()),
+        "run" if extra == ["--gc-stats"] => {
+            let (result, stats) = gc::measure(run);
+            let gc = json!({
+                "strategy":"referenceCounting",
+                "created":stats.created, "reclaimed":stats.reclaimed,
+                "peakLive":stats.peak_live, "live":stats.live()
+            });
+            match result {
+                Ok(text) => {
+                    Ok(json!({"output":text.strip_suffix('\n').unwrap_or_default(),"gc":gc}))
+                }
+                Err(mut error) => {
+                    error["gc"] = gc;
+                    Err(error)
+                }
+            }
+        }
         "run" if extra.is_empty() => {
             Ok(json!({"output":run()?.strip_suffix('\n').unwrap_or_default()}))
         }

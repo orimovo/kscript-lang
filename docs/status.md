@@ -39,6 +39,7 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 | Command | Current behaviour |
 | --- | --- |
 | `run FILE` | Resolve and compile, then execute the in-memory instruction stream |
+| `run FILE --gc-stats` | Report list and map lifetimes on success and checked runtime failures. [Collection guide](compiler.md#automatic-memory-reclamation) |
 | `check FILE` | Parse and check every reachable module without executing it. Dynamically resolved operations still require runtime checks. |
 | `build FILE --out PATH` | Generate direct Rust functions, then invoke rustc on this host. Choose a fresh output path. |
 | `bytecode FILE` | Show the instructions, source ranges, call layouts and string pool. Treat this output as source code for privacy. |

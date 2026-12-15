@@ -10,13 +10,17 @@ Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completio
 | 1 · Language | General parser, expressions, functions, typed arguments, optional choices and flags, control flow, formatter, source diagnostics, catalogue, partial completion | Refinements, user-defined records, closures, complete static analysis, full editor and agent parity |
 | 2 · Execution | Checked instructions, bounded VM, direct Rust function emission for standalone builds, isolated copy experiment | Secure file broker for untrusted inputs, cancellation, audit and evaluation of direct LLVM lowering |
 | 3 · Packages | Local source libraries, manifests, explicit exports, static linking, SHA-256 dependency locks | Registry, publisher identity, signatures, isolated providers, revocation |
-| 4 · Runtime | Checked arithmetic, lists and maps, native email, handle, filePath, money and duration subset | Full native catalogue, structured concurrency, error handling, remaining standard modules and platform matrix |
+| 4 · Runtime | Checked arithmetic, automatic collection of immutable lists and maps, scope cleanup, GC telemetry, native email, handle, filePath, money and duration subset | Cycle strategy before mutable graphs, full native catalogue, structured concurrency, error handling, remaining standard modules and platform matrix |
 | 5 · Applications | Planned. A CLI library demonstrates the package interface. | HTTP, persistence, authentication, queues, live UI and desktop |
 | 6 · Delivery | Planned. Development builds only. | Migration, signed installers, rollout rehearsals and support policy |
+
+See the [shared scratch pad](SCRATCHPAD.md) for active investigations and reproduction steps.
 
 ## Verification
 
 Run the [development checks](docs/status.md). The executable examples cover [control flow](examples/language.kscript), [a loop](examples/loop.kscript), and [a separate library](examples/shop/main.kscript). The [integration suite](tests/language.rs) checks native versus VM results, Windows and Unix line endings, compiler diagnostics, dependency tampering, private functions and package scaffolding. The [copy suite](tests/copy.rs) uses disposable directories.
+
+The [collection stress case](examples/bench/gc.kscript) creates 200,000 managed objects in 100,000 iterations. The [GC tests](tests/gc.rs) check peak live objects, reclamation on errors and identical results in the VM and standalone builds. Read the [memory model and limitations](docs/compiler.md#automatic-memory-reclamation).
 
 ## Performance log
 

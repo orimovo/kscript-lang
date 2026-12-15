@@ -83,7 +83,7 @@ def main():
     if not chapters:
         raise ValueError("missing design chapters")
     documents = [ROOT / name for name in (
-        "README.md", "AGENTS.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md")]
+        "README.md", "AGENTS.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md", "SCRATCHPAD.md")]
     documents.extend(sorted((ROOT / "evidence").rglob("*.md")))
     for path in [*documents, *chapters]:
         check_doc(path, ROOT)

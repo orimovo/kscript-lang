@@ -4,7 +4,8 @@
     "local": 35,
     "imported": 35,
     "interpolate": 55,
-    "mixed": 18
+    "mixed": 18,
+    "gc": 220
   },
   "native_ms": {
     "startup": 10,
@@ -14,6 +15,7 @@
   "package_ratio": 1.30,
   "native_bytes": 5000000,
   "vm_heap": {
+    "gc": {"calls": 1250000, "bytes": 100000000},
     "inline": {"calls": 8, "bytes": 1500},
     "local": {"calls": 10, "bytes": 1750},
     "imported": {"calls": 10, "bytes": 1750},

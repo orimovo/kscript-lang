@@ -1,8 +1,8 @@
 // Shared by the checker, interpreter and standalone Rust output.
+use crate::gc::Shared;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
-use std::rc::Rc;
 
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
@@ -87,8 +87,8 @@ pub enum Val {
     Bool(bool),
     Null,
     Str(String),
-    List(Rc<Vec<Val>>),
-    Map(Rc<BTreeMap<String, Val>>),
+    List(Shared<Vec<Val>>),
+    Map(Shared<BTreeMap<String, Val>>),
     Money(String, i64), // integer minor units
     Duration(i64),      // fixed milliseconds
     Handle(String),
@@ -308,7 +308,7 @@ impl Val {
                 .iter()
                 .map(|v| v.clone().coerce(inner))
                 .collect::<Result<Vec<_>, _>>()?;
-            return Ok(List(Rc::new(checked)));
+            return Ok(List(Shared::new(checked)));
         }
         let ty = match ty {
             "text" => "string",
@@ -539,7 +539,7 @@ impl Val {
                 if count > MAX_ITEMS as u64 {
                     return Err(LIMIT.into());
                 }
-                Ok(List(Rc::new(
+                Ok(List(Shared::new(
                     (0..count as i64)
                         .map(|i| Int(if a <= b { a + i } else { a - i }))
                         .collect(),
@@ -723,7 +723,7 @@ impl Val {
                 if v.len() > MAX_ITEMS {
                     return Err(LIMIT.into());
                 }
-                Ok(List(Rc::new(v)))
+                Ok(List(Shared::new(v)))
             }
             (Str(s), "replace", [Str(from), Str(to)]) => {
                 let mut out = String::new();
@@ -753,10 +753,10 @@ impl Val {
                 }
                 Ok(Str(out))
             }
-            (Map(xs), "keys", _) => Ok(List(Rc::new(xs.keys().cloned().map(Str).collect()))),
-            (Map(xs), "values", _) => Ok(List(Rc::new(xs.values().cloned().collect()))),
+            (Map(xs), "keys", _) => Ok(List(Shared::new(xs.keys().cloned().map(Str).collect()))),
+            (Map(xs), "values", _) => Ok(List(Shared::new(xs.values().cloned().collect()))),
             (Map(xs), "contains", [Str(k)]) => Ok(Bool(xs.contains_key(k))),
-            (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Rc::new(
+            (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)
                     .map(|i| {
                         Money(
@@ -877,7 +877,7 @@ mod tests {
         );
         let mut nested = Null;
         for _ in 0..65 {
-            nested = List(Rc::new(vec![nested]));
+            nested = List(Shared::new(vec![nested]));
         }
         assert_eq!(nested.checked_text(), Err(LIMIT.into()));
     }

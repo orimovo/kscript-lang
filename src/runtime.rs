@@ -1,6 +1,7 @@
 // Shared value and effect checks for both execution backends.
+use crate::gc::Shared;
 use crate::values::{MAX_BYTES, Val};
-use std::{collections::BTreeMap, rc::Rc};
+use std::collections::BTreeMap;
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
 pub const STEPS: usize = 50_000_000;
@@ -20,7 +21,7 @@ pub fn echo(out: &mut String, v: Val) -> Result<(), String> {
     Ok(())
 }
 pub fn list(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
-    let v = Val::List(Rc::new(stack.split_off(stack.len() - n)));
+    let v = Val::List(Shared::new(stack.split_off(stack.len() - n)));
     v.checked_text()?;
     Ok(v)
 }
@@ -33,7 +34,7 @@ pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
         };
         items.insert(key, value);
     }
-    let v = Val::Map(Rc::new(items));
+    let v = Val::Map(Shared::new(items));
     v.checked_text()?;
     Ok(v)
 }
@@ -93,7 +94,7 @@ mod tests {
         let full = Str("🦀".repeat(MAX_BYTES / 4));
         let mut nested = Null;
         for _ in 0..64 {
-            nested = List(Rc::new(vec![nested]));
+            nested = List(Shared::new(vec![nested]));
         }
         let mut stack = vec![full.clone(), nested.clone()];
         assert_eq!(join(&mut stack, 2), Err(LIMIT.into()));
@@ -106,7 +107,7 @@ mod tests {
             (full.clone(), "KS_VALUE_LIMIT"),
             (Money("BAD".into(), 1), "KS_CURRENCY"),
         ] {
-            let mut stack = vec![Int(7), full.clone(), List(Rc::new(vec![item]))];
+            let mut stack = vec![Int(7), full.clone(), List(Shared::new(vec![item]))];
             assert_eq!(join(&mut stack, 2), Err(error.into()));
             assert_eq!(stack, [Int(7)]);
         }

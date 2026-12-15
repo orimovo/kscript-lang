@@ -43,15 +43,30 @@ impl State {
     }
 }
 
-fn launch(slots: usize) {
+fn execute(slots: usize) -> Result<String, (String, (usize, usize))> {
     let mut state = State {
         locals: vec![Val::Null; slots], stack: Vec::with_capacity(32),
         output: String::new(), depth: 0, remaining: runtime::STEPS, location: (0, 0)
     };
-    match f0(&mut state, 0) {
-        Ok(()) => print!("{}", state.output),
-        Err(code) => {
-            eprintln!("{code} (function {}, instruction {})", state.location.0, state.location.1);
+    f0(&mut state, 0).map_err(|code| (code, state.location))?;
+    Ok(state.output)
+}
+
+fn launch(slots: usize) {
+    let result = if std::env::args_os().nth(1).is_some_and(|arg| arg == "--gc-stats") {
+        let (result, stats) = gc::measure(|| execute(slots));
+        eprintln!(
+            r#"{{"gc":{{"strategy":"referenceCounting","created":{},"reclaimed":{},"peakLive":{},"live":{}}}}}"#,
+            stats.created, stats.reclaimed, stats.peak_live, stats.live()
+        );
+        result
+    } else {
+        execute(slots)
+    };
+    match result {
+        Ok(output) => print!("{output}"),
+        Err((code, (function, pc))) => {
+            eprintln!("{code} (function {function}, instruction {pc})");
             std::process::exit(3)
         }
     }

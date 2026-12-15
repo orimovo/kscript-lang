@@ -4,6 +4,10 @@ Update [progress](PROGRESS.md) with verified changes, gaps and reproducible chec
 
 For performance work, read [SUGGESTIONS.md](SUGGESTIONS.md) for measured experiments, limitations and regression cases. Check the current implementation before using a suggestion.
 
+## Coordinate across checkouts
+
+Read the [shared scratch pad](SCRATCHPAD.md) before parallel work. Check for overlapping edits and record new, reproducible cross-cutting findings there. Include the relevant test or revision, outstanding checks and handoff owner. Preserve other contributors' entries. Close findings when verified and update [the suggestion tracker](SUGGESTIONS.md#implementation-status) when a proposal changes status. Keep long-term decisions in the design chapters.
+
 ## Follow the design
 
 - Preserve [native types](docs/native-types.md), their text compatibility, refinements and typed operations. Follow the [call grammar](docs/language.md) for properties, arrow methods, camelCase, named alternatives, optional parameters and flags. Carry these rules into diagnostics, completion and migration tests.

@@ -11,6 +11,7 @@ pub fn emit(program: &Program) -> crate::Result<String> {
     );
     for (name, code) in [
         ("email", include_str!("email.rs")),
+        ("gc", include_str!("gc.rs")),
         ("values", include_str!("values.rs")),
         ("runtime", include_str!("runtime.rs")),
     ] {

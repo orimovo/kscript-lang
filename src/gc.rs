@@ -1,0 +1,102 @@
+// Immutable lists and maps can only point to older values, so reference
+// counting collects their entire graph. A shared object has no mutable API.
+use std::{cell::Cell, ops::Deref, rc::Rc};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shared<T>(Rc<Object<T>>);
+
+#[derive(Debug, PartialEq)]
+struct Object<T>(T);
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Self {
+        let handle = Self(Rc::new(Object(value)));
+        record(|stats| {
+            stats.created += 1;
+            stats.peak_live = stats.peak_live.max(stats.live());
+        });
+        handle
+    }
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0.0
+    }
+}
+
+// Runs once per object, regardless of how many locals alias the handle.
+impl<T> Drop for Object<T> {
+    fn drop(&mut self) {
+        record(|stats| stats.reclaimed += 1);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Stats {
+    pub created: u64,
+    pub reclaimed: u64,
+    pub peak_live: u64,
+}
+
+impl Stats {
+    pub fn live(self) -> u64 {
+        self.created - self.reclaimed
+    }
+}
+
+thread_local! {
+    static ACTIVE: Cell<Option<Stats>> = const { Cell::new(None) };
+}
+
+fn record(change: impl FnOnce(&mut Stats)) {
+    ACTIVE.with(|cell| {
+        if let Some(mut stats) = cell.get() {
+            change(&mut stats);
+            cell.set(Some(stats));
+        }
+    });
+}
+
+// Profile one isolated execution on its own thread. Compiled programs hold
+// no Shared values. Only output text or diagnostics may leave this boundary.
+pub(crate) fn measure<E>(
+    execute: impl FnOnce() -> Result<String, E>,
+) -> (Result<String, E>, Stats) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            ACTIVE.set(None);
+        }
+    }
+    assert!(ACTIVE.get().is_none(), "nested GC profiling");
+    ACTIVE.set(Some(Stats::default()));
+    let _reset = Reset;
+    let result = execute();
+    (result, ACTIVE.get().unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aliases_keep_children_alive_and_runs_are_isolated() {
+        for _ in 0..2 {
+            let (_, stats) = measure::<()>(|| {
+                let child = Shared::new(7);
+                let parent = Shared::new(vec![child.clone(), child.clone()]);
+                drop(child);
+                assert_eq!(ACTIVE.get().unwrap().live(), 2);
+                let saved = parent[0].clone();
+                drop(parent);
+                assert_eq!(ACTIVE.get().unwrap().live(), 1);
+                assert_eq!(*saved, 7);
+                Err(())
+            });
+            assert_eq!((stats.created, stats.peak_live, stats.reclaimed), (2, 2, 2));
+            assert!(ACTIVE.get().is_none());
+        }
+    }
+}
