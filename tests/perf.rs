@@ -57,6 +57,57 @@ impl Drop for Script {
 }
 
 #[test]
+fn text_parts_preserve_unicode_and_aliased_indexed_values() {
+    let script = Script::new(
+        r#"
+let rows = ["🧭|é|尾", "a longer shared string|🧭🐱|tail"]
+let i = 1
+let item = rows[i]
+let sep = "|"
+assert(item->after(sep)->before(sep) == "🧭🐱")
+assert(item->after(sep, true) == "tail")
+assert(item->before(sep, true) == "a longer shared string|🧭🐱")
+assert(rows[0]->after("🧭|")->before("|") == "é")
+assert(item->after("🧭") == "🐱|tail")
+assert(item->before("", true) == item and item->after("missing") == item)
+assert("aaa"->after("aa") == "a" and "aaa"->before("aa", true) == "a")
+assert("x|"->after("|") == "" and "|x"->before("|") == "")
+let fields = { name: item }
+let key = "name"
+assert(fields[key] == rows[i] and rows[i] == "a longer shared string|🧭🐱|tail")
+let other = ["zero", "one"]
+assert((i == 1 ? rows : other)[i] == item)
+assert((i == 0 ? rows : other)[i] == "one")
+let text = rows[0]
+assert(text[i] == "|")
+echo rows[i]
+"#,
+    );
+    let expected = "a longer shared string|🧭🐱|tail";
+    assert_eq!(script.invoke("run", 0)["output"], expected);
+    assert_eq!(script.native(0).stdout, format!("{expected}\n").as_bytes());
+}
+
+#[test]
+fn borrowed_index_preserves_the_failing_instruction() {
+    let script = Script::new("let xs = [1]\nlet i = -1\necho xs[i]");
+    let error = script.invoke("run", 3);
+    assert_eq!(error["code"], "KS_INDEX");
+    let code = script.invoke("bytecode", 0);
+    let index = &code["bodies"][0]["instructions"][8];
+    assert_eq!(index["op"], "Index");
+    assert_eq!(error["start"], index["start"]);
+    assert_eq!(error["end"], index["end"]);
+    let generated = script.invoke("emit-rust", 0);
+    let source = generated["source"].as_str().unwrap();
+    assert!(source.contains("s.tick_at(0,7,1)?;"));
+    assert!(source.contains("s.tick_at(0,8,2)?;"));
+    let out = script.native(3);
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, b"KS_INDEX (function 0, instruction 8)\n");
+}
+
+#[test]
 fn scalar_calls_honor_argument_layout_and_fall_back_at_branches_and_effects() {
     let script = Script::new(
         r#"

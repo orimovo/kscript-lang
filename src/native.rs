@@ -126,6 +126,16 @@ pub fn emit(program: &Program) -> crate::Result<String> {
             if let Some((code, end)) = scalar_assignment(program, id, pc, &blocks) {
                 source.push_str(&code);
                 pc = end + 1;
+            } else if let [Op::Load(receiver), Op::Load(index), Op::Index, ..] = &body.ops[pc..]
+                && blocks.range(pc + 1..=pc + 2).next().is_none()
+            {
+                // Index only borrows its operands. Keep both virtual loads
+                // visible to the fuel, deadline and stack checks.
+                writeln!(source, "s.tick({id},{pc})?;").unwrap();
+                writeln!(source, "s.tick_at({id},{},1)?;", pc + 1).unwrap();
+                writeln!(source, "s.tick_at({id},{},2)?;", pc + 2).unwrap();
+                writeln!(source, "{{let value=s.locals[base+{receiver}].index(&s.locals[base+{index}])?; s.stack.push(value);}}").unwrap();
+                pc += 3;
             } else {
                 writeln!(source, "s.tick({id},{pc})?;").unwrap();
                 if matches!(op, Op::LocalField(..)) {

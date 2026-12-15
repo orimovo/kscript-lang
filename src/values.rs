@@ -288,6 +288,32 @@ impl Text {
     fn as_str(&self) -> &str {
         self
     }
+
+    fn part(self, separator: &Text, before: bool, last: bool) -> Self {
+        let text = self.as_str();
+        let found = match separator.as_bytes() {
+            [] => None,
+            // A one-byte UTF-8 separator is ASCII. Use the character
+            // searcher instead of preparing a substring search.
+            [b] if last => text.rfind(char::from(*b)),
+            [b] => text.find(char::from(*b)),
+            _ if last => text.rfind(separator.as_str()),
+            _ => text.find(separator.as_str()),
+        };
+        let Some(at) = found else {
+            return self;
+        };
+        let range = if before {
+            0..at
+        } else {
+            at + separator.as_bytes().len()..text.len()
+        };
+        match self.0 {
+            // A slice of a literal has the same lifetime as the literal.
+            Storage::Static(s) => Self::literal(&s[range]),
+            _ => Self::from(&text[range]),
+        }
+    }
 }
 
 impl std::ops::Deref for Text {
@@ -1013,6 +1039,10 @@ impl Val {
             (Float(n), "ceil", _) => finite(n.ceil()),
             (Email(s) | Handle(s), _, _) => Str(s.into()).method(name, args),
             (Uuid(s), _, _) => Str(s).method(name, args),
+            (Str(s), "before" | "after", [Str(t)] | [Str(t), Bool(_)]) => {
+                let last = matches!(args.get(1), Some(Bool(true)));
+                Ok(Str(s.part(t, name == "before", last)))
+            }
             (Str(s), _, _) => text_method(s, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
             (Map(xs), _, _) => map_method(&xs, name, args),
@@ -1246,19 +1276,6 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             "no" | "n" | "false" | "0" | "off" | "" => Ok(Bool(false)),
             _ => Err("KS_TYPE".into()),
         },
-        ("before" | "after", [Str(t)] | [Str(t), Bool(_)]) => {
-            let part = if args.get(1) == Some(&Bool(true)) {
-                s.rsplit_once(t.as_str())
-            } else {
-                s.split_once(t.as_str())
-            };
-            match part {
-                Some((left, right)) if !t.is_empty() => {
-                    Ok(Str(if name == "before" { left } else { right }.into()))
-                }
-                _ => Ok(Str(s)),
-            }
-        }
         (
             "startsWith" | "endsWith" | "contains" | "indexOf",
             [Str(t)] | [Str(t), Bool(_)] | [Str(t), Bool(_), Bool(_)],
