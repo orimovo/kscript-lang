@@ -1,0 +1,40 @@
+# KScript
+
+KScript should let someone automate a folder, build an API and ship a desktop application using the same language. The design starts with values that understand their domain, calls that read clearly and a compiler that catches mistakes early.
+
+**Planning repository.** These documents describe the next generation of [KScript](https://github.com/orimovo/kscript). Examples show proposed syntax unless marked as existing. No compiler, CI workflow or release has been delivered here yet.
+
+```kscript
+let contact: email = "Joan@Example.COM"
+echo contact.domain
+let destination: filePath = "/backup"
+folder->copy(to: destination, recursive, not overwrite)
+```
+
+Here `folder` is a folder supplied by the caller. A valid destination still needs write permission.
+
+## Read the plan
+
+| Document | Question it answers |
+| --- | --- |
+| [Language and calls](docs/language.md) | What stays familiar and which changes break existing scripts? |
+| [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
+| [Compiler and platforms](docs/compiler.md) | How will scripts and native executables share semantics? |
+| [Packages](docs/packages.md) | How does an author publish one small, explicit API? |
+| [Security](docs/security.md) | What may each dependency do and how do we prove the limits hold? |
+| [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
+| [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
+| [Performance](docs/performance.md) | How will we compare with Go, PHP and current KScript? |
+| [Delivery and migration](docs/roadmap.md) | What gets built first and when can an existing project switch? |
+
+## Decision record
+
+| Status | Direction |
+| --- | --- |
+| Preserve | Native types and refinements, meaningful literals, property access with `.`, operations with `->`, optional arguments, named alternatives and bare flags. |
+| Design baseline | Use camelCase for new APIs. Remove mandatory variable and function sigils while retaining handle literals. Require migration tooling and ambiguity tests before freezing the grammar. |
+| Required from the first change | Fast checks, reproducible builds, secure package boundaries and a regression test for every confirmed defect. |
+| Prototype first | Rust frontend, typed intermediate representation, bytecode VM and LLVM backend. Measure against the C# implementation before committing to replacement. |
+| Open | Memory management, unquoted paths, error propagation, platform minimums, extension isolation technology and compatibility period. |
+
+Start with [milestone 0](docs/roadmap.md). Keep the existing implementation available throughout migration. For each decision that changes observable behaviour, record the old behaviour, new rule, example, migration and test in the relevant chapter.

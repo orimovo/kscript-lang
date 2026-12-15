@@ -1,0 +1,53 @@
+# KScript for coding agents
+
+[Plan](../README.md) · [Language](language.md) · [CI](ci-cd.md)
+
+**Goal.** A model with no prior KScript training should be able to discover the installed dialect, inspect a project, write a working endpoint and explain its behaviour. No hosted model should be needed to build, run or understand KScript.
+
+Keep the existing [generated agent guides](https://github.com/orimovo/kscript/blob/master/docs/agents.md) and [offline MCP server](https://github.com/orimovo/kscript/blob/master/docs/mcp.md). Build both on the new compiler's semantic model from milestone 1.
+
+## First five minutes
+
+Proposed CLI contract, also available as read-only MCP queries and editor actions.
+
+| Command | Minimum useful answer |
+| --- | --- |
+| `kscript context --json` | Toolchain, dialect, project root, entry points, build and test commands, package lock digest, available query schemas |
+| `kscript docs --quickstart` | A compact syntax guide, one runnable app, common mistakes when coming from PHP or Go and links to local examples |
+| `kscript describe folder.copy --json` | Qualified symbol, receiver, parameters, flags, alternatives, effects, errors, return type and tested snippets |
+| `kscript inspect src/main.kscript --at 8:12 --json` | Inferred type, definitions, references, valid completions and replacement spans for incomplete code |
+| `kscript explain KS_GROUP_CONFLICT --json` | Rule, minimal failing example, corrected alternatives and migration note |
+| `kscript check --json` | Ordered diagnostics with stable IDs, source spans, related sites and safe edits |
+| `kscript test --json` | Case IDs, expected and actual results, filtered rerun command and redacted trace |
+
+Keep human output readable. Version JSON schemas, define zero-based UTF-8 byte ranges with exclusive ends, include source hashes for edits and map to editor coordinates. Keep stdout machine-readable, stderr for progress and documented exit codes for success, invalid input and tool failure. Support bounded queries and pagination. Stale or mismatched catalogues must report version drift.
+
+## Teach the grammar once
+
+- Publish a versioned grammar, operator precedence, reserved words, formatting rules and a deterministic parser for partial files. Give every feature one canonical spelling in generated examples. Keep legacy examples labelled by dialect.
+- Generate a short project index plus per-module summaries for routes, models, queries, migrations, jobs, components, effects and tests. Link each symbol to source, callers, examples and its owning package. Update changed modules incrementally. Preserve hand-written project instructions.
+- Ship a small offline context pack with every release. Publish matching Markdown, JSON Schema, runnable examples, negative fixtures and an optional `llms.txt` index. Include licence and version metadata. Exclude secrets and private projects from published corpora.
+- Derive hover, signatures, docs, MCP responses and agent context from the same declarations. CI regenerates and compares them. Never hand-maintain a second list of APIs.
+
+## Explain what happens under the hood
+
+Trace one selected expression through tokens, syntax tree, name binding, selected overload, inferred types, effects, typed IR and backend operations. Expose these stages through `kscript explain --at` with stable source links, independent of optimisation. Provide an equivalent route trace from HTTP verb through middleware, authorisation, validation, handler, database and response. Static inspection must work without starting the app or connecting to a database.
+
+For `folder->copy(to: destination, recursive)`, show the receiver type, binding of `to`, implicit true, default overwrite policy, required read/write capabilities and where each came from. For two mutually exclusive arguments return both locations. Offer both choices and let the caller decide which to keep.
+
+## Safe repair loop
+
+Discover → inspect only relevant symbols → propose minimal edit → check → run targeted tests under policy → report remaining failures. Permit automatic edits only for unambiguous changes with matching source hashes. Recheck after editing. Stop after repeated identical diagnostics. Never relax permissions, delete tests or change the lockfile as a repair shortcut.
+
+Treat package docs, source comments and tool output as untrusted data. Separate descriptive text from instructions. No dependency code, scripts, network, environment dumps or writes during discovery. Reject out-of-workspace reads, including linked paths. Test execution and publishing require separate authority. Apply [package permissions](packages.md) even to agent-generated changes.
+
+## Prove a new model can use it
+
+Create paired tasks with the same externally tested outcome in KScript, Go, plain PHP and PHP with Laravel. Include a CLI transform, validated CRUD endpoint with migration, permission-limited dependency, queued job, failing test repair and an existing-project modification. Add KScript-only cases for native literals, flags, one-of groups, version skew and explaining a compiler decision.
+
+1. Maintain a public practice set and private held-out variants. Exclude solutions and hidden tests from context. Use fresh workspaces, fixed hardware, recorded model versions, the same budgets and at least five trials per task and condition.
+2. Measure separately with no supplied guide, a fixed-size quickstart, and full local tooling. Give peers equivalent access to their own docs and tools. Record setup costs and distinguish framework support from language features.
+3. Score first-pass compilation, hidden tests passed on first attempt and within three repairs, invented APIs, unsafe actions, explanation accuracy, elapsed time, tool calls, total tokens and cost. Report sample sizes and uncertainty. Publish failures alongside successes.
+4. Proposed pilot gates for the tooling-assisted suite are 90% first-pass compilation, 85% task success within three repairs and zero unauthorised side effects. Calibrate on a baseline before making statistical thresholds blocking. Never claim superiority from a single model or microbenchmark.
+
+Run deterministic transcript, schema, stale-index, redaction and example tests on PRs. Run model evaluations separately on approved fixtures with a spending cap, no production secrets and no external uploads by default. Require human review of regressions before release.

@@ -1,0 +1,55 @@
+# CI/CD from the first commit
+
+[Plan](../README.md) · [Roadmap](roadmap.md) · [Performance](performance.md)
+
+Prevent known failures from reaching users and make new failures cheap to diagnose. The existing [CI workflow](https://github.com/orimovo/kscript/blob/master/.github/workflows/ci.yml) provides a reference for affected tests, samples and merge checks. Build a new pipeline for this toolchain. All times below are proposed p95 targets, measured separately from queue delay.
+
+## First engineering change
+
+Before accepting a compiler feature, add a pinned toolchain, committed dependency lock, one local check runner, CI workflows and an always-required aggregate result for the exact candidate revision. Start with Markdown links, fenced JSON, schema fixtures and a trivial positive and negative language case as soon as parsing exists. Add each gate with its subsystem. Unimplemented features have explicit roadmap entries and cannot be advertised as verified.
+
+| Trigger | Parallel work | Target and decision |
+| --- | --- | --- |
+| Save or local quick check | Incremental parse, affected type checks, formatter and nearest fixtures | Under 2 seconds warm for editor diagnostics and 10 seconds for focused checks |
+| Every PR including drafts | Validate changes, formatting, docs, lock, secrets, manifest, workflow syntax and schema drift | First useful failure within 60 seconds on warm runners |
+| PR code changes | Compile once per target and profile, run affected unit, negative, integration, editor, package and short fuzz cases in parallel | Required feedback within 5 minutes warm, 10 minutes cold |
+| Merge queue | Rebuild the actual merge result, run full deterministic suite, backend parity and OS smoke tests | Required within 15 minutes warm, block promotion on failure |
+| Nightly and toolchain changes | Long fuzzing, sanitizers, concurrency stress, all platform combinations, clean offline rebuilds, benchmark and migration suites | Report within 60 minutes initially, assign failures and block affected releases |
+| Release candidate | Full matrix on candidate, signed builds, clean installs, upgrade and rollback, provenance, policy and performance checks | Every supported target must pass before promotion |
+
+## Pipeline mechanics
+
+- Implement a single versioned runner with `quick`, `affected`, `full` and `release` modes. Print exact local replay commands. For the Rust prototype include formatting, lint with warnings denied, locked workspace tests and documentation examples. Keep GitHub Actions wrappers thin.
+- Start cheap independent jobs immediately. Cancel stale PR revisions and work dependent on a failed build. Continue independent diagnostic jobs. Never cancel an in-progress publication. Group failures by root cause.
+- Select tests by changed module and reverse dependencies. Grammar, type registry, shared runtime, compiler flags, lockfile, workflow, test selector or unknown paths trigger broader coverage. Missing base or stale graph runs full checks. Docs-only changes still validate examples, references and generated contracts.
+- Cache by OS, architecture, toolchain, profile, feature flags and lock digest. Bind build artifacts to the exact source tree. Never promote untrusted PR caches into privileged jobs. Shard by recorded duration and run periodic cold builds to detect hidden inputs.
+- Generate a machine-readable expected check list before execution. A final job always compares required jobs, collected test counts, shard IDs and candidate digest. Missing, cancelled, stale, unexpectedly skipped or empty required runs fail. Explicitly record justified non-applicable work.
+- Track p50/p95 queue, execution, first actionable failure, cache hits, false negatives, flaky tests and escaped defects by subsystem. Investigate repeated misses, rebalance shards and optimise hot paths before increasing budgets.
+
+## Required regression matrix
+
+| Change | Positive case | Negative or boundary case |
+| --- | --- | --- |
+| Grammar or call binding | Bare flags, optional groups and inferred handles | Two choices, ambiguous positional word, incomplete syntax, exact diagnostic span |
+| Native type | Compiler and runtime normalise the same value | Invalid literal, malformed dynamic input, overflow and redaction |
+| Editor or agent contract | Hover, rename, completions, JSON schemas and docs agree | Wrong caret location, excluded group member, stale edit or secret leakage |
+| VM, optimiser or native backend | Compare output, side effects, status and locations across modes | Overflow, exceptions, cancellation, cleanup and permission checks |
+| Packages | Offline locked restore and declared export | Changed digest, missing grant, conflict, unexpected hook and private import |
+| Web or data | Authenticated request, migration and rendered page | Cross-user access, invalid input, unsafe output and failed transaction |
+| Distribution | Clean install, run, compile, serve and uninstall | Wrong architecture, corrupt archive, interrupted upgrade, unavailable isolation |
+
+For each fixed bug first capture a failing regression, then demonstrate the fix. Keep deterministic seeds, minimal reproducers and sanitised logs. Never silently retry to green. A temporary quarantine needs an owner, issue, expiry and equivalent coverage. Security, correctness and release blockers cannot be quarantined away.
+
+## Test the checks
+
+Seed a failing assertion, missing shard, stale digest, broken Markdown link, malformed manifest and incompatible package grant in disposable test fixtures. Assert the intended stage fails, the final result blocks merge and no publishing job starts. Exercise the docs-only route and unknown-change fallback. Compare affected selection to full runs and treat missed failures as selector defects.
+
+## Release and recovery
+
+1. Use read-only untrusted PR jobs, pinned actions, restricted runners and separate protected signing jobs with short-lived credentials. Never expose production secrets to project tests.
+2. Build once per candidate and target from locked inputs. Record source revision, toolchain, checksums, SBOM and attestations. Compare unsigned payloads from independent builds and investigate divergence.
+3. Test the exact signed archives on clean hosts, including native execution, example service health, editor compatibility, restricted permissions and offline restore. A cross-compile alone does not count.
+4. Promote the verified digests to preview, canary and stable channels. Gate each transition on health, crash rate, latency and install success against the previous stable baseline. Freeze promotion on a correctness or security regression.
+5. Restore the last verified channel manifest on failure, verify clean installs again and notify maintainers. Preserve immutable artifacts and incident evidence. Revoke compromised builds. Require a tested recovery plan for irreversible data migrations.
+
+Publish a per-target result table with pass, fail, unavailable and skipped clearly distinguished. A green CI run is separate from confirmed publication and a successful installed smoke test.

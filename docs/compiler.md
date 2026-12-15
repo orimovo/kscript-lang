@@ -1,0 +1,59 @@
+# Compiler, applications and platform support
+
+[Plan](../README.md) · [Performance](performance.md) · [Security](security.md)
+
+## Starting point
+
+The C# implementation already has an interpreter, [optimised execution paths](https://github.com/orimovo/kscript/blob/master/KScript.Core/Runtime/FastBlocks.cs) and a native host. Existing [compile](https://github.com/orimovo/kscript/blob/master/docs/compile.md) distributes a reduced host with application inputs. Measure startup, sustained execution and packaging independently. Preserve the existing implementation as the compatibility oracle for unchanged semantics.
+
+## Proposed pipeline
+
+```text
+Source → tokens → syntax tree → binding → types and effects → typed IR
+                    ↓                         ↓                   ↓
+             formatter and LSP        docs and agents       verified optimiser
+                                                              ├─ bytecode VM
+                                                              └─ LLVM → executable
+```
+
+Prototype Rust for the compiler and runtime. Compare against improving the current engine on the same workloads. Decide after measuring cold builds, incremental feedback, executable size, runtime cost, portability and maintenance. Keep LLVM out of the basic script execution path.
+
+| Boundary | Contract |
+| --- | --- |
+| Frontend | Preserve trivia and source spans, recover from incomplete input, resolve imports deterministically and disambiguate literals by expected type. |
+| Semantic model | One binder for overloads, flags, groups and scoped extensions. Record nullability, effects, error paths, symbols and source maps. |
+| Typed intermediate representation | Explicit control flow, checks, calls, cleanup and capability operations. Verify invariants before and after each optimisation. |
+| Bytecode | Versioned format, validated instructions, bounds, stack shapes and resource quotas. Reject incompatible caches safely. |
+| Native backend | Lower identical semantics with debug locations and verified host interfaces. Differential tests include errors and external effects. |
+| Runtime | Shared value semantics, task scheduler, allocators and checked OS adapters. Ship only reachable modules and explicitly selected assets. |
+
+Evaluate escape analysis, unboxed scalars, specialised collections and inlining against measured bottlenecks. Prototype reference counting with cycle handling versus tracing collection for long-lived web graphs. Measure pause time, peak memory and throughput. Decide ownership of shared mutable state before enabling parallel execution. Resource lifetime must be deterministic even when memory reclamation is deferred.
+
+Prototype structured tasks using `spawn`, `await`, parallel blocks and bounded channels. Define cancellation propagation, deadlines, child completion, backpressure and error aggregation. A request must not leak work after cancellation. Long-lived activities use explicit jobs.
+
+## Platform contract
+
+| OS | x64 | ARM64 | Special cases |
+| --- | --- | --- | --- |
+| Linux | Existing release target | Existing release target | Define libc baseline, test minimal containers and evaluate musl separately |
+| Windows | Existing release target | New target | Paths, Unicode, process semantics, installer and signing |
+| macOS | Existing release target | Existing release target | Intel and Apple Silicon execution, app bundles, signing and notarisation |
+
+The [current release matrix](https://github.com/orimovo/kscript/blob/master/.github/workflows/release.yml) describes build targets. Confirm actual hardware, minimum OS versions, SDK licences, linker availability and native smoke coverage for each. Track compiler host and executable target separately. Add ARM32 and RISC-V only when toolchains, test hardware and support ownership exist. Do not promise every CPU.
+
+Proposed commands include `kscript run`, `check`, `test`, `build --release`, `build --target linux-arm64`, `serve`, `fmt`, `lint`, `bench`, `profile`, `docs`, `agents` and `mcp`. Bundle no external KScript or .NET installation requirement for native outputs. Document OS libraries, certificates, assets and desktop resources explicitly.
+
+## The application experience
+
+Use a small core, versioned standard modules and optional first-party framework packages. A new project should go from one script to a deployable service without a separate application language.
+
+| Layer | First useful workflow | Acceptance |
+| --- | --- | --- |
+| CLI | Parse typed arguments, transform files and print a result | Portable paths, useful diagnostics, cancellation and meaningful exit status |
+| HTTP | Typed routes, request decoding, middleware, JSON, errors and streaming | One health route and an authenticated resource with deadlines |
+| Data | Typed queries, migrations, schema checks, transactions and test fixtures | Bound values, reversible sample migration and rollback on error |
+| Application | Authentication, policies, mail, cache, queues, scheduling and storage | Register a user, enqueue an idempotent job and test with a fake provider |
+| UI | Templates, scoped component state, live updates and desktop adapters | Accessible counter, validated form and state isolation across users |
+| Operations | Config, structured logs, tracing, metrics and deployment providers | Trace request to query and job without exposing credentials |
+
+Use a reference app for a team issue tracker. A user creates a typed ticket, another team cannot read it, a worker sends one notification, and live views update. Run the same acceptance suite in development and from a packaged binary. Keep database drivers, UI and deployment tools out of a CLI that never imports them.

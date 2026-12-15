@@ -1,0 +1,76 @@
+# Language and calls
+
+[Plan](../README.md) · [Native types](native-types.md)
+
+## Keep the distinction between data and operations
+
+```kscript
+let domain = user.email.domain
+let names = users
+    ->filter(.active)
+    ->sortBy(.createdAt, descending)
+    ->map(.name)
+```
+
+A dot reads a property. An arrow calls a method. Retain shorthand callbacks such as `.active` and `->trim()`. The punctuation communicates intent and carries no performance target.
+
+## Naming and bindings
+
+| Existing idiom | Proposed spelling |
+| --- | --- |
+| `$user.first_name` | `user.firstName` |
+| `@get_user($id)` | `getUser(id)` |
+| `$value->to_string()` | `value->toString()` |
+| `file_path`, `one_of` | `filePath`, `oneOf` for the type refinement rule |
+| `@Joan` as a handle | `@Joan` |
+
+Use lower camelCase for bindings, constants, labels, enum values, methods and functions. Use PascalCase for declared types, enums and components. Preserve external spellings for JSON, environment keys, database columns and public protocols. Keep `.kscript` readable. Evaluate `.ks` as an additional extension after checking editor and OS conflicts.
+
+Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Decide collection mutation separately. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
+
+## Calls are a language feature
+
+Preserve the [existing binder semantics](https://github.com/orimovo/kscript/blob/master/docs/language.md) for user functions, built-ins, extensions and components. Example signature sketches omit bodies.
+
+```kscript
+fn copy(to: filePath, recursive?: bool, overwrite: bool = false)
+fn updateUser(add|remove: User)
+fn findUser(id: int | email: email | username: handle)
+fn schedule(task: Task, (at: datetime | after: duration)?)
+fn send(to: email, (text: string | template: Template), now|later?: bool)
+```
+
+| Form | Rule |
+| --- | --- |
+| `to: filePath` | Required parameter. Support positional arguments before named arguments where the signature permits. |
+| `recursive?: bool` | Optional flag. Omission is distinct from an explicit false unless a default applies. |
+| `overwrite: bool = false` | Apply the default only when omitted. |
+| `add\|remove: User` | Exactly one named choice of the same type. |
+| `id: int \| email: email` | Exactly one named choice with different types. Parenthesise alongside other parameters. |
+| `at\|after?: date` or `(at: datetime \| after: duration)?` | Zero or one named choice. |
+| `id: int\|uuid` | One parameter accepting a union of value types. |
+
+A group has no per-member defaults. Preserve the current rule that null or false counts as absent **within a group** and missing members are null in the body. Check dynamic cardinality at runtime. A native type's `oneOf` restricts values and is separate from these parameter groups.
+
+```kscript
+folder->copy(to: "/dir", recursive)
+folder->copy(to: destination, not recursive, overwrite)
+folder->copy(to: destination, recursive: config.recursive)
+findUser(username: @Kyle)
+schedule(task)
+schedule(task, after: 30m)
+```
+
+The desired shorthand `folder->copy(to: /dir, recursive)` needs a grammar test against division, regex literals, spaces and Windows paths. Keep quoted paths portable. Today's file API includes `->copy_to(path)`. The folder example proposes a new API, beyond a case rename.
+
+**Ambiguity to resolve before removing sigils.** With a local named `recursive`, a bare word could be a value, flag or enum. Prefer the declared flag after a named argument. Require `recursive: recursive` to pass the variable there. Reject ambiguous positional overloads with a suggested labelled form. Never silently reinterpret migrated code.
+
+### Acceptance examples
+
+- Reject `findUser()`, two choices, positional group members, duplicate labels, unknown flags and incompatible values. Highlight the offending token and offer remaining valid choices.
+- Accept omitted optional groups, explicit false and dynamic flags. Test missing, null and false independently.
+- After `schedule(task, at: when, ▏)`, hide both alternatives. Test caret positions before and after commas, replacement spans, inserted text, hover, signature help and no suggestions inside comments or strings.
+
+## Other proposals to prototype
+
+Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Prototype typed failures with `T!`, propagation and `catch`. Reserve `??` for absence so failures cannot disappear into a default. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
