@@ -35,6 +35,11 @@ class InstallSmoke(unittest.TestCase):
         name = dist.archive_name(prod).replace("kscript-", "kscript-setup-")
         return DIST / (name.removesuffix(".zip") + dist.EXE)
 
+    def test_release_upload_contains_only_archives_and_installers(self):
+        expected = {DIST / dist.archive_name(prod) for prod in (False, True)}
+        expected.update(self.asset(prod) for prod in (False, True))
+        self.assertEqual(set(DIST.glob("kscript-*")), expected)
+
     def invoke(self, *args, ok=True, error=None):
         result = subprocess.run(args, cwd=self.home, env=self.env,
                                 timeout=40, capture_output=True)

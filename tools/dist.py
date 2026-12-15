@@ -119,7 +119,13 @@ def setup(bin_dir, dest, production):
         # Staging tests launch fresh executables. A parallel fork can briefly
         # inherit another test's open writer and make exec fail with ETXTBSY.
         subprocess.run([test, "--test-threads=1"], env=env, check=True, timeout=90)
-    subprocess.run([*flags, "-Copt-level=s", "-Cstrip=symbols", "-o", dest], env=env, check=True)
+    # MSVC can emit a neighbouring PDB even when symbols are stripped.
+    # Stage on the same filesystem and promote only the installer.
+    with tempfile.TemporaryDirectory(dir=dest.parent) as directory:
+        installer = Path(directory) / dest.name
+        subprocess.run([*flags, "-Copt-level=s", "-Cstrip=symbols", "-o", installer],
+                       env=env, check=True)
+        installer.replace(dest)
     print(f"{sha256(dest.read_bytes()).hexdigest()}  {dest.name}")
 
 
