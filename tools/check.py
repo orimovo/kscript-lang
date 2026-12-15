@@ -7,6 +7,8 @@ import subprocess
 import sys
 import unittest
 
+import parity
+
 ROOT = Path(__file__).resolve().parents[1]
 CASES = {
     "email": (0, "example.com"),
@@ -73,7 +75,12 @@ def check_reference(binary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="Path to the original KScript executable")
+    parser.add_argument("--kscript", type=Path, help="New binary for the three-way parity run")
+    parser.add_argument("--reference-tree", type=Path, help="Pinned C# source root for --kscript")
     args = parser.parse_args()
+    if (args.kscript or args.reference_tree) and not (args.kscript and args.reference_tree and args.reference):
+        parser.error("The parity suite needs --reference, --reference-tree and --kscript together")
+    parity.cases()
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tools"))
     if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
         return 1
@@ -95,6 +102,8 @@ def main():
     print(f"Checked {len(chapters)+len(documents)} documents and {len(CASES)} fixture registrations")
     if args.reference:
         check_reference(args.reference.resolve())
+        if args.kscript:
+            parity.compare(args.reference_tree.resolve(), args.reference.resolve(), args.kscript.resolve())
     else:
         print("Reference execution skipped. Supply --reference to run it.")
     return 0

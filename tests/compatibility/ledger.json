@@ -50,9 +50,9 @@
     "migration": "Replace public documentation tags with explicit exports. Keep helper functions private."
   },
   "Integer math library": {
-    "status": "deferred",
+    "status": "changed",
     "fixture": "libraries/integer-math/index.kscript",
-    "migration": "Test the original safe integer limits and factorial overflow before porting."
+    "migration": "Use orimovo/integer-math. Compare the 13-line example and six mapped errors. Use factorialText for exact decimal digits above 20! through 170!. Numeric strings need explicit conversion."
   },
   "Application cache library": {
     "status": "deferred",
@@ -83,5 +83,90 @@
     "status": "unsupported",
     "fixture": "KScript.Tests/CompileTests.cs",
     "migration": "Retain compile packaging. Require a separate review before switching to native build."
+  },
+  "Language tour": {
+    "status": "changed",
+    "fixture": "samples/scripts/tour.kscript",
+    "migration": "Migrate the expressions, branches, updates and property reads. Initialise total as a float. The pipeline and IO sections remain open."
+  },
+  "Typed money total": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/native-values.test.kscript",
+    "migration": "The checked money list preserves GBP decimals. Retain the explicit money[] annotation."
+  },
+  "Text and list helpers": {
+    "status": "changed",
+    "fixture": "samples/scripts/tests/language/text-and-collection-helpers.test.kscript",
+    "migration": "before, after, indexOf, common and window are exercised. Use positional booleans for last and ignoreCase. Callback arguments remain open."
+  },
+  "Map updates": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/map-updates.test.kscript",
+    "migration": "For the paired settings example, preserve false and null and return a new map from set and remove. Map iteration order remains a separate migration issue."
+  },
+  "Recursive functions": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/recursion-and-scope.test.kscript",
+    "migration": "The paired tree sum and alternating even and odd calls preserve function-local scope and base case results."
+  },
+  "Loop control": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/control-flow.test.kscript",
+    "migration": "The paired break, continue and while loops retain the original visits."
+  },
+  "Exact whole number sum": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/typed-loops.test.kscript",
+    "migration": "Adding past 2^53 preserves the original exact sum within i64. Arbitrary precision remains open."
+  },
+  "Currency literals": {
+    "status": "changed",
+    "fixture": "samples/scripts/tests/language/money-literals.test.kscript",
+    "migration": "Keep minor units through addition, unary minus and named calls. The currency field returns text. Currency-like enum labels are deferred."
+  },
+  "Arithmetic precedence": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/expression-operators.test.kscript",
+    "migration": "Preserve right-associative powers and bracketed unary minus. Comparison chains still require a separate migration."
+  },
+  "Top-level loop state": {
+    "status": "preserved",
+    "fixture": "samples/scripts/tests/language/fast-loops.test.kscript",
+    "migration": "Preserve string interpolation and augmented assignments. Indexed assignment is outside this fixture."
+  },
+  "Version methods": {
+    "status": "changed",
+    "fixture": "docs/methods/semver.md",
+    "migration": "Use a typed string to construct semver. Bump, compare and range examples agree. Require checked integer components and reject malformed ranges."
+  },
+  "IP properties and containment": {
+    "status": "changed",
+    "fixture": "docs/methods/ip.md",
+    "migration": "Use isPrivate and isLoopback. Use canonical decimal IPv4 or IPv6 without zone IDs."
+  },
+  "Network prefixes": {
+    "status": "preserved",
+    "fixture": "docs/methods/cidr.md",
+    "migration": "Preserve address membership, normalised endpoints, size and prefix on the paired IPv4 example. Iterating a block is deferred."
+  },
+  "Hex conversion": {
+    "status": "changed",
+    "fixture": "docs/methods/hex.md",
+    "migration": "Use toNumber and check that the value fits a signed 64-bit integer. Retain leading zeros in the text."
+  },
+  "HTTP request handling": {
+    "status": "deferred",
+    "fixture": "KScript.Http/HttpServer.cs",
+    "migration": "Keep applications on the original host until a separate HTTP library and matched response tests exist."
+  },
+  "Database operations": {
+    "status": "deferred",
+    "fixture": "KScript.Data/Database.cs",
+    "migration": "Verify transactions, rollback, binding and cancellation in a separate provider."
+  },
+  "Desktop application": {
+    "status": "deferred",
+    "fixture": "samples/scripts/counter.kscript",
+    "migration": "The counter requires a UI package, event callbacks and a supported window host."
   }
 }
