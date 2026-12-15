@@ -4,7 +4,15 @@ Start with the shared Rust formatter. It is the one suggestion below measured in
 
 Read [progress](PROGRESS.md), [compiler design](docs/compiler.md), [security boundaries](docs/security.md) and the [measurement protocol](docs/performance.md) first. These ideas are proposals. Preserve the checked execution model and compare identical work before changing defaults.
 
+## Adding an entry
+
+Use the [required template and evidence rules](CONTRIBUTING.md#adding-a-performance-suggestion). Include status and scope, problem, hypothesis, evidence, reproduction steps, results and limits, and a decision with the next test. Label unmeasured ideas explicitly. Link each measured claim to raw observations and an analysis command. Keep superseded results and explain exclusions.
+
+The [15 December evidence bundle](evidence/2026-12-15/README.md) covers the experiments below. Recalculate the tables with `python3 -B evidence/2026-12-15/verify.py`.
+
 ## 1. Write interpolated values into one bounded string
+
+**Measured in an isolated Rust build.** [Trial patch](evidence/2026-12-15/interpolation.patch) · [Raw samples](evidence/2026-12-15/samples.json) · [Independent rerun on the same host](evidence/2026-12-15/replay-samples.json)
 
 **Milestones 2 and 4.** At `2ed93b37737a7b21e0f0ca57a49947fa4f78805b`, [the VM](src/vm.rs) and [native emitter](src/native.rs) both use [runtime::join](src/runtime.rs). Each operand goes through `checked_text()`, creating an intermediate string that is then copied into the result. [Val::render](src/values.rs) already accepts an output buffer.
 
@@ -40,6 +48,8 @@ Build each copy once. Alternate which copy runs first for 30 pairs. For each inv
 
 ## 2. Reuse prepared PostgreSQL statements per physical connection
 
+**Proposed for Rust.** [Go driver samples](evidence/2026-12-15/http.csv) · [Binary identities and SQL counts](evidence/2026-12-15/runs.json)
+
 **Milestone 5, after the database host interface exists.** A separate Go backend ran the same generated ten-read handler with three database configurations. Each request issued ten sequential, parameterised statements. Four rounds at 16 connections gave these median requests per second.
 
 | Application CPUs | pgx defaults | pgx exec mode | database/sql with lib/pq |
@@ -55,17 +65,23 @@ The first two columns used the same executable. Exec mode also changes wire form
 
 ## 3. Render simple rows directly into escaped output
 
+**Proposed for Rust, milestone 5.** [Go report samples](evidence/2026-12-15/http.csv) in the `improved` suite, path `/report`.
+
 The Go prototype replaced per-row maps and general formatting with a checked column layout and an escaped output buffer. At four and eight CPUs, paired report throughput rose **149.5% and 124.8%** and CPU per request fell **62.1% and 62.7%**. The prototype also changed the result format, so measure those changes separately in Rust.
 
 For a simple, statically known template, resolve field positions once per result layout. Validate names, types and nullability. Escape text before advancing the driver cursor. Cap the output and preserve backpressure. Fall back to normal rendering for unsupported layouts or contexts. Require byte-for-byte tests covering Unicode, quotes, markup characters, nulls, duplicate or reordered columns, empty results and trailing newlines. Test cancellation and late database errors before sending a partial success response.
 
 ## 4. Reuse outbound connections and verify every signed request
 
+**Proposed for Rust, milestone 5.** [Go request samples](evidence/2026-12-15/http.csv) in the `improved` suite, paths `/api/external` and `/api/me`.
+
 The Go follow-up retained more idle connections per upstream. CPU per request fell about 47% while throughput rose only 0.7–1.2% on a delayed upstream. Test connection reuse, handshake counts, deadlines, cancellation and bounded response bodies. Isolate pools by authority and relevant transport settings. Enforce destination and redirect policy on each operation.
 
 Reusing HMAC working state and reducing parsing changed JWT throughput by **−6.5% at four CPUs and +3.1% at eight**. Treat that as inconclusive. Verify signatures, algorithm, expiration and typed claims on every request. Test key changes, wrong signatures, expired tokens and numeric versus string subjects. Avoid caching an authentication decision.
 
 ## 5. Treat interrupted writes as a correctness gate
+
+**Proposed for Rust, milestones 4 and 5.** [Disconnect results](evidence/2026-12-15/disconnects.json) · [SQL statement counts](evidence/2026-12-15/writes.json)
 
 The first Go field run reported zero HTTP errors but left 55 rows. A separate three-burst test found eight new rows in that build, 29 in the second build and zero in a revised build. The revision let an already-started mutation sequence finish within a bounded deadline after client disconnect. A timeout or statement failure can still leave partial effects.
 

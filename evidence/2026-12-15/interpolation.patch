@@ -1,0 +1,21 @@
+--- a/src/runtime.rs
++++ b/src/runtime.rs
+@@ -40,7 +40,17 @@
+ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
+     let mut result = String::new();
+     for v in stack.drain(stack.len() - n..) {
+-        result.push_str(&v.checked_text()?);
++        match &v {
++            Val::Str(s) | Val::Email(s) | Val::Handle(s) | Val::Path(s) => {
++                if s.len() > 1 << 20 { return Err("KS_VALUE_LIMIT".into()); }
++                result.push_str(s);
++            }
++            Val::Int(n) => {
++                use std::fmt::Write;
++                write!(&mut result, "{n}").expect("formatting into String");
++            }
++            _ => result.push_str(&v.checked_text()?),
++        }
+         if result.len() > 1 << 20 {
+             return Err(LIMIT.into());
+         }

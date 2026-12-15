@@ -1,0 +1,7 @@
+{
+ "delete from notes where id = $1": 64,
+ "insert into notes(id,title) values ($1,$2)": 64,
+ "select nextval($1) as id": 64,
+ "select title from notes where id = $1": 64,
+ "update notes set title = $1 where id = $2": 64
+}
