@@ -17,6 +17,7 @@ SQUARE = "333328333350000\n"
 EXPECTED = {
     "startup": "6\n",
     "gc": "2500000000\n",
+    "types": "501475000\n",
     "inline": SQUARE,
     "local": SQUARE,
     "imported": SQUARE,
@@ -24,14 +25,17 @@ EXPECTED = {
     "interpolate": "<li>99999: User 99999</li>\n",
     "mixed": "9999: @joan Joan@example.com 5m GBP 19.50 [1, 2, 3] ✓\n",
 }
-VM = ("inline", "local", "imported", "interpolate", "mixed", "gc")
-NATIVE = ("startup", "imported", "interpolate")
+VM = ("inline", "local", "imported", "interpolate", "mixed", "gc", "types")
+NATIVE = ("startup", "imported", "interpolate", "types")
 HEAP = (*VM, "shop")
 
 
 def fixture(case):
-    return {"startup": "examples/loop.kscript", "shop": "examples/shop/main.kscript"}.get(
-        case, f"examples/bench/{case}.kscript")
+    return {
+        "startup": "examples/loop.kscript",
+        "shop": "examples/shop/main.kscript",
+        "types": "benchmarks/types/main.kscript",
+    }.get(case, f"examples/bench/{case}.kscript")
 
 
 def validate(limits):
@@ -107,7 +111,7 @@ def check_time(label, limit, measure):
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{label} invalid timing")
         rounds.append(value)
-        if i == 0 and value <= limit or i == 1 and value > limit:
+        if (i == 0 and value <= limit) or (i == 1 and value > limit):
             break
     return rounds, sum(v > limit for v in rounds) >= 2
 

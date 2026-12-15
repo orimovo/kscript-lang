@@ -85,6 +85,7 @@ def main():
     documents = [ROOT / name for name in (
         "README.md", "AGENTS.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md", "SCRATCHPAD.md")]
     documents.extend(sorted((ROOT / "evidence").rglob("*.md")))
+    documents.extend(sorted((ROOT / "benchmarks").rglob("*.md")))
     for path in [*documents, *chapters]:
         check_doc(path, ROOT)
         if path in chapters and f"({path.relative_to(ROOT).as_posix()})" not in index:

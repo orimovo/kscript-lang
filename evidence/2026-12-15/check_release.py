@@ -32,6 +32,22 @@ def main():
             heap = formatter[case]["heap"][label]
             print(label, "allocation calls", heap["allocations"] + heap["reallocations"],
                   "bytes", heap["bytes"])
+    types = json.loads((HERE / "refinement-peers.json").read_text())
+    for engine in ("go", "php", "kscript_vm", "kscript_native",
+                   "kscript_vm_repeat", "kscript_native_repeat"):
+        row = types["process"][engine]
+        mid, tail = stats(row["raw_ns"])
+        if (mid, tail) != (row["median_ms"], row["p95_ms"]):
+            raise ValueError(f"types {engine} inconsistent summary")
+        print("types", engine, f"median {mid:.3f} ms, p95 {tail:.3f} ms")
+        if engine in ("kscript_vm", "kscript_native"):
+            repeated = types["process"][engine + "_repeat"]["raw_ns"]
+            change = median(100 * (x / y - 1) for x, y in zip(row["raw_ns"], repeated))
+            if types["median_paired_reuse_change_pct"][engine] != change:
+                raise ValueError(f"types {engine} inconsistent paired change")
+            print(engine, f"paired reuse change {change:+.1f}%")
+    for engine, build in types["build"].items():
+        print("types", engine, "build ms", build["elapsed_ns"] / 1e6)
     for case in ("startup", "square_100000", "square_1000000"):
         for engine in ("go", "php", "kscript_vm", "kscript_native"):
             row = peers["workloads"][case]["process"][engine]

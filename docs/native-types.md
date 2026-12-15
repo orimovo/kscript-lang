@@ -13,6 +13,62 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+## Declare a native refinement today
+
+A refinement adds checks to an existing representation. This example runs in the VM and as a standalone program. It is a shorter version of the [executable example](../examples/refinements.kscript).
+
+```kscript
+type CompanyId with [int] { min: 1 }
+
+type Username with [handle] {
+    min: 3
+    max: 20
+    not: [@admin, @root]
+}
+
+fn label(company: CompanyId, person: Username): string {
+    return "{company}/{person.name}"
+}
+
+let raw = " @Joan "
+let person: Username = raw
+let company: CompanyId = 42
+echo label(company, person)
+```
+
+The output is `42/joan`. The compiler validates the literal `42` and stores an integer. The conversion from `raw` normalises the handle and checks the rules once when that line executes. Calling `label` with those bindings requires no additional validation. In the [instruction listing](compiler.md#running-today), look for one `Refine` instruction and no verification loop in the function.
+
+```mermaid
+flowchart LR
+    L["Literal at a typed boundary"] --> C{"Valid at compile time?"}
+    C -- no --> E["Diagnostic at the literal"]
+    C -- yes --> V["Canonical base value"]
+    I["Dynamic input or transformed value"] --> D{"Runtime validation"}
+    D -- no --> X["Stop with a diagnostic"]
+    D -- yes --> V
+    V --> R{"Same declaration and unchanged value?"}
+    R -- yes --> U["Use directly"]
+    R -- no --> D
+```
+
+| Base | Inclusive min and max | Exclusions |
+| --- | --- | --- |
+| `int` | Signed 64-bit value | Integer literals |
+| `string` | Unicode scalar count | Exact text after conversion to string |
+| `handle` | ASCII name length excluding `@` | Canonical handles, so `@ADMIN` matches `@admin` |
+
+Rules are declarative. Use `not` for literal exclusions. Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. Type names themselves remain local to the file. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation, custom storage and directly exported type names remain planned.
+
+Arithmetic and text transformations produce base values. Assigning them back to a constrained variable triggers validation. A new request, a value read back from storage or text returned by a client must be checked at the receiving boundary. A valid company number carries no proof of membership or access rights. A future UI can use the same declaration for immediate feedback while the server retains its own checks.
+
+```sh
+cargo run --locked -- describe examples/refinements.kscript
+cargo run --locked -- bytecode examples/refinements.kscript
+cargo test --locked --test refinements
+```
+
+The first two commands expose the same normalised descriptors. The [tests](../tests/refinements.rs) check rejection, byte offsets, control flow, compiler folding, reuse, module identity and editor replacements. The [matched workload](performance.md#reusing-validated-types) separates build time from execution. Reusing a checked value saves runtime work. Declaring a type alone carries no compile-time speed guarantee.
+
 ## One declaration for every consumer
 
 Replace duplicated runtime and tooling rules with a versioned type descriptor modelled on the current [native registry](https://github.com/orimovo/kscript/tree/master/KScript.Core/Runtime/Natives). The parser, checker, runtime, optimiser, editor, schema generator and documentation consume that same contract.
@@ -32,6 +88,8 @@ Replace duplicated runtime and tooling rules with a versioned type descriptor mo
 | url, domain, ip, cidr, mac | Canonical round trips, IPv4 and IPv6, malformed ranges, equality and hashing |
 | filePath, slashPath, slug, semver, mime, hex, base64 | Platform separators, encoding failures and representation stability |
 | money, decimal, date, duration, color, country | Minor units, rounding, overflow, directed exchange rates, time boundaries and normalisation |
+
+The following extended validator remains a design example.
 
 ```kscript
 type Username with [handle] {

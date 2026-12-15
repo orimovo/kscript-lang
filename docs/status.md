@@ -51,6 +51,8 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 
 The CLI emits JSON. Exit codes are 0 for success, 2 for invocation or input errors and 3 for diagnostics. Spans use zero-based UTF-8 bytes with exclusive ends. `describe` and the read-only `mcp` stdio resource `kscript://language/calls` share catalogue metadata. Run `cargo run --locked --` before a command when developing from source. A trailing `--locked` on KScript execution requires the application's lock. The Cargo option applies to the Rust toolchain dependencies.
 
+User-defined [native refinements](native-types.md#declare-a-native-refinement-today) support integer, handle and string bases. Use `describe FILE` to inspect their canonical rules. The [example](../examples/refinements.kscript) and [tests](../tests/refinements.rs) cover literal folding, dynamic inputs, reuse and transformations.
+
 ## Milestone 2 copy experiment
 
 ```sh

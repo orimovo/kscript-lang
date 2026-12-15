@@ -22,25 +22,31 @@ The [latest copy on GitHub](https://github.com/orimovo/kscript-lang/blob/main/SC
 
 ## Current handoff · 15 December 2026
 
-### GC-1 · Runtime and compiler · Verified locally
+### GC-1 · Runtime and compiler · Verified on hosted platforms
 
-The compiler now clears dead local references on branch and loop exits and reuses frame slots. See [scope tests](tests/scope.rs) and `e631e06`. The [lifetime stress case](examples/bench/gc.kscript) creates a list and a map on each of 100,000 iterations. Both execution paths reported 200,000 objects created, 200,000 reclaimed, two live at peak and zero after teardown. Aliases remain valid across returns. Reproduce with `cargo test --locked --test gc --test scope`. Profile cyclic structures before adding mutable object references. The current graphs are immutable.
+[Hosted CI](https://github.com/orimovo/kscript-lang/actions/runs/49576324740) passed on Linux, Windows and macOS at `7d4ae87`. The compiler now clears dead local references on branch and loop exits and reuses frame slots. See [scope tests](tests/scope.rs) and `e631e06`. The [lifetime stress case](examples/bench/gc.kscript) creates a list and a map on each of 100,000 iterations. Both execution paths reported 200,000 objects created, 200,000 reclaimed, two live at peak and zero after teardown. Aliases remain valid across returns. Reproduce with `cargo test --locked --test gc --test scope`. Profile cyclic structures before adding mutable object references. The current graphs are immutable.
 
-### PKG-1 · Package resolver and compiler · Under investigation
+### PKG-1 · Package resolver and compiler · Fixed in `05b7d74`
 
-A 44-byte caller using an imported email default reported an invalid span of 113–122 in the caller. The offsets belonged to the library. Check invalid signatures in the declaration file and map valid default instructions to the caller's expression. The [compiler](src/compiler.rs) and [language tests](tests/language.rs) own this finding.
+A 44-byte caller using an imported email default reported an invalid span of 113–122 in the caller. The offsets belonged to the library. The compiler now validates the signature in the declaration file and maps valid default instructions to the caller's expression. Run `cargo test --locked --test language imported_`. The [compiler](src/compiler.rs) and [language tests](tests/language.rs) own this finding.
 
-### PKG-2 · Editor and resolver · Under investigation
+### PKG-2 · Editor and resolver · Fixed in `05b7d74`
 
-A changed export was offered by [completion](src/editor.rs) even though `run --locked` rejected the dependency with `KS_LOCK_DRIFT`. Confirm export names and argument suggestions use reviewed content. Keep completion for local declarations available. Reproduce with `cargo test --locked --test language`.
+A changed export was offered by [completion](src/editor.rs) even though `run --locked` rejected the dependency with `KS_LOCK_DRIFT`. Export and argument suggestions now check existing locks and imported signatures. Completion for local declarations remains available. Reproduce with `cargo test --locked --test language`.
 
-### CALL-1 · Call binding · Under investigation
+### CALL-1 · Call binding · Fixed in `05b7d74`
 
-A dynamic false in a string choice group reached the cast before the absent-value check. Compare `pick(add: false, remove: "y")` with `pick(add: missing(), remove: "y")` when `missing()` returns false. Preserve [group semantics](docs/language.md) for null, true, conflicts and absent groups. Keep ordinary boolean parameters unchanged.
+A dynamic false in a string choice group reached the cast before the absent-value check. The call binder now handles a computed false before converting a choice value. Compare `pick(add: false, remove: "y")` with `pick(add: missing(), remove: "y")` when `missing()` returns false. Preserve [group semantics](docs/language.md) for null, true, conflicts and absent groups. [Regression tests](tests/choices.rs) also verify ordinary boolean parameters. Run `cargo test --locked --test choices`.
 
 ### PERF-1 · Performance · Verified on Linux x64
 
 The [bounded formatter](SUGGESTIONS.md#1-write-interpolated-values-into-one-bounded-string) passed the release gate at `0a00251`. The previous version failed five allocation checks locally. Run `python3 -B tools/performance.py` and `python3 -B evidence/2026-12-15/check_release.py`. The [process comparison](docs/performance.md#process-comparison) points to checked integer loops and function dispatch as the next profiling targets. No Rust web measurements yet.
+
+### TYPE-1 · Compiler, runtime and tooling · Verified locally
+
+At `82d6acf` the [example](examples/refinements.kscript) emits one dynamic `Refine` operation. A folded handle converted to a custom string used to retain the handle representation, causing `KS_FIELD` on `.length`. The compiler now emits the normalised base value. [Tests](tests/refinements.rs) check conversion, transformed values and isolation between same-named declarations. Run `cargo test --locked --test refinements`.
+
+The [typed benchmark](benchmarks/types/README.md) reuses each validated value ten times. See [measurements and limitations](docs/performance.md#reusing-validated-types). The next compiler investigation should profile checked integer and text operations against the same Go fixture. The tooling owner should measure cold and incremental builds separately before setting a throughput target.
 
 ## Entry template
 

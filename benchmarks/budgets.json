@@ -5,16 +5,19 @@
     "imported": 35,
     "interpolate": 55,
     "mixed": 18,
-    "gc": 220
+    "gc": 220,
+    "types": 115
   },
   "native_ms": {
     "startup": 10,
     "imported": 32,
-    "interpolate": 48
+    "interpolate": 48,
+    "types": 115
   },
   "package_ratio": 1.30,
   "native_bytes": 5000000,
   "vm_heap": {
+    "types": {"calls": 800000, "bytes": 7600000},
     "gc": {"calls": 1250000, "bytes": 100000000},
     "inline": {"calls": 8, "bytes": 1500},
     "local": {"calls": 10, "bytes": 1750},

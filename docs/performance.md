@@ -8,9 +8,9 @@
 
 | Metric | Decision |
 | --- | --- |
-| Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed and 220 for the collection stress loop. |
+| Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed, 220 for the collection stress loop and 115 for the validated types workload. |
 | Package overhead | Imported median divided by local median must be at most 1.30. Both execute 100,000 function calls with the same answer. This excludes module loading. |
-| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares and 48 ms for interpolation. Each file must fit in 5,000,000 bytes. |
+| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation and 115 ms for validated types. Each file must fit in 5,000,000 bytes. |
 | VM heap | A separate build enables `stats_alloc` for one execution after compilation. Count allocations plus reallocations, and bytes requested including positive growth. Check each fixture against its own limits, including the shop. These totals measure allocation traffic. They do not measure peak live memory. |
 
 Timing uses the normal release build with counters disabled. Confirm a first missed median with another round and use a third to break a tie. Two misses fail the metric. Never retry incorrect output, missing samples, allocation or file-size failures. CI ceilings allow for shared runners. Use the tighter investigation threshold below for controlled runs. Record evidence, owner and review date for any proposed relaxation. Peer performance is reported separately.
@@ -41,6 +41,23 @@ python3 -B evidence/2026-12-15/check_release.py
 ```
 
 See [raw pairs and heap counts](../evidence/2026-12-15/formatter-pairs.json). The analysis script checks the saved medians and nearest-rank p95 against the observations. All measured outputs matched. No pairs were excluded.
+
+## Reusing validated types
+
+At [82d6acf](https://github.com/orimovo/kscript-lang/commit/82d6acf6b9ff3b8a3346878a67b18e11d5bd7a99), the [matched benchmark](../benchmarks/types/README.md) checks 10,000 company ID and handle pairs, consumes each ten times and verifies each normalised name. All six preflights and 180 timed runs printed the expected checksum of 501475000. The KScript control moves the conversions into the inner loop. The difference includes normalisation, binding and cleanup work.
+
+| Engine | Median process ms | p95 process ms | One build with existing caches, ms |
+| --- | ---: | ---: | ---: |
+| Go 1.27.5 | 7.75 | 11.77 | 245 |
+| PHP 8.4.22 CLI | 106.42 | 126.78 | Included in process |
+| KScript VM, reuse | 64.90 | 77.18 | Included in process |
+| KScript VM, repeated conversion | 97.04 | 119.50 | Included in process |
+| KScript native, reuse | 66.41 | 77.92 | 2,144 |
+| KScript native, repeated conversion | 97.55 | 120.11 | 2,284 |
+
+For each backend, compare reuse with repeated conversion within each of 30 rotating rounds, then take the median percentage change. Reuse reduced elapsed time by **37.0% in the VM and 38.5% in the native executable**. Go finished fastest and built faster on this run. PHP CLI startup is included. These results cover a single process workload on a shared Linux x86-64 i9-11950H with Rust 1.91.1 and Python 3.14.4. Machine load varied. The build observations have one sample each. They cannot establish a compilation advantage or predict sustained API and UI latency.
+
+Run `python3 -B benchmarks/types/run.py` after a locked release build with Go, PHP and Rust on PATH. The runner checks the positions of the validation instructions before measuring. Recompute the [saved observations](../evidence/2026-12-15/refinement-peers.json) with `python3 -B evidence/2026-12-15/check_release.py`. No timed runs were excluded from this comparison. Measure incremental and clean builds separately before setting a compiler throughput target. Future API and UI tests should check identical input sizes, validation errors, authorisation, throughput, tail latency and retained memory.
 
 ## Process comparison
 

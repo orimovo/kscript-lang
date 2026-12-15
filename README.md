@@ -31,6 +31,8 @@ assert(total == GBP67.50)
 echo "{contact.domain} owes {total}"
 ```
 
+Try the [custom type example](examples/refinements.kscript) to define your own validated username and company ID. [See how validation is reused](docs/native-types.md#declare-a-native-refinement-today).
+
 Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler.md) and [security examples](docs/security.md). This is an experimental compiler. Run trusted code only.
 
 ## Read the plan

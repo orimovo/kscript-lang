@@ -375,7 +375,7 @@ impl Graph {
                 _ if id != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
-                        "Imported modules may only declare functions and imports",
+                        "Imported modules may only declare functions, types and imports",
                     )));
                 }
                 _ => {}

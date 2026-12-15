@@ -28,7 +28,7 @@ flowchart TD
     C -- no --> X
     C -- yes --> D{"Expected name and export, no hooks or capabilities?"}
     D -- no --> X
-    D -- yes --> E{"Only functions and imports at top level?"}
+    D -- yes --> E{"Only functions, type rules and imports at top level?"}
     E -- no --> X
     E -- yes --> F{"With --locked, does the reviewed graph match?"}
     F -- no --> X
@@ -60,7 +60,7 @@ export fn total(price: money, quantity: int = 1, ship: bool = false): money {
 | Change only the calculation in an imported file after locking | `KS_LOCK_DRIFT` stops execution before calling the library. |
 | Delete the dependency lock and run with `--locked` | `KS_LOCK_MISSING` stops execution. |
 
-The loader verifies hashes of the same bytes it parsed. It permits only local source dependencies. No registry downloads, package install scripts, FFI plugins or arbitrary Rust snippets are available in this path. Native generation uses numeric function IDs and quotes source strings as data. A library can still produce bad calculations, print data passed to it or exhaust resources. Review dependencies before trusting them.
+Libraries may declare data-only [type refinements](native-types.md#declare-a-native-refinement-today). Rules use literal bounds and exclusions. Their validation runs without executing library functions at compile time. The loader verifies hashes of the same bytes it parsed. It permits only local source dependencies. No registry downloads, package install scripts, FFI plugins or arbitrary Rust snippets are available in this path. Native generation uses numeric function IDs and quotes source strings as data. A library can still produce bad calculations, print data passed to it or exhaust resources. Review dependencies before trusting them.
 
 **A lockfile has to come from a trusted review.** It covers the loaded dependency sources, manifests and import edges. It does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
 
