@@ -259,7 +259,10 @@ fn approved_adapter_still_needs_grants() {
     let denied = run.output().unwrap();
     assert_eq!(denied.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&denied.stderr).contains("KS_GRANT"));
-    let allowed = run.arg("--read").arg(&project.0).output().unwrap();
+    // On macOS TMPDIR can be under /var, a symlink to /private/var.
+    // Host grants deliberately reject symlinks in any path component.
+    let root = project.0.canonicalize().unwrap();
+    let allowed = run.arg("--read").arg(root).output().unwrap();
     assert!(allowed.status.success(), "{allowed:?}");
     assert_eq!(allowed.stdout, b"ok\n");
 }
