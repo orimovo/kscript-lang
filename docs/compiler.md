@@ -35,6 +35,10 @@ Run `kscript bytecode examples/loop.kscript` to see the [loop](../examples/loop.
 14  Halt
 ```
 
+### Checked scalar operations
+
+The native emitter recognises straight-line assignments of up to 24 operations and small arithmetic callees of up to eight operations. Eligible expressions use checked integer temporaries. Unsupported effects, branches into the expression and incompatible argument layouts retain normal stack lowering. The emitter charges the original steps, virtual operand depth and frame limits. [Parity tests](../tests/perf.rs) check results, failure locations and resource exhaustion.
+
 ## Automatic memory reclamation
 
 KScript currently has immutable lists and maps. The [shared handle](../src/gc.rs) uses reference counting. Copying a handle, passing a list into a function and returning it all preserve the underlying object. Dropping the last handle frees it and releases its children. Text uses ordinary owned strings. Numbers and booleans are inline values. No script has to trigger collection.
@@ -70,6 +74,10 @@ Use `kscript run examples/bench/gc.kscript --gc-stats`. For a standalone build, 
 The [stress case](../examples/bench/gc.kscript) creates one list and one map per iteration. The counts refer to distinct collection objects in one execution. `peakLive` measures the high-water mark. `live` measures what remains after teardown. Run `cargo test --locked --test gc --test scope` to check aliases, nested control flow, errors and identical reports from both paths. Use the [allocation gate](performance.md) to track allocator traffic separately. Neither measure alone establishes total resident memory or bounds an untrusted program.
 
 Objects can only reference older objects today. A mutable reference from a child back to its parent would need cycle handling. Before enabling such references, compare tracing and cycle-aware reference counting on request-sized heaps, retained graphs and long-lived services. Include pause times, peak live bytes, teardown cost and a cycle leak test. The current implementation is single-threaded. File and network handles will require explicit lifetime rules independent of collection.
+
+### Immutable text
+
+The runtime stores up to 22 UTF-8 bytes inline and reference-counts larger immutable strings. A short join uses a 128-byte stack buffer before spilling to a bounded string. Both backends check individual value limits and aggregate output limits. The [alias test](../examples/bench/aliases.kscript) keeps a 512 KiB payload live through 48 recursive calls. Collection telemetry counts lists and maps only. Measure process RAM separately using the [performance runner](performance.md#active-linux-x64-budgets).
 
 ## Proposed pipeline
 
@@ -121,7 +129,9 @@ Use a small core, versioned standard modules and optional first-party framework 
 | UI | Templates, scoped component state, live updates and desktop adapters | Accessible counter, validated form and state isolation across users |
 | Operations | Config, structured logs, tracing, metrics and deployment providers | Trace request to query and job without exposing credentials |
 
-Use a reference app for a team issue tracker. A user creates a typed ticket, another team cannot read it, a worker sends one notification, and live views update. Run the same acceptance suite in development and from a packaged binary. Keep database drivers, UI and deployment tools out of a CLI that never imports them.
+The [reference application](../examples/issues/main.kscript) now imports a [policy library](../examples/issues/packages/issues/src/index.kscript) with typed team and issue IDs and bounded titles. Run `kscript run examples/issues/main.kscript --locked`. It permits a same-team read, denies a different team and suppresses a notification key already in the supplied history. The [tests](../tests/issues.rs) compare the VM and native program. Membership and delivery history are fixtures.
+
+The next steps for the team issue tracker are live services. A user creates a typed ticket, another team cannot read it, a worker sends one notification, and live views update. Run the same acceptance suite in development and from a packaged binary. Keep database drivers, UI and deployment tools out of a CLI that never imports them.
 
 ## Why the first frontend uses Rust
 

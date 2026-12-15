@@ -6,6 +6,10 @@
 
 From the repository root, run `python3 -B evidence/2026-12-15/verify.py`. It reads only local JSON and CSV with Python's standard library. The verifier checks pair order, medians, sample counts, nonzero observations, HTTP errors and SQL counters. It recalculates the reported deltas. It cannot independently verify that a capture was made on the stated host.
 
+## Checked arithmetic, shared text and tool selection
+
+Run `python3 -B evidence/2026-12-15/check_scalar.py` for the [latest process measurements](../../docs/performance.md#current-comparison-with-go-and-php). It checks the paired samples at `067ffb5` and `3bfb5c0` against the earlier binary digest and matches the final trial to the Go and PHP comparison files. The [tool profiles](tool-profiles.json) at `4ddac12` form a separate experiment. The verifier checks the recorded application digests and byte counts, then recomputes peak RSS medians and installed size savings. See [the reproduction commands](../../docs/performance.md#tooling-and-server-footprint) to collect new samples.
+
 ## Rust interpolation trial
 
 [Baseline source](https://github.com/orimovo/kscript-lang/tree/2ed93b37737a7b21e0f0ca57a49947fa4f78805b) · [Trial diff](interpolation.patch) · [Input](interpolate.kscript) · [First samples](samples.json) · [Repeat samples](replay-samples.json) · [Runner](replay.py)

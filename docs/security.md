@@ -114,6 +114,19 @@ The isolated [copy fixture](../examples/copy.kscript) accepts only the predefine
 
 Both general backends check integer addition, subtraction and multiplication, validate indices, and limit calls, steps and output. One test runs `echo 9223372036854775807 + 1` through each and requires `KS_OVERFLOW`. These limits do not bound total allocation or wall time. See the [executable regressions](../tests/language.rs) and [loader tests](../src/modules.rs).
 
+### 4. Separate a development tool from a production capability
+
+`kscript lib get --omit=dev,local,ci` filters the [starter](../examples/starter/kscript.json). The production toolchain independently excludes the MCP implementation and the formatter executable. There is no search for native code in a project's dependencies. Application imports never inherit a global CLI tool.
+
+The application chooses what data enters a library. The [issue example](../examples/issues/main.kscript) relies on its host to authenticate team membership. The library returns a view only when the caller's team matches. A caller that already holds the raw ticket can still see it. Keep the raw record on the trusted side of a future HTTP handler.
+
+```kscript
+let ticket = issues.create(team: 7, id: 42, author: @Joan, title: "Fix export")
+assert(issues.read(ticket, viewerTeam: 9) == null)
+```
+
+`--audit` on the copy example emits a structured event with the operation, recursion flag, outcome and file count or failure code. It excludes paths. On `KS_CANCELLED` the host removes its newly created destination. Cleanup failure returns `KS_CLEANUP`. The [copy tests](../tests/copy.rs) check both backends and the [host test](../src/host.rs) interrupts a partially written file.
+
 ### What would count as more secure?
 
 Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.

@@ -69,6 +69,18 @@ cargo test --locked --test refinements
 
 The first two commands expose the same normalised descriptors. The [tests](../tests/refinements.rs) check rejection, byte offsets, control flow, compiler folding, reuse, module identity and editor replacements. The [matched workload](performance.md#reusing-validated-types) separates build time from execution. Reusing a checked value saves runtime work. Declaring a type alone carries no compile-time speed guarantee.
 
+## UUID values today
+
+```kscript
+let id: uuid = "3F2A8C1E9B7D4C2A8E1F0A9B8C7D6E5F"
+assert(id.version == 4)
+echo id->toString()
+```
+
+The result is `3f2a8c1e-9b7d-4c2a-8e1f-0a9b8c7d6e5f`. Typed text accepts the compact and dashed forms, optionally prefixed with `urn:uuid:`. Braces may wrap the dashed form. Versions 1–8 require the standard variant. Nil and max report 0 and 15. The catalogue exposes `.version`, `->upper()`, `->startsWith()`, `->endsWith()`, `->contains()`, `->split()` and `->toString()`. Generation, unquoted UUIDs and timestamps remain deferred.
+
+One migration edge needs review. The pinned C# parser accepts an extra hyphen in place of a digit in `3F2-8C1E-9B7D-4C2A-8E1F-0A9B8C7D6E5F`. The new parser rejects it with `KS_UUID` to enforce the documented number of hex digits. Request a valid source identifier before migrating that value. The [tests](../tests/native_types.rs) exercise formatting, validation, diagnostics, completion and both backends.
+
 ## One declaration for every consumer
 
 Replace duplicated runtime and tooling rules with a versioned type descriptor modelled on the current [native registry](https://github.com/orimovo/kscript/tree/master/KScript.Core/Runtime/Natives). The parser, checker, runtime, optimiser, editor, schema generator and documentation consume that same contract.

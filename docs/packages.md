@@ -26,6 +26,7 @@ echo math.double(21)
 ```sh
 kscript lock main.kscript
 kscript tree main.kscript --locked
+kscript tree main.kscript --why acme/math
 kscript run main.kscript --locked
 ```
 
@@ -33,15 +34,77 @@ The output field is `42`. Review and commit the lockfile. Editing the library re
 
 Only local source packages and relative source imports work today. See the [shop](../examples/shop/main.kscript) for money, named parameters and flags. Read the [lockfile trust boundary](security.md) before using external code.
 
+The `--why` query requires an intact lock even if you omit `--locked`. It walks the verified graph and returns one shortest chain, breaking ties by alias. Results include relative paths, version, local origin, source and manifest SHA-256 digests and effective grants. [Tests](../tests/packages.rs) cover shared dependencies and edits outside the reported chain.
+
+## Choose libraries by label
+
+Start with `kscript new --app demo` and enter the new directory. The [starter manifest](../examples/starter/kscript.json) includes two tools. Add local libraries under the same `dependencies` key. For example, an application with a pricing library and an optional batch processor could use the following manifest.
+
+```json
+{
+  "schemaVersion": 1,
+  "dependencies": {
+    "acme/pricing": { "path": "libs/pricing" },
+    "acme/jobs": { "path": "libs/jobs", "labels": ["batch", "internal"] },
+    "kscript/mcp": { "version": "0.1.0", "labels": ["dev", "local"] },
+    "kscript/fmt": { "version": "0.1.0", "labels": ["dev", "ci"] }
+  }
+}
+```
+
+Labels are **exclusion tags**. A match on **any** tag excludes that dependency. Custom labels can describe deployment roles without changing the compiler. Use lowercase letters, digits and interior hyphens. An unlabelled library is always eligible. `devDependencies` is shorthand for development dependencies with `dev` and `local` labels.
+
+| Destination | Select local inputs | Result for this example |
+| --- | --- | --- |
+| Developer | `kscript lib get` | Select every declared dependency |
+| CI | `kscript lib get --omit=local` | Keep the formatter and both libraries, omit MCP |
+| Web production | `kscript lib get --omit=dev,local,ci --omit=batch` | Keep pricing only |
+| Worker production | `kscript lib get --omit=dev,local,ci` | Keep pricing and jobs |
+
+`lib get` operates offline. It checks selected local inputs and records the omission set in `kscript.libs.lock` beside the manifest. Each successful call replaces the previous selection. Run it without omissions to restore eligibility. It neither downloads binaries nor deletes source folders. Use separate build directories for different deployment profiles. Re-run selection after editing the manifest. Importing an excluded package fails, including when the code is still present on disk. Separate entry points make required imports explicit.
+
+Three decisions stay independent.
+
+1. **Selection** filters dependencies and tools. Review the selected and omitted names in the command result.
+2. **Execution environment** defaults to `prod`. Use `--env dev`, `--env local`, `--env ci` or `KSCRIPT_ENV`. An explicit production setting blocks promotion. `build` and `emit-rust` require an explicit non-production flag to include developer code, even from a development shell. The labels `dev`, `local` and `ci` also mark source packages as development-only. Custom labels alone do not grant permissions.
+3. **Integrity** comes from reviewed graph locks. `kscript lock main.kscript` writes `kscript.lock`. `kscript lock main.kscript --env dev` writes `kscript.dev.lock` for non-production use. The files cannot substitute for each other. Both cover the root manifest, so refresh and review both after changing declarations. Use `--locked` when building or running.
+
+```mermaid
+flowchart TD
+    A["kscript.json and requested omissions"] --> B{"Any label matches?"}
+    B -- Yes --> C["Exclude from resolution"]
+    B -- No --> D{"Allowed in this environment?"}
+    D -- No --> C
+    D -- Yes --> E{"Source or tool?"}
+    E -- Source --> F["Verify graph lock and compile reachable imports"]
+    E -- Tool --> G["Require installed tool support"]
+    F --> H["Application executable"]
+    G --> I["Developer or CI command"]
+```
+
+### Install and select tools
+
+From a trusted checkout, build the development toolchain with `cargo build --locked --release --features fmt,mcp --bins`. For a user-wide install use `cargo install --locked --path . --features fmt,mcp --root "$HOME/.kscript"`. This installs the CLI and its formatter in `~/.kscript/bin`. Use that CLI on your PATH. A CI installation can select only `fmt`. The default production build needs neither feature.
+
+An absolute `KSCRIPT_HOME` overrides the user configuration directory. The CLI uses the current directory's manifest for tool declarations. If there is no manifest there it checks the user's `~/.kscript/kscript.json`. To enable user-wide tools, put the [starter declarations](../examples/starter/kscript.json) there and run `kscript lib get --global`. A local project takes precedence even when its pin is invalid or omitted. Application imports never search user-wide tools. Keep the installation directory trusted.
+
+| Command | Where it runs |
+| --- | --- |
+| `kscript mcp --env local` | The development CLI needs the optional MCP library and its exact project or user declaration. The read-only service is available in local and dev. |
+| `kscript fmt main.kscript --env ci` | The CLI invokes its installed sibling `kscript-fmt`. Formatting is available in dev, local and CI. The compiler never searches a package for an executable. |
+| `kscript context` | Show the selected environment, registered commands and installed build features. A registered command may be unavailable. |
+
+The formatter executable may also be invoked directly by CI. Omissions govern KScript's resolver and dispatcher. A person who can execute arbitrary installed programs can run a helper directly. Exclude those binaries from production images. A future signed tool installer should support side-by-side project and user versions, explicit updates, uninstall, digest verification and revocation. Never run install hooks or load arbitrary project-native plugins inside the compiler.
+
 ## What changes
 
 The existing system has several useful concepts. [Runtime packages](https://github.com/orimovo/kscript/blob/master/KScript.IO/IOPackage.cs) register commands and implementations in C#. [Source libraries](https://github.com/orimovo/kscript/blob/master/docs/projects.md) use library discovery and `lib add`. [Providers](https://github.com/orimovo/kscript/blob/master/docs/environments.md) have a separate installation lifecycle. [Extensions](https://github.com/orimovo/kscript/blob/master/docs/extending.md) can add methods to types.
 
-The proposal gives authors one manifest, one resolver, one lockfile and one public entry point per package. Preserve different execution privileges. Keep the core small enough that installing a string helper does not pull in a web server or deployment tools.
+The proposal gives authors one manifest, one resolver, scoped graph locks and one public entry point per package. Preserve different execution privileges. Keep the core small enough that installing a string helper does not pull in a web server or deployment tools.
 
 | Kind | What it exposes | Where it runs |
 | --- | --- | --- |
-| Standard module | Explicit `std/io`, `std/http` or similar API | Toolchain implementation behind checked host interfaces |
+| Standard module | Explicit `std/io` or `std/http` import | Optional library over bounded host operations. HTTP routing stays outside the core. |
 | Library | Functions, types, scoped methods, middleware, components | Checked KScript with declared effects |
 | Provider | Typed deployment or development operations | Separately authorised isolated process, excluded from app builds |
 | Foreign extension | Versioned interface and explicit data exchange | Isolated worker or restricted WebAssembly prototype. No third-party in-process native loading by default |

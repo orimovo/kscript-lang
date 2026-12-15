@@ -22,6 +22,14 @@ The [latest copy on GitHub](https://github.com/orimovo/kscript-lang/blob/main/SC
 
 ## Current handoff · 15 December 2026
 
+### WAVE-2 · Parallel implementation · Integrated on Linux
+
+The milestone owners delivered the inventory, completion, copy controls, graph inspection, UUID support, issue policy example and preview rehearsal. See [progress](PROGRESS.md) for tests and remaining work. The coordinator verified all 41 Linux budgets with `python3 -B tools/performance.py`. The performance owner should retain the [trial and follow-up](docs/performance.md#what-changed-ram-and-time) when investigating the remaining 6.2% native interpolation cost and the 6.5× time for a million square calls compared with Go.
+
+### PKG-2 · Developer tools · Verified locally at `4ddac12`
+
+The package and CLI owners added [labelled selection](docs/packages.md#choose-libraries-by-label), project precedence and a separate formatter. Run `cargo test --locked --test labels --test environments` and `cargo test --locked --features mcp,fmt --test formatter --test profiles --test mcp`. Parallel builds using the same target directory can replace the CLI with a different feature set mid-test and cause `KS_FMT_UNAVAILABLE`. Run feature sets sequentially or give each a separate `CARGO_TARGET_DIR`. All profiles passed in isolation. The delivery owner should verify tool absence in signed distributions. The HTTP owner should measure [server memory and latency](docs/performance.md#tooling-and-server-footprint) once a real server exists.
+
 ### GC-1 · Runtime and compiler · Verified on hosted platforms
 
 [Hosted CI](https://github.com/orimovo/kscript-lang/actions/runs/49576324740) passed on Linux, Windows and macOS at `7d4ae87`. The compiler now clears dead local references on branch and loop exits and reuses frame slots. See [scope tests](tests/scope.rs) and `e631e06`. The [lifetime stress case](examples/bench/gc.kscript) creates a list and a map on each of 100,000 iterations. Both execution paths reported 200,000 objects created, 200,000 reclaimed, two live at peak and zero after teardown. Aliases remain valid across returns. Reproduce with `cargo test --locked --test gc --test scope`. Profile cyclic structures before adding mutable object references. The current graphs are immutable.

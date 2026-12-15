@@ -4,6 +4,65 @@
 
 ## Current comparison with Go and PHP
 
+On 15 December 2026 the [measured revision](https://github.com/orimovo/kscript-lang/commit/3bfb5c00f874822558773367bd5f4cb55548aca8) generated checked integer temporaries for bounded arithmetic assignments and short calls. It also shared immutable strings over 22 bytes. These results precede the subsequent tool and package changes. Medians cover 30 fresh processes with checked results on a shared Linux x86-64 i9-11950H, Rust 1.91.1, Python 3.14.4 and a warm filesystem. VM measurements include loading, compilation and JSON.
+
+| Milliseconds per process | KScript native | KScript VM | Go 1.27.5 | PHP 8.4.22 |
+| --- | ---: | ---: | ---: | ---: |
+| Print zero | 1.05 | 1.46 | 1.84 | 50.45 |
+| 100,000 square calls | 2.71 | 14.45 | 1.95 | 52.83 |
+| 1,000,000 square calls | 16.63 | 131.26 | 2.55 | 76.42 |
+| 10,000 validated ID and handle pairs used ten times | 36.63 | 40.29 | 4.31 | 59.19 |
+
+The million-call native run took 6.5× Go's time. The 100,000-call test still exceeds the 1.2× target. See the [integer results](../evidence/2026-12-15/scalar-squares.json) and [typed results](../evidence/2026-12-15/scalar-types.json). These scripts establish no server throughput or production readiness claim.
+
+### What changed RAM and time
+
+The [alias case](../examples/bench/aliases.kscript) keeps a 512 KiB string alive through 48 nested calls. Across ten alternating pairs measured separately with GNU time, median peak VM RSS fell from 29,568 to 5,268 KiB. Native RSS fell from 28,590 to 4,274 KiB. The other fixtures showed little RSS change. The release VM requested 2,106,072 bytes on this case, down from 27,795,972. On the validated type loop, requests fell from 350,025 to 30,017 and bytes from 3,367,015 to 216,931. These include reallocations.
+
+Compared with `7fafa49`, the median of 30 paired changes was as follows. Negative values mean less time. Each VM observation is a warm median of nine runs. Standalone observations include launching the executable. The shared host varied in load, so use paired changes for this experiment and the separate process results above for peer comparisons.
+
+| Workload | Warm VM | Standalone |
+| --- | ---: | ---: |
+| Shared payload | −86.2% | −78.6% |
+| Imported arithmetic | +2.6% | −67.6% |
+| Validated types | +1.3% | −7.5% |
+| Simple interpolation | −1.6% | +6.2% |
+| Mixed interpolation | +1.4% | −0.7% |
+
+The [first trial](../evidence/2026-12-15/first-text-pairs.json) at `067ffb5` regressed simple native interpolation by 32.8%. Copying complete UTF-8 fragments directly into a 128-byte join buffer and specialising the writer reduced that regression. The remaining 6.2% is an open cost. Keep the [paired samples](../evidence/2026-12-15/scalar-text-pairs.json), all allocation limits and exact error checks when improving the emitter. The timing samples include all changes between the revisions.
+
+Build `7fafa49` and `3bfb5c0` separately as described in [the paired protocol](#bounded-interpolation). Set `BEFORE` and `AFTER` to their checkout paths. Run the comparison from the newer checkout. Linux requires GNU time installed at `/usr/bin/time`.
+
+```sh
+python3 -B benchmarks/compare.py "$BEFORE/target/release/kscript" "$AFTER/target/release/kscript" \
+  --case aliases --case imported --case types --case interpolate --case mixed --rss \
+  --meters "$BEFORE/target/meter/release/kscript" "$AFTER/target/meter/release/kscript"
+python3 -B benchmarks/peers/run.py --kscript "$AFTER/target/release/kscript"
+python3 -B benchmarks/types/run.py --kscript "$AFTER/target/release/kscript"
+python3 -B evidence/2026-12-15/check_scalar.py
+```
+
+### Tooling and server footprint
+
+The [toolchain comparison](../evidence/2026-12-15/tool-profiles.json) at [4ddac12](https://github.com/orimovo/kscript-lang/commit/4ddac1251494e65ed9b3b06f3570990a36b8d8ad) measured the validated-type workload on the same Linux host. The developer build links MCP and dispatches a sibling formatter. The production build saves **774,088 installed bytes (31.0%)**. Of that, 40,312 bytes come from the smaller CLI and 733,776 from leaving out the formatter.
+
+| Release build | CLI bytes | Formatter bytes | Total tool bytes | VM peak RSS | Standalone peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Production | 1,723,816 | 0 | 1,723,816 | 3,872 KiB | 3,054 KiB |
+| Developer | 1,764,128 | 733,776 | 2,497,904 | 3,930 KiB | 3,052 KiB |
+
+Both CLIs built the same 4,084,536-byte standalone executable, verified by SHA-256. Peak RSS is the median of 20 fresh processes per cell, alternating profile order with GNU time. The small differences give no evidence of a substantial runtime memory saving. A deployment shipping only this executable saves zero bytes by changing toolchains. Server performance remains unmeasured.
+
+```sh
+cargo build --locked --release --no-default-features
+cargo build --locked --release --features mcp,fmt --target-dir target/developer --bins
+python3 -B benchmarks/tools.py target/release/kscript target/developer/release/kscript
+```
+
+For the HTTP milestone, run identical routes against the same data and concurrency. Measure cold-start time, idle and peak RSS, allocations per request, requests per second, p50/p95/p99 latency and errors. Test the packaged application separately from a long-lived VM. Report executable and image bytes independently from resident pages. A smaller download does not predict faster requests.
+
+## Previous comparison before scalar lowering
+
 On 15 December 2026 at `f0e50ed`, the fastest startup in this sample was KScript native. Go led both integer workloads and the typed workload. KScript's 1.2× Go target for integer execution remains open. These are medians of **30 full process launches per case**, in milliseconds, on a shared Linux x86-64 Intel i9-11950H. The filesystem was warm. Each executable printed a checked result. VM timings include loading, compilation and JSON output. PHP CLI uses its default configuration.
 
 | Workload | KScript native | KScript VM | Go 1.27.5 | PHP 8.4.22 |
@@ -21,7 +80,7 @@ The [Go fixture](../benchmarks/types/main.go) uses integer operations and string
 
 Between `f23a2bc` and `f0e50ed`, `LocalField` started borrowing the receiver and indexing began constructing errors only on failure. The two original step charges and the temporary stack capacity check remain in both backends. On the same typed fixture the VM made 340,018 allocations instead of 650,018, plus 10,007 reallocations in both builds. Allocated bytes fell from 6,297,015 to 3,367,015. The [30 alternating pairs](../evidence/2026-12-15/field-pairs.json) measured median paired reductions of 11.5% for warm VM execution and 11.4% for standalone execution. This measures both changes together. The CI allocation limits now exclude the earlier result.
 
-The next experiment should keep checked integers in scalar locals across straight-line operations and inline small calls when the compiler can prove that argument binding, overflow behaviour, diagnostics and budgets stay equivalent. Measure the same square workloads, including invalid and overflow inputs, before enabling a new lowering.
+The experiment proposed at this baseline was to keep checked integers in scalar locals across straight-line operations and inline small calls when the compiler can prove that argument binding, overflow behaviour, diagnostics and budgets stay equivalent. Measure the same square workloads, including invalid and overflow inputs, before enabling a new lowering.
 
 ### Where build time goes
 
@@ -50,9 +109,10 @@ The last command checks binary identities and recomputes medians and p95 from th
 
 | Metric | Decision |
 | --- | --- |
-| Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed, 220 for the collection stress loop and 115 for the validated types workload. |
+| Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed, 220 for the collection stress loop and 115 for validated types and 14 for shared text. |
 | Package overhead | Imported median divided by local median must be at most 1.30. Both execute 100,000 function calls with the same answer. This excludes module loading. |
-| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation and 115 ms for validated types. Each file must fit in 5,000,000 bytes. |
+| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation, 115 ms for validated types and 18 ms for shared text. Each file must fit in 5,000,000 bytes. |
+| Peak RAM | GNU time reports peak RSS for three fresh processes on both the alias and typed fixtures. Every run must fit in 12,288 KiB for the CLI or 10,240 KiB for native output. Check results on each launch. |
 | VM heap | A separate build enables `stats_alloc` for one execution after compilation. Count allocations plus reallocations, and bytes requested including positive growth. Check each fixture against its own limits, including the shop. These totals measure allocation traffic. They do not measure peak live memory. |
 
 Timing uses the normal release build with counters disabled. Confirm a first missed median with another round and use a third to break a tie. Two misses fail the metric. Never retry incorrect output, missing samples, allocation or file-size failures. CI ceilings allow for shared runners. Use the tighter investigation threshold below for controlled runs. Record evidence, owner and review date for any proposed relaxation. Peer performance is reported separately.

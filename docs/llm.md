@@ -6,6 +6,14 @@
 
 Keep the existing [generated agent guides](https://github.com/orimovo/kscript/blob/master/docs/agents.md) and [offline MCP server](https://github.com/orimovo/kscript/blob/master/docs/mcp.md). Build both on the new compiler's semantic model from milestone 1.
 
+## Use the offline catalogue
+
+All builds support `kscript context` and `kscript describe`. The command list reports what the CLI understands. `environment` and `toolLibraries` identify the selected scope and build support. The [separate MCP library](../libraries/kscript-mcp/src/lib.rs) receives the same catalogue directly from the compiler. No developer machine needs a running language server to inspect it.
+
+Install the [development toolchain](packages.md#install-and-select-tools) and run `kscript mcp --env local` inside a starter project. A client can set `KSCRIPT_ENV=dev` and invoke `kscript mcp`. The project or user declaration must include `kscript/mcp` at version `0.1.0` and its labels must survive selection. The server exposes the single read-only resource `kscript://language/calls` on stdio with a 64 KiB line limit. Production and CI reject this command. [Transcript tests](../tests/mcp.rs) compare the resource to `describe`.
+
+`kscript complete FILE OFFSET` accepts a UTF-8 byte offset. [Completion tests](../tests/completion.rs) exercise unfinished blocks, parameters, local shadowing, missing receivers, comments, strings and replacement of the full identifier under the caret.
+
 ## First five minutes
 
 Proposed CLI contract, also available as read-only MCP queries and editor actions.

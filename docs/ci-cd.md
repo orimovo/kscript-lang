@@ -10,6 +10,10 @@ The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests a
 
 Use `python3 -B tools/performance.py` for the timing and allocation gate. The job reports observed values and ceilings in the Actions summary. One slow sample cannot fail a timing check. A wrong result or an exceeded allocation budget fails the run without a retry. The quick job tests the decision logic with deliberately failing measurements.
 
+The reference job checks a [pinned source inventory](../tests/compatibility/inventory.json) and migration decisions before the three execution fixtures. Each OS tests the default CLI, optional MCP library, formatter in isolation and both tools together. A separate production build uses `--no-default-features` and runs the [unsigned preview rehearsal](status.md#unsigned-preview-rehearsal). Only the production CLI and smoke fixture enter its archive.
+
+For deployments use isolated build directories. Select with `kscript lib get --omit=local` in CI when formatting is required. Use `kscript lib get --omit=dev,local,ci` in a separate production staging directory and compile with `--env prod --locked`. Never copy an entire Cargo target directory into a release. A previous build may have left developer executables in it.
+
 ## First engineering change
 
 Before accepting a compiler feature, add a pinned toolchain, committed dependency lock, one local check runner, CI workflows and an always-required aggregate result for the exact candidate revision. Start with Markdown links, fenced JSON, schema fixtures and a trivial positive and negative language case as soon as parsing exists. Add each gate with its subsystem. Unimplemented features have explicit roadmap entries and cannot be advertised as verified.

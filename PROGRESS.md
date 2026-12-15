@@ -2,21 +2,23 @@
 
 Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completion. The new engine is experimental. Keep existing applications on the original KScript until their compatibility reports pass.
 
-**Where we are.** Milestones 0–4 have runnable work. The application and release milestones remain planned. No milestone has passed every [exit criterion](docs/roadmap.md#delivery-order). A successful script or CI run covers a subset of each milestone. Track individual proposals in the [suggestions register](SUGGESTIONS.md#implementation-status).
+**All seven milestones have runnable examples or tests.** Each still has work before it meets the [exit criteria](docs/roadmap.md#delivery-order). Track individual performance proposals in the [suggestions register](SUGGESTIONS.md#implementation-status).
 
 | Milestone | Working now | Still needed |
 | --- | --- | --- |
-| 0 · Foundation | Hosted CI, pinned C# reference fixtures, local checks, locked Rust dependencies, Linux release budgets | Comprehensive compatibility ledger, enforced merge gates and performance baselines per platform |
-| 1 · Language | General parser, expressions, functions, typed arguments, optional choices and flags, control flow, formatter, source diagnostics, catalogue, partial completion, [int, string and handle refinements](docs/native-types.md#declare-a-native-refinement-today) | Additional refinements, user-defined records, closures, complete static analysis, full editor and agent parity |
-| 2 · Execution | Checked instructions, bounded VM, direct Rust function emission for standalone builds, isolated copy experiment | Secure file broker for untrusted inputs, cancellation, audit and evaluation of direct LLVM lowering |
-| 3 · Packages | Local source libraries, manifests, explicit exports, static linking, SHA-256 dependency locks | Registry, publisher identity, signatures, isolated providers, revocation |
-| 4 · Runtime | Checked arithmetic, automatic collection of immutable lists and maps, scope cleanup, GC telemetry, native email, handle, filePath, money and duration subset | Cycle strategy before mutable graphs, full native catalogue, structured concurrency, error handling, remaining standard modules and platform matrix |
-| 5 · Applications | Planned. A CLI library demonstrates the package interface. | HTTP, persistence, authentication, queues, live UI and desktop |
-| 6 · Delivery | Planned. Development builds only. | Migration, signed installers, rollout rehearsals and support policy |
+| 0 · Foundation | Hosted CI, pinned [C# inventory](tests/compatibility/inventory.json) of 2,017 files, [17 migration decisions](tests/compatibility/ledger.json), three executable fixtures, locked Rust dependencies, Linux release budgets | Broader executable parity, enforced merge gates and performance baselines per platform |
+| 1 · Language | Parser, functions, typed arguments, optional choices and flags, control flow, [native refinements](docs/native-types.md#declare-a-native-refinement-today), diagnostics, [scoped completion](tests/completion.rs), standalone formatter and optional offline MCP catalogue | General expression inference, records, closures, full static analysis, editor and agent parity |
+| 2 · Execution | Bounded VM, checked integer code generation, standalone builds via Rust, [copy experiment](tests/copy.rs) with cooperative cancellation and audit | Handle-based file broker for untrusted inputs and evaluation of direct LLVM lowering |
+| 3 · Packages | Local source libraries, explicit exports, static linking, [labelled selection](docs/packages.md#choose-libraries-by-label), project and global tools, separate development and production graph locks, dependency explanations | Authenticated registry, signed tool distribution, isolated providers and revocation |
+| 4 · Runtime | Checked arithmetic, shared immutable text, list and map collection, scope cleanup, GC telemetry, native email, handle, [UUID](docs/native-types.md#uuid-values-today), filePath, money and duration subset | Cycle strategy before mutable graphs, full native catalogue, structured concurrency, error handling and standard libraries |
+| 5 · Applications | [Issue policy library](examples/issues/main.kscript) tests team isolation and duplicate notification suppression using fixture data | Separately imported HTTP, persistence, identity, delivery workers, live UI and desktop packages |
+| 6 · Delivery | [Unsigned preview rehearsal](docs/status.md#unsigned-preview-rehearsal) verifies ZIP contents, checksum and smoke test in the OS matrix | Migration tooling, independent reproducibility, signed installers, upgrade and rollback drills, support policy |
 
 See the [shared scratch pad](SCRATCHPAD.md) for active investigations and reproduction steps.
 
 ## Verification
+
+At `4ddac12`, the local Linux release suite passed 123 tests. All 41 [performance budgets](docs/performance.md#active-linux-x64-budgets) passed. Reproduce with `cargo test --release --locked` and `python3 -B tools/performance.py`. The [tool profile tests](tests/profiles.rs) and [selection tests](tests/labels.rs) also cover omitted dependencies, conflicting identities and project precedence. The installed developer CLI answered an MCP ping using a disposable global configuration. Registry downloads and arbitrary executable plugins remain out of scope for this prototype.
 
 Run the [development checks](docs/status.md). The executable examples cover [control flow](examples/language.kscript), [a loop](examples/loop.kscript), and [a separate library](examples/shop/main.kscript). The [integration suite](tests/language.rs) checks native versus VM results, Windows and Unix line endings, compiler diagnostics, dependency tampering, private functions and package scaffolding. The [copy suite](tests/copy.rs) uses disposable directories.
 
@@ -26,7 +28,11 @@ The [package and language regressions](tests/language.rs) cover imported signatu
 
 ## Performance log
 
-The [latest comparison](docs/performance.md#current-comparison-with-go-and-php) at `f0e50ed` reports the startup, integer and validated-type process times alongside Go and PHP. Borrowing local receivers and constructing index errors lazily reduced allocation calls on the typed VM workload from 660,025 to 350,025 including reallocations. The paired native result improved by 11.4%. The build probe found most time in Rust compilation and linking. Both build and sustained execution still trail Go.
+The [Linux comparison](docs/performance.md#current-comparison-with-go-and-php) at `3bfb5c0` measured 16.63 ms for one million native square calls, down from the earlier 108.31 ms. Go took 2.55 ms on the latest run. One hundred thousand calls took 2.71 ms against 1.95 ms. Both sustained execution and build time still trail Go. The typed VM loop now makes 30,017 allocation calls including reallocations, down from 350,025. Peak VM memory on the large shared string case fell from 29,568 to 5,268 KiB. Simple native interpolation still took 6.2% longer than at `7fafa49`.
+
+The [production toolchain](docs/performance.md#tooling-and-server-footprint) at `4ddac12` saved 774,088 bytes on disk compared with the developer tools. Both produced byte-identical applications. Measure HTTP latency and memory under load when the server library exists.
+
+### Earlier experiments
 
 The [custom type workload](docs/performance.md#reusing-validated-types) measured a 37.0% VM and 38.5% native reduction in paired elapsed time when reusing a checked ID and username ten times. Go still led this workload for both build and execution. These process timings include startup.
 

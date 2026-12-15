@@ -35,6 +35,12 @@ Try the [custom type example](examples/refinements.kscript) to define your own v
 
 Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler.md) and [security examples](docs/security.md). This is an experimental compiler. Run trusted code only.
 
+## What belongs in the core
+
+Our migration goal is to support the workflows people use in C# KScript. The core owns language rules, types, execution, resource limits and permission enforcement. Keep framework features such as HTTP routing, database access, authentication and live UI in opt-in libraries. The CLI owns command names such as `kscript mcp`. Its [MCP library](libraries/kscript-mcp/src/lib.rs) supplies the protocol. Formatting uses a [separate executable](src/bin/kscript-fmt.rs).
+
+Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -- run examples/issues/main.kscript --locked`. Team access and notification decisions live in a [KScript package](examples/issues/packages/issues/src/index.kscript). The [environment guide](docs/packages.md#choose-libraries-by-label) covers local and global tools, custom labels and `kscript lib get --omit=dev,local,ci`.
+
 ## Read the plan
 
 | Document | Question it answers |
@@ -57,6 +63,7 @@ Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler
 | Design baseline | Use camelCase for new APIs. Remove mandatory variable and function sigils while retaining handle literals. Require migration tooling and ambiguity tests before freezing the grammar. |
 | Required from the first change | Fast checks, reproducible builds, secure package boundaries and a regression test for every confirmed defect. |
 | Prototype first | Rust frontend, typed intermediate representation, bytecode VM and LLVM backend. Measure against the C# implementation before committing to replacement. |
+| Package boundary | Keep framework and developer tooling optional. Ship production builds without the formatter executable or MCP implementation. A project can narrow tool availability through labels. |
 | Runtime prototype | [Reference counting](docs/compiler.md#automatic-memory-reclamation) for immutable lists and maps, lexical cleanup and optional GC telemetry on both execution paths. |
 | Open | Cycle collection for mutable graphs, unquoted paths, error propagation, platform minimums, extension isolation technology and compatibility period. |
 

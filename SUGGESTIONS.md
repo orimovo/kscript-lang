@@ -6,7 +6,7 @@ Updated 15 December 2026. **1 of 5 implemented** in this repository. An experime
 
 | ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
 | --- | --- | --- | --- | --- |
-| 1 | [Bounded interpolation](#1-write-interpolated-values-into-one-bounded-string) | Implemented | 2, 4 | [Shared runtime](src/runtime.rs), [parity tests](tests/interpolation.rs), [release measurements](evidence/2026-12-15/formatter-pairs.json) and [CI budgets](benchmarks/budgets.json) |
+| 1 | [Bounded interpolation](#1-write-interpolated-values-into-one-bounded-string) | Implemented | 2, 4 | [Renderer](src/values.rs), [parity tests](tests/interpolation.rs), [follow-up measurements](evidence/2026-12-15/scalar-text-pairs.json) and [CI budgets](benchmarks/budgets.json) |
 | 2 | [Prepared statements](#2-reuse-prepared-postgresql-statements-per-physical-connection) | Proposed | 5 | Build the database interface, then compare 30 sequential calls with three set queries while checking identical rows. |
 | 3 | [Escaped rows](#3-render-simple-rows-directly-into-escaped-output) | Proposed | 5 | Verify byte-for-byte escaping, layouts, cancellation and backpressure in the template renderer. |
 | 4 | [Connection reuse and request verification](#4-reuse-outbound-connections-and-verify-every-signed-request) | Proposed | 5 | Test pool isolation and verify every request. The token optimisation has inconclusive results. |
@@ -29,6 +29,8 @@ The [15 December evidence bundle](evidence/2026-12-15/README.md) covers the expe
 **Implemented on 15 December 2026.** [Change 1d3d6d0](https://github.com/orimovo/kscript-lang/commit/1d3d6d0bdc98ddb79fb535d11acf6d0159d0079c) extends the trial to every value kind and reserves a small initial buffer. [The renderer](src/values.rs) tracks the size of each value separately while writing into the combined string. It finishes validating the current operand even if the result is full. This preserves which error the caller sees. Ordinary interpolation performs no HTML escaping.
 
 The [release comparison](docs/performance.md#bounded-interpolation) against `c6265a5` measured elapsed reductions of 48.2% for warm VM runs and 49.3% for native processes. [Raw pairs and allocation counters](evidence/2026-12-15/formatter-pairs.json) include the mixed-type fixture. Recompute with `python3 -B evidence/2026-12-15/check_release.py`. The [regression tests](tests/interpolation.rs) cover both execution paths. Repeat the performance measurements on Windows and macOS.
+
+**Follow-up at `3bfb5c0`.** Sharing immutable text reduced memory use for large repeated values. The first trial slowed simple native interpolation by 32.8% relative to `7fafa49`. After improving the join buffer, the [remaining regression](docs/performance.md#what-changed-ram-and-time) was 6.2% on that case. Track it separately from the original formatter speedup. Run `python3 -B evidence/2026-12-15/check_scalar.py` to verify the paired measurements.
 
 ### Original isolated experiment
 

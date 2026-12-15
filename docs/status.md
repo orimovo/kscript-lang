@@ -9,6 +9,7 @@ Run `python3 -B tools/check.py` from the repository root with Python 3.10 or new
 The compatibility baseline uses [original KScript 6e7ff412](https://github.com/orimovo/kscript/tree/6e7ff4127702ed66397373fea0394cd889768e38) and .NET SDK 11.0.100. Build that revision separately with `dotnet build KScriptApp -c Release`. From this repository run the following with the path to that build.
 
 ```sh
+python3 -B tools/compatibility.py ../reference
 python3 -B tools/check.py --reference ../reference/KScriptApp/bin/Release/net11.0/KScript
 ```
 
@@ -20,14 +21,21 @@ python3 -B tools/check.py --reference ../reference/KScriptApp/bin/Release/net11.
 
 The CI workflow aggregates the quick, reference, platform and [performance](performance.md) jobs. The Rust tests target hosted Linux, macOS and Windows. Run `python3 -B tools/performance.py` on Linux x64 to reproduce the release checks. Branch protection, full feature inventory, broader architecture coverage, per-platform baselines and release automation remain outstanding.
 
+### Reference inventory and migration
+
+The [inventory](../tests/compatibility/inventory.json) covers 2,017 selected files in 11 groups. It includes 579 sample scripts. The two test projects contain 487 C# files and 45 KScript files. The [ledger](../tests/compatibility/ledger.json) records preserved, changed, deferred and unsupported cases. CI checks the Git pin and hashes the selected files before building C#. A local archive provides no Git identity, so the verifier compares its file groups by digest. Only the three executable reference fixtures above run as part of this check.
+
 ## Milestone 1 prototype
 
 With rustup installed, the repository pins Rust 1.91.1. Run the same checks as CI.
 
 ```sh
-cargo fmt --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked
+cargo test --locked -p kscript-mcp
+cargo test --locked --features mcp,fmt --test mcp --test formatter --test profiles
+cargo test --locked --features fmt --test formatter
 cargo run --locked -- check examples/copy.kscript --json
 cargo run --locked -- explain examples/copy.kscript
 cargo run --locked -- complete examples/copy.kscript 32
@@ -45,7 +53,11 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 | `bytecode FILE` | Show the instructions, source ranges, call layouts and string pool. Treat this output as source code for privacy. |
 | `emit-rust FILE` | Inspect generated Rust without invoking the toolchain |
 | `describe FILE`, `explain FILE`, `tree FILE` | Inspect symbols or the module graph. `describe` without a file returns the catalogue. |
-| `fmt FILE`, `complete FILE OFFSET` | Return formatted text or basic field, method, export and argument completions. Partial editor support covers simple receivers and previous top-level declarations. |
+| `complete FILE OFFSET` | Suggest fields, methods, exports and arguments. Simple receivers follow parameters, prior locals, branches and shadowing. General expression inference remains open. |
+| `fmt FILE --env ci` | Dispatch the separately installed `kscript-fmt` executable. Also available in dev and local environments. |
+| `mcp --env dev` | Serve the offline catalogue with the optional [MCP library](llm.md#use-the-offline-catalogue). |
+| `new --app DIR`, `lib get --omit=local` | Generate an app with labelled tools or select libraries for this directory. See [package profiles](packages.md#choose-libraries-by-label). |
+| `tree FILE --why NAME` | Verify the graph lock and show a shortest path to a package. |
 | `new --lib NAME DIR`, `lock FILE` | Create a source library or deliberately refresh its consumer’s dependency lock |
 | `bench FILE` | One warmup and nine executions of the same compiled VM program, with output checks |
 
@@ -53,10 +65,14 @@ The CLI emits JSON. Exit codes are 0 for success, 2 for invocation or input erro
 
 User-defined [native refinements](native-types.md#declare-a-native-refinement-today) support integer, handle and string bases. Use `describe FILE` to inspect their canonical rules. The [example](../examples/refinements.kscript) and [tests](../tests/refinements.rs) cover literal folding, dynamic inputs, reuse and transformations.
 
+### Native email fixture
+
+Run `cargo run --locked -- run examples/email.kscript`. A typed email binding supports the local and domain properties. Conversion trims surrounding whitespace and lowercases the domain. Formatting preserves the original literal. Property completion and the offline catalogue expose the same fields. This covers ASCII only. Internationalised and punycode domains receive an explicit unsupported diagnostic pending IDNA parity. This example runs on both general backends.
+
 ## Milestone 2 copy experiment
 
 ```sh
-cargo run --locked -- run examples/copy.kscript --read ./input --write ./new-output
+cargo run --locked -- run examples/copy.kscript --read ./input --write ./new-output --timeout-ms 5000 --audit
 cargo test --locked --test copy
 ```
 
@@ -64,11 +80,14 @@ Use a trusted, stationary input directory and a fresh output path under an exist
 
 The host rejects existing destinations, nested output, special files and links encountered during traversal. It limits each operation to 10,000 entries, 64 MiB of data and 64 directory levels below the root. Cleanup follows a traversal failure. Only contents are copied. Permissions and timestamps are not preserved.
 
-**Trust boundary.** The prototype uses path-based checks. It cannot isolate adversarial filesystem changes, concurrent writers or untrusted package code. Use disposable fixtures only. A handle-based broker, cancellation, audit events, direct LLVM lowering and performance comparisons are outstanding.
+**Trust boundary.** The prototype uses path-based checks. It cannot isolate adversarial filesystem changes, concurrent writers or untrusted package code. Use disposable fixtures only. `--audit` emits one redacted event to stderr. `--timeout-ms 0` cancels immediately. While copying, the host checks the deadline at traversal boundaries and every 64 KiB. A blocked OS call can exceed its deadline. A handle-based broker, direct LLVM evaluation and broader platform tests remain outstanding.
 
+## Unsigned preview rehearsal
 
-### Native email fixture
+```sh
+cargo build --locked --release --no-default-features
+python3 -B tools/preview.py --out target/preview
+python3 -B tools/preview.py --verify target/preview
+```
 
-Run `cargo run --locked -- run examples/email.kscript`. A typed email binding supports the local and domain properties. Conversion trims surrounding whitespace and lowercases the domain. Formatting preserves the original literal. Property completion and the offline catalogue expose the same fields. This covers ASCII only. Internationalised and punycode domains receive an explicit unsupported diagnostic pending IDNA parity. This example runs on both general backends.
-
-The pinned reference tree contains 579 KScript sample files and 532 C# files across the two test projects. These are inventory counts, not passing test counts. Start migration with the three fixtures above. Track invalid input and intentional differences alongside working examples.
+Choose a fresh output directory. The [rehearsal](../tools/preview.py) constructs the same ZIP twice from identical local inputs, checks the complete byte stream and checksum, then runs the packaged CLI against an email script in a fresh directory. It rejects extras, replaced checksums, MCP-enabled builds and formatter dispatch. Verification requires the trusted local inputs. Independent build reproducibility, signing, rollback and publication are future gates.

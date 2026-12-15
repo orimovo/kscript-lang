@@ -16,6 +16,19 @@ Each milestone ends in runnable evidence. Keep the existing KScript project supp
 | 5 · Ship application workflows | HTTP, data, authentication, jobs, live components, desktop and developer tooling. | Reference issue tracker passes end-to-end, migration, security, accessibility and LLM tasks. |
 | 6 · Preview and stabilise | Upgrade tooling, performance comparisons, documentation, security review and release rehearsals. | Signed preview, rollback proof, compatibility report, no unresolved release blockers and evidence for every supported platform. |
 
+## Deliver parity through libraries
+
+Use the [compatibility ledger](../tests/compatibility/ledger.json) to track observable results, diagnostics, permission requirements and known migration blockers against C# KScript. A moved API still needs equivalent behaviour or a documented migration. An application must pass its own acceptance tests before switching.
+
+| Milestone | Boundary and next proof |
+| --- | --- |
+| 1 · Language | Keep native descriptors and diagnostics in the compiler. Match the independent formatter and optional MCP catalogue against the same parser and `describe` results. |
+| 2 · Execution | Keep checked host interfaces in the trusted runtime. Verify that standalone applications contain only the support they use. |
+| 3 · Packages | [Labelled selection](packages.md#choose-libraries-by-label) and isolated locks work with local inputs. Add authenticated distribution, publisher revocation and versioned installation for per-project and global tools. Test a missing, changed or revoked local pin without global fallback. |
+| 4 · Runtime | Expose bounded I/O primitives for approved libraries. Measure footprint on each supported OS before moving additional work into the core. |
+| 5 · Applications | Build HTTP, data, auth, jobs and UI as separately imported packages. Start with the [issue library](../examples/issues/packages/issues/src/index.kscript), then attach a real identity provider, persistence, a worker and a live view. |
+| 6 · Delivery | Produce separate production, developer and CI distributions. Compare installed bytes, cold and warm RSS, throughput and latency under the same server load. Sign artifacts, verify rollback and rehearse upgrades before release. |
+
 ## First end-to-end case
 
 Use a temporary directory containing one nested file. Grant access to the fixture alone. Parse `folder->copy(to: destination, recursive)`, show its signature and inferred effects, bind the flag, lower to IR and run both backends. Compare copied bytes, return value, diagnostics and audit events. Repeat with recursion disabled, an existing destination, denied access and cancellation. Confirm cleanup and no writes outside the granted location. Keep unquoted path parsing as a separate grammar experiment.
