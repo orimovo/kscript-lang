@@ -111,6 +111,9 @@ fn binding_type<'a>(decls: &'a [Stmt], at: usize, var: &str, op: &str) -> Option
     if op == "." && (nullable || ty.ends_with('?')) {
         return None;
     }
+    if op == "->" && ty.trim_end_matches('?').ends_with("[]") {
+        return Some(ty.trim_end_matches('?'));
+    }
     let kind = compiler::receiver(ty);
     for stmt in decls {
         if let S::Type(rule) = &stmt.kind
@@ -191,7 +194,10 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
     let mut items = Vec::new();
     let mut offer = |name: &str, suffix: &str| {
         if name.starts_with(needle) {
-            items.push(format!("{name}{suffix}"))
+            let insertion = format!("{name}{suffix}");
+            if !items.contains(&insertion) {
+                items.push(insertion);
+            }
         }
     };
     let parens = if after.starts_with('(') { "" } else { "()" };
@@ -205,7 +211,7 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
         if let Some(kind) = binding_type(&tree, start, receiver, op) {
             if *op == "->" {
                 for &(recv, n, _, _) in METHODS {
-                    if recv == kind {
+                    if compiler::accepts_receiver(recv, kind) {
                         offer(n, parens)
                     }
                 }

@@ -47,6 +47,10 @@ pub(crate) fn receiver(t: &str) -> &str {
         ty(base)
     }
 }
+// Typed lists also expose the generic list operations.
+pub(crate) fn accepts_receiver(declared: &str, actual: &str) -> bool {
+    declared == receiver(actual) || declared == actual.trim_end_matches('?')
+}
 fn literal(e: &Expr) -> Option<std::result::Result<Val, String>> {
     Some(match &e.kind {
         E::Int(i) => Ok(Val::Int(*i)),
@@ -987,7 +991,7 @@ impl Compiler<'_, '_> {
                     METHODS
                         .iter()
                         .find(|(recv, n, count, _)| {
-                            *recv == receiver(&t) && n == name && *count == args.len()
+                            accepts_receiver(recv, &t) && n == name && *count == args.len()
                         })
                         .ok_or_else(|| {
                             err(

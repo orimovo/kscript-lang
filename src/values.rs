@@ -44,6 +44,45 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "split", 1, "list"),
     ("string", "replace", 2, "string"),
     ("string", "length", 0, "int"),
+    ("string", "count", 0, "int"),
+    ("string", "countOf", 1, "int"),
+    ("string", "isEmpty", 0, "bool"),
+    ("string", "isBlank", 0, "bool"),
+    ("string", "isNumeric", 0, "bool"),
+    ("string", "toBool", 0, "bool"),
+    ("string", "toInt", 0, "int"),
+    ("string", "toInt", 1, "any"),
+    ("string", "toNumber", 0, "any"),
+    ("string", "toNumber", 1, "any"),
+    ("string", "startsWith", 2, "bool"),
+    ("string", "endsWith", 2, "bool"),
+    ("string", "contains", 2, "bool"),
+    ("string", "replace", 3, "string"),
+    ("string", "before", 1, "string"),
+    ("string", "before", 2, "string"),
+    ("string", "after", 1, "string"),
+    ("string", "after", 2, "string"),
+    ("string", "indexOf", 1, "int"),
+    ("string", "indexOf", 2, "int"),
+    ("string", "indexOf", 3, "int"),
+    ("string", "repeat", 1, "string"),
+    ("string", "reverse", 0, "string"),
+    ("string", "first", 0, "string"),
+    ("string", "last", 0, "string"),
+    ("string", "slice", 1, "string"),
+    ("string", "slice", 2, "string"),
+    ("string", "chars", 0, "list"),
+    ("string", "lines", 0, "list"),
+    ("string", "blocks", 0, "list"),
+    ("string", "grid", 0, "list"),
+    ("string", "split", 0, "list"),
+    ("string", "squish", 0, "string"),
+    ("string", "words", 0, "list"),
+    ("string", "numbers", 0, "list"),
+    ("string", "wrap", 1, "string"),
+    ("string", "mask", 0, "string"),
+    ("string", "mask", 1, "string"),
+    ("string", "mask", 2, "string"),
     ("email", "upper", 0, "string"),
     ("email", "lower", 0, "string"),
     ("email", "split", 1, "list"),
@@ -65,9 +104,57 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("list", "sum", 0, "any"),
     ("list", "first", 0, "any"),
     ("list", "last", 0, "any"),
+    ("list", "count", 0, "int"),
+    ("list", "countOf", 1, "int"),
+    ("list", "isEmpty", 0, "bool"),
+    ("list", "join", 0, "string"),
+    ("list", "indexOf", 1, "int"),
+    ("list", "indexOf", 2, "int"),
+    ("list", "reverse", 0, "list"),
+    ("list", "push", 0, "list"),
+    ("list", "push", 1, "list"),
+    ("list", "push", 2, "list"),
+    ("list", "prepend", 0, "list"),
+    ("list", "prepend", 1, "list"),
+    ("list", "prepend", 2, "list"),
+    ("list", "insert", 2, "list"),
+    ("list", "pop", 0, "list"),
+    ("list", "remove", 1, "list"),
+    ("list", "removeAt", 1, "list"),
+    ("list", "replaceAt", 2, "list"),
+    ("list", "take", 1, "list"),
+    ("list", "skip", 1, "list"),
+    ("list", "slice", 1, "list"),
+    ("list", "slice", 2, "list"),
+    ("list", "rotate", 1, "list"),
+    ("list", "chunk", 1, "list"),
+    ("list", "window", 1, "list"),
+    ("list", "window", 2, "list"),
+    ("list", "flatten", 0, "list"),
+    ("list", "zip", 1, "list"),
+    ("list", "split", 1, "list"),
+    ("list", "pluck", 1, "list"),
+    ("list", "unique", 0, "list"),
+    ("list", "common", 0, "list"),
+    ("list", "common", 1, "list"),
+    ("list", "difference", 1, "list"),
+    ("list", "intersect", 1, "list"),
+    ("list", "union", 1, "list"),
+    ("list", "product", 0, "any"),
+    ("list", "average", 0, "float?"),
     ("map", "keys", 0, "list"),
     ("map", "values", 0, "list"),
     ("map", "contains", 1, "bool"),
+    ("map", "count", 0, "int"),
+    ("map", "isEmpty", 0, "bool"),
+    ("map", "entries", 0, "list"),
+    ("map", "has", 1, "bool"),
+    ("map", "get", 1, "any"),
+    ("map", "get", 2, "any"),
+    ("map", "set", 2, "map"),
+    ("map", "remove", 1, "map"),
+    ("map", "merge", 1, "map"),
+    ("money[]", "total", 0, "money?"),
     ("money", "split", 1, "list"),
     ("money", "add", 1, "money"),
     ("money", "subtract", 1, "money"),
@@ -818,10 +905,11 @@ impl Val {
     }
 
     pub fn method(self, name: &str, args: Vec<Self>) -> ValueResult {
-        if !METHODS
-            .iter()
-            .any(|&(ty, m, n, _)| ty == self.ty() && m == name && args.len() == n)
-        {
+        if !METHODS.iter().any(|&(ty, m, n, _)| {
+            m == name
+                && args.len() == n
+                && (ty == self.ty() || ty == "money[]" && matches!(self, List(_)))
+        }) {
             return Err("KS_METHOD".into());
         }
         match (self, name, args.as_slice()) {
@@ -835,65 +923,9 @@ impl Val {
             (Float(n), "ceil", _) => finite(n.ceil()),
             (Email(s) | Handle(s), _, _) => Str(s.into()).method(name, args),
             (Uuid(s), _, _) => Str(s).method(name, args),
-            (Str(s), "trim", _) => Ok(Str(s.trim().into())),
-            (Str(s), "upper" | "lower", _) => {
-                let out = if name == "upper" {
-                    s.to_uppercase()
-                } else {
-                    s.to_lowercase()
-                };
-                if out.len() > MAX_BYTES {
-                    return Err(LIMIT.into());
-                }
-                Ok(Str(out.into()))
-            }
-            (Str(s), "startsWith", [Str(t)]) => Ok(Bool(s.starts_with(t.as_str()))),
-            (Str(s), "endsWith", [Str(t)]) => Ok(Bool(s.ends_with(t.as_str()))),
-            (Str(s), "contains", [Str(t)]) => Ok(Bool(s.contains(t.as_str()))),
-            (Str(s), "split", [Str(t)]) => {
-                let v: Vec<_> = s
-                    .split(t.as_str())
-                    .take(MAX_ITEMS + 1)
-                    .map(|s| Str(s.into()))
-                    .collect();
-                if v.len() > MAX_ITEMS {
-                    return Err(LIMIT.into());
-                }
-                Ok(List(Shared::new(v)))
-            }
-            (Str(s), "replace", [Str(from), Str(to)]) => {
-                let mut out = String::new();
-                for (i, item) in s.split(from.as_str()).enumerate() {
-                    if i > 0 {
-                        append(&mut out, to)?;
-                    }
-                    append(&mut out, item)?;
-                }
-                Ok(Str(out.into()))
-            }
-            (List(xs), "contains", [x]) => Ok(Bool(xs.iter().any(|item| item.equals(x)))),
-            (List(xs), "first", _) => Ok(xs.first().cloned().unwrap_or(Null)),
-            (List(xs), "last", _) => Ok(xs.last().cloned().unwrap_or(Null)),
-            (List(xs), "sum", _) => {
-                let mut iter = xs.iter().cloned();
-                let start = iter.next().unwrap_or(Int(0));
-                iter.try_fold(start, |a, b| a.binary("+", b))
-            }
-            (List(xs), "join", [Str(sep)]) => {
-                let mut out = String::new();
-                for (i, item) in xs.iter().enumerate() {
-                    if i > 0 {
-                        append(&mut out, sep)?;
-                    }
-                    item.append_text(&mut out, LIMIT)?;
-                }
-                Ok(Str(out.into()))
-            }
-            (Map(xs), "keys", _) => Ok(List(Shared::new(
-                xs.keys().map(|k| Str(k.as_str().into())).collect(),
-            ))),
-            (Map(xs), "values", _) => Ok(List(Shared::new(xs.values().cloned().collect()))),
-            (Map(xs), "contains", [Str(k)]) => Ok(Bool(xs.contains_key(k.as_str()))),
+            (Str(s), _, _) => text_method(s, name, &args),
+            (List(xs), _, _) => list_method(&xs, name, &args),
+            (Map(xs), _, _) => map_method(&xs, name, &args),
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)
                     .map(|i| {
@@ -909,6 +941,621 @@ impl Val {
             }
             _ => Err("KS_ARGUMENT".into()),
         }
+    }
+}
+
+// Method results use the same caps as literals, ranges and interpolation.
+// Stop expanding before consuming the rest of an oversized iterator.
+fn list(items: impl Iterator<Item = Val>) -> ValueResult {
+    let out: Vec<_> = items.take(MAX_ITEMS + 1).collect();
+    if out.len() > MAX_ITEMS {
+        return Err(LIMIT.into());
+    }
+    Ok(List(Shared::new(out)))
+}
+
+fn text_items<'a>(items: impl Iterator<Item = &'a str>) -> ValueResult {
+    list(items.map(|s| Str(s.into())))
+}
+
+fn characters(s: &str) -> ValueResult {
+    list(s.chars().map(|c| Str(c.to_string().into())))
+}
+
+fn number(s: &str, whole: bool, fallback: Option<&Val>) -> ValueResult {
+    let s = s.trim();
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        return s.parse().map(Int).map_err(|_| OVERFLOW.into());
+    }
+    let Some(n) = s.parse::<f64>().ok().filter(|n| n.is_finite()) else {
+        return fallback.cloned().ok_or_else(|| "KS_TYPE".into());
+    };
+    if !whole {
+        return Ok(Float(n));
+    }
+    // The upper bound is exclusive. i64::MAX rounds up when cast to f64.
+    if !((i64::MIN as f64)..-(i64::MIN as f64)).contains(&n) {
+        return Err(OVERFLOW.into());
+    }
+    Ok(Int(n.trunc() as i64))
+}
+
+fn numbers(s: &str) -> ValueResult {
+    let mut out = Vec::new();
+    let mut cursor = 0;
+    while let Some(offset) = s[cursor..].find(|c: char| c.is_ascii_digit()) {
+        if out.len() == MAX_ITEMS {
+            return Err(LIMIT.into());
+        }
+        let first = cursor + offset;
+        // A dash after a digit or identifier is a separator, as in 1-3.
+        let negative = s[..first]
+            .strip_suffix('-')
+            .is_some_and(|prefix| !prefix.ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+        let start = first - usize::from(negative);
+        cursor = first + s[first..].bytes().take_while(u8::is_ascii_digit).count();
+        if let Some(fraction) = s[cursor..].strip_prefix('.') {
+            let n = fraction.bytes().take_while(u8::is_ascii_digit).count();
+            if n > 0 {
+                cursor += n + 1;
+            }
+        }
+        out.push(number(&s[start..cursor], false, None)?);
+    }
+    Ok(List(Shared::new(out)))
+}
+
+fn words(text: &str) -> ValueResult {
+    let mut start = None;
+    let mut chars = text.char_indices().peekable();
+    let mut out = Vec::new();
+    while let Some((i, c)) = chars.next() {
+        if c.is_alphanumeric() {
+            start.get_or_insert(i);
+        } else if (!matches!(c, '\'' | '’' | '-')
+            || !chars.peek().is_some_and(|(_, c)| c.is_alphanumeric()))
+            && let Some(begin) = start.take()
+        {
+            if out.len() == MAX_ITEMS {
+                return Err(LIMIT.into());
+            }
+            out.push(Str(text[begin..i].into()));
+        }
+    }
+    if let Some(begin) = start {
+        if out.len() == MAX_ITEMS {
+            return Err(LIMIT.into());
+        }
+        out.push(Str(text[begin..].into()));
+    }
+    Ok(List(Shared::new(out)))
+}
+
+fn wrap(text: &str, width: i64) -> ValueResult {
+    if width < 1 {
+        return Err("KS_ARGUMENT".into());
+    }
+    let mut out = String::new();
+    for (i, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let mut len = 0;
+        for word in line.split(' ').filter(|w| !w.is_empty()) {
+            let count = word.chars().count() as i64;
+            if len > 0 {
+                if len + 1 + count > width {
+                    out.push('\n');
+                    len = 0;
+                } else {
+                    out.push(' ');
+                    len += 1;
+                }
+            }
+            out.push_str(word);
+            len += count;
+        }
+    }
+    Ok(Str(out.into()))
+}
+
+fn rows(s: &str, name: &str) -> ValueResult {
+    let text = s.replace("\r\n", "\n");
+    if name == "lines" {
+        return text_items(text.split('\n'));
+    }
+    let text = if name == "grid" {
+        text.strip_suffix('\n').unwrap_or(&text)
+    } else {
+        text.trim_matches('\n')
+    };
+    let mut out = Vec::new();
+    if text.is_empty() {
+        return Ok(List(Shared::new(out)));
+    }
+    if name == "grid" {
+        let mut remaining = MAX_ITEMS;
+        for line in text.split('\n') {
+            if out.len() == MAX_ITEMS {
+                return Err(LIMIT.into());
+            }
+            remaining = remaining.checked_sub(line.chars().count()).ok_or(LIMIT)?;
+            out.push(characters(line)?);
+        }
+    } else {
+        // Only interior blank lines separate blocks. Keep surrounding spaces.
+        let mut start = 0;
+        let mut pos = 0;
+        for line in text.split_inclusive('\n') {
+            let end = pos + line.len();
+            if pos > 0 && line.ends_with('\n') && line.trim_matches([' ', '\t', '\n']).is_empty() {
+                if start < pos {
+                    if out.len() == MAX_ITEMS {
+                        return Err(LIMIT.into());
+                    }
+                    out.push(Str(text[start..pos - 1].into()));
+                }
+                start = end;
+            }
+            pos = end;
+        }
+        if out.len() == MAX_ITEMS {
+            return Err(LIMIT.into());
+        }
+        out.push(Str(text[start..].into()));
+    }
+    Ok(List(Shared::new(out)))
+}
+
+fn cut(index: i64, len: usize) -> usize {
+    let len = len as i64;
+    if index < 0 {
+        (len + index).max(0) as usize
+    } else {
+        index.min(len) as usize
+    }
+}
+
+fn slice_bounds(args: &[Val], len: usize) -> Result<std::ops::Range<usize>, String> {
+    let (start, end) = match args {
+        [Int(i)] => (*i, len as i64),
+        [Int(i), Int(j)] => (*i, *j),
+        _ => return Err("KS_ARGUMENT".into()),
+    };
+    let start = cut(start, len);
+    Ok(start..cut(end, len).max(start))
+}
+
+fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
+    match (name, args) {
+        ("trim", _) => Ok(Str(s.trim().into())),
+        ("upper" | "lower", _) => {
+            let out = if name == "upper" {
+                s.to_uppercase()
+            } else {
+                s.to_lowercase()
+            };
+            if out.len() > MAX_BYTES {
+                return Err(LIMIT.into());
+            }
+            Ok(Str(out.into()))
+        }
+        ("count", _) => Ok(Int(s.chars().count() as i64)),
+        ("countOf", [Str(t)]) => Ok(Int(if t.is_empty() {
+            0
+        } else {
+            s.matches(t.as_str()).count() as i64
+        })),
+        ("isEmpty", _) => Ok(Bool(s.is_empty())),
+        ("isBlank", _) => Ok(Bool(s.trim().is_empty())),
+        ("isNumeric", _) => Ok(Bool(s.trim().parse::<f64>().is_ok_and(f64::is_finite))),
+        ("toInt" | "toNumber", _) => number(&s, name == "toInt", args.first()),
+        ("toBool", _) => match s.trim().to_ascii_lowercase().as_str() {
+            "yes" | "y" | "true" | "1" | "on" => Ok(Bool(true)),
+            "no" | "n" | "false" | "0" | "off" | "" => Ok(Bool(false)),
+            _ => Err("KS_TYPE".into()),
+        },
+        ("before" | "after", [Str(t)] | [Str(t), Bool(_)]) => {
+            let part = if args.get(1) == Some(&Bool(true)) {
+                s.rsplit_once(t.as_str())
+            } else {
+                s.split_once(t.as_str())
+            };
+            match part {
+                Some((left, right)) if !t.is_empty() => {
+                    Ok(Str(if name == "before" { left } else { right }.into()))
+                }
+                _ => Ok(Str(s)),
+            }
+        }
+        (
+            "startsWith" | "endsWith" | "contains" | "indexOf",
+            [Str(t)] | [Str(t), Bool(_)] | [Str(t), Bool(_), Bool(_)],
+        ) => {
+            let folded;
+            let (text, part) = if args.get(1) == Some(&Bool(true)) {
+                folded = (s.to_ascii_lowercase(), t.to_ascii_lowercase());
+                (folded.0.as_str(), folded.1.as_str())
+            } else {
+                (s.as_str(), t.as_str())
+            };
+            Ok(match name {
+                "startsWith" => Bool(text.starts_with(part)),
+                "endsWith" => Bool(text.ends_with(part)),
+                "contains" => Bool(text.contains(part)),
+                _ => {
+                    let at = if args.get(2) == Some(&Bool(true)) {
+                        text.rfind(part)
+                    } else {
+                        text.find(part)
+                    };
+                    Int(at.map_or(-1, |i| text[..i].chars().count() as i64))
+                }
+            })
+        }
+        ("split", []) => text_items(s.split_whitespace()),
+        ("split", [Str(t)]) if t.is_empty() => Ok(List(Shared::new(vec![Str(s)]))),
+        ("split", [Str(t)]) => text_items(s.split(t.as_str())),
+        ("replace", [Str(from), Str(to)] | [Str(from), Str(to), Bool(_)]) => {
+            if from.is_empty() {
+                return Ok(Str(s));
+            }
+            let folded;
+            let (text, part) = if args.get(2) == Some(&Bool(true)) {
+                folded = (s.to_ascii_lowercase(), from.to_ascii_lowercase());
+                (folded.0.as_str(), folded.1.as_str())
+            } else {
+                (s.as_str(), from.as_str())
+            };
+            let mut out = String::new();
+            let mut start = 0;
+            for (at, found) in text.match_indices(part) {
+                append(&mut out, &s[start..at])?;
+                append(&mut out, to)?;
+                start = at + found.len();
+            }
+            append(&mut out, &s[start..])?;
+            Ok(Str(out.into()))
+        }
+        ("repeat", [Int(n)]) => {
+            if s.is_empty() || *n <= 0 {
+                return Ok(Str("".into()));
+            }
+            if *n > (MAX_BYTES / s.len()) as i64 {
+                return Err(LIMIT.into());
+            }
+            Ok(Str(s.repeat(*n as usize).into()))
+        }
+        ("reverse", _) => Ok(Str(s.chars().rev().collect::<String>().into())),
+        ("first", _) => Ok(Str(s[..s.chars().next().map_or(0, char::len_utf8)].into())),
+        ("last", _) => Ok(Str(s
+            [s.len() - s.chars().next_back().map_or(0, char::len_utf8)..]
+            .into())),
+        ("slice", _) => {
+            let range = slice_bounds(args, s.chars().count())?;
+            Ok(Str(s
+                .chars()
+                .skip(range.start)
+                .take(range.len())
+                .collect::<String>()
+                .into()))
+        }
+        ("chars", _) => characters(&s),
+        ("lines" | "blocks" | "grid", _) => rows(&s, name),
+        ("squish", _) => {
+            let mut out = String::new();
+            for word in s.split_whitespace() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(word);
+            }
+            Ok(Str(out.into()))
+        }
+        ("words", _) => words(&s),
+        ("numbers", _) => numbers(&s),
+        ("wrap", [Int(width)]) => wrap(&s, *width),
+        ("mask", [] | [Str(_)] | [Str(_), Int(_)]) => {
+            let fill = match args.first() {
+                Some(Str(t)) => t.chars().next().unwrap_or('*'),
+                _ => '*',
+            };
+            let keep = match args.get(1) {
+                Some(Int(n)) => (*n).clamp(0, MAX_BYTES as i64) as usize,
+                _ => 0,
+            };
+            let hidden = s.chars().count().saturating_sub(keep);
+            if hidden > MAX_BYTES / fill.len_utf8() {
+                return Err(LIMIT.into());
+            }
+            let mut out = fill.to_string().repeat(hidden);
+            let suffix = s.char_indices().nth(hidden).map_or("", |(i, _)| &s[i..]);
+            append(&mut out, suffix)?;
+            Ok(Str(out.into()))
+        }
+        _ => Err("KS_ARGUMENT".into()),
+    }
+}
+
+// Keep the first representative. Common's stable sort also preserves the
+// original order of ties. Unlike the set operations, unique uses ===.
+fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
+    let mut count = MAX_ITEMS;
+    let other: &[Val] = match (name, args) {
+        ("common", []) | ("unique", []) => &[],
+        ("common", [Int(n)]) if *n >= 0 => {
+            count = (*n).min(MAX_ITEMS as i64) as usize;
+            &[]
+        }
+        ("difference" | "intersect" | "union", [List(items)]) => items,
+        _ => return Err("KS_ARGUMENT".into()),
+    };
+    let mut groups: Vec<(&Val, usize)> = Vec::new();
+    let extra = if name == "union" { other } else { &[] };
+    for item in xs.iter().chain(extra) {
+        if let Some((_, frequency)) = groups.iter_mut().find(|(key, _)| {
+            if name == "unique" {
+                *key == item
+            } else {
+                key.equals(item)
+            }
+        }) {
+            *frequency += 1;
+        } else {
+            if groups.len() == MAX_ITEMS {
+                return Err(LIMIT.into());
+            }
+            groups.push((item, 1));
+        }
+    }
+    match name {
+        "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
+        "difference" | "intersect" => {
+            groups.retain(|(key, _)| other.iter().any(|v| v.equals(key)) == (name == "intersect"))
+        }
+        _ => {}
+    }
+    list(groups.into_iter().take(count).map(|(v, _)| v.clone()))
+}
+
+fn pluck(xs: &[Val], selector: &Val) -> ValueResult {
+    let field = |row: &Val, key: &str| match row {
+        Map(m) => m.get(key).cloned().unwrap_or(Null),
+        _ => row.field(key).unwrap_or(Null),
+    };
+    match selector {
+        Str(k) => list(xs.iter().map(|row| field(row, k))),
+        List(keys) => {
+            if keys.len().saturating_mul(xs.len()) > MAX_ITEMS {
+                return Err(LIMIT.into());
+            }
+            let mut names = Vec::new();
+            let mut bytes = MAX_BYTES;
+            for k in keys.iter() {
+                let Str(key) = k else {
+                    return Err("KS_ARGUMENT".into());
+                };
+                bytes = bytes
+                    .checked_sub(key.len().saturating_mul(xs.len()))
+                    .ok_or(LIMIT)?;
+                names.push(key.as_str());
+            }
+            list(xs.iter().map(|row| {
+                Map(Shared::new(
+                    names
+                        .iter()
+                        .map(|&key| (key.to_string(), field(row, key)))
+                        .collect(),
+                ))
+            }))
+        }
+        _ => Err("KS_ARGUMENT".into()),
+    }
+}
+
+fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
+    match (name, args) {
+        ("count", _) => Ok(Int(xs.len() as i64)),
+        ("isEmpty", _) => Ok(Bool(xs.is_empty())),
+        ("contains", [x]) => Ok(Bool(xs.iter().any(|item| item.equals(x)))),
+        ("countOf", [x]) => Ok(Int(xs.iter().filter(|v| v.equals(x)).count() as i64)),
+        ("indexOf", [x] | [x, Bool(_)]) => {
+            let at = if args.get(1) == Some(&Bool(true)) {
+                xs.iter().rposition(|v| v.equals(x))
+            } else {
+                xs.iter().position(|v| v.equals(x))
+            };
+            Ok(Int(at.map_or(-1, |i| i as i64)))
+        }
+        ("first", _) => Ok(xs.first().cloned().unwrap_or(Null)),
+        ("last", _) => Ok(xs.last().cloned().unwrap_or(Null)),
+        ("sum" | "product" | "total", _) => {
+            if name == "total" {
+                if xs.is_empty() {
+                    return Ok(Null);
+                }
+                if !xs.iter().all(|v| matches!(v, Money(..))) {
+                    return Err("KS_TYPE".into());
+                }
+            }
+            let mut iter = xs.iter().cloned();
+            let product = name == "product";
+            let start = iter.next().unwrap_or(Int(i64::from(product)));
+            iter.try_fold(start, |a, b| a.binary(if product { "*" } else { "+" }, b))
+        }
+        ("average", _) => {
+            if xs.is_empty() {
+                return Ok(Null);
+            }
+            let mut total = 0.;
+            for item in xs {
+                total += match item {
+                    Float(n) => *n,
+                    Int(n) => *n as f64,
+                    Str(s) => s
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .ok_or("KS_TYPE")?,
+                    _ => return Err("KS_TYPE".into()),
+                };
+            }
+            finite(total / xs.len() as f64)
+        }
+        ("join", [] | [Str(_)]) => {
+            let sep = match args.first() {
+                Some(Str(s)) => s.as_str(),
+                _ => ", ",
+            };
+            let mut out = String::new();
+            for (i, item) in xs.iter().enumerate() {
+                if i > 0 {
+                    append(&mut out, sep)?;
+                }
+                item.append_text(&mut out, LIMIT)?;
+            }
+            Ok(Str(out.into()))
+        }
+        ("take" | "skip", [Int(n)]) => {
+            let at = cut((*n).max(0), xs.len());
+            let slice = if name == "take" { &xs[..at] } else { &xs[at..] };
+            Ok(List(Shared::new(slice.to_vec())))
+        }
+        ("slice", _) => Ok(List(Shared::new(
+            xs[slice_bounds(args, xs.len())?].to_vec(),
+        ))),
+        ("push", _) => list(xs.iter().chain(args).cloned()),
+        ("prepend", _) => list(args.iter().chain(xs).cloned()),
+        ("pop", _) => list(xs.iter().take(xs.len().saturating_sub(1)).cloned()),
+        ("reverse", _) => list(xs.iter().rev().cloned()),
+        ("remove", [x]) => list(xs.iter().filter(|v| !v.equals(x)).cloned()),
+        ("insert", [Int(i), x]) => {
+            if xs.len() == MAX_ITEMS {
+                return Err(LIMIT.into());
+            }
+            let mut copy = xs.to_vec();
+            copy.insert(cut(*i, xs.len()), x.clone());
+            Ok(List(Shared::new(copy)))
+        }
+        ("removeAt", [Int(i)]) | ("replaceAt", [Int(i), _]) => {
+            let at = if *i < 0 { *i + xs.len() as i64 } else { *i };
+            let mut copy = xs.to_vec();
+            if !(0..xs.len() as i64).contains(&at) {
+                if name == "replaceAt" {
+                    return Err("KS_ARGUMENT".into());
+                }
+            } else if name == "replaceAt" {
+                copy[at as usize] = args[1].clone();
+            } else {
+                copy.remove(at as usize);
+            }
+            Ok(List(Shared::new(copy)))
+        }
+        ("rotate", [Int(n)]) => {
+            let mut copy = xs.to_vec();
+            if !xs.is_empty() {
+                copy.rotate_left(n.rem_euclid(xs.len() as i64) as usize);
+            }
+            Ok(List(Shared::new(copy)))
+        }
+        ("chunk", [Int(n)]) => {
+            let size = (*n).clamp(1, MAX_ITEMS as i64) as usize;
+            list(xs.chunks(size).map(|row| List(Shared::new(row.to_vec()))))
+        }
+        ("window", [Int(n)] | [Int(n), Int(_)]) => {
+            let step = match args.get(1) {
+                Some(Int(i)) => *i,
+                _ => 1,
+            };
+            if *n < 1 || step < 1 {
+                return Err("KS_ARGUMENT".into());
+            }
+            if *n > xs.len() as i64 {
+                return Ok(List(Shared::new(Vec::new())));
+            }
+            let size = *n as usize;
+            let windows = xs
+                .windows(size)
+                .step_by(step.min(MAX_ITEMS as i64) as usize);
+            // The outer list alone does not bound the cost of overlapping rows.
+            if windows.len() > MAX_ITEMS / size {
+                return Err(LIMIT.into());
+            }
+            list(windows.map(|w| List(Shared::new(w.to_vec()))))
+        }
+        ("flatten", _) => list(
+            xs.iter()
+                .flat_map(|v| match v {
+                    List(items) => items.as_slice(),
+                    _ => std::slice::from_ref(v),
+                })
+                .cloned(),
+        ),
+        ("zip", [List(other)]) => list(
+            xs.iter()
+                .zip(other.iter())
+                .map(|(a, b)| List(Shared::new(vec![a.clone(), b.clone()]))),
+        ),
+        ("split", [separator]) => list(
+            xs.split(|v| v.equals(separator))
+                .map(|row| List(Shared::new(row.to_vec()))),
+        ),
+        ("pluck", [selector]) => pluck(xs, selector),
+        ("unique" | "common" | "difference" | "intersect" | "union", _) => grouped(xs, name, args),
+        _ => Err("KS_ARGUMENT".into()),
+    }
+}
+
+fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResult {
+    match (name, args) {
+        ("count", _) => Ok(Int(xs.len() as i64)),
+        ("isEmpty", _) => Ok(Bool(xs.is_empty())),
+        ("keys", _) => list(xs.keys().map(|k| Str(k.as_str().into()))),
+        ("values", _) => list(xs.values().cloned()),
+        ("entries", _) => list(xs.iter().map(|(k, v)| {
+            Map(Shared::new(BTreeMap::from([
+                ("key".into(), Str(k.as_str().into())),
+                ("value".into(), v.clone()),
+            ])))
+        })),
+        ("has" | "contains", [Str(k)]) => Ok(Bool(xs.contains_key(k.as_str()))),
+        ("get", [Str(k)] | [Str(k), _]) => Ok(xs
+            .get(k.as_str())
+            .or_else(|| args.get(1))
+            .cloned()
+            .unwrap_or(Null)),
+        ("remove", [Str(k)]) => {
+            let mut copy = xs.clone();
+            copy.remove(k.as_str());
+            Ok(Map(Shared::new(copy)))
+        }
+        ("set", [Str(_), _]) | ("merge", [Map(_)]) => {
+            let mut copy = xs.clone();
+            let mut key_bytes = copy.keys().map(String::len).sum::<usize>();
+            let mut set = |key: &str, value: &Val| -> Result<(), String> {
+                if !copy.contains_key(key) {
+                    key_bytes = key_bytes.saturating_add(key.len());
+                    if copy.len() == MAX_ITEMS || key_bytes > MAX_BYTES {
+                        return Err(LIMIT.into());
+                    }
+                }
+                copy.insert(key.to_string(), value.clone());
+                Ok(())
+            };
+            match args {
+                [Str(k), v] => set(k, v)?,
+                [Map(other)] => {
+                    for (k, v) in other.iter() {
+                        set(k, v)?;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            Ok(Map(Shared::new(copy)))
+        }
+        _ => Err("KS_ARGUMENT".into()),
     }
 }
 
