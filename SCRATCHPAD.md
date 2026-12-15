@@ -107,4 +107,8 @@ The changing-index and dependent arithmetic controls found large gaps hidden by 
 
 For the independent HTTP library candidate, use [catalog/12.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog/12.1) and verify its checksum before a worker run. The ordinary install still selects the stable libraries. Performance follow-up belongs to the runtime and compiler maintainers. The next gap to investigate is dynamic refinement in a nested loop.
 
-The 0.1.3 candidate addresses the nested validation case. See [VM checks](src/vm/nested.rs) and [standalone tests](tests/native_text.rs). A release decision needs the clean revision, two independent comparison runs and the full platform matrix. Treat cache research as a separate build experiment. The [integer-edit probe](evidence/2026-12-15/operands.py) is tied to the emitted code from `c5538c6` and deliberately rejects structural changes.
+The 0.1.3 candidate addresses the nested validation case. See [VM checks](src/vm/nested.rs) and [standalone tests](tests/native_text.rs). The clean release revision passed both dedicated series and the platform matrix. See the [report](docs/performance-2026-12-15.md). Treat cache research as a separate build experiment. The [integer-edit probe](evidence/2026-12-15/operands.py) is tied to the emitted code from `c5538c6` and deliberately rejects structural changes.
+
+## Linux target decision · 15 December
+
+Keep the published GNU/Linux installers. The [static build experiment](benchmarks/build/musl.sh) passed the size check with ThinLTO and improved Linux peak RSS. VM interpolation and mixed formatting exceeded their budgets twice. Native interpolation exceeded its budget on the second run. The runtime owner should profile the join buffer, allocation and byte copies before reconsidering. Preserve the ceilings and error ordering. The [measurement record](docs/performance-2026-12-15.md) separates dedicated machine comparisons from the local budget checks.

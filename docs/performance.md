@@ -2,6 +2,8 @@
 
 [Plan](../README.md) · [Compiler](compiler.md) · [LLM evaluations](llm.md)
 
+Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
+
 ## Nightly performance requests
 
 The [benchmark agent](../benchmarks/agent.py) runs [nightly at 03:37 UTC and on demand](../.github/workflows/competition.yml). It checks output before accepting a time. Seven workloads compare the VM and standalone executable with Go and PHP. They cover startup, two integer loop sizes, repeated text extraction, validated IDs, a dependent integer recurrence and the same text operation with changing indices. The latter two controls preserve dependencies between iterations, so a fixed range sum or a short repeating input cannot stand in for general execution. The runner alternates the order and records versions, source hashes, raw samples, medians and p95. Build time, HTTP and long-running server memory require their own experiments.

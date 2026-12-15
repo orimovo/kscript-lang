@@ -32,6 +32,8 @@ The [release comparison](docs/performance.md#bounded-interpolation) against `c62
 
 **Follow-up at `3bfb5c0`.** Sharing immutable text reduced memory use for large repeated values. The first trial slowed simple native interpolation by 32.8% relative to `7fafa49`. After improving the join buffer, the [remaining regression](docs/performance.md#what-changed-ram-and-time) was 6.2% on that case. Track it separately from the original formatter speedup. Run `python3 -B evidence/2026-12-15/check_scalar.py` to verify the paired measurements.
 
+**0.1.3 measurement.** The standard Linux build passed the interpolation and mixed-formatting limits. The optional [static Linux experiment](docs/performance-2026-12-15.md#static-linking-with-thinlto) missed both VM limits in two runs. Investigate the difference with the same fixture and allocator counters before considering any change of default target.
+
 ### Original isolated experiment
 
 **Measured in an isolated Rust build.** [Trial patch](evidence/2026-12-15/interpolation.patch) · [Raw samples](evidence/2026-12-15/samples.json) · [Independent rerun on the same host](evidence/2026-12-15/replay-samples.json)
