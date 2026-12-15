@@ -207,6 +207,11 @@ def markdown(report):
     requests = report["requests"]
     php = " ".join(report["php_command"])
     php_flag = " --system-php" if php == "php" else ""
+    target = report.get("app_target", "host")
+    build_flags = run_flags = ""
+    if target != "host":
+        build_flags = f" --target {target}"
+        run_flags = f" --kscript target/{target}/release/kscript" + build_flags
     lines = [
         "## KScript process comparisons", "",
         f"Revision `{report['revision']}`" + (" with local changes" if report["dirty"] else ""),
@@ -223,7 +228,7 @@ def markdown(report):
             f"| {row['workload']} | {row['backend']} | {row['peer']} | {row['median_ms']:.3f} "
             f"| {row['peer_median_ms']:.3f} | {percent(row['elapsed_change_pct'])} | {row['outcome']} |"
         )
-    lines.extend(["", f"### Open performance requests ({len(requests)})", ""])
+    lines.extend(["", f"### Open process median requests ({len(requests)})", ""])
     if requests:
         lines.extend([
             "Flag possible noise for gaps below 10%, fewer than 30 rounds, or fewer than "
@@ -238,8 +243,8 @@ def markdown(report):
         lines.extend(["", "**Closing criteria**", "", CLOSE, ""])
     lines.extend([
         "Raw timings, p95, versions, fixture hashes and requests are in `competition.json`.", "",
-        "```sh", "cargo build --locked --release --no-default-features",
-        f"python3 -B benchmarks/agent.py --samples {report['samples']}{php_flag}", "```", "",
+        "```sh", "cargo build --locked --release --no-default-features" + build_flags,
+        f"python3 -B benchmarks/agent.py --samples {report['samples']}{php_flag}{run_flags}", "```", "",
     ])
     return "\n".join(lines)
 

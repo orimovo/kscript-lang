@@ -41,3 +41,13 @@ python3 -B benchmarks/build/session.py --kscript target/release/kscript > sessio
 ```
 
 The [session probe](session.py) executes the installed build protocol. It times the first build including process creation, the same five changes to ID values as the main probe, and a final changed expression that doubles the checksum. It requires a cache hit for all five operand edits and a miss for the structural change. Go runs its ordinary cached build for each input. Every output is executed and validated. Timed execution rotates the edited executables in 30 pairs. Report first and structural builds separately alongside the five-sample median. Warm toolchain caches and an active KScript session do not measure cold installation or a fresh KScript process per edit.
+
+## Test a reusable embedded VM
+
+```sh
+python3 -B benchmarks/build/image.py --kscript target/x86_64-unknown-linux-musl/release/kscript > image.json
+```
+
+The [probe](image.py) runs on Linux x64 with the Rust musl target. It compiles [the existing VM](image.rs) once in a private temporary directory. The first build and five different output expressions use the same typed input, with each application compiled anew. The measurement includes a KScript CLI launch, checked disassembly, restricted operand conversion, verifying the runtime digest, compilation and linking. The resulting executable runs through the embedded VM. Always include `runtime_build_ns` alongside the first app time and edited medians. The Rust runtime compilation is an upfront cost.
+
+This is a controlled experiment with a trusted compiler and the checked-in fixtures. It supports their integer and handle rules. There is no external instruction-file input. The experiment does not change the CLI, implement a general loader or distribute a Rust archive.

@@ -4,7 +4,7 @@ Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completio
 
 **All seven milestones have runnable examples or tests.** Each still has work before it meets the [exit criteria](docs/roadmap.md#delivery-order). Track individual performance proposals in the [suggestions register](SUGGESTIONS.md#implementation-status).
 
-**Native builds and formatting, 15 December.** [Build sessions](docs/compiler.md#native-build-sessions) can reuse checked native work after integer and text edits. Linux tests cover edited output, malformed inputs, private cache corruption, structural changes and lock enforcement. The [session probe](benchmarks/build/session.py) tracks first builds, warm edits, structural changes and execution separately. Short string formatting now shares immutable values and recycles a single cleared buffer per worker. Remote and platform comparisons remain separate gates.
+**Native builds and formatting, 15 December.** [Build sessions](docs/compiler.md#native-build-sessions) can reuse checked native work after integer and text edits. Linux tests cover edited output, malformed inputs, private cache corruption, structural changes and lock enforcement. The [session probe](benchmarks/build/session.py) tracks first builds, warm edits, structural changes and execution separately. Short string formatting now shares immutable values and recycles a single cleared buffer per worker. See the [0.1.4 Linux report](docs/performance-0.1.4.md) and [remaining Go gaps](docs/performance.md#check-for-gaps-beyond-process-medians).
 
 **0.1.4 preview candidate.** The static Linux x64 production CLI and setup file passed the Linux packaging rehearsal. Both GNU and static performance jobs now block the required check. [All three library platforms passed](https://github.com/orimovo/kscript-libraries/actions/runs/49645493481). [Catalogue 13.1](docs/install.md#try-the-calendar-csv-and-query-libraries) contains 22 packages, including CSV 0.1.0, calendar and query 0.1.0-rc.1. All 53 package tests passed locally. The release candidate catalogue is opt-in for the online installer.
 
@@ -24,9 +24,15 @@ See the [shared scratch pad](SCRATCHPAD.md) for active investigations and reprod
 
 ## Verification
 
+The [0.1.4 performance report](docs/performance-0.1.4.md) covers two independent 30-round EPYC series. The static Linux build led Go on all 14 process medians and p95s in both series and 14 median peak RSS comparisons. All seven stripped apps were smaller than the Go builds. The build session led on five operand edits at the median. The [nightly review](benchmarks/review.py) still flags all seven ordinary builds, first session build and structural edit. The separate VM experiment needs runtime setup and covers one program. Run `python3 -B evidence/2026-12-15/preview4/verify.py` for the archived results.
+
+The Linux integration ran 208 default Rust tests, 134 host and developer tests and the two 49-metric budget configurations in CI. A locked application using all three new libraries produced the same text through the developer and production CLIs and a static standalone app. A text edit reused its image. Changing the installed CSV source returned `KS_LOCK_DRIFT` and produced no executable. Restoring it allowed reuse again.
+
+### Earlier verification
+
 [0.1.3](https://github.com/orimovo/kscript-lang/releases/tag/v0.1.3) at [3cf85a8](https://github.com/orimovo/kscript-lang/commit/3cf85a8802ff7190010fe4a3849eec66fc3d73b1) passed [CI](https://github.com/orimovo/kscript-lang/actions/runs/49633421643) and [six packaging jobs](https://github.com/orimovo/kscript-lang/actions/runs/49633418388). Verified all 24 downloads and tested the developer, IDE and production installs on Linux x64. The [stable library snapshot](https://github.com/orimovo/kscript-libraries/tree/kscript/v0.1.3) remains separate from the HTTP RC. The comparison suite matched 17 programs and seven failure cases against the pinned C# baseline. Another 92 checks ran on C# alone.
 
-The [Linux report](docs/performance-2026-12-15.md) covers two 30-round series. The VM and standalone builds beat Go and PHP on all 14 process medians per peer. Default build time, short-process peak RAM and VM startup p95 still trail Go. PHP led the single-client HTTP test. The external application migrations remain open.
+The [Linux report](docs/performance-2026-12-15.md) covers two 30-round series. The VM and standalone builds beat Go and PHP on all 14 process medians per peer. In 0.1.3, default build time, short-process peak RAM and VM startup p95 trailed Go. PHP led the single-client HTTP test. The external application migrations remain open.
 
 0.1.3 adds [checked nested ranges](docs/performance.md#limits-on-loop-optimizations). An independent differential run compared 480 VM programs with GC statistics, including indexing, overflow, refinement and assertion failures. Emitted programs matched at 7,400 instruction limits with and without simulated cancellation. Linux passed all 49 existing budgets. The nightly benchmark now measures [peak memory and stripped sizes](benchmarks/footprint.py) independently of wall time.
 

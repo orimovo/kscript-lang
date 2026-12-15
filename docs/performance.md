@@ -4,7 +4,7 @@
 
 The Linux x64 production CLI and standalone apps built with `--target x86_64-unknown-linux-musl` use static linking. Reproduce the production checks, two process series, memory measurements and two edited-build series with `sh benchmarks/build/musl.sh`. Install the Rust target with `rustup target add x86_64-unknown-linux-musl` on the benchmark machine. See [build sessions](compiler.md#native-build-sessions) for cache limits.
 
-Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
+Read the [0.1.4 results](performance-0.1.4.md) for current Linux process measurements, native builds and the separate VM experiment. Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
 
 ## Nightly performance requests
 
@@ -21,6 +21,20 @@ The benchmark agent uses `php -n` for all seven workloads so optional PHP extens
 Open `target/competition/competition.md` for the work list and `competition.json` for the data. In CI use the job summary or download the `competition-<commit>` artifact. A slower median creates a request with the workload, backend, peer, size of gap and investigation target. Repeat small or noisy differences before optimisation. Close a request after two independent 30-round runs on the same host meet or beat the peer while preserving outputs and release budgets. Each report describes that run. It does not send messages, open GitHub issues or automatically close older requests. The fixed release budgets remain blocking.
 
 At `36b6585`, the local run verified 660 timed outputs and 22 preflights. It generated 11 requests in 20 comparisons. The [hosted workflow](https://github.com/orimovo/kscript-lang/actions/runs/49595085336) provides a separate set of timings. Compare results from the same host.
+
+### Check for gaps beyond process medians
+
+The [additional report](../benchmarks/review.py) checks that the measurements use the same compiler, application target, typed fixtures and Go version. It examines p95 and median peak RSS for both KScript backends, stripped application sizes, one-shot builds, the first session request, changed operands, changed structure and execution of edited programs. It records all 46 comparisons in `review.json` and puts each loss in the job summary. Recheck single observations on a quiet host. These comparisons are advisory. Both fixed budget jobs are blocking.
+
+After `sh benchmarks/build/musl.sh`, combine one series with the corresponding measurements in a new directory.
+
+```sh
+out=target/musl-thin
+report=$(mktemp -d)
+cp "$out/a/competition.json" "$out/footprint.json" "$report/"
+cp "$out/session-a.json" "$report/session.json"
+python3 -B benchmarks/review.py "$report"
+```
 
 ### Process memory and executable size
 

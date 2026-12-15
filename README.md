@@ -80,6 +80,7 @@ Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -
 | [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
 | [Performance](docs/performance.md) | How will we compare with Go, PHP and current KScript? |
+| [0.1.4 performance](docs/performance-0.1.4.md) | Which Linux workloads led Go on execution and memory, and when does Go build faster? |
 | [Linux performance report](docs/performance-2026-12-15.md) | Where did 0.1.3 lead Go and PHP and which gaps remain? |
 | [Delivery and migration](docs/roadmap.md) | What gets built first and when can an existing project switch? |
 

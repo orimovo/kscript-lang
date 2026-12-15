@@ -24,7 +24,7 @@ The [latest copy on GitHub](https://github.com/orimovo/kscript-lang/blob/main/SC
 
 ### STATIC-1 · Runtime and delivery · 15 December
 
-The formatting change at `4468821` cleared both prior VM timing misses on static Linux x64. The 49 existing ceilings passed on the dedicated host at `c461e22`. Two separate 30-round series led Go on all seven fresh-process workloads on each execution path, including p95. The application target for session timings there was the host default. The release runner now passes `--target` explicitly for all application builds. Recheck with `sh benchmarks/build/musl.sh` before comparing sessions. First and structural builds still compile all generated functions. Future work on native build time must include those costs.
+The formatting change at `4468821` cleared both prior VM timing misses on static Linux x64. The 49 existing ceilings passed on the dedicated host at `c461e22`. Two separate 30-round series led Go on all seven fresh-process workloads on each execution path, including p95. The application target for session timings there was the host default. The release runner now passes `--target` explicitly for all application builds. At `aad6c7d`, [two explicit static series](docs/performance-0.1.4.md) reproduced all 14 median and p95 leads. The build sessions won on operand edits in both. Recheck with `sh benchmarks/build/musl.sh`. First and structural builds still compile all generated functions. Future work on native build time must include those costs.
 
 ### HOST-1 · Compiler and tooling · MCP verified at `b6ad34c`
 

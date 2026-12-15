@@ -1,5 +1,6 @@
 """Deterministic checks for the peer report, without a compiler or network."""
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent
 import footprint
+import review
 
 
 def fixtures(samples=30):
@@ -146,6 +148,46 @@ class CompetitionTests(unittest.TestCase):
         for engines in order.values():
             self.assertEqual(len(engines), 20)  # preflight + 4 measured rounds
             self.assertEqual(set(engines[4::4]), set(agent.peers.ENGINES))
+
+
+class AdditionalMetrics(unittest.TestCase):
+    def setUp(self):
+        file = agent.ROOT / "evidence/2026-12-15/preview4/epyc.json"
+        records = json.loads(file.read_bytes())
+        self.process = records["production"][0]
+        self.memory = records["footprint"]
+        self.session = records["sessions"][0]
+
+    def review(self):
+        return review.compare(self.process, self.memory, self.session)
+
+    def test_clean_process_medians_do_not_hide_build_gaps(self):
+        rows = self.review()
+        self.assertEqual(len(rows), 46)
+        self.assertEqual([r["metric"] for r in rows if "request" in r],
+                         ["one-shot build"] * 7 + ["first build", "structural edit"])
+        target = self.process["app_target"]
+        self.assertIn(f"--kscript target/{target}/release/kscript --target {target}",
+                      agent.markdown(self.process))
+
+    def test_p95_memory_size_and_warm_edits_trigger_independent_requests(self):
+        timings = self.process["workloads"]["startup"]["process"]
+        timings["kscript_vm"] = agent.peers.summary([1] * 28 + [10**9] * 2)
+        usage = self.memory["workloads"]["startup"]
+        usage["peak_kib"]["kscript_vm"] = {"median": 9999, "max": 9999, "samples": [9999] * 30}
+        usage["stripped_bytes"]["kscript_native"] = 9999999
+        self.session["build"]["kscript_session"] = agent.peers.summary([10**9] * 5)
+        gaps = {r["metric"] for r in self.review() if "request" in r}
+        self.assertTrue({"p95", "median peak RSS", "stripped executable", "operand edits"} <= gaps)
+
+    def test_mixed_targets_and_corrupt_samples_are_errors(self):
+        self.session["metadata"]["app_target"] = "host"
+        with self.assertRaises(ValueError):
+            self.review()
+        self.session["metadata"]["app_target"] = self.process["app_target"]
+        self.memory["workloads"]["types"]["peak_kib"]["go"]["samples"].pop()
+        with self.assertRaises(ValueError):
+            self.review()
 
 
 if __name__ == "__main__":

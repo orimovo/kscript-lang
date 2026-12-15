@@ -28,6 +28,8 @@ jobs:
         run: python3 -B benchmarks/footprint.py --kscript "$CLI" --target "$TARGET" --samples 30 > target/competition/footprint.json
       - name: Compare first builds, operand edits and structural changes
         run: python3 -B benchmarks/build/session.py --kscript "$CLI" --target "$TARGET" > target/competition/session.json
+      - name: Surface Go gaps in p95, peak memory, deployable size and build time
+        run: python3 -B benchmarks/review.py target/competition >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: competition-${{ github.sha }}
@@ -36,4 +38,5 @@ jobs:
             target/competition/competition.md
             target/competition/footprint.json
             target/competition/session.json
+            target/competition/review.json
           if-no-files-found: error
