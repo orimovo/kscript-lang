@@ -57,3 +57,9 @@ Use a small core, versioned standard modules and optional first-party framework 
 | Operations | Config, structured logs, tracing, metrics and deployment providers | Trace request to query and job without exposing credentials |
 
 Use a reference app for a team issue tracker. A user creates a typed ticket, another team cannot read it, a worker sends one notification, and live views update. Run the same acceptance suite in development and from a packaged binary. Keep database drivers, UI and deployment tools out of a CLI that never imports them.
+
+## Why the first frontend uses Rust
+
+The parser, editor and resolver handle untrusted input. [Rust ownership](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html) supports enforcing object lifetimes during compilation. Forbid unsafe code in the prototype crate and generated application. Review dependencies and any future backend boundary separately. Memory safety alone cannot enforce package permissions or protect against resource exhaustion.
+
+C++ offers direct access to the [LLVM C++ APIs](https://llvm.org/docs/ProgrammersManual.html). Keep the backend replaceable and measure binding maintenance, compilation latency, debugging and generated application performance before choosing a permanent integration. The current Rust source emitter is a reversible experiment for one operation. It leaves the direct LLVM decision open.

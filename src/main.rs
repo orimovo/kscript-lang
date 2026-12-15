@@ -1,4 +1,6 @@
+mod backend;
 mod frontend;
+mod host;
 mod mcp;
 
 use frontend::{catalog, complete, parse};
@@ -6,14 +8,21 @@ use serde_json::{Value, json};
 use std::{env, fs, process::ExitCode};
 
 fn command(args: &[String]) -> Result<Value, Value> {
-    let usage = json!({"code":"KS_USAGE","message":"Expected context, describe, check FILE, fmt FILE, explain FILE or complete FILE BYTE_OFFSET"});
+    let usage = json!({"code":"KS_USAGE","message":"Expected context, describe, mcp, check FILE, fmt FILE, explain FILE, complete FILE BYTE_OFFSET, emit-rust FILE or run FILE --read DIR --write DIR"});
     let Some(action) = args.first() else {
         return Err(usage);
     };
     match (action.as_str(), &args[1..]) {
         ("context", []) => Ok(
-            json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":["context","describe","check","explain","fmt","complete","mcp"],"catalog":catalog()}),
+            json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":["context","describe","check","explain","fmt","complete","mcp","run","emit-rust"],"catalog":catalog()}),
         ),
+        ("run", [file, grants @ ..]) => {
+            let ir = parse(&read(file)?)?.lower()?;
+            backend::run(&ir.bytecode(), grants)
+                .map(|files| json!({"files":files}))
+                .map_err(|code| json!({"code":code}))
+        }
+        ("emit-rust", [file]) => Ok(json!({"source":parse(&read(file)?)?.lower()?.rust_source()})),
         ("describe", []) => Ok(catalog()),
         ("check" | "fmt" | "explain", [file]) => {
             let source = read(file)?;

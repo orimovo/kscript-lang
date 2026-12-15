@@ -344,6 +344,27 @@ pub fn complete(source: &str, caret: usize) -> Option<Value> {
     Some(json!({"start":label.span.start,"end":end,"items":items}))
 }
 
+impl Call {
+    pub fn lower(&self) -> Result<crate::backend::Copy, Value> {
+        let value = |name| {
+            self.args
+                .iter()
+                .find(|a| a.param.name == name)
+                .map(|a| a.value.as_str())
+        };
+        if self.sig.name != "folder->copy"
+            || value("to") != Some("destination")
+            || value("overwrite") == Some("true")
+        {
+            return Err(
+                json!({"code":"KS_UNSUPPORTED","message":"Only copy to the destination grant without overwrite is executable"}),
+            );
+        }
+        Ok(crate::backend::Copy {
+            recursive: value("recursive") == Some("true"),
+        })
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
