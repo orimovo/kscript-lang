@@ -43,7 +43,7 @@ With rustup installed, the repository pins Rust 1.91.1. Run the same checks as C
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked
-cargo test --locked -p kscript-mcp
+cargo test --locked --features mcp --bin kscript
 cargo test --locked --features mcp,fmt --test mcp --test formatter --test profiles
 cargo test --locked --features fmt --test formatter
 cargo run --locked -- check examples/copy.kscript --json

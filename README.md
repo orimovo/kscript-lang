@@ -65,7 +65,7 @@ Read the [package tutorial](docs/packages.md), [execution diagram](docs/compiler
 
 ## What belongs in the core
 
-Our migration goal is to support the workflows people use in C# KScript. The core owns language rules, types, execution, resource limits and permission enforcement. Keep framework features such as HTTP routing, database access, authentication and live UI in opt-in libraries. The CLI owns command names such as `kscript mcp`. Its [MCP library](libraries/kscript-mcp/src/lib.rs) supplies the protocol. Formatting uses a [separate executable](src/bin/kscript-fmt.rs).
+Our migration goal is to support the workflows people use in C# KScript. The core owns language rules, types, execution, resource limits and permission enforcement. Keep framework features such as HTTP routing, database access, authentication and live UI in opt-in libraries. The CLI owns command names such as `kscript mcp`. Its [MCP library](libraries/kscript-mcp/src/index.kscript) supplies the protocol. Formatting uses a [separate executable](src/bin/kscript-fmt.rs).
 
 Try the [issue tracker](examples/issues/main.kscript) with `cargo run --locked -- run examples/issues/main.kscript --locked`. Team access and notification decisions live in a [KScript package](examples/issues/packages/issues/src/index.kscript). The [environment guide](docs/packages.md#choose-libraries-by-label) covers local and global tools, custom labels and `kscript lib get --omit=dev,local,ci`.
 

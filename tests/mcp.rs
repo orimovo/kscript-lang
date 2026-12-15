@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     path::PathBuf,
@@ -25,6 +25,21 @@ impl Project {
 
     fn manifest(&self, contents: &str) {
         fs::write(self.0.join("kscript.json"), contents).unwrap();
+    }
+
+    fn with_source(main: &str) -> Self {
+        let project = Self::new();
+        project.manifest(r#"{"schemaVersion":1,"devDependencies":{"kscript/mcp":{"path":"mcp"}}}"#);
+        fs::create_dir_all(project.0.join("mcp/src")).unwrap();
+        for file in ["kscript.json", "src/index.kscript"] {
+            fs::copy(
+                format!("libraries/kscript-mcp/{file}"),
+                project.0.join("mcp").join(file),
+            )
+            .unwrap();
+        }
+        fs::write(project.0.join("main.kscript"), main).unwrap();
+        project
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -145,54 +160,231 @@ fn a_dev_dependency_cannot_enable_an_unlinked_library() {
     rejected(project.mcp(Some("dev"), &[]), "KS_MCP_UNAVAILABLE");
 }
 
+#[test]
+fn protocol_is_reusable_as_a_locked_source_library_on_both_backends() {
+    let project = Project::with_source(
+        r#"import "kscript/mcp" as mcp
+let catalog = '{"calls":["example"]}'
+let init = mcp.reply({id: 0, method: "initialize"}, false, catalog, "1.2.3")
+assert(init?.result.serverInfo.version == "1.2.3")
+assert(init?.result.protocolVersion == "2025-06-18")
+assert(mcp.reply({method: "ping"}, false, catalog, "") == null)
+assert(mcp.reply([], false, catalog, "") == null)
+let ping = mcp.reply({id: null, method: "ping"}, false, catalog, "")
+assert(ping == {jsonrpc: "2.0", id: null, result: {}})
+let list = mcp.reply({id: 1, method: "resources/list"}, false, catalog, "")
+let resource = list?.result.resources[0]
+let read = {id: "a", method: "resources/read", params: {uri: resource.uri}}
+let content = mcp.reply(read, false, catalog, "")
+assert(content?.result.contents[0].text === catalog)
+let bad = mcp.reply(read->set("params", false), false, catalog, "")
+assert(bad?.error.code == -32002)
+let unknown = mcp.reply({id: 3, method: "tools/call"}, false, catalog, "")
+assert(unknown?.error.code == -32601)
+let invalid = mcp.reply(null, true, catalog, "")
+assert(invalid == {jsonrpc: "2.0", id: null, error: {code: -32700, message: "Parse error"}})
+echo resource.uri
+"#,
+    );
+    let lock = invoke(
+        project.command(&["lock", "main.kscript", "--env", "dev"]),
+        0,
+    );
+    let graph = invoke(
+        project.command(&[
+            "tree",
+            "main.kscript",
+            "--why",
+            "kscript/mcp",
+            "--env",
+            "dev",
+        ]),
+        0,
+    );
+    let source = "mcp/src/index.kscript";
+    assert_eq!(graph["result"]["entry"], source);
+    assert_eq!(graph["result"]["effectiveGrants"], json!([]));
+    assert_eq!(
+        graph["result"]["sourceSha256"][source],
+        lock["result"]["files"][source]["sha256"]
+    );
+    let vm = invoke(
+        project.command(&["run", "main.kscript", "--env", "dev", "--locked"]),
+        0,
+    );
+    assert_eq!(vm["result"]["output"], "kscript://language/calls");
+    let binary = format!("app{}", std::env::consts::EXE_SUFFIX);
+    invoke(
+        project.command(&[
+            "build",
+            "main.kscript",
+            "--out",
+            &binary,
+            "--env",
+            "dev",
+            "--locked",
+        ]),
+        0,
+    );
+    let native = Command::new(project.0.join(binary)).output().unwrap();
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(native.stdout, b"kscript://language/calls\n");
+    assert!(native.stderr.is_empty());
+}
+
+#[test]
+fn local_source_obeys_selection_and_does_not_enable_the_server() {
+    let source = "import \"kscript/mcp\" as mcp\necho mcp.";
+    let project = Project::with_source(source);
+    // Even a custom label in the regular dependencies cannot promote the tool.
+    project.manifest(
+        r#"{"schemaVersion":1,"dependencies":{"kscript/mcp":{"path":"mcp","labels":["custom"]}}}"#,
+    );
+    let offset = source.len().to_string();
+    let complete = |environment| {
+        invoke(
+            project.command(&["complete", "main.kscript", &offset, "--env", environment]),
+            0,
+        )["result"]["items"]
+            .clone()
+    };
+    assert_eq!(complete("dev"), json!(["reply()"]));
+    assert_eq!(complete("prod"), json!([]));
+    rejected(project.mcp(Some("dev"), &[]), "KS_MCP_DEPENDENCY");
+    invoke(project.command(&["lib", "get", "--omit=dev"]), 0);
+    assert_eq!(complete("dev"), json!([]));
+    fs::write(
+        project.0.join("main.kscript"),
+        r#"import "kscript/mcp" as mcp"#,
+    )
+    .unwrap();
+    rejected(
+        project.command(&["run", "main.kscript", "--env", "dev"]),
+        "KS_IMPORT",
+    );
+    invoke(project.command(&["lib", "get"]), 0);
+    rejected(project.command(&["run", "main.kscript"]), "KS_IMPORT");
+}
+
+#[cfg(feature = "mcp")]
+fn transcript(mut command: Command, input: &str, status: i32) -> Vec<Value> {
+    use std::{io::Write, process::Stdio};
+
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(status), "{output:?}");
+    std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
 #[cfg(feature = "mcp")]
 #[test]
 fn opted_in_dev_server_returns_the_describe_catalogue() {
-    use std::{io::Write, process::Stdio};
-
     let project = Project::new();
     project.manifest(MANIFEST);
     let describe = invoke(project.command(&["describe"]), 0);
-    let input = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}
+    let input = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":"list","method":"resources/list"}
 {"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"kscript://language/calls"}}
+{"jsonrpc":"2.0","id":null,"method":"ping"}
 "#;
-    for mut command in [
+    for command in [
         project.mcp(None, &["--env", "dev"]),
         project.mcp(Some("dev"), &[]),
     ] {
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let replies: Vec<Value> = std::str::from_utf8(&output.stdout)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(replies.len(), 2);
-        assert_eq!(replies[0]["id"], 1);
-        assert_eq!(replies[1]["id"], 2);
-        let text = replies[1]["result"]["contents"][0]["text"]
-            .as_str()
-            .unwrap();
+        let replies = transcript(command, input, 0);
+        assert_eq!(replies.len(), 4);
         assert_eq!(
-            serde_json::from_str::<Value>(text).unwrap(),
-            describe["result"]
+            replies[0],
+            json!({"jsonrpc":"2.0","id":1,"result":{
+                "protocolVersion":"2025-06-18",
+                "capabilities":{"resources":{}},
+                "serverInfo":{"name":"kscript","version":env!("CARGO_PKG_VERSION")}
+            }})
         );
+        let uri = "kscript://language/calls";
+        assert_eq!(
+            replies[1],
+            json!({"jsonrpc":"2.0","id":"list","result":{"resources":[{
+                "uri":uri,"name":"KScript call signatures","mimeType":"application/json"
+            }]}})
+        );
+        assert_eq!(
+            replies[2],
+            json!({"jsonrpc":"2.0","id":2,"result":{"contents":[{
+                "uri":uri,"mimeType":"application/json","text":describe["result"].to_string()
+            }]}})
+        );
+        assert_eq!(replies[3], json!({"jsonrpc":"2.0","id":null,"result":{}}));
     }
     assert_eq!(fs::read_dir(&project.0).unwrap().count(), 1);
     assert_eq!(
         fs::read_to_string(project.0.join("kscript.json")).unwrap(),
         MANIFEST
     );
+}
+
+#[cfg(feature = "mcp")]
+#[test]
+fn invalid_inputs_do_not_expose_resources_or_interrupt_the_session() {
+    let project = Project::new();
+    project.manifest(MANIFEST);
+    let input = r#"bad json
+null
+[]
+{"jsonrpc":"2.0","method":"resources/read","params":{"uri":"file:///secret"}}
+{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"file:///secret"}}
+{"jsonrpc":"2.0","id":2,"method":"resources/read"}
+{"jsonrpc":"2.0","id":3,"method":"resources/read","params":[]}
+{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":true}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run"}}
+{"jsonrpc":"2.0","id":6,"method":false}
+{"jsonrpc":"2.0","id":"🧭","method":"ping"}
+"#;
+    let replies = transcript(project.mcp(Some("local"), &[]), input, 0);
+    assert_eq!(replies.len(), 8);
+    assert_eq!(
+        replies[0],
+        json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})
+    );
+    for (id, reply) in replies.iter().enumerate().take(7).skip(1) {
+        let (code, message) = if id <= 4 {
+            (-32002, "Unknown resource")
+        } else {
+            (-32601, "Unknown method")
+        };
+        assert_eq!(
+            reply,
+            &json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+        );
+    }
+    assert_eq!(replies[7], json!({"jsonrpc":"2.0","id":"🧭","result":{}}));
+}
+
+#[cfg(feature = "mcp")]
+#[test]
+fn request_limit_counts_each_newline_and_stops_before_dispatch() {
+    let project = Project::new();
+    project.manifest(MANIFEST);
+    let ping = r#"{"jsonrpc":"2.0","id":"ok","method":"ping"}"#;
+    let at_limit = format!("{ping:65535}\n");
+    let input = format!("{at_limit} {at_limit}");
+    let replies = transcript(project.mcp(Some("dev"), &[]), &input, 3);
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0], json!({"jsonrpc":"2.0","id":"ok","result":{}}));
+    assert_eq!(replies[1]["diagnostics"][0]["code"], "KS_MCP_IO");
 }

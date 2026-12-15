@@ -3,6 +3,8 @@ mod compiler;
 mod domain;
 mod editor;
 mod email;
+#[cfg(feature = "mcp")]
+mod embedded;
 mod frontend;
 mod gc;
 mod host;
@@ -10,6 +12,8 @@ mod modules;
 mod native;
 mod refinement;
 mod runtime;
+#[cfg(feature = "mcp")]
+mod stdio;
 mod syntax;
 mod values;
 mod version;
@@ -391,10 +395,26 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         modules::require_mcp(&tool_root()?)?;
         #[cfg(feature = "mcp")]
         {
-            kscript_mcp::serve(
+            use values::Val;
+            let handler = embedded::Handler::compile(
+                include_str!("../libraries/kscript-mcp/src/index.kscript"),
+                "reply",
+            )
+            .map_err(|code| json!({"code":code}))?;
+            let catalog = Val::Str(catalog().to_string().into());
+            let version = Val::Str(env!("CARGO_PKG_VERSION").into());
+            stdio::serve(
                 std::io::stdin().lock(),
                 std::io::stdout().lock(),
-                &catalog(),
+                |request| {
+                    let invalid = request.is_none();
+                    handler.call(vec![
+                        request.unwrap_or(Val::Null),
+                        Val::Bool(invalid),
+                        catalog.clone(),
+                        version.clone(),
+                    ])
+                },
             )
             .map_err(|_| json!({"code":"KS_MCP_IO"}))?;
             return Ok(ExitCode::SUCCESS);

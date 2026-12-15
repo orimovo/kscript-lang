@@ -8,7 +8,7 @@ Keep the existing [generated agent guides](https://github.com/orimovo/kscript/bl
 
 ## Use the offline catalogue
 
-All builds support `kscript context` and `kscript describe`. The command list reports what the CLI understands. `environment` and `toolLibraries` identify the selected scope and build support. The [separate MCP library](../libraries/kscript-mcp/src/lib.rs) receives the same catalogue directly from the compiler. No developer machine needs a running language server to inspect it.
+All builds support `kscript context` and `kscript describe`. The command list reports what the CLI understands. `environment` and `toolLibraries` identify the selected scope and build support. The [separate MCP library](../libraries/kscript-mcp/src/index.kscript) receives the same catalogue directly from the compiler. No developer machine needs a running language server to inspect it.
 
 Install the [development toolchain](packages.md#install-and-select-tools) and run `kscript mcp --env local` inside a starter project. A client can set `KSCRIPT_ENV=dev` and invoke `kscript mcp`. The project or user declaration must include `kscript/mcp` at version `0.1.0` and its labels must survive selection. The server exposes the single read-only resource `kscript://language/calls` on stdio with a 64 KiB line limit. Production and CI reject this command. [Transcript tests](../tests/mcp.rs) compare the resource to `describe`.
 
@@ -59,3 +59,9 @@ Create paired tasks with the same externally tested outcome in KScript, Go, plai
 4. Proposed pilot gates for the tooling-assisted suite are 90% first-pass compilation, 85% task success within three repairs and zero unauthorised side effects. Calibrate on a baseline before making statistical thresholds blocking. Never claim superiority from a single model or microbenchmark.
 
 Run deterministic transcript, schema, stale-index, redaction and example tests on PRs. Run model evaluations separately on approved fixtures with a spending cap, no production secrets and no external uploads by default. Require human review of regressions before release.
+
+### Reuse the MCP implementation
+
+The [KScript package](../libraries/kscript-mcp/kscript.json) exports `reply(request, parseError, catalog, version)`. The development host compiles the bundled source once. It supplies bounded JSON data and a catalogue string. A null return suppresses output. The [host tests](../src/embedded.rs) exercise a second, unrelated library. The default build excludes both the handler and the protocol.
+
+For a script that tests the protocol, copy the package beneath your project and declare `"devDependencies":{"kscript/mcp":{"path":"libraries/kscript-mcp"}}`. Run the script with `--env dev`. This source dependency cannot enable the CLI service or replace the bundled code. The [transcript tests](../tests/mcp.rs) cover both installation modes.

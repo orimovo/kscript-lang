@@ -258,6 +258,50 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 }
 
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
+    compile_with_root(modules, |c| c.build(&modules[0].stmts))
+}
+
+/// Compile an entry frame for a host call. Its locals are positional arguments
+/// supplied as data. Use the same dynamic casts and layout as a script caller.
+#[cfg(feature = "mcp")]
+pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
+    let compiled = compile_with_root(std::slice::from_ref(module), |c| {
+        let id = *c.cx.names[0]
+            .get(name)
+            .ok_or_else(|| err("KS_CALL", c.at, "Unknown function"))?;
+        let f = c.cx.functions[id - 1].1;
+        if !f.export {
+            return Err(err("KS_PRIVATE", c.at, "Function is private to its module"));
+        }
+        if f.result.is_none()
+            || f.params
+                .iter()
+                .any(|p| p.optional || p.default.is_some() || p.group.is_some())
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                c.at,
+                "Expected required parameters and an explicit result type",
+            ));
+        }
+        for param in &f.params {
+            c.at = (param.start, param.end);
+            let slot = c.slot()?;
+            c.emit(Op::Load(slot));
+            c.cast("any", &c.cx.resolve(0, &param.ty), None)?;
+        }
+        let layout = c.layout((0..f.params.len()).collect());
+        c.emit(Op::Call(id, layout));
+        c.emit(Op::Halt);
+        Ok(())
+    })?;
+    Ok(compiled.program)
+}
+
+fn compile_with_root(
+    modules: &[Module],
+    root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
+) -> Result<Compiled> {
     let mut cx = Context {
         modules,
         functions: vec![],
@@ -318,7 +362,12 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
             spans: vec![],
             function,
         };
-        c.build(stmts).map_err(|e| in_module(&modules[m], e))?;
+        if id == 0 {
+            root(&mut c)
+        } else {
+            c.build(stmts)
+        }
+        .map_err(|e| in_module(&modules[m], e))?;
         sources.push((modules[m].path.display().to_string(), c.spans));
         c.cx.program.bodies.push(c.body);
     }

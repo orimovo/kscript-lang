@@ -29,6 +29,30 @@ const DEV_LABELS: [&str; 2] = ["dev", "local"];
 const FMT_LABELS: [&str; 2] = ["dev", "ci"];
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Parse a single in-memory library without consulting the project or filesystem.
+#[cfg(feature = "mcp")]
+pub(crate) fn embedded(source: &str) -> Result<Module> {
+    if source.len() as u64 > MAX_BYTES {
+        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+    }
+    let stmts = syntax::parse(source)?;
+    for stmt in &stmts {
+        match stmt.kind {
+            S::Fn(_) | S::Type(_) => {}
+            S::Import { .. } => return Err(error("KS_IMPORT", "Embedded imports are disabled")),
+            _ => return Err(error("KS_MODULE_BODY", "Expected a function or type")),
+        }
+    }
+    Ok(Module {
+        path: "<embedded>".into(),
+        manifest: None,
+        dev: false,
+        source: source.into(),
+        imports: BTreeMap::new(),
+        stmts,
+    })
+}
+
 fn error(code: &str, message: &str) -> Value {
     json!({"code":code, "message":message})
 }
@@ -173,7 +197,8 @@ impl Dependency {
         if dev {
             labels.extend(DEV_LABELS.map(str::to_owned));
         }
-        let path = if matches!(id, MCP | FMT) {
+        let source_mcp = application && id == MCP && fields.contains_key("path");
+        let path = if matches!(id, MCP | FMT) && !source_mcp {
             if !application || value["version"] != "0.1.0" {
                 return Err(manifest_error());
             }
@@ -183,7 +208,9 @@ impl Dependency {
             }
             None
         } else {
-            if !identity(id) {
+            if source_mcp {
+                labels.extend(DEV_LABELS.map(str::to_owned));
+            } else if !identity(id) {
                 return Err(manifest_error());
             }
             let path = value["path"].as_str().ok_or_else(manifest_error)?;
@@ -307,7 +334,10 @@ impl Package {
             return Err(manifest_error());
         }
         let name = data["name"].as_str();
-        if fields.contains_key("name") && !name.is_some_and(identity) {
+        if fields.contains_key("name")
+            && !name.is_some_and(identity)
+            && !(name == Some(MCP) && expected == Some(MCP))
+        {
             return Err(manifest_error());
         }
         self.name = name.map(str::to_owned);
@@ -430,7 +460,7 @@ pub fn require_mcp(root: &Path) -> Result<()> {
     if app
         .dependencies
         .get(MCP)
-        .is_some_and(|dep| dep.labels.is_disjoint(&omit))
+        .is_some_and(|dep| dep.path.is_none() && dep.labels.is_disjoint(&omit))
     {
         return Ok(());
     }
@@ -788,7 +818,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
 /// the entire lock. No paths or hashes are taken from an untrusted lockfile.
 pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     let data = lock(modules, false, true)?;
-    if !identity(package) {
+    if package != MCP && !identity(package) {
         return Err(error(
             "KS_PACKAGE_ID",
             "Use a qualified name such as acme/math",

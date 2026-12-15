@@ -305,6 +305,13 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
         .iter()
         .chain(METHODS)
         .copied()
+        .chain(
+            crate::values::TYPES
+                .iter()
+                .copied()
+                .chain(["any"])
+                .map(|kind| (kind, "type", 0, "string")),
+        )
         .chain(TYPES.iter().flat_map(|&kind| {
             [
                 ("toString", 0, "string"),
@@ -322,6 +329,9 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
 }
 
 pub fn call(receiver: Val, name: &str, args: Vec<Val>) -> ValueResult {
+    if name == "type" && args.is_empty() {
+        return Ok(Val::Str(receiver.ty().into()));
+    }
     let result = match receiver {
         Native(value) => value.invoke(name, args),
         value => value.method(name, args),

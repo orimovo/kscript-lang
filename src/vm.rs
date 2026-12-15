@@ -64,6 +64,7 @@ pub struct Fault {
     pub body: usize,
     pub pc: usize,
 }
+#[derive(Default)]
 struct Frame {
     body: usize,
     pc: usize,
@@ -71,23 +72,40 @@ struct Frame {
 }
 impl Program {
     pub fn run(&self) -> Result<String, Fault> {
-        let mut here = Frame {
-            body: 0,
-            pc: 0,
-            base: 0,
-        };
-        self.execute(&mut here).map_err(|code| Fault {
-            code,
-            body: here.body,
-            pc: here.pc.saturating_sub(1),
-        })
+        let mut here = Frame::default();
+        let mut output = String::new();
+        let locals = vec![Val::Null; self.bodies[0].slots];
+        self.execute(&mut here, locals, &mut output)
+            .map_err(|code| Fault {
+                code,
+                body: here.body,
+                pc: here.pc.saturating_sub(1),
+            })?;
+        Ok(output)
     }
 
-    fn execute(&self, f: &mut Frame) -> Result<String, String> {
+    /// Only for a compiler-produced export entry. No execution state is reused.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn call_export(&self, args: Vec<Val>) -> Result<Val, String> {
+        if args.len() != self.bodies[0].slots {
+            return Err("KS_ARGUMENT".into());
+        }
+        let mut output = String::new();
+        let value = self.execute(&mut Frame::default(), args, &mut output)?;
+        if !output.is_empty() {
+            return Err("KS_OUTPUT".into());
+        }
+        value.ok_or_else(|| "KS_RETURN".into())
+    }
+
+    fn execute(
+        &self,
+        f: &mut Frame,
+        mut locals: Vec<Val>,
+        output: &mut String,
+    ) -> Result<Option<Val>, String> {
         use Op::*;
-        let mut output = std::string::String::new();
         let mut frames = Vec::new();
-        let mut locals = vec![Val::Null; self.bodies[0].slots];
         let mut stack: Vec<Val> = Vec::with_capacity(32);
         macro_rules! pop {
             () => {
@@ -105,7 +123,7 @@ impl Program {
             let op = *ops.get(f.pc).ok_or("KS_INSTRUCTION")?;
             f.pc += 1;
             let value = match op {
-                Halt => return Ok(output),
+                Halt => return Ok(stack.pop()),
                 Int(n) => Val::Int(n),
                 Float(n) => Val::Float(n),
                 Bool(b) => Val::Bool(b),
@@ -126,7 +144,7 @@ impl Program {
                     continue;
                 }
                 Echo => {
-                    runtime::echo(&mut output, pop!())?;
+                    runtime::echo(output, pop!())?;
                     continue;
                 }
                 List(n) => runtime::list(&mut stack, n)?,

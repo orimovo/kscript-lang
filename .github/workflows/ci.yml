@@ -60,7 +60,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked
-      - run: cargo test --locked -p kscript-mcp
+      - run: cargo test --locked --features mcp --bin kscript
       - run: cargo test --locked --features mcp,fmt --test mcp --test formatter --test profiles
       - run: cargo test --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
