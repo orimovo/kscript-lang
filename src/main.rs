@@ -5,7 +5,6 @@ mod email;
 mod frontend;
 mod gc;
 mod host;
-mod mcp;
 mod modules;
 mod native;
 mod refinement;
@@ -41,17 +40,17 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Expected a command and source file. build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE --read DIR --write DIR [--timeout-ms N] [--audit]."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Add --env prod or --env dev at the end. build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE --read DIR --write DIR [--timeout-ms N] [--audit]."})
 }
 
-fn command(args: &[String]) -> Result<Value> {
+fn command(args: &[String], dev: bool) -> Result<Value> {
     let Some(action) = args.first().map(String::as_str) else {
         return Err(usage());
     };
     let [_, file, extra @ ..] = args else {
         return match action {
             "context" => Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"catalog":catalog()}),
+                json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":if dev {"dev"} else {"prod"},"toolLibraries":{"kscript/mcp":{"linked":cfg!(feature="mcp")}},"catalog":catalog()}),
             ),
             "describe" => Ok(catalog()),
             _ => Err(usage()),
@@ -69,7 +68,12 @@ fn command(args: &[String]) -> Result<Value> {
     let path = Path::new(file);
     if action == "complete" {
         let [offset] = extra else { return Err(usage()) };
-        return editor::complete(path, &read(path)?, offset.parse().map_err(|_| usage())?);
+        return editor::complete(
+            path,
+            &read(path)?,
+            offset.parse().map_err(|_| usage())?,
+            dev,
+        );
     }
     if action == "fmt" && extra.is_empty() {
         let source = read(path)?;
@@ -85,12 +89,12 @@ fn command(args: &[String]) -> Result<Value> {
         && let [flag, package] = extra
         && flag == "--why"
     {
-        return modules::why(&modules::load(path)?, package);
+        return modules::why(&modules::load(path, dev)?, package);
     }
     if action != "run" && action != "build" && !extra.is_empty() {
         return Err(usage());
     }
-    let modules = modules::load(path)?;
+    let modules = modules::load(path, dev)?;
     if action == "lock" {
         if locked {
             return Err(usage());
@@ -214,20 +218,75 @@ fn read(file: &Path) -> Result<String> {
     }
     Ok(text)
 }
-fn main() -> ExitCode {
-    let mut args: Vec<_> = env::args().skip(1).collect();
+// Only trailing scope options are recognised. Never reinterpret arbitrary
+// filenames or option values as a request to load development dependencies.
+fn development(args: &mut Vec<String>) -> Result<bool> {
+    let invalid = || json!({"code":"KS_ENVIRONMENT","message":"Use dev or prod. An explicit production environment cannot be promoted to dev."});
+    let configured = env::var_os("KSCRIPT_ENV");
+    let ambient = match configured.as_deref() {
+        None => None,
+        Some(value) if value == "prod" => Some(false),
+        Some(value) if value == "dev" => Some(true),
+        _ => return Err(invalid()),
+    };
+    let end = args.len() - usize::from(args.last().is_some_and(|flag| flag == "--locked"));
+    if let [_, .., flag, value] = &args[..end]
+        && flag == "--env"
+    {
+        let dev = match value.as_str() {
+            "prod" => false,
+            "dev" if ambient != Some(false) => true,
+            _ => return Err(invalid()),
+        };
+        args.drain(end - 2..end);
+        return Ok(dev);
+    }
+    // A developer's shell setting must never change the contents of a
+    // deployable program. Development builds require an explicit flag.
+    let building = matches!(
+        args.first().map(String::as_str),
+        Some("build" | "emit-rust")
+    );
+    Ok(!building && ambient == Some(true))
+}
+
+fn dispatch(mut args: Vec<String>) -> Result<Option<Value>> {
     if args.last().is_some_and(|s| s == "--json") {
         args.pop();
     }
-    if args == ["mcp"] {
-        return if mcp::serve(std::io::stdin().lock(), std::io::stdout().lock()).is_ok() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
+    let dev = development(&mut args)?;
+    if args.first().is_some_and(|s| s == "mcp") {
+        if args.len() != 1 {
+            return Err(usage());
+        }
+        if !dev {
+            return Err(
+                json!({"code":"KS_MCP_ENVIRONMENT","message":"MCP requires the dev environment."}),
+            );
+        }
+        modules::require_mcp(Path::new("."))?;
+        #[cfg(feature = "mcp")]
+        {
+            kscript_mcp::serve(
+                std::io::stdin().lock(),
+                std::io::stdout().lock(),
+                &catalog(),
+            )
+            .map_err(|_| json!({"code":"KS_MCP_IO"}))?;
+            return Ok(None);
+        }
+        #[cfg(not(feature = "mcp"))]
+        return Err(
+            json!({"code":"KS_MCP_UNAVAILABLE","message":"Install a development CLI built with the mcp feature."}),
+        );
     }
-    match command(&args) {
-        Ok(data) => {
+    command(&args, dev).map(Some)
+}
+
+fn main() -> ExitCode {
+    match dispatch(env::args().skip(1).collect()) {
+        Ok(None) => ExitCode::SUCCESS,
+        Ok(Some(data)) => {
             println!("{}", json!({"schemaVersion":1,"result":data}));
             ExitCode::SUCCESS
         }

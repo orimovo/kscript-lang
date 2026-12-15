@@ -129,14 +129,14 @@ fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Func
     })
 }
 
-fn imported(path: &Path, decls: Vec<Stmt>, alias: &str) -> Option<Vec<Stmt>> {
+fn imported(path: &Path, decls: Vec<Stmt>, alias: &str, dev: bool) -> Option<Vec<Stmt>> {
     if !decls
         .iter()
         .any(|s| matches!(&s.kind, S::Import { alias: name, .. } if name == alias))
     {
         return None;
     }
-    let mut graph = modules::load_with(path, Some(decls)).ok()?;
+    let mut graph = modules::load_with(path, Some(decls), dev).ok()?;
     let id = *graph[0].imports.get(alias)?;
     modules::lock(&graph, false, false).ok()?;
     compiler::signatures(&graph[id], 1).ok()?;
@@ -172,7 +172,7 @@ fn call_args<'a>(tokens: &'a [&'a str]) -> Option<(usize, Vec<&'a [&'a str]>)> {
     None
 }
 
-pub fn complete(path: &Path, s: &str, pos: usize) -> crate::Result<Value> {
+pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Value> {
     let prefix = s.get(..pos).ok_or_else(crate::usage)?;
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let start = prefix.trim_end_matches(word).len();
@@ -217,7 +217,7 @@ pub fn complete(path: &Path, s: &str, pos: usize) -> crate::Result<Value> {
                 }
             }
         } else if *op == "."
-            && let Some(stmts) = imported(path, tree, receiver)
+            && let Some(stmts) = imported(path, tree, receiver, dev)
         {
             for f in functions(&stmts, true) {
                 offer(&f.name, parens)
@@ -239,7 +239,8 @@ pub fn complete(path: &Path, s: &str, pos: usize) -> crate::Result<Value> {
             [.., alias, ".", name] => {
                 // A lock covers imports after the caret too. Use a recovered
                 // prefix only if the complete source cannot be parsed.
-                let Some(stmts) = imported(path, syntax::parse(s).unwrap_or(decls), alias) else {
+                let Some(stmts) = imported(path, syntax::parse(s).unwrap_or(decls), alias, dev)
+                else {
                     return Ok(empty);
                 };
                 (stmts, true, *name)

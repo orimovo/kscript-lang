@@ -14,6 +14,7 @@ use std::{
 pub struct Module {
     pub path: PathBuf,
     manifest: Option<Rc<Value>>,
+    dev: bool,
     pub source: String,
     pub imports: BTreeMap<String, usize>,
     pub stmts: Vec<Stmt>,
@@ -21,6 +22,7 @@ pub struct Module {
 
 type Result<T> = std::result::Result<T, Value>;
 const MANIFEST: &str = "kscript.json";
+const MCP: &str = "kscript/mcp";
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 fn error(code: &str, message: &str) -> Value {
@@ -116,11 +118,11 @@ fn resolve_path(owner: &Package, mut dir: &Path, mut spec: &str, package: bool) 
     let mut parts = spec.split('/').peekable();
     while let Some(part) = parts.next() {
         path.push(part);
+        if (!package || parts.peek().is_some()) && owner.dependency_roots.contains(&path) {
+            return Err(denied());
+        }
         if parts.peek().is_some() {
-            if owner.dependency_roots.contains(&path)
-                || !regular(&path)?.is_dir()
-                || has_manifest(&path)?
-            {
+            if !regular(&path)?.is_dir() || has_manifest(&path)? {
                 return Err(denied());
             }
         } else if package && !regular(&path)?.is_dir() {
@@ -136,6 +138,8 @@ struct Package {
     root: PathBuf,
     entry: PathBuf,
     dependencies: BTreeMap<String, String>,
+    dev_dependencies: BTreeMap<String, String>,
+    mcp: bool,
     dependency_roots: BTreeSet<PathBuf>,
 }
 
@@ -143,7 +147,8 @@ fn identity(name: &str) -> bool {
     let Some((owner, package)) = name.split_once('/') else {
         return false;
     };
-    owner != "std"
+    name != MCP
+        && owner != "std"
         && [owner, package].iter().all(|part| {
             !part.is_empty()
                 && !part.starts_with('-')
@@ -188,6 +193,8 @@ impl Package {
             root,
             entry,
             dependencies: BTreeMap::new(),
+            dev_dependencies: BTreeMap::new(),
+            mcp: false,
             dependency_roots: BTreeSet::new(),
         };
         if expected.is_none() && !has_manifest(&package.root)? {
@@ -214,10 +221,12 @@ impl Package {
                         | "kind"
                         | "exports"
                         | "dependencies"
+                        | "devDependencies"
                         | "capabilities"
                 )
             })
             || member_count(text) != member_count(&data.to_string())
+            || (expected.is_some() && fields.contains_key("devDependencies"))
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());
@@ -242,17 +251,43 @@ impl Package {
                 return Err(manifest_error());
             }
         }
-        if let Some(deps) = fields.get("dependencies") {
+        for (field, dev) in [("dependencies", false), ("devDependencies", true)] {
+            let Some(deps) = fields.get(field) else {
+                continue;
+            };
             for (id, declaration) in deps.as_object().ok_or_else(manifest_error)? {
-                if !identity(id) || declaration.as_object().is_none_or(|v| v.len() != 1) {
+                if dev && id == MCP && declaration == &json!({"version":"0.1.0"}) {
+                    self.mcp = true;
+                    continue;
+                }
+                if !identity(id)
+                    || self.dependencies.contains_key(id)
+                    || declaration.as_object().is_none_or(|v| v.len() != 1)
+                {
                     return Err(manifest_error());
                 }
                 let path = declaration["path"].as_str().ok_or_else(manifest_error)?;
                 let path = path.strip_prefix("./").unwrap_or(path);
-                if !local_path(path) || !self.dependency_roots.insert(self.root.join(path)) {
+                let root = self.root.join(path);
+                // Reserve both scopes without probing any dependency. A library
+                // must never contain a dev root or be nested inside one.
+                if !local_path(path)
+                    || (dev
+                        && (root.ancestors().any(|p| self.dependency_roots.contains(p))
+                            || self
+                                .dependency_roots
+                                .range(root.clone()..)
+                                .next()
+                                .is_some_and(|other| other.starts_with(&root))))
+                    || !self.dependency_roots.insert(root)
+                {
                     return Err(denied());
                 }
-                self.dependencies.insert(id.clone(), path.to_owned());
+                if dev {
+                    self.dev_dependencies.insert(id.clone(), path.to_owned());
+                } else {
+                    self.dependencies.insert(id.clone(), path.to_owned());
+                }
             }
         }
         if let Some(id) = expected {
@@ -280,7 +315,24 @@ impl Package {
     }
 }
 
-struct Graph {
+/// Verify the tool declaration without loading any source libraries.
+pub fn require_mcp(root: &Path) -> Result<()> {
+    if Package::load(root.to_owned(), None, PathBuf::new())?.mcp {
+        return Ok(());
+    }
+    Err(at(
+        error(
+            "KS_MCP_DEPENDENCY",
+            "Declare kscript/mcp version 0.1.0 in devDependencies",
+        ),
+        &root.join(MANIFEST),
+        None,
+    ))
+}
+
+struct Graph<'a> {
+    app: &'a Package,
+    dev: bool,
     partial: Option<Vec<Stmt>>,
     modules: Vec<Module>,
     // A pending index marks the current DFS chain, distinguishing cycles
@@ -290,7 +342,7 @@ struct Graph {
     budget: u64,
 }
 
-impl Graph {
+impl Graph<'_> {
     fn import(
         &mut self,
         package: &Package,
@@ -302,7 +354,13 @@ impl Graph {
             let path = resolve_path(package, from.parent().ok_or_else(denied)?, spec, false)?;
             return self.visit(package, path, depth);
         }
-        let path = package.dependencies.get(spec).ok_or_else(|| {
+        // A nested manifest cannot promote a dev-only identity to runtime.
+        let path = if let Some(path) = self.app.dev_dependencies.get(spec) {
+            (self.dev && package.root == self.app.root).then_some(path)
+        } else {
+            package.dependencies.get(spec)
+        }
+        .ok_or_else(|| {
             error(
                 "KS_IMPORT",
                 "Expected a declared dependency or a relative .kscript file",
@@ -344,6 +402,7 @@ impl Graph {
         };
         self.seen.insert(path.clone(), None);
         self.modules.push(Module {
+            dev: self.dev,
             manifest: package.manifest.clone(),
             path: path.clone(),
             source,
@@ -388,11 +447,11 @@ impl Graph {
     }
 }
 
-pub fn load(path: &Path) -> Result<Vec<Module>> {
-    load_with(path, None)
+pub fn load(path: &Path, dev: bool) -> Result<Vec<Module>> {
+    load_with(path, None, dev)
 }
 
-pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>) -> Result<Vec<Module>> {
+pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<Vec<Module>> {
     let input = || error("KS_INPUT", "Cannot read source file");
     let dir = path
         .parent()
@@ -403,6 +462,8 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>) -> Result<Vec<Module>>
     entry.symlink_metadata().map_err(|_| input())?;
     let app = Rc::new(Package::load(root, None, entry)?);
     let mut graph = Graph {
+        app: &app,
+        dev,
         partial,
         modules: Vec::new(),
         seen: BTreeMap::new(),
@@ -425,7 +486,12 @@ fn digest(data: &str) -> String {
 pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     use std::io::Write;
     let root = modules[0].path.parent().ok_or_else(denied)?;
-    let path = root.join("kscript.lock");
+    let filename = if modules[0].dev {
+        "kscript.dev.lock"
+    } else {
+        "kscript.lock"
+    };
+    let path = root.join(filename);
     let exists = match path.symlink_metadata() {
         Ok(_) => {
             if !regular(&path)?.is_file() {
@@ -440,7 +506,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
         if required {
             return Err(error(
                 "KS_LOCK_MISSING",
-                "Expected kscript.lock next to the entry point",
+                &format!("Expected {filename} next to the entry point"),
             ));
         }
         return Ok(Value::Null);
@@ -464,7 +530,10 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
         }
         files.insert(relative(&m.path)?, file);
     }
-    let data = json!({"schemaVersion":1,"entry":relative(&modules[0].path)?,"files":files});
+    let mut data = json!({"schemaVersion":1,"entry":relative(&modules[0].path)?,"files":files});
+    if modules[0].dev {
+        data["environment"] = json!("dev");
+    }
     let text = serde_json::to_string_pretty(&data).unwrap() + "\n";
     if text.len() > 4 * 1024 * 1024 {
         return Err(error("KS_LOCK", "Lockfile too large"));
@@ -484,7 +553,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     } else if read(&path, &mut (4 * 1024 * 1024))? != text {
         return Err(error(
             "KS_LOCK_DRIFT",
-            "Dependency graph or content changed. Review before regenerating kscript.lock",
+            &format!("Dependency graph or content changed. Review before regenerating {filename}"),
         ));
     }
     Ok(data)
@@ -617,7 +686,7 @@ mod tests {
         }
         fn parse(&self, code: &str) -> Result<Vec<Module>> {
             self.write("main.kscript", code);
-            load(&self.0.join("main.kscript"))
+            load(&self.0.join("main.kscript"), false)
         }
         fn denied(&self, code: &str, expected: &str) -> Value {
             let diagnostic = self.parse(code).unwrap_err();

@@ -70,8 +70,16 @@ def smoke(data):
             cli.write_bytes(archive.read(CLI))
             (root / EXAMPLE.name).write_bytes(archive.read(EXAMPLE.name))
         cli.chmod(0o700)
+        env = dict(os.environ, KSCRIPT_ENV="prod")
+        context = subprocess.run(
+            [cli, "context"], cwd=root, capture_output=True, check=True, timeout=15, env=env,
+        )
+        info = json.loads(context.stdout)["result"]
+        if (info.get("environment") != "prod" or "mcp" not in info["commands"]
+                or info["toolLibraries"]["kscript/mcp"]["linked"] is not False):
+            raise ValueError("Production preview must exclude the MCP library")
         run = subprocess.run(
-            [cli, "run", EXAMPLE.name], cwd=root, capture_output=True, check=True, timeout=15,
+            [cli, "run", EXAMPLE.name], cwd=root, capture_output=True, check=True, timeout=15, env=env,
         )
         expected = {"schemaVersion": 1, "result": {"output": "example.com"}}
         if run.stderr or json.loads(run.stdout) != expected:
@@ -96,5 +104,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

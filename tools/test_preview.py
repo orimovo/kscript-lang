@@ -71,8 +71,12 @@ class PreviewTests(unittest.TestCase):
         data = preview.verify(self.output)
         self.binary.write_bytes(b"changed after verification")
         output = b'{"schemaVersion":1,"result":{"output":"example.com"}}'
+        context = b'{"result":{"environment":"prod","commands":["mcp"],"toolLibraries":{"kscript/mcp":{"linked":false}}}}'
 
         def execute(command, cwd, **options):
+            self.assertEqual(options["env"]["KSCRIPT_ENV"], "prod")
+            if command == [cwd / preview.CLI, "context"]:
+                return subprocess.CompletedProcess(command, 0, stdout=context, stderr=b"")
             self.assertEqual(command, [cwd / preview.CLI, "run", "email.kscript"])
             self.assertEqual(command[0].read_bytes(), b"local build")
             self.assertEqual((cwd / "email.kscript").read_bytes(), preview.EXAMPLE.read_bytes())
@@ -84,4 +88,7 @@ class PreviewTests(unittest.TestCase):
             self.assertFalse(run.call_args.kwargs["cwd"].exists())
             output = b'{"schemaVersion":1,"result":{"output":"wrong"}}'
             with self.assertRaisesRegex(ValueError, "smoke result"):
+                preview.smoke(data)
+            context = context.replace(b"false", b"true")
+            with self.assertRaisesRegex(ValueError, "exclude the MCP"):
                 preview.smoke(data)

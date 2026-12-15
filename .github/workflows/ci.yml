@@ -54,11 +54,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked
+      - run: cargo test --locked -p kscript-mcp
+      - run: cargo test --locked --features mcp --test mcp
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json
+      - run: cargo build --locked --release --no-default-features
+      - name: Rehearse unsigned production preview
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
 
   performance:
     runs-on: ubuntu-24.04
