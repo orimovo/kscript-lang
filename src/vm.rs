@@ -2,6 +2,10 @@
 use crate::runtime::{self, LIMIT, boolean};
 use crate::values::Val;
 
+mod cycle;
+pub(crate) mod periodic;
+pub(crate) mod reduction;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
     Int(i64),
@@ -48,7 +52,7 @@ pub enum Op {
     Return,
     Halt,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Body {
     pub slots: usize,
     pub ops: Vec<Op>,
@@ -77,6 +81,46 @@ pub(crate) struct Frame {
 // before executing the current instruction, e.g. after disconnection.
 #[cfg(feature = "debug")]
 pub(crate) type Observer<'a> = dyn FnMut(&Frame, &[Frame], &[Val], &str) -> bool + 'a;
+
+// Cache the last successful plan and a separately declined loop. Repeated
+// inner ranges then reuse their proof even when the outer loop has effects.
+// Neither bytecode nor any sampled values escape the current execution.
+#[derive(Default)]
+struct Ranges {
+    declined: Option<(usize, usize)>,
+    cached: Option<((usize, usize), cycle::Plan)>,
+    cycle: cycle::Cycle,
+}
+
+impl Ranges {
+    fn visit(
+        &mut self,
+        program: &Program,
+        site: (usize, usize),
+        range: &[Op],
+        locals: &mut [Val],
+        remaining: &mut usize,
+        scalar_limits: bool,
+    ) {
+        if self.declined == Some(site) {
+            return;
+        }
+        #[cfg(feature = "host")]
+        if crate::system::deadline_active() {
+            return;
+        }
+        if let Some((_, plan)) = self.cached.filter(|(key, _)| *key == site) {
+            self.cycle.observe(plan, locals, remaining);
+        } else if scalar_limits && reduction::apply(program, range, locals, remaining).is_some() {
+            // The expression has already advanced the counter to its bound.
+        } else if let Some(plan) = periodic::analyze(program, range) {
+            self.cached = Some((site, plan));
+            self.cycle.observe(plan, locals, remaining);
+        } else {
+            self.declined = Some(site);
+        }
+    }
+}
 
 impl Program {
     pub fn run(&self) -> Result<String, Fault> {
@@ -149,6 +193,30 @@ impl Program {
         let strings = &self.strings;
         let mut ops = &self.bodies[0].ops;
         let mut remaining = runtime::STEPS;
+        let mut ranges = Ranges::default();
+        #[cfg(feature = "debug")]
+        let observed = observer.is_some();
+        #[cfg(not(feature = "debug"))]
+        let observed = false;
+        // Scalar folding must guard virtual temporaries and the leaf frame.
+        // Periodic plans execute an entire period with normal checks first.
+        macro_rules! visit_range {
+            ($start:expr, $end:expr) => {
+                if !observed {
+                    let allowed = frames.len() < 256
+                        && locals.len() <= 65_536 - reduction::MAX_VALUES
+                        && stack.len() <= 65_536 - reduction::MAX_VALUES;
+                    ranges.visit(
+                        self,
+                        (f.body, $start),
+                        &ops[$start..$end],
+                        &mut locals[f.base..],
+                        &mut remaining,
+                        allowed,
+                    );
+                }
+            };
+        }
         while remaining > 0 {
             remaining -= 1;
             #[cfg(feature = "host")]
@@ -232,6 +300,9 @@ impl Program {
                     Val::Int(n.ok_or("KS_OVERFLOW")?)
                 }
                 RangeEnd(counter, bound, end) => {
+                    // The header has already consumed one step. Charging full
+                    // iterations also accounts for the final exit check.
+                    visit_range!(f.pc - 1, end);
                     if locals[f.base + counter] == locals[f.base + bound] {
                         f.pc = end;
                     }
@@ -272,6 +343,14 @@ impl Program {
                     continue;
                 }
                 Jump(dest) => {
+                    // Inclusive ranges have no RangeEnd instruction. The
+                    // reduction leaves the bound itself to ordinary dispatch.
+                    if dest < f.pc
+                        && !matches!(ops[dest], RangeEnd(..))
+                        && matches!(ops[dest..f.pc], [.., Advance(..), Jump(_)])
+                    {
+                        visit_range!(dest, f.pc);
+                    }
                     f.pc = dest;
                     continue;
                 }

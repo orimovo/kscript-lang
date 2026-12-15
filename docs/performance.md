@@ -4,7 +4,7 @@
 
 ## Nightly performance requests
 
-The [benchmark agent](../benchmarks/agent.py) runs [nightly at 03:37 UTC and on demand](../.github/workflows/competition.yml). It checks output before accepting a time. Five workloads compare the VM and standalone executable with Go and PHP. They cover startup, two integer loop sizes, repeated text extraction and validated IDs. The runner alternates the order and records versions, source hashes, raw samples, medians and p95. Build time, HTTP and long-running server memory require their own experiments.
+The [benchmark agent](../benchmarks/agent.py) runs [nightly at 03:37 UTC and on demand](../.github/workflows/competition.yml). It checks output before accepting a time. Seven workloads compare the VM and standalone executable with Go and PHP. They cover startup, two integer loop sizes, repeated text extraction, validated IDs, a dependent integer recurrence and the same text operation with changing indices. The latter two controls preserve dependencies between iterations, so a fixed range sum or a short repeating input cannot stand in for general execution. The runner alternates the order and records versions, source hashes, raw samples, medians and p95. Build time, HTTP and long-running server memory require their own experiments.
 
 ```sh
 cargo build --release --locked --no-default-features
@@ -16,6 +16,10 @@ The benchmark agent uses `php -n` for all five workloads so optional PHP extensi
 Open `target/competition/competition.md` for the work list and `competition.json` for the data. In CI use the job summary or download the `competition-<commit>` artifact. A slower median creates a request with the workload, backend, peer, size of gap and investigation target. Repeat small or noisy differences before optimisation. Close a request after two independent 30-round runs on the same host meet or beat the peer while preserving outputs and release budgets. Each report describes that run. It does not send messages, open GitHub issues or automatically close older requests. The fixed release budgets remain blocking.
 
 At `36b6585`, the local run verified 660 timed outputs and 22 preflights. It generated 11 requests in 20 comparisons. The [hosted workflow](https://github.com/orimovo/kscript-lang/actions/runs/49595085336) provides a separate set of timings. Compare results from the same host.
+
+### Build experiment on the performance host
+
+At `6aa1d08`, five edited builds of the typed example on Linux x64 took a median 2,532.59 ms in KScript and 253.02 ms in Go. The [runtime reuse experiment](../benchmarks/build/README.md#reuse-the-generated-runtime) took 673.96 ms with the shared modules compiled once before timing. Emitting application source took 3.53 ms including process startup and JSON. These results point to the cost of compiling and linking the Rust output. The syntax and the default build remain unchanged.
 
 ## Serial HTTP health check
 
@@ -40,6 +44,10 @@ On the shared Linux x64 host, the old socket polling loop slept for a millisecon
 | PHP 8.4.22 CLI with `-n` | 127 | 215 | 15,834 |
 
 The [measurements](../evidence/2026-12-15/http.json) cover 8,000 verified requests per engine in each run. This measures one client, one small response and no TLS. It leaves concurrency, database calls and real application routes unmeasured.
+
+## Concurrent HTTP health check
+
+After the build above, run `python3 -B load.py --workers 4` in the same directory with a worker-enabled CLI. Omit the flag to repeat the default single-worker measurement. The [driver](../benchmarks/http/load.py) uses a separate [Go client](../benchmarks/http/client.go) with a new loopback connection per request. Both the one-client control and eight-client test rotate all four engines over four starts, four batches and 512 requests each. The trial stops on an incorrect response or a timeout. Go uses its default scheduler, PHP uses one CLI worker and the KScript worker count includes the calling thread. Compare median and tail latencies, verified throughput and sampled server RSS from `load.json`. This fixture exercises two bytes of body data, no TLS and no database.
 
 ## Earlier comparison with Go and system PHP
 
@@ -132,7 +140,7 @@ KScript recompiles the generated functions together with runtime support on ever
 Use Python 3.10 or newer, Go, PHP and the pinned Rust toolchain. The saved runs used Python 3.14.4. Build the two revisions separately as in [the paired protocol](#bounded-interpolation) with `BEFORE` pointing to `f23a2bc` and `AFTER` to `f0e50ed`. From the current repository run the following.
 
 ```sh
-python3 -B benchmarks/build/run.py --kscript "$BEFORE/target/release/kscript"
+python3 -B "$BEFORE/benchmarks/build/run.py" --kscript "$BEFORE/target/release/kscript"
 python3 -B benchmarks/compare.py "$BEFORE/target/release/kscript" "$AFTER/target/release/kscript" \
     --case types --meters "$BEFORE/target/meter/release/kscript" "$AFTER/target/meter/release/kscript"
 python3 -B benchmarks/types/run.py --kscript "$AFTER/target/release/kscript"

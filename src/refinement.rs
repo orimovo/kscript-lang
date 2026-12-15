@@ -9,7 +9,7 @@ pub fn rule_id(t: &str) -> Option<usize> {
     t.trim_end_matches('?').strip_prefix('#')?.parse().ok()
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Rule {
     pub base: &'static str,
     pub min: Option<i64>,

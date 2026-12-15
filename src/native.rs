@@ -60,10 +60,11 @@ pub fn emit(program: &Program) -> crate::Result<String> {
         setup = r#"if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) { eprintln!("{code}"); std::process::exit(3); }"#;
     }
     if setup.is_empty() {
+        writeln!(source, "mod cycle {{\n{}\n}}", include_str!("vm/cycle.rs")).unwrap();
         source.push_str("use execute as dispatch;\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\n");
     } else {
         source.push_str(
-            "use system::check_deadline;\nfn dispatch(slots: usize) -> Execution { system::run(|| execute(slots), |error| &error.0) }\n"
+            "use system::check_deadline;\nfn dispatch(slots: usize) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
         );
     }
     source.push_str(include_str!("standalone.in"));
@@ -108,7 +109,29 @@ pub fn emit(program: &Program) -> crate::Result<String> {
                 blocks.insert(i + 1);
             }
         }
-        writeln!(source,"fn f{id}(s:&mut State,base:usize)->Result<(),String>{{ let mut block=0usize; loop {{ match block {{").unwrap();
+        writeln!(
+            source,
+            "fn f{id}(s:&mut State,base:usize)->Result<(),String>{{ let mut block=0usize;"
+        )
+        .unwrap();
+        // Consider complete basic blocks only. A deadline or a jump into the
+        // middle of the loop disallows reusing earlier iterations.
+        let mut periodic = std::collections::BTreeMap::new();
+        if setup.is_empty() {
+            for (pc, op) in body.ops.iter().enumerate() {
+                if let Op::Jump(start) = *op
+                    && start < pc
+                    && blocks.range(start + 1..=pc).next().is_none()
+                    && let Some(plan) = crate::vm::periodic::analyze(program, &body.ops[start..=pc])
+                {
+                    periodic.insert(start, plan);
+                }
+            }
+            if !periodic.is_empty() {
+                source.push_str("let mut cycles=cycle::Cycle::default();\n");
+            }
+        }
+        source.push_str("loop { match block {\n");
         let mut terminates = true;
         let mut pc = 0;
         while pc < body.ops.len() {
@@ -121,6 +144,13 @@ pub fn emit(program: &Program) -> crate::Result<String> {
                     source.push_str("}\n")
                 }
                 writeln!(source, "{pc}=>{{").unwrap();
+                if let Some(p) = periodic.get(&pc) {
+                    writeln!(source, "cycles.observe(cycle::Plan{{counter:{},bound:{},acc:{},steps:{},period:{},slope:{},subtract:{}}},&mut s.locals[base..],&mut s.remaining);",
+                        p.counter, p.bound, p.acc, p.steps, p.period, p.slope, p.subtract).unwrap();
+                }
+                if let Some(batch) = range_batch(program, id, pc, &blocks, setup.is_empty()) {
+                    source.push_str(&batch);
+                }
             }
             terminates = matches!(op, Op::Return | Op::Jump(_) | Op::Halt);
             if let Some((code, end)) = scalar_assignment(program, id, pc, &blocks) {
@@ -190,6 +220,7 @@ fn scalar_assignment(
     let mut run = Scalars {
         code: "{\n".into(),
         depth: 0,
+        batch: None,
     };
     run.expression(p, id, pc..end + 1, false)?;
     run.code.push_str("}\n");
@@ -199,6 +230,141 @@ fn scalar_assignment(
 struct Scalars {
     code: String,
     depth: usize,
+    batch: Option<Batch>,
+}
+
+// An effect-free range body can run in unboxed locals between deadline
+// polls. Only complete iterations are committed. The original instructions
+// still run at the first failing operation, inclusive endpoint or poll.
+#[derive(Default)]
+struct Batch {
+    slots: BTreeSet<usize>,
+    writes: BTreeSet<usize>,
+    steps: usize,
+    peak: usize,
+    frame: Option<usize>,
+}
+
+fn range_batch(
+    p: &Program,
+    id: usize,
+    pc: usize,
+    blocks: &BTreeSet<usize>,
+    no_host: bool,
+) -> Option<String> {
+    use Op::*;
+    let ops = &p.bodies[id].ops;
+    let advance = pc
+        + ops[pc..]
+            .iter()
+            .take(ASSIGNMENT_OPS + 2)
+            .position(|op| matches!(op, Advance(..)))?;
+    let Advance(counter, bound, exit) = ops[advance] else {
+        return None;
+    };
+    if exit != advance + 2
+        || !matches!(ops.get(advance + 1), Some(Jump(back)) if *back == pc)
+        || blocks.range(pc + 1..exit).next().is_some()
+    {
+        return None;
+    }
+    let mut begin = pc;
+    if let RangeEnd(a, b, end) = ops[pc] {
+        if (a, b, end) != (counter, bound, exit) {
+            return None;
+        }
+        begin += 1;
+    }
+    let mut run = Scalars {
+        code: std::string::String::new(),
+        depth: 0,
+        batch: Some(Batch {
+            slots: BTreeSet::from([counter, bound]),
+            steps: begin - pc + 2, // optional RangeEnd, Advance and Jump
+            ..Batch::default()
+        }),
+    };
+    while begin < advance {
+        let end = begin
+            + ops[begin..advance]
+                .iter()
+                .position(|op| matches!(op, Store(_)))?;
+        run.expression(p, id, begin..end + 1, false)?;
+        begin = end + 1;
+    }
+    let batch = run.batch?;
+    if batch.writes.is_empty() || batch.writes.contains(&counter) || batch.writes.contains(&bound) {
+        return None;
+    }
+
+    let mut out = format!("if s.stack.len() + {} <= 65536", batch.peak);
+    if let Some(slots) = batch.frame {
+        write!(out, " && s.check_frame({slots}).is_ok()").unwrap();
+    }
+    // Recent literal stores are candidates only. Guard *every* input in
+    // case a branch or slot reuse changed it. Host code must keep polling.
+    let literal = |slot| {
+        ops[..pc]
+            .windows(2)
+            .rev()
+            .take(ASSIGNMENT_OPS)
+            .find_map(|pair| match pair {
+                [Int(n), Store(i)] if *i == slot => Some(*n),
+                _ => None,
+            })
+    };
+    if no_host
+        && batch.slots.iter().all(|&i| literal(i).is_some())
+        && let Some((acc, value, cost)) =
+            crate::vm::reduction::fold(p, &ops[pc..exit], literal, crate::runtime::STEPS)
+    {
+        write!(out, " && s.remaining >= {cost}").unwrap();
+        for &slot in &batch.slots {
+            write!(
+                out,
+                " && matches!(s.locals[base+{slot}],Val::Int({}))",
+                literal(slot)?
+            )
+            .unwrap();
+        }
+        writeln!(out, " {{s.remaining-={cost}; s.store_int(base+{acc},{value}); s.store_int(base+{counter},{});}}", literal(bound)?).unwrap();
+        return Some(out);
+    }
+    out.push_str(" && let (");
+    for slot in &batch.slots {
+        write!(out, "&Val::Int(mut r{slot}),").unwrap();
+    }
+    out.push_str(") = (");
+    for slot in &batch.slots {
+        write!(out, "&s.locals[base+{slot}],").unwrap();
+    }
+    // The distance is a u64 even for MIN..MAX. The smaller fuel budget
+    // bounds the count on every platform and excludes the endpoint.
+    let cost = batch.steps;
+    writeln!(
+        out,
+        ") {{\nlet count = r{counter}.abs_diff(r{bound}).min((s.batch_steps()/{cost}) as u64);"
+    )
+    .unwrap();
+    writeln!(out, "let delta = if r{counter}<r{bound} {{1}} else {{-1}};").unwrap();
+    out.push_str("let mut done=0;\nwhile done<count {\n");
+    for slot in &batch.slots {
+        writeln!(out, "let v{slot}=r{slot};").unwrap();
+    }
+    out.push_str(&run.code);
+    for slot in &batch.writes {
+        writeln!(out, "r{slot}=v{slot};").unwrap();
+    }
+    writeln!(
+        out,
+        "r{counter}+=delta; done+=1;\n}}\ns.remaining-=done as usize*{cost};"
+    )
+    .unwrap();
+    for slot in batch.writes.iter().chain([&counter]) {
+        writeln!(out, "s.store_int(base+{slot},r{slot});").unwrap();
+    }
+    out.push_str("}\n");
+    Some(out)
 }
 
 impl Scalars {
@@ -216,14 +382,53 @@ impl Scalars {
         let ops = &p.bodies[id].ops;
         for pc in range {
             let d = self.depth;
-            writeln!(self.code, "s.tick_at({id},{pc},{d})?;").unwrap();
+            if let Some(batch) = &mut self.batch {
+                batch.steps += 1;
+                batch.peak = batch.peak.max(d);
+            } else {
+                writeln!(self.code, "s.tick_at({id},{pc},{d})?;").unwrap();
+            }
             let rhs = match ops[pc] {
+                Int(n) if self.batch.is_some() => format!("{n}i64"),
                 Int(n) => format!("Some({n}i64)"),
                 Load(i) if leaf => format!("arg{i}"),
-                Load(i) => format!("match s.locals[base+{i}]{{ Val::Int(n)=>Some(n), _=>None }}"),
+                Load(i) => {
+                    if let Some(batch) = &mut self.batch {
+                        batch.slots.insert(i);
+                        format!("v{i}")
+                    } else {
+                        format!("match s.locals[base+{i}]{{ Val::Int(n)=>Some(n), _=>None }}")
+                    }
+                }
+                Binary(k) if self.batch.is_some() && d >= entry + 2 && &*p.strings[k] == "%" => {
+                    // Only integer operands reach a batch. On zero or MIN % -1
+                    // replay the iteration to preserve the exact diagnostic.
+                    writeln!(
+                        self.code,
+                        "let Some(t{0}) = t{0}.checked_rem(t{1}) else {{break}};",
+                        d - 2,
+                        d - 1
+                    )
+                    .unwrap();
+                    self.depth -= 1;
+                    continue;
+                }
                 AddInt | SubInt | MulInt if d >= entry + 2 => {
                     self.depth -= 2;
                     let method = checked_method(ops[pc]);
+                    if self.batch.is_some() {
+                        // A failed operation abandons this iteration before
+                        // any writes, even if an earlier assignment succeeded.
+                        let left = self.depth;
+                        writeln!(
+                            self.code,
+                            "let Some(t{left}) = t{left}.{method}(t{}) else {{break}};",
+                            left + 1
+                        )
+                        .unwrap();
+                        self.depth += 1;
+                        continue;
+                    }
                     format!(
                         "Some(t{}.ok_or(\"KS_TYPE\")?.{method}(t{}.ok_or(\"KS_TYPE\")?).ok_or(\"KS_OVERFLOW\")?)",
                         d - 2,
@@ -237,7 +442,11 @@ impl Scalars {
                         return None;
                     }
                     self.depth = d.checked_sub(args.len())?;
-                    writeln!(self.code, "s.check_frame({})?;", callee.slots).unwrap();
+                    if let Some(batch) = &mut self.batch {
+                        batch.frame = batch.frame.max(Some(callee.slots));
+                    } else {
+                        writeln!(self.code, "s.check_frame({})?;", callee.slots).unwrap();
+                    }
                     for (index, slot) in args.iter().enumerate() {
                         writeln!(self.code, "let arg{slot}=t{};", self.depth + index).unwrap();
                     }
@@ -254,11 +463,18 @@ impl Scalars {
                     return Some(());
                 }
                 Store(slot) if !leaf && d == 1 => {
-                    writeln!(
-                        self.code,
-                        "s.store_int(base+{slot},t0.ok_or(\"KS_TYPE\")?);"
-                    )
-                    .unwrap();
+                    if let Some(batch) = &mut self.batch {
+                        batch.slots.insert(slot);
+                        batch.writes.insert(slot);
+                        writeln!(self.code, "let v{slot}=t0;").unwrap();
+                        self.depth = 0;
+                    } else {
+                        writeln!(
+                            self.code,
+                            "s.store_int(base+{slot},t0.ok_or(\"KS_TYPE\")?);"
+                        )
+                        .unwrap();
+                    }
                     return Some(());
                 }
                 _ => return None,

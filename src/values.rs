@@ -54,6 +54,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "startsWith", 1, "bool"),
     ("string", "endsWith", 1, "bool"),
     ("string", "contains", 1, "bool"),
+    ("string", "containsOnly", 1, "bool"),
     ("string", "split", 1, "list"),
     ("string", "replace", 2, "string"),
     ("string", "length", 0, "int"),
@@ -663,7 +664,11 @@ impl Val {
                 {
                     return Err("KS_HANDLE".into());
                 }
-                Ok(Handle(format!("@{}", name.to_ascii_lowercase())))
+                let mut handle = String::with_capacity(name.len() + 1);
+                handle.push('@');
+                handle.push_str(name);
+                handle.make_ascii_lowercase();
+                Ok(Handle(handle))
             }
             ("filePath", Str(s)) if !s.trim().is_empty() && !s.contains('\0') => {
                 Ok(Path(s.to_string()))
@@ -1249,6 +1254,23 @@ fn slice_bounds(args: &[Val], len: usize) -> Result<std::ops::Range<usize>, Stri
 
 fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
+        ("containsOnly", [Str(allowed)]) => {
+            // Avoid allocating a list of characters or repeatedly scanning a long alphabet.
+            if allowed.as_bytes().is_ascii() {
+                let mut set = [false; 128];
+                for &b in allowed.as_bytes() {
+                    set[b as usize] = true;
+                }
+                Ok(Bool(
+                    s.as_bytes()
+                        .iter()
+                        .all(|&b| b.is_ascii() && set[b as usize]),
+                ))
+            } else {
+                let set: std::collections::BTreeSet<_> = allowed.chars().collect();
+                Ok(Bool(s.chars().all(|c| set.contains(&c))))
+            }
+        }
         ("trim", _) => Ok(Str(s.trim().into())),
         ("upper" | "lower", _) => {
             let out = if name == "upper" {
@@ -1715,6 +1737,26 @@ mod tests {
         for invalid in ["1xs", "0.0001s", "9223372036854775808ms", "1.2.3s"] {
             assert!(Val::literal(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn contains_only_checks_unicode_scalars_without_case_folding() {
+        for (input, alphabet, ok) in [
+            ("", "", true),
+            ("a", "", false),
+            ("a-2", "2-a", true),
+            ("aaA", "a", false),
+            ("ö", "o", false),
+            ("💡ö", "ö💡", true),
+            ("e\u{301}", "é", false),
+            ("a\0", "ab", false),
+        ] {
+            assert_eq!(
+                Str(input.into()).method("containsOnly", &[Str(alphabet.into())]),
+                Ok(Bool(ok))
+            );
+        }
+        assert!(Str("a".into()).method("containsOnly", &[Int(1)]).is_err());
     }
 
     #[test]

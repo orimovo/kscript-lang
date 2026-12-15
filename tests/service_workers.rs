@@ -1,0 +1,146 @@
+#![cfg(feature = "host")]
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpStream},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+struct Site(PathBuf);
+impl Drop for Site {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Server(Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        self.0.wait().unwrap();
+    }
+}
+
+fn send(address: SocketAddr, request: &str) -> TcpStream {
+    let timeout = Duration::from_secs(3);
+    let mut stream = TcpStream::connect_timeout(&address, timeout).unwrap();
+    stream.set_read_timeout(Some(timeout)).unwrap();
+    stream.set_write_timeout(Some(timeout)).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    stream
+}
+
+fn check(mut stream: TcpStream, body: &str) {
+    let mut text = String::new();
+    stream.read_to_string(&mut text).unwrap();
+    let (headers, actual) = text.split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with("HTTP/1.1 200 "), "{headers}");
+    assert_eq!(actual, body);
+}
+
+#[test]
+fn two_workers_share_one_listener_and_isolate_requests_on_both_backends() {
+    let cli = env!("CARGO_BIN_EXE_kscript");
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ks-workers-{}", std::process::id()));
+    let create = Command::new(cli)
+        .args(["new", "--web"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(create.status.success(), "{create:?}");
+    let site = Site(root);
+    fs::write(site.0.join("data/name.txt"), "public").unwrap();
+    fs::write(
+        site.0.join("web.kscript"),
+        r#"
+import "kscript/http" as http
+import "kscript/io" as io
+let req = http.receive()
+if req.path == "/write" { assert(io.writeText("bad", "x")) }
+if req.path == "/fail" { assert(false) }
+assert(http.respond(req, req.status, io.readText("name.txt") + req.path + req.body))
+"#,
+    )
+    .unwrap();
+    let exe = site.0.join(format!("web{}", std::env::consts::EXE_SUFFIX));
+    for action in ["lock", "build"] {
+        let mut cmd = Command::new(cli);
+        cmd.current_dir(&site.0).args([action, "web.kscript"]);
+        if action == "build" {
+            cmd.arg("--out").arg(&exe).arg("--locked");
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    for vm in [true, false] {
+        let mut cmd = if vm {
+            let mut cmd = Command::new(cli);
+            cmd.args(["run", "web.kscript"]);
+            cmd
+        } else {
+            Command::new(&exe)
+        };
+        cmd.current_dir(&site.0).args([
+            "--read",
+            "data",
+            "--listen",
+            "127.0.0.1:0",
+            "--serve",
+            "--workers",
+            "2",
+        ]);
+        if vm {
+            cmd.arg("--locked");
+        }
+        let mut server = Server(
+            cmd.stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let stderr = BufReader::new(server.0.stderr.take().unwrap());
+        let (send_log, log) = mpsc::channel();
+        thread::spawn(move || {
+            for line in stderr.lines().map_while(Result::ok) {
+                if send_log.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let line = || log.recv_timeout(Duration::from_secs(10)).unwrap();
+        let ready = line();
+        let address: SocketAddr = ready
+            .strip_prefix("LISTENING ")
+            .expect(&ready)
+            .parse()
+            .unwrap();
+        // Hold one worker inside the body read. A second worker can fail and
+        // then serve another request before the first client's deadline.
+        let mut first = send(
+            address,
+            "POST /first HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\na",
+        );
+        for (path, code) in [("write", "KS_GRANT"), ("fail", "KS_ASSERT")] {
+            let _request = send(
+                address,
+                &format!("GET /{path} HTTP/1.1\r\nHost: local\r\n\r\n"),
+            );
+            assert_eq!(line(), format!("Request failed: {code}"));
+        }
+        check(
+            send(address, "GET /second HTTP/1.1\r\nHost: local\r\n\r\n"),
+            "public/second",
+        );
+        first.write_all(b"b").unwrap();
+        check(first, "public/firstab");
+        assert!(!site.0.join("data/bad").exists());
+    }
+}

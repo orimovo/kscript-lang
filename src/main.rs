@@ -67,7 +67,7 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib add PACKAGE, lib get [--omit=LABEL,...], test [FILE|DIR], ide install, new --app DIR, new --web DIR (host), build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--exec ABSOLUTE_FILE] [--connect IP:PORT] [--listen 127.0.0.1:PORT | --listen-public IPV4:PORT] [--serve]."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib add PACKAGE, lib get [--omit=LABEL,...], test [FILE|DIR], ide install, new --app DIR, new --web DIR (host), build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--exec ABSOLUTE_FILE] [--connect IP:PORT] [--listen 127.0.0.1:PORT | --listen-public IPV4:PORT] [--serve [--workers 1..32]]."})
 }
 
 fn host_call(module: &modules::Module) -> bool {
@@ -228,7 +228,34 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     let run = || {
         let execute = || compiled.program.run();
         #[cfg(feature = "host")]
-        let result = system::run(execute, |fault| &fault.code);
+        let result = {
+            let vm::Program {
+                bodies,
+                strings,
+                slots,
+                rules,
+            } = &compiled.program;
+            // Rc literals belong to one thread. Borrow their immutable text
+            // across the scope and materialize a local pool once per worker.
+            let literals: Vec<&str> = if system::parallel() {
+                strings.iter().map(|s| &**s).collect()
+            } else {
+                Vec::new()
+            };
+            system::run(
+                execute,
+                || {
+                    let program = vm::Program {
+                        bodies: bodies.clone(),
+                        slots: slots.clone(),
+                        rules: rules.clone(),
+                        strings: literals.iter().map(|s| (*s).into()).collect(),
+                    };
+                    move || program.run()
+                },
+                |fault| &fault.code,
+            )
+        };
         #[cfg(not(feature = "host"))]
         let result = execute();
         result.map_err(|fault| compiled.diagnostic(fault))

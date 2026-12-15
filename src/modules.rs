@@ -41,7 +41,15 @@ pub(crate) fn reviewed(name: &str, source: &str) -> bool {
         "kscript/net" => "a1e198615eee2251bf09a5b6edf0f8b8ef65542e5065cfba130df6e2e5a8104d",
         "kscript/redis" => "cca6d34d2a7e028291ec423043fdf11ee7fe0540e43a0e41150d5a4a684380e2",
         "kscript/process" => "2fa25693359cc57222d475e6748c94082b98b9292d897754bf553526c564c89f",
-        "kscript/http" => "33a3d5081edbda16e9cca1a675a9ce3a20c8b536da41824f0dab6eb7d793a27d",
+        // Preserve existing 0.2.0 project locks alongside the reviewed
+        // character validation changes in 0.2.1-rc.1.
+        "kscript/http" => {
+            return matches!(
+                digest(source).as_str(),
+                "33a3d5081edbda16e9cca1a675a9ce3a20c8b536da41824f0dab6eb7d793a27d"
+                    | "12c80d5500346b0618fa1d90c97fa38d7535b2f22a3120e63a4876d1576b10a4"
+            );
+        }
         _ => return false,
     };
     digest(source) == expected

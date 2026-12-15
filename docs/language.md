@@ -6,6 +6,8 @@
 
 The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
 
+Use `value->containsOnly(allowed)` to check that every Unicode scalar in a string belongs to a set of allowed characters. It is case sensitive. Empty text passes, so a required digit sequence needs `value != "" and value->containsOnly("0123456789")`.
+
 Port named helper flags explicitly. For example `'archive.tar.gz'->before('.', last)` becomes `'archive.tar.gz'->before('.', true)`. Function choice groups and named arguments still use the normal binder. Method callbacks, variadic push beyond two arguments and general named method flags remain open. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
 
 ## Keep the distinction between data and operations

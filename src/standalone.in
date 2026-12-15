@@ -12,6 +12,14 @@ struct State {
 }
 
 impl State {
+    const DEADLINE_INTERVAL: usize = 1024;
+
+    // Stop before the next poll. The normal instruction path handles that
+    // poll, a partial iteration and any exact fuel exhaustion location.
+    fn batch_steps(&self) -> usize {
+        self.remaining.saturating_sub(1) % Self::DEADLINE_INTERVAL
+    }
+
     fn pop(&mut self) -> Result<Val, String> {
         self.stack.pop().ok_or_else(|| "KS_STACK".into())
     }
@@ -28,7 +36,7 @@ impl State {
     fn tick_at(&mut self, function: usize, offset: usize, extra: usize) -> Result<(), &'static str> {
         self.location = (function, offset);
         self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
-        if self.remaining.is_multiple_of(1024) { check_deadline()? }
+        if self.remaining.is_multiple_of(Self::DEADLINE_INTERVAL) { check_deadline()? }
         if self.stack.len() + extra > 65_536 { return Err(LIMIT) }
         Ok(())
     }

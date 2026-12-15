@@ -61,6 +61,58 @@ echo $total, PHP_EOL;
 
 FIXTURES = {name: peers.programs(count) for name, count in peers.CASES.items()}
 FIXTURES["text_100000"] = TEXT
+
+
+def irregular(text):
+    # The next input depends on the previous one. This control still does
+    # work when a compiler can simplify fixed sums and periodic list reads.
+    state, total = 73, 0
+    for _ in range(100_000):
+        state = (state * 48271) % 2147483647
+        total += (2, 5)[state % 2] if text else state
+    if text:
+        return str(total), {
+            "kscript": TEXT[1]["kscript"].replace("var total", "var state = 73\nvar total")
+                .replace("let index = i", "state = (state * 48271) % 2147483647\n    let index = state"),
+            "go": TEXT[1]["go"].replace("total := 0", "state, total := int64(73), 0")
+                .replace("index := i", "state = (state * 48271) % 2147483647\n        index := state"),
+            "php": TEXT[1]["php"].replace("$total = 0", "$state = 73;\n$total = 0")
+                .replace("$index = $i", "$state = ($state * 48271) % 2147483647;\n    $index = $state"),
+        }
+    return str(total), {
+        "kscript": """var state = 73
+var total = 0
+for i in 0..100000 {
+    state = (state * 48271) % 2147483647
+    total += state
+}
+echo total
+""",
+        "go": """package main
+import "fmt"
+func main() {
+    state, total := int64(73), int64(0)
+    for i := 0; i < 100000; i++ {
+        state = (state * 48271) % 2147483647
+        total += state
+    }
+    fmt.Println(total)
+}
+""",
+        "php": """<?php
+$state = 73;
+$total = 0;
+for ($i = 0; $i < 100000; ++$i) {
+    $state = ($state * 48271) % 2147483647;
+    $total += $state;
+}
+echo $total, PHP_EOL;
+""",
+    }
+
+
+FIXTURES["recurrence"] = irregular(False)
+FIXTURES["text_varying"] = irregular(True)
 ANSWERS = {name: case[0] for name, case in FIXTURES.items()} | {"types": typed.ANSWER}
 ACTIONS = {
     "startup": "Profile process startup and output initialisation.",
@@ -68,6 +120,8 @@ ACTIONS = {
     "square_1000000": "Profile loop dispatch, integer checks and function frame overhead.",
     "text_100000": "Profile `after` and `before` method dispatch and substring allocation.",
     "types": "Profile handle normalisation, refinement checks and repeated field access.",
+    "recurrence": "Profile checked multiply, remainder and dependent integer stores.",
+    "text_varying": "Profile text extraction and verification with a changing input index.",
 }
 CLOSE = ("Match or beat this peer's process median in two independent 30-sample runs "
          "on the same host. Preserve exact outputs, safety checks and release budgets.")

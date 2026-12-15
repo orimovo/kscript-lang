@@ -13,7 +13,7 @@ kscript check web.kscript --locked
 kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked
 ```
 
-Try `curl http://127.0.0.1:8080/`, `curl -I http://127.0.0.1:8080/health` and `curl -d hello http://127.0.0.1:8080/echo`. With `--serve` the listener stays open between requests. Omit that option to handle a single request. See the [grant and resource limits](security.md#grants-for-library-adapters).
+Try `curl http://127.0.0.1:8080/`, `curl -I http://127.0.0.1:8080/health` and `curl -d hello http://127.0.0.1:8080/echo`. With `--serve` the listener stays open between requests. Omit that option to handle a single request. On current main, add `--workers 4` after `--serve` for up to four concurrent handlers. Put `--locked` last. The range is 1 to 32 and the default is one. The [worker tests](../tests/service_workers.rs) keep a client waiting while a second worker handles a failed request and serves the next one. See the [grant and resource limits](security.md#grants-for-library-adapters).
 
 The [entry point](https://github.com/orimovo/kscript-libraries/blob/main/libraries/web.kscript) imports the file and HTTP adapters, calls [the home component](https://github.com/orimovo/kscript-libraries/blob/main/libraries/_components/home.kscript) and replies with HTML. Components are ordinary checked functions. In the [card](https://github.com/orimovo/kscript-libraries/blob/main/libraries/_components/hello-card.kscript), the fenced literal passes text unchanged to the [renderer](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-html/src/index.kscript). Text slots are escaped once. No JavaScript, YAML, XML script interpreter or automatic folder discovery is involved.
 

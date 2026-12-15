@@ -25,11 +25,11 @@ class CompetitionTests(unittest.TestCase):
         cases = fixtures()
         cases["types"]["process"]["go"] = agent.peers.summary([110] * 30)
         comparisons, requests = agent.compare(cases, 30)
-        self.assertEqual(len(comparisons), 20)
-        self.assertEqual(len({r["id"] for r in comparisons}), 20)
+        self.assertEqual(len(comparisons), 28)
+        self.assertEqual(len({r["id"] for r in comparisons}), 28)
         self.assertEqual([r["id"] for r in comparisons if r["outcome"] == "win"],
                          ["types-kscript_vm-go", "types-kscript_native-go"])
-        self.assertEqual(sum(r["outcome"] == "tie" for r in comparisons), 18)
+        self.assertEqual(sum(r["outcome"] == "tie" for r in comparisons), 26)
         self.assertFalse(requests)
 
     def test_every_loss_has_a_specific_action_and_closing_criteria(self):
@@ -38,7 +38,7 @@ class CompetitionTests(unittest.TestCase):
             case["process"]["kscript_vm"] = agent.peers.summary([200] * 30)
             case["process"]["kscript_native"] = agent.peers.summary([101] * 30)
         rows, requests = agent.compare(cases, 30)
-        self.assertEqual(len(requests), 20)
+        self.assertEqual(len(requests), 28)
         for row, request in zip(rows, requests):
             self.assertEqual(row["id"], request["id"])
             self.assertEqual(request["status"], "open")
@@ -100,7 +100,7 @@ class CompetitionTests(unittest.TestCase):
                   self.assertRaises(ValueError)):
                 agent.peers.measure(["unused"], engine, "0")
 
-    def test_first_engine_rotates_even_with_four_workloads(self):
+    def test_first_engine_rotates_for_each_workload(self):
         def build(command):
             Path(command[command.index("-o" if command[0] == "go" else "--out") + 1]).touch()
             return 1, b""

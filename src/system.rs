@@ -7,6 +7,7 @@ use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
     path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -23,8 +24,9 @@ struct Host {
     read: Option<PathBuf>,
     write: Option<PathBuf>,
     listen: Option<SocketAddrV4>,
-    listener: Option<TcpListener>,
+    listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
     serve: bool,
+    workers: Option<usize>,
     stream: Option<Connection>,
     deadline: Option<Instant>,
 }
@@ -44,10 +46,63 @@ pub fn check_deadline() -> Checked<()> {
     HOST.with_borrow(|host| host.deadline.map_or(Ok(()), check))
 }
 
+pub(crate) fn deadline_active() -> bool {
+    HOST.with_borrow(|host| host.deadline.is_some())
+}
+
+pub fn parallel() -> bool {
+    HOST.with_borrow(|host| host.workers.unwrap_or(1) > 1)
+}
+
+// The calling thread counts towards the worker budget. Each extra thread
+// builds its own interpreter once. Only the listener crosses request boundaries.
+pub fn run<T, E, F: Fn() -> Result<T, E>>(
+    execute: impl Fn() -> Result<T, E>,
+    make_worker: impl Fn() -> F + Sync,
+    error_code: fn(&E) -> &str,
+) -> Result<T, E> {
+    if !parallel() {
+        return worker(execute, error_code);
+    }
+    std::thread::scope(|scope| {
+        let make_worker = &make_worker;
+        let workers = HOST.with_borrow_mut(|host| {
+            host.listener = Some(Arc::default());
+            host.workers.unwrap()
+        });
+        for _ in 1..workers {
+            let host = HOST.with_borrow(|host| Host {
+                connect: host.connect,
+                exec: host.exec.clone(),
+                read: host.read.clone(),
+                write: host.write.clone(),
+                listen: host.listen,
+                listener: host.listener.clone(),
+                serve: true,
+                workers: host.workers,
+                ..Host::default()
+            });
+            // A host with a lower thread quota can still serve requests with
+            // the workers already running. Never spawn a thread per client.
+            if std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    HOST.set(host);
+                    let _ = worker(make_worker(), error_code);
+                })
+                .is_err()
+            {
+                let _ = writeln!(io::stderr(), "Worker unavailable: KS_RESOURCE_LIMIT");
+                break;
+            }
+        }
+        worker(execute, error_code)
+    })
+}
+
 // Reuse code and the listener, never a failed execution's state or budget.
 // Only accepting a connection arms a retry. Startup and bind errors still
 // reach the caller and a script without a receive cannot spin.
-pub fn run<T, E>(
+fn worker<T, E>(
     mut execute: impl FnMut() -> Result<T, E>,
     error_code: impl Fn(&E) -> &str,
 ) -> Result<T, E> {
@@ -84,6 +139,15 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
             .ok_or(DENIED)?;
         match flag.as_str() {
+            "--workers" if host.workers.is_none() => {
+                host.workers = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=32).contains(n) && n.to_string() == *value)
+                        .ok_or(DENIED)?,
+                );
+            }
             "--connect" if host.connect.is_none() => {
                 host.connect = Some(crate::connect::grant(value)?)
             }
@@ -105,7 +169,7 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
             _ => return Err(DENIED.into()),
         }
     }
-    if host.serve && host.listen.is_none() {
+    if (host.serve && host.listen.is_none()) || (host.workers.is_some() && !host.serve) {
         return Err(DENIED.into());
     }
     HOST.set(host);
@@ -121,6 +185,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let args = stack.drain(start..);
+    // Before the first receive, all workers must follow the same startup path.
+    // In particular do not duplicate an effect for every idle worker.
+    if parallel() && !deadline_active() && !matches!(name, "hostReceive" | "hostByteLength") {
+        return Err(DENIED.into());
+    }
     let deadline = HOST
         .with_borrow(|host| host.deadline)
         .unwrap_or_else(|| Instant::now() + TIMEOUT);
@@ -257,13 +326,17 @@ fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<Pat
 impl Host {
     fn listener(&mut self) -> Checked<&TcpListener> {
         let addr = self.listen.ok_or(DENIED)?;
-        if self.listener.is_none() {
-            let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
-            listener.set_nonblocking(!self.serve).map_err(|_| "KS_IO")?;
-            eprintln!("LISTENING {}", listener.local_addr().map_err(|_| "KS_IO")?);
-            self.listener = Some(listener);
-        }
-        self.listener.as_ref().ok_or("KS_IO")
+        let serve = self.serve;
+        self.listener
+            .get_or_insert_with(Arc::default)
+            .get_or_init(|| {
+                let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
+                listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
+                eprintln!("LISTENING {}", listener.local_addr().map_err(|_| "KS_IO")?);
+                Ok(listener)
+            })
+            .as_ref()
+            .map_err(|e| *e)
     }
 
     fn receive(&mut self, delimiter: &str, deadline: Instant) -> Checked<Val> {
@@ -505,6 +578,21 @@ mod tests {
             &["--listen", "127.0.0.1:65536"],
             &["--serve"],
             &["--serve", "--listen", "127.0.0.1:0", "--serve"],
+            &["--workers", "2", "--listen", "127.0.0.1:0"],
+            &["--workers", "2", "--serve"],
+            &["--serve", "--listen", "127.0.0.1:0", "--workers", "0"],
+            &["--serve", "--listen", "127.0.0.1:0", "--workers", "33"],
+            &["--serve", "--listen", "127.0.0.1:0", "--workers", "+4"],
+            &["--serve", "--listen", "127.0.0.1:0", "--workers", "01"],
+            &[
+                "--serve",
+                "--listen",
+                "127.0.0.1:0",
+                "--workers",
+                "1",
+                "--workers",
+                "2",
+            ],
             &["--listen-public", "0.0.0.0:80"],
             &["--listen-public", "224.0.0.1:80"],
             &["--listen-public", "255.255.255.255:80"],
@@ -524,6 +612,63 @@ mod tests {
             Err("KS_TYPE".into())
         );
         assert_eq!(call("hostWrite", &mut vec![]), Err("KS_STACK".into()));
+    }
+
+    #[test]
+    fn startup_failure_returns_once_per_worker_without_retrying() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        flags(&["--serve", "--listen", "127.0.0.1:0", "--workers", "3"]).unwrap();
+        let execute = || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            assert!(parallel() && !deadline_active());
+            HOST.with_borrow(|host| {
+                assert!(host.serve && host.stream.is_none());
+                assert!(host.listener.as_ref().unwrap().get().is_none());
+                assert!(host.read.is_none() && host.write.is_none());
+                assert!(host.exec.is_none() && host.connect.is_none());
+            });
+            Err::<(), _>("KS_ASSERT")
+        };
+        assert_eq!(run(execute, || execute, |code| code), Err("KS_ASSERT"));
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        configure(&[]).unwrap();
+    }
+
+    #[test]
+    fn parallel_services_cannot_duplicate_effects_before_receive() {
+        let dir = Temp::new();
+        let root = dir.0.to_str().unwrap();
+        for workers in ["2", "32"] {
+            flags(&[
+                "--listen",
+                "127.0.0.1:0",
+                "--serve",
+                "--workers",
+                workers,
+                "--write",
+                root,
+                "--read",
+                root,
+            ])
+            .unwrap();
+            assert!(parallel());
+            assert_eq!(invoke("hostWrite", &["first", "x"]), Err(DENIED.into()));
+            assert_eq!(invoke("hostRead", &["first"]), Err(DENIED.into()));
+            assert!(!dir.0.join("first").exists());
+        }
+        flags(&[
+            "--serve",
+            "--workers",
+            "1",
+            "--listen",
+            "127.0.0.1:0",
+            "--write",
+            root,
+        ])
+        .unwrap();
+        assert!(!parallel());
+        assert_eq!(invoke("hostWrite", &["first", "x"]), Ok(Val::Bool(true)));
     }
 
     #[test]

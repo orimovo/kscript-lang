@@ -14,7 +14,7 @@ Updated 15 December 2026. **1 of 5 implemented** in this repository. An experime
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
 
-The shared formatter is the first measured and adopted change in this Rust runtime. The application results came from a separate KScript-to-Go prototype. Use them to select experiments for Rust. **No Rust web benchmark or competitive lead has been established.**
+The shared formatter is the first measured and adopted change in this Rust runtime. The application results came from a separate KScript-to-Go prototype. Use them to select experiments for Rust. The [Rust HTTP measurements](docs/performance.md#serial-http-health-check) cover a small health check. Application workloads need separate comparisons.
 
 Read [progress](PROGRESS.md), [compiler design](docs/compiler.md), [security boundaries](docs/security.md) and the [measurement protocol](docs/performance.md) first. Preserve the checked execution model and compare identical work before changing defaults.
 
