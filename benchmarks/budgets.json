@@ -23,6 +23,7 @@
     "aliases": {"vm": 12288, "native": 10240}
   },
   "vm_heap": {
+    "text": {"calls": 25, "bytes": 2300},
     "aliases": {"calls": 90, "bytes": 2800000},
     "types": {"calls": 40000, "bytes": 320000},
     "gc": {"calls": 1250000, "bytes": 100000000},

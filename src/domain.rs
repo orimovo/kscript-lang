@@ -246,7 +246,7 @@ impl Domain {
         ))
     }
 
-    fn invoke(self, name: &str, args: Vec<Val>) -> ValueResult {
+    fn invoke(self, name: &str, args: &[Val]) -> ValueResult {
         if name == "toString" && args.is_empty() {
             return Ok(Str(self.text()));
         }
@@ -264,7 +264,7 @@ impl Domain {
                 _ => Err("KS_TYPE".into()),
             }
         };
-        Ok(match (self, name, args.as_slice()) {
+        Ok(match (self, name, args) {
             (Ip(ip), "in", [_]) => {
                 let Cidr(net, prefix) = argument("cidr")? else {
                     return Err("KS_TYPE".into());
@@ -328,7 +328,7 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
         }))
 }
 
-pub fn call(receiver: Val, name: &str, args: Vec<Val>) -> ValueResult {
+pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
     if name == "type" && args.is_empty() {
         return Ok(Val::Str(receiver.ty().into()));
     }

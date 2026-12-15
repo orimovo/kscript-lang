@@ -238,10 +238,7 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
             string(k)
         ),
         Index => "{let i=s.pop()?;s.pop()?.index(&i)?}".into(),
-        Method(k, n) => format!(
-            "{{let args=s.stack.split_off(s.stack.len()-{n});domain::call(s.pop()?,{},args)?}}",
-            string(k)
-        ),
+        Method(k, n) => format!("runtime::method(&mut s.stack,{}, {n})?", string(k)),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         Refine(k, nullable, choice) => {
             format!("{{let input=s.pop()?;s.rules[{k}].check(input,{nullable},{choice})?}}")

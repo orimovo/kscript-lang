@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGETS = ROOT / "benchmarks/budgets.json"
 SQUARE = "333328333350000\n"
 EXPECTED = {
+    "text": "350000\n",
     "startup": "6\n",
     "gc": "2500000000\n",
     "types": "501475000\n",
@@ -29,7 +30,7 @@ EXPECTED = {
 VM = ("inline", "local", "imported", "interpolate", "mixed", "gc", "types", "aliases")
 NATIVE = ("startup", "imported", "interpolate", "types", "aliases")
 RSS = ("types", "aliases")
-HEAP = (*VM, "shop")
+HEAP = (*VM, "shop", "text")
 
 
 def fixture(case):

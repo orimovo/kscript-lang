@@ -5,6 +5,19 @@ use std::collections::BTreeMap;
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
 pub const STEPS: usize = 50_000_000;
+/// Method operands already occupy a contiguous suffix of the value stack.
+/// Draining drops exactly that suffix even when the method returns an error.
+pub fn method(stack: &mut Vec<Val>, name: &str, count: usize) -> Result<Val, String> {
+    let start = stack
+        .len()
+        .checked_sub(count)
+        .and_then(|n| n.checked_sub(1))
+        .ok_or("KS_STACK")?;
+    let mut operands = stack.drain(start..);
+    let receiver = operands.next().ok_or("KS_STACK")?;
+    crate::domain::call(receiver, name, operands.as_slice())
+}
+
 pub fn boolean(v: &Val) -> Result<bool, String> {
     match v {
         Val::Bool(b) => Ok(*b),
@@ -151,6 +164,22 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
 mod tests {
     use super::*;
     use Val::{Int, List, Money, Null, Str};
+
+    #[test]
+    fn method_drops_only_its_own_operands() {
+        let mut stack = vec![Int(42), Str("a|b".into()), Str("|".into())];
+        assert_eq!(method(&mut stack, "after", 1), Ok(Str("b".into())));
+        assert_eq!(stack, [Int(42)]);
+        stack.extend([Str("a".into()), Null]);
+        assert_eq!(method(&mut stack, "after", 1), Err("KS_ARGUMENT".into()));
+        assert_eq!(stack, [Int(42)]);
+        assert_eq!(
+            method(&mut stack, "abs", usize::MAX),
+            Err("KS_STACK".into())
+        );
+        assert_eq!(method(&mut stack, "abs", 0), Ok(Int(42)));
+        assert!(stack.is_empty());
+    }
 
     #[test]
     fn join_spills_only_between_complete_utf8_fragments() {

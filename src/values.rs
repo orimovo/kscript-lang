@@ -187,6 +187,40 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("filePath", "toString", 0, "string"),
 ];
 
+// Index the signature catalogue at compile time. A collision costs another
+// exact comparison, never a relaxed type or arity check.
+const fn bucket(name: &str) -> usize {
+    let b = name.as_bytes();
+    if b.is_empty() {
+        return 0;
+    }
+    (b[0] as usize * 31 + b.len() * 7 + b[b.len() - 1] as usize) & 127
+}
+const INDEX: ([u8; 128], [u8; METHODS.len()]) = {
+    assert!(METHODS.len() < u8::MAX as usize);
+    let mut starts = [u8::MAX; 128];
+    let mut links = [u8::MAX; METHODS.len()];
+    let mut i = METHODS.len();
+    while i != 0 {
+        i -= 1;
+        let slot = bucket(METHODS[i].1);
+        links[i] = starts[slot];
+        starts[slot] = i as u8;
+    }
+    (starts, links)
+};
+fn accepts_method(kind: &str, name: &str, arity: usize) -> bool {
+    let mut i = INDEX.0[bucket(name)];
+    while i != u8::MAX {
+        let (ty, m, n, _) = METHODS[i as usize];
+        if n == arity && m == name && (ty == kind || (ty == "money[]" && kind == "list")) {
+            return true;
+        }
+        i = INDEX.1[i as usize];
+    }
+    false
+}
+
 // Immutable UTF-8. Keep short strings in the space already required by
 // a money value and share larger strings between locals, calls and lists.
 const INLINE: usize = 22;
@@ -766,7 +800,7 @@ impl Val {
                 }));
             }
             "??" => return Ok(if self == Null { right } else { self }),
-            "in" => return crate::domain::call(right, "contains", vec![self]),
+            "in" => return crate::domain::call(right, "contains", &[self]),
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
                 let mut s = self.checked_text()?;
                 right.append_text(&mut s, LIMIT)?;
@@ -938,15 +972,11 @@ impl Val {
         .ok_or_else(|| "KS_INDEX".into())
     }
 
-    pub fn method(self, name: &str, args: Vec<Self>) -> ValueResult {
-        if !METHODS.iter().any(|&(ty, m, n, _)| {
-            m == name
-                && args.len() == n
-                && (ty == self.ty() || ty == "money[]" && matches!(self, List(_)))
-        }) {
+    pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
+        if !accepts_method(self.ty(), name, args.len()) {
             return Err("KS_METHOD".into());
         }
-        match (self, name, args.as_slice()) {
+        match (self, name, args) {
             (Uuid(s), "toString", _) => Ok(Str(s)),
             (v, "toString", _) => Ok(Str(v.checked_text()?.into())),
             (v, "length", _) => v.field("length"),
@@ -957,9 +987,9 @@ impl Val {
             (Float(n), "ceil", _) => finite(n.ceil()),
             (Email(s) | Handle(s), _, _) => Str(s.into()).method(name, args),
             (Uuid(s), _, _) => Str(s).method(name, args),
-            (Str(s), _, _) => text_method(s, name, &args),
-            (List(xs), _, _) => list_method(&xs, name, &args),
-            (Map(xs), _, _) => map_method(&xs, name, &args),
+            (Str(s), _, _) => text_method(s, name, args),
+            (List(xs), _, _) => list_method(&xs, name, args),
+            (Map(xs), _, _) => map_method(&xs, name, args),
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)
                     .map(|i| {
@@ -1611,8 +1641,8 @@ mod tests {
             .binary("/", Int(2))
             .unwrap();
         assert_eq!(half.text(), "GBP -10.00");
-        let shares = price.clone().method("split", vec![Int(3)]).unwrap();
-        assert_eq!(shares.method("sum", vec![]).unwrap(), price);
+        let shares = price.clone().method("split", &[Int(3)]).unwrap();
+        assert_eq!(shares.method("sum", &[]).unwrap(), price);
         assert!(price.binary("+", Val::literal("EUR1").unwrap()).is_err());
         assert_eq!(Val::literal("JPY124").unwrap().text(), "JPY 124");
         for invalid in [
@@ -1655,8 +1685,8 @@ mod tests {
         );
         let h = Val::literal("@Joan").unwrap();
         assert_eq!(h.field("name"), Ok(Str("joan".into())));
-        assert_eq!(h.clone().method("upper", vec![]), Ok(Str("@JOAN".into())));
-        assert!(h.method("trim", vec![]).is_err());
+        assert_eq!(h.clone().method("upper", &[]), Ok(Str("@JOAN".into())));
+        assert!(h.method("trim", &[]).is_err());
         for invalid in ["@-joan", "@a..b", "@", "@bad#"] {
             assert!(Val::literal(invalid).is_err());
         }
@@ -1737,7 +1767,7 @@ mod tests {
             Str("aa".into())
                 .method(
                     "replace",
-                    vec![Str("a".into()), Str("x".repeat(MAX_BYTES).into())]
+                    &[Str("a".into()), Str("x".repeat(MAX_BYTES).into())]
                 )
                 .is_err()
         );

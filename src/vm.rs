@@ -172,10 +172,7 @@ impl Program {
                         v.field(&strings[k])?
                     }
                 }
-                Method(k, n) => {
-                    let args = stack.split_off(stack.len() - n);
-                    crate::domain::call(pop!(), &strings[k], args)?
-                }
+                Method(k, n) => runtime::method(&mut stack, &strings[k], n)?,
                 Unary(k) => pop!().unary(&strings[k])?,
                 AddInt | SubInt | MulInt => {
                     let (Val::Int(rhs), Val::Int(lhs)) = (pop!(), pop!()) else {
