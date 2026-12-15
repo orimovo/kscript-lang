@@ -1,5 +1,5 @@
 // Shared value and effect checks for both execution backends.
-use crate::values::Val;
+use crate::values::{MAX_BYTES, Val};
 use std::{collections::BTreeMap, rc::Rc};
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
@@ -12,7 +12,7 @@ pub fn boolean(v: &Val) -> Result<bool, String> {
 }
 pub fn echo(out: &mut String, v: Val) -> Result<(), String> {
     let text = v.checked_text()?;
-    if out.len() + text.len() + 1 > 1 << 20 {
+    if out.len() + text.len() + 1 > MAX_BYTES {
         return Err(LIMIT.into());
     }
     out.push_str(&text);
@@ -38,12 +38,10 @@ pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     Ok(v)
 }
 pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
-    let mut result = String::new();
+    // Reserve a small initial buffer for short fragments, capped at 128 bytes.
+    let mut result = String::with_capacity(n.min(16) * 8);
     for v in stack.drain(stack.len() - n..) {
-        result.push_str(&v.checked_text()?);
-        if result.len() > 1 << 20 {
-            return Err(LIMIT.into());
-        }
+        v.append_text(&mut result, LIMIT)?;
     }
     Ok(Val::Str(result))
 }
@@ -74,4 +72,45 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
     }
     locals[counter] = Val::Int(if i < stop { i + 1 } else { i - 1 });
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Val::{Int, List, Money, Null, Str};
+
+    #[test]
+    fn join_preserves_operands_below_the_stack_slice() {
+        let mut stack = vec![Int(42)];
+        assert_eq!(join(&mut stack, 0), Ok(Str(String::new())));
+        stack.extend([Str(String::new()), Int(i64::MIN), Str(String::new())]);
+        assert_eq!(join(&mut stack, 3), Ok(Str(i64::MIN.to_string())));
+        assert_eq!(stack, [Int(42)]);
+    }
+
+    #[test]
+    fn join_checks_each_operand_before_reporting_aggregate_overflow() {
+        let full = Str("🦀".repeat(MAX_BYTES / 4));
+        let mut nested = Null;
+        for _ in 0..64 {
+            nested = List(Rc::new(vec![nested]));
+        }
+        let mut stack = vec![full.clone(), nested.clone()];
+        assert_eq!(join(&mut stack, 2), Err(LIMIT.into()));
+
+        // The opening bracket already exceeds the join limit. Errors later in
+        // this operand must still take precedence, including malformed values
+        // that cannot be produced by the language's list constructor.
+        for (item, error) in [
+            (nested, "KS_VALUE_LIMIT"),
+            (full.clone(), "KS_VALUE_LIMIT"),
+            (Money("BAD".into(), 1), "KS_CURRENCY"),
+        ] {
+            let mut stack = vec![Int(7), full.clone(), List(Rc::new(vec![item]))];
+            assert_eq!(join(&mut stack, 2), Err(error.into()));
+            assert_eq!(stack, [Int(7)]);
+        }
+        let mut stack = vec![full, Int(1), Money("BAD".into(), 1)];
+        assert_eq!(join(&mut stack, 3), Err(LIMIT.into()));
+    }
 }

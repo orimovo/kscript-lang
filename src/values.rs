@@ -1,6 +1,7 @@
 // Shared by the checker, interpreter and standalone Rust output.
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt::{self, Write};
 use std::rc::Rc;
 
 pub const TYPES: &[&str] = &[
@@ -101,7 +102,7 @@ use Val::*;
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
-const MAX_BYTES: usize = 1 << 20;
+pub(crate) const MAX_BYTES: usize = 1 << 20;
 const MAX_ITEMS: usize = 10000;
 const UNITS: &[(&str, i64)] = &[
     ("w", 604800000),
@@ -201,12 +202,41 @@ fn duration(text: &str) -> ValueResult {
     Ok(Duration(i64::try_from(ms).map_err(|_| OVERFLOW)?))
 }
 
-fn append(to: &mut String, s: &str) -> Result<(), String> {
-    if s.len() > MAX_BYTES - to.len() {
-        return Err(LIMIT.into());
+fn append(to: &mut String, s: &str) -> Result<(), &'static str> {
+    if s.len() > MAX_BYTES.saturating_sub(to.len()) {
+        return Err(LIMIT);
     }
     to.push_str(s);
     Ok(())
+}
+
+// Track the current operand independently from the aggregate. Once the
+// aggregate fills, validate the rest of this operand without copying it.
+// A malformed or oversized operand must still win over a full join.
+struct Renderer<'a> {
+    out: &'a mut String,
+    remaining: usize,
+    overflowed: bool,
+}
+
+impl Write for Renderer<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.remaining = self.remaining.checked_sub(s.len()).ok_or(fmt::Error)?;
+        if !self.overflowed {
+            self.overflowed = append(self.out, s).is_err();
+        }
+        Ok(())
+    }
+}
+
+impl Renderer<'_> {
+    fn push(&mut self, s: &str) -> Result<(), String> {
+        self.write_str(s).map_err(|_| LIMIT.into())
+    }
+
+    fn format(&mut self, args: fmt::Arguments<'_>) -> Result<(), String> {
+        self.write_fmt(args).map_err(|_| LIMIT.into())
+    }
 }
 
 fn finite(n: f64) -> ValueResult {
@@ -331,49 +361,66 @@ impl Val {
 
     pub fn checked_text(&self) -> Result<String, String> {
         let mut out = String::new();
-        self.render(&mut out, 0)?;
+        self.append_text(&mut out, LIMIT)?;
         Ok(out)
     }
 
-    fn render(&self, out: &mut String, depth: usize) -> Result<(), String> {
+    pub(crate) fn append_text(
+        &self,
+        out: &mut String,
+        aggregate_limit: &str,
+    ) -> Result<(), String> {
+        let mut target = Renderer {
+            out,
+            remaining: MAX_BYTES,
+            overflowed: false,
+        };
+        self.render(&mut target, 0)?;
+        if target.overflowed {
+            return Err(aggregate_limit.into());
+        }
+        Ok(())
+    }
+
+    fn render(&self, out: &mut Renderer<'_>, depth: usize) -> Result<(), String> {
         if depth > 64 {
             return Err(LIMIT.into());
         }
         match self {
-            Str(s) | Email(s) | Handle(s) | Path(s) => append(out, s),
-            Bool(b) => append(out, if *b { "true" } else { "false" }),
-            Null => append(out, "null"),
-            Int(n) => append(out, &n.to_string()),
-            Float(n) => append(out, &n.to_string()),
+            Str(s) | Email(s) | Handle(s) | Path(s) => out.push(s),
+            Bool(b) => out.push(if *b { "true" } else { "false" }),
+            Null => out.push("null"),
+            Int(n) => out.format(format_args!("{n}")),
+            Float(n) => out.format(format_args!("{n}")),
             Money(code, n) => {
                 let places = digits(code)? as usize;
                 let scale = 10u64.pow(places as u32);
                 let mag = n.unsigned_abs();
                 let sign = if *n < 0 { "-" } else { "" };
-                append(out, &format!("{code} {sign}{}", mag / scale))?;
+                out.format(format_args!("{code} {sign}{}", mag / scale))?;
                 if places > 0 {
-                    append(out, &format!(".{:0places$}", mag % scale))?;
+                    out.format(format_args!(".{:0places$}", mag % scale))?;
                 }
                 Ok(())
             }
             Duration(n) => {
                 if *n == 0 {
-                    return append(out, "0s");
+                    return out.push("0s");
                 }
                 if *n < 0 {
-                    append(out, "-")?;
+                    out.push("-")?;
                 }
                 let mut left = n.unsigned_abs();
                 for &(unit, size) in UNITS {
                     if unit == "s" {
                         if left != 0 {
-                            append(out, &format!("{}s", left as f64 / 1000.0))?;
+                            out.format(format_args!("{}s", left as f64 / 1000.0))?;
                         }
                         break;
                     }
                     let count = left / size as u64;
                     if count > 0 {
-                        append(out, &format!("{count}{unit}"))?;
+                        out.format(format_args!("{count}{unit}"))?;
                     }
                     left %= size as u64;
                 }
@@ -383,29 +430,29 @@ impl Val {
                 if xs.len() > MAX_ITEMS {
                     return Err(LIMIT.into());
                 }
-                append(out, "[")?;
+                out.push("[")?;
                 for (i, v) in xs.iter().enumerate() {
                     if i > 0 {
-                        append(out, ", ")?;
+                        out.push(", ")?;
                     }
                     v.render(out, depth + 1)?;
                 }
-                append(out, "]")
+                out.push("]")
             }
             Map(xs) => {
                 if xs.len() > MAX_ITEMS {
                     return Err(LIMIT.into());
                 }
-                append(out, "{")?;
+                out.push("{")?;
                 for (i, (k, v)) in xs.iter().enumerate() {
                     if i > 0 {
-                        append(out, ", ")?;
+                        out.push(", ")?;
                     }
-                    append(out, k)?;
-                    append(out, ": ")?;
+                    out.push(k)?;
+                    out.push(": ")?;
                     v.render(out, depth + 1)?;
                 }
-                append(out, "}")
+                out.push("}")
             }
         }
     }
@@ -479,7 +526,7 @@ impl Val {
             "in" => return right.method("contains", vec![self]),
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
                 let mut s = self.checked_text()?;
-                right.render(&mut s, 0)?;
+                right.append_text(&mut s, LIMIT)?;
                 return Ok(Str(s));
             }
             _ => {}
@@ -702,7 +749,7 @@ impl Val {
                     if i > 0 {
                         append(&mut out, sep)?;
                     }
-                    item.render(&mut out, 0)?;
+                    item.append_text(&mut out, LIMIT)?;
                 }
                 Ok(Str(out))
             }
