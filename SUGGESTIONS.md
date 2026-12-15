@@ -1,0 +1,78 @@
+# Performance suggestions for KScript contributors and agents
+
+Start with the shared Rust formatter. It is the one suggestion below measured in this repository's VM and native code. The application results came from a separate KScript-to-Go prototype. Use them to select experiments for Rust. **No Rust web benchmark or competitive lead has been established.**
+
+Read [progress](PROGRESS.md), [compiler design](docs/compiler.md), [security boundaries](docs/security.md) and the [measurement protocol](docs/performance.md) first. These ideas are proposals. Preserve the checked execution model and compare identical work before changing defaults.
+
+## 1. Write interpolated values into one bounded string
+
+**Milestones 2 and 4.** At `2ed93b37737a7b21e0f0ca57a49947fa4f78805b`, [the VM](src/vm.rs) and [native emitter](src/native.rs) both use [runtime::join](src/runtime.rs). Each operand goes through `checked_text()`, creating an intermediate string that is then copied into the result. [Val::render](src/values.rs) already accepts an output buffer.
+
+An isolated experiment appended the borrowed contents of `Str`, `Email`, `Handle` and `Path` directly after checking their byte length. It used `std::fmt::Write` to format `Int` into the result. Other types retained `checked_text()`. The aggregate length check remained in place. Neither the experiment nor a new instruction is part of this documentation change.
+
+| Linux x86-64, Rust 1.91.1 | Original median | Trial median | Original / trial p95 | Median paired elapsed change |
+|---|---:|---:|---:|---:|
+| Warm VM | 43.66 ms | 29.89 ms | 44.09 / 30.50 ms | −31.4% |
+| Standalone process | 36.61 ms | 24.40 ms | 37.18 / 24.57 ms | −33.4% |
+
+Both modes improved in 30 of 30 pairs on one development host. This measures formatting and loop execution. It does not measure HTML escaping, database access or general script speed. Allocation counts and other platforms remain unverified.
+
+Save the following as `interpolate.kscript` in each of two clean copies of the pinned revision. Apply the trial to only one copy.
+
+```kscript
+var line = ""
+for i in 0..100000 {
+    line = "<li>{i}: User {i}</li>"
+}
+echo line
+```
+
+```sh
+cargo build --release --locked
+target/release/kscript build interpolate.kscript --out ./native
+target/release/kscript bench interpolate.kscript
+./native
+```
+
+Build each copy once. Alternate which copy runs first for 30 pairs. For each invocation of `bench`, record `result.medianNs` after its warmup and nine samples. Time the native child from launch to exit, including stdout collection. Exclude compilation. Verify `<li>99999: User 99999</li>` plus a newline every time. The p95 above is the 29th of 30 sorted observations. Calculate the change within each pair before taking the median.
+
+**Before adopting it**, share the byte limits and error handling with the existing formatter. Test multibyte strings just below, at and above 1 MiB. Preserve `KS_VALUE_LIMIT` for oversized individual values and `KS_RESOURCE_LIMIT` for an oversized join. Cover empty values, negative integers including the minimum, nested collections, money, duration, depth limits and error precedence. Check both execution paths for identical output and diagnostics. Measure allocations and a mixed-type workload. Keep normal interpolation separate from context-sensitive HTML escaping.
+
+## 2. Reuse prepared PostgreSQL statements per physical connection
+
+**Milestone 5, after the database host interface exists.** A separate Go backend ran the same generated ten-read handler with three database configurations. Each request issued ten sequential, parameterised statements. Four rounds at 16 connections gave these median requests per second.
+
+| Application CPUs | pgx defaults | pgx exec mode | database/sql with lib/pq |
+|---|---:|---:|---:|
+| 4 | 5,846 | 3,323 | 2,815 |
+| 8 | 5,244 | 3,158 | 2,357 |
+
+The first two columns used the same executable. Exec mode also changes wire formats. The third changes pooling and row decoding. The observed gap motivates separate tests of preparation, protocol and conversion. It does not establish the benefit of any one mechanism in Rust.
+
+- Lower static SQL to a checked query descriptor and bound parameters. Keep dynamic values out of SQL text. Use scoped database handles and recheck authority at execution.
+- Bound the statement cache on each physical connection. Respect parameter types, session state, connection replacement, schema changes, pool reset and transaction boundaries. Never cache a result as a substitute for executing the query.
+- Keep ten sequential reads and one ordered ten-row query as distinct workloads. For three requests, verify 30 versus 3 calls and 30 rows in both cases through PostgreSQL counters. Compare single reads, pool saturation, failure recovery and p99 latency.
+
+## 3. Render simple rows directly into escaped output
+
+The Go prototype replaced per-row maps and general formatting with a checked column layout and an escaped output buffer. At four and eight CPUs, paired report throughput rose **149.5% and 124.8%** and CPU per request fell **62.1% and 62.7%**. The prototype also changed the result format, so measure those changes separately in Rust.
+
+For a simple, statically known template, resolve field positions once per result layout. Validate names, types and nullability. Escape text before advancing the driver cursor. Cap the output and preserve backpressure. Fall back to normal rendering for unsupported layouts or contexts. Require byte-for-byte tests covering Unicode, quotes, markup characters, nulls, duplicate or reordered columns, empty results and trailing newlines. Test cancellation and late database errors before sending a partial success response.
+
+## 4. Reuse outbound connections and verify every signed request
+
+The Go follow-up retained more idle connections per upstream. CPU per request fell about 47% while throughput rose only 0.7–1.2% on a delayed upstream. Test connection reuse, handshake counts, deadlines, cancellation and bounded response bodies. Isolate pools by authority and relevant transport settings. Enforce destination and redirect policy on each operation.
+
+Reusing HMAC working state and reducing parsing changed JWT throughput by **−6.5% at four CPUs and +3.1% at eight**. Treat that as inconclusive. Verify signatures, algorithm, expiration and typed claims on every request. Test key changes, wrong signatures, expired tokens and numeric versus string subjects. Avoid caching an authentication decision.
+
+## 5. Treat interrupted writes as a correctness gate
+
+The first Go field run reported zero HTTP errors but left 55 rows. A separate three-burst test found eight new rows in that build, 29 in the second build and zero in a revised build. The revision let an already-started mutation sequence finish within a bounded deadline after client disconnect. A timeout or statement failure can still leave partial effects.
+
+Define cancellation at the host interface. Preserve cancellation before work starts. Use explicit transactions when atomicity is required and verify rollback. Do not silently change a script's commit boundaries or detach arbitrary tasks. Check row counts before and after **each** server's load, including abrupt disconnects. Verify all five CRUD statements per completed request, pool recovery and isolation of the next borrower.
+
+## How to decide whether Rust beats the competition
+
+The application evidence came from the original KScript repository's local `benchmarks/application/runtime-results/phase37` experiments on Linux x86-64. The C# parser emitted handlers for Go 1.25.14 with pgx 5.7.6. Short runs used 16 clients, four reversed and rotated rounds, one second of warm-up and two timed seconds per sample, or three for driver controls. VM contention varied. The local reports are outside this repository. Repeat the tests on the Rust implementation before making performance claims.
+
+Use the same fixtures, data, query counts, authentication checks, external delay and resource budgets for Rust VM, Rust native output, existing KScript, handwritten Go, Fastify, ASP.NET, FrankenPHP and FastAPI. Cover single read, ten reads, JWT, CRUD, external API, escaped HTML and the ordered set query. Publish median and tail latency, CPU per successful request, memory, errors, row deltas, raw samples and revisions. Compare cold builds, process startup and warm execution separately. Repeat close outcomes under low contention. Report losses and reject faster runs that change observable work.

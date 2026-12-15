@@ -2,6 +2,8 @@
 
 Update [progress](PROGRESS.md) with verified changes, gaps and reproducible checks. Start with [the design record](README.md), [delivery order](docs/roadmap.md) and [quality gates](docs/ci-cd.md). Read each chapter that owns the behaviour you are changing. Identify the milestone, relevant rule and acceptance case before editing. Keep changes small enough to verify against that case.
 
+For performance work, read [SUGGESTIONS.md](SUGGESTIONS.md) for measured experiments, limitations and regression cases. Check the current implementation before using a suggestion.
+
 ## Follow the design
 
 - Preserve [native types](docs/native-types.md), their text compatibility, refinements and typed operations. Follow the [call grammar](docs/language.md) for properties, arrow methods, camelCase, named alternatives, optional parameters and flags. Carry these rules into diagnostics, completion and migration tests.

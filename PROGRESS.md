@@ -18,6 +18,8 @@ Run the [development checks](docs/status.md). The executable examples cover [con
 
 ## Performance log
 
+The [performance suggestions](SUGGESTIONS.md) record an isolated interpolation experiment against `2ed93b3` and application measurements from a separate Go backend. The Rust experiment measured lower elapsed time in the VM and native output on one workload. The change remains outside the runtime. Web performance in this repository is still unmeasured.
+
 On the development Linux x64 host, nine timed warm VM runs after one warmup measured 100,000 square calls. Typed integer instructions and direct counter slots reduced the imported median from 17.80 ms to 13.08 ms. The same function defined locally took 13.18 ms after optimisation. Both returned 333328333350000. These are exploratory observations, with no claim of statistical significance. They exclude parsing, loading, compilation and process startup.
 
 Use the [measurement protocol](docs/performance.md) for comparisons. Update this ledger when a milestone gains runnable evidence or a known limitation changes.
