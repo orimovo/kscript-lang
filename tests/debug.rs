@@ -19,10 +19,27 @@ fn optional_debug_adapter_requires_development() {
     );
     let binary = std::fs::read(env!("CARGO_BIN_EXE_kscript")).unwrap();
     let handler = b"supportsConfigurationDoneRequest";
-    assert_eq!(
-        binary.windows(handler.len()).any(|w| w == handler),
-        cfg!(feature = "debug")
-    );
+    // Both profiles keep the protocol handler in the separate library catalogue.
+    assert!(!binary.windows(handler.len()).any(|w| w == handler));
+    #[cfg(feature = "debug")]
+    {
+        let root = std::env::temp_dir().join(format!("ks-no-debug-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let exe = root.join(format!("kscript{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(env!("CARGO_BIN_EXE_kscript"), &exe).unwrap();
+        let missing = Command::new(&exe)
+            .env_remove("KSCRIPT_CATALOG")
+            .args(["debug", "--env", "dev"])
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(missing.status.code(), Some(3));
+        assert!(missing.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(missing.stderr).unwrap().trim(),
+            "KS_DEBUG_IO"
+        );
+    }
     for env in ["prod", "ci", "dev", "local"] {
         let out = cli().args(["debug", "--env", env]).output().unwrap();
         if cfg!(feature = "debug") && matches!(env, "dev" | "local") {
