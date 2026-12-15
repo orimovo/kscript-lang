@@ -1,4 +1,4 @@
-"""Compare two KScript release binaries on alternating, checked formatting workloads."""
+"""Compare two KScript release binaries on alternating, checked workloads."""
 
 import argparse
 import hashlib
@@ -46,6 +46,7 @@ if __name__ == "__main__":
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--meters", nargs=2, type=Path, metavar=("BEFORE_METER", "AFTER_METER"))
+    parser.add_argument("--case", choices=("interpolate", "mixed", "types"), action="append")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         compilers = {}
@@ -56,7 +57,7 @@ if __name__ == "__main__":
             compilers[name] = cli
         report = {"sha256": {k: hashlib.sha256(p.read_bytes()).hexdigest()
                              for k, p in compilers.items()}}
-        for case in ("interpolate", "mixed"):
+        for case in args.case or ("interpolate", "mixed"):
             report[case] = compare(compilers, case, Path(directory))
             if args.meters:
                 report[case]["heap"] = {

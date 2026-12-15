@@ -17,7 +17,7 @@
   "package_ratio": 1.30,
   "native_bytes": 5000000,
   "vm_heap": {
-    "types": {"calls": 800000, "bytes": 7600000},
+    "types": {"calls": 420000, "bytes": 4100000},
     "gc": {"calls": 1250000, "bytes": 100000000},
     "inline": {"calls": 8, "bytes": 1500},
     "local": {"calls": 10, "bytes": 1750},

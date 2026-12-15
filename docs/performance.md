@@ -2,6 +2,48 @@
 
 [Plan](../README.md) · [Compiler](compiler.md) · [LLM evaluations](llm.md)
 
+## Current comparison with Go and PHP
+
+On 15 December 2026 at `f0e50ed`, the fastest startup in this sample was KScript native. Go led both integer workloads and the typed workload. KScript's 1.2× Go target for integer execution remains open. These are medians of **30 full process launches per case**, in milliseconds, on a shared Linux x86-64 Intel i9-11950H. The filesystem was warm. Each executable printed a checked result. VM timings include loading, compilation and JSON output. PHP CLI uses its default configuration.
+
+| Workload | KScript native | KScript VM | Go 1.27.5 | PHP 8.4.22 |
+| --- | ---: | ---: | ---: | ---: |
+| Print zero | 1.00 | 1.47 | 1.81 | 50.91 |
+| 100,000 square calls | 11.91 | 14.36 | 1.87 | 53.38 |
+| 1,000,000 square calls | 108.31 | 130.03 | 2.62 | 76.83 |
+| 10,000 validated ID and handle pairs, ten uses each | 39.18 | 38.81 | 4.26 | 59.08 |
+
+The typed native result was about 9.2× Go's time and the million-call result was 41.3×. All 540 timed outputs and 18 preflights passed. This says little about servers that run for hours. API throughput, browser performance and memory under concurrent load still need separate measurements. Different machine load between experiments makes comparisons across runs unreliable.
+
+### What changed execution time
+
+The [Go fixture](../benchmarks/types/main.go) uses integer operations and string slicing. The [KScript emitter](../src/native.rs) generates Rust functions, but many operations still pass tagged values through a stack. Loading a string can copy its contents. A direct local field read used to copy the entire receiver, and an index operation allocated its error even when it succeeded.
+
+Between `f23a2bc` and `f0e50ed`, `LocalField` started borrowing the receiver and indexing began constructing errors only on failure. The two original step charges and the temporary stack capacity check remain in both backends. On the same typed fixture the VM made 340,018 allocations instead of 650,018, plus 10,007 reallocations in both builds. Allocated bytes fell from 6,297,015 to 3,367,015. The [30 alternating pairs](../evidence/2026-12-15/field-pairs.json) measured median paired reductions of 11.5% for warm VM execution and 11.4% for standalone execution. This measures both changes together. The CI allocation limits now exclude the earlier result.
+
+The next experiment should keep checked integers in scalar locals across straight-line operations and inline small calls when the compiler can prove that argument binding, overflow behaviour, diagnostics and budgets stay equivalent. Measure the same square workloads, including invalid and overflow inputs, before enabling a new lowering.
+
+### Where build time goes
+
+The [build probe](../benchmarks/build/README.md) used the `f23a2bc` compiler and five matched edits with warm caches. Median build time was **243 ms in Go** and **1,903 ms in KScript**. Immediate no-edit rebuilds took 226 ms and 1,949 ms respectively. The KScript frontend emitted the Rust source in 2.22 ms including CLI startup and JSON. Compiling and linking that output separately with Rust 1.91.1 took 1,974 ms and reproduced the executable byte for byte for every edit. These are separate measurements.
+
+KScript recompiles the generated functions together with runtime support on every native build. Dropping Rust optimisation to level zero cut the median build to 667 ms and increased process time from 52 to 278 ms. The default is unchanged. The next build experiment should compile the shared runtime once per verified toolchain and target, then measure clean builds, incremental edits and reproducible output. Cached artifacts need a trusted origin and a key covering source, target, toolchain, options and runtime ABI.
+
+### Reproduce the comparison
+
+Use Python 3.10 or newer, Go, PHP and the pinned Rust toolchain. The saved runs used Python 3.14.4. Build the two revisions separately as in [the paired protocol](#bounded-interpolation) with `BEFORE` pointing to `f23a2bc` and `AFTER` to `f0e50ed`. From the current repository run the following.
+
+```sh
+python3 -B benchmarks/build/run.py --kscript "$BEFORE/target/release/kscript"
+python3 -B benchmarks/compare.py "$BEFORE/target/release/kscript" "$AFTER/target/release/kscript" \
+    --case types --meters "$BEFORE/target/meter/release/kscript" "$AFTER/target/meter/release/kscript"
+python3 -B benchmarks/types/run.py --kscript "$AFTER/target/release/kscript"
+python3 -B benchmarks/peers/run.py --kscript "$AFTER/target/release/kscript"
+python3 -B evidence/2026-12-15/check_competition.py
+```
+
+The last command checks binary identities and recomputes medians and p95 from the [build trials](../evidence/2026-12-15/build-probe.json), [typed processes](../evidence/2026-12-15/optimized-types.json), [startup and integer processes](../evidence/2026-12-15/optimized-squares.json) and the paired observations above. All timed samples are retained. Earlier experiments follow for context.
+
 ## Active Linux x64 budgets
 
 `python3 -B tools/performance.py` builds two locked release binaries with the repository Rust toolchain. The [budget file](../benchmarks/budgets.json) sets ceilings for Ubuntu 24.04 x64. The [runner](../tools/performance.py) rejects missing metrics, invalid ceilings and incorrect output. The workflow shows raw timings in logs and totals in its job summary. An alternative file can be passed with `--budgets PATH` for local failure tests.

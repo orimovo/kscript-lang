@@ -48,6 +48,10 @@ At `82d6acf` the [example](examples/refinements.kscript) emits one dynamic `Refi
 
 The [typed benchmark](benchmarks/types/README.md) reuses each validated value ten times. See [measurements and limitations](docs/performance.md#reusing-validated-types). The next compiler investigation should profile checked integer and text operations against the same Go fixture. The tooling owner should measure cold and incremental builds separately before setting a throughput target.
 
+### PERF-2 · Compiler and runtime · Verified locally
+
+At `f0e50ed`, `LocalField` borrows its receiver and `index` builds errors lazily. [Paired observations and peer results](docs/performance.md#current-comparison-with-go-and-php) include a reduction of 310,000 allocations on the typed VM workload. Run `python3 -B evidence/2026-12-15/check_competition.py`. The [regression test](tests/refinements.rs) covers direct and computed receivers, nullable access, Unicode and invalid indexing. The next backend investigation should test checked scalar locals and call overhead. The build probe shows the opportunity to reuse compiled runtime support.
+
 ## Entry template
 
 ```text

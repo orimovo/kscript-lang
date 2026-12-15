@@ -19,7 +19,7 @@ flowchart LR
     B --> D["bytecode · JSON inspection"]
 ```
 
-The two execution paths share checked operations, value formatting and resource limits. The standalone binary contains the generated functions and runtime support. It needs no bytecode interpreter or installed KScript runtime. The current instruction stream is an internal representation with no loader for external bytecode. The isolated copy experiment uses a separate [four-byte program](../src/backend.rs).
+The two execution paths share checked operations, value formatting and resource limits. [The standalone template](../src/standalone.in) is Rust source included by the emitter using `include_str!`. Its `.in` suffix marks it as generator input. It supplies the entry point, local frames and limits. The [emitter](../src/native.rs) appends the program functions. Use `kscript emit-rust FILE` to inspect the combined source. The standalone binary contains the generated functions and runtime support. It needs no bytecode interpreter or installed KScript runtime. The current instruction stream is an internal representation with no loader for external bytecode. The isolated copy experiment uses a separate [four-byte program](../src/backend.rs).
 
 Run `kscript bytecode examples/loop.kscript` to see the [loop](../examples/loop.kscript), including source byte ranges. After the initial values are stored in slots 0–2, these are the remaining instructions.
 

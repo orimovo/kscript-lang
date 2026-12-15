@@ -26,6 +26,8 @@ The [package and language regressions](tests/language.rs) cover imported signatu
 
 ## Performance log
 
+The [latest comparison](docs/performance.md#current-comparison-with-go-and-php) at `f0e50ed` reports the startup, integer and validated-type process times alongside Go and PHP. Borrowing local receivers and constructing index errors lazily reduced allocation calls on the typed VM workload from 660,025 to 350,025 including reallocations. The paired native result improved by 11.4%. The build probe found most time in Rust compilation and linking. Both build and sustained execution still trail Go.
+
 The [custom type workload](docs/performance.md#reusing-validated-types) measured a 37.0% VM and 38.5% native reduction in paired elapsed time when reusing a checked ID and username ten times. Go still led this workload for both build and execution. These process timings include startup.
 
 [Suggestion 1](SUGGESTIONS.md#1-write-interpolated-values-into-one-bounded-string) is implemented. Both backends render interpolated values into one bounded string. The [release results](docs/performance.md#bounded-interpolation) show a 48–49% reduction in paired elapsed time on the simple fixture and 45–46% on mixed values. The previous formatter fails the new allocation checks. The [peer comparison](docs/performance.md#process-comparison) still shows a large gap to Go on sustained integer work. Suggestions 2–5 await Rust host interfaces. Web throughput remains unmeasured here.
