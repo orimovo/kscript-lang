@@ -40,6 +40,8 @@ pub enum S {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refinement {
+    pub export: bool,
+    pub members: Vec<(String, String)>,
     pub name: String,
     pub base: String,
     pub min: Option<i64>,
@@ -511,8 +513,12 @@ impl<'a> Parser<'a> {
                 self.bump();
                 S::Echo(self.expr(0)?)
             }
-            // Preserve ordinary uses such as type(x), type = with and type in xs.
-            "type"
+            "export" if top && matches!(self.ahead(1), "type" | "interface" | "enum") => {
+                self.bump();
+                S::Type(self.refinement(true)?)
+            }
+            // Preserve ordinary uses such as type(x), enum = {} and type in xs.
+            "type" | "enum" | "interface"
                 if self.tokens.get(self.at + 1).is_some_and(|next| {
                     next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
                 }) =>
@@ -520,7 +526,7 @@ impl<'a> Parser<'a> {
                 if !top {
                     return Err(self.peek().error("Only allowed at top level"));
                 }
-                S::Type(self.refinement()?)
+                S::Type(self.refinement(false)?)
             }
             "fn" | "export" | "import" if !top => {
                 return Err(self.peek().error("Only allowed at top level"));
@@ -560,7 +566,51 @@ impl<'a> Parser<'a> {
             end: self.end(),
         })
     }
-    fn refinement(&mut self) -> Result<Refinement> {
+    fn refinement(&mut self, export: bool) -> Result<Refinement> {
+        if matches!(self.text(), "enum" | "interface") {
+            let base = self.bump().text.to_owned();
+            let name = self.name()?;
+            self.tokens[self.at].block = true;
+            self.need("{")?;
+            let mut members = vec![];
+            let mut seen = std::collections::HashSet::new();
+            while !matches!(self.text(), "}" | "") {
+                self.tokens[self.at].statement = true;
+                let member = self.peek();
+                let key = self.name()?;
+                if !seen.insert(key.clone()) {
+                    return Err(member.error("Duplicate declaration member"));
+                }
+                if members.len() >= 256 {
+                    return Err(member.error("Too many declaration members"));
+                }
+                let ty = if base == "interface" {
+                    self.need(":")?;
+                    self.ty()?
+                } else {
+                    "string".to_owned()
+                };
+                members.push((key, ty));
+                if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}"
+                {
+                    return Err(self.peek().error("Expected a separator between members"));
+                }
+            }
+            if members.is_empty() {
+                return Err(self.peek().error("Expected at least one member"));
+            }
+            self.tokens[self.at].block = true;
+            self.need("}")?;
+            return Ok(Refinement {
+                export,
+                name,
+                base,
+                members,
+                min: None,
+                max: None,
+                forbidden: vec![],
+            });
+        }
         self.need("type")?;
         let name = self.name()?;
         self.need("with")?;
@@ -603,6 +653,8 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].block = true;
         self.need("}")?;
         Ok(Refinement {
+            export,
+            members: vec![],
             name,
             base,
             min,
@@ -635,6 +687,11 @@ impl<'a> Parser<'a> {
         let mut ty = String::new();
         loop {
             ty += &self.name()?;
+            if self.text() == "." {
+                self.join();
+                ty.push('.');
+                ty += &self.name()?;
+            }
             while self.text() == "[" {
                 self.tokens[self.at].left = true;
                 self.bump();
@@ -1197,6 +1254,8 @@ mod tests {
         assert_eq!(
             nodes[0].kind,
             S::Type(Refinement {
+                export: false,
+                members: vec![],
                 name: "CompanyId".into(),
                 base: "int".into(),
                 min: Some(1),
@@ -1227,6 +1286,25 @@ mod tests {
     }
 
     #[test]
+    fn public_types_and_qualified_names_round_trip() {
+        let source = concat!(
+            "export enum Method{GET,HEAD;POST}\n",
+            "export interface Request {method: api.Method, trace: api.Trace?}\n",
+            "export type Status with[int] {min:100}\n",
+            "fn serve(req: api.Request): api.Status => req.status"
+        );
+        let output = format(source).unwrap();
+        assert!(output.contains("method: api.Method,\n    trace: api.Trace?"));
+        assert!(output.ends_with("fn serve(req: api.Request): api.Status => req.status"));
+        assert_eq!(format(&output).unwrap(), output);
+        let declarations = parse(&output).unwrap();
+        for stmt in &declarations[..3] {
+            assert!(matches!(&stmt.kind, S::Type(t) if t.export));
+        }
+        assert!(parse("enum = {}\ninterface = {}").is_ok());
+    }
+
+    #[test]
     fn refinement_separators_signed_bounds_and_contextual_names() {
         let source = "type Level with [int] {min: -9223372036854775808, max: 9223372036854775807; not: [0],}";
         let formatted = format(source).unwrap();
@@ -1243,7 +1321,13 @@ mod tests {
     fn malformed_refinements_point_at_the_offending_token() {
         for (source, token) in [
             ("if true { type X with [int] {} }", "type"),
-            ("export type X with [int] {}", "type"),
+            ("if true { enum X { A } }", "enum"),
+            ("export enum X { A, A }", "A"),
+            ("enum X { A B }", "B"),
+            ("interface User { id: int, id: string }", "id"),
+            ("interface User { id string }", "string"),
+            ("export interface Empty {}", "}"),
+            ("export enum Empty {}", "}"),
             ("type X with int {}", "int"),
             ("type X with [int, string] {}", ","),
             ("type X with [int] { min: 1 max: 2 }", "max"),

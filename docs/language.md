@@ -94,3 +94,20 @@ echo count
 ````
 
 The result is 5. A handler must be public, take exactly one required string and declare its return type. The compiler checks its signature and lowers the fence to a normal call. The body stays data even when it contains braces or backslashes. Checking code never executes the handler. Without a matching handler the fence is raw text. A matching private or malformed declaration produces a diagnostic. See the [executable example](../examples/bench/blocks/main.kscript).
+
+## Public library types
+
+A library can export a refinement, a string-backed enum or a structural interface. Use the import alias to qualify types and enum members. The [HTTP package](../libraries/kscript-http/src/index.kscript) exports `StatusCode`, `Method` and `Request`.
+
+```kscript
+import "kscript/http" as http
+
+fn status(request: http.Request): http.StatusCode {
+    if request.method == http.Method.GET { return 200 }
+    return 405
+}
+```
+
+A declared field must be present even when its value may be null. Extra fields are preserved. Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
+
+An exported function can declare a required first parameter such as `self: Setup` for arrow calls. A named receiver matches its defining declaration across aliases. A different package declaring its own `Setup` does not receive those methods. Built-in method conflicts still need an explicit qualified function call. Project completion follows the same visibility and graph lock rules. The [contract tests](../tests/contracts.rs) and [method tests](../tests/extensions.rs) exercise both backends.

@@ -29,6 +29,15 @@ impl Module {
             Some("kscript/io") => {
                 self.source == include_str!("../libraries/kscript-io/src/index.kscript")
             }
+            Some("kscript/net") => {
+                self.source == include_str!("../libraries/kscript-net/src/index.kscript")
+            }
+            Some("kscript/redis") => {
+                self.source == include_str!("../libraries/kscript-redis/src/index.kscript")
+            }
+            Some("kscript/process") => {
+                self.source == include_str!("../libraries/kscript-process/src/index.kscript")
+            }
             Some("kscript/http") => {
                 self.source == include_str!("../libraries/kscript-http/src/index.kscript")
             }
@@ -39,6 +48,7 @@ impl Module {
 
 type Result<T> = std::result::Result<T, Value>;
 const MANIFEST: &str = "kscript.json";
+const TOOL_VERSION: &str = "0.1.0";
 const MCP: &str = "kscript/mcp";
 const FMT: &str = "kscript/fmt";
 #[cfg(feature = "ide")]
@@ -206,6 +216,7 @@ struct Dependency {
     // Only source libraries have a local path. Tools never enter a source graph.
     path: Option<String>,
     labels: Labels,
+    pin: Option<Value>,
 }
 
 impl Dependency {
@@ -218,7 +229,22 @@ impl Dependency {
     fn parse(id: &str, value: &Value, dev: bool, application: bool) -> Result<Self> {
         let fields = value.as_object().ok_or_else(manifest_error)?;
         let explicit = fields.get("labels");
-        if fields.len() != 1 + usize::from(explicit.is_some()) {
+        let pin = fields.get("pin");
+        if let Some(v) = pin
+            && (!fields.contains_key("path")
+                || !application
+                || v.as_object().is_none_or(|o| o.len() != 3)
+                || v["version"]
+                    .as_str()
+                    .is_none_or(|s| crate::version::Version::parse(s).is_err())
+                || !["manifestSha256", "sourceSha256"].iter().all(|k| {
+                    v[k].as_str()
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                }))
+        {
+            return Err(manifest_error());
+        }
+        if fields.len() != 1 + usize::from(explicit.is_some()) + usize::from(pin.is_some()) {
             return Err(manifest_error());
         }
         let mut labels = match explicit {
@@ -237,7 +263,7 @@ impl Dependency {
                 )
                 && fields.contains_key("version"))
         {
-            if !application || value["version"] != "0.1.0" {
+            if !application || value["version"] != TOOL_VERSION {
                 return Err(manifest_error());
             }
             if explicit.is_none() {
@@ -258,7 +284,11 @@ impl Dependency {
             }
             Some(path.to_owned())
         };
-        Ok(Self { path, labels })
+        Ok(Self {
+            path,
+            labels,
+            pin: pin.cloned(),
+        })
     }
 }
 
@@ -309,6 +339,28 @@ fn member_count(text: &str) -> usize {
         }
     }
     count
+}
+
+fn command_spec(value: &Value) -> bool {
+    let function = |v: &Value| {
+        v.as_str().is_some_and(|s| {
+            !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        })
+    };
+    function(value)
+        || (value.as_object().is_some_and(|m| m.len() == 4)
+            && function(&value["handler"])
+            && function(&value["export"])
+            && value["file"]
+                .as_str()
+                .is_some_and(|s| local_path(s) && !s.contains('/') && s.ends_with(".kscript"))
+            && value["option"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("--"))
+                .is_some_and(|s| {
+                    identifier_part(s)
+                        && !matches!(s, "plan" | "exec" | "pass-env" | "json" | "locked")
+                }))
 }
 
 fn manifest_error() -> Value {
@@ -377,14 +429,9 @@ impl Package {
             if expected.is_none()
                 || commands.is_empty()
                 || commands.len() > 32
-                || commands.iter().any(|(key, v)| {
-                    !identifier_part(key)
-                        || key.len() > 64
-                        || !v.as_str().is_some_and(|s| {
-                            !s.is_empty()
-                                && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                        })
-                })
+                || commands
+                    .iter()
+                    .any(|(key, v)| !identifier_part(key) || key.len() > 64 || !command_spec(v))
             {
                 return Err(manifest_error());
             }
@@ -481,12 +528,26 @@ impl Package {
         let data: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
         let hash = data["manifestSha256"].as_str().ok_or_else(invalid)?;
         if data["schemaVersion"] != 1
-            || data.as_object().is_none_or(|fields| fields.len() != 3)
+            || data.as_object().is_none_or(|fields| {
+                fields.len() != 3 + usize::from(fields.contains_key("packages"))
+            })
             || member_count(&text) != member_count(&data.to_string())
             || hash.len() != 64
             || !hash.bytes().all(|b| b.is_ascii_hexdigit())
         {
             return Err(invalid());
+        }
+        if !refresh {
+            let pins: BTreeMap<_, _> = self
+                .dependencies
+                .iter()
+                .filter_map(|(id, dep)| dep.pin.as_ref().map(|v| (id, v)))
+                .collect();
+            if (!pins.is_empty() && data["packages"] != json!(pins))
+                || (pins.is_empty() && data.get("packages").is_some())
+            {
+                return Err(invalid());
+            }
         }
         let omit = parse_labels(&data["omit"]).ok_or_else(invalid)?;
         if !refresh && !self.manifest.as_ref().is_some_and(|m| m["sha256"] == hash) {
@@ -526,6 +587,17 @@ pub fn require_mcp(root: &Path) -> Result<()> {
 
 // Selecting a package never allows project code to replace a tool executable.
 pub fn check_tool(root: &Path, id: &str, code: &str) -> Result<()> {
+    // Package maintainers can run developer commands from a library root.
+    // This does not enable a library to replace a tool or declare its grants.
+    if has_manifest(root)? && regular(root)?.is_dir() {
+        let text = read(&root.join(MANIFEST), &mut 65536)?;
+        let manifest: Value = serde_json::from_str(&text).map_err(|_| manifest_error())?;
+        if manifest["kind"] == "library" {
+            let name = manifest["name"].as_str().ok_or_else(manifest_error)?;
+            Package::load(root.to_owned(), Some(name), PathBuf::new())?.selection(false)?;
+            return Ok(());
+        }
+    }
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit = app.selection(false)?;
     let selected = match app.dependencies.get(id) {
@@ -577,6 +649,14 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
     app.selection(true)?;
     let omit: Labels = omit.iter().cloned().collect();
     let mut lock = json!({"schemaVersion":1,"manifestSha256":manifest["sha256"],"omit":omit});
+    let pins: BTreeMap<_, _> = app
+        .dependencies
+        .iter()
+        .filter_map(|(id, dep)| dep.pin.as_ref().map(|v| (id, v)))
+        .collect();
+    if !pins.is_empty() {
+        lock["packages"] = json!(pins);
+    }
     let text = serde_json::to_string_pretty(&lock).unwrap() + "\n";
     if text.len() > 64 * 1024 {
         return Err(error("KS_LOCK", "Library selection too large"));
@@ -708,6 +788,16 @@ impl<'a> Graph<'a> {
             return Ok(Rc::clone(loaded));
         }
         let loaded = Rc::new(Package::load(root, Some(spec), PathBuf::new())?);
+        if let Some(pin) = self.app.dependencies.get(spec).and_then(|d| d.pin.as_ref()) {
+            let manifest = loaded.manifest.as_ref().ok_or_else(manifest_error)?;
+            if manifest["sha256"] != pin["manifestSha256"] || manifest["version"] != pin["version"]
+            {
+                return Err(error(
+                    "KS_LOCK_DRIFT",
+                    "Installed package manifest differs from the selected version",
+                ));
+            }
+        }
         self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
         Ok(loaded)
     }
@@ -724,6 +814,19 @@ impl<'a> Graph<'a> {
             ));
         }
         let source = read(&path, &mut self.budget)?;
+        if path == package.entry
+            && let Some(pin) = package
+                .name
+                .as_ref()
+                .and_then(|id| self.app.dependencies.get(id))
+                .and_then(|dep| dep.pin.as_ref())
+            && digest(&source) != pin["sourceSha256"]
+        {
+            return Err(error(
+                "KS_LOCK_DRIFT",
+                "Installed package source differs from the selected version",
+            ));
+        }
         let stmts = if let Some(stmts) = self.partial.take() {
             stmts
         } else {

@@ -112,6 +112,15 @@ impl Version {
     }
 
     pub fn satisfies(&self, range: &str) -> Result<bool, &'static str> {
+        self.range_matches(range, false)
+    }
+
+    #[cfg(feature = "ide")]
+    pub fn satisfies_package(&self, range: &str) -> Result<bool, &'static str> {
+        self.range_matches(range, true)
+    }
+
+    fn range_matches(&self, range: &str, package: bool) -> Result<bool, &'static str> {
         // Keep the number of comparisons bounded even with a long prerelease.
         let mut budget = 1024usize;
         let mut matched = false;
@@ -120,16 +129,21 @@ impl Version {
                 return Err("KS_SEMVER_RANGE");
             }
             let mut all = true;
+            // A package prerelease requires a comparator for the same core
+            // within this AND group. Another OR branch cannot opt it in.
+            let mut eligible = !package || self.pre.is_empty();
             for filter in group.split_whitespace() {
                 budget = budget.checked_sub(1).ok_or("KS_VALUE_LIMIT")?;
-                all &= self.matches(filter).ok_or("KS_SEMVER_RANGE")?;
+                let (pass, prerelease) = self.matches(filter).ok_or("KS_SEMVER_RANGE")?;
+                all &= pass;
+                eligible |= prerelease;
             }
-            matched |= all;
+            matched |= all && eligible;
         }
         Ok(matched)
     }
 
-    fn matches(&self, filter: &str) -> Option<bool> {
+    fn matches(&self, filter: &str) -> Option<(bool, bool)> {
         let rest = filter.trim_start_matches(['^', '~', '>', '<', '=']);
         let op = &filter[..filter.len() - rest.len()];
         let rest = rest.strip_prefix(['v', 'V']).unwrap_or(rest);
@@ -162,7 +176,7 @@ impl Version {
         };
         let cmp = self.compare(&low);
         let prefix = |n: usize| self.parts[..n] == low.parts[..n];
-        Some(match op {
+        let result = match op {
             "" | "=" if given < 3 => prefix(given),
             "" | "=" => cmp.is_eq(),
             ">" => cmp.is_gt(),
@@ -175,6 +189,7 @@ impl Version {
                 cmp.is_ge() && prefix(given.min(stable))
             }
             _ => return None,
-        })
+        };
+        Some((result, !low.pre.is_empty() && given == 3 && prefix(3)))
     }
 }

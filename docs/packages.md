@@ -213,3 +213,51 @@ echo 21->doubled()
 ```
 
 A name collision requires a qualified call such as `math.doubled(21)`. There is no global method registry. The CLI resolves imported completion candidates against the project graph. The isolated language server handles a single buffer at a time.
+
+## Environment and deployment commands
+
+Run these commands from the project root using the developer CLI. The [example](../examples/deploy/environments.kscript) defines two deployment targets. Save it as `environments.kscript`.
+
+```sh
+kscript lib add kscript/providers
+kscript lib add kscript/docker
+kscript lock environments.kscript --env dev
+kscript deploy --env staging --plan
+```
+
+```kscript
+import "kscript/providers" as providers
+import "kscript/docker" as docker
+
+export fn environment(name: string): docker.Environment {
+    assert(name in ["staging", "production"])
+    let image = "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
+    let base = providers.setup("production")->run("site", "web.kscript", port: 8080, restart: "unless-stopped")
+    let selected = name == "staging" ? providers.setup("staging", parent: base)->run(port: 8081) : base
+    return docker.target(selected, image)
+}
+```
+
+The project exports a function returning a typed environment. A [library manifest](../libraries/kscript-docker/kscript.json) names the command, selector option, input file, project export and handler. The compiler binds both calls in one graph. For this library the result is equivalent to `docker.deploy(name, environment(name))`. The selector is a string value, never generated source code. The host rejects top-level statements, output and host effects in the planning graph. A different library can register another command using the same contract. See [the custom command test](../tests/commands.rs).
+
+The default operation returns a JSON plan. `--env production` identifies the target. It does not switch the caller's dependency profile. Running the command under `KSCRIPT_ENV=prod` is denied. Omission of the development dependencies also disables it. Use a development or CI environment to build and approve the plan.
+
+Review the project entry, dependencies, plan and image digests. Supply an installed Docker Compose CLI with an absolute path to apply the plan, for example `kscript deploy --env staging --exec /usr/bin/docker`. This requires a matching development graph lock. The lock covers imported dependencies. Review the editable application entry separately. Install the images by digest on the target beforehand. The Docker library requests Compose `up --detach --no-build --wait` with the plan on standard input. Each required variable also needs `--pass-env NAME`. See the [Docker requirements](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-docker) and [permission boundary](security.md#command-and-process-grants).
+
+| Original provider capability | Current implementation |
+| --- | --- |
+| Named environments and inheritance | Typed function and immutable setup snapshots, explicit target selection |
+| Runtime settings | Script, service and site plans, health check settings, restarts, required variable names and nested configuration |
+| Compose dependencies | Add, replace or remove named services with digest-pinned images |
+| Local deployment | Docker Compose plans and explicitly granted execution. Health probes need an image with a suitable listener and curl |
+| Environment discovery, defaults, reload and hooks | Pending. No automatic package code execution |
+| Remote server, registry, upload, rollback and backups | Pending separate provider packages and recovery tests |
+| Original provider catalogue | Pending migration. The Redis client performs operations on a running server. Provisioning one is a separate responsibility |
+
+## Select a package version
+
+`kscript lib add kscript/graph@latest` selects the stable snapshot shipped with your CLI. The offline catalogue contains one version of each included library. `stable` is an alias for `latest`. Use `alpha`, `beta`, `rc` or `preview` to opt into the corresponding prereleases. A missing version fails. Exact versions, caret and tilde ranges, wildcard components, comparisons and alternatives such as `'>=0.2.0 <0.3.0 || ^1.0.0'` are supported. A range only admits a prerelease when its matching branch names a prerelease of that same major, minor and patch. Metadata has no precedence. Exact package pins include metadata.
+
+The CLI records the selected version, manifest digest and entry source digest in the application and `kscript.libs.lock`. A modified pinned file fails selection and loading. Existing local files and user declarations are preserved. Use `kscript lib add kscript/mcp`, `kscript/lsp`, `kscript/fmt` or `kscript/debug` for declarations that select tools supplied with the distribution. Adding a library never runs a build script. A [package-specific CI build](https://github.com/orimovo/kscript-libraries#custom-ci-builds) prepares extra artifacts on the publisher's builder.
+
+The libraries repository creates immutable tags such as `http/v0.2.0` once the checks on main pass. A separate `kscript/vX.Y.Z` tag identifies the collection used by a compiler release. No moving tag is needed for channel selection.

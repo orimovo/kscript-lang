@@ -18,6 +18,8 @@ type Checked<T> = Result<T, &'static str>;
 
 #[derive(Default)]
 struct Host {
+    connect: Option<std::net::SocketAddr>,
+    exec: Option<PathBuf>,
     read: Option<PathBuf>,
     write: Option<PathBuf>,
     listen: Option<SocketAddrV4>,
@@ -82,6 +84,10 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
             .ok_or(DENIED)?;
         match flag.as_str() {
+            "--connect" if host.connect.is_none() => {
+                host.connect = Some(crate::connect::grant(value)?)
+            }
+            "--exec" if host.exec.is_none() => host.exec = Some(crate::process::grant(value)?),
             "--read" if host.read.is_none() => host.read = Some(root(value)?),
             "--write" if host.write.is_none() => host.write = Some(root(value)?),
             "--listen" | "--listen-public" if host.listen.is_none() => {
@@ -108,8 +114,9 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
-        "hostRead" | "hostReceive" | "hostReceiveBytes" | "hostByteLength" | "hostSend" => 1,
-        "hostWrite" => 2,
+        "hostProcess" | "hostRead" | "hostReceive" | "hostReceiveBytes" | "hostByteLength"
+        | "hostSend" => 1,
+        "hostExchange" | "hostWrite" => 2,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
@@ -118,6 +125,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         .with_borrow(|host| host.deadline)
         .unwrap_or_else(|| Instant::now() + TIMEOUT);
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
+        ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
+            crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
+        }
+        ("hostProcess", [args]) => {
+            crate::process::run(host.exec.as_deref().ok_or(DENIED)?, args, deadline)
+        }
         ("hostRead", [Val::Str(file)]) => {
             let path = resolve(&host.read, file, deadline)?;
             let meta = metadata(&path)?;
@@ -164,7 +177,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     .map_err(String::from)
 }
 
-fn metadata(path: &Path) -> Checked<fs::Metadata> {
+pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
     let meta = path.symlink_metadata().map_err(|_| DENIED)?;
     #[cfg(windows)]
     {
@@ -179,7 +192,7 @@ fn metadata(path: &Path) -> Checked<fs::Metadata> {
     Ok(meta)
 }
 
-fn root(value: &str) -> Checked<PathBuf> {
+pub(crate) fn root(value: &str) -> Checked<PathBuf> {
     let path = std::path::absolute(value).map_err(|_| DENIED)?;
     #[cfg(windows)]
     {
@@ -348,7 +361,7 @@ fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked
     }
 }
 
-fn read_text(
+pub(crate) fn read_text(
     mut input: impl Read,
     delimiter: Option<&[u8]>,
     deadline: Instant,
@@ -395,7 +408,7 @@ fn payload(text: &str) -> Checked<&[u8]> {
     Ok(text.as_bytes())
 }
 
-fn send(mut output: impl Write, mut bytes: &[u8], deadline: Instant) -> Checked<()> {
+pub(crate) fn send(mut output: impl Write, mut bytes: &[u8], deadline: Instant) -> Checked<()> {
     while !bytes.is_empty() {
         let count = retry(deadline, || output.write(&bytes[..bytes.len().min(FRAME)]))?;
         if count == 0 {

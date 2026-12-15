@@ -1,7 +1,7 @@
 use crate::{
     compiler::{self, Extension},
     modules::{self, Module},
-    syntax::{self, E, S, Stmt},
+    syntax::{self, E, Refinement, S, Stmt},
     values::FIELDS,
 };
 use serde_json::{Value, json};
@@ -17,6 +17,14 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
     if let Ok(tree) = syntax::parse(source) {
         return Some(tree);
     }
+    // Preserve later imports for the lock check when just a name is missing.
+    if at < source.len() {
+        let mut filled = source.to_owned();
+        filled.insert(at, '_');
+        if let Ok(tree) = syntax::parse(&filled) {
+            return Some(tree);
+        }
+    }
     let mut close = Vec::new();
     for &token in tokens {
         match token {
@@ -30,10 +38,13 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
         }
     }
     let mut recovered = source[..at].to_owned();
-    recovered.push_str(if tokens.last() == Some(&"->") {
-        "_()"
-    } else {
-        "_"
+    recovered.push_str(match tokens {
+        [.., "let" | "var" | "const", _, ":", _, "."] | [.., "let" | "var" | "const", _, ":"] => {
+            "_ = null"
+        }
+        [.., ")", "->"] => "_",
+        [.., "->"] => "_()",
+        _ => "_",
     });
     recovered.extend(close.into_iter().rev());
     syntax::parse(&recovered).ok().or_else(|| {
@@ -43,22 +54,23 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
     })
 }
 
-// The second component records nullability introduced by optional parameters
-// and choices, which is not spelled in the declared type.
-type Scope<'a> = HashMap<&'a str, (&'a str, bool)>;
+#[derive(Clone, Copy)]
+enum Binding<'a> {
+    // Optional parameters and choices can be nullable without a written '?'.
+    Typed(&'a str, bool),
+    // Look up just the selected binding's result in its defining module.
+    Call(&'a E),
+}
+type Scope<'a> = HashMap<&'a str, Binding<'a>>;
 
-fn inferred<'a>(
-    value: &E,
-    bindings: &Scope<'a>,
-    fence: &impl Fn(&str) -> &'a str,
-) -> (&'a str, bool) {
-    let ty = match value {
-        E::Name(name) => {
-            return bindings
-                .get(name.as_str())
-                .copied()
-                .unwrap_or(("any", false));
-        }
+enum Site<'a> {
+    Kind(&'a str, Option<&'a Refinement>),
+    Fields(&'a [(String, String)]),
+    Annotation,
+}
+
+fn literal_type<'a>(value: &E, fence: &impl Fn(&str) -> &'a str) -> &'a str {
+    match value {
         E::Bool(_) => "bool",
         E::Int(_) => "int",
         E::Float(_) => "float",
@@ -70,17 +82,33 @@ fn inferred<'a>(
         E::List(_) => "list",
         E::Map(_) => "map",
         _ => "any",
-    };
-    (ty, false)
+    }
 }
 
-fn binding_type<'a>(
+fn declaration<'a>(
+    decls: &'a [Stmt],
+    graph: Option<&'a [Module]>,
+    owner: usize,
+    ty: &str,
+) -> Option<&'a Refinement> {
+    if let Some(graph) = graph {
+        return compiler::declaration(graph, owner, ty).filter(|d| owner == 0 || d.export);
+    }
+    // Single buffers and failed imports can still use local declarations.
+    decls.iter().find_map(|stmt| match &stmt.kind {
+        S::Type(d) if d.name == ty => Some(d),
+        _ => None,
+    })
+}
+
+// A colon can introduce a type, map value, alternative or named argument.
+// Only classify annotations from the enclosing parsed declaration.
+fn completion_site<'a>(
     decls: &'a [Stmt],
     at: usize,
-    var: &str,
-    op: &str,
+    member: Option<(&str, &str)>,
     graph: Option<&'a [Module]>,
-) -> Option<&'a str> {
+) -> Option<Site<'a>> {
     let fence = |label: &str| {
         if !decls
             .iter()
@@ -103,10 +131,15 @@ fn binding_type<'a>(
                 name, ty, value, ..
             } = &stmt.kind
             {
-                let binding = ty.as_deref().map_or_else(
-                    || inferred(&value.kind, &bindings, &fence),
-                    |ty| (ty, false),
-                );
+                let binding = match (ty, &value.kind) {
+                    (Some(ty), _) => Binding::Typed(ty, false),
+                    (_, E::Name(n)) => bindings
+                        .get(n.as_str())
+                        .copied()
+                        .unwrap_or(Binding::Typed("any", false)),
+                    (_, E::Call(target, _)) => Binding::Call(&target.kind),
+                    (_, literal) => Binding::Typed(literal_type(literal, &fence), false),
+                };
                 bindings.insert(name, binding);
             }
         }
@@ -118,23 +151,38 @@ fn binding_type<'a>(
                 bindings.clear(); // Functions do not capture top-level bindings.
                 for p in &f.params {
                     let nullable = p.group.is_some() || p.optional && p.default.is_none();
-                    bindings.insert(&p.name, (&p.ty, nullable));
+                    bindings.insert(&p.name, Binding::Typed(&p.ty, nullable));
                 }
                 &f.body
             }
+            S::Fn(f)
+                if !f.params.iter().any(|p| {
+                    p.default
+                        .as_ref()
+                        .is_some_and(|v| v.start <= at && at < v.end)
+                }) =>
+            {
+                return Some(Site::Annotation);
+            }
+            S::Type(d) if d.base == "interface" => return Some(Site::Annotation),
+            S::Bind { value, .. } if at < value.start => return Some(Site::Annotation),
             S::Fn(_) | S::Type(_) | S::Import { .. } => return None,
             S::If(_, yes, _) if contains(yes) => yes,
             S::If(_, _, no) if contains(no) => no,
             S::While(_, body) if contains(body) => body,
             S::For(name, items, body) if contains(body) => {
                 let range = matches!(&items.kind, E::Binary(_, op, _) if matches!(op.as_str(), ".." | "..="));
-                bindings.insert(name, (if range { "int" } else { "any" }, false));
+                bindings.insert(
+                    name,
+                    Binding::Typed(if range { "int" } else { "any" }, false),
+                );
                 body
             }
             _ => break,
         };
     }
-    let Some(&(ty, nullable)) = bindings.get(var) else {
+    let (var, op) = member?;
+    let Some(&binding) = bindings.get(var) else {
         // A single literal token can also be the receiver. Let the parser
         // recognise it so quoted text, numbers and handles agree with locals.
         let parsed = syntax::parse(var).ok()?;
@@ -142,23 +190,43 @@ fn binding_type<'a>(
             return None;
         };
         return (!matches!(value.kind, E::Name(_)))
-            .then(|| inferred(&value.kind, &bindings, &fence).0);
+            .then(|| Site::Kind(literal_type(&value.kind, &fence), None));
+    };
+    let (ty, nullable, owner) = match binding {
+        Binding::Typed(ty, nullable) => (ty, nullable, 0),
+        Binding::Call(target) => {
+            let (owner, stmts, name) = match target {
+                E::Name(name) => (0, decls, name),
+                E::Property(alias, name, false) => {
+                    let E::Name(alias) = &alias.kind else {
+                        return None;
+                    };
+                    let graph = graph?;
+                    let owner = *graph[0].imports.get(alias)?;
+                    (owner, graph[owner].stmts.as_slice(), name)
+                }
+                _ => return None,
+            };
+            let f = functions(stmts, owner != 0).find(|f| f.name == *name)?;
+            (f.result.as_deref()?, false, owner)
+        }
     };
     if op == "." && (nullable || ty.ends_with('?')) {
         return None;
     }
     if op == "->" && ty.trim_end_matches('?').ends_with("[]") {
-        return Some(ty.trim_end_matches('?'));
+        return Some(Site::Kind(ty.trim_end_matches('?'), None));
     }
     let kind = compiler::receiver(ty);
-    for stmt in decls {
-        if let S::Type(rule) = &stmt.kind
-            && rule.name == kind
-        {
-            return Some(&rule.base);
-        }
-    }
-    Some(kind)
+    let Some(rule) = declaration(decls, graph, owner, kind) else {
+        return Some(Site::Kind(kind, None));
+    };
+    Some(match rule.base.as_str() {
+        "interface" if op != "->" => Site::Fields(&rule.members),
+        "interface" => Site::Kind("map", Some(rule)),
+        "enum" => Site::Kind("string", Some(rule)),
+        base => Site::Kind(base, Some(rule)),
+    })
 }
 
 fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Function> {
@@ -176,17 +244,19 @@ fn project(path: &Path, decls: &[Stmt], dev: bool) -> Option<Vec<Module>> {
     }
     let graph = modules::load_with(path, Some(decls.to_vec()), dev).ok()?;
     modules::lock(&graph, false, false).ok()?;
-    for &id in graph[0].imports.values() {
-        compiler::signatures(&graph, id, 1).ok()?;
-    }
+    compiler::signatures(&graph).ok()?;
     Some(graph)
 }
 
-fn extensions<'a>(graph: &'a [Module], kind: &str) -> BTreeMap<&'a str, Extension<'a>> {
+fn extensions<'a>(
+    graph: &'a [Module],
+    kind: &str,
+    rule: Option<&Refinement>,
+) -> BTreeMap<&'a str, Extension<'a>> {
     let exports = graph[0].imports.iter().flat_map(|(alias, &owner)| {
         functions(&graph[owner].stmts, true).map(move |f| (alias.as_str(), owner, f))
     });
-    compiler::extensions(kind, exports)
+    compiler::extensions(graph, kind, rule, exports)
 }
 
 // Only collect arguments at this call's nesting level.
@@ -244,19 +314,59 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
         }
     };
     let parens = if after.starts_with('(') { "" } else { "()" };
-    if let [.., receiver, op @ ("." | "?." | "->")] = tokens.as_slice() {
-        if matches!(tokens.as_slice(), [.., "." | "?." | "->", _, _]) {
+    if matches!(tokens.as_slice(), [.., ":"] | [.., ")", "->"]) {
+        let Some(tree) = member_tree(s, start, &tokens) else {
+            return Ok(empty);
+        };
+        if !matches!(
+            completion_site(&tree, start, None, None),
+            Some(Site::Annotation)
+        ) {
             return Ok(empty);
         }
+        let dotted = after.starts_with('.');
+        if !dotted {
+            for stmt in &tree {
+                if let S::Type(d) = &stmt.kind {
+                    offer(&d.name, "");
+                }
+            }
+        }
+        if let Some(graph) = project(path, &tree, dev) {
+            for (alias, &owner) in &graph[0].imports {
+                if graph[owner]
+                    .stmts
+                    .iter()
+                    .any(|s| matches!(&s.kind, S::Type(d) if d.export))
+                {
+                    offer(alias, if dotted { "" } else { "." });
+                }
+            }
+        }
+    } else if let [.., receiver, op @ ("." | "?." | "->")] = tokens.as_slice() {
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
         };
         let graph = project(path, &tree, dev);
-        if let Some(kind) = binding_type(&tree, start, receiver, op, graph.as_deref()) {
-            if *op == "->" {
+        let target = match tokens.as_slice() {
+            [.., "." | "?." | "->", _, ".", _, "."] => return Ok(empty),
+            [.., alias, ".", name, "."] => {
+                let Some(d) = declaration(&tree, graph.as_deref(), 0, &format!("{alias}.{name}"))
+                    .filter(|d| d.base == "enum")
+                else {
+                    return Ok(empty);
+                };
+                Some(Site::Fields(&d.members))
+            }
+            [.., ")", "->", _, "."] => Some(Site::Annotation),
+            [.., "." | "?." | "->", _, _] => return Ok(empty),
+            _ => completion_site(&tree, start, Some((receiver, op)), graph.as_deref()),
+        };
+        match target {
+            Some(Site::Kind(kind, rule)) if *op == "->" => {
                 let methods = graph
                     .as_deref()
-                    .map(|g| extensions(g, kind))
+                    .map(|g| extensions(g, kind, rule))
                     .unwrap_or_default();
                 for (recv, n, _, _) in crate::domain::methods() {
                     if compiler::accepts_receiver(recv, kind) && !methods.contains_key(n) {
@@ -268,20 +378,43 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
                         offer(name, parens)
                     }
                 }
-            } else {
+            }
+            Some(Site::Kind(kind, _)) => {
                 for &(recv, n, _) in FIELDS {
                     if recv == kind {
                         offer(n, "")
                     }
                 }
             }
-        } else if *op == "."
-            && let Some(graph) = graph
-            && let Some(&owner) = graph[0].imports.get(*receiver)
-        {
-            for f in functions(&graph[owner].stmts, true) {
-                offer(&f.name, parens)
+            Some(Site::Fields(fields)) => {
+                for (name, _) in fields {
+                    offer(name, "")
+                }
             }
+            target if *op == "." => {
+                let annotation = matches!(target, Some(Site::Annotation));
+                if let Some(g) = graph.as_deref()
+                    && let Some(&owner) = g[0].imports.get(*receiver)
+                {
+                    for stmt in &g[owner].stmts {
+                        match &stmt.kind {
+                            S::Type(d) if d.export && (annotation || d.base == "enum") => {
+                                offer(&d.name, "")
+                            }
+                            S::Fn(f) if f.export && !annotation => offer(&f.name, parens),
+                            _ => {}
+                        }
+                    }
+                } else if !annotation
+                    && let Some(d) = declaration(&tree, graph.as_deref(), 0, receiver)
+                    && d.base == "enum"
+                {
+                    for (name, _) in &d.members {
+                        offer(name, "")
+                    }
+                }
+            }
+            _ => {}
         }
     } else {
         let negated = tokens.last() == Some(&"not");
@@ -305,10 +438,13 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
                     return Ok(empty);
                 };
                 graph = g;
-                let Some(kind) = binding_type(&tree, start, receiver, "->", Some(&graph)) else {
+                let Some(Site::Kind(kind, rule)) =
+                    completion_site(&tree, start, Some((receiver, "->")), Some(&graph))
+                else {
                     return Ok(empty);
                 };
-                let Some(Extension::Export(_, _, fun)) = extensions(&graph, kind).remove(*name)
+                let Some(Extension::Export(_, _, fun)) =
+                    extensions(&graph, kind, rule).remove(*name)
                 else {
                     return Ok(empty);
                 };

@@ -30,6 +30,27 @@ pub fn emit(program: &Program) -> crate::Result<String> {
         .iter()
         .any(|body| body.ops.iter().any(|op| matches!(op, Op::Host(_))))
     {
+        let uses = |name: &str| {
+            program
+                .bodies
+                .iter()
+                .flat_map(|b| &b.ops)
+                .any(|op| matches!(*op,Op::Host(k) if program.strings[k].as_ref()==name))
+        };
+        let connect = if uses("hostExchange") {
+            include_str!("connect.rs")
+        } else {
+            r#"pub fn grant(_: &str) -> Result<std::net::SocketAddr,&'static str> {Err("KS_GRANT")}
+            pub fn exchange(_: std::net::SocketAddr,_:&str,_:&str,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+        };
+        writeln!(source, "mod connect {{\n{connect}\n}}").unwrap();
+        let process = if uses("hostProcess") {
+            include_str!("process.rs")
+        } else {
+            r#"pub fn grant(_: &str) -> Result<std::path::PathBuf,&'static str> {Err("KS_GRANT")}
+            pub fn run(_: &std::path::Path, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+        };
+        writeln!(source, "mod process {{\n{process}\n}}").unwrap();
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",
@@ -57,7 +78,15 @@ pub fn emit(program: &Program) -> crate::Result<String> {
         for item in &rule.text {
             write!(source, "{item:?}.to_owned(),").unwrap();
         }
-        source.push_str("]},");
+        source.push_str("],variants:vec![");
+        for member in &rule.variants {
+            write!(source, "{member:?}.to_owned(),").unwrap();
+        }
+        source.push_str("],fields:std::collections::BTreeMap::from([");
+        for (key, kind) in &rule.fields {
+            write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
+        }
+        source.push_str("])},");
     }
     source.push_str("] }\n");
     for (id, body) in program.bodies.iter().enumerate() {
@@ -268,7 +297,9 @@ fn instruction(code: &mut String, p: &Program, op: Op) {
         Method(k, n) => format!("runtime::method(&mut s.stack,{}, {n})?", string(k)),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         Refine(k, nullable, choice) => {
-            format!("{{let input=s.pop()?;s.rules[{k}].check(input,{nullable},{choice})?}}")
+            format!(
+                "{{let input=s.pop()?;s.rules[{k}].check(input,{nullable},{choice},&s.rules)?}}"
+            )
         }
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Cast(k) => format!("s.pop()?.coerce({})?", string(k)),

@@ -57,4 +57,4 @@ The installed command checks its installation root for user-wide tool declaratio
 
 ## How the developer package is built
 
-The [IDE library build](https://github.com/orimovo/kscript-libraries/tree/1f8775e4fe931f786fadf9e29cedb91d7579a926/.github/actions/build-library) checks two builds byte for byte and publishes a VSIX artifact. The release jobs consume the same artifact on every OS. Its [reviewed digest](../tools/ide.sha256) must match during packaging and before `kscript ide install` invokes the editor. Release ZIPs and native setup include the file only in the developer profile. The installed CLI can run applications without reading it.
+The [IDE library build](https://github.com/orimovo/kscript-libraries/tree/ad897e0fb8388bb9c9d5b45fafc5dab4a09469c4/.github/actions/build-library) checks two builds byte for byte and publishes a VSIX artifact. The release jobs consume the same artifact on every OS. Its [reviewed digest](../tools/ide.sha256) must match during packaging and before `kscript ide install` invokes the editor. Release ZIPs and native setup include the file only in the developer profile. The installed CLI can run applications without reading it.

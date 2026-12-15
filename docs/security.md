@@ -185,3 +185,23 @@ Protect source, credentials, user data, filesystem, build runners, signing keys 
 Verify signatures against configured trust roots, key rotation and revocation state before unpacking. Reject archive entries outside the package root, unsafe links, duplicate names after normalisation and excessive expansion. Separate untrusted caches from release inputs. Record the compiler, dependencies, provenance, checksums and software bill of materials for each artifact.
 
 Publish a private reporting channel and supported-version policy before public preview. Assign a security owner to triage, reproduce with a minimal private fixture, patch supported branches, rotate affected credentials, withdraw compromised versions and publish verified replacements and an advisory. Rehearse revocation and rollback before stable release.
+
+## Command and process grants
+
+Plans run in a bounded VM without host operations. Only a direct, pinned and selected command provider can consume the typed project export. The host treats the provider result as data. Review projects and providers before authorising a process. Grants never make a third-party executable safe to run.
+
+```mermaid
+flowchart TD
+    A["Project selector and typed export"] --> B["Selected library builds a plan"]
+    B --> C["Review JSON arguments, input and variable names"]
+    C --> D{"Explicit execution grant?"}
+    D -- No --> E["Return plan without launching a child"]
+    D -- Yes --> F["Check graph lock, executable path and variable grants"]
+    F --> G["Spawn trusted program with separate arguments and bounded streams"]
+```
+
+`--exec` grants one absolute executable. The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
+
+The [process adapter](../libraries/kscript-process/src/index.kscript) accepts separate strings, clears the child environment, closes stdin and caps each UTF-8 stream at 1 MiB. Its deadline is five seconds or the remaining request budget. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive.
+
+`--connect` grants a single numeric loopback or private TCP endpoint. The [network](../libraries/kscript-net/src/index.kscript) and [Redis](../libraries/kscript-redis/src/index.kscript) adapters share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. Redis currently requires unauthenticated RESP2, QUIT and the default database. Never assume a timed-out write was rolled back.

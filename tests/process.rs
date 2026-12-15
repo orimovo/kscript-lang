@@ -1,0 +1,335 @@
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "process-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let project = Self(dir);
+        for adapter in ["process", "io"] {
+            let dest = project.0.join(adapter);
+            fs::create_dir_all(dest.join("src")).unwrap();
+            for file in ["src/index.kscript", "kscript.json"] {
+                fs::copy(
+                    format!("libraries/kscript-{adapter}/{file}"),
+                    dest.join(file),
+                )
+                .unwrap();
+            }
+        }
+        project.write(
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{
+                "kscript/process":{"path":"process"},"kscript/io":{"path":"io"}
+            }}"#,
+        );
+        project.write(
+            "main.kscript",
+            "import \"kscript/process\" as p\necho p.run([])",
+        );
+        project
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        fs::write(self.0.join(file), text).unwrap();
+    }
+
+    fn cli(&self, action: &str) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        command
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args([action, "main.kscript"]);
+        command
+    }
+
+    fn check_error(&self, code: &str) {
+        let output = self.cli("check").output().unwrap();
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["diagnostics"][0]["code"], code, "{result}");
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn only_the_reviewed_adapter_can_call_host_process() {
+    let project = Project::new();
+    if !cfg!(feature = "host") {
+        project.check_error("KS_CALL");
+    }
+    project.write(
+        "process/src/index.kscript",
+        concat!(
+            include_str!("../libraries/kscript-process/src/index.kscript"),
+            "// altered\n"
+        ),
+    );
+    project.check_error("KS_CALL");
+    project.write("main.kscript", "echo hostProcess([])");
+    project.check_error("KS_CALL");
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn argument_types_and_transitive_access_are_checked_before_execution() {
+    let project = Project::new();
+    for args in [r#""one string""#, r#"["text", 42]"#] {
+        project.write(
+            "main.kscript",
+            &format!("import \"kscript/process\" as p\necho p.run({args})"),
+        );
+        project.check_error("KS_TYPE");
+    }
+    project.write(
+        "wrapper.kscript",
+        "import \"kscript/process\" as p\nexport fn invoke(): map => p.run([])",
+    );
+    project.write(
+        "main.kscript",
+        "import \"./wrapper.kscript\" as wrap\necho wrap.invoke()",
+    );
+    project.check_error("KS_GRANT");
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn standalone_includes_the_runner_only_for_process_operations() {
+    let project = Project::new();
+    for needs_process in [true, false] {
+        if !needs_process {
+            project.write(
+                "main.kscript",
+                "import \"kscript/io\" as io\necho io.readText(\"file\")",
+            );
+        }
+        let output = project.cli("emit-rust").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let source = result["result"]["source"].as_str().unwrap();
+        assert_eq!(
+            source.contains(include_str!("../src/process.rs")),
+            needs_process
+        );
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn locked_vm_and_standalone_run_only_the_granted_program_with_bounded_io() {
+    use std::{
+        env::consts::EXE_SUFFIX,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let project = Project::new();
+    let helper = project.0.join(format!("bin/trusted helper{EXE_SUFFIX}"));
+    let app = project.0.join(format!("app{EXE_SUFFIX}"));
+    fs::create_dir(project.0.join("bin")).unwrap();
+    project.write("bin/hold", "");
+    // Use a portable, known executable with no shell or external commands.
+    project.write(
+        "fixture.rs",
+        r#"
+use std::{env, io::{self, Read, Write}, process, thread, time::Duration};
+fn main() {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    assert!(env::var_os("KSCRIPT_TEST_SECRET").is_none());
+    assert_eq!(io::stdin().read(&mut [0]).unwrap(), 0);
+    assert_eq!(env::current_dir().unwrap().file_name().unwrap(), "bin");
+    match args.first().map(String::as_str) {
+        None => (),
+        Some("literal") => {
+            assert_eq!(args, ["literal", "two words", "café", "", "$(echo x); *", "a\"b"]);
+            print!("exact");
+            eprint!("warning");
+            process::exit(7);
+        }
+        Some("full") => {
+            io::stderr().write_all(&vec![b'e'; 1 << 20]).unwrap();
+            io::stdout().write_all(&vec![b'o'; 1 << 20]).unwrap();
+        }
+        Some("overflow") => {
+            io::stdout().write_all(&vec![b'x'; (1 << 20) + 1]).unwrap();
+            io::stdout().flush().unwrap();
+            thread::sleep(Duration::from_secs(15));
+        }
+        Some("invalid") => io::stderr().write_all(&[255]).unwrap(),
+        Some("slow") => thread::sleep(Duration::from_secs(15)),
+        Some("inherit") => {
+            process::Command::new(env::current_exe().unwrap()).arg("holder").spawn().unwrap();
+        }
+        Some("holder") => {
+            for _ in 0..1500 {
+                if !std::path::Path::new("hold").exists() { break; }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        _ => panic!("unexpected input"),
+    }
+}
+"#,
+    );
+    let build_fixture = Command::new("rustc")
+        .current_dir(&project.0)
+        .args(["--edition=2024", "fixture.rs", "-o"])
+        .arg(&helper)
+        .output()
+        .unwrap();
+    assert!(build_fixture.status.success(), "{build_fixture:?}");
+    project.write(
+        "main.kscript",
+        r#"import "kscript/process" as p
+import "kscript/io" as io
+
+let mode = io.readText("mode")
+if mode == "ok" {
+    let empty = p.run([])
+    assert(empty.code == 0 and empty.output == "" and empty.errors == "")
+    let result = p.run(args: ["literal", "two words", "café", "", "$(echo x); *", "a\"b"])
+    assert(result.code == 7 and result.output == "exact" and result.errors == "warning")
+    let full = p.run(["full"])
+    assert(full.output.length == 1048576 and full.errors.length == 1048576)
+    echo "pass"
+} else {
+    var args = [mode]
+    if mode == "type" { args = [1] }
+    if mode == "count" { args = "x"->repeat(65)->chars() }
+    if mode == "bytes" { args = ["é"->repeat(8192), "x"] }
+    if mode == "nul" { args = ["a\u0000b"] }
+    echo p.run(args).code
+}
+"#,
+    );
+    let lock = project.cli("lock").output().unwrap();
+    assert!(lock.status.success(), "{lock:?}");
+    let build = project
+        .cli("build")
+        .arg("--out")
+        .arg(&app)
+        .arg("--locked")
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+
+    let run = |mode: &str, flags: &[&str], error: Option<&str>| {
+        project.write("mode", mode);
+        thread::scope(|scope| {
+            for vm in [true, false] {
+                let mut command = if vm {
+                    project.cli("run")
+                } else {
+                    Command::new(&app)
+                };
+                command
+                    .current_dir(&project.0)
+                    .stdin(fs::File::open(project.0.join("mode")).unwrap())
+                    .env("KSCRIPT_TEST_SECRET", "private")
+                    .args(["--read", "."])
+                    .args(flags);
+                if vm {
+                    command.arg("--locked");
+                }
+                scope.spawn(move || {
+                    let start = Instant::now();
+                    let output = command.output().unwrap();
+                    assert!(
+                        start.elapsed() < Duration::from_secs(10),
+                        "{mode}: {command:?}"
+                    );
+                    assert_eq!(
+                        output.status.code(),
+                        Some(if error.is_some() { 3 } else { 0 }),
+                        "{mode}: {command:?} {output:?}"
+                    );
+                    if vm {
+                        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+                        if let Some(code) = error {
+                            assert_eq!(result["diagnostics"][0]["code"], code, "{mode}: {result}");
+                        } else {
+                            assert_eq!(result["result"]["output"], "pass");
+                        }
+                    } else if let Some(code) = error {
+                        assert!(output.stdout.is_empty());
+                        assert_eq!(
+                            std::str::from_utf8(&output.stderr)
+                                .unwrap()
+                                .split_whitespace()
+                                .next(),
+                            Some(code),
+                            "{mode}: {output:?}"
+                        );
+                    } else {
+                        assert_eq!(output.stdout, b"pass\n");
+                    }
+                });
+            }
+        });
+    };
+    let path = helper.to_str().unwrap();
+    let grant = ["--exec", path];
+    run("ok", &[], Some("KS_GRANT"));
+    run("ok", &["--exec", "relative"], Some("KS_GRANT"));
+    run("ok", &["--exec", &format!("{path}/")], Some("KS_GRANT"));
+    run(
+        "ok",
+        &["--exec", project.0.to_str().unwrap()],
+        Some("KS_GRANT"),
+    );
+    run("ok", &["--exec", path, "--exec", path], Some("KS_GRANT"));
+    #[cfg(unix)]
+    {
+        let link = project.0.join("link");
+        std::os::unix::fs::symlink(&helper, &link).unwrap();
+        run("ok", &["--exec", link.to_str().unwrap()], Some("KS_GRANT"));
+        let script = project.0.join("fixture.rs");
+        run(
+            "ok",
+            &["--exec", script.to_str().unwrap()],
+            Some("KS_GRANT"),
+        );
+    }
+    #[cfg(windows)]
+    {
+        project.write("fixture.cmd", "exit 0");
+        run(
+            "ok",
+            &["--exec", project.0.join("fixture.cmd").to_str().unwrap()],
+            Some("KS_GRANT"),
+        );
+    }
+    run("ok", &grant, None);
+    for (mode, code) in [
+        ("type", "KS_TYPE"),
+        ("count", "KS_VALUE_LIMIT"),
+        ("bytes", "KS_VALUE_LIMIT"),
+        ("nul", "KS_ARGUMENT"),
+        ("invalid", "KS_UTF8"),
+        ("overflow", "KS_VALUE_LIMIT"),
+        ("slow", "KS_TIMEOUT"),
+        ("inherit", "KS_TIMEOUT"),
+    ] {
+        run(mode, &grant, Some(code));
+    }
+    fs::remove_file(project.0.join("bin/hold")).unwrap();
+    // Allow independently exiting descendants to release the Windows executable.
+    #[cfg(windows)]
+    for _ in 0..100 {
+        if fs::remove_file(&helper).is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}

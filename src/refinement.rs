@@ -1,6 +1,13 @@
 // A rule is data only. The same code checks constants and dynamic inputs in
 // both backends. Values keep the representation of their base type.
-use crate::values::Val;
+use crate::{gc::Shared, values::Val};
+use std::collections::BTreeMap;
+
+// Source names never contain '#'. A numeric ID refers to one declaration
+// in one module, even when multiple imports use the same type name.
+pub fn rule_id(t: &str) -> Option<usize> {
+    t.trim_end_matches('?').strip_prefix('#')?.parse().ok()
+}
 
 #[derive(Debug)]
 pub struct Rule {
@@ -9,15 +16,70 @@ pub struct Rule {
     pub max: Option<i64>,
     pub numbers: Vec<i64>,
     pub text: Vec<String>,
+    pub variants: Vec<String>,
+    pub fields: BTreeMap<String, String>,
 }
 
 impl Rule {
-    pub fn check(&self, input: Val, nullable: bool, choice: bool) -> Result<Val, String> {
+    pub fn check(
+        &self,
+        input: Val,
+        nullable: bool,
+        choice: bool,
+        rules: &[Rule],
+    ) -> Result<Val, String> {
         if (nullable && matches!(input, Val::Null)) || (choice && matches!(input, Val::Bool(false)))
         {
             return Ok(Val::Null);
         }
+        self.validate(input, rules, 0)
+    }
+
+    fn validate(&self, input: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
         let value = input.coerce(self.base)?;
+        if let Val::Map(items) = &value {
+            // Recursive interfaces follow the input, never the declaration
+            // graph alone. Bound the stack even for a deeply nested input.
+            if depth >= 48 {
+                return Err("KS_RESOURCE_LIMIT".into());
+            }
+            let mut copy = None;
+            for (key, kind) in &self.fields {
+                let raw = items.get(key).ok_or("KS_FIELD")?;
+                if raw.ty() == kind.trim_end_matches('?')
+                    || kind == "any"
+                    || kind.ends_with('?') && matches!(raw, Val::Null)
+                {
+                    continue;
+                }
+                let checked = match rule_id(kind) {
+                    Some(id) => rules[id].validate(raw.clone(), rules, depth + 1)?,
+                    None => raw.clone().coerce(kind)?,
+                };
+                // Preserve aliases to the original map. Only allocate a new
+                // map when conversion changes a field's representation.
+                if checked != *raw {
+                    copy.get_or_insert_with(|| (**items).clone())
+                        .insert(key.clone(), checked);
+                }
+            }
+            if let Some(fields) = copy {
+                let converted = Val::Map(Shared::new(fields));
+                converted.checked_text()?;
+                return Ok(converted);
+            }
+            return Ok(value);
+        }
+        if !self.variants.is_empty() {
+            let Val::Str(name) = &value else {
+                return Err("KS_TYPE".into());
+            };
+            return self
+                .variants
+                .binary_search_by(|variant| variant.as_str().cmp(name))
+                .map(|_| value)
+                .map_err(|_| "KS_ENUM".into());
+        }
         let (n, denied) = match &value {
             Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
             Val::Str(s) => (

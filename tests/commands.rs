@@ -94,3 +94,235 @@ fn selection_is_explicit_and_does_not_clobber_local_packages() {
     );
     assert_eq!(fs::read_to_string(path).unwrap(), "existing");
 }
+
+#[test]
+fn installed_libraries_pin_both_files_and_reject_unreviewed_edits() {
+    let p = Project::new("integrity");
+    for channel in ["rc", "alpha", "preview", "beta"] {
+        let spec = format!("kscript/graph@{channel}");
+        assert_eq!(
+            p.invoke(&["lib", "add", &spec], false),
+            "KS_PACKAGE_VERSION"
+        );
+    }
+    let graph = p.invoke(&["lib", "add", "kscript/graph@stable"], true);
+    p.invoke(&["lib", "add", "kscript/mask"], true);
+    let lock: Value =
+        serde_json::from_slice(&fs::read(p.0.join("kscript.libs.lock")).unwrap()).unwrap();
+    for key in ["version", "manifestSha256", "sourceSha256"] {
+        assert!(graph[key].is_string());
+        assert_eq!(lock["packages"]["kscript/graph"][key], graph[key]);
+    }
+    fs::write(p.0.join("main.kscript"), "import 'kscript/graph' as g\nlet roads: g.Graph = g.docblock('a--b')\necho g.path(roads, 'a', 'b')?.steps").unwrap();
+    assert_eq!(p.invoke(&["run", "main.kscript"], true)["output"], "1");
+    for file in ["src/index.kscript", "kscript.json"] {
+        let path = p.0.join("libraries/kscript-graph").join(file);
+        let original = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{original}\n")).unwrap();
+        for args in [["lib", "get"], ["check", "main.kscript"]] {
+            assert_eq!(p.invoke(&args, false), "KS_LOCK_DRIFT");
+        }
+        fs::write(path, original).unwrap();
+    }
+}
+
+#[test]
+fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
+    let p = Project::new("services");
+    for id in ["fmt", "lsp", "debug", "mcp"] {
+        let spec = format!("kscript/{id}@^0.1.0");
+        assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
+    }
+    assert!(!p.0.join("libraries").exists());
+    let selected = p.invoke(&["lib", "get", "--omit=local"], true);
+    assert_eq!(selected["selected"], json!(["kscript/fmt"]));
+    assert_eq!(
+        p.invoke(&["lib", "add", "kscript/lsp@rc"], false),
+        "KS_PACKAGE_VERSION"
+    );
+    p.invoke(&["lib", "add", "kscript/lsp"], true);
+    assert_eq!(p.invoke(&["lsp", "--env", "dev"], false), "KS_LSP_OMITTED");
+}
+
+const TARGETS: &str = include_str!("../examples/deploy/environments.kscript");
+
+fn deployment(name: &str) -> Project {
+    let p = Project::new(name);
+    p.invoke(&["lib", "add", "kscript/providers"], true);
+    assert_eq!(
+        p.invoke(&["lib", "add", "kscript/docker"], true)["commands"],
+        json!(["deploy"])
+    );
+    fs::write(p.0.join("environments.kscript"), TARGETS).unwrap();
+    p
+}
+
+#[test]
+fn target_names_belong_to_the_library_while_execution_requires_an_explicit_grant() {
+    let p = deployment("targets");
+    for (name, port) in [("staging", 8081), ("production", 8080)] {
+        let plan = p.invoke(&["deploy", "--env", name, "--plan"], true);
+        assert_eq!(plan, p.invoke(&["deploy", &format!("--env={name}")], true));
+        assert_eq!(
+            plan["args"],
+            json!([
+                "compose",
+                "--project-name",
+                name,
+                "--file",
+                "-",
+                "up",
+                "--detach",
+                "--no-build",
+                "--wait"
+            ])
+        );
+        let config: Value = serde_json::from_str(plan["input"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            config["services"]["worker"]["ports"][0],
+            format!("127.0.0.1:{port}:{port}")
+        );
+    }
+    assert_eq!(
+        p.invoke(&["deploy", "--env", "unknown"], false),
+        "KS_ASSERT"
+    );
+    for args in [
+        &["deploy", "--env", "../outside"][..],
+        &["deploy", "--env", "staging", "--env", "production"],
+        &["deploy", "--env", "staging", "--plan", "--exec", "docker"],
+        &["deploy", "--env", "staging", "--pass-env", "TOKEN"],
+    ] {
+        assert_eq!(p.invoke(args, false), "KS_COMMAND_USAGE");
+    }
+    assert_eq!(
+        p.invoke(&["deploy", "--env", "staging", "--exec", "docker"], false),
+        "KS_LOCK_MISSING"
+    );
+    let blocked = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&p.0)
+        .env("KSCRIPT_ENV", "prod")
+        .args(["deploy", "--env", "staging", "--plan"])
+        .output()
+        .unwrap();
+    assert!(!blocked.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&blocked.stdout).unwrap()["diagnostics"][0]["code"],
+        "KS_TOOL_ENVIRONMENT"
+    );
+    p.invoke(&["lib", "get", "--omit=dev"], true);
+    p.invoke(&["deploy", "--env", "staging", "--plan"], false);
+    p.invoke(&["lib", "get"], true);
+    fs::write(
+        p.0.join("environments.kscript"),
+        format!("{TARGETS}\necho 'unreviewed'"),
+    )
+    .unwrap();
+    assert_eq!(
+        p.invoke(&["deploy", "--env", "staging"], false),
+        "KS_MODULE_BODY"
+    );
+    fs::write(
+        p.0.join("libraries/kscript-docker/src/index.kscript"),
+        "echo 1",
+    )
+    .unwrap();
+    assert_eq!(
+        p.invoke(&["deploy", "--env", "staging"], false),
+        "KS_LOCK_DRIFT"
+    );
+}
+
+#[test]
+fn arbitrary_project_commands_use_their_own_selector_and_typed_export() {
+    let p = Project::new("command-graph");
+    let lib = p.0.join("local");
+    fs::create_dir_all(lib.join("src")).unwrap();
+    let manifest = json!({"name":"acme/greet","version":"1.0.0","kind":"library","schemaVersion":1,
+        "exports":{".":"src/index.kscript"},"commands":{"greet":{"option":"--user","file":"team.kscript","export":"lookup","handler":"welcome"}}});
+    fs::write(lib.join("kscript.json"), manifest.to_string()).unwrap();
+    fs::write(lib.join("src/index.kscript"),"export interface Member {name: string}\nexport fn welcome(key:string, user: Member): map => {hello:user.name}").unwrap();
+    fs::write(p.0.join("team.kscript"),"import 'acme/greet' as team\nexport fn lookup(name:string):team.Member => {name:name->upper()}").unwrap();
+    p.invoke(&["lib", "add", "./local"], true);
+    assert_eq!(
+        p.invoke(&["greet", "--user", "joan"], true),
+        json!({"hello":"JOAN"})
+    );
+    assert_eq!(
+        p.invoke(&["greet", "--env", "joan"], false),
+        "KS_COMMAND_USAGE"
+    );
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn only_the_named_executable_receives_the_plan_and_explicit_variables() {
+    let p = deployment("apply");
+    let root = p.0.canonicalize().unwrap();
+    let exe = root.join(format!("docker{}", std::env::consts::EXE_SUFFIX));
+    let src = root.join("fixture.rs");
+    fs::write(&src,r#"
+fn main(){
+    use std::{env,fs,io::{self,Read}};
+    let args=env::args().skip(1).collect::<Vec<_>>();
+    assert_eq!(args,["compose","--project-name","staging","--file","-","up","--detach","--no-build","--wait"]);
+    assert!(env::var_os("NEVER_PASS").is_none());
+    let mut data=String::new();
+    io::stdin().read_to_string(&mut data).unwrap();
+    fs::write("received.json",data).unwrap();
+    let token=env::var("SECRET").unwrap();
+    eprintln!("{token}");
+    println!("{token}");
+    if token!="test-credential" {std::process::exit(11)}
+}
+"#).unwrap();
+    assert!(
+        Command::new("rustc")
+            .arg(src)
+            .arg("-o")
+            .arg(&exe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(
+        root.join("environments.kscript"),
+        TARGETS.replace(
+            "docker.target(selected,",
+            "docker.target(selected->env([\"SECRET\"]),",
+        ),
+    )
+    .unwrap();
+    p.invoke(&["lock", "environments.kscript", "--env", "dev"], true);
+    let args = [
+        "deploy",
+        "--env",
+        "staging",
+        "--exec",
+        exe.to_str().unwrap(),
+    ];
+    assert_eq!(p.invoke(&args, false), "KS_GRANT");
+    assert!(!root.join("received.json").exists());
+    let run = |token: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&root)
+            .env("KSCRIPT_HOME", root.join("home"))
+            .env("KSCRIPT_ENV", "ci")
+            .env("SECRET", token)
+            .env("NEVER_PASS", "not-for-the-child")
+            .args(args)
+            .args(["--pass-env", "SECRET"])
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&out.stdout).contains(token));
+        assert!(out.stderr.is_empty());
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(run("test-credential")["result"]["code"], 0);
+    let received = fs::read_to_string(root.join("received.json")).unwrap();
+    assert!(received.contains("${SECRET:?required}") && !received.contains("test-credential"));
+    assert_eq!(
+        run("sensitive-failure")["diagnostics"][0]["code"],
+        "KS_COMMAND_EXIT"
+    );
+}

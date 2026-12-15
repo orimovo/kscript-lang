@@ -1,5 +1,7 @@
 mod backend;
 mod compiler;
+#[cfg(feature = "host")]
+mod connect;
 #[cfg(feature = "debug")]
 mod debug;
 mod domain;
@@ -14,6 +16,8 @@ mod host;
 mod lsp;
 mod modules;
 mod native;
+#[cfg(feature = "host")]
+mod process;
 mod refinement;
 mod runtime;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
@@ -61,7 +65,7 @@ const COMMANDS: &[&str] = &[
 ];
 type Result<T> = std::result::Result<T, Value>;
 fn usage() -> Value {
-    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib add PACKAGE, lib get [--omit=LABEL,...], test [FILE|DIR], ide install, new --app DIR, new --web DIR (host), build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--listen 127.0.0.1:PORT | --listen-public IPV4:PORT] [--serve]."})
+    json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Choose a command. Append --env prod|dev|local|ci. lib add PACKAGE, lib get [--omit=LABEL,...], test [FILE|DIR], ide install, new --app DIR, new --web DIR (host), build FILE --out PATH, complete FILE BYTE_OFFSET, tree FILE [--why PACKAGE] [--locked], run FILE [--gc-stats] [--locked] or run FILE [--read DIR] [--write DIR] [--exec ABSOLUTE_FILE] [--connect IP:PORT] [--listen 127.0.0.1:PORT | --listen-public IPV4:PORT] [--serve]."})
 }
 
 fn host_call(module: &modules::Module) -> bool {
@@ -408,6 +412,17 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         .is_some_and(|s| s.ends_with(".kscript") && !s.starts_with('-'));
     if script {
         args.insert(0, "run".to_owned());
+    }
+    // A project's command can own --env as a target selector. Check the
+    // ambient runtime policy separately and never promote a production CLI.
+    #[cfg(feature = "ide")]
+    if let [name, rest @ ..] = args.as_slice()
+        && name != "ide"
+        && modules::commands::valid(name)
+        && let Some(value) = modules::commands::dispatch(name, rest)?
+    {
+        println!("{}", json!({"schemaVersion":1,"result":value}));
+        return Ok(ExitCode::SUCCESS);
     }
     #[cfg(feature = "testing")]
     let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");

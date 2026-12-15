@@ -50,6 +50,15 @@ impl Project {
         self.write("main.kscript", &format!("{prefix}{suffix}"));
         self.invoke("complete", &[&prefix.len().to_string()], None)
     }
+
+    fn parity(&self, expected: &str) {
+        assert_eq!(self.invoke("run", &["--locked"], None)["output"], expected);
+        let binary = format!("app{}", std::env::consts::EXE_SUFFIX);
+        self.invoke("build", &["--out", &binary, "--locked"], None);
+        let output = Command::new(self.0.join(binary)).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    }
 }
 
 impl Drop for Project {
@@ -101,13 +110,114 @@ fn extensions_compile_to_direct_calls_and_evaluate_the_receiver_once() {
             .unwrap()
             .contains(&json!([0, 3, 4, 1]))
     );
-    let expected = "once\nGOGO!\na hi\n42\nhi";
-    assert_eq!(p.invoke("run", &["--locked"], None)["output"], expected);
-    let binary = format!("app{}", std::env::consts::EXE_SUFFIX);
-    p.invoke("build", &["--out", &binary, "--locked"], None);
-    let output = Command::new(p.0.join(binary)).output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    p.parity("once\nGOGO!\na hi\n42\nhi");
+}
+
+const CONFIG: &str = "
+export interface Setup { name: string }
+export type Id with [int] { min: 1 }
+export enum Mode { dev, prod }
+export fn setup(): Setup => {name: 'dev'}
+export fn withName(self: Setup, name: string): Setup => {name: name}
+export fn label(self: Setup): string => self.name
+export fn labelId(self: Id): int => self + 1
+export fn labelMode(self: Mode): string => self->upper()
+export fn twice(self: int): int => self * 2";
+
+#[test]
+fn named_receivers_preserve_type_identity_and_base_methods() {
+    let p = Project::new(CONFIG);
+    p.write(
+        "main.kscript",
+        &format!(
+            "{IMPORT}echo tools.setup()->withName(name: 'prod')->label()
+             let id: tools.Id = 3
+             echo id->labelId()
+             echo id->twice()
+             echo id->abs()
+             echo tools.Mode.prod->labelMode()"
+        ),
+    );
+    p.invoke("lock", &[], None);
+    p.parity("prod\n4\n6\n3\nPROD");
+}
+
+#[test]
+fn named_extensions_resolve_in_the_defining_module_for_calls_and_completion() {
+    let p = Project::new(CONFIG);
+    p.write(
+        "extra.kscript",
+        "import './tools.kscript' as config
+         export interface Setup { name: string }
+         export enum Mode { dev, prod }
+         export type Id with [int] { min: 1 }
+         export fn display(self: config.Setup): string => self.name
+         export fn label(self: Setup): string => 'extra'",
+    );
+    let imports = format!("{IMPORT}import './extra.kscript' as extra\n");
+    p.write(
+        "main.kscript",
+        &format!(
+            "{imports}let a = tools.setup()
+             let b: extra.Setup = {{name:'dev'}}
+             echo a->display()
+             echo a->label()
+             echo b->label()"
+        ),
+    );
+    assert_eq!(p.invoke("run", &[], None)["output"], "dev\ndev\nextra");
+    for (binding, method) in [
+        ("let x: extra.Setup = {name:'dev'}", "display"),
+        ("let x: extra.Mode = 'dev'", "labelMode"),
+        ("let x: extra.Id = 1", "labelId"),
+        ("let x = {name:'dev'}", "label"),
+        ("let x = 'dev'", "labelMode"),
+        ("let x = 1", "labelId"),
+    ] {
+        let prefix = format!("{imports}{binding}\necho ");
+        let expr = format!("x->{method}()");
+        p.write("main.kscript", &format!("{prefix}{expr}"));
+        let error = p.invoke("check", &[], Some("KS_METHOD"));
+        assert_eq!(error["start"], prefix.len());
+        assert_eq!(error["end"], prefix.len() + expr.len());
+        let completion = p.complete(&format!("{prefix}x->{method}▏"));
+        assert_eq!(completion["items"], json!([]), "{binding}");
+    }
+    for (tail, items) in [
+        ("let a = tools.setup(); echo a->disp▏", json!(["display()"])),
+        ("fn f(x: tools.Setup) => x->withName(▏", json!(["name: "])),
+        ("fn f(x: extra.Setup) => x->withName(▏", json!([])),
+        ("fn f(x: Setup) => x->withN▏", json!([])),
+        ("fn f(x: tools.Mode) => x->label▏", json!(["labelMode()"])),
+        ("fn f(x: tools.Id) => x->label▏", json!(["labelId()"])),
+        ("fn f(x: tools.Id) => x->twi▏", json!(["twice()"])),
+    ] {
+        assert_eq!(
+            p.complete(&format!("{imports}{tail}"))["items"],
+            items,
+            "{tail}"
+        );
+    }
+}
+
+#[test]
+fn named_extensions_cannot_override_other_visible_methods() {
+    let p = Project::new(CONFIG);
+    p.write(
+        "extra.kscript",
+        "import './tools.kscript' as config
+         export fn label(self: config.Setup): string => 'extra'
+         export fn twice(self: config.Id): int => 42
+         export fn abs(self: config.Id): int => 42",
+    );
+    let prefix = format!(
+        "{IMPORT}import './extra.kscript' as extra\nlet a = tools.setup()\nlet n: tools.Id = 1\necho "
+    );
+    for expr in ["a->label", "n->twice", "n->abs"] {
+        p.write("main.kscript", &format!("{prefix}{expr}()"));
+        p.invoke("check", &[], Some("KS_METHOD_AMBIGUOUS"));
+        assert_eq!(p.complete(&format!("{prefix}{expr}▏"))["items"], json!([]));
+    }
 }
 
 #[test]

@@ -86,3 +86,11 @@ Use `kscript` for the installed command. The release workflow builds separate ar
 
 - Source packages, test cases and the VS Code client belong to kscript-libraries. The library build produces a reproducible VSIX. Keep it out of Git and out of the CLI. Package it only with developer tools. Verify the archive against the reviewed digest in CI and before invoking the editor and never let a project replace the executable used to install extensions.
 - Keep every new host operation gated in both the VM and generated programs. The persistent listener needs a fresh per-request budget even after a disconnected client. Exercise the actual application with `tests/web.py`. The debugger rejects programs that require host operations.
+
+### PROVIDERS-2 · Compiler and packages · 15 December 2026
+
+Named extension dispatch now checks the receiver declaration. `cargo test --locked --features host,ide,debug,mcp --test commands --test extensions` verifies the provider chain, CLI registration and a child executable with explicitly selected variables. Review [the project entry](examples/deploy/environments.kscript) before running any real deployment. Deployment tests use a disposable stand-in. The Docker handler belongs in the upstream library. Keep the command host independent of provider names.
+
+### IDE-2 · Distribution · 15 December 2026
+
+The [library build](https://github.com/orimovo/kscript-libraries/actions/runs/49614539612) discovers `ci/build.sh` in each package. The IDE build matched the pinned SHA-256. Run `python3 -B tools/builds.py ide --output target/editor` in the libraries checkout. Copy the verified result into the language checkout's ignored target directory for local packaging. A production install contains no VSIX. The Windows bootstrap now uses the system SHA-256 implementation.

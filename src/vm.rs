@@ -242,7 +242,9 @@ impl Program {
                     pop!().binary(&strings[k], right)?
                 }
                 Handle(k) => Val::Handle(strings[k].to_string()),
-                Refine(k, nullable, choice) => self.rules[k].check(pop!(), nullable, choice)?,
+                Refine(k, nullable, choice) => {
+                    self.rules[k].check(pop!(), nullable, choice, &self.rules)?
+                }
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
                 Cast(k) => {
                     let val = pop!();

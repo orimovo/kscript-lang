@@ -1,8 +1,8 @@
 // Resolve modules, calls and lexical slots once. VM instructions never search package names.
 use crate::{
     modules::Module,
-    refinement::Rule,
-    syntax::{Arg, E, Expr, Function, S, Stmt},
+    refinement::{Rule, rule_id},
+    syntax::{Arg, E, Expr, Function, Refinement, S, Stmt},
     values::{FIELDS, TYPES, Val},
     vm::{Body, Fault, Op, Program},
 };
@@ -60,7 +60,9 @@ pub(crate) enum Extension<'a> {
     Conflict(&'a str, &'a str),
 }
 pub(crate) fn extensions<'a>(
+    graph: &[Module],
     kind: &str,
+    actual: Option<&Refinement>,
     candidates: impl Iterator<Item = (&'a str, usize, &'a Function)>,
 ) -> BTreeMap<&'a str, Extension<'a>> {
     let mut methods = BTreeMap::new();
@@ -73,8 +75,19 @@ pub(crate) fn extensions<'a>(
             || p.group.is_some()
             || p.ty == "any"
             || p.ty.contains(['?', '|'])
-            || !accepts_receiver(ty(&p.ty), kind)
         {
+            continue;
+        }
+        // A named receiver keeps its base operations. An extension on a
+        // declared type must resolve to that same declaration in this graph.
+        let matches = if known(&p.ty) {
+            accepts_receiver(ty(&p.ty), kind)
+        } else {
+            actual.is_some_and(|rule| {
+                declaration(graph, owner, &p.ty).is_some_and(|d| std::ptr::eq(d, rule))
+            })
+        };
+        if !matches {
             continue;
         }
         let name = f.name.as_str();
@@ -206,6 +219,7 @@ struct Context<'a> {
     functions: Vec<(usize, &'a Function)>,
     names: Vec<HashMap<&'a str, usize>>,
     type_ids: Vec<HashMap<&'a str, usize>>,
+    declarations: Vec<&'a Refinement>,
     program: Program,
     strings: HashMap<std::rc::Rc<str>, usize>,
 }
@@ -225,11 +239,14 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
     literal(e, blocks)
 }
 
-fn make_rule(decl: &crate::syntax::Refinement, at: Span, blocks: &Blocks<'_>) -> Result<Rule> {
+fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
+    let blocks = &cx.blocks[owner];
     let base = match decl.base.as_str() {
         "int" => "int",
         "handle" => "handle",
         "string" => "string",
+        "enum" if !decl.members.is_empty() => "string",
+        "interface" if !decl.members.is_empty() => "map",
         _ => return Err(err("KS_TYPE", at, "Expected int, handle or string")),
     };
     if decl.min.zip(decl.max).is_some_and(|(min, max)| min > max)
@@ -243,7 +260,18 @@ fn make_rule(decl: &crate::syntax::Refinement, at: Span, blocks: &Blocks<'_>) ->
         max: decl.max,
         text: vec![],
         numbers: vec![],
+        variants: vec![],
+        fields: BTreeMap::new(),
     };
+    for (key, kind) in &decl.members {
+        if decl.base == "enum" {
+            rule.variants.push(key.clone());
+        } else {
+            let field = cx.checked_type(owner, kind, at)?;
+            rule.fields.insert(key.clone(), field);
+        }
+    }
+    rule.variants.sort_unstable();
     for item in &decl.forbidden {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal exclusion"))?
@@ -263,25 +291,141 @@ fn make_rule(decl: &crate::syntax::Refinement, at: Span, blocks: &Blocks<'_>) ->
     Ok(rule)
 }
 
-pub(crate) struct Declarations<'a> {
-    blocks: Blocks<'a>,
-    names: HashMap<&'a str, usize>,
-    rules: BTreeMap<&'a str, Rule>,
+// Qualified names follow one direct import. Only exported declarations
+// cross that boundary. The editor can use the same lookup on a partial AST.
+fn type_owner<'a>(graph: &[Module], owner: usize, kind: &'a str) -> Option<(usize, &'a str)> {
+    let name = kind.trim_end_matches('?');
+    match name.split_once('.') {
+        Some((alias, name)) => Some((*graph[owner].imports.get(alias)?, name)),
+        None => Some((owner, name)),
+    }
 }
 
-// Internal IDs cannot be written in a source type name. Only identical IDs
-// prove that a value already passed the checks in its defining module.
-fn rule_id(t: &str) -> Option<usize> {
-    t.trim_end_matches('?').strip_prefix('#')?.parse().ok()
+pub(crate) fn declaration<'a>(
+    graph: &'a [Module],
+    owner: usize,
+    kind: &str,
+) -> Option<&'a Refinement> {
+    let (module, name) = type_owner(graph, owner, kind)?;
+    graph[module]
+        .stmts
+        .iter()
+        .find_map(|stmt| match &stmt.kind {
+            S::Type(decl) if decl.name == name && (owner == module || decl.export) => Some(decl),
+            _ => None,
+        })
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    fn new(modules: &'a [Module], first: usize) -> Result<Self> {
+        let mut cx = Self {
+            modules,
+            functions: vec![],
+            blocks: vec![],
+            names: vec![],
+            type_ids: vec![HashMap::new(); modules.len()],
+            declarations: vec![],
+            program: Program::default(),
+            strings: HashMap::new(),
+        };
+        // Assign stable IDs before binding fields, defaults or signatures.
+        // A record can mention a later declaration or an imported enum.
+        let mut rules = Vec::new();
+        for (owner, module) in modules.iter().enumerate() {
+            cx.blocks.push(
+                module
+                    .imports
+                    .iter()
+                    .filter_map(|(alias, &m)| docblock(&modules[m]).map(|_| (alias.as_str(), m)))
+                    .collect(),
+            );
+            if owner < first {
+                continue;
+            }
+            let mut local = BTreeMap::new();
+            for stmt in &module.stmts {
+                let S::Type(decl) = &stmt.kind else { continue };
+                let name = decl.name.as_str();
+                let at = (stmt.start, stmt.end);
+                if known(name)
+                    || module.imports.contains_key(name)
+                    || local.insert(name, (decl, at)).is_some()
+                {
+                    return Err(in_module(
+                        module,
+                        err("KS_DUPLICATE", at, "Duplicate or reserved type"),
+                    ));
+                }
+            }
+            for (name, (decl, at)) in local {
+                cx.type_ids[owner].insert(name, rules.len());
+                cx.declarations.push(decl);
+                rules.push((owner, decl, at));
+            }
+        }
+        for (owner, decl, at) in rules {
+            let rule =
+                make_rule(&cx, owner, decl, at).map_err(|e| in_module(&modules[owner], e))?;
+            cx.program.rules.push(rule);
+        }
+        Ok(cx)
+    }
+    fn lookup(&self, owner: usize, t: &str) -> Option<usize> {
+        let (module, name) = type_owner(self.modules, owner, t)?;
+        let id = *self.type_ids[module].get(name)?;
+        (owner == module || self.declarations[id].export).then_some(id)
+    }
     fn resolve(&self, owner: usize, t: &str) -> String {
-        let name = t.trim_end_matches('?');
-        if let Some(id) = self.type_ids[owner].get(name) {
+        if let Some(id) = self.lookup(owner, t) {
             return format!("#{id}{}", if t.ends_with('?') { "?" } else { "" });
         }
         ty(t).to_owned()
+    }
+    fn checked_type(&self, owner: usize, t: &str, at: Span) -> Result<String> {
+        let resolved = self.resolve(owner, t);
+        if !known(&resolved) && rule_id(&resolved).is_none() {
+            return Err(err("KS_TYPE", at, "Unknown or private type"));
+        }
+        Ok(resolved)
+    }
+    fn enum_member(&self, owner: usize, e: &Expr) -> Result<Option<usize>> {
+        let E::Property(target, member, false) = &e.kind else {
+            return Ok(None);
+        };
+        let id = match &target.kind {
+            E::Name(name) => self.lookup(owner, name),
+            E::Property(alias, name, false) => {
+                let E::Name(alias) = &alias.kind else {
+                    return Ok(None);
+                };
+                let Some(&module) = self.modules[owner].imports.get(alias) else {
+                    return Ok(None);
+                };
+                let id = self.type_ids[module].get(name.as_str()).copied();
+                if id.is_some_and(|id| !self.declarations[id].export) {
+                    return Err(err(
+                        "KS_PRIVATE",
+                        span(target),
+                        "Type is private to its module",
+                    ));
+                }
+                id
+            }
+            _ => None,
+        };
+        let Some(id) = id else { return Ok(None) };
+        let rule = &self.program.rules[id];
+        if rule.variants.is_empty() {
+            return Ok(None);
+        }
+        if rule.variants.binary_search(member).is_err() {
+            return Err(err(
+                "KS_ENUM",
+                (e.end - member.len(), e.end),
+                "Unknown enum member",
+            ));
+        }
+        Ok(Some(id))
     }
     fn underlying<'s>(&self, t: &'s str) -> std::borrow::Cow<'s, str> {
         if let Some(id) = rule_id(t) {
@@ -296,75 +440,72 @@ impl Context<'_> {
     }
 }
 
-// Validate each declaration before any caller binds arguments or emits
-// defaults. Completion uses the same checks without compiling function bodies.
-pub(crate) fn signatures(
-    graph: &[Module],
-    owner: usize,
-    first_id: usize,
-) -> Result<Declarations<'_>> {
-    let module = &graph[owner];
-    let blocks = module
-        .imports
-        .iter()
-        .filter_map(|(alias, &m)| docblock(&graph[m]).map(|_| (alias.as_str(), m)))
-        .collect();
-    let mut rules = BTreeMap::new();
-    for stmt in &module.stmts {
-        if let S::Type(decl) = &stmt.kind {
+// Validate the dependencies even while a local editor buffer is incomplete.
+pub(crate) fn signatures(graph: &[Module]) -> Result<()> {
+    let cx = Context::new(graph, 1)?;
+    for owner in 1..graph.len() {
+        cx.signatures(owner)?;
+    }
+    Ok(())
+}
+
+impl<'a> Context<'a> {
+    fn signatures(&self, owner: usize) -> Result<HashMap<&'a str, usize>> {
+        let module = &self.modules[owner];
+        let first_id = self.functions.len() + 1;
+        let blocks = &self.blocks[owner];
+        let mut names = HashMap::new();
+        for stmt in &module.stmts {
+            let S::Fn(function) = &stmt.kind else {
+                continue;
+            };
             let at = (stmt.start, stmt.end);
-            let name = decl.name.as_str();
-            if known(name) || module.imports.contains_key(name) || rules.contains_key(name) {
-                return Err(err("KS_DUPLICATE", at, "Duplicate or reserved type"));
+            let name = function.name.as_str();
+            if names.insert(name, first_id + names.len()).is_some()
+                || module.imports.contains_key(name)
+                || name == "assert"
+            {
+                return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
             }
-            rules.insert(name, make_rule(decl, at, &blocks)?);
-        }
-    }
-    let recognized = |t: &str| known(t) || rules.contains_key(t.trim_end_matches('?'));
-    let mut names = HashMap::new();
-    for stmt in &module.stmts {
-        let S::Fn(function) = &stmt.kind else {
-            continue;
-        };
-        let at = (stmt.start, stmt.end);
-        let name = function.name.as_str();
-        if names.insert(name, first_id + names.len()).is_some()
-            || module.imports.contains_key(name)
-            || name == "assert"
-        {
-            return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
-        }
-        if function.result.as_deref().is_some_and(|t| !recognized(t)) {
-            return Err(err("KS_TYPE", at, "Unknown result type"));
-        }
-        let mut parameters = HashSet::new();
-        for p in &function.params {
-            let at = (p.start, p.end);
-            if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
-                return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
+            if let Some(t) = &function.result {
+                self.checked_type(owner, t, at)?;
             }
-            if !recognized(&p.ty) {
-                return Err(err("KS_TYPE", at, "Unknown parameter type"));
-            }
-            if let Some(default) = &p.default {
-                if p.group.is_some() {
-                    return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
+            let mut parameters = HashSet::new();
+            for p in &function.params {
+                let at = (p.start, p.end);
+                if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
+                    return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
                 }
-                rule_literal(default, &blocks)
-                    .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
-                    .and_then(|v| match rules.get(p.ty.trim_end_matches('?')) {
-                        Some(rule) => rule.check(v, p.ty.ends_with('?'), false),
-                        None => v.coerce(ty(&p.ty)),
-                    })
-                    .map_err(|code| err(&code, span(default), "Invalid default"))?;
+                let expected = self.checked_type(owner, &p.ty, at)?;
+                if let Some(default) = &p.default {
+                    if p.group.is_some() {
+                        return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
+                    }
+                    let literal = if let E::Property(_, member, _) = &default.kind
+                        && self.enum_member(owner, default)?.is_some()
+                    {
+                        Ok(Val::Str(member.as_str().into()))
+                    } else {
+                        rule_literal(default, blocks).ok_or_else(|| {
+                            err("KS_DEFAULT", span(default), "Expected a literal default")
+                        })?
+                    };
+                    literal
+                        .and_then(|v| match rule_id(&expected) {
+                            Some(id) => self.program.rules[id].check(
+                                v,
+                                expected.ends_with('?'),
+                                false,
+                                &self.program.rules,
+                            ),
+                            None => v.coerce(&expected),
+                        })
+                        .map_err(|code| err(&code, span(default), "Invalid default"))?;
+                }
             }
         }
+        Ok(names)
     }
-    Ok(Declarations {
-        names,
-        rules,
-        blocks,
-    })
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
@@ -429,42 +570,136 @@ pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
     Ok(compiled.program)
 }
 
+/// Call handler(selector, project_export(selector)) in one checked graph.
+/// The option value travels through a VM slot, never through source text.
+#[cfg(feature = "ide")]
+pub(crate) fn compile_command(
+    modules: &[Module],
+    owner: usize,
+    export: &str,
+    handler: &str,
+) -> Result<Program> {
+    if modules[0]
+        .stmts
+        .iter()
+        .any(|s| !matches!(s.kind, S::Import { .. } | S::Fn(_) | S::Type(_)))
+    {
+        return Err(err(
+            "KS_MODULE_BODY",
+            (0, 0),
+            "A command input may contain only imports, types and functions",
+        ));
+    }
+    let compiled = compile_with_root(
+        modules,
+        #[cfg(feature = "debug")]
+        None,
+        |c| {
+            let function = |module: usize, name: &str, arity: usize| {
+                let id = *c.cx.names[module].get(name).ok_or_else(|| {
+                    err("KS_CALL", c.at, &format!("Missing command export {name}"))
+                })?;
+                let f = c.cx.functions[id - 1].1;
+                if !f.export
+                    || f.result.is_none()
+                    || f.params.len() != arity
+                    || ty(&f.params[0].ty) != "string"
+                    || f.params
+                        .iter()
+                        .any(|p| p.default.is_some() || p.optional || p.group.is_some())
+                {
+                    return Err(err(
+                        "KS_SIGNATURE",
+                        c.at,
+                        "Expected a public typed command export with a string selector",
+                    ));
+                }
+                Ok((id, f))
+            };
+            let (config, f) = function(0, export, 1)?;
+            let (command, g) = function(owner, handler, 2)?;
+            let slot = c.slot()?;
+            c.emit(Op::Load(slot));
+            c.emit(Op::Load(slot));
+            let layout = c.layout(vec![0]);
+            c.emit(Op::Call(config, layout));
+            c.cast(
+                &c.cx.resolve(0, f.result.as_ref().unwrap()),
+                &c.cx.resolve(owner, &g.params[1].ty),
+                None,
+            )?;
+            let layout = c.layout(vec![0, 1]);
+            c.emit(Op::Call(command, layout));
+            c.emit(Op::Halt);
+            Ok(())
+        },
+    )?;
+    for op in compiled.program.bodies.iter().flat_map(|body| &body.ops) {
+        match op {
+            Op::Echo => {
+                return Err(err(
+                    "KS_OUTPUT",
+                    (0, 0),
+                    "A command plan cannot print output",
+                ));
+            }
+            #[cfg(feature = "host")]
+            Op::Host(_) => {
+                return Err(err(
+                    "KS_GRANT",
+                    (0, 0),
+                    "A command plan cannot perform host operations",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(compiled.program)
+}
+
 fn compile_with_root(
     modules: &[Module],
     #[cfg(feature = "debug")] mut debug: Option<&mut Vec<DebugInfo>>,
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
-    let mut cx = Context {
-        modules,
-        functions: vec![],
-        blocks: vec![],
-        names: vec![],
-        type_ids: vec![],
-        program: Program::default(),
-        strings: HashMap::new(),
-    };
+    let mut cx = Context::new(modules, 0)?;
     let mut symbols = vec![];
-    let mut types = vec![];
+    let mut types = vec![Value::Null; cx.program.rules.len()];
     for (m, module) in modules.iter().enumerate() {
-        let Declarations {
-            names,
-            rules,
-            blocks,
-        } = signatures(modules, m, cx.functions.len() + 1).map_err(|e| in_module(module, e))?;
-        cx.blocks.push(blocks);
-        let mut ids = HashMap::new();
-        for (name, rule) in rules {
-            let id = cx.program.rules.len();
-            ids.insert(name, id);
-            let forbidden = if rule.base == "int" {
-                json!(rule.numbers)
-            } else {
-                json!(rule.text)
-            };
-            types.push(json!({"id":id,"module":m,"name":name,"base":rule.base,"min":rule.min,"max":rule.max,"not":forbidden}));
-            cx.program.rules.push(rule);
+        let names = cx.signatures(m).map_err(|e| in_module(module, e))?;
+        for (&name, &id) in &cx.type_ids[m] {
+            let rule = &cx.program.rules[id];
+            let decl = cx.declarations[id];
+            let mut descriptor =
+                json!({"id":id,"module":m,"name":name,"exported":decl.export,"base":rule.base});
+            match decl.base.as_str() {
+                "enum" => {
+                    descriptor["kind"] = json!("enum");
+                    descriptor["members"] =
+                        json!(decl.members.iter().map(|(k, _)| k).collect::<Vec<_>>());
+                }
+                "interface" => {
+                    descriptor["kind"] = json!("interface");
+                    descriptor["fields"] = json!(
+                        decl.members
+                            .iter()
+                            .map(|(k, v)| (k, v))
+                            .collect::<BTreeMap<_, _>>()
+                    );
+                }
+                _ => {
+                    descriptor["kind"] = json!("type");
+                    descriptor["min"] = json!(rule.min);
+                    descriptor["max"] = json!(rule.max);
+                    descriptor["not"] = if rule.base == "int" {
+                        json!(rule.numbers)
+                    } else {
+                        json!(rule.text)
+                    };
+                }
+            }
+            types[id] = descriptor;
         }
-        cx.type_ids.push(ids);
         for s in &module.stmts {
             if let S::Fn(function) = &s.kind {
                 let name = function.name.as_str();
@@ -681,12 +916,20 @@ impl Compiler<'_, '_> {
             }
             let nullable = expected.ends_with('?');
             let rule = &self.cx.program.rules[id];
-            if let Some(lit) = value.and_then(|e| rule_literal(e, self.blocks())) {
-                let checked =
-                    lit.and_then(|v| rule.check(v, nullable, choice))
-                        .map_err(|code| {
-                            err(&code, where_, "Value does not satisfy the declared type")
-                        })?;
+            let literal = if let Some(e) = value
+                && let E::Property(_, member, _) = &e.kind
+                && self.enum_member(e)?.is_some()
+            {
+                Some(Ok(Val::Str(member.as_str().into())))
+            } else {
+                value.and_then(|e| rule_literal(e, self.blocks()))
+            };
+            if let Some(lit) = literal {
+                let checked = lit
+                    .and_then(|v| rule.check(v, nullable, choice, &self.cx.program.rules))
+                    .map_err(|code| {
+                        err(&code, where_, "Value does not satisfy the declared type")
+                    })?;
                 // Store the validated representation, including conversions
                 // where the source literal has a different base type.
                 let op = match checked {
@@ -708,7 +951,8 @@ impl Compiler<'_, '_> {
             if !compatible {
                 return Err(err("KS_TYPE", where_, "Incompatible refinement base"));
             }
-            self.emit(Op::Refine(id, nullable, choice));
+            let pc = self.emit(Op::Refine(id, nullable, choice));
+            self.spans[pc] = where_;
             return Ok(());
         }
         let expected = ty(expected);
@@ -834,18 +1078,21 @@ impl Compiler<'_, '_> {
                     ty: declared,
                     value,
                 } => {
-                    if mode == "const" && !constant(value, self.blocks()) {
+                    if mode == "const" && !self.constant(value) {
                         return Err(err(
                             "KS_CONST",
                             span(value),
                             "Constant requires a pure constant expression",
                         ));
                     }
-                    let actual = self.expr(value)?;
-                    let kind = self
-                        .cx
-                        .resolve(self.module, declared.as_deref().unwrap_or(&actual));
-                    self.cast(&actual, &kind, Some(value))?;
+                    let kind = if let Some(declared) = declared {
+                        let expected = self.cx.checked_type(self.module, declared, self.at)?;
+                        let actual = self.expr_for(value, &expected)?;
+                        self.cast(&actual, &expected, Some(value))?;
+                        expected
+                    } else {
+                        self.expr(value)?
+                    };
                     let slot = self.declare(name, kind, mode == "var")?;
                     self.emit(Op::Store(slot));
                 }
@@ -859,7 +1106,7 @@ impl Compiler<'_, '_> {
                         ));
                     }
                     let actual = if op == "=" {
-                        self.expr(value)?
+                        self.expr_for(value, &b.kind)?
                     } else {
                         self.emit(Op::Load(b.slot));
                         let rhs = self.expr(value)?;
@@ -872,14 +1119,15 @@ impl Compiler<'_, '_> {
                     let f = self
                         .function
                         .ok_or_else(|| err("KS_RETURN", self.at, "Return outside a function"))?;
+                    let expected = f.result.as_ref().map(|t| self.cx.resolve(self.module, t));
                     let actual = if let Some(e) = v {
-                        self.expr(e)?
+                        self.expr_for(e, expected.as_deref().unwrap_or("any"))?
                     } else {
                         self.emit(Op::Null);
                         "null".into()
                     };
-                    if let Some(t) = &f.result {
-                        self.cast(&actual, &self.cx.resolve(self.module, t), v.as_ref())?
+                    if let Some(t) = expected {
+                        self.cast(&actual, &t, v.as_ref())?
                     }
                     self.emit(Op::Return);
                 }
@@ -1052,6 +1300,75 @@ impl Compiler<'_, '_> {
         };
         Ok(t.into())
     }
+    // Check map literals in source order, while their field expressions
+    // still have types and spans. Only nonliteral maps need a whole-map check.
+    fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
+        if let E::Map(items) = &e.kind
+            && let Some(id) = rule_id(expected)
+            && self.cx.program.rules[id].base == "map"
+        {
+            let saved = self.at;
+            self.at = span(e);
+            self.map(items, Some(id))?;
+            self.at = saved;
+            return Ok(format!("#{id}"));
+        }
+        self.expr(e)
+    }
+    fn map(&mut self, items: &[(String, Expr)], interface: Option<usize>) -> Result<()> {
+        let mut keys = HashSet::new();
+        if items.len() > 10000 {
+            return Err(err("KS_LIMIT", self.at, "Too many keys"));
+        }
+        for (key, item) in items {
+            if !keys.insert(key) {
+                return Err(err("KS_DUPLICATE", span(item), "Duplicate map key"));
+            }
+            let k = self.key(key);
+            self.emit(Op::String(k));
+            if let Some(kind) =
+                interface.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned())
+            {
+                let actual = self.expr_for(item, &kind)?;
+                self.cast(&actual, &kind, Some(item))?;
+            } else {
+                self.expr(item)?;
+            }
+        }
+        if let Some(id) = interface
+            && let Some(missing) = self.cx.program.rules[id]
+                .fields
+                .keys()
+                .find(|k| !keys.contains(*k))
+        {
+            return Err(err(
+                "KS_FIELD",
+                self.at,
+                &format!("Missing required field {missing}"),
+            ));
+        }
+        self.emit(Op::Map(items.len()));
+        Ok(())
+    }
+    fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
+        if let E::Property(receiver, _, _) = &e.kind
+            && let E::Name(local) = &receiver.kind
+            && self.scopes.iter().any(|scope| scope.contains_key(local))
+        {
+            return Ok(None);
+        }
+        self.cx.enum_member(self.module, e)
+    }
+    fn constant(&self, e: &Expr) -> bool {
+        match &e.kind {
+            E::Unary(_, v) => self.constant(v),
+            E::Binary(a, _, b) => self.constant(a) && self.constant(b),
+            E::List(items) | E::Interpolate(items) => items.iter().all(|e| self.constant(e)),
+            E::Map(items) => items.iter().all(|(_, v)| self.constant(v)),
+            E::Property(..) => !matches!(self.enum_member(e), Ok(None)),
+            _ => literal(e, self.blocks()).is_some(),
+        }
+    }
     fn expr(&mut self, e: &Expr) -> Result<String> {
         let saved = self.at;
         self.at = span(e);
@@ -1116,19 +1433,7 @@ impl Compiler<'_, '_> {
                 }
             }
             E::Map(items) => {
-                let mut keys = HashSet::new();
-                if items.len() > 10000 {
-                    return Err(err("KS_LIMIT", self.at, "Too many keys"));
-                }
-                for (key, item) in items {
-                    if !keys.insert(key) {
-                        return Err(err("KS_DUPLICATE", span(item), "Duplicate map key"));
-                    }
-                    let k = self.key(key);
-                    self.emit(Op::String(k));
-                    self.expr(item)?;
-                }
-                self.emit(Op::Map(items.len()));
+                self.map(items, None)?;
                 "map"
             }
             E::Unary(op, a) => {
@@ -1192,6 +1497,10 @@ impl Compiler<'_, '_> {
             }
             E::Property(v, name, optional) => {
                 let key = self.key(name);
+                if let Some(id) = self.enum_member(e)? {
+                    self.emit(Op::String(key));
+                    return Ok(format!("#{id}"));
+                }
                 let t = if let E::Name(local) = &v.kind {
                     let field = self.at;
                     self.at = span(v);
@@ -1210,6 +1519,25 @@ impl Compiler<'_, '_> {
                         self.at,
                         "Use ?. when reading a nullable value",
                     ));
+                }
+                if let Some(id) = rule_id(&t)
+                    && self.cx.program.rules[id].base == "map"
+                {
+                    let mut kind = self.cx.program.rules[id]
+                        .fields
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| {
+                            err(
+                                "KS_FIELD",
+                                (e.end - name.len(), e.end),
+                                "Unknown interface field",
+                            )
+                        })?;
+                    if *optional && t.ends_with('?') && !kind.ends_with('?') {
+                        kind.push('?');
+                    }
+                    return Ok(kind);
                 }
                 let underlying = self.cx.underlying(&t);
                 let base = receiver(&underlying);
@@ -1236,7 +1564,8 @@ impl Compiler<'_, '_> {
                     let id = *self.cx.names[owner].get(name.as_str())?;
                     Some((alias.as_str(), owner, self.cx.functions[id - 1].1))
                 });
-                match extensions(&base, candidates).get(name.as_str()) {
+                let rule = rule_id(&t).map(|id| self.cx.declarations[id]);
+                match extensions(self.cx.modules, &base, rule, candidates).get(name.as_str()) {
                     Some(Extension::Conflict(first, second)) => {
                         return Err(err(
                             "KS_METHOD_AMBIGUOUS",
@@ -1315,6 +1644,8 @@ impl Compiler<'_, '_> {
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
+                    "hostExchange" => (2, "string"),
+                    "hostProcess" => (1, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostSend" => (1, "bool"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
@@ -1456,18 +1787,20 @@ impl Compiler<'_, '_> {
             } else if let Some((_, b)) = flag {
                 self.emit(Op::Bool(b));
             } else {
-                let actual = self.expr(&arg.value)?;
-                let expected = if (p.optional || p.group.is_some()) && !p.ty.ends_with('?') {
+                let expected = if (p.optional && p.default.is_none() || p.group.is_some())
+                    && !p.ty.ends_with('?')
+                {
                     format!("{}?", p.ty)
                 } else {
                     p.ty.clone()
                 };
+                let expected = self.cx.resolve(owner, &expected);
+                let actual = self.expr_for(&arg.value, &expected)?;
                 // A computed false is absent even when the choice expects a
                 // non-boolean value. Keep literal type errors at compile time.
                 let may_be_false = actual
                     .split('|')
                     .any(|part| matches!(part.trim_end_matches('?'), "any" | "bool"));
-                let expected = self.cx.resolve(owner, &expected);
                 if rule_id(&expected).is_some() {
                     self.cast_argument(&actual, &expected, Some(&arg.value), p.group.is_some())?;
                 } else if p.group.is_some()
@@ -1492,6 +1825,19 @@ impl Compiler<'_, '_> {
             if let Some(d) = &p.default {
                 // The declaration was checked in its own file. Instructions
                 // inserted here belong to the caller's whole call expression.
+                // Lower a checked enum member as text so a caller's local
+                // with the same name cannot shadow the defining enum.
+                let member;
+                let d = if let E::Property(_, name, _) = &d.kind {
+                    member = Expr {
+                        kind: E::Str(name.clone()),
+                        start: d.start,
+                        end: d.end,
+                    };
+                    &member
+                } else {
+                    d
+                };
                 // A plain fence in the default cannot bind a caller's import.
                 let caller = std::mem::replace(&mut self.module, owner);
                 let t = self.expression(d)?;
@@ -1513,13 +1859,4 @@ fn returns(stmts: &[Stmt]) -> bool {
         S::If(_, a, b) => returns(a) && returns(b),
         _ => false,
     })
-}
-fn constant(e: &Expr, blocks: &Blocks<'_>) -> bool {
-    match &e.kind {
-        E::Unary(_, v) => constant(v, blocks),
-        E::Binary(a, _, b) => constant(a, blocks) && constant(b, blocks),
-        E::List(items) | E::Interpolate(items) => items.iter().all(|e| constant(e, blocks)),
-        E::Map(items) => items.iter().all(|(_, v)| constant(v, blocks)),
-        _ => literal(e, blocks).is_some(),
-    }
 }

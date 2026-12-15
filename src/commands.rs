@@ -4,6 +4,10 @@ use super::*;
 use crate::{embedded::Handler, stdio, version::Version};
 use std::{env, io::Write, process::Command};
 
+#[path = "project_command.rs"]
+mod project;
+pub(crate) use project::dispatch;
+
 const IDE: &str = "kscript/ide";
 const VSIX_HASH: &str = include_str!("../tools/ide.sha256");
 const IDE_MANIFEST: &str = include_str!("../libraries/kscript-ide/kscript.json");
@@ -24,8 +28,7 @@ fn permitted(version: &str, selector: &str) -> Result<bool> {
             if let Ok(exact) = Version::parse(selector) {
                 return Ok(v.text == exact.text);
             }
-            let matches = v.satisfies(selector).map_err(|_| bad())?;
-            Ok(matches && (v.pre.is_empty() || selector.contains('-')))
+            v.satisfies_package(selector).map_err(|_| bad())
         }
     }
 }
@@ -71,6 +74,12 @@ fn catalog(name: &str) -> Option<(&'static str, &'static str)> {
         }
     }
     packages!(
+        "docker",
+        "graph",
+        "mask",
+        "net",
+        "redis",
+        "process",
         "test",
         "latex",
         "html",
@@ -84,7 +93,7 @@ fn catalog(name: &str) -> Option<(&'static str, &'static str)> {
 
 // Copy the reviewed package without fetching a repository or running any hook.
 // Existing files and existing dependency declarations are never overwritten.
-fn dependency(name: &str, manifest: &str, source: &str) -> Result<()> {
+fn dependency(name: &str, files: Option<(&str, &str)>) -> Result<()> {
     let root = Path::new(".");
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(false)?.into_iter().collect();
@@ -102,38 +111,46 @@ fn dependency(name: &str, manifest: &str, source: &str) -> Result<()> {
             "Review the existing dependency or local package before changing versions",
         )
     };
-    if app
-        .dependencies
-        .get(name)
-        .is_some_and(|dep| dep.path.as_deref() != Some(&relative))
-    {
+    let existing = app.dependencies.get(name);
+    if existing.is_some_and(|dep| dep.path.as_ref() != files.map(|_| &relative)) {
         return Err(mismatch());
     }
-    let libs = dir(root, "libraries")?;
-    let package = libs.join(&slug);
-    if package.try_exists().map_err(|_| denied())? {
-        if !regular(&package)?.is_dir()
-            || !regular(&package.join("src"))?.is_dir()
-            || read(&package.join(MANIFEST), &mut 65536)? != manifest
-            || read(&package.join("src/index.kscript"), &mut (4 * 1024 * 1024))? != source
-        {
-            return Err(mismatch());
+    let declaration = if let Some((manifest, source)) = files {
+        let libs = dir(root, "libraries")?;
+        let package = libs.join(&slug);
+        if package.try_exists().map_err(|_| denied())? {
+            if !regular(&package)?.is_dir()
+                || !regular(&package.join("src"))?.is_dir()
+                || read(&package.join(MANIFEST), &mut 65536)? != manifest
+                || read(&package.join("src/index.kscript"), &mut (4 * 1024 * 1024))? != source
+            {
+                return Err(mismatch());
+            }
+        } else {
+            let stage = dir(&libs, &format!(".add-{}", std::process::id()))?;
+            let temp = stage.join(&slug);
+            fs::create_dir(&temp).map_err(|_| denied())?;
+            store(&temp.join(MANIFEST), manifest.as_bytes())?;
+            store(&dir(&temp, "src")?.join("index.kscript"), source.as_bytes())?;
+            fs::rename(&temp, &package).map_err(|_| denied())?;
+            let _ = fs::remove_dir(&stage);
         }
-    } else {
-        let stage = dir(&libs, &format!(".add-{}", std::process::id()))?;
-        let temp = stage.join(&slug);
-        fs::create_dir(&temp).map_err(|_| denied())?;
-        store(&temp.join(MANIFEST), manifest.as_bytes())?;
-        store(&dir(&temp, "src")?.join("index.kscript"), source.as_bytes())?;
-        fs::rename(&temp, &package).map_err(|_| denied())?;
-        let _ = fs::remove_dir(&stage);
-    }
-    if !app.dependencies.contains_key(name) {
-        let mut dep = json!({"path":relative});
-        if name == "kscript/test" {
+        let version: Value = serde_json::from_str(manifest).map_err(|_| manifest_error())?;
+        let mut dep = json!({"path":relative,"pin":{"version":version["version"],"sourceSha256":digest(source),"manifestSha256":digest(manifest)}});
+        if name == "kscript/providers" {
+            dep["labels"] = json!(["dev", "ci", "providers"]);
+        } else if name == "kscript/test" || version["commands"].is_object() {
             dep["labels"] = json!(["dev", "local", "ci"]);
         }
-        data["dependencies"][name] = dep;
+        dep
+    } else {
+        // Versioned tool declarations select an already installed service.
+        // The user may keep custom labels on an existing declaration.
+        json!({"version":TOOL_VERSION, "labels":if name==FMT { FMT_LABELS } else { DEV_LABELS }})
+    };
+    if existing.is_none() {
+        data["dependencies"][name] = declaration;
+
         let next = serde_json::to_string_pretty(&data).unwrap() + "\n";
         if next.len() > 65536 {
             return Err(manifest_error());
@@ -169,6 +186,13 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
             "No matching version in this KScript release",
         )
     };
+    if matches!(name, MCP | FMT | "kscript/lsp" | "kscript/debug") {
+        if !permitted(TOOL_VERSION, selector)? {
+            return Err(unavailable());
+        }
+        dependency(name, None)?;
+        return Ok(json!({"package":name, "version":TOOL_VERSION}));
+    }
     let (manifest, source, local);
     if let Some((m, s)) = catalog(name) {
         manifest = m.to_owned();
@@ -201,7 +225,19 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         return Err(unavailable());
     }
     let mut installed = json!({"package":id,"version":ver,"sourceSha256":digest(&source),"manifestSha256":digest(&manifest)});
-    if id == IDE || local {
+    if let Some(entries) = data["commands"].as_object()
+        && entries.values().any(Value::is_object)
+    {
+        if data["exports"]["."] != "src/index.kscript"
+            || entries
+                .iter()
+                .any(|(key, spec)| key == "ide" || !valid(key) || !spec.is_object())
+        {
+            return Err(manifest_error());
+        }
+        installed["commands"] = json!(entries.keys().collect::<Vec<_>>());
+        dependency(id, Some((&manifest, &source)))?;
+    } else if id == IDE || local {
         let entries = data["commands"]
             .as_object()
             .filter(|c| c.len() == 1)
@@ -229,7 +265,7 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         snapshot["source"] = json!(source);
         commit_lock(&path, &snapshot.to_string())?;
     } else {
-        dependency(id, &manifest, &source)?;
+        dependency(id, Some((&manifest, &source)))?;
     }
     Ok(installed)
 }
@@ -385,6 +421,10 @@ mod tests {
             ("2.1.0-rc.1", "latest", false),
             ("2.1.0-rc.2", "rc", true),
             ("2.1.0-beta.2", "rc", false),
+            ("2.1.0-beta.2", ">=2.1.0-beta.1 <2.1.0", true),
+            ("2.1.0-beta.2", ">=2.0.0-beta.1", false),
+            ("2.1.0-beta.2", ">=2.0.0 || >3.0.0-rc.1", false),
+            ("2.1.0-rc.2", ">=2.0.0+build-name", false),
             ("1.2.3-alpha.1", "preview", true),
             ("1.2.3", "^1.2.0", true),
             ("1.2.3", "~1.1.9", false),

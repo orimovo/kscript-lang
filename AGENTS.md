@@ -27,3 +27,5 @@ Follow the plan unless the user explicitly changes it or a concrete blocker make
 ## Verify the work
 
 Run `python3 -B tools/check.py` and the [Rust checks](docs/status.md) for frontend changes. Add a failing regression for each confirmed defect. For language changes cover valid and invalid inputs, source spans, editor suggestions and executable examples. Keep [performance measurements](docs/performance.md) reproducible. Report actual commands, failures and untested platforms. Keep future gates labelled as planned until implemented.
+- Keep provider logic in KScript libraries. Test third-party commands through the same generic host, including denied grants, production omission and failure paths. Use an isolated executable for deployment tests. Never deploy a real workload as a test.
+- Keep generated extension files out of Git. Use the pinned library build action, verify the digest in the developer profile and test the absence of the VSIX from production.
