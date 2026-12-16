@@ -268,6 +268,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                     .map_err(|_| "KS_IO")?;
                 check(deadline)?;
             }
+            #[cfg(not(target_os = "linux"))]
+            finish_reply(&stream.socket, deadline)?;
             Ok(Val::Bool(true))
         }
         _ => Err("KS_TYPE"),
@@ -550,6 +552,26 @@ pub(crate) fn read_text(
     }
     let text = String::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
     Ok((Val::Str(text.into()), remainder))
+}
+
+// A close with unread input can reset the connection on macOS and discard
+// a queued reply. Half-close first, then discard only bytes already available.
+// Never wait for a peer to close or let a sender occupy a worker indefinitely.
+#[cfg(any(not(target_os = "linux"), test))]
+fn finish_reply(mut stream: &TcpStream, deadline: Instant) -> Checked<()> {
+    stream
+        .shutdown(std::net::Shutdown::Write)
+        .map_err(|_| "KS_IO")?;
+    stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    let mut scratch = [0u8; 4096];
+    for _ in 0..FRAME / scratch.len() {
+        check(deadline)?;
+        match stream.read(&mut scratch) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    check(deadline)
 }
 
 fn payload(text: &str) -> Checked<&[u8]> {
@@ -891,6 +913,21 @@ mod tests {
     }
 
     #[test]
+    fn finishing_a_reply_does_not_wait_for_the_peer_to_close() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        server.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.write_all(b"extra").unwrap();
+        server.write_all(b"ok").unwrap();
+        finish_reply(&server, Instant::now() + TIMEOUT).unwrap();
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).unwrap();
+        assert_eq!(reply, b"ok");
+    }
+
+    #[test]
     fn replies_flush_even_with_unread_input_and_preserve_frame_boundaries() {
         let addr = listen();
         for size in [128, FRAME, FRAME + 1] {
@@ -901,10 +938,14 @@ mod tests {
             // The server deliberately ignores trailing data after its frame.
             client.write_all(b"ignored").unwrap();
             let reply = "x".repeat(size);
+            // A reply may exceed the peer's socket buffer.
+            let reader = std::thread::spawn(move || {
+                let mut data = vec![0; size];
+                client.read_exact(&mut data).unwrap();
+                data
+            });
             assert_eq!(invoke("hostSend", &[&reply]), Ok(Val::Bool(true)));
-            let mut data = vec![0; size];
-            client.read_exact(&mut data).unwrap();
-            assert_eq!(data, reply.as_bytes());
+            assert_eq!(reader.join().unwrap(), reply.as_bytes());
             assert_eq!(invoke("hostSend", &["again"]), Err("KS_STREAM".into()));
         }
     }
