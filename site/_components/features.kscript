@@ -101,8 +101,8 @@ export fn render(): string {
         <span class="window-title">Terminal</span>
       </figcaption>
       <dl class="cmds">
-          <div><dt><code><span aria-hidden="true">$ </span>kscript new --app my-app</code></dt><dd>Start a project</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript new --web site</code></dt><dd>Create a web app</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript make app my-app</code></dt><dd>Start a project</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript make app site --web</code></dt><dd>Create a web app</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript test</code></dt><dd>Run the tests</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript check main.kscript</code></dt><dd>Check for mistakes</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript fmt main.kscript</code></dt><dd>Format a script</dd></div>

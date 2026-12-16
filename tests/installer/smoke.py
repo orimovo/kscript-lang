@@ -105,7 +105,7 @@ class InstallSmoke(unittest.TestCase):
             self.assertEqual(extension["version"], json.loads(files["kscript-ide/kscript.json"])["version"])
             commands = {item["command"] for item in extension["contributes"]["commands"]}
             self.assertTrue({"kscript.import", "kscript.make", "kscript.docs.popup"} <= commands)
-        self.invoke(self.cli, "new", "--fullstack", "site")
+        self.invoke(self.cli, "make", "app", "--fullstack", "site")
         self.invoke(self.cli, "check", "--locked", cwd=self.home / "site")
         self.invoke(self.asset(True), "--root", self.root)
         for name in (dist.VSIX, dist.CATALOG.name, dist.FORMATTER):
@@ -135,7 +135,7 @@ class InstallSmoke(unittest.TestCase):
         with ZipFile(DIST / dist.archive_name(True)) as archive:
             production = archive.read(dist.CLI)
         self.assertNotIn(b"KS_IMAGE", production)
-        self.invoke(self.cli, "new", "--fullstack", "site")
+        self.invoke(self.cli, "make", "app", "--fullstack", "site")
         app = self.home / ("site-app" + dist.EXE)
         self.invoke(self.cli, "build", "main.kscript", "--out", app, "--locked",
                     cwd=self.home / "site")
@@ -174,7 +174,7 @@ class InstallSmoke(unittest.TestCase):
             path = self.home / (name + ".kscript")
             path.write_text(source, encoding="utf-8")
             self.assertEqual(self.invoke(self.cli, path), expected)
-        self.invoke(self.cli, "new", "--app", "demo")
+        self.invoke(self.cli, "make", "app", "demo")
         demo = self.home / "demo"
         binary = "hello" + dist.EXE
         self.invoke(self.cli, "lock", "main.kscript", cwd=demo)

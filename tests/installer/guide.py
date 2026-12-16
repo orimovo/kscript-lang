@@ -23,7 +23,7 @@ def verify(cli):
                 raise AssertionError((command.args, command.stdout, command.stderr))
             return command.stdout.decode().strip()
 
-        run(cli, "new", "--app", "invoice", cwd=home)
+        run(cli, "make", "app", "invoice", cwd=home)
         assert run(cli, "main.kscript") == "Hello joan"
         for name, source in (("pricing", pricing), ("main", main), ("pricing.test", test)):
             (app / (name + ".kscript")).write_text(source + "\n", encoding="utf-8")

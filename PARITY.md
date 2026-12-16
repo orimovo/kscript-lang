@@ -79,7 +79,7 @@ Source of names and options is [CliReference.cs](https://github.com/orimovo/kscr
 | `lib` | Partial | add, list, get, labels, version selection, tree --why and graph locks. No equivalent remote update and restore across repositories. |
 | `provider` | Partial | Explicit provider packages and a service executable. Missing namespace-based add, update and restore. |
 | `compile` | Partial | build FILE --out or --session, bundled fast image or Rust output. Missing all-target packaging, site assets, desktop bundles and icons. |
-| `make` | Partial | new --app, --web and --lib. See template inventory below. |
+| `make` | Partial | `make app DIR [--web\|--api\|--fullstack]` and `make lib NAME DIR`. See template inventory below. |
 | `publish` | Missing | No application override of supplied User, Guest and Ownable models or queue and session table generators. Package publishing serves a different purpose. |
 | `ide` | Partial | Install VS Code via optional tool. Multi-editor configuration, removal, custom VSIX and version selection differ. |
 | `debug` | Partial | DAP on stdio with stepping, breakpoints, frames and variables. Host services and arbitrary evaluation excluded. |

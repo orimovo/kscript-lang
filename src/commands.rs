@@ -9,12 +9,20 @@ mod project;
 pub(crate) use project::dispatch;
 #[cfg(feature = "host")]
 pub(crate) use project::launch;
+#[cfg(feature = "host")]
+#[path = "lifecycle.rs"]
+mod lifecycle;
+#[cfg(feature = "host")]
+pub(crate) use lifecycle::Lifecycle;
 
 const IDE: &str = "kscript/ide";
 use crate::catalogue::Catalogue;
 
 pub(crate) fn valid(command: &str) -> bool {
-    command.len() <= 64 && identifier_part(command) && !crate::COMMANDS.contains(&command)
+    command != "new"
+        && command.len() <= 64
+        && identifier_part(command)
+        && !crate::COMMANDS.contains(&command)
 }
 
 fn permitted(version: &str, selector: &str) -> Result<bool> {

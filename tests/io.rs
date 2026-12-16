@@ -233,7 +233,7 @@ fn vm_and_standalone_serve_each_connection_with_a_fresh_handler() {
     let project = Project::new();
     let app = project.0.join("site");
     let create = Command::new(env!("CARGO_BIN_EXE_kscript"))
-        .args(["new", "--web"])
+        .args(["make", "app", "--web"])
         .arg(&app)
         .output()
         .unwrap();

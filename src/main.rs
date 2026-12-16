@@ -83,8 +83,6 @@ const COMMANDS: &[&str] = &[
     "tree",
     "lock",
     "lib",
-    "new",
-    #[cfg(feature = "host")]
     "make",
     #[cfg(feature = "host")]
     "agents",
@@ -115,7 +113,12 @@ fn host_call(module: &modules::Module) -> bool {
         || matches!(&e.kind,syntax::E::Call(v,_) if matches!(&v.kind,syntax::E::Name(n) if n=="change"))
 }
 
-fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
+fn command(
+    args: &[String],
+    environment: &str,
+    plain: bool,
+    #[cfg(all(feature = "host", feature = "ide"))] lifecycle: Option<modules::commands::Lifecycle>,
+) -> Result<Value> {
     let dev = environment != "prod";
     let Some(action) = args.first().map(String::as_str) else {
         return Err(usage());
@@ -159,43 +162,58 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         let root = if global { global_root()? } else { ".".into() };
         return modules::lib_get(&root, &omit);
     }
-    #[cfg(feature = "host")]
-    if action == "new"
-        && let [directory] = extra
-        && let Some(kind @ ("app" | "web" | "api" | "fullstack")) = file.strip_prefix("--")
-    {
-        return starters::create(kind, Path::new(directory));
-    }
-    #[cfg(not(feature = "host"))]
-    if action == "new"
-        && file == "--app"
-        && let [directory] = extra
-    {
-        use std::io::Write;
-        let root = Path::new(directory);
-        let fail = |_| diagnostic("KS_CREATE", "Use a fresh application directory.");
-        fs::create_dir(root).map_err(fail)?;
-        for (file, contents) in [
-            (
-                "kscript.json",
-                include_str!("../examples/starter/kscript.json"),
-            ),
-            (
-                "main.kscript",
-                include_str!("../examples/starter/main.kscript"),
-            ),
-        ] {
-            fs::File::create_new(root.join(file))
-                .and_then(|mut f| f.write_all(contents.as_bytes()))
-                .map_err(fail)?;
+    if action == "make" && file == "app" {
+        let (directory, profile) = match extra {
+            [dir] => (dir, "app"),
+            [dir, flag] if matches!(flag.as_str(), "--web" | "--api" | "--fullstack") => {
+                (dir, &flag[2..])
+            }
+            [flag, dir] if matches!(flag.as_str(), "--web" | "--api" | "--fullstack") => {
+                (dir, &flag[2..])
+            }
+            _ => return Err(usage()),
+        };
+        if directory.starts_with('-') {
+            return Err(usage());
         }
-        return Ok(json!({"directory":root,"entry":"main.kscript"}));
+        #[cfg(feature = "host")]
+        return starters::create(profile, Path::new(directory));
+        #[cfg(not(feature = "host"))]
+        {
+            if profile != "app" {
+                return Err(usage());
+            }
+            use std::io::Write;
+            let root = Path::new(directory);
+            modules::directory(root.parent().ok_or_else(usage)?)?;
+            let fail = |_| diagnostic("KS_CREATE", "Use a fresh application directory.");
+            fs::create_dir(root).map_err(fail)?;
+            for (file, contents) in [
+                (
+                    "kscript.json",
+                    include_str!("../examples/starter/kscript.json"),
+                ),
+                (
+                    "main.kscript",
+                    include_str!("../examples/starter/main.kscript"),
+                ),
+            ] {
+                fs::File::create_new(root.join(file))
+                    .and_then(|mut f| f.write_all(contents.as_bytes()))
+                    .map_err(fail)?;
+            }
+            return Ok(json!({"directory":root,"entry":"main.kscript"}));
+        }
     }
-    if action == "new"
-        && file == "--lib"
+    if action == "make"
+        && file == "lib"
         && let [name, directory] = extra
+        && !directory.starts_with('-')
     {
         return modules::new_library(name, Path::new(directory));
+    }
+    if action == "make" {
+        return Err(usage());
     }
     let path = Path::new(file);
     if action == "complete" {
@@ -231,7 +249,7 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         compiler::compile(&modules)?;
         return modules::lock(&modules, true, false);
     }
-    modules::lock(&modules, false, locked)?;
+    let _graph = modules::lock(&modules, false, locked)?;
     let module_info = || {
         modules
             .iter()
@@ -305,6 +323,11 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
         let result = execute();
         result.map_err(|fault| compiled.diagnostic(fault))
     };
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let run = || match lifecycle.as_ref() {
+        Some(plan) => plan.execute(run),
+        None => run(),
+    };
     match action {
         "bytecode" => Ok(compiled.disassemble()),
         #[cfg(feature = "host")]
@@ -321,6 +344,27 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
             if program.bodies.iter().flat_map(|b| &b.ops).any(
                 |op| matches!(*op, vm::Op::Host(k) if program.strings[k].as_ref() == "hostReceive"),
             ) {
+                #[cfg(feature = "ide")]
+                if let Some(plan) = &lifecycle {
+                    if system::parallel() {
+                        return Err(diagnostic(
+                            "KS_ENVIRONMENT",
+                            "Managed sites require one worker",
+                        ));
+                    }
+                    return plan
+                        .execute(|| {
+                            managed_site(
+                                path,
+                                dev,
+                                plan.reload,
+                                &compiled,
+                                &modules[0].source,
+                                _graph,
+                            )
+                        })
+                        .map(Value::String);
+                }
                 run()?;
             }
             Err(diagnostic(
@@ -609,10 +653,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(all(feature = "host", feature = "ide"))]
     let mut named = false;
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let mut lifecycle = None;
     #[cfg(not(all(feature = "host", feature = "ide")))]
     let named = false;
     #[cfg(all(feature = "host", feature = "ide"))]
-    if let Some(result) = modules::commands::launch(&mut args, &mut named)? {
+    if let Some(result) = modules::commands::launch(&mut args, &mut named, &mut lifecycle)? {
         terminal::result(&args, &result, human);
         return Ok(ExitCode::SUCCESS);
     }
@@ -657,6 +703,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "host")]
     if let [name, rest @ ..] = args.as_slice()
         && matches!(name.as_str(), "make" | "agents")
+        && !(name == "make"
+            && rest
+                .first()
+                .is_some_and(|s| matches!(s.as_str(), "app" | "lib")))
     {
         if !implicit && environment == "prod" {
             return Err(
@@ -864,7 +914,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     }
-    let data = command(&args, environment, script && !json_mode)?;
+    let data = command(
+        &args,
+        environment,
+        script && !json_mode,
+        #[cfg(all(feature = "host", feature = "ide"))]
+        lifecycle,
+    )?;
     if let Value::String(output) = &data {
         print!("{output}");
         return Ok(ExitCode::SUCCESS);
@@ -892,4 +948,58 @@ fn main() -> ExitCode {
             ExitCode::from(status)
         }
     }
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+fn managed_site(
+    path: &Path,
+    dev: bool,
+    reload: bool,
+    initial: &compiler::Compiled,
+    entry: &str,
+    mut graph: Value,
+) -> Result<String> {
+    use modules::commands::Lifecycle;
+    let mut replacement = None;
+    let mut current = entry.to_owned();
+    let mut last = None;
+    system::managed(Lifecycle::stopped, || {
+        if reload
+            && last.is_none_or(|t: std::time::Instant| {
+                t.elapsed() >= std::time::Duration::from_millis(100)
+            })
+        {
+            last = Some(std::time::Instant::now());
+            let update =
+                || -> Result<_> {
+                    let mut next = modules::load(path, dev)?;
+                    // The lock covers manifests, imports and dependencies. The entry
+                    // itself is deliberately editable without updating the lock.
+                    let lock = modules::lock(&next, false, true)?;
+                    if lock == graph && current == next[0].source {
+                        return Ok(None);
+                    }
+                    let candidate = compiler::compile(&next)?;
+                    let p = &candidate.program;
+                    if !p.bodies.iter().flat_map(|b| &b.ops).any(
+                        |op| matches!(*op,vm::Op::Host(k) if p.strings[k].as_ref()=="hostReceive"),
+                    ) {
+                        return Err(diagnostic("KS_SERVE", "Missing listener"));
+                    }
+                    Ok(Some((candidate, next.remove(0).source, lock)))
+                };
+            match update() {
+                Ok(Some((candidate, source, lock))) => {
+                    replacement = Some(candidate);
+                    current = source;
+                    graph = lock;
+                    eprintln!("Reloaded application");
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("Reload rejected: {}", e["code"]),
+            }
+        }
+        let app = replacement.as_ref().unwrap_or(initial);
+        app.program.run().map_err(|fault| app.diagnostic(fault))
+    })
 }

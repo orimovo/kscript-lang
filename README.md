@@ -86,11 +86,11 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/uninstall
 
 ## Quick start
 
-With the developer CLI installed, create a project, lock its dependencies and build your first executable.
+These commands use the main-branch developer CLI. The [project generators](docs/scaffolding.md) now use `kscript make app` and `kscript make lib`. The published 0.2.0 CLI predates this change.
 
 ```sh
 kscript --help
-kscript new --app demo
+kscript make app demo
 cd demo
 kscript lock main.kscript
 kscript check main.kscript --locked
@@ -144,7 +144,7 @@ Explore [custom types](examples/refinements.kscript), [interfaces and functions]
 [Source libraries](https://github.com/orimovo/kscript-libraries) supply HTTP, file access, HTML components, tests and other APIs. The application declares what it imports. The person running it grants access to specific paths, addresses or executables.
 
 ```sh
-kscript new --web site
+kscript make app site --web
 cd site
 kscript check web.kscript --locked
 kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked

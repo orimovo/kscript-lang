@@ -190,7 +190,9 @@ fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
 pub(crate) fn run(args: &[String]) -> Result<Value> {
     if args.is_empty() || args == ["--list"] {
         let templates:Vec<_>=TEMPLATES.iter().map(|(key,path,description,_)|json!({"type":key,"path":path,"description":description})).collect();
-        return Ok(json!({"templates":templates}));
+        return Ok(
+            json!({"templates":templates,"projects":["app","lib"],"profiles":["web","api","fullstack"]}),
+        );
     }
     let dry = args.last().is_some_and(|s| s == "--dry-run");
     let [kind, rest @ ..] = &args[..args.len() - usize::from(dry)] else {
@@ -218,12 +220,9 @@ pub(crate) fn run(args: &[String]) -> Result<Value> {
 }
 
 pub(crate) fn display(result: &Value) {
-    if result["entry"].is_string() {
-        return terminal::result(&["new".into()], result, true);
-    }
     if result["templates"].is_array() {
         println!(
-            "KScript Make\n\n  kscript make TYPE NAME [--dry-run]\n  kscript make project DIR [--app|--web|--api|--fullstack]\n"
+            "KScript Make\n\n  kscript make TYPE NAME [--dry-run]\n  kscript make app DIR [--web|--api|--fullstack]\n  kscript make lib NAME DIR\n"
         );
         for &(key, path, description, _) in TEMPLATES {
             println!(

@@ -145,7 +145,7 @@ fn reject_options_currency_prefixes_and_broken_projects_before_writing() {
         project.make(&["model", name], false);
     }
     project.make(&["project", "--api"], false);
-    project.call(&project.0, &["new", "--web", "--help"], false);
+    project.call(&project.0, &["make", "app", "--web", "--help"], false);
     assert!(!project.0.join("--api").exists());
     assert!(!project.0.join("--help").exists());
     fs::write(project.0.join("kscript.json"), "{").unwrap();
@@ -162,7 +162,8 @@ fn refuse_linked_directories_before_writes() {
     fs::write(other.0.join("main.kscript"), "echo 1").unwrap();
     symlink(&other.0, project.0.join("alias")).unwrap();
     project.call(&project.0, &["check", "alias/"], false);
-    project.call(&project.0, &["new", "--app", "alias/demo"], false);
+    project.call(&project.0, &["make", "app", "alias/demo"], false);
+    project.make(&["lib", "acme/demo", "alias/demo"], false);
     assert!(!other.0.join("demo").exists());
 }
 
@@ -202,4 +203,22 @@ assert(not access.checkAccess(owner.permits(null, "first"), 403).allowed)
     )
     .unwrap();
     project.call(&project.0, &["run", "main.kscript"], true);
+}
+
+#[test]
+fn project_commands_are_discoverable_and_reject_invalid_options() {
+    let work = Work::new();
+    assert_eq!(
+        work.make(&["--list"], true)["projects"],
+        serde_json::json!(["app", "lib"])
+    );
+    work.make(&["app", "--help"], true);
+    work.make(&["lib", "--help"], true);
+    work.call(&work.0, &["new", "--app", "old"], false);
+    work.make(&["app", "bad", "--api", "--web"], false);
+    work.make(&["lib", "unqualified", "bad"], false);
+    assert!(!work.0.join("old").exists() && !work.0.join("bad").exists());
+    work.make(&["lib", "acme/pricing", "pricing"], true);
+    assert!(work.0.join("pricing/src/index.kscript").is_file());
+    work.make(&["lib", "acme/pricing", "pricing"], false);
 }

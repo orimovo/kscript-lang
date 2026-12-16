@@ -251,6 +251,10 @@ Publish a private reporting channel and supported-version policy before public p
 
 ## Command and process grants
 
+[Managed site launches](packages.md#steps-reloads-and-local-services) use the reviewed environment lock. Automatic steps require an absolute executable grant for every program and explicit variable grants. Programs run in the project directory with separate arguments. Granting a shell, interpreter or executable that loads project files can allow arbitrary code. Review the project and grant only trusted executables. The host permits up to 64 startup and 64 shutdown steps and 32 services. Its existing process limit of 64 arguments and 16 KiB applies to the constructed command including Docker options.
+
+The Docker grant permits starting digest-pinned images on the local daemon. Treat it as privileged. Ports bind to loopback. Container variables travel through standard input and may be visible to anyone with access to Docker. The CLI discards step output and accepts only a full hexadecimal container ID before probing or stopping it. Review command and application locks separately. Reload retains the last compiled program on failure, so stop the listener before revoking authority.
+
 Discovery reads literal names from top-level blocks in the declared input file and its sibling directory. It rejects symlinks, duplicate names and indirect provider aliases. `--list` reads declarations without running a plan. Review every input before `--lock`. A registration lock records all targets, module content hashes, manifests and imports. Adding, editing or removing a sibling invalidates the lock. A plan may be previewed before locking. Execution requires a matching lock.
 
 Plans run in a step-limited VM without host operations. The host-enabled CLI also checks a five-second deadline during VM execution. Only a direct, pinned and selected command provider can consume a typed block or project export. The host treats the provider result as data. Review projects and providers before authorising a process. Grants never make a third-party executable safe to run.

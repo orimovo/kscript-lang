@@ -51,7 +51,7 @@ fn two_workers_share_one_listener_and_isolate_requests_on_both_backends() {
         .unwrap()
         .join(format!("ks-workers-{}", std::process::id()));
     let create = Command::new(cli)
-        .args(["new", "--web"])
+        .args(["make", "app", "--web"])
         .arg(&root)
         .output()
         .unwrap();

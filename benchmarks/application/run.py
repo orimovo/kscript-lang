@@ -105,7 +105,7 @@ def prepare(work, args):
         shutil.copy(cli, base / "kscript")
         shutil.copy(catalogue, base / "kscript-libraries-v1.json")
         env = dict(os.environ, KSCRIPT_CATALOG=str(base / "kscript-libraries-v1.json"))
-        sp.check_output(["./kscript", "new", "--web", "app"], cwd=base, env=env)
+        sp.check_output(["./kscript", "make", "app", "--web", "app"], cwd=base, env=env)
         app = base / "app"
         shutil.copy(work / "issues.kscript", app)
         sp.check_output(["../kscript", "lock", "issues.kscript"], cwd=app, env=env)

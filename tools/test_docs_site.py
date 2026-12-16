@@ -135,6 +135,9 @@ class NativeRendering(unittest.TestCase):
         files = self.files
         self.assertEqual(files, site.build())
         self.assertIn(b"hello.kscript", files["/"])
+        self.assertIn(b"kscript make app my-app", files["/"])
+        self.assertIn(b"kscript make app site --web", files["/"])
+        self.assertIn(b"kscript make lib acme/pricing pricing", files["/docs/scaffolding/"])
         self.assertIn(b'class="hero-logo"', files["/"])
         self.assertIn(b'class="sidebar"', files["/docs/"])
         self.assertNotIn(b'data-ks-', files["/"])

@@ -44,16 +44,18 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             println!("{}", value["output"].as_str().unwrap())
         }
         #[cfg(feature = "host")]
-        "make" => crate::make::display(value),
+        "make" if value["files"].is_array() || value["templates"].is_array() => {
+            crate::make::display(value)
+        }
         "check" => println!("Checked  {}   No errors", file()),
         "build" => println!("Built  {}", field("executable")),
         "lock" => println!("Locked dependencies for {}", file()),
-        "new" if value["name"].is_string() => println!(
+        "make" if value["name"].is_string() => println!(
             "Created library  {}  in {}",
             field("name"),
             field("directory")
         ),
-        "new" => println!(
+        "make" => println!(
             "Created  {}\n  cd {}\n  kscript {}",
             field("directory"),
             field("directory"),

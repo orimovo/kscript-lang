@@ -8,7 +8,7 @@ Usage
   kscript help COMMAND               Show options and examples
 
 Start a project
-  kscript new --app demo
+  kscript make app demo
   cd demo
   kscript main.kscript
 
@@ -16,7 +16,7 @@ Installation
   update      Update this managed CLI in place
 
 Development
-  new         Create an application or a library
+  make        Create an application or a library
   run         Run a file with explicit permissions
   check       Check a file and its imports without running it
   build       Create a standalone executable
@@ -61,6 +61,12 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
         "run" => {
             r#"kscript run FILE [--gc-stats] [--locked]
   kscript FILE.kscript
+
+Named environments (developer CLI with kscript/run)
+  kscript run [--env NAME] [--list | --plan]
+  --step-exec ABSOLUTE_FILE   Grant a startup or shutdown program
+  --docker ABSOLUTE_FILE      Grant Docker for pinned local services
+  --pass-env KEY              Grant a declared variable by name
 
 Permissions for host programs
   --read DIR           Allow reads below a directory
@@ -152,7 +158,8 @@ references in .kscript/agents from the application entry and its imports.
             r#"kscript make [--list]
   kscript make TYPE NAME[,NAME...] [--dry-run]
   kscript make templates [TYPE...] [--dry-run]
-  kscript make project DIR [--app|--web|--api|--fullstack]
+  kscript make app DIR [--web|--api|--fullstack]
+  kscript make lib NAME DIR
 
 Examples
   kscript make component InvoiceCard --dry-run
@@ -170,14 +177,8 @@ Hyphenated and reserved names keep the Docker block.
 Review the image digest and inspect kscript deploy --env staging --plan.
 Generators never install dependencies or grant permissions."#
         }
-        #[cfg(feature = "host")]
-        "new" => {
-            "kscript new --app DIR | --web DIR | --api DIR | --fullstack DIR\n  kscript new --lib NAME DIR\n\nChoose a new directory. See kscript help make to add files."
-        }
         #[cfg(not(feature = "host"))]
-        "new" => {
-            "kscript new --app DIR\n  kscript new --lib NAME DIR\n  kscript new --web DIR    (developer CLI)\n\nChoose a new directory."
-        }
+        "make" => "kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.",
         #[cfg(feature = "testing")]
         "test" => {
             "kscript test [FILE|DIR] [--filter NAME] [--env dev|local|ci]\n\nRun every test, or select a function by its exact name."
@@ -232,6 +233,7 @@ pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
         [a] if a == "ide" => Some("ide"),
         [a, b] if a == "help" || flag(a) => Some(b.as_str()),
         [a, b] if flag(b) && (COMMANDS.contains(&a.as_str()) || a == "ide") => Some(a.as_str()),
+        [a, b, c] if a == "make" && matches!(b.as_str(), "app" | "lib") && flag(c) => Some("make"),
         [a, ..] if a == "help" => return Err(crate::usage()),
         _ => return Ok(false),
     };
@@ -251,7 +253,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "host")]
     if name.is_none() {
         text.push_str(
-            "  serve       Serve an HTTP application on loopback by default\n  make        Generate files or list project templates with kscript make --list\n  agents      Generate or check offline project guides\n",
+            "  serve       Serve an HTTP application on loopback by default\n  agents      Generate or check offline project guides\n",
         );
     }
     if name.is_none() && !cfg!(feature = "ide") {

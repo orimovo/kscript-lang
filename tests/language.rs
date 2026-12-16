@@ -429,7 +429,7 @@ fn scaffold_new_library() {
     let s = Script::new("import \"acme/math\" as math\necho math.double(21)");
     let create = || {
         Command::new(env!("CARGO_BIN_EXE_kscript"))
-            .args(["new", "--lib", "acme/math", "math"])
+            .args(["make", "lib", "acme/math", "math"])
             .current_dir(&s.0)
             .output()
             .unwrap()

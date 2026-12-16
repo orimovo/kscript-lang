@@ -67,7 +67,10 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
     ] {
         let root = temp.0.join(format!("{kind} sample"));
         let mut create = Command::new(CLI);
-        create.args(["new", &format!("--{kind}")]).arg(&root);
+        create.args(["make", "app"]).arg(&root);
+        if kind != "app" {
+            create.arg(format!("--{kind}"));
+        }
         assert_eq!(invoke(&mut create, None)["entry"], entry);
         let readme = fs::read_to_string(root.join("README.md")).unwrap();
         assert!(readme.contains("kscript test") && readme.contains("--locked"));
@@ -265,7 +268,7 @@ fn invalid_catalogue_paths_fail_before_creating_a_project() {
     fs::write(&catalogue, data.to_string()).unwrap();
     let mut cmd = Command::new(CLI);
     cmd.env("KSCRIPT_CATALOG", &catalogue)
-        .args(["new", "--api"])
+        .args(["make", "app", "--api"])
         .arg(&root);
     invoke(&mut cmd, Some("KS_MANIFEST"));
     assert!(!root.exists());
@@ -284,20 +287,23 @@ fn invalid_source_keeps_target_available_for_retry() {
     let invalid = temp.0.join("broken.json");
     fs::write(&invalid, data.to_string()).unwrap();
     let mut cmd = Command::new(CLI);
-    cmd.args(["new", "--api"])
+    cmd.args(["make", "app", "--api"])
         .arg(&root)
         .env("KSCRIPT_CATALOG", &invalid);
     assert!(!cmd.output().unwrap().status.success());
     assert!(!root.exists());
     let mut retry = Command::new(CLI);
-    invoke(retry.args(["new", "--api"]).arg(&root), None);
+    invoke(retry.args(["make", "app", "--api"]).arg(&root), None);
 }
 
 #[test]
 fn generated_blocks_serve_and_register_without_implicit_permissions() {
     let temp = Directory::new("blocks");
     let root = temp.0.join("api");
-    invoke(Command::new(CLI).args(["new", "--api"]).arg(&root), None);
+    invoke(
+        Command::new(CLI).args(["make", "app", "--api"]).arg(&root),
+        None,
+    );
     let run = |args: &[&str], error| invoke(Command::new(CLI).current_dir(&root).args(args), error);
     let docker = run(&["lib", "add", "kscript/docker"], None);
     if docker["version"] == "0.1.0" {
@@ -335,7 +341,10 @@ fn named_environment_preserves_the_docker_plan_and_requires_a_grant() {
     let mut plans = Vec::new();
     for named in [false, true] {
         let root = temp.0.join(if named { "named" } else { "docker" });
-        invoke(Command::new(CLI).args(["new", "--api"]).arg(&root), None);
+        invoke(
+            Command::new(CLI).args(["make", "app", "--api"]).arg(&root),
+            None,
+        );
         let run =
             |args: &[&str], error| invoke(Command::new(CLI).current_dir(&root).args(args), error);
         run(&["lib", "add", "kscript/docker"], None);
@@ -376,7 +385,10 @@ fn named_environment_preserves_the_docker_plan_and_requires_a_grant() {
 fn a_locked_default_site_serves_the_api_on_loopback() {
     let temp = Directory::new("default-site");
     let root = temp.0.join("api");
-    invoke(Command::new(CLI).args(["new", "--api"]).arg(&root), None);
+    invoke(
+        Command::new(CLI).args(["make", "app", "--api"]).arg(&root),
+        None,
+    );
     let run = |args: &[&str]| invoke(Command::new(CLI).current_dir(&root).args(args), None);
     run(&["lib", "add", "kscript/run"]);
     fs::write(
@@ -389,4 +401,195 @@ environment local(default) { fn build(setup: Setup) => setup->run(as: site, port
     run(&["deploy", "--lock"]);
     run(&["lock", "main.kscript"]);
     exercise_server(&root, "named", Command::new(CLI).arg("run"), true);
+}
+
+#[cfg(all(unix, feature = "ide"))]
+fn executable(path: &Path, source: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(path, format!("#!/bin/sh\nset -eu\n{source}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(all(unix, feature = "ide"))]
+#[test]
+fn managed_steps_validate_before_effects_and_clean_up() {
+    let temp = Directory::new("steps");
+    let root = &temp.0;
+    let log = root.join("trace");
+    let docker = root.join("docker");
+    let step = root.join("record");
+    executable(
+        &docker,
+        r#"
+test -z "${UNRELATED-}${DB_PASSWORD-}"
+echo "$*" >>trace
+if [ "$1" = run ]; then
+    read -r line
+    test "$line" = 'DB_PASSWORD=fixture'
+    printf '%064d\n' 1
+fi"#,
+    );
+    executable(
+        &step,
+        r#"
+test -z "${UNRELATED-}${DB_PASSWORD-}"
+echo "step:$1:$#" >>trace
+test "$1" != fail"#,
+    );
+    let run = |args: &[&str], error| {
+        invoke(
+            Command::new(CLI)
+                .current_dir(root)
+                .env("UNRELATED", "private")
+                .args(args),
+            error,
+        )
+    };
+    run(&["lib", "add", "kscript/run"], None);
+    fs::write(root.join(".env.local"), "DB_PASSWORD=fixture").unwrap();
+    fs::write(root.join("main.kscript"), "echo 'done'").unwrap();
+    let env = root.join("environments.kscript");
+    let source = r#"import "kscript/run" as environment
+environment local(default) {
+    fn build(setup: Setup) {
+        let image = "registry.example.org/team/db@sha256:" + "a"->repeat(64)
+        let db = setup->service(name: "db", image: image, ports: ["15432:5432"], required: ["DB_PASSWORD"], ready: ["probe"], data: "/data")
+        return db->steps(before: [["record","two words"]], after: ["record after"])
+    }
+}"#;
+    fs::write(&env, source).unwrap();
+    let preview = run(&["run", "--plan"], None);
+    assert_eq!(preview["required"], json!(["DB_PASSWORD"]));
+    assert_eq!(preview["passEnv"], json!(["DB_PASSWORD"]));
+    assert_eq!(preview["services"], json!(["db"]));
+    assert!(!preview.to_string().contains("fixture"));
+    run(&["deploy", "--lock"], None);
+    run(&["run"], Some("KS_GRANT"));
+    run(&["main.kscript"], None);
+    run(&["run", "--env", "local", "main.kscript"], None);
+    let args = [
+        "run",
+        "--docker",
+        docker.to_str().unwrap(),
+        "--step-exec",
+        step.to_str().unwrap(),
+        "--pass-env",
+        "DB_PASSWORD",
+    ];
+    run(&args[..5], Some("KS_GRANT"));
+    let mut reordered = args.to_vec();
+    reordered.push("main.kscript");
+    assert_eq!(
+        Command::new(CLI)
+            .current_dir(root)
+            .env_remove("KSCRIPT_ENV")
+            .args(reordered)
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+    assert!(!log.exists());
+    assert_eq!(run(&args, None)["output"], "done");
+    let trace = fs::read_to_string(&log).unwrap();
+    assert!(
+        trace.contains("--publish 127.0.0.1:15432:5432")
+            && trace.contains("--volume kscript-")
+            && !trace.contains("fixture")
+    );
+    assert!(trace.contains(" probe\nstep:two words:1\nstep:after:1\nstop "));
+    fs::write(&log, "").unwrap();
+    fs::write(&env, source.replace("two words", "fail")).unwrap();
+    run(&args, Some("KS_LOCK_DRIFT"));
+    assert_eq!(fs::read_to_string(&log).unwrap(), "");
+    run(&["deploy", "--lock"], None);
+    run(&args, Some("KS_LAUNCH"));
+    let trace = fs::read_to_string(&log).unwrap();
+    assert!(trace.contains("step:fail:1\nstop ") && !trace.contains("after"));
+}
+
+#[cfg(all(unix, feature = "ide"))]
+#[test]
+fn managed_site_swaps_valid_edits_and_stops_once() {
+    let temp = Directory::new("reload");
+    let root = temp.0.join("api");
+    invoke(
+        Command::new(CLI)
+            .args(["make", "app"])
+            .arg(&root)
+            .arg("--api"),
+        None,
+    );
+    let run = |args: &[&str]| invoke(Command::new(CLI).current_dir(&root).args(args), None);
+    run(&["lib", "add", "kscript/run"]);
+    fs::write(
+        root.join("environments.kscript"),
+        include_str!("../examples/run/managed/environments.kscript"),
+    )
+    .unwrap();
+    let step = root.join("record");
+    executable(&step, "echo \"$1\" >>trace");
+    run(&["deploy", "--lock"]);
+    run(&["lock", "main.kscript"]);
+    assert_eq!(
+        run(&["run", "--env", "mail", "--plan"])["services"],
+        json!(["mailpit"])
+    );
+    let mut child = Server(
+        Command::new(CLI)
+            .current_dir(&root)
+            .env_remove("KSCRIPT_ENV")
+            .args(["run", "--port", "0", "--step-exec"])
+            .arg(step)
+            .arg("--locked")
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut line = String::new();
+    BufReader::new(child.0.stderr.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.starts_with("LISTENING "), "{}", line);
+    let get = || {
+        thread::sleep(Duration::from_millis(150));
+        let mut client = TcpStream::connect(line.trim().split_once(' ').unwrap().1).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client
+            .write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        response
+    };
+    let entry = root.join("main.kscript");
+    let src = fs::read_to_string(&entry).unwrap();
+    assert!(get().contains("pong"));
+    fs::write(&entry, "fn broken(").unwrap();
+    assert!(get().contains("pong"));
+    fs::write(&entry, src.replace("pong", "fresh")).unwrap();
+    assert!(get().contains("fresh"));
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &child.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    for _ in 0..100 {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            assert!(status.success());
+            assert_eq!(
+                fs::read_to_string(root.join("trace")).unwrap(),
+                "starting site\nstopped\n"
+            );
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("managed site did not stop");
 }

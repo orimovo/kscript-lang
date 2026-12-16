@@ -1,0 +1,16 @@
+import "kscript/run" as environment
+
+environment local(default) {
+    fn build(setup: Setup) {
+        let site = setup->run(as: site, port: 8080, reload: true)
+        return site->steps(before: [["record", "starting site"]], after: ["record stopped"])
+    }
+}
+
+environment mail(extends: local) {
+    fn build(setup: Setup) {
+        // Substitute the digest of a reviewed image before granting Docker access.
+        let pin = "registry.example.org/team/mailpit@sha256:" + "b"->repeat(64)
+        return setup->provide([Mailpit], images: {mailpit: pin})
+    }
+}

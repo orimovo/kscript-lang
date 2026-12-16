@@ -1398,6 +1398,23 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     Ok(detail)
 }
 
+// Rebuild each path component before checking it. A trailing slash should
+// never cause symlink_metadata to follow an otherwise forbidden link.
+pub(crate) fn directory(path: &Path) -> Result<()> {
+    let mut current = std::path::PathBuf::new();
+    for part in path.components() {
+        current.push(part);
+        if !matches!(
+            part,
+            std::path::Component::Prefix(_) | std::path::Component::RootDir
+        ) && !regular(&current)?.is_dir()
+        {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
 /// Create only a new directory and known files. No network, external
 /// templates, dependency hooks or modification of the consuming application.
 pub fn new_library(name: &str, root: &Path) -> Result<Value> {
@@ -1408,6 +1425,7 @@ pub fn new_library(name: &str, root: &Path) -> Result<Value> {
             "Use a qualified name such as acme/math",
         ));
     }
+    directory(root.parent().ok_or_else(crate::usage)?)?;
     let manifest = json!({"schemaVersion":1,"name":name,"version":"0.1.0","kind":"library","exports":{".":"src/index.kscript"},"capabilities":[],"dependencies":{}});
     let text = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     let fail = |_| {

@@ -255,8 +255,18 @@ import "kscript/convert" as formats
 let settings = ```yaml
 theme: dark
 size: 12
+services:
+  - name: web
+    ports:
+      - 8080
+      - 8443
+  - name: cache
+    enabled: true
 ```
-echo settings->convert(from: yaml).size
+let config = settings->convert(from: yaml)
+echo config.size
+echo config.services[0].ports
+echo config.services[1].enabled
 
 let prices = ```csv
 fruit,price
@@ -267,7 +277,9 @@ echo prices->convert(from: csv)[0].fruit
 echo prices->convert(from: csv, not header)[0]
 ````
 
-The output is `12`, `apple` and `[fruit, price]`. CSV uses a header by default. YAML reads a flat map of scalar settings. Use JSON for nested structures. Inputs are bounded to 8,192 characters. A malformed JSON value can be handled with `catch Json as err`. A fence remains literal even when it contains braces or quotes.
+The YAML example prints `12`, `[8080, 8443]` and `true`. It reads the first service’s ports and the second service’s enabled flag. Indent child maps and sequences with spaces, starting the root at column one. The converter supports up to 32 levels of nesting. Use block sequences as shown above. Inline collections, anchors and multiline scalars are unsupported.
+
+The CSV example prints `apple` and `[fruit, price]`. CSV uses a header by default. Inputs are bounded to 8,192 characters. A malformed JSON value can be handled with `catch Json as err`. A fence remains literal even when it contains braces or quotes.
 
 ## Package-defined docblocks
 

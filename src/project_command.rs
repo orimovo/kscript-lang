@@ -239,7 +239,11 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
 }
 
 #[cfg(feature = "host")]
-pub(crate) fn launch(args: &mut Vec<String>, named: &mut bool) -> Result<Option<Value>> {
+pub(crate) fn launch(
+    args: &mut Vec<String>,
+    named: &mut bool,
+    lifecycle: &mut Option<Lifecycle>,
+) -> Result<Option<Value>> {
     let first = args.first().map_or("", String::as_str);
     let shorthand = first.ends_with(".kscript") && !first.starts_with('-');
     if (!shorthand && !matches!(first, "" | "run" | "serve" | "build" | "--env"))
@@ -301,6 +305,7 @@ pub(crate) fn launch(args: &mut Vec<String>, named: &mut bool) -> Result<Option<
     } else {
         env::var("KSCRIPT_ENV").ok()
     };
+    let one_off = args.get(1).is_some_and(|s| !s.starts_with('-'));
     *named = true;
     if requested.as_deref() == Some("none") {
         return Ok(None);
@@ -358,9 +363,37 @@ pub(crate) fn launch(args: &mut Vec<String>, named: &mut bool) -> Result<Option<
         return Err(invalid());
     }
     if preview {
-        return Ok(Some(
-            json!({"name":name,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],"port":setup["port"],"providers":setup["providers"],"required":setup["required"]}),
-        ));
+        let services = setup["services"].as_object().ok_or_else(invalid)?;
+        let mut keys = BTreeSet::new();
+        for spec in services.values() {
+            if let Some(names) = spec.get("required") {
+                for v in names.as_array().ok_or_else(invalid)? {
+                    keys.insert(v.as_str().filter(|s| variable(s)).ok_or_else(invalid)?);
+                }
+            }
+        }
+        let before = setup["before"].as_array().ok_or_else(invalid)?.len();
+        let after = setup["after"].as_array().ok_or_else(invalid)?.len();
+        let mut pass = keys.clone();
+        for v in required {
+            keys.insert(v.as_str().ok_or_else(invalid)?);
+        }
+        if before + after > 0 {
+            pass = keys.clone();
+            pass.extend(
+                setup["variables"]
+                    .as_object()
+                    .ok_or_else(invalid)?
+                    .keys()
+                    .map(String::as_str),
+            );
+        }
+        return Ok(Some(json!({
+            "name":name,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
+            "port":setup["port"],"providers":setup["providers"],"required":keys,
+            "reload":setup["reload"],"before":before,"after":after,"passEnv":pass,
+            "services":services.keys().collect::<Vec<_>>()
+        })));
     }
     if args[0] == "build" {
         return Ok(None);
@@ -395,6 +428,21 @@ pub(crate) fn launch(args: &mut Vec<String>, named: &mut bool) -> Result<Option<
                 &format!("Missing required variable {key}"),
             ));
         }
+    }
+    if one_off {
+        return Ok(None);
+    }
+    *lifecycle = Lifecycle::prepare(args, &app.root, &setup, |key| {
+        setup["variables"][key]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| env::var(key).ok())
+            .or_else(|| values.get(key).or_else(|| base.get(key)).cloned())
+    })?;
+    // Consuming lifecycle grants must never turn an option value or
+    // reordered script into a replacement application entry.
+    if entry.is_empty() && args.get(1).is_some_and(|s| !s.starts_with('-')) {
+        return Err(crate::usage());
     }
     if setup["kind"] == "site" {
         args[0] = "serve".into();

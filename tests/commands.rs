@@ -828,7 +828,7 @@ assert("a,b\n1,\"a,b\""->convert(from: csv)[0].b == "a,b")
     );
     fs::write(p.0.join("main.kscript"), source).unwrap();
     p.invoke(&["lock", "main.kscript"], true);
-    let expected = "12\napple\n[fruit, price]\n3\nInvalid literal\ndone";
+    let expected = "12\n[8080, 8443]\ntrue\napple\n[fruit, price]\n3\nInvalid literal\ndone";
     assert_eq!(
         p.invoke(&["run", "main.kscript", "--locked"], true)["output"],
         expected

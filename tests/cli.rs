@@ -56,7 +56,7 @@ fn web_starter_is_offline_locked_and_refuses_replacement() {
     let cli = env!("CARGO_BIN_EXE_kscript");
     let create = || {
         Command::new(cli)
-            .args(["new", "--web"])
+            .args(["make", "app", "--web"])
             .arg(&root)
             .output()
             .unwrap()
@@ -86,7 +86,7 @@ fn serve_checks_locks_and_grants_before_listening() {
         .join(format!("ks-serve-{}", std::process::id()));
     let cli = env!("CARGO_BIN_EXE_kscript");
     let create = Command::new(cli)
-        .args(["new", "--web"])
+        .args(["make", "app", "--web"])
         .arg(&root)
         .output()
         .unwrap();

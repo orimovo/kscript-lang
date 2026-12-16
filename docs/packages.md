@@ -7,7 +7,7 @@
 The [libraries repository](https://github.com/orimovo/kscript-libraries) owns the KScript packages. The [installer](install.md) fetches the latest stable library catalogue. The developer CLI reads it on demand to create a working project offline. Applications use their own dependencies and graph locks.
 
 ```sh
-kscript new --web site
+kscript make app site --web
 cd site
 kscript check web.kscript --locked
 kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked
@@ -36,7 +36,7 @@ An input of `Jo & <friends>` renders as `Jo &amp; &lt;friends&gt;`. Use trusted 
 
 ## Text routes
 
-With the development CLI and matching catalogue, create a disposable project with `kscript new --api ping`. In `ping/main.kscript`, replace the generated entry with this example.
+With the development CLI and matching catalogue, create a disposable project with `kscript make app ping --api`. In `ping/main.kscript`, replace the generated entry with this example.
 
 ```kscript
 import "kscript/routes" as routes
@@ -54,7 +54,7 @@ Handlers run only after selection and a successful guard. Keep work inside the h
 
 ## Build a local library today
 
-With the compiled `kscript` on your PATH, start in an empty directory. Run `kscript new --lib acme/math math`. The generated `math/kscript.json` declares a library whose entry point is `math/src/index.kscript`.
+With the compiled `kscript` on your PATH, start in an empty directory. Run `kscript make lib acme/math math`. The generated `math/kscript.json` declares a library whose entry point is `math/src/index.kscript`.
 
 ```kscript
 export fn double(value: int): int => value * 2
@@ -88,7 +88,7 @@ The `--why` query requires an intact lock even if you omit `--locked`. It walks 
 
 ### Give an independently authored library a host operation
 
-The host-enabled developer build can check a new adapter without a compiler release. For example, create a package with `kscript new --lib acme/config config`. In `config/src/index.kscript`, export just the operation your application needs.
+The host-enabled developer build can check a new adapter without a compiler release. For example, create a package with `kscript make lib acme/config config`. In `config/src/index.kscript`, export just the operation your application needs.
 
 ```kscript
 export fn greeting(): string => hostRead("welcome.txt")
@@ -127,7 +127,7 @@ Neither list command creates a directory, modifies a lock or executes a command.
 
 ### Select labels
 
-Start with `kscript new --app demo` and enter the new directory. The [starter manifest](../examples/starter/kscript.json) includes two tools. Add local libraries under the same `dependencies` key. For example, an application with a pricing library and an optional batch processor could use the following manifest.
+Start with `kscript make app demo` and enter the new directory. The [starter manifest](../examples/starter/kscript.json) includes two tools. Add local libraries under the same `dependencies` key. For example, an application with a pricing library and an optional batch processor could use the following manifest.
 
 ```json
 {
@@ -233,7 +233,7 @@ Proposed commands share a resolver and policy engine.
 
 | Command | Contract |
 | --- | --- |
-| `kscript new --lib acme/reports` | Scaffold the layout, smoke test and minimal manifest |
+| `kscript make lib acme/reports reports` | Scaffold the layout, smoke test and minimal manifest |
 | `kscript add acme/reports@1` | Resolve against the configured registry, preview dependency and permission changes and update the manifest and lock deliberately |
 | `kscript restore --locked --offline` | Use verified cached artifacts, fail on missing input or drift, never run hooks |
 | `kscript tree --why acme/reports` | Explain dependency edges, selected version, origin, digest and effective grants |
@@ -303,7 +303,27 @@ kscript run --env test
 
 The first plan selects `local` and lists `mailpit`. The child inherits the setup, removes the provider and selects `checks.kscript`. Neither plan starts a service. Review the declarations and dependencies before creating the shared command lock. The last two commands print `Local application` and `Test application` respectively. A changed declaration requires a new review and `kscript deploy --lock`. Use the separate application lock to pin script imports.
 
-An explicit `--env` selects the target ahead of `KSCRIPT_ENV`. Otherwise the CLI checks `KSCRIPT_ENV` in the project’s `.env`, then matching `.env.NAME` files. Use `--env none` to bypass setup. An ambient `KSCRIPT_ENV=prod` disables developer selection. The host checks required variable presence without passing file contents to the script or spawning services. Steps and reload settings are plan data only. Use an explicit deployment grant for container destinations. With multiple targets, mark one `default` or select a name. Unknown parents and inheritance cycles fail discovery or planning. Explicit script paths take precedence over the configured entry. To run a site, use `setup->run(as: site, port: 8080)` with a web entry point. See [kscript/run](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-run) for settings and required variables.
+An explicit `--env` selects the target ahead of `KSCRIPT_ENV`. Otherwise the CLI checks `KSCRIPT_ENV` in the project’s `.env`, then matching `.env.NAME` files. Use `--env none` to bypass setup. An ambient `KSCRIPT_ENV=prod` disables developer selection. The host checks required variables without exposing the environment file to the script. An explicit script runs once and skips automatic steps, services and reloads. Use an explicit deployment grant for container destinations. With multiple targets, mark one `default` or select a name. Unknown parents and inheritance cycles fail discovery or planning. Explicit script paths take precedence over the configured entry. To run a site, use `setup->run(as: site, port: 8080)` with a web entry point. See [kscript/run](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-run) for settings and required variables.
+
+### Steps, reloads and local services
+
+Create a site with `kscript make app demo --api`. In its directory run `kscript lib add kscript/run` and copy [the managed example](../examples/run/managed/environments.kscript) to `environments.kscript`. Supply a trusted executable named `record` that takes one message argument. Review the example and both plans before locking.
+
+```sh
+kscript run --plan
+kscript run --env mail --plan
+kscript deploy --lock
+kscript lock main.kscript
+kscript run --step-exec /opt/tools/record --locked
+```
+
+The local site runs `record` once before launch and once on shutdown. Edit the response to `/ping` and request it again. With `reload: true` a single worker checks the source graph on incoming requests, at most once every 100 ms. A failed compile or lock check keeps the previous program serving. Refresh the application lock after reviewing changes to locked imports. Restart for setup changes. Stop with Ctrl+C or SIGTERM.
+
+Use a separate `--step-exec` for each executable basename. Steps run in the project directory with a cleared environment. String commands split on whitespace. Use argument lists for spaces. Steps receive declared setup variables and required names only with a matching `--pass-env KEY` for each. Values come from the setup, process, selected file and base `.env`, in that order. The script has no automatic access to these values.
+
+Without image pins, `provide` configures existing services. To provision Mailpit, replace the placeholder digest, review and refresh the command lock, then add `--env mail --docker /usr/bin/docker` to the run command. Linux clients read container values from standard input via `/dev/stdin`. Grant each required service variable by name. See [provider requirements](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-run#local-services-and-steps). Docker publishes ports on loopback and keeps named data volumes across launches.
+
+The host starts services in name order and waits for configured probes before running startup steps. Each process or readiness window has 30 seconds. A failed startup skips the application and shutdown steps. Once started, the application runs shutdown steps even after an error. The host stops identified containers in reverse order, including on partial startup failure. Forced termination or a lost Docker response can leave a container running. Review all grants and arguments as trusted code. The preview shows step counts and service names and never starts a process.
 
 ### Direct Docker registrations
 

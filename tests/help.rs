@@ -21,7 +21,7 @@ fn help_is_human_readable_and_consistent() {
     }
     for example in [
         "Usage",
-        "kscript new --app demo",
+        "kscript make app demo",
         "kscript main.kscript",
         "kscript help build",
         "--version",
@@ -42,7 +42,7 @@ fn help_is_human_readable_and_consistent() {
 #[test]
 fn topic_help_never_launches_a_tool_or_creates_a_project() {
     for name in [
-        "run", "new", "build", "lib", "ide", "mcp", "lsp", "debug", "update",
+        "run", "make", "build", "lib", "ide", "mcp", "lsp", "debug", "update",
     ] {
         let help = invoke(&["help", name], 0);
         assert_eq!(help, invoke(&[name, "-h"], 0));

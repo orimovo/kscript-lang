@@ -4,6 +4,8 @@
 
 The [POSIX bootstrap](../install.sh) and [Windows bootstrap](../install.ps1) select a prebuilt native installer for your operating system, CPU and profile. The [installer](../tools/setup.rs) contains its executables. It can run offline with an empty PATH. It needs no external language runtime or build tools. The [publisher](../tools/dist.py) builds the installers in CI.
 
+The project creation examples below require the main-branch CLI. Published 0.2.0 builds predate `make app` and `make lib`.
+
 ## Install the CLI
 
 Choose a [prebuilt release](https://github.com/orimovo/kscript-lang/releases) for Linux, macOS or Windows on x64 or ARM64. The commands below detect the platform, verify the native installer and install KScript with its VS Code extension. VS Code must already be installed. No Python, npm, Git or Rust is needed to install or run scripts.
@@ -54,7 +56,7 @@ Use the installer above without `--developer` or `-Developer`. The default devel
 
 1. In FlowIDE, open **Extensions**. If the bundled KScript pack is active, disable it so only one extension handles KScript files.
 2. Choose **+ → From a file** and select `kscript-ide.vsix` from [the library releases](https://github.com/orimovo/kscript-libraries/releases). You can also use the copy in `~/.kscript/bin/` from a matching developer installation. On macOS press **Cmd+Shift+G** in the file chooser to enter that directory.
-3. Run `kscript new --app demo` in a terminal, open the **demo** folder, then edit `main.kscript`. Use **KScript: Check File**, hover over a symbol, or run `kscript main.kscript` in the project terminal.
+3. Run `kscript make app demo` in a terminal, open the **demo** folder, then edit `main.kscript`. Use **KScript: Check File**, hover over a symbol, or run `kscript main.kscript` in the project terminal.
 
 The extension uses the executable under `~/.kscript/bin` by default. For a custom installation set `kscript.server.path` to the absolute executable path. Version 0.4.1 of the [native extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes generated snippets, **Add Import** and the Docs and Make panels. Project actions, Make and filtered tests need a developer CLI built after the 0.1.5 preview. FlowIDE 0.20.1 accepts the command registrations but skips VS Code walkthroughs, theme colours and MCP providers. See [the first application guide](guide.md) for a project with multiple files and tests.
 
@@ -89,7 +91,7 @@ The scripts remove managed binaries and bundled assets and clean the default ins
 Install the [0.2 preview toolkit](#install-the-preview-toolkit) and try these commands in a fresh directory. The production profile needs no catalogue to run an application with local dependencies.
 
 ```sh
-kscript new --app calendar-demo
+kscript make app calendar-demo
 cd calendar-demo
 kscript lib add kscript/calendar@rc
 kscript lib add kscript/csv
@@ -111,7 +113,7 @@ The editor step requires VS Code. The CLI searches for the editor launcher on th
 ## Try the installation
 
 ```sh
-kscript new --app demo
+kscript make app demo
 cd demo
 kscript lib get
 kscript main.kscript
@@ -121,7 +123,7 @@ kscript fmt main.kscript --env dev
 
 Direct invocation prints the program output. In a terminal, `kscript run main.kscript` also displays the output. Use `kscript run main.kscript --json` for a structured reply. Editors can start the language server with `kscript lsp --env dev`. To serve the read-only model catalogue, use `kscript mcp --env local` in the starter. Both commands wait for requests over standard input.
 
-Run `kscript new --web site` with the developer profile for a [working component and HTTP example](packages.md#web-starter). These workflows run in the included VM. The developer CLI builds a [standalone application](compiler.md#self-contained-builds) with `kscript build main.kscript --out demo` without Rust. The optional `--native` backend and the minimal production CLI’s build command require Rust. Use `demo.exe` on Windows.
+Run `kscript make app site --web` with the developer profile for a [working component and HTTP example](packages.md#web-starter). These workflows run in the included VM. The developer CLI builds a [standalone application](compiler.md#self-contained-builds) with `kscript build main.kscript --out demo` without Rust. The optional `--native` backend and the minimal production CLI’s build command require Rust. Use `demo.exe` on Windows.
 
 The installed command checks its installation root for user-wide tool declarations. A local project manifest takes precedence. An absolute `KSCRIPT_HOME` overrides the user directory.
 

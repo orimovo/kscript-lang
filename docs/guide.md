@@ -8,7 +8,7 @@ Open a terminal in a directory where you keep projects. Choose a fresh name for 
 
 ```sh
 kscript --version
-kscript new --app invoice
+kscript make app invoice
 cd invoice
 kscript main.kscript
 ```

@@ -3,8 +3,18 @@ import "kscript/convert" as formats
 let settings = ```yaml
 theme: dark
 size: 12
+services:
+  - name: web
+    ports:
+      - 8080
+      - 8443
+  - name: cache
+    enabled: true
 ```
-echo settings->convert(from: yaml).size
+let config = settings->convert(from: yaml)
+echo config.size
+echo config.services[0].ports
+echo config.services[1].enabled
 
 let prices = ```csv
 fruit,price

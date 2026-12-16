@@ -8,16 +8,16 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 
 | Command | What you get |
 | --- | --- |
-| `kscript new --app invoice` | A command-line application with a typed user, a greeting and a test |
-| `kscript new --web site` | An HTTP listener with a page, reusable components and a data file |
-| `kscript new --api billing` | An invoice API with a health endpoint and request validation |
-| `kscript new --fullstack accounts` | An invoice service with server-rendered HTML and JSON routes |
-| `kscript new --lib acme/pricing pricing` | A library with its own manifest and exported function |
+| `kscript make app invoice` | A command-line application with a typed user, a greeting and a test |
+| `kscript make app site --web` | An HTTP listener with a page, reusable components and a data file |
+| `kscript make app billing --api` | An invoice API with a health endpoint and request validation |
+| `kscript make app accounts --fullstack` | An invoice service with server-rendered HTML and JSON routes |
+| `kscript make lib acme/pricing pricing` | A library with its own manifest and exported function |
 
 For example, try the full-stack project in a terminal.
 
 ```sh
-kscript new --fullstack accounts
+kscript make app accounts --fullstack
 cd accounts
 kscript check --locked
 kscript test

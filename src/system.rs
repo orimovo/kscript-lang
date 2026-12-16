@@ -31,6 +31,8 @@ struct Host {
     announce_http: bool,
     public: bool,
     workers: Option<usize>,
+    #[cfg(feature = "ide")]
+    pending: Option<(TcpStream, std::net::SocketAddr)>,
     stream: Option<Connection>,
     deadline: Option<Instant>,
 }
@@ -425,9 +427,15 @@ impl Host {
             return Err(LIMIT);
         }
         let serve = self.serve;
+        #[cfg(feature = "ide")]
+        let pending = self.pending.take();
+        #[cfg(not(feature = "ide"))]
+        let pending = None;
         let listener = self.listener()?;
         // Idle services sleep in accept. Do not charge idle time to a client.
-        let (stream, peer) = if serve {
+        let (stream, peer) = if let Some(pair) = pending {
+            pair
+        } else if serve {
             loop {
                 match listener.accept() {
                     Ok(connection) => break connection,
@@ -644,3 +652,48 @@ pub(crate) fn send(mut output: impl Write, mut bytes: &[u8], deadline: Instant) 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "ide")]
+pub(crate) fn managed(
+    stopped: fn() -> bool,
+    mut execute: impl FnMut() -> crate::Result<String>,
+) -> crate::Result<String> {
+    let io_error = |_| crate::diagnostic("KS_IO", "Managed listener failed");
+    let listener = HOST
+        .with_borrow_mut(|h| {
+            h.listener()
+                .and_then(|l| l.try_clone().map_err(|_| "KS_IO"))
+        })
+        .map_err(|code| crate::diagnostic(code, "Cannot bind managed listener"))?;
+    listener.set_nonblocking(true).map_err(io_error)?;
+    while !stopped() {
+        let pair = match listener.accept() {
+            Ok(pair) => pair,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(io_error(e)),
+        };
+        pair.0.set_nonblocking(false).map_err(io_error)?;
+        HOST.with_borrow_mut(|h| h.pending = Some(pair));
+        let result = execute();
+        let handled = HOST.with_borrow_mut(|h| {
+            h.stream = None;
+            h.pending = None;
+            h.deadline.take().is_some()
+        });
+        if !handled {
+            result?;
+            return Err(crate::diagnostic(
+                "KS_SERVE",
+                "Entry did not receive the request",
+            ));
+        }
+        if let Err(err) = result {
+            eprintln!("Request failed: {}", err["code"])
+        }
+    }
+    Ok(String::new())
+}

@@ -8,22 +8,7 @@ fn missing() -> Value {
     json!({"code":"KS_ENTRY","message":"No application entry found. Set app.main in kscript.json or provide a .kscript file."})
 }
 
-// Rebuild each path component before checking it. A trailing slash should
-// never cause symlink_metadata to follow an otherwise forbidden link.
-pub(crate) fn directory(path: &Path) -> Result<()> {
-    let mut current = std::path::PathBuf::new();
-    for part in path.components() {
-        current.push(part);
-        if !matches!(
-            part,
-            std::path::Component::Prefix(_) | std::path::Component::RootDir
-        ) && !modules::regular(&current)?.is_dir()
-        {
-            return Err(missing());
-        }
-    }
-    Ok(())
-}
+pub(crate) use modules::directory;
 
 pub(crate) fn resolve(dir: &Path, parents: bool) -> Result<Option<String>> {
     directory(dir)?;

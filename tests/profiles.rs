@@ -30,8 +30,8 @@ fn installed_tools_use_project_selection_before_user_defaults() {
     let global = root.join(".kscript");
     let app = root.join("demo");
     let outside = |args: &[&str], status| run(&root, &root, args, status);
-    outside(&["new", "--app", "demo"], 0);
-    assert_eq!(outside(&["new", "--app", "demo"], 3), "KS_CREATE");
+    outside(&["make", "app", "demo"], 0);
+    assert_eq!(outside(&["make", "app", "demo"], 3), "KS_CREATE");
     fs::create_dir(&global).unwrap();
     fs::copy(app.join("kscript.json"), global.join("kscript.json")).unwrap();
 

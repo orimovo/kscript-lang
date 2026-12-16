@@ -174,7 +174,7 @@ export fn render(): string {
           </div>
         </div>
       </div></div>
-      <p class="install-next">Then run <code>kscript ide install</code> for your editor, or <code>kscript new --app my-app</code> to start. <a href="/docs/install/">More ways to install</a></p>
+      <p class="install-next">Then run <code>kscript ide install</code> for your editor, or <code>kscript make app my-app</code> to start. <a href="/docs/install/">More ways to install</a></p>
     </div>
   </div>
 </section>

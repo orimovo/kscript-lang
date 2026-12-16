@@ -188,6 +188,24 @@ pub(crate) fn invoke(
     input: Option<String>,
     variables: BTreeMap<&str, std::ffi::OsString>,
 ) -> Checked<Val> {
+    invoke_in(
+        path.parent().ok_or(DENIED)?,
+        path,
+        args,
+        deadline,
+        input,
+        variables,
+    )
+}
+
+pub(crate) fn invoke_in(
+    directory: &Path,
+    path: &Path,
+    args: &Val,
+    deadline: Instant,
+    input: Option<String>,
+    variables: BTreeMap<&str, std::ffi::OsString>,
+) -> Checked<Val> {
     if input.as_ref().is_some_and(|s| s.len() > MAX_BYTES) {
         return Err(LIMIT);
     }
@@ -212,7 +230,7 @@ pub(crate) fn invoke(
     let permit = Permit::acquire()?;
     remaining(deadline)?;
     let mut child = command
-        .current_dir(path.parent().ok_or(DENIED)?)
+        .current_dir(directory)
         .env_clear()
         .envs(variables)
         .stdin(if input.is_some() {
