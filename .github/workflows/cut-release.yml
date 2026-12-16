@@ -40,7 +40,7 @@ jobs:
           PREVIEW: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          bash tools/require_release_base.sh
           current=$(python3 -B tools/cut_release.py --current)
           version=$(python3 -B tools/cut_release.py --version="$REQUEST")
           if git show-ref --verify --quiet "refs/tags/v$version"; then
@@ -84,14 +84,14 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          bash tools/require_release_base.sh
           python3 -B tools/cut_release.py --version="$VERSION" --write
           git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Release v$VERSION"
           branch="release-candidates/kscript-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          gh auth setup-git
-          git push origin "HEAD:refs/heads/$branch"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            push origin "HEAD:refs/heads/$branch"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 

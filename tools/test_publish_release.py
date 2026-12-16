@@ -16,7 +16,7 @@ set -eu
 echo "$*" >> "$RUNNER_TEMP/calls"
 case "$*" in
     "api repos/test/lang/git/ref/heads/main "*)
-        if [[ $FAULT = stale && -f "$RUNNER_TEMP/upload" ]]; then echo changed; else echo "$GITHUB_SHA"; fi ;;
+        if [[ $FAULT = early || ( $FAULT = stale && -f "$RUNNER_TEMP/upload" ) ]]; then echo changed; else echo "$GITHUB_SHA"; fi ;;
     "api repos/test/lang/git/ref/heads/release-candidates/"*) echo "$CANDIDATE" ;;
     "api repos/test/lang/git/refs -f ref=refs/tags/"*)
         [[ $FAULT != existing ]]
@@ -113,6 +113,16 @@ class PublishReleaseTests(unittest.TestCase):
 
     def test_existing_tag(self):
         self.assertNotIn("release create", self.publish("existing"))
+
+    def test_moved_main_identifies_both_commits_and_requires_a_fresh_dispatch(self):
+        guard = subprocess.run(["bash", TOOLS / "require_release_base.sh"], cwd=self.root,
+                               env=dict(self.env, FAULT="early"), text=True, capture_output=True)
+        self.assertEqual(guard.returncode, 1)
+        self.assertIn("::error title=Release source changed::", guard.stdout)
+        summary = (self.root / "summary").read_text()
+        self.assertIn(f"from {self.env['GITHUB_SHA']} to changed", summary)
+        self.assertIn("Run workflow on main", summary)
+        self.assertNotIn("refs/tags", (self.root / "calls").read_text())
 
     def test_main_moved_during_upload(self):
         self.publish("stale")

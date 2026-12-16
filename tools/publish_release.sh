@@ -4,13 +4,7 @@ set -euo pipefail
 
 repo="repos/$GITHUB_REPOSITORY"
 target=${CANDIDATE:-$GITHUB_SHA}
-
-require_base() {
-    if [[ $(gh api "$repo/git/ref/heads/main" --jq .object.sha) != "$GITHUB_SHA" ]]; then
-        echo "::error::main moved. Check the release state before starting another cut."
-        exit 1
-    fi
-}
+guard=$(dirname "$(realpath "$0")")/require_release_base.sh
 
 test "$GITHUB_REF" = refs/heads/main
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -37,7 +31,7 @@ for file in "${archives[@]}"; do unzip -tq "$file"; done
 sha256sum "${files[@]}" > SHA256SUMS
 sha256sum --check SHA256SUMS
 
-require_base
+bash "$guard"
 # Creating a ref fails atomically if that tag already exists. Never move a tag.
 gh api "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$target"
 gh release create "$tag" --verify-tag --prerelease --draft \
@@ -51,7 +45,7 @@ sha256sum SHA256SUMS "${files[@]}" | sed 's/^/sha256:/' | LC_ALL=C sort > "$veri
 gh api "$repo/releases/$draft/assets?per_page=100" --jq '.[] | "\(.digest)  \(.name)"' \
     | LC_ALL=C sort > "$verify/uploaded"
 diff -u "$verify/expected" "$verify/uploaded"
-require_base
+bash "$guard"
 test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$target"
 gh release edit "$tag" --draft=false --prerelease
 
@@ -61,7 +55,7 @@ cmp SHA256SUMS "$verify/SHA256SUMS"
 (cd "$verify" && sha256sum --check --strict SHA256SUMS)
 test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$target"
 if [[ -n ${CANDIDATE:-} ]]; then
-    require_base
+    bash "$guard"
     gh api --method PATCH "$repo/git/refs/heads/main" -f sha="$target" -F force=false
     git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
         push --force-with-lease="refs/heads/$BRANCH:$target" origin ":refs/heads/$BRANCH" \
