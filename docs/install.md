@@ -50,6 +50,20 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/v0.2.0/install
 
 Omit the developer flag to skip VS Code setup. The CLI still installs the catalogue and extension file for [FlowIDE](#flowide-desktop).
 
+## Chrome syntax highlighting
+
+The developer installer registers `kscript/chrome` globally when the catalogue contains it. Setup does not download browser files. With a developer CLI built from this revision, run
+
+```sh
+kscript chrome extension
+```
+
+Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the printed folder. Keep the folder in place. Chrome controls the final approval. The command does not edit browser profiles. If the tool is missing, check `kscript lib list --global`. Use a catalogue containing Chrome, such as `catalog/30.1`, and run `kscript lib add kscript/chrome` to register it manually. The command is unavailable in production.
+
+The command uses system curl to download `library-chrome.zip` from the GitHub release selected by the installed developer catalogue. It verifies the size, SHA-256, ZIP entries and manifest before writing beneath the KScript home. Offline catalogues containing Chrome 0.1.0 use the built-in [catalog/30.1 pin](https://github.com/orimovo/kscript-libraries/releases/tag/catalog%2F30.1). A different package version requires its matching artifact index.
+
+Run the command again after updating your library catalogue. An identical installation reuses the same directory. A changed archive gets a new directory. Remove the previous unpacked extension in Chrome and load the new directory. The [extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-chrome) refreshes its vocabulary independently.
+
 ## FlowIDE desktop
 
 Use the installer above without `--developer` or `-Developer`. The default developer profile includes the language server. The extra flag installs the extension in VS Code.
@@ -129,7 +143,7 @@ The installed command checks its installation root for user-wide tool declaratio
 
 ## How the developer package is built
 
-The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/4e3c855e09adb54ff0fc063fe714099ba7392ab0/.github/actions/catalog) builds the IDE extension and collects 63 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
+The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/c5ae5b9f936624e3ece139d5cd6f57f022d5c551/.github/actions/catalog) builds the IDE extension and collects 64 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
 
 The online bootstrap downloads `kscript-libraries-v1.json` and `kscript-ide.vsix` from the latest stable library release. Use `--libraries-tag catalog/NUMBER.ATTEMPT` or `-LibrariesTag catalog/NUMBER.ATTEMPT` with a tag from [library releases](https://github.com/orimovo/kscript-libraries/releases) to pin that channel separately. A compiler tag alone pins only the CLI. For a fully offline installation use the native setup file directly.
 

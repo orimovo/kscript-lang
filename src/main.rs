@@ -3,6 +3,8 @@ mod agents;
 mod backend;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
+#[cfg(feature = "ide")]
+mod chrome;
 mod compiler;
 #[cfg(feature = "host")]
 mod connect;
@@ -72,6 +74,7 @@ const COMMANDS: &[&str] = &[
     "test",
     "check",
     "explain",
+    #[cfg(not(feature = "ide"))]
     "fmt",
     "complete",
     "run",
@@ -125,9 +128,16 @@ fn command(
     };
     let [_, file, extra @ ..] = args else {
         return match action {
-            "context" => Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()}),
-            ),
+            "context" => {
+                let result = json!({"version":env!("CARGO_PKG_VERSION"),"schemaVersion":1,"offsets":"zero-based UTF-8 bytes, end exclusive","commands":COMMANDS,"environment":environment,"host":cfg!(feature="host"),"toolLibraries":{"kscript/debug":{"linked":cfg!(feature="debug")},"kscript/ide":{"linked":cfg!(feature="ide")},"kscript/lsp":{"linked":cfg!(feature="lsp")},"kscript/mcp":{"linked":cfg!(feature="mcp")},"kscript/fmt":{"dispatch":cfg!(feature="fmt")}},"catalog":catalog()});
+                #[cfg(feature = "ide")]
+                let result = {
+                    let mut value = result;
+                    value["libraryCommands"] = json!(modules::commands::discovery());
+                    value
+                };
+                Ok(result)
+            }
             "describe" => Ok(catalog()),
             _ => Err(usage()),
         };
@@ -630,6 +640,14 @@ fn formatter(file: &str, json_mode: bool) -> Result<ExitCode> {
 
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "ide")]
+    if args == ["--install-default-tools"] && env::var("KSCRIPT_ENV").as_deref() == Ok("dev") {
+        let libraries = catalogue::Catalogue::load()?;
+        if libraries.file("kscript-chrome/kscript.json").is_ok() {
+            modules::commands::add("kscript/chrome", true)?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(feature = "ide")]
     if args == ["--verify-libraries"] {
         catalogue::Catalogue::load()?.verify()?;
         return Ok(ExitCode::SUCCESS);
@@ -686,8 +704,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     // ambient runtime policy separately and never promote a production CLI.
     #[cfg(feature = "ide")]
     if let [name, rest @ ..] = args.as_slice()
-        && name != "ide"
-        && modules::commands::valid(name)
+        && !matches!(
+            name.as_str(),
+            "ide" | "kscript/ide" | "kscript/chrome" | "fmt"
+        )
+        && modules::commands::candidate(name)
         && let Some(value) = modules::commands::dispatch(name, rest)?
     {
         terminal::result(&args, &value, human);
@@ -782,7 +803,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         };
         return test_runner::run(human, Path::new(path), filter);
     }
-    if args.first().is_some_and(|s| s == "fmt") {
+    if args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "fmt" | "kscript/fmt"))
+    {
+        #[cfg(feature = "ide")]
+        if args[0] == "fmt" {
+            modules::commands::ensure_formatter()?;
+        }
         let [_, file] = args.as_slice() else {
             return Err(usage());
         };
@@ -898,15 +926,17 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "ide")]
     if let [first, rest @ ..] = args.as_slice() {
         let add = first == "lib" && rest.first().is_some_and(|s| s == "add");
-        if add || !COMMANDS.contains(&first.as_str()) && modules::commands::valid(first) {
+        if add || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
                 return Err(json!({"code":"KS_TOOL_ENVIRONMENT"}));
             }
             let value = if add {
-                let [_, name] = rest else {
-                    return Err(usage());
+                let (name, global) = match rest {
+                    [_, name] => (name, false),
+                    [_, name, flag] if flag == "--global" => (name, true),
+                    _ => return Err(usage()),
                 };
-                modules::commands::add(name)?
+                modules::commands::add(name, global)?
             } else {
                 modules::commands::invoke(first, rest)?
             };

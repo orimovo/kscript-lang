@@ -70,6 +70,21 @@ impl Catalogue {
     }
 
     #[cfg(feature = "ide")]
+    pub(crate) fn chrome(&self, bundled_version: &str) -> Result<Option<&Value>> {
+        let index = self.0.get("artifacts");
+        let (manifest, _) = self.package("kscript/chrome")?;
+        let info: Value = serde_json::from_str(manifest).map_err(|_| invalid())?;
+        match index {
+            Some(assets) if assets["chrome"]["version"] == info["version"] => {
+                Ok(Some(&assets["chrome"]))
+            }
+            // Offline catalogue builds have source packages but no release index.
+            None if info["version"] == bundled_version => Ok(None),
+            _ => Err(invalid()),
+        }
+    }
+
+    #[cfg(feature = "ide")]
     pub(crate) fn editor(&self) -> Result<Vec<u8>> {
         use sha2::{Digest, Sha256};
         let failure = || json!({"code":"KS_IDE_INTEGRITY","message":"Reinstall the developer distribution to restore the verified IDE library"});

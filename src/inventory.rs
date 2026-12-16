@@ -27,37 +27,9 @@ pub fn lib_list(root: &Path, global: bool) -> Result<Value> {
             "status":if omitted {"omitted"} else {"selected"}}),
         );
     }
-    if global {
-        let dir = root.join("tools");
-        if dir.try_exists().map_err(|_| denied())? {
-            if !regular(&dir)?.is_dir() {
-                return Err(denied());
-            }
-            let mut budget = 16 * 1024 * 1024;
-            for entry in fs::read_dir(dir).map_err(|_| denied())? {
-                let path = entry.map_err(|_| denied())?.path();
-                if path.extension().is_none_or(|s| s != "json") {
-                    continue;
-                }
-                let command = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .filter(|s| identifier_part(s))
-                    .ok_or_else(manifest_error)?;
-                let text = read(&path, &mut budget)?;
-                let info: Value = serde_json::from_str(&text).map_err(|_| manifest_error())?;
-                if info["command"] != command
-                    || !info["package"].is_string()
-                    || !info["version"].is_string()
-                    || info["source"]
-                        .as_str()
-                        .is_none_or(|s| info["sourceSha256"] != digest(s))
-                {
-                    return Err(error("KS_LOCK_DRIFT", "Invalid installed command snapshot"));
-                }
-                items.push(json!({"package":info["package"],"version":info["version"],"command":command,"status":"installed"}));
-            }
-        }
+    #[cfg(feature = "ide")]
+    for info in commands::registrations(root, global, None)? {
+        items.push(json!({"package":info["package"],"version":info["version"],"command":info["command"],"status":"installed"}));
     }
     items.sort_by(|a, b| {
         a["package"]

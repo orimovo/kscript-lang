@@ -15,11 +15,20 @@ mod lifecycle;
 #[cfg(feature = "host")]
 pub(crate) use lifecycle::Lifecycle;
 
+#[path = "tool_commands.rs"]
+mod tools_registry;
+use tools_registry::CHROME;
+pub(crate) use tools_registry::{available, discovery, registrations};
+
 const IDE: &str = "kscript/ide";
 use crate::catalogue::Catalogue;
 
+pub(crate) fn candidate(name: &str) -> bool {
+    valid(name) || (name.len() <= 256 && identity(name))
+}
+
 pub(crate) fn valid(command: &str) -> bool {
-    command != "new"
+    !matches!(command, "new" | "fmt")
         && command.len() <= 64
         && identifier_part(command)
         && !crate::COMMANDS.contains(&command)
@@ -77,8 +86,12 @@ struct SourcePackage<'a> {
     parts: &'a [String],
 }
 
-fn dependency(name: &str, tool_version: &str, files: Option<SourcePackage<'_>>) -> Result<()> {
-    let root = Path::new(".");
+fn dependency(
+    root: &Path,
+    name: &str,
+    tool_version: &str,
+    files: Option<SourcePackage<'_>>,
+) -> Result<()> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(false)?.into_iter().collect();
     let path = root.join(MANIFEST);
@@ -179,7 +192,7 @@ fn dependency(name: &str, tool_version: &str, files: Option<SourcePackage<'_>>) 
     Ok(())
 }
 
-pub(crate) fn add(spec: &str) -> Result<Value> {
+pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
     let (name, selector) = spec.rsplit_once('@').unwrap_or((spec, "latest"));
     let unavailable = || {
         error(
@@ -203,7 +216,14 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         if !permitted(version, selector)? {
             return Err(unavailable());
         }
-        dependency(name, version, None)?;
+        let root = if global {
+            let root = crate::global_root()?;
+            fs::create_dir_all(&root).map_err(|_| denied())?;
+            root
+        } else {
+            PathBuf::from(".")
+        };
+        dependency(&root, name, version, None)?;
         return Ok(json!({"package":name, "version":version}));
     }
     let (manifest, source, local);
@@ -252,7 +272,8 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
     if let Some(entries) = data["commands"].as_object()
         && entries.values().any(Value::is_object)
     {
-        if data["exports"]["."] != "src/index.kscript"
+        if global
+            || data["exports"]["."] != "src/index.kscript"
             || entries
                 .iter()
                 .any(|(key, spec)| key == "ide" || !valid(key) || !spec.is_object())
@@ -261,6 +282,7 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         }
         installed["commands"] = json!(entries.keys().collect::<Vec<_>>());
         dependency(
+            Path::new("."),
             id,
             TOOL_VERSION,
             Some(SourcePackage {
@@ -269,35 +291,33 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
                 parts: &parts,
             }),
         )?;
-    } else if id == IDE || local {
-        let entries = data["commands"]
-            .as_object()
-            .filter(|c| c.len() == 1)
-            .ok_or_else(manifest_error)?;
-        let (command, export) = entries.iter().next().unwrap();
-        let export = export.as_str().ok_or_else(manifest_error)?;
-        if !valid(command) || (command == "ide" && id != IDE) {
-            return Err(manifest_error());
-        }
-        Handler::compile(&source, export).map_err(|code| json!({"code":code}))?;
+    } else if id == CHROME || local || data["commands"].is_object() {
+        let (command, export) = if id == CHROME {
+            // The published 0.1.0 package predates the command declaration.
+            ("chrome", "extension")
+        } else {
+            let entries = data["commands"]
+                .as_object()
+                .filter(|c| c.len() == 1)
+                .ok_or_else(manifest_error)?;
+            let (command, export) = entries.iter().next().unwrap();
+            let export = export.as_str().ok_or_else(manifest_error)?;
+            if (!valid(command) && command != "fmt") || (command == "ide" && id != IDE) {
+                return Err(manifest_error());
+            }
+            Handler::compile(&source, export).map_err(|code| json!({"code":code}))?;
+            (command.as_str(), export)
+        };
         installed["command"] = json!(command);
         installed["export"] = json!(export);
-        let path = tools()?.join(format!("{command}.json"));
-        if lock_exists(&path)? {
-            let previous: Value = serde_json::from_str(&read(&path, &mut (4 * 1024 * 1024))?)
-                .map_err(|_| manifest_error())?;
-            if previous["package"] != id {
-                return Err(error(
-                    "KS_COMMAND_CONFLICT",
-                    "Command already belongs to another library",
-                ));
-            }
-        }
         let mut snapshot = installed.clone();
         snapshot["source"] = json!(source);
-        commit_lock(&path, &snapshot.to_string())?;
+        tools_registry::save(snapshot, global || matches!(id, IDE | CHROME))?;
+    } else if global {
+        return Err(crate::usage());
     } else {
         dependency(
+            Path::new("."),
             id,
             TOOL_VERSION,
             Some(SourcePackage {
@@ -310,35 +330,49 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
     Ok(installed)
 }
 
+pub(crate) fn ensure_formatter() -> Result<()> {
+    let items = available(Some("fmt"))?;
+    if items.len() > 1 {
+        return Err(tools_registry::conflict(&items));
+    }
+    Ok(())
+}
+
 pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
-    if !valid(command) {
-        return Err(crate::usage());
+    let mut matches = available(Some(command))?;
+    if matches.len() > 1 {
+        return Err(tools_registry::conflict(&matches));
     }
-    let root = crate::global_root()?;
-    let dir = root.join("tools");
-    let missing = || {
-        if command == "ide" {
-            error("KS_IDE_DEPENDENCY", "Run kscript lib add kscript/ide first")
-        } else {
-            crate::usage()
+    let stored = matches.pop().ok_or_else(|| match command {
+        "ide" | IDE => error("KS_IDE_DEPENDENCY", "Run kscript lib add kscript/ide first"),
+        "chrome" | CHROME => error(
+            "KS_CHROME_DEPENDENCY",
+            "Run kscript lib add kscript/chrome first",
+        ),
+        _ => crate::usage(),
+    })?;
+    let command = stored["command"].as_str().ok_or_else(manifest_error)?;
+    let id = stored["package"].as_str().ok_or_else(manifest_error)?;
+    if id != IDE {
+        check_tool(
+            &crate::tool_root()?,
+            id,
+            if id == CHROME {
+                "KS_CHROME_OMITTED"
+            } else {
+                "KS_COMMAND_OMITTED"
+            },
+        )?;
+    }
+    if id == CHROME {
+        if command != "chrome" || args != ["extension"] {
+            return Err(crate::usage());
         }
-    };
-    if !dir.try_exists().map_err(|_| denied())? {
-        return Err(missing());
+        return crate::chrome::install(&stored);
     }
-    regular(&root)?;
-    regular(&dir)?;
-    let path = dir.join(format!("{command}.json"));
-    if !lock_exists(&path)? {
-        return Err(missing());
-    }
-    let stored: Value = serde_json::from_str(&read(&path, &mut (4 * 1024 * 1024))?)
-        .map_err(|_| manifest_error())?;
     let source = stored["source"].as_str().ok_or_else(manifest_error)?;
     let export = stored["export"].as_str().ok_or_else(manifest_error)?;
-    if stored["command"] != command || stored["sourceSha256"] != digest(source) {
-        return Err(error("KS_LOCK_DRIFT", "Command source changed"));
-    }
+
     if command == "ide" {
         check_tool(&crate::tool_root()?, IDE, "KS_IDE_OMITTED")?;
         let libraries = Catalogue::load()?;
@@ -363,7 +397,7 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
         if args != ["install"] || result != json!({"action":"installEditor","editor":"vscode"}) {
             return Err(error("KS_IDE_USAGE", "Use kscript ide install"));
         }
-        return install_editor(&dir);
+        return install_editor(&tools()?);
     }
     Ok(result)
 }

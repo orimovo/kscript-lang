@@ -63,3 +63,70 @@ fn update_is_reserved_and_refuses_redirects_and_unmanaged_installations() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn chrome_is_developer_only_and_never_uses_project_commands() {
+    let dir = env::temp_dir().join(format!("kscript-chrome-cli-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let cli = dir.join(format!("kscript{}", env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_kscript"), &cli).unwrap();
+
+    let run = |args: &[&str]| {
+        let output = Command::new(&cli)
+            .args(args)
+            .arg("--json")
+            .current_dir(&dir)
+            .env_remove("KSCRIPT_ENV")
+            .env_remove("KSCRIPT_CATALOG")
+            .env("KSCRIPT_HOME", dir.join("home"))
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    if cfg!(feature = "ide") {
+        assert_eq!(
+            run(&["chrome", "extension", "--env", "prod"])["diagnostics"][0]["code"],
+            "KS_TOOL_ENVIRONMENT"
+        );
+        assert_eq!(
+            run(&["chrome", "extension"])["diagnostics"][0]["code"],
+            "KS_CHROME_DEPENDENCY"
+        );
+        let catalog = dir.join("kscript-libraries-v1.json");
+        let manifest = serde_json::json!({
+            "name":"kscript/chrome", "kind":"library", "version":"0.2.0",
+            "exports":{".":"src/index.kscript"}
+        });
+        let mut data = serde_json::json!({"schemaVersion":1,"files":{
+            "kscript-chrome/kscript.json":manifest.to_string(),
+            "kscript-chrome/src/index.kscript":"// fixture"
+        }});
+        fs::write(&catalog, data.to_string()).unwrap();
+        assert_eq!(
+            run(&["lib", "add", "kscript/chrome"])["result"]["command"],
+            "chrome"
+        );
+        assert_eq!(
+            run(&["chrome", "extension", "--url", "other"])["diagnostics"][0]["code"],
+            "KS_USAGE"
+        );
+        // Neither a stripped index nor a stale version may select the legacy ZIP.
+        for index in [
+            None,
+            Some(serde_json::json!({"chrome":{"version":"0.1.0"}})),
+        ] {
+            if let Some(index) = index {
+                data["artifacts"] = index;
+            }
+            fs::write(&catalog, data.to_string()).unwrap();
+            assert_eq!(
+                run(&["chrome", "extension"])["diagnostics"][0]["code"],
+                "KS_CATALOG"
+            );
+        }
+    } else {
+        assert!(run(&["chrome", "extension"])["diagnostics"].is_array());
+    }
+    assert!(!dir.join("home/chrome").exists());
+    fs::remove_dir_all(dir).unwrap();
+}

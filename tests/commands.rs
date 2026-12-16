@@ -274,6 +274,10 @@ fn arbitrary_project_commands_use_their_own_selector_and_typed_export() {
         json!({"hello":"JOAN"})
     );
     assert_eq!(
+        p.invoke(&["acme/greet", "--user", "joan"], true),
+        json!({"hello":"JOAN"})
+    );
+    assert_eq!(
         p.invoke(&["greet", "--env", "joan"], false),
         "KS_COMMAND_USAGE"
     );
@@ -847,4 +851,96 @@ assert("a,b\n1,\"a,b\""->convert(from: csv)[0].b == "a,b")
     let output = Command::new(exe).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), expected);
+}
+
+#[test]
+fn global_and_project_subcommands_are_scoped_and_qualified() {
+    let p = Project::new("command-scopes");
+    let install = |owner: &str, name: &str, global: bool| {
+        let dir = p.0.join(owner);
+        fs::create_dir(&dir).unwrap();
+        let manifest = json!({"schemaVersion":1,"kind":"library","name":format!("{owner}/tool"),
+            "version":"1.0.0","exports":{".":"index.kscript"},"commands":{(name):"run"}});
+        fs::write(dir.join("kscript.json"), manifest.to_string()).unwrap();
+        fs::write(
+            dir.join("index.kscript"),
+            format!("export fn run(args: list): map => {{owner: '{owner}', args: args}}"),
+        )
+        .unwrap();
+        let path = format!("./{owner}");
+        let mut args = vec!["lib", "add", &path];
+        if global {
+            args.push("--global");
+        }
+        p.invoke(&args, true);
+    };
+    p.invoke(&["lib", "add", "kscript/fmt", "--global"], true);
+    assert_eq!(
+        p.invoke(&["lib", "list", "--global"], true)["libraries"][0]["package"],
+        "kscript/fmt"
+    );
+    install("alice", "greet", true);
+    install("bob", "greet", false);
+    let visible = p.invoke(&["context"], true);
+    let list = visible["libraryCommands"].as_array().unwrap();
+    assert!(
+        list.iter()
+            .any(|v| v["package"] == "alice/tool" && v["scope"] == "global")
+    );
+    assert!(
+        list.iter()
+            .any(|v| v["package"] == "bob/tool" && v["scope"] == "project")
+    );
+    assert!(!visible.to_string().contains("export fn run"));
+    assert_eq!(
+        p.invoke(&["greet", "user", "one"], false),
+        "KS_COMMAND_CONFLICT"
+    );
+    assert_eq!(
+        p.invoke(&["alice/tool", "user", "new", "--name", "A B"], true),
+        json!({"owner":"alice","args":["user","new","--name","A B"]})
+    );
+    assert_eq!(p.invoke(&["bob/tool", "user", "new"], true)["owner"], "bob");
+    install("local", "fmt", false);
+    assert_eq!(
+        p.invoke(&["fmt", "file.kscript", "--env", "dev"], false),
+        "KS_COMMAND_CONFLICT"
+    );
+    assert_eq!(p.invoke(&["local/tool", "status"], true)["owner"], "local");
+    let elsewhere = p.0.join("other");
+    fs::create_dir(&elsewhere).unwrap();
+    let run = |cmd: &str| {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", p.0.join("home"))
+            .current_dir(&elsewhere)
+            .args([cmd, "user", "list"])
+            .output()
+            .unwrap()
+    };
+    assert!(run("greet").status.success());
+    assert!(!run("bob/tool").status.success());
+}
+
+#[test]
+fn chrome_requires_a_verified_selected_registration() {
+    let p = Project::new("chrome");
+    assert_eq!(
+        p.invoke(&["chrome", "extension"], false),
+        "KS_CHROME_DEPENDENCY"
+    );
+    p.invoke(&["lib", "add", "kscript/chrome"], true);
+    assert_eq!(p.invoke(&["kscript/chrome", "unknown"], false), "KS_USAGE");
+    p.invoke(&["lib", "add", "kscript/fmt"], true);
+    p.invoke(&["lib", "get", "--omit=dev"], true);
+    assert_eq!(
+        p.invoke(&["chrome", "extension"], false),
+        "KS_CHROME_OMITTED"
+    );
+    p.invoke(&["lib", "get"], true);
+    let file = p.0.join("home/tools/chrome+kscript+chrome.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    stored["manifestSha256"] = json!("0".repeat(64));
+    fs::write(&file, stored.to_string()).unwrap();
+    assert_eq!(p.invoke(&["chrome", "extension"], false), "KS_LOCK_DRIFT");
 }

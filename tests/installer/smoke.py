@@ -95,6 +95,9 @@ class InstallSmoke(unittest.TestCase):
         catalogue = json.loads((self.bin / dist.CATALOG.name).read_bytes())
         editor = self.bin / dist.VSIX
         self.assertEqual(sha256(editor.read_bytes()).hexdigest(), catalogue["ideSha256"])
+        visible = json.loads(self.invoke(self.cli, "context"))["result"]["libraryCommands"]
+        self.assertTrue(any(item["package"] == "kscript/chrome" and item["scope"] == "global" for item in visible))
+        self.assertFalse(list(self.root.glob("chrome-*")))
         files = catalogue["files"]
         for name in ("auth", "service", "client", "web", "middleware", "live", "queue", "openapi", "sql", "ide"):
             manifest = json.loads(files[f"kscript-{name}/kscript.json"])

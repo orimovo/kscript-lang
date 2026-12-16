@@ -12,7 +12,19 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     }
     let app = Rc::new(Package::load(root.to_owned(), None, PathBuf::new())?);
     let omit = app.selection(false)?;
-    let selected = providers(&app, &omit, command)?;
+    let qualified = command.contains('/');
+    let mut selected = providers(&app, &omit, command)?;
+    // Keep lock filenames tied to the declared alias, never a CLI path.
+    let alias = if qualified {
+        selected
+            .values_mut()
+            .next()
+            .and_then(|spec| spec.as_object_mut()?.remove("alias"))
+    } else {
+        None
+    };
+    let requested = command;
+    let command = alias.as_ref().and_then(Value::as_str).unwrap_or(command);
     let Some(spec) = selected.values().next() else {
         return Ok(None);
     };
@@ -22,16 +34,10 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
             "Developer commands are disabled in production",
         ));
     }
-    if crate::global_root()?
-        .join("tools")
-        .join(format!("{command}.json"))
-        .try_exists()
-        .map_err(|_| denied())?
-    {
-        return Err(error(
-            "KS_COMMAND_CONFLICT",
-            "An installed tool also declares this command",
-        ));
+    let mut conflicts = available(Some(requested))?;
+    if !conflicts.is_empty() {
+        conflicts.extend(selected.keys().map(|id| json!({"package":id})));
+        return Err(tools_registry::conflict(&conflicts));
     }
     let option = spec["option"].as_str().ok_or_else(manifest_error)?;
     let opts = Options::parse(args, option)?;
@@ -204,7 +210,7 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
         let (Some(pin), Some(path)) = (&dep.pin, &dep.path) else {
             continue;
         };
-        if !dep.labels.is_disjoint(omit) {
+        if !dep.labels.is_disjoint(omit) || command.contains('/') && command != name {
             continue;
         }
         let package = resolve_path(app, root, path, true)?;
@@ -216,6 +222,22 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
             ));
         }
         let data: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
+        if command == name {
+            let Some(entries) = data["commands"].as_object() else {
+                continue;
+            };
+            if entries.len() != 1 || data["name"] != *name {
+                return Err(manifest_error());
+            }
+            let (alias, spec) = entries.iter().next().unwrap();
+            if !valid(alias) || alias == "ide" || !spec.is_object() || !command_spec(spec) {
+                return Err(manifest_error());
+            }
+            let mut spec = spec.clone();
+            spec["alias"] = json!(alias);
+            selected.insert(name.clone(), spec);
+            continue;
+        }
         let spec = &data["commands"][command];
         if !spec.is_object() {
             continue;

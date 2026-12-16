@@ -373,6 +373,20 @@ fn install_with(
     };
     println!("Installed KScript {VERSION} ({profile})");
     println!("  CLI      {}", bin.join(CLI).display());
+    #[cfg(not(production))]
+    if !Command::new(bin.join(CLI))
+        .arg("--install-default-tools")
+        .current_dir(root)
+        .env("KSCRIPT_HOME", root)
+        .env("KSCRIPT_ENV", "dev")
+        .env_remove("KSCRIPT_CATALOG")
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        eprintln!(
+            "The CLI is installed but Chrome registration failed. Check the tools directory and run kscript lib add kscript/chrome."
+        );
+    }
     let activate = path::configure(&bin, modify_path);
     let editor = if developer { install_ide(root) } else { Ok(()) };
     if developer && editor.is_ok() {

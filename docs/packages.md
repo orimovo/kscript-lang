@@ -290,7 +290,13 @@ A self-contained library can register a command by adding `"commands": {"greet":
 export fn run(args: list): map => {message: args->join(" ")}
 ```
 
-Run `kscript lib add ./my-library` explicitly, then `kscript greet hello world`. The CLI saves a snapshot in the installation's tools directory. It admits a single command per installed package, no imports, no executable hooks and no implicit grants. Ordinary command results are data. Only the reviewed `kscript/ide` entry can request VS Code installation. A package cannot shadow a core command. Explicit production mode disables developer tools.
+Run `kscript lib add ./my-library` in a project, then `kscript greet user create "Sam Lee"`. The export receives `["user", "create", "Sam Lee"]` and decides how to handle the subcommands. A final `--json` and the CLI environment selector remain CLI options. The project snapshot lives in `.kscript-tools` at the project root. Run commands from that directory.
+
+Use `kscript lib add ./my-library --global` for a command available across projects. The installation stores the snapshot in its tools directory. `kscript help` and the `libraryCommands` field of `kscript context --json` show command names, full library names and scope. Use `kscript lib list` for project registrations and `kscript lib list --global` for user registrations.
+
+When `acme/welcome` and `example/hello` both provide `greet`, use `kscript acme/welcome user create "Sam Lee"` or `kscript example/hello user create "Sam Lee"`. A project registration takes precedence over a global copy of the same package. A short name with multiple owners reports a conflict.
+
+Each simple command uses one self-contained export. Imports, executable hooks and implicit grants are unavailable. Command results are data. The developer formatter belongs to `kscript/fmt`, so `kscript kscript/fmt main.kscript --env dev` always selects the installed formatter. The global IDE and [Chrome](install.md#chrome-syntax-highlighting) integrations verify their registrations against the installed catalogue before a native action. Explicit production mode disables developer commands.
 
 A direct import can offer a method using a required, typed first parameter named `self`. With `export fn doubled(self: int): int => self * 2` in `math.kscript`, the following compiles to a normal call.
 

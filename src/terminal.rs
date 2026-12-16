@@ -61,6 +61,13 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             field("directory"),
             field("entry")
         ),
+        #[cfg(feature = "ide")]
+        "chrome" | "kscript/chrome" if value["directory"].is_string() => println!(
+            "KScript for Chrome {}\n\n{}\n  {}",
+            field("version"),
+            field("instructions"),
+            field("directory")
+        ),
         "ide" => println!(
             "KScript for VS Code\n\n  Installed        {}\n  Language server  {}\n\nOpen a .kscript file in a trusted workspace. Reload any open VS Code window.",
             field("installed"),

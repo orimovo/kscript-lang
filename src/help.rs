@@ -119,7 +119,7 @@ Example
         }
         "lib" => {
             r#"kscript lib list [--global]
-  kscript lib add PACKAGE[@VERSION]
+  kscript lib add PACKAGE[@VERSION] [--global]
   kscript lib get [--global] [--omit=LABEL,...]
 
   list, ls  Show project libraries or global tools without changing selection
@@ -130,6 +130,10 @@ Examples
   kscript lib add kscript/ide
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
+        }
+        #[cfg(feature = "ide")]
+        "chrome" => {
+            "kscript chrome extension\n\nDownload and verify the KScript Chrome extension. Open chrome://extensions, enable Developer mode and choose Load unpacked with the printed directory."
         }
         "ide" => {
             r#"kscript ide install
@@ -230,9 +234,15 @@ pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
     let name = match args {
         [] if !json_mode => None,
         [a] if a == "help" || flag(a) => None,
+        #[cfg(feature = "ide")]
+        [a] if a == "chrome" => Some("chrome"),
+        #[cfg(feature = "ide")]
+        [a, b] if a == "chrome" && flag(b) => Some("chrome"),
         [a] if a == "ide" => Some("ide"),
         [a, b] if a == "help" || flag(a) => Some(b.as_str()),
-        [a, b] if flag(b) && (COMMANDS.contains(&a.as_str()) || a == "ide") => Some(a.as_str()),
+        [a, b] if flag(b) && (COMMANDS.contains(&a.as_str()) || a == "ide" || a == "fmt") => {
+            Some(a.as_str())
+        }
         [a, b, c] if a == "make" && matches!(b.as_str(), "app" | "lib") && flag(c) => Some("make"),
         [a, ..] if a == "help" => return Err(crate::usage()),
         _ => return Ok(false),
@@ -255,6 +265,22 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         text.push_str(
             "  serve       Serve an HTTP application on loopback by default\n  agents      Generate or check offline project guides\n",
         );
+    }
+    #[cfg(feature = "ide")]
+    if name.is_none() {
+        text = text.replace("  fmt         Format a source file\n", "");
+        let commands = crate::modules::commands::discovery();
+        if !commands.is_empty() {
+            text.push_str("\nLibrary commands (use the full name on a clash)\n");
+            for item in commands {
+                text.push_str(&format!(
+                    "  {:<12} {} ({})\n",
+                    item["command"].as_str().unwrap(),
+                    item["package"].as_str().unwrap(),
+                    item["scope"].as_str().unwrap()
+                ));
+            }
+        }
     }
     if name.is_none() && !cfg!(feature = "ide") {
         text.push_str("Developer tools require the developer installation.\n");
