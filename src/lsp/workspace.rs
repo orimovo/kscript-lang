@@ -55,14 +55,23 @@ impl Workspace {
         // Inspect components from the root before following any child. As
         // elsewhere in the resolver the directory tree must stay stationary.
         let dir = std::path::absolute(dir).map_err(|_| invalid())?;
-        let mut checked = std::path::PathBuf::new();
-        for part in dir.components() {
-            checked.push(part);
-            if checked.is_absolute() && !modules::regular(&checked)?.is_dir() {
+        #[cfg(windows)]
+        {
+            use std::path::{Component, Prefix};
+            if !matches!(dir.components().next(), Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+            {
                 return Err(invalid());
             }
         }
-        let root = checked.canonicalize().map_err(|_| invalid())?;
+        // Walk slices of the original path. Rebuilding a verbatim Windows
+        // path component by component can lose the drive's root separator.
+        for ancestor in dir.ancestors().collect::<Vec<_>>().into_iter().rev() {
+            if !modules::regular(ancestor)?.is_dir() {
+                return Err(invalid());
+            }
+        }
+        let root = dir.canonicalize().map_err(|_| invalid())?;
         modules::check_tool(&root, "kscript/lsp", "KS_LSP_OMITTED")?;
         workspace.omit_fmt = modules::check_fmt(&root).is_err();
         let mut entries = vec![];

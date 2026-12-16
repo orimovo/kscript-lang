@@ -80,7 +80,7 @@ mod protocol {
                     let size = line
                         .trim()
                         .strip_prefix("Content-Length: ")
-                        .unwrap()
+                        .unwrap_or_else(|| panic!("Expected LSP frame, received {line:?}"))
                         .parse::<usize>()
                         .unwrap();
                     let mut bytes = vec![0; size + 2];
