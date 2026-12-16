@@ -89,6 +89,27 @@ class InstallSmoke(unittest.TestCase):
         else:
             self.assertNotIn(b"extension.vsixmanifest", self.cli.read_bytes())
 
+    def test_developer_archive_pairs_current_editor_and_application_packages(self):
+        self.invoke(self.asset(False), "--root", self.root)
+        catalogue = json.loads((self.bin / dist.CATALOG.name).read_bytes())
+        editor = self.bin / dist.VSIX
+        self.assertEqual(sha256(editor.read_bytes()).hexdigest(), catalogue["ideSha256"])
+        files = catalogue["files"]
+        for name in ("auth", "service", "client", "web", "live", "queue", "openapi", "sql", "ide"):
+            manifest = json.loads(files[f"kscript-{name}/kscript.json"])
+            self.assertEqual(manifest["name"], f"kscript/{name}")
+            self.assertIn(f"kscript-{name}/src/index.kscript", files)
+        with ZipFile(editor) as archive:
+            extension = json.loads(archive.read("extension/package.json"))
+            self.assertEqual(extension["version"], json.loads(files["kscript-ide/kscript.json"])["version"])
+            commands = {item["command"] for item in extension["contributes"]["commands"]}
+            self.assertTrue({"kscript.import", "kscript.make", "kscript.docs.popup"} <= commands)
+        self.invoke(self.cli, "new", "--fullstack", "site")
+        self.invoke(self.cli, "check", "--locked", cwd=self.home / "site")
+        self.invoke(self.asset(True), "--root", self.root)
+        for name in (dist.VSIX, dist.CATALOG.name, dist.FORMATTER):
+            self.assertFalse((self.bin / name).exists(), name)
+
     def test_native_install_without_tools(self):
         for prod in (False, True, True, False):
             self.invoke(self.asset(prod), "--root", self.root)

@@ -82,8 +82,11 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                     == "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf"
                 && parts["status.kscript"]
                     == "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420"
-                && digest(source)
-                    == "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4";
+                && matches!(
+                    digest(source).as_str(),
+                    "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4"
+                        | "1550c92db38341e12dc7cf3f169115d28ec6da54393143ebe19fa3feae103671"
+                );
         }
         let (entry, types) = match name {
             "kscript/service" => (

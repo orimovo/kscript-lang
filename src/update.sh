@@ -25,7 +25,8 @@ version=$(awk -F= -v old="$2" '/^ *version=/ {v=$2; n++; fields=NF} END {
     if(!a[4]) a[4]="stable"
     if(!b[4]) b[4]="stable"
     for(i=1; i<=5; i++) if(a[i]!=b[i]) break
-    print a[i]<b[i] ? v : old
+    if (a[i] < b[i]) print v
+    else print old
 }' pin) || fail "Invalid version"
 done_update() {
     if [ "$6" = json ]; then

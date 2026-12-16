@@ -62,6 +62,20 @@ def check_suggestions(body):
         raise ValueError("Stale suggestion count")
 
 
+def check_catalogue_pins(workflows):
+    """Release installers must contain the exact library snapshot exercised by CI."""
+    action = "orimovo/kscript-libraries/.github/actions/catalog@"
+    pins = set()
+    for name in ("ci.yml", "release.yml"):
+        text = (workflows / name).read_text(encoding="utf-8")
+        refs = re.findall(r"^ *- +uses: +" + re.escape(action) + r"([^\s]+)", text, re.M)
+        if len(refs) != 1 or not re.fullmatch("[0-9a-f]{40}", refs[0]):
+            raise ValueError(f"{name} needs one immutable library catalogue pin")
+        pins.add(refs[0])
+    if len(pins) != 1:
+        raise ValueError("CI and release library catalogue pins differ")
+
+
 def check_reference(binary):
     directory = ROOT / "tests/reference"
     for name, (code, expected) in CASES.items():
@@ -88,13 +102,14 @@ def main():
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tools"))
     if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
         return 1
+    check_catalogue_pins(ROOT / ".github/workflows")
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))
     if not chapters:
         raise ValueError("missing design chapters")
     documents = [ROOT / name for name in (
-        "README.md", "AGENTS.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md", "SCRATCHPAD.md")]
+        "README.md", "AGENTS.md", "PARITY.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md", "SCRATCHPAD.md")]
     documents.extend(sorted((ROOT / "evidence").rglob("*.md")))
     documents.extend(sorted((ROOT / "benchmarks").rglob("*.md")))
     for path in [*documents, *chapters]:

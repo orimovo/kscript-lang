@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import check_doc, check_suggestions
+from check import check_catalogue_pins, check_doc, check_suggestions
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -37,3 +37,19 @@ class SuggestionChecks(unittest.TestCase):
                        body.replace("Proposed", "Unknown"), body.replace("Proposed", "Implemented")):
             with self.assertRaises(ValueError):
                 check_suggestions(broken)
+
+
+class CatalogueChecks(unittest.TestCase):
+    def test_paired_immutable_pins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = "  - uses: orimovo/kscript-libraries/.github/actions/catalog@"
+            pin = prefix + "a" * 40
+            (root / "ci.yml").write_text(pin, encoding="utf-8")
+            release = root / "release.yml"
+            release.write_text(pin, encoding="utf-8")
+            check_catalogue_pins(root)
+            for broken in ("", prefix + "main", "# " + pin, pin + "\n" + pin, prefix + "b" * 40):
+                release.write_text(broken, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    check_catalogue_pins(root)

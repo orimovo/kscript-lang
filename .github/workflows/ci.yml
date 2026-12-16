@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: orimovo/kscript-libraries/.github/actions/catalog@fba065d85ba755e7be8a9c0d435f141412c45a57
+      - uses: orimovo/kscript-libraries/.github/actions/catalog@7850ce6efa43d02fa8833100c884f7d80dc4315f
 
   quick:
     runs-on: ubuntu-24.04
