@@ -62,9 +62,11 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 
 Open a new terminal or use the activation command printed by the installer. For [FlowIDE](docs/install.md#flowide-desktop) or CLI-only development, omit the developer flag. Use `--production` or `-Production` for the smaller runtime CLI. See [installation options](docs/install.md) for custom roots, PATH, offline installs and library versions.
 
+For [KScript 0.2.0](https://github.com/orimovo/kscript-lang/releases/tag/v0.2.0) with IDE 0.4.1 and all 43 preview libraries, append `--libraries-tag catalog/25.1` on Linux or macOS, or `-LibrariesTag catalog/25.1` on Windows. The default commands above select the stable library catalogue. See [the matching developer installation](docs/install.md#install-the-preview-toolkit).
+
 ### Update
 
-Run `kscript update` to update your managed CLI in place. Preview 0.1.5 predates this command. Rerun the installer with the same options to move to the first release that includes it. See [update details](docs/install.md#update-kscript).
+Run `kscript update` to update your managed CLI in place. Preview 0.1.5 predates this command. Rerun the installer once to upgrade from 0.1.5 to 0.2.0. Later updates detect your installed profile automatically. See [update details](docs/install.md#update-kscript).
 
 ### Uninstall
 
@@ -137,7 +139,7 @@ Explore [custom types](examples/refinements.kscript), [interfaces and functions]
 
 ## Libraries and web services
 
-**Preview on main.** The [authenticated notebook](https://github.com/orimovo/kscript-libraries/tree/main/examples/notebook) uses [separate type declarations](docs/packages.md#exporting-library-contracts-from-separate-files), a [service grant](docs/security.md#optional-service-processes) and the optional provider from [catalogue 17.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog%2F17.1). The published 0.1.5 compiler predates these APIs. On older compilers always use explicit labels when a boolean argument shares a name with a local variable, for example `authorize(permitted: permitted)`. A bare name could be interpreted as true. Rebuild affected applications with the corrected compiler.
+**KScript 0.2.0 preview.** The [authenticated notebook](https://github.com/orimovo/kscript-libraries/tree/e57a134d00c6f952b8e5a66006ee98a6a186a340/examples/notebook) uses [separate type declarations](docs/packages.md#exporting-library-contracts-from-separate-files), a [service grant](docs/security.md#optional-service-processes) and the optional provider from [catalogue 25.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog%2F25.1). The 0.1.5 compiler predates these APIs. On older compilers always use explicit labels when a boolean argument shares a name with a local variable, for example `authorize(permitted: permitted)`. A bare name could be interpreted as true. Rebuild affected applications with the corrected compiler.
 
 [Source libraries](https://github.com/orimovo/kscript-libraries) supply HTTP, file access, HTML components, tests and other APIs. The application declares what it imports. The person running it grants access to specific paths, addresses or executables.
 

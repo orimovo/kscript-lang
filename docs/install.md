@@ -24,11 +24,29 @@ Omit `--developer` or `-Developer` to skip editor setup. Both developer options 
 
 Run `kscript help` for examples and `kscript help lib` to inspect package options. Interactive output is formatted for the terminal. Use `--json` as the final argument for tooling. Protocol traffic and build sessions keep their own framing.
 
-The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.1.5` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
+The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.2.0` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
 
 The POSIX bootstrap can also run from a local file with curl or wget and a system SHA-256 tool. Windows uses PowerShell and system libraries. For a machine without these utilities, download and verify the appropriate `kscript-setup-OS-CPU-PROFILE` file on a trusted machine, transfer it and run it directly. Windows files end in `.exe`. On Unix mark the file executable using `chmod +x`. The Linux x64 production CLI and its native installer use static musl. The developer CLI and Linux ARM64 packages use glibc. The OS and CPU must match.
 
 The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override it. Default installs persist the bin directory in the zsh, Bash, sh or fish startup configuration or in the Windows user PATH. Open a new terminal. A child process cannot update an existing POSIX shell, so use the printed activation command for that shell. Custom roots and `--no-modify-path` or `-NoModifyPath` skip persistent edits. The installer verifies the staged version and profile before replacing its managed bin directory. It preserves unrelated configuration, rejects linked or unmanaged bin directories and restores the prior installation on a failed promotion. Stop busy executables before upgrading on Windows.
+
+## Install the preview toolkit
+
+Use these commands to install [KScript 0.2.0](https://github.com/orimovo/kscript-lang/releases/tag/v0.2.0) with the same [library catalogue](https://github.com/orimovo/kscript-libraries/releases/tag/catalog%2F25.1) that ships in its developer archive. This selects all 43 packages, including prerelease packages, and IDE 0.4.1. The ordinary online command uses the stable catalogue. At release time that was catalogue 15.1 with IDE 0.2.0.
+
+**Linux and macOS**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/v0.2.0/install.sh | sh -s -- --developer --libraries-tag catalog/25.1
+```
+
+**Windows PowerShell**
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/v0.2.0/install.ps1))) -Developer -LibrariesTag catalog/25.1
+```
+
+Omit the developer flag to skip VS Code setup. The CLI still installs the catalogue and extension file for [FlowIDE](#flowide-desktop).
 
 ## FlowIDE desktop
 
@@ -38,7 +56,7 @@ Use the installer above without `--developer` or `-Developer`. The default devel
 2. Choose **+ → From a file** and select `kscript-ide.vsix` from [the library releases](https://github.com/orimovo/kscript-libraries/releases). You can also use the copy in `~/.kscript/bin/` from a matching developer installation. On macOS press **Cmd+Shift+G** in the file chooser to enter that directory.
 3. Run `kscript new --app demo` in a terminal, open the **demo** folder, then edit `main.kscript`. Use **KScript: Check File**, hover over a symbol, or run `kscript main.kscript` in the project terminal.
 
-The extension uses the executable under `~/.kscript/bin` by default. For a custom installation set `kscript.server.path` to the absolute executable path. Version 0.4.0 of the [native extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes generated snippets, **Add Import** and the Docs and Make panels. Project actions, Make and filtered tests need a developer CLI built after the 0.1.5 preview. FlowIDE 0.20.1 accepts the command registrations but skips VS Code walkthroughs, theme colours and MCP providers. See [the first application guide](guide.md) for a project with multiple files and tests.
+The extension uses the executable under `~/.kscript/bin` by default. For a custom installation set `kscript.server.path` to the absolute executable path. Version 0.4.1 of the [native extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes generated snippets, **Add Import** and the Docs and Make panels. Project actions, Make and filtered tests need a developer CLI built after the 0.1.5 preview. FlowIDE 0.20.1 accepts the command registrations but skips VS Code walkthroughs, theme colours and MCP providers. See [the first application guide](guide.md) for a project with multiple files and tests.
 
 ## Update KScript
 
@@ -68,13 +86,7 @@ The scripts remove managed binaries and bundled assets and clean the default ins
 
 ## Try the calendar, CSV and query libraries
 
-With 0.1.5, select [catalogue 14.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog/14.1) to try the release candidates. This selects the entire catalogue, including the HTTP release candidate. The ordinary online install keeps the stable catalogue. Production needs no catalogue to run an application with local dependencies.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/v0.1.5/install.sh | sh -s -- --libraries-tag catalog/14.1
-```
-
-In PowerShell use `-LibrariesTag catalog/14.1`. After setting PATH, try these commands in a fresh directory.
+Install the [0.2 preview toolkit](#install-the-preview-toolkit) and try these commands in a fresh directory. The production profile needs no catalogue to run an application with local dependencies.
 
 ```sh
 kscript new --app calendar-demo
@@ -84,7 +96,7 @@ kscript lib add kscript/csv
 kscript lib add kscript/query@rc
 ```
 
-See the [calendar program](https://github.com/orimovo/kscript-libraries/blob/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/examples/calendar/main.kscript) and [CSV and query round trip](https://github.com/orimovo/kscript-libraries/blob/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/examples/codecs/main.kscript). Run `kscript lock main.kscript` after choosing imports, then `kscript run main.kscript --locked`.
+See the [calendar program](https://github.com/orimovo/kscript-libraries/blob/e57a134d00c6f952b8e5a66006ee98a6a186a340/examples/calendar/main.kscript) and [CSV and query round trip](https://github.com/orimovo/kscript-libraries/blob/e57a134d00c6f952b8e5a66006ee98a6a186a340/examples/codecs/main.kscript). Run `kscript lock main.kscript` after choosing imports, then `kscript run main.kscript --locked`.
 
 ## Select a profile
 
@@ -115,7 +127,7 @@ The installed command checks its installation root for user-wide tool declaratio
 
 ## How the developer package is built
 
-The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/.github/actions/catalog) builds the IDE extension and collects 22 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
+The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/e57a134d00c6f952b8e5a66006ee98a6a186a340/.github/actions/catalog) builds the IDE extension and collects 43 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
 
 The online bootstrap downloads `kscript-libraries-v1.json` and `kscript-ide.vsix` from the latest stable library release. Use `--libraries-tag catalog/NUMBER.ATTEMPT` or `-LibrariesTag catalog/NUMBER.ATTEMPT` with a tag from [library releases](https://github.com/orimovo/kscript-libraries/releases) to pin that channel separately. A compiler tag alone pins only the CLI. For a fully offline installation use the native setup file directly.
 
