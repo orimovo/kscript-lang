@@ -1,5 +1,7 @@
 # KScript shared scratch pad
 
+**16 December · package review · DIST-2.** The earlier catalogue pin paired a stale editor with a development kit missing application packages. `ecd309f` updated the pin. Rebuild both profiles, then run `python3 -B tests/installer/smoke.py --dist dist`. The Linux developer archive contains matching editor and application assets and the production upgrade removes them. Recheck the [size and dependency boundaries](docs/ci-cd.md#library-and-executable-boundaries) whenever the host or catalogue changes. Keep the static CLI below its current budget.
+
 **16 December · editor and agent review.** [Packaged checks](https://github.com/orimovo/kscript-libraries/tree/7850ce6/tests/ide) cover Make when only a subfolder is open, linked imports and trust loss. `tests/agents.rs` reproduced an unclosed fence after an existing generated block. The refresh now stops before writing. Updates stage each file and replace it by rename. A late filesystem failure can leave a mixed generation. Rerun `kscript agents` then `kscript agents --check`.
 
 **16 December · platform fixtures.** `tests/cli.rs` resolves the test temporary root to avoid following a linked /var component on macOS. `tests/make.rs` separates the invalid byte-name test from the symlink test because APFS refused the fixture with error 92. Keep linked destination refusals on all Unix hosts. Catalogue tests exercise both sides of the developer VSIX budget with valid ZIP files.

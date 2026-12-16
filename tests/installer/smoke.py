@@ -124,6 +124,44 @@ class InstallSmoke(unittest.TestCase):
             'import "kscript/test" as test\nfn testSum() { test.equal(21+21, 42) }')
         self.assertEqual(json.loads(self.invoke(self.cli, "test"))["result"]["passed"], 1)
 
+    def test_development_payloads_stay_out_of_production_and_standalones(self):
+        self.invoke(self.asset(False), "--root", self.root)
+        developer = self.cli.read_bytes()
+        catalogue = json.loads((self.bin / dist.CATALOG.name).read_bytes())
+        # KS_IMAGE is the diagnostic compiled into every runtime template.
+        # Verify the positive control before checking the production archive.
+        self.assertIn(b"KS_IMAGE", developer)
+        with ZipFile(DIST / dist.archive_name(True)) as archive:
+            production = archive.read(dist.CLI)
+        self.assertNotIn(b"KS_IMAGE", production)
+        self.invoke(self.cli, "new", "--fullstack", "site")
+        app = self.home / ("site-app" + dist.EXE)
+        self.invoke(self.cli, "build", "main.kscript", "--out", app, "--locked",
+                    cwd=self.home / "site")
+        standalone = app.read_bytes()
+        # Register an unrelated package without importing it. Its source,
+        # constants and instructions must not be pulled into the server.
+        site = self.home / "site"
+        self.invoke(self.cli, "lib", "add", "kscript/graph", cwd=site)
+        self.assertTrue((site / "libraries/kscript-graph/src/index.kscript").is_file())
+        self.invoke(self.cli, "lock", "main.kscript", cwd=site)
+        app.unlink()
+        self.invoke(self.cli, "build", "main.kscript", "--out", app, "--locked", cwd=site)
+        self.assertEqual(app.stat().st_size, len(standalone))
+        if sys.platform != "darwin":  # macOS signs the rebuilt image separately.
+            self.assertEqual(sha256(app.read_bytes()).digest(), sha256(standalone).digest())
+        for label, payload in (("production", production), ("web application", standalone)):
+            for marker in (b"extension.vsixmanifest", b"textDocument/definition",
+                           b"kscript/workspaceFiles", b"sqlite3_open"):
+                self.assertFalse(marker in payload, (label, marker))
+        # Executables can carry compiled application instructions. The source
+        # catalogue belongs only in the separate developer asset.
+        for path, source in catalogue["files"].items():
+            if path.endswith(".kscript") and len(source) >= 128:
+                for label, payload in (("developer", developer), ("production", production),
+                                       ("web application", standalone)):
+                    self.assertFalse(source.encode() in payload, (label, path))
+
     def test_readme_quick_start(self):
         # Run the checked-in snippets with the actual installed developer CLI.
         # Never execute shell blocks from Markdown or give scripts host grants.

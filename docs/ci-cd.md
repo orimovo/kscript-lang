@@ -14,6 +14,12 @@ The [optional C# workflow](../.github/workflows/reference.yml) preserves the ori
 
 For deployments use isolated build directories. Select with `kscript lib get --omit=local` in CI when formatting is required. Use `kscript lib get --omit=dev,local,ci` in a separate production staging directory and compile with `--env prod --locked`. Never copy an entire Cargo target directory into a release. A previous build may have left developer executables in it.
 
+### Library and executable boundaries
+
+The [installer smoke suite](../tests/installer/smoke.py) builds a locked full-stack server twice with an empty PATH. The second build has `kscript/graph` installed but unused. CI compares the file lengths and checks the SHA-256 digests on Linux and Windows. macOS re-signs each executable. The suite checks for complete library sources in executables and for editor and SQLite markers in the server and production CLI. These checks supplement the feature and archive checks. They cannot detect every possible dependency.
+
+For reviews, measure the production CLI, developer CLI, standalone program and any selected service provider separately. Check what the default Cargo graph links and what the process actually loads. Keep package-specific protocols, authentication policy, HTML and scheduler behaviour outside the core. Record the size delta, peak resident memory and repeated workload results before accepting changes to a host primitive.
+
 ## First engineering change
 
 Before accepting a compiler feature, add a pinned toolchain, committed dependency lock, one local check runner, CI workflows and an always-required aggregate result for the exact candidate revision. Start with Markdown links, fenced JSON, schema fixtures and a trivial positive and negative language case as soon as parsing exists. Add each gate with its subsystem. Unimplemented features have explicit roadmap entries and cannot be advertised as verified.
