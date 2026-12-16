@@ -38,7 +38,7 @@ Use the installer above without `--developer` or `-Developer`. The default devel
 2. Choose **+ → From a file** and select `kscript-ide.vsix` from [the library releases](https://github.com/orimovo/kscript-libraries/releases). You can also use the copy in `~/.kscript/bin/` from a matching developer installation. On macOS press **Cmd+Shift+G** in the file chooser to enter that directory.
 3. Run `kscript new --app demo` in a terminal, open the **demo** folder, then edit `main.kscript`. Use **KScript: Check File**, hover over a symbol, or run `kscript main.kscript` in the project terminal.
 
-The extension uses the executable under `~/.kscript/bin` by default. For a custom installation set `kscript.server.path` to the absolute executable path. Use extension 0.3.0 for native snippets, **Add Import**, **Make** and the expanded reference pane. Use 0.2.1 or later for the Check File and Format fixes. See [the first application guide](guide.md) for a project with multiple files and tests.
+The extension uses the executable under `~/.kscript/bin` by default. For a custom installation set `kscript.server.path` to the absolute executable path. Version 0.4.0 of the [native extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes generated snippets, **Add Import** and the Docs and Make panels. Project actions, Make and filtered tests need a developer CLI built after the 0.1.5 preview. FlowIDE 0.20.1 accepts the command registrations but skips VS Code walkthroughs, theme colours and MCP providers. See [the first application guide](guide.md) for a project with multiple files and tests.
 
 ## Update KScript
 

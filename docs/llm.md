@@ -4,7 +4,21 @@
 
 **Goal.** A model with no prior KScript training should be able to discover the installed dialect, inspect a project, write a working endpoint and explain its behaviour. No hosted model should be needed to build, run or understand KScript.
 
-Keep the existing [generated agent guides](https://github.com/orimovo/kscript/blob/master/docs/agents.md) and [offline MCP server](https://github.com/orimovo/kscript/blob/master/docs/mcp.md). Build both on the new compiler's semantic model from milestone 1.
+## Generate a project guide
+
+The developer CLI on main can write offline guidance for a project. The published 0.1.5 preview predates this command. Start in a project containing a checked application entry.
+
+```sh
+kscript agents --print
+kscript agents
+kscript agents --check
+```
+
+`--print` previews the managed section without writing. The second command preserves notes outside its markers in `AGENTS.md`. It writes an application index, imported package signatures, a language reference and CLI examples under `.kscript/agents/`. The generator reads the selected graph without running the application. It leaves comments and literal values out of declaration summaries.
+
+Use `kscript agents --check` in CI to detect drift. It exits with status 1 if the generated text is missing or stale. Use the same environment for generation and verification. Passing `--env dev`, `local` or `ci` selects the development graph. An explicit production profile rejects this command. Use `--json` for a machine-readable report.
+
+Keep the project tree stable during a refresh. Files are staged together and renamed individually. After a filesystem error, rerun the generator and check for drift. The [tests](../tests/agents.rs) cover malformed markers, symlinks, stale locks and preservation of local instructions.
 
 ## Use the offline catalogue
 

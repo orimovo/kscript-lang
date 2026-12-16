@@ -43,9 +43,20 @@ class InstallSmoke(unittest.TestCase):
         expected.update(self.asset(prod) for prod in (False, True))
         self.assertEqual(set(DIST.glob("kscript-*")), expected)
 
-    def invoke(self, *args, ok=True, error=None, stdin=None, cwd=None):
-        result = subprocess.run(args, cwd=cwd or self.home, env=self.env,
-                                timeout=40, capture_output=True, input=stdin)
+    def invoke(self, *args, ok=True, error=None, stdin=None, cwd=None, update=False):
+        options = dict(cwd=cwd or self.home, env=self.env, timeout=40, input=stdin)
+        if update:
+            # Match the CLI's Command::status(): wait for the bootstrap, then
+            # let the old CLI exit. Windows cleanup waits for that exit and
+            # can inherit capture pipes, so waiting for EOF here deadlocks.
+            with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+                result = subprocess.run(args, stdout=stdout, stderr=stderr, **options)
+                stdout.seek(0)
+                stderr.seek(0)
+                result.stdout = stdout.read()
+                result.stderr = stderr.read()
+        else:
+            result = subprocess.run(args, capture_output=True, **options)
         self.last = result
         self.assertEqual(result.returncode == 0, ok, result)
         if error:
@@ -207,7 +218,8 @@ function Get-KScriptAsset($Name, $Limit) {
             root = [] if default_root else ["--root", self.root]
             command = ["sh", "-s", "--", *root, *args]
         self.env["PATH"] = os.environ["PATH"]
-        self.invoke(*command, ok=ok, error=error, stdin=None if os.name == "nt" else text.encode())
+        self.invoke(*command, ok=ok, error=error, update=update is not None,
+                    stdin=None if os.name == "nt" else text.encode())
         return requests.read_text().splitlines()
 
     def release(self, directory, *assets):
@@ -263,11 +275,13 @@ function Get-KScriptAsset($Name, $Limit) {
                 self.assertIn(f"/v{dist.VERSION}/{asset.name} ", requests[-1])
                 self.assertEqual(json.loads(self.last.stdout)["result"]["version"], dist.VERSION)
                 self.assertEqual(marker.read_bytes(), f"{dist.VERSION}\n".encode())
+            work = self.root / ".kscript-setup"
             for _ in range(100):
-                if not (self.root / ".kscript-setup").exists():
+                if not work.exists():
                     break
                 time.sleep(0.1)
-            self.assertFalse((self.root / ".kscript-setup").exists())
+            if work.exists():
+                self.fail(f"{asset.name} left {list(work.iterdir())} after CLI exit: {self.last}")
             self.assertFalse((self.home / "elsewhere").exists())
             self.verify(prod)
 

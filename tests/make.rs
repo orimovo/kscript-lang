@@ -142,8 +142,8 @@ fn reject_options_currency_prefixes_and_broken_projects_before_writing() {
 
 #[cfg(unix)]
 #[test]
-fn refuse_linked_directories_and_non_text_roots_before_writes() {
-    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+fn refuse_linked_directories_before_writes() {
+    use std::os::unix::fs::symlink;
     let project = Work::new();
     let other = Work::new();
     fs::write(other.0.join("main.kscript"), "echo 1").unwrap();
@@ -151,6 +151,14 @@ fn refuse_linked_directories_and_non_text_roots_before_writes() {
     project.call(&project.0, &["check", "alias/"], false);
     project.call(&project.0, &["new", "--app", "alias/demo"], false);
     assert!(!other.0.join("demo").exists());
+}
+
+// APFS rejects this byte sequence before the CLI can observe it.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn refuse_non_text_roots_before_writes() {
+    use std::os::unix::ffi::OsStrExt;
+    let project = Work::new();
     let path = project
         .0
         .join(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));

@@ -1,3 +1,5 @@
+#[cfg(feature = "host")]
+mod agents;
 mod backend;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
@@ -82,6 +84,8 @@ const COMMANDS: &[&str] = &[
     "new",
     #[cfg(feature = "host")]
     "make",
+    #[cfg(feature = "host")]
+    "agents",
     "bytecode",
 ];
 type Result<T> = std::result::Result<T, Value>;
@@ -592,20 +596,20 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         terminal::result(&args, &value, human);
         return Ok(ExitCode::SUCCESS);
     }
-    #[cfg(feature = "testing")]
+    #[cfg(any(feature = "testing", feature = "host"))]
     let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");
-    #[cfg(feature = "host")]
-    let make_prod = args.first().is_some_and(|s| s == "make")
-        && (env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|s| s == "--env"));
     let environment = environment(&mut args)?;
     #[cfg(feature = "host")]
     if let [name, rest @ ..] = args.as_slice()
-        && name == "make"
+        && matches!(name.as_str(), "make" | "agents")
     {
-        if make_prod && environment == "prod" {
+        if !implicit && environment == "prod" {
             return Err(
-                json!({"code":"KS_TOOL_ENVIRONMENT","message":"Use a development environment for make."}),
+                json!({"code":"KS_TOOL_ENVIRONMENT","message":format!("Use a development environment for {name}.")}),
             );
+        }
+        if name == "agents" {
+            return agents::run(rest, environment != "prod", json_mode, human);
         }
         terminal::result(&args, &make::run(rest)?, human);
         return Ok(ExitCode::SUCCESS);

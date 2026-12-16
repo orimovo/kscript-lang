@@ -52,7 +52,7 @@ Options
 Try 'kscript help build' or 'kscript lib --help'.
 "#;
 
-fn topic(name: &str) -> Result<&'static str> {
+pub(crate) fn topic(name: &str) -> Result<&'static str> {
     Ok(match name {
         "help" => "kscript help [COMMAND]\n  kscript COMMAND --help",
         "update" => {
@@ -116,6 +116,16 @@ Setup
   kscript ide install
 
 Set KSCRIPT_CODE to the absolute VS Code launcher path if needed."#
+        }
+        #[cfg(feature = "host")]
+        "agents" => {
+            r#"kscript agents [DIR] [--print | --check] [--env dev|local|ci]
+
+Generate the managed section of AGENTS.md and offline project and language
+references in .kscript/agents from the application entry and its imports.
+
+  --print    Print the generated section without writing files
+  --check    Report missing or stale files without writing (exit 1 on drift)"#
         }
         #[cfg(feature = "host")]
         "make" => {
@@ -210,7 +220,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "host")]
     if name.is_none() {
         text.push_str(
-            "  make        Generate files or list project templates with kscript make --list\n",
+            "  make        Generate files or list project templates with kscript make --list\n  agents      Generate or check offline project guides\n",
         );
     }
     if name.is_none() && !cfg!(feature = "ide") {

@@ -1,5 +1,9 @@
 # KScript shared scratch pad
 
+**16 December · editor and agent review.** [Packaged checks](https://github.com/orimovo/kscript-libraries/tree/7850ce6/tests/ide) cover Make when only a subfolder is open, linked imports and trust loss. `tests/agents.rs` reproduced an unclosed fence after an existing generated block. The refresh now stops before writing. Updates stage each file and replace it by rename. A late filesystem failure can leave a mixed generation. Rerun `kscript agents` then `kscript agents --check`.
+
+**16 December · platform fixtures.** `tests/cli.rs` resolves the test temporary root to avoid following a linked /var component on macOS. `tests/make.rs` separates the invalid byte-name test from the symlink test because APFS refused the fixture with error 92. Keep linked destination refusals on all Unix hosts. Catalogue tests exercise both sides of the developer VSIX budget with valid ZIP files.
+
 **16 December · generator and distribution review.** Review reproduced linked paths, malformed projects, ambiguous currency names, flag-like directories, a non-UTF-8 root and partially written starter failures. Regressions live in `tests/make.rs` and `tests/projects.rs`. The root function and DAP regression cases are in `tests/entry.rs` and `tests/debug.rs`. The developer-only VSIX size cap is 128 KiB for the two editor views and original art. Production does not install the VSIX.
 
 **16 December · recovery and templates.** `tests/installer/uninstall.py` checks alpha, beta and RC markers. `tools/test_docs_site.py` simulates failed promotion and rollback, leaving the old site recoverable. The locked site uses kscript/html 0.2.1. Its multi-attribute test rejects a text placeholder after an attribute inside the same tag. Native Windows registry and macOS verification belong to hosted CI.

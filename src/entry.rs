@@ -25,7 +25,7 @@ pub(crate) fn directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn resolve(dir: &Path, parents: bool) -> Result<Option<String>> {
+pub(crate) fn resolve(dir: &Path, parents: bool) -> Result<Option<String>> {
     directory(dir)?;
     let here = dir.canonicalize().map_err(|_| missing())?;
     let mut root = here.as_path();

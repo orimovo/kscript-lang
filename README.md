@@ -109,6 +109,7 @@ fn testInvoice() {
 
 | I want to… | Command |
 | --- | --- |
+| Generate [offline agent guides](docs/llm.md#generate-a-project-guide) on main | `kscript agents` and `kscript agents --check` |
 | See build options | `kscript help build` |
 | Check a dependency lock | `kscript check main.kscript --locked` |
 | Run tests in the current project | `kscript test` |
