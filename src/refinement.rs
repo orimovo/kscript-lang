@@ -14,6 +14,7 @@ pub struct Rule {
     pub base: &'static str,
     pub min: Option<i64>,
     pub max: Option<i64>,
+    pub one_of: bool,
     pub numbers: Vec<i64>,
     pub text: Vec<String>,
     pub variants: Vec<String>,
@@ -80,7 +81,7 @@ impl Rule {
                 .map(|_| value)
                 .map_err(|_| "KS_ENUM".into());
         }
-        let (n, denied) = match &value {
+        let (n, listed) = match &value {
             Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
             Val::Str(s) => (
                 s.chars().count() as i64,
@@ -93,7 +94,10 @@ impl Rule {
             ),
             _ => return Err("KS_TYPE".into()),
         };
-        if denied || self.min.is_some_and(|min| n < min) || self.max.is_some_and(|max| n > max) {
+        if listed != self.one_of
+            || self.min.is_some_and(|min| n < min)
+            || self.max.is_some_and(|max| n > max)
+        {
             Err("KS_REFINEMENT".into())
         } else {
             Ok(value)

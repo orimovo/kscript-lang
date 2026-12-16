@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 impl Analysis<'_> {
     // Avoid rescanning the whole import list for each alias in a document
     // containing incomplete or duplicate declarations.
-    fn unique_imports(&self) -> std::collections::HashMap<&str, Option<&str>> {
+    pub(super) fn unique_imports(&self) -> std::collections::HashMap<&str, Option<&str>> {
         let mut aliases = std::collections::HashMap::new();
         for (_, path, alias) in &self.imports {
             aliases
@@ -24,7 +24,7 @@ impl Analysis<'_> {
 }
 
 impl Server {
-    fn imported_uri(&self, uri: &str, path: &str, alias: &str) -> Option<String> {
+    pub(super) fn imported_uri(&self, uri: &str, path: &str, alias: &str) -> Option<String> {
         if let Some(target) = self.workspace.imported(uri, alias, path) {
             return Some(target.into());
         }
@@ -107,11 +107,15 @@ impl Server {
             if other == uri
                 || project_only && !self.workspace.files.contains_key(other)
                 || !(doc.text.contains(&symbol.name)
-                    || symbol.name == "block" && doc.text.contains('{'))
+                    || matches!(symbol.name.as_str(), "block" | "field") && doc.text.contains('{')
+                    || ["optional", "required", "modify"].iter().any(|prefix| {
+                        crate::compiler::scope_member(&symbol.name, prefix)
+                            .is_some_and(|member| doc.text.contains(&member))
+                    }))
             {
                 continue;
             }
-            let other_doc = Analysis::new(doc);
+            let other_doc = Analysis::analyze(doc, Some((self, other)));
             let same = self.owner(other) == owner;
             let aliases: HashSet<_> = other_doc
                 .unique_imports()
@@ -189,16 +193,23 @@ impl Server {
         // Map keys and enum members can occur as data. Exported parameter
         // labels and extension dispatch require more than qualified references.
         let project = self.workspace.files.contains_key(uri);
+        let protocol = |f: &Symbol| {
+            f.kind == "function"
+                && f.exported
+                && (matches!(f.name.as_str(), "block" | "docblock")
+                    || (project || a.functions.contains_key("block"))
+                        && f.parameters
+                            .first()
+                            .is_some_and(|&p| a.symbols[p].name == "self"))
+        };
         (project || a.doc.valid)
             && !matches!(s.kind, "property" | "enumMember" | "builder")
-            && !(project
-                && ((s.kind == "parameter" && s.parent.is_some_and(|p| a.symbols[p].exported))
-                    || (s.kind == "function"
-                        && s.exported
-                        && (matches!(s.name.as_str(), "block" | "docblock")
-                            || s.parameters
-                                .first()
-                                .is_some_and(|&p| a.symbols[p].name == "self")))))
+            && !protocol(s)
+            && !(s.kind == "parameter"
+                && s.parent.is_some_and(|p| {
+                    let f = &a.symbols[p];
+                    project && f.exported || protocol(f)
+                }))
     }
 
     pub(super) fn navigate(

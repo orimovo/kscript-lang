@@ -62,7 +62,8 @@ pub struct Refinement {
     pub base: String,
     pub min: Option<i64>,
     pub max: Option<i64>,
-    pub forbidden: Vec<Expr>,
+    pub one_of: bool,
+    pub choices: Vec<Expr>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +103,19 @@ pub struct Expr {
     pub end: usize,
 }
 
+impl Expr {
+    /// A brace call points at its opening brace. An explicit `lib.block`
+    /// property spans the receiver too. Keep that distinction in one place.
+    pub fn block_alias(&self) -> Option<&Expr> {
+        match &self.kind {
+            E::Property(alias, name, false) if name == "block" && self.start >= alias.end => {
+                Some(alias)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum E {
     Match(Box<Expr>, Vec<(Expr, Expr)>, Box<Expr>),
@@ -127,20 +141,81 @@ pub enum E {
     Unary(String, Box<Expr>),
     Binary(Box<Expr>, String, Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
-    Property(Box<Expr>, String, bool), // optional access
-    Method(Box<Expr>, String, Vec<Arg>),
+    Property(Box<Expr>, String, bool),          // optional access
+    Method(Box<Expr>, String, Vec<Arg>, usize), // byte offset of method name
     Call(Box<Expr>, Vec<Arg>),
     Scope(Box<Expr>, Vec<Arg>, Vec<Child>),
     Index(Box<Expr>, Box<Expr>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Modifier {
+    pub name: String,
+    pub args: Vec<Arg>,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Child {
+    pub modifiers: Vec<Modifier>,
+    pub property: Option<(usize, String)>,
+    pub method: Option<Box<Function>>,
+    pub children: Option<Vec<Child>>,
     pub name: String,
     pub args: Vec<Arg>,
     pub body: Option<Vec<Stmt>>,
     pub start: usize,
     pub end: usize,
+}
+
+impl Child {
+    fn new(name: String, start: usize, end: usize) -> Self {
+        Self {
+            name,
+            start,
+            end,
+            args: vec![],
+            modifiers: vec![],
+            body: None,
+            property: None,
+            method: None,
+            children: None,
+        }
+    }
+
+    // A call in a handler remains an expression until a library contract
+    // establishes that the surrounding body is a group of children.
+    pub fn from_statement(stmt: &Stmt) -> Option<Self> {
+        let S::Expr(expr) = &stmt.kind else {
+            return None;
+        };
+        let mut expr = expr;
+        let mut modifiers = vec![];
+        while let E::Method(receiver, name, args, start) = &expr.kind {
+            modifiers.push(Modifier {
+                name: name.clone(),
+                args: args.clone(),
+                start: *start,
+                end: expr.end,
+            });
+            expr = receiver;
+        }
+        modifiers.reverse();
+        let (target, args, nested) = match &expr.kind {
+            E::Call(target, args) => (target, args, None),
+            E::Scope(target, args, children) => (target, args, Some(children.clone())),
+            _ => return None,
+        };
+        let E::Name(name) = &target.kind else {
+            return None;
+        };
+        let mut child = Self::new(name.clone(), stmt.start, stmt.end);
+        child.modifiers = modifiers;
+        child.args = args.clone();
+        child.children = nested;
+        Some(child)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +225,18 @@ pub struct Arg {
     pub value: Expr,
     pub start: usize,
     pub end: usize,
+}
+
+impl Arg {
+    /// A synthetic name spans a bare identifier. Literal strings include quotes.
+    pub fn implicit_name(&self) -> Option<&str> {
+        match &self.value.kind {
+            E::Str(name) if self.label.is_none() && self.end - self.start == name.len() => {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
 }
 
 type Result<T> = std::result::Result<T, Value>;
@@ -572,7 +659,8 @@ impl<'a> Parser<'a> {
                 base: "interface".into(),
                 min: None,
                 max: None,
-                forbidden: vec![],
+                one_of: false,
+                choices: vec![],
             }),
         });
         let body = vec![Stmt {
@@ -931,7 +1019,11 @@ impl<'a> Parser<'a> {
                 })
                 && matches!(self.ahead(2), "(" | "{" | "extends") =>
             {
-                S::Fn(self.named_builder()?)
+                if self.ahead(1).starts_with(char::is_uppercase) && !self.has_build_callback() {
+                    self.named_scope()?
+                } else {
+                    S::Fn(self.named_builder()?)
+                }
             }
             _ => S::Expr(self.expr(0)?),
         };
@@ -984,7 +1076,8 @@ impl<'a> Parser<'a> {
                 members,
                 min: None,
                 max: None,
-                forbidden: vec![],
+                one_of: false,
+                choices: vec![],
             });
         }
         self.need("type")?;
@@ -995,14 +1088,17 @@ impl<'a> Parser<'a> {
         self.need("]")?;
         self.tokens[self.at].block = true;
         self.need("{")?;
-        let (mut min, mut max, mut forbidden) = (None, None, None);
+        let (mut min, mut max, mut choices) = (None, None, None);
+        let mut one_of = false;
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             let rule = self.bump();
             match rule.text {
                 "min" if min.is_some() => return Err(rule.error("Duplicate min rule")),
                 "max" if max.is_some() => return Err(rule.error("Duplicate max rule")),
-                "not" if forbidden.is_some() => return Err(rule.error("Duplicate not rule")),
+                "not" | "oneOf" if choices.is_some() => {
+                    return Err(rule.error("Use a single not or oneOf rule"));
+                }
                 "min" | "max" => {
                     self.need(":")?;
                     let bound = self.integer_bound()?;
@@ -1012,11 +1108,16 @@ impl<'a> Parser<'a> {
                         max = Some(bound)
                     }
                 }
-                "not" => {
+                "not" | "oneOf" => {
                     self.need(":")?;
-                    forbidden = Some(self.list_items()?);
+                    one_of = rule.text == "oneOf";
+                    let items = self.list_items()?;
+                    if one_of && items.is_empty() {
+                        return Err(rule.error("oneOf requires at least one value"));
+                    }
+                    choices = Some(items);
                 }
-                _ => return Err(rule.error("Expected min, max or not")),
+                _ => return Err(rule.error("Expected min, max, not or oneOf")),
             }
             if !self.take(",")
                 && !self.take(";")
@@ -1035,7 +1136,8 @@ impl<'a> Parser<'a> {
             base,
             min,
             max,
-            forbidden: forbidden.unwrap_or_default(),
+            one_of,
+            choices: choices.unwrap_or_default(),
         })
     }
     fn integer_bound(&mut self) -> Result<i64> {
@@ -1091,6 +1193,72 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].right = true;
         self.bump();
     }
+    // Return the token after the argument list, ignoring nested calls.
+    fn after_args(&self, mut offset: usize) -> usize {
+        if self.ahead(offset) == "(" {
+            let mut depth = 0;
+            loop {
+                match self.ahead(offset) {
+                    "(" => depth += 1,
+                    ")" if depth == 1 => return offset + 1,
+                    ")" => depth -= 1,
+                    "" => break,
+                    _ => {}
+                }
+                offset += 1;
+            }
+        }
+        offset
+    }
+
+    fn has_build_callback(&self) -> bool {
+        let i = self.after_args(2);
+        self.ahead(i) == "extends"
+            || (self.ahead(i + 1) == "fn"
+                && self.ahead(i + 2) == "build"
+                && self.ahead(i + 4) != ")")
+    }
+
+    fn named_scope(&mut self) -> Result<S> {
+        let t = self.peek();
+        let alias = Box::new(Expr {
+            kind: E::Name(self.name()?),
+            start: t.start,
+            end: t.end,
+        });
+        let token = self.peek();
+        let name = self.name()?;
+        let mut args = if self.text() == "(" {
+            self.args(false)?
+        } else {
+            vec![]
+        };
+        args.insert(
+            0,
+            Arg {
+                label: None,
+                value: Expr {
+                    kind: E::Str(name.clone()),
+                    start: token.start,
+                    end: token.end,
+                },
+                start: token.start,
+                end: token.end,
+            },
+        );
+        let children = self.children(true)?;
+        Ok(S::Bind {
+            mode: "let".into(),
+            name,
+            ty: None,
+            value: Expr {
+                kind: E::Scope(alias, args, children),
+                start: t.start,
+                end: self.end(),
+            },
+        })
+    }
+
     // A named block owns one private callback. Its internal name cannot
     // collide with a source identifier, even with several blocks per file.
     fn named_builder(&mut self) -> Result<Function> {
@@ -1489,11 +1657,15 @@ impl<'a> Parser<'a> {
 
     fn import_block(&mut self, alias: Box<Expr>, mut args: Vec<Arg>) -> Result<E> {
         self.height = self.height.max(2);
+        if self.body_contains(|i| self.ahead(i) == "fn" && self.ahead(i + 1) != "(") {
+            return Ok(E::Scope(alias, args, self.children(true)?));
+        }
         if self.ahead(2) != "(" || self.ahead(1) == "}" {
             // Fields following a parameter list participate in the same call.
             let target = Box::new(Expr {
-                start: alias.start,
-                end: alias.end,
+                // The synthetic block target marks the boundary between arguments and fields.
+                start: self.peek().start,
+                end: self.peek().end,
                 kind: E::Property(alias, "block".into(), false),
             });
             let fields = self.args(true)?;
@@ -1504,27 +1676,95 @@ impl<'a> Parser<'a> {
             }
             return Ok(E::Call(target, args));
         }
+        Ok(E::Scope(alias, args, self.children(false)?))
+    }
+
+    // Inspect only direct members. A nested function or handler belongs
+    // to its own block and must not affect the enclosing grammar.
+    fn body_contains(&self, matches: impl Fn(usize) -> bool) -> bool {
+        let mut depth = 0;
+        for i in 1.. {
+            match self.ahead(i) {
+                "" => break,
+                "}" | ")" | "]" if depth == 0 => break,
+                _ if depth == 0 && matches(i) => return true,
+                "{" | "(" | "[" => depth += 1,
+                "}" | ")" | "]" => depth -= 1,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    // A call followed by an inline handler cannot be a plain statement.
+    // Leave ordinary call expressions intact for the library to resolve.
+    fn child_handlers(&self) -> bool {
+        self.body_contains(|i| {
+            let member = self.tokens[self.at + i];
+            if !member.word()
+                || self.ahead(i + 1) != "("
+                || (i > 1 && !member.newline && self.ahead(i - 1) != ";")
+                || matches!(member.text, "if" | "while" | "return" | "echo" | "throw")
+            {
+                return false;
+            }
+            let mut next = self.after_args(i + 1);
+            while self.ahead(next) == "->" {
+                next = self.after_args(next + 2);
+            }
+            self.ahead(next) == "=>"
+                || (self.ahead(next) == "{"
+                    && !matches!(self.ahead(next + 2), ":" | "(")
+                    && self.ahead(next + 1) != "}")
+        })
+    }
+
+    fn children(&mut self, typed: bool) -> Result<Vec<Child>> {
+        self.enter()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
         let mut children = vec![];
         while self.text() != "}" {
             self.tokens[self.at].statement = true;
             let start = self.peek().start;
-            let name = self.name()?;
-            let args = self.args(false)?;
-            let body = if self.inline_arrow()? {
-                Some(self.returned_expression()?)
+            let mut child = if typed && self.text() == "fn" {
+                let method_start = self.tokens[self.at + 1].start;
+                let method = self.function()?;
+                let mut child = Child::new(method.name.clone(), method_start, self.end());
+                child.method = Some(Box::new(method));
+                child
             } else {
-                (self.text() == "{").then(|| self.block()).transpose()?
+                let mut child = Child::new(self.name()?, start, self.end());
+                if typed && self.take(":") {
+                    child.property = Some((self.peek().start, self.ty()?));
+                } else {
+                    child.args = self.args(false)?;
+                    while self.text() == "->" {
+                        self.join();
+                        let start = self.peek().start;
+                        child.modifiers.push(Modifier {
+                            name: self.name()?,
+                            args: self.args(false)?,
+                            start,
+                            end: self.end(),
+                        });
+                    }
+                    if self.inline_arrow()? {
+                        child.body = Some(self.returned_expression()?);
+                    } else if self.text() == "{" {
+                        if self.child_handlers() {
+                            child.children = Some(self.children(false)?);
+                        } else {
+                            child.body = Some(self.block()?);
+                        }
+                    }
+                }
+                child
             };
-            children.push(Child {
-                name,
-                args,
-                body,
-                start,
-                end: self.end(),
-            });
-            if !self.take(";") && !self.peek().newline && self.text() != "}" {
+            child.end = self.end();
+            children.push(child);
+            let separated = (typed && self.take(",")) || self.take(";");
+            if !separated && !self.peek().newline && self.text() != "}" {
                 return Err(self
                     .peek()
                     .error("Expected a newline or ; after a block member"));
@@ -1532,7 +1772,8 @@ impl<'a> Parser<'a> {
         }
         self.tokens[self.at].block = true;
         self.need("}")?;
-        Ok(E::Scope(alias, args, children))
+        self.depth -= 1;
+        Ok(children)
     }
 
     fn list_items(&mut self) -> Result<Vec<Expr>> {
@@ -1658,7 +1899,8 @@ impl<'a> Parser<'a> {
                 }
                 "->" => {
                     self.join();
-                    E::Method(left, self.name()?, self.args(false)?)
+                    let start = self.peek().start;
+                    E::Method(left, self.name()?, self.args(false)?, start)
                 }
                 "?" => {
                     self.bump();
@@ -1802,6 +2044,108 @@ mod tests {
     use super::*;
 
     #[test]
+    fn typed_members_preserve_source_and_leave_field_calls_intact() {
+        let source = "model User(with: SoftDelete) { username: handle, password: Password, fn onLazyLoad() { return 3 } }";
+        let tree = parse(source).unwrap();
+        let S::Bind { name, value, .. } = &tree[0].kind else {
+            panic!()
+        };
+        assert_eq!(name, "User");
+        let E::Scope(_, args, members) = &value.kind else {
+            panic!()
+        };
+        assert_eq!(&source[args[0].start..args[0].end], "User");
+        assert_eq!(args[0].implicit_name(), Some("User"));
+        assert_eq!(args[1].label.as_deref(), Some("with"));
+        assert_eq!(
+            members[0].property.as_ref().map(|(_, ty)| ty.as_str()),
+            Some("handle")
+        );
+        assert_eq!(
+            &source[members[1].start..members[1].end],
+            "password: Password"
+        );
+        let method = members[2].method.as_ref().unwrap();
+        assert_eq!(method.name, "onLazyLoad");
+        assert!(matches!(method.body[0].kind, S::Return(Some(_))));
+        for source in [
+            source,
+            "model(readOnly) { username: handle, fn load() {} }",
+            "model Config { field: lib.Type[]? }",
+            "model Config { fn build(s: Setup) { return s } }",
+            "model Config { fn build() => 7 }",
+        ] {
+            let formatted = format(source).unwrap();
+            assert_eq!(format(&formatted).unwrap(), formatted);
+        }
+        let tree = parse("tag(readOnly) { title: make(1) }").unwrap();
+        assert!(
+            matches!(&tree[0].kind, S::Expr(Expr { kind: E::Call(_, args), .. }) if args.len() == 2)
+        );
+        let bad = "model User { username: 42 }";
+        assert_eq!(parse(bad).unwrap_err()["start"], bad.find("42").unwrap());
+    }
+
+    #[test]
+    fn incomplete_contracts_are_safe_for_editor_requests() {
+        for example in [
+            include_str!("../examples/blocks/main.kscript"),
+            "routes(middleware) { group('/🌍/:id', guard) { get('/x', handler)->use(owner) } }",
+        ] {
+            for (end, _) in example.char_indices() {
+                let prefix = &example[..end];
+                let _ = cursor(prefix);
+                if let Err(error) = parse(prefix) {
+                    let start = error["start"].as_u64().unwrap() as usize;
+                    let end = error["end"].as_u64().unwrap() as usize;
+                    assert!(prefix.get(start..end).is_some(), "{error} for {prefix}");
+                }
+            }
+        }
+        let nested = format!(
+            "routes {{ {}get('/', reply){} }}",
+            "group('/') {".repeat(LIMIT),
+            "}".repeat(LIMIT)
+        );
+        assert_eq!(
+            parse(&nested).unwrap_err()["message"],
+            "Nesting limit exceeded"
+        );
+    }
+
+    #[test]
+    fn nested_calls_and_handler_modifiers_retain_spans() {
+        let source =
+            "routes(middleware) { group(prefix, guard) { get(path, handler)->use(guard)->log() } }";
+        let tree = parse(source).unwrap();
+        let S::Expr(Expr {
+            kind: E::Scope(_, _, children),
+            ..
+        }) = &tree[0].kind
+        else {
+            panic!()
+        };
+        let call = Child::from_statement(&children[0].body.as_ref().unwrap()[0]).unwrap();
+        assert_eq!(call.name, "get");
+        assert_eq!(call.args.len(), 2);
+        assert_eq!(call.modifiers[0].name, "use");
+        let arg = &call.modifiers[0].args[0];
+        assert_eq!(&source[arg.start..arg.end], "guard");
+        assert_eq!(call.modifiers[1].name, "log");
+        for source in [
+            "routes { group() { get(path)->use(guard) { return 1 } } }",
+            "routes { group() { get(path, handler); get(path) => 2 } }",
+            "routes { group('/api') { get('/x', handle)\n put('/y')->use(guard) => 'ok'\n post('/z') { return 'text' } } }",
+            "routes { group('/api') { post('/z') { return 'text' }\n put('/y')->use(guard) => 'ok'\n get('/x', handle) } }",
+            "routes { get(path) { if (ok) { return 2 } } }",
+            "routes { get(path) { log(); if ready() { return 2 } } }",
+        ] {
+            let formatted = format(source).unwrap();
+            assert_eq!(format(&formatted).unwrap(), formatted);
+        }
+    }
+
+    #[test]
     fn arrow_values_and_statements_keep_their_spans_and_boundaries() {
         let source = concat!(
             "fn twice(n: int) => n * 2\n",
@@ -1924,7 +2268,8 @@ mod tests {
                 base: "int".into(),
                 min: Some(1),
                 max: None,
-                forbidden: vec![],
+                one_of: false,
+                choices: vec![],
             })
         );
         let S::Type(user) = &nodes[1].kind else {
@@ -1933,8 +2278,8 @@ mod tests {
         assert_eq!(user.name, "Username");
         assert_eq!(user.base, "handle");
         assert_eq!((user.min, user.max), (Some(3), Some(20)));
-        assert_eq!(user.forbidden.len(), 2);
-        for (item, raw) in user.forbidden.iter().zip(["@admin", "@root"]) {
+        assert_eq!(user.choices.len(), 2);
+        for (item, raw) in user.choices.iter().zip(["@admin", "@root"]) {
             assert_eq!(item.kind, E::Handle(raw.into()));
             assert_eq!(&source[item.start..item.end], raw);
         }

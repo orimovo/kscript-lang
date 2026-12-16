@@ -98,7 +98,7 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
             .find_map(arg)
             .or_else(|| children.iter().flat_map(|c| &c.args).find_map(arg))
             .or(Some(&e.kind)),
-        E::Call(target, args) | E::Method(target, _, args) => visit(target)
+        E::Call(target, args) | E::Method(target, _, args, _) => visit(target)
             .or_else(|| args.iter().find_map(arg))
             .or(Some(&e.kind)),
         E::List(items) | E::Interpolate(items) => items.iter().find_map(visit),
@@ -157,6 +157,16 @@ fn completion_site<'a>(
     at: usize,
     member: Option<(&str, &str)>,
     graph: Option<&'a [Module]>,
+) -> Option<Site<'a>> {
+    site_at(decls, at, member, graph, false)
+}
+
+fn site_at<'a>(
+    decls: &'a [Stmt],
+    at: usize,
+    member: Option<(&str, &str)>,
+    graph: Option<&'a [Module]>,
+    outer_scope: bool,
 ) -> Option<Site<'a>> {
     let fence = |label: &str| {
         if !decls
@@ -261,7 +271,8 @@ fn completion_site<'a>(
                     | S::Return(Some(value)) => enclosing_call(value, at),
                     _ => None,
                 };
-                if let Some(E::Scope(_, _, children)) = call
+                if !outer_scope
+                    && let Some(E::Scope(_, _, children)) = call
                     && let Some(handler) = children
                         .iter()
                         .filter_map(|c| c.body.as_deref())
@@ -275,7 +286,7 @@ fn completion_site<'a>(
                         return None;
                     };
                     let mut value = &receiver.kind;
-                    while let E::Method(base, name, _) = value {
+                    while let E::Method(base, name, _, _) = value {
                         chain.push(name.as_str());
                         value = &base.kind;
                     }
@@ -448,7 +459,7 @@ fn block_site(tree: &[Stmt], start: usize, body: bool) -> Option<(&str, BlockSit
             Some((alias, site))
         }
         E::Call(target, _) => match &target.kind {
-            E::Property(receiver, name, false) if receiver.end == target.end && name == "block" => {
+            E::Property(receiver, _, _) if target.block_alias().is_some() => {
                 let E::Name(alias) = &receiver.kind else {
                     return None;
                 };
@@ -467,6 +478,271 @@ fn block_site(tree: &[Stmt], start: usize, body: bool) -> Option<(&str, BlockSit
         },
         _ => None,
     }
+}
+
+// A group can contain ordinary statements until its library declares it a
+// container. Follow only the group path containing the caret. A leaf's
+// handler is ordinary code and must never inherit the container's children.
+enum ContractSite {
+    Names(Vec<String>),
+    Args(Vec<Module>, usize, Vec<syntax::Param>, Vec<Stmt>),
+}
+
+fn contract_site(
+    source: &str,
+    at: usize,
+    tokens: &[&str],
+    after: &str,
+    project: &impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> Option<ContractSite> {
+    let last = *tokens.last()?;
+    let method = last == "fn";
+    let member = method
+        || matches!(last, "{" | "," | ";" | ")" | "}")
+        || source[..at].trim_end_matches([' ', '\t']).ends_with('\n');
+    let arrow = last == "->";
+    let (open, _) = call_args(tokens)?;
+    let body = tokens[open] == "{";
+    let named_header = !body && open >= 2 && tokens[open - 1].starts_with(char::is_uppercase);
+    if !tokens[..=open].contains(&"{") && !named_header {
+        return None;
+    }
+    let hole = match last {
+        "fn" => "_() {}",
+        "->" => "_()",
+        ":" => "_",
+        _ if body && member => "_()",
+        _ => "_",
+    };
+    // Inside a group a partial name can parse as a standalone expression.
+    // Complete that statement while retaining later siblings and imports.
+    let filled = if body && member && !after.starts_with(['(', ':']) {
+        let mut filled = source[..at].to_owned();
+        filled.push_str(hole);
+        filled.push_str(source[at..].trim_start_matches(|c: char| c.is_alphanumeric() || c == '_'));
+        syntax::parse(&filled).ok()
+    } else {
+        None
+    };
+    let tree = filled.or_else(|| syntax::parse(source).ok()).or_else(|| {
+        if named_header {
+            recover(&source[..at], &tokens[..open], "_) { _() }")
+        } else {
+            recover(&source[..at], tokens, hole).or_else(|| {
+                if body && member {
+                    recover(&source[..at], tokens, "_: _")
+                } else {
+                    None
+                }
+            })
+        }
+    })?;
+    let Site::Call(call, _) = site_at(&tree, at, None, None, true)? else {
+        return None;
+    };
+    let fields;
+    let (target, args, children) = match call {
+        E::Scope(target, args, children) => (target.as_ref(), args, children),
+        E::Call(target, args) if body => {
+            let alias = target.block_alias()?;
+            fields = compiler::scope_fields(args, target.end).ok()?;
+            (alias, args, &fields)
+        }
+        _ => return None,
+    };
+    let E::Name(alias) = &target.kind else {
+        return None;
+    };
+    let named = args.first().and_then(syntax::Arg::implicit_name).is_some();
+    let graph = project(&tree)?;
+    let owner = *graph[0].imports.get(alias)?;
+    let library = &graph[owner].stmts;
+    let init = functions(library, true).find(|f| f.name == "block")?;
+    let state = declaration(&tree, Some(&graph), owner, init.result.as_deref()?)?;
+    if state.base != "interface" {
+        return None;
+    }
+    let hooks = || functions(library, true).filter(|f| compiler::scope_hook(init, f));
+    let method_name = |hook: &syntax::Function| {
+        if !matches!(hook.params.len(), 1 | 2) {
+            return None;
+        }
+        compiler::scope_member(&hook.name, "required")
+            .or_else(|| compiler::scope_member(&hook.name, "optional"))
+    };
+    let declaration_block = named || hooks().any(|f| f.name == "field" || method_name(f).is_some());
+    let mut nested = false;
+    let mut children = std::borrow::Cow::Borrowed(children.as_slice());
+    let mut items = vec![];
+    let parens = if after.starts_with('(') { "" } else { "()" };
+    loop {
+        let child = children.iter().find(|c| (c.start..c.end).contains(&at));
+        if let Some(c) = child {
+            let group =
+                hooks().any(|f| compiler::scope_member(&f.name, "leave").as_ref() == Some(&c.name));
+            if group {
+                let inner = c.children.as_deref().map(|v| v.to_vec()).or_else(|| {
+                    c.body
+                        .as_ref()?
+                        .iter()
+                        .map(syntax::Child::from_statement)
+                        .collect()
+                });
+                if let Some(inner) = inner
+                    && (inner.iter().any(|i| (i.start..i.end).contains(&at))
+                        || body && member && at > c.start && inner.iter().all(|i| i.end <= at))
+                {
+                    nested = true;
+                    children = std::borrow::Cow::Owned(inner);
+                    continue;
+                }
+            }
+            if let Some(m) = c.modifiers.iter().find(|m| (m.start..m.end).contains(&at)) {
+                if group
+                    || !compiler::scope_child(
+                        init,
+                        functions(library, true).find(|f| f.name == c.name)?,
+                    )
+                {
+                    return Some(ContractSite::Names(items));
+                }
+                if !body && !arrow && open > 0 && tokens[open - 1] == m.name {
+                    let hook = hooks().find(|f| {
+                        compiler::scope_member(&f.name, "modify").as_ref() == Some(&m.name)
+                    })?;
+                    let params = hook.params[1..].to_vec();
+                    return Some(ContractSite::Args(graph, owner, params, tree));
+                }
+                if arrow {
+                    items.extend(
+                        hooks()
+                            .filter_map(|hook| compiler::scope_member(&hook.name, "modify"))
+                            .map(|name| format!("{name}{parens}")),
+                    );
+                }
+                return Some(ContractSite::Names(items));
+            }
+            if !body
+                && open > 0
+                && tokens[open - 1] == c.name
+                && c.args.iter().any(|arg| (arg.start..=arg.end).contains(&at))
+            {
+                let f = functions(library, true)
+                    .find(|f| f.name == c.name && compiler::scope_child(init, f))?;
+                let mut params = f.params[1..].to_vec();
+                // For a selection leaf, a final function reference takes
+                // the place of an inline body. It is consumed by the compiler
+                // before binding the ordinary child arguments.
+                if !group
+                    && c.body.is_none()
+                    && c.children.is_none()
+                    && functions(library, true).any(|f| f.name == "matches")
+                    && let Some(value) = functions(library, true)
+                        .find(|f| f.name == "handle")
+                        .and_then(|f| f.params.get(1))
+                {
+                    let mut handler = value.clone();
+                    handler.name = "handler".into();
+                    handler.ty = format!("fn(): {}", value.ty);
+                    if let Some(context) = functions(library, true)
+                        .find(|f| f.name == "context")
+                        .and_then(|f| f.result.as_deref())
+                    {
+                        handler
+                            .ty
+                            .push_str(&format!(" | fn({context}): {}", value.ty));
+                    }
+                    params.push(handler);
+                }
+                return Some(ContractSite::Args(graph, owner, params, tree));
+            }
+            if c.property.is_some() && last == ":" {
+                if let Some(field) = hooks().find(|f| f.name == "field" && f.params.len() == 3)
+                    && let Some(d) = declaration(&tree, Some(&graph), owner, &field.params[2].ty)
+                        .filter(|d| d.base == "enum")
+                {
+                    items.extend(d.members.iter().map(|(word, _)| word.clone()));
+                }
+                return Some(ContractSite::Names(items));
+            }
+            if c.start < at && !(method && c.method.is_some()) {
+                return None;
+            }
+        } else if named && named_header {
+            let params = init.params.iter().skip(1).cloned().collect();
+            return Some(ContractSite::Args(graph, owner, params, tree));
+        }
+        if !body || !member || !(nested || declaration_block) {
+            return None;
+        }
+        let present = |name: &str| {
+            children
+                .iter()
+                .any(|c| c.name == name && !(c.start..c.end).contains(&at))
+        };
+        for hook in hooks() {
+            if declaration_block && !nested {
+                if hook.name == "field"
+                    && !method
+                    && hook.params.len() == 3
+                    && let Some(d) = declaration(&tree, Some(&graph), owner, &hook.params[1].ty)
+                        .filter(|d| d.base == "enum")
+                {
+                    let suffix = if after.starts_with(':') { "" } else { ": " };
+                    for (word, _) in &d.members {
+                        if !present(word) {
+                            items.push(format!("{word}{suffix}"));
+                        }
+                    }
+                }
+                if let Some(name) = method_name(hook)
+                    && !present(&name)
+                {
+                    let prefix = if method { "" } else { "fn " };
+                    items.push(format!("{prefix}{name}{parens}"));
+                }
+            }
+            if !method && compiler::scope_child(init, hook) {
+                items.push(format!("{}{parens}", hook.name));
+            }
+        }
+        return Some(ContractSite::Names(items));
+    }
+}
+
+// Signature help and completion share the recovered contract, including
+// implicit names, receivers and modifiers inside an unfinished group.
+#[cfg(feature = "lsp")]
+pub(crate) fn block_parameters(
+    source: &str,
+    at: usize,
+    tokens: &[&str],
+    project: impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> Option<Vec<syntax::Param>> {
+    if let Some(ContractSite::Args(_, _, params, _)) =
+        contract_site(source, at, tokens, source[at..].trim_start(), &project)
+    {
+        return Some(params);
+    }
+    let (open, _) = call_args(tokens)?;
+    let name = *tokens.get(open.checked_sub(1)?)?;
+    let tree = syntax::parse(source)
+        .ok()
+        .or_else(|| recover(&source[..at], tokens, "_"))?;
+    let (alias, BlockSite::Header) = block_site(&tree, at, false)? else {
+        return None;
+    };
+    if name != alias || functions(&tree, false).any(|f| f.name == alias) {
+        return None;
+    }
+    let graph = project(&tree)?;
+    let owner = *graph[0].imports.get(alias)?;
+    Some(
+        functions(&graph[owner].stmts, true)
+            .find(|f| f.name == "block")?
+            .params
+            .clone(),
+    )
 }
 
 fn builder_at(tree: &[Stmt], at: usize) -> Option<&syntax::Builder> {
@@ -570,9 +846,19 @@ pub(crate) fn complete_with(
         }
     }
     let parens = if after.starts_with('(') { "" } else { "()" };
+    let contract = contract_site(s, start, &tokens, after, &project);
+    if let Some(ContractSite::Names(names)) = contract {
+        for name in names {
+            offer(&name, "");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
     let mut label = None;
     if matches!(tokens.as_slice(), [.., ":"] | [.., ")", "->"]) {
-        let Some(tree) = member_tree(s, start, &tokens) else {
+        let Some(tree) = member_tree(s, start, &tokens).or_else(|| match &contract {
+            Some(ContractSite::Args(_, _, _, tree)) => Some(tree.clone()),
+            _ => None,
+        }) else {
             return Ok(empty);
         };
         if matches!(
@@ -746,7 +1032,17 @@ pub(crate) fn complete_with(
         let mut graph = Vec::new();
         let mut param_owner = 0;
         let mut members = None;
+        let mut contract_tree = None;
         let params = match target {
+            _ if contract.is_some() => {
+                let Some(ContractSite::Args(g, owner, ref params, tree)) = contract else {
+                    unreachable!()
+                };
+                graph = g;
+                param_owner = owner;
+                contract_tree = Some(tree);
+                Some(params.as_slice())
+            }
             [.., "." | "?." | "->", _] if block => return Ok(empty),
             [.., "." | "?." | "->", _, "->", _] => return Ok(empty),
             [.., receiver, "->", name] => {
@@ -765,7 +1061,7 @@ pub(crate) fn complete_with(
                     && label.is_none()
                     && let Some((offset, flags)) = compiler::method_flags(kind, name)
                 {
-                    let Some(Site::Call(E::Method(_, actual, _), scope)) =
+                    let Some(Site::Call(E::Method(_, actual, _, _), scope)) =
                         completion_site(&tree, start, None, modules)
                     else {
                         return Ok(empty);
@@ -937,7 +1233,7 @@ pub(crate) fn complete_with(
             && !used
                 .iter()
                 .any(|u| u.name == p.name || p.group.is_some() && p.group == u.group)
-            && let Some(tree) = member_tree(s, start, &tokens)
+            && let Some(tree) = contract_tree.or_else(|| member_tree(s, start, &tokens))
             && let Some(Site::Call(_, scope)) = completion_site(&tree, start, None, None)
         {
             let local_graph = if graph.is_empty() && p.ty.contains('.') {
@@ -949,8 +1245,25 @@ pub(crate) fn complete_with(
                 .as_deref()
                 .or_else(|| (!graph.is_empty()).then_some(graph.as_slice()));
             if let Some(d) = declaration(&tree, modules, param_owner, p.ty.trim_end_matches('?'))
-                .filter(|d| d.base == "enum")
+                .filter(|d| d.base == "enum" || d.one_of)
             {
+                // A library literal must stay data when inserted into a
+                // double-quoted string, even if it contains interpolation.
+                for choice in &d.choices {
+                    match &choice.kind {
+                        E::Str(value) => {
+                            offer(&json!(value).to_string().replace('{', r"\u007b"), "")
+                        }
+                        E::Handle(value) => offer(value, ""),
+                        E::Int(n) => offer(&n.to_string(), ""),
+                        E::Unary(op, x) if op == "-" => {
+                            if let E::Int(n) = x.kind {
+                                offer(&format!("-{n}"), "");
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 for (word, _) in &d.members {
                     if !shadowed(&tree, start, modules, &scope, word) {
                         offer(word, "")

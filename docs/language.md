@@ -241,6 +241,44 @@ For a selection block such as [routes](packages.md#text-routes), the library als
 
 The compiler calls each child in order and tests its returned state with `matches`. On the first match it executes that handler body and passes its return value to `handle`. A handler's `return` leaves only that handler. Later children and their arguments are skipped. If no child matches, `finish` receives the last state. Handlers can use enclosing locals. The compiler emits direct calls and branches for both backends. See [the scoped call tests](../tests/typed_blocks.rs).
 
+### Library-defined contracts
+
+A block library describes its grammar with exported KScript functions. The compiler reads the signatures without executing the library. The [schema example](../examples/blocks/main.kscript) imports a [local module](../examples/blocks/model.kscript). Run it with `kscript examples/blocks/main.kscript`.
+
+```kscript
+import "./model.kscript" as model
+
+model User(with: SoftDelete) {
+    username: handle,
+    password: Password,
+
+    fn primaryKey() => "username"
+    fn onReady() {
+        echo "User schema ready"
+    }
+}
+
+echo User.columns["username"]
+```
+
+The capitalised name supplies the first argument to `block` and binds its final result as an immutable value. The example builds a schema. It does not create a new runtime class. A library can also accept an anonymous block such as `model(readOnly) { ... }` by declaring an enum parameter first. Ordinary parameter rules apply, including flags, defaults, named alternatives and [refined values](native-types.md). The caller's bindings take precedence over bare enum words.
+
+For a block returning an exported interface `S`, the library controls the available members.
+
+| Export | Meaning inside the block |
+| --- | --- |
+| `field(self: S, name: string, typeName: Kind): S` | Accept a field such as `username: handle`. Use an enum for either argument to restrict the names or type spellings. Use `string` for an open set. |
+| `requiredPrimaryKey(self: S, value: string): S` | Require one `fn primaryKey()` that returns a string. |
+| `optionalOnReady(self: S): S` | Allow a parameterless `fn onReady()` with no return value. |
+| `matchesOnReady(self: S): bool` | Run the method and its hook only if this test succeeds. |
+| `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
+| `modifyUse(self: S, guard: Guard): S` | Allow `->use(guard)` on a leaf. Apply modifiers in order before testing for a match. |
+| `context(self: S): Context` | Supply an argument to the selected handler when it accepts a context. |
+
+Use lower camelCase for method and modifier names. The compiler rejects `OnReady` and `->Use` even when the library defines `optionalOnReady` and `modifyUse`. Method bodies run in declaration order during block evaluation. A method can read enclosing locals. Its return exits the method alone. There are no stored callbacks or automatic lifecycle events. Both the body and hook are skipped when the associated predicate returns false. Duplicate fields and methods, unknown members and missing required methods are errors.
+
+A selection block can pass a function as the last argument to a child, such as `get("/", home)`. The compiler checks the function's result against the library's `handle` parameter. Inline bodies and named handlers follow the same first-match rules. See [text routes](packages.md#text-routes) and the [contract tests](../tests/typed_blocks.rs).
+
 ### Named builders
 
 In a [named environment](packages.md#named-run-environments), the imported alias precedes the name, for example `environment local(default)`. The library exports `block(name: string, parent: map)` returning a public interface. The private `build` function takes that interface and returns the updated setup. The compiler can infer its return type from the contract. Inside the builder, `Setup` and exported constants such as `Mailpit` come from the imported library. A child receives its parent's finished setup. Only the selected target supplies the final command result.

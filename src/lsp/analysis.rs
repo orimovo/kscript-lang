@@ -1,7 +1,7 @@
 //! Single-buffer symbol analysis. Never resolve a URI through the filesystem.
 //! Definitions come from the parser, inferred types from the compiler. A use
 //! points at a declaration ID so two scopes can safely share a spelling.
-use super::{Document, starts};
+use super::{Document, Server, starts};
 use crate::{
     compiler,
     syntax::{self, Arg, E, Expr, S, Stmt},
@@ -45,7 +45,56 @@ pub(super) struct External<'a> {
     pub scoped: bool,
 }
 
+// Source spellings map to the actual exports. Only a declared group may
+// reinterpret a statement body as child calls.
+#[derive(Default)]
+struct Contract<'a> {
+    methods: HashMap<String, Option<&'a str>>,
+    modifiers: HashMap<String, &'a str>,
+    groups: std::collections::HashSet<String>,
+    field: bool,
+    selection: bool,
+}
+
+impl<'a> Contract<'a> {
+    fn read(source: &'a str) -> Option<Self> {
+        let tree = syntax::parse(source).ok()?;
+        let functions = || {
+            tree.iter().filter_map(|stmt| match &stmt.kind {
+                S::Fn(f) if f.export => Some((stmt, f)),
+                _ => None,
+            })
+        };
+        let (_, block) = functions().find(|(_, f)| f.name == "block")?;
+        let mut result = Self::default();
+        for (stmt, f) in functions() {
+            result.selection |= f.name == "matches";
+            if !compiler::scope_hook(block, f) {
+                continue;
+            }
+            let export = &source[name_span(source, stmt.start..stmt.end, &f.name)?];
+            if export == "field" && f.params.len() == 3 {
+                result.field = true;
+            } else if let Some(name) = compiler::scope_member(export, "leave") {
+                result.groups.insert(name);
+            } else if let Some(name) = compiler::scope_member(export, "modify") {
+                result.modifiers.insert(name, export);
+            } else if let Some(name) = compiler::scope_member(export, "optional")
+                .or_else(|| compiler::scope_member(export, "required"))
+            {
+                result
+                    .methods
+                    .entry(name)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(export));
+            }
+        }
+        Some(result)
+    }
+}
+
 pub(super) struct Analysis<'a> {
+    contracts: HashMap<String, Rc<Contract<'a>>>,
     pub doc: &'a Document,
     pub source: &'a str,
     pub tokens: Vec<(usize, &'a str)>,
@@ -110,6 +159,10 @@ pub(super) fn prefix(source: &str) -> Vec<Stmt> {
 
 impl<'a> Analysis<'a> {
     pub fn new(doc: &'a Document) -> Self {
+        Self::analyze(doc, None)
+    }
+
+    pub fn analyze(doc: &'a Document, project: Option<(&'a Server, &str)>) -> Self {
         let source = &doc.text;
         // Long lines must not make semantic token and reference conversion
         // rescan the entire document once per occurrence.
@@ -122,6 +175,7 @@ impl<'a> Analysis<'a> {
             last = end;
         }
         let mut this = Self {
+            contracts: HashMap::new(),
             utf16_prefix,
             doc,
             source,
@@ -144,6 +198,22 @@ impl<'a> Analysis<'a> {
         };
         let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
         this.declarations(&tree);
+        if let Some((server, uri)) = project
+            && source.contains('{')
+        {
+            let mut loaded = HashMap::new();
+            let mut contracts = HashMap::new();
+            for (alias, path) in this.unique_imports() {
+                if let Some(target) = path.and_then(|p| server.imported_uri(uri, p, alias))
+                    && let Some(contract) = loaded.entry(target.clone()).or_insert_with(|| {
+                        Contract::read(&server.snapshot(&target)?.text).map(Rc::new)
+                    })
+                {
+                    contracts.insert(alias.into(), contract.clone());
+                }
+            }
+            this.contracts = contracts;
+        }
         this.statements(&tree, source.len());
         this.uses.sort_unstable_by_key(|u| u.span.start);
         this.hints.sort_by_key(|hint| hint.0);
@@ -483,12 +553,25 @@ impl<'a> Analysis<'a> {
                     ty,
                     value,
                 } => {
-                    let Some(selection) = name_span(self.source, s.start..value.start, name) else {
+                    let named = match &value.kind {
+                        E::Scope(_, args, _) if value.start == s.start => args
+                            .first()
+                            .filter(|a| a.implicit_name() == Some(name.as_str())),
+                        _ => None,
+                    };
+                    let Some(selection) = named
+                        .map(|a| a.start..a.end)
+                        .or_else(|| name_span(self.source, s.start..value.start, name))
+                    else {
                         continue;
                     };
-                    self.annotations(selection.end, value.start);
+                    if named.is_none() {
+                        self.annotations(selection.end, value.start);
+                    }
                     let inferred = self.expr(value);
-                    let kind = if mode == "const" {
+                    let kind = if named.is_some() {
+                        "builder"
+                    } else if mode == "const" {
                         "constant"
                     } else {
                         "variable"
@@ -690,8 +773,8 @@ impl<'a> Analysis<'a> {
         {
             // In a named block the alias itself is the call site. Keep the
             // real export name for references and jump-to-definition.
-            let (span, name) = if call && receiver.end == e.end && name == "block" {
-                (e.start..e.end, "block")
+            let (span, name) = if call && e.block_alias().is_some() {
+                (receiver.start..receiver.end, "block")
             } else if self.lookup(alias).is_none()
                 && !self.types.contains_key(alias)
                 && let Some(span) = name_span(self.source, receiver.end..e.end, name)
@@ -711,6 +794,76 @@ impl<'a> Analysis<'a> {
             return true;
         }
         false
+    }
+
+    fn child(&mut self, alias: &Rc<str>, contract: &Contract<'a>, child: &syntax::Child) {
+        let span = child.start..child.start + child.name.len();
+        let export = if child.property.is_some() {
+            contract.field.then_some("field")
+        } else if child.method.is_some() {
+            contract.methods.get(&child.name).copied().flatten()
+        } else {
+            self.source.get(span.clone())
+        };
+        if let Some(name) = export {
+            self.external.push(External {
+                span,
+                name,
+                alias: Some(alias.clone()),
+                call: true,
+                scoped: child.method.is_none() && child.property.is_none(),
+            });
+        }
+        if let Some(method) = &child.method {
+            self.block(&method.body, child.end);
+            return;
+        }
+        let group = contract.groups.contains(&child.name);
+        for (i, arg) in child.args.iter().enumerate() {
+            if contract.selection
+                && !group
+                && child.body.is_none()
+                && i + 1 == child.args.len()
+                && matches!(arg.label.as_deref(), None | Some("handler"))
+            {
+                if let E::Name(name) = &arg.value.kind
+                    && let Some(&id) = self.functions.get(name)
+                {
+                    self.record(arg.value.start..arg.value.end, id, false);
+                    continue;
+                }
+                if self.qualified_member(&arg.value, true) {
+                    continue;
+                }
+            }
+            self.expr(&arg.value);
+        }
+        for modifier in &child.modifiers {
+            if !group && let Some(&name) = contract.modifiers.get(&modifier.name) {
+                self.external.push(External {
+                    span: modifier.start..modifier.start + modifier.name.len(),
+                    name,
+                    alias: Some(alias.clone()),
+                    call: true,
+                    scoped: false,
+                });
+            }
+            for arg in &modifier.args {
+                self.expr(&arg.value);
+            }
+        }
+        if group {
+            for nested in child.children.iter().flatten() {
+                self.child(alias, contract, nested);
+            }
+            for stmt in child.body.iter().flatten() {
+                if let Some(nested) = syntax::Child::from_statement(stmt) {
+                    self.child(alias, contract, &nested);
+                }
+            }
+        } else if let Some(body) = &child.body {
+            self.block(body, child.end);
+        }
     }
 
     fn expr(&mut self, e: &Expr) -> String {
@@ -784,21 +937,9 @@ impl<'a> Analysis<'a> {
                 for arg in args {
                     self.expr(&arg.value);
                 }
+                let contract = self.contracts.get(name).cloned().unwrap_or_default();
                 for child in children {
-                    let span = child.start..child.start + child.name.len();
-                    self.external.push(External {
-                        name: &self.source[span.clone()],
-                        span,
-                        alias: Some(alias.clone()),
-                        call: true,
-                        scoped: true,
-                    });
-                    for arg in &child.args {
-                        self.expr(&arg.value);
-                    }
-                    if let Some(body) = &child.body {
-                        self.block(body, child.end);
-                    }
+                    self.child(&alias, &contract, child);
                 }
             }
             E::Call(target, args) => {
@@ -820,7 +961,7 @@ impl<'a> Analysis<'a> {
                     self.argument(function, i, arg);
                 }
             }
-            E::Property(receiver, name, _) | E::Method(receiver, name, _) => {
+            E::Property(receiver, name, _) | E::Method(receiver, name, _, _) => {
                 self.qualified_member(e, false);
                 let base = self.expr(receiver);
                 let method = matches!(e.kind, E::Method(..));
@@ -860,7 +1001,7 @@ impl<'a> Analysis<'a> {
                         self.builtin.insert(at.start, (at, qualified));
                     }
                 }
-                if let E::Method(_, _, args) = &e.kind {
+                if let E::Method(_, _, args, _) = &e.kind {
                     for arg in args {
                         self.expr(&arg.value);
                     }

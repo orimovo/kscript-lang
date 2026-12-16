@@ -56,6 +56,33 @@ impl Project {
             .output()
             .unwrap()
     }
+    fn parity(&self, source: &str, expected: &str) {
+        self.put("main.kscript", source);
+        self.invoke("lock", &[], "");
+        assert_eq!(self.invoke("run", &["--locked"], "")["output"], expected);
+        let output = self.standalone("contract");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    }
+
+    fn reject(&self, source: &str, code: &str, offending: &str) {
+        self.put("main.kscript", source);
+        let diagnostic = self.invoke("check", &[], code);
+        assert!(
+            diagnostic["file"]
+                .as_str()
+                .unwrap()
+                .ends_with("main.kscript"),
+            "{diagnostic}"
+        );
+        let start = source.rfind(offending).unwrap();
+        assert_eq!(diagnostic["start"], start, "{diagnostic}: {source}");
+        assert_eq!(
+            diagnostic["end"],
+            start + offending.len(),
+            "{diagnostic}: {source}"
+        );
+    }
     fn complete(&self, source: &str) -> Value {
         let (before, after) = source.split_once('▏').unwrap();
         self.main(&format!("{before}{after}"));
@@ -133,12 +160,7 @@ fn block_errors_point_at_the_original_source_and_require_a_public_direct_import(
         ("tag { title: 'é', 'bad' }", "KS_SYNTAX", "'bad'"),
         ("missing { title: 'x' }", "KS_IMPORT", "missing"),
     ] {
-        let source = format!("{IMPORT}echo {expr}");
-        p.put("main.kscript", &source);
-        let diag = p.invoke("check", &[], code);
-        let start = source.rfind(offending).unwrap();
-        assert_eq!(diag["start"], start, "{diag}");
-        assert_eq!(diag["end"], start + offending.len(), "{diag}");
+        p.reject(&format!("{IMPORT}echo {expr}"), code, offending);
     }
     p.main("echo tag { title: 'x' }");
     p.put("badge.kscript", "fn block(title: string): string => title");
@@ -231,6 +253,22 @@ fn a_block_cannot_lend_a_dependencies_host_grant() {
     p.put(
         "main.kscript",
         "import 'acme/wrapper' as wrapper\necho wrapper.get()",
+    );
+    p.invoke("lock", &[], "KS_GRANT");
+
+    // Even a reference in an unselected branch needs the caller's authority.
+    p.put("wrapper/routes.kscript", ROUTES);
+    p.put(
+        "wrapper/index.kscript",
+        r#"import 'acme/reader' as read
+import './routes.kscript' as routes
+export fn get(): string {
+    return routes("root") {
+        group("/other", "+guard") {
+            get("/home", read.block)->use("+local")
+        }
+    }
+}"#,
     );
     p.invoke("lock", &[], "KS_GRANT");
     p.put(
@@ -347,4 +385,321 @@ fn block_headers_share_binding_and_member_signatures_are_checked() {
     );
     p.main("tag { page('x') { return 'x' } }");
     p.invoke("check", &[], "KS_SIGNATURE");
+}
+
+const MODEL: &str = r#"
+export enum Trait { SoftDelete, Strict }
+export enum Mode { readOnly, edit }
+export enum Column { username, password }
+export enum Kind { handle, Password }
+export interface Model { summary: string }
+export fn block(name: string = "Anon", mode: Mode = edit, with: Trait = Strict, storage: string = "local"): Model {
+    return {summary: name + ":" + with + (mode == Mode.readOnly ? ":" + storage : "")}
+}
+export fn field(self: Model, name: Column, typeName: Kind): Model {
+    return {summary: self.summary + " " + name + ":" + typeName}
+}
+export fn requiredOnLazyLoad(self: Model, value: string): Model {
+    return {summary: self.summary + " " + value}
+}
+export fn matchesOnSave(self: Model): bool => self.summary != "Guest:Strict fetch"
+export fn optionalOnSave(self: Model, value: string): Model {
+    return {summary: self.summary + " " + value}
+}
+"#;
+
+#[test]
+fn named_models_check_fields_and_distinguish_required_and_optional_methods() {
+    let p = Project::new();
+    p.put("model.kscript", MODEL);
+    p.parity(
+        r#"import "./model.kscript" as model
+model User(with: SoftDelete) {
+    username: handle,
+    password: Password,
+    fn onLazyLoad() { return "load" }
+}
+echo User.summary
+model Account(readOnly, storage: "remote") {
+    fn onLazyLoad() { return "fetch" }
+    fn onSave() { return "save" }
+}
+echo Account.summary
+model Guest {
+    fn onLazyLoad() { return "fetch" }
+    fn onSave() { assert(false); return "never" }
+}
+echo Guest.summary"#,
+        "User:SoftDelete username:handle password:Password load\nAccount:Strict:remote fetch save\nGuest:Strict fetch",
+    );
+}
+
+#[test]
+fn model_errors_point_to_the_declaration_in_the_caller() {
+    let p = Project::new();
+    p.put("model.kscript", MODEL);
+    for (body, code, offending) in [
+        ("username: handle", "KS_MISSING", "User"),
+        ("other: handle", "KS_ENUM", "other"),
+        ("username: Unknown", "KS_ENUM", "Unknown"),
+        ("username: user . Kind", "KS_ENUM", "user . Kind"),
+        ("fn OnSave() { return 'x' }", "KS_CALL", "OnSave"),
+        (
+            "username: handle, username: handle",
+            "KS_DUPLICATE",
+            "username",
+        ),
+        ("fn onDelete() { return 'x' }", "KS_CALL", "onDelete"),
+        ("fn onLazyLoad() { return 42 }", "KS_TYPE", "42"),
+        (
+            "fn onLazyLoad(arg: string) { return arg }",
+            "KS_SIGNATURE",
+            "onLazyLoad",
+        ),
+        (
+            "fn onLazyLoad() { return 'a' }\nfn onLazyLoad() { return 'b' }",
+            "KS_DUPLICATE",
+            "onLazyLoad",
+        ),
+    ] {
+        p.reject(
+            &format!(
+                "import './model.kscript' as model\n// é\nmodel User(with: SoftDelete) {{ {body} }}"
+            ),
+            code,
+            offending,
+        );
+    }
+}
+
+#[test]
+fn unnamed_field_blocks_also_require_declared_methods() {
+    let p = Project::new();
+    p.put("model.kscript", MODEL);
+    for body in ["", "username: handle"] {
+        let source =
+            format!("import './model.kscript' as model\necho model(with: SoftDelete) {{ {body} }}");
+        p.reject(&source, "KS_MISSING", "model");
+    }
+    p.put(
+        "model.kscript",
+        &MODEL.replace("requiredOnLazyLoad", "optionalOnLazyLoad"),
+    );
+    p.parity(
+        r#"import "./model.kscript" as model
+echo model(with: SoftDelete) { username: handle }.summary
+echo model(with: SoftDelete) {}.summary"#,
+        "Anon:SoftDelete username:handle\nAnon:SoftDelete",
+    );
+}
+
+const OPTIONS: &str = r#"
+export enum Mode { readOnly, edit }
+export type Access with [string] { oneOf: ["read", "write"] }
+export interface Options { summary: string }
+export fn block(mode: Mode, audit: bool = false, access: Access = "read", (id: string | slug: string)?): Options {
+    return {summary: mode + ":" + access + (audit ? "+" : "-") + (id ?? slug ?? "")}
+}
+export fn apply(self: Options): Options => self
+"#;
+
+#[test]
+fn block_headers_bind_contextual_enums_flags_refinements_and_choices() {
+    let p = Project::new();
+    p.put("options.kscript", OPTIONS);
+    p.parity(
+        r#"import "./options.kscript" as model
+echo model(readOnly) { apply() }.summary
+echo model(edit, audit, access: "write", id: "a") { apply() }.summary
+echo model(readOnly, not audit, slug: "b") { apply() }.summary"#,
+        "readOnly:read-\nedit:write+a\nreadOnly:read-b",
+    );
+    for (args, code, offending) in [
+        ("'invalid'", "KS_ENUM", "'invalid'"),
+        ("edit, access: 'other'", "KS_REFINEMENT", "'other'"),
+        ("edit, audit: 1", "KS_TYPE", "1"),
+        ("edit, id: 'é', slug: 'b'", "KS_GROUP_CONFLICT", "slug: 'b'"),
+        ("edit, nope: 1", "KS_LABEL", "nope: 1"),
+    ] {
+        p.reject(
+            &format!("import './options.kscript' as model\necho model({args}) {{ apply() }}"),
+            code,
+            offending,
+        );
+    }
+}
+
+const ROUTES: &str = r#"
+export interface State { chain: string, path: string }
+export fn block(middleware: string): State => {chain: middleware, path: ""}
+export fn group(self: State, prefix: string, guard: string): State {
+    return {chain: self.chain + guard, path: prefix}
+}
+export fn leaveGroup(self: State): State => {chain: "outside", path: ""}
+export fn get(self: State, path: string): State => {chain: self.chain, path: self.path + path}
+export fn modifyUse(self: State, guard: string): State {
+    return {chain: self.chain + guard, path: self.path}
+}
+export fn matches(self: State): bool => self.path == "/api/home" and self.chain != "root+group+deny"
+export fn context(self: State): string => self.path
+export fn handle(self: State, value: string): string => self.chain + ":" + value
+export fn finish(self: State): string => self.chain + ":miss"
+"#;
+
+#[test]
+fn grouped_routes_apply_middleware_before_selecting_and_skip_later_handlers() {
+    let p = Project::new();
+    p.put("routes.kscript", ROUTES);
+    p.parity(
+        r#"import "./routes.kscript" as routes
+fn handler(path: string): string => "ok " + path
+fn fail(): string { assert(false); return "never" }
+fn serve(middleware: string, prefix: string, guard: string, path: string): string {
+    return routes(middleware) {
+        group(prefix, guard) {
+            get(path, handler)->use(guard)
+        }
+        get("/other", fail)
+    }
+}
+echo serve("root", "/api", "+auth", "/home")
+echo routes("root") {
+    group("/api", "+group") {
+        get("/home", fail)->use("+deny")
+    }
+}
+echo routes("root") {
+    group("/api", "+group") {
+        get("/home", handler)->use("+leaf")
+        get(fail(), fail)
+    }
+}"#,
+        "root+auth+auth:ok /api/home\noutside:miss\nroot+group+leaf:ok /api/home",
+    );
+}
+
+#[test]
+fn route_protocol_hooks_and_modifiers_are_not_children() {
+    let p = Project::new();
+    p.put("routes.kscript", ROUTES);
+    for (body, code, offending) in [
+        ("use('x')", "KS_CALL", "use"),
+        ("leaveGroup()", "KS_SIGNATURE", "leaveGroup"),
+        (
+            "group('/', 'x') { modifyUse('x') }",
+            "KS_SIGNATURE",
+            "modifyUse",
+        ),
+        ("group('/', 'x') { unknown() }", "KS_CALL", "unknown"),
+        ("group('/', 'x')", "KS_SIGNATURE", "group"),
+        ("get('/', handler)->other('x')", "KS_CALL", "other"),
+        (
+            "group('/', 'x') { get('/', handler)-> other('x') }",
+            "KS_CALL",
+            "other",
+        ),
+        ("get('/', handler)->use(123)", "KS_TYPE", "123"),
+        ("get('/', handler)->Use('x')", "KS_CALL", "Use"),
+    ] {
+        let source = format!(
+            "import './routes.kscript' as routes\nfn handler(path: string): string => 'ok'\nroutes('root') {{ {body} }}"
+        );
+        p.reject(&source, code, offending);
+    }
+}
+
+#[test]
+fn contract_completion_keeps_members_in_their_declared_scopes() {
+    let p = Project::new();
+    for (library, examples) in [
+        (
+            MODEL,
+            &[
+                ("tag User(with: Sof▏", json!(["SoftDelete"])),
+                ("tag User { us▏", json!(["username: "])),
+                ("tag User { username: ha▏", json!(["handle"])),
+                ("tag User { fn onLazyLoad() { us▏", json!([])),
+                ("tag User { fn onL▏", json!(["onLazyLoad()"])),
+                ("tag User { fn onS▏", json!(["onSave()"])),
+                ("tag User { requiredOn▏", json!([])),
+                ("tag User { username: handle, us▏", json!([])),
+                ("tag User { fn onSave() { return 'a' }\nfn onS▏", json!([])),
+            ][..],
+        ),
+        (
+            OPTIONS,
+            &[
+                ("echo tag(readO▏", json!(["readOnly"])),
+                ("echo tag(edit, au▏", json!(["audit"])),
+                ("echo tag(edit, id: 'a', sl▏", json!([])),
+            ][..],
+        ),
+        (
+            ROUTES,
+            &[
+                (
+                    "tag('root') { group('/api', 'auth') { ge▏",
+                    json!(["get()"]),
+                ),
+                (
+                    "tag('root') { group('/api', 'auth') { get('/', handler)->us▏",
+                    json!(["use()"]),
+                ),
+                ("tag('root') { group('/api', 'auth') { us▏", json!([])),
+                ("tag('root') { leaveG▏", json!([])),
+                (
+                    "tag('root') { group('/api', 'auth') { get(pa▏",
+                    json!(["path: "]),
+                ),
+                (
+                    "tag('root') { group('/api', 'auth') { get('/', handler)->use(gu▏",
+                    json!(["guard: "]),
+                ),
+                ("tag('root') { get('/', handler)->ge▏", json!([])),
+            ][..],
+        ),
+    ] {
+        p.put("badge.kscript", library);
+        for (source, expected) in examples {
+            assert_eq!(p.complete(source)["items"], *expected, "{source}");
+        }
+    }
+}
+
+#[test]
+fn block_example_matches_both_backends() {
+    let p = Project::new();
+    p.put(
+        "model.kscript",
+        include_str!("../examples/blocks/model.kscript"),
+    );
+    p.parity(
+        include_str!("../examples/blocks/main.kscript"),
+        "User schema ready\nremote",
+    );
+}
+
+#[test]
+fn grouped_handler_references_respect_import_visibility_and_locks() {
+    let p = Project::new();
+    p.put("routes.kscript", ROUTES);
+    let source = r#"import "./routes.kscript" as routes
+import "./actions.kscript" as actions
+echo routes("root") {
+    group("/api", "+auth") {
+        get("/home", actions.show)->use("+local")
+    }
+}"#;
+    p.put("actions.kscript", "fn show(path: string): string => path");
+    p.put("main.kscript", source);
+    p.invoke("check", &[], "KS_PRIVATE");
+    p.put(
+        "actions.kscript",
+        "export fn show(path: string): string => path",
+    );
+    p.parity(source, "root+auth+local:/api/home");
+    p.put("routes.kscript", &ROUTES.replace("+deny", "+changed"));
+    p.invoke("run", &["--locked"], "KS_LOCK_DRIFT");
+    p.invoke("build", &["--out", "stale", "--locked"], "KS_LOCK_DRIFT");
+    assert!(!p.0.join("stale").exists());
 }

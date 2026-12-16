@@ -352,3 +352,91 @@ fn exception_words_respect_clause_and_literal_boundaries() {
         assert_eq!(p.complete(source)["items"], expected, "{source}");
     }
 }
+
+#[test]
+fn named_headers_skip_the_implicit_name_and_offer_literal_choices() {
+    let p = Project::new(
+        r#"
+export enum Mode { readOnly, edit }
+export type Storage with [string] { oneOf: ["remote", 'x{danger()}'] }
+export interface Model { name: string }
+export fn block(name: string, mode: Mode, storage: Storage, audit: bool = false, (id: int | slug: string)?): Model => {name: name}
+export fn apply(self: Model): Model => self
+"#,
+    );
+    for (source, expected) in [
+        ("config Contact(readO▏", json!(["readOnly"])),
+        (
+            "config Contact(readOnly, storage: ▏",
+            json!([r#""remote""#, r#""x\u007bdanger()}""#]),
+        ),
+        (
+            "config Contact(readOnly, storage: 'remote', not au▏",
+            json!(["audit"]),
+        ),
+        (
+            "config Contact(readOnly, storage: 'remote', id: 2, sl▏",
+            json!([]),
+        ),
+        ("config Contact(na▏", json!([])),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
+    let answer = p.complete("config Contact(readOnly, storage: ▏");
+    let storage = answer["items"][1].as_str().unwrap();
+    fs::write(
+        p.0.join("main.kscript"),
+        format!("{IMPORT}config Contact(readOnly, storage: {storage}) {{ apply() }}"),
+    )
+    .unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&p.0)
+        .env_remove("KSCRIPT_ENV")
+        .args(["run", "main.kscript"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+}
+
+#[test]
+fn group_completion_recovers_partial_statements_without_entering_leaf_handlers() {
+    let p = Project::new(&format!(
+        "{ROUTES}
+export fn section(self: Routes, prefix: string): Routes => self
+export fn leaveSection(self: Routes): Routes => self
+export fn modifyUse(self: Routes, guard: string): Routes => self"
+    ));
+    for (source, expected) in [
+        ("config { section('/') { ge▏ } }", json!(["get()"])),
+        (
+            "config { section('/') { section('/api') { ge▏",
+            json!(["get()"]),
+        ),
+        (
+            "config { section('/') { section('/api') { get('/', handler)->u▏",
+            json!(["use()"]),
+        ),
+        ("config { section('/') { get('/') { sec▏ } } }", json!([])),
+        ("config { section('/')->u▏", json!([])),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
+}
+
+#[test]
+fn anonymous_blocks_offer_declared_methods() {
+    let p = Project::new(
+        "export enum Mode { readOnly, edit }
+export interface Model { mode: Mode }
+export fn block(mode: Mode): Model => {mode: mode}
+export fn requiredOnLazyLoad(self: Model): Model => self",
+    );
+    assert_eq!(
+        p.complete("config(readOnly) { fn onL▏")["items"],
+        json!(["onLazyLoad()"])
+    );
+    assert_eq!(
+        p.complete("config(readOnly) { ▏")["items"],
+        json!(["fn onLazyLoad()"])
+    );
+}

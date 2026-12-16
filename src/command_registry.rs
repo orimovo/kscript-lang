@@ -94,16 +94,8 @@ fn files(app: &Package, filename: &str) -> Result<Vec<PathBuf>> {
 
 fn registration(expr: &Expr) -> Option<(&str, &str)> {
     let (receiver, args) = match &expr.kind {
-        E::Scope(alias, args, _) => (alias, args),
-        E::Call(callee, args) => {
-            let E::Property(receiver, field, false) = &callee.kind else {
-                return None;
-            };
-            if field != "block" || receiver.end != callee.end {
-                return None;
-            }
-            (receiver, args)
-        }
+        E::Scope(alias, args, _) => (alias.as_ref(), args),
+        E::Call(callee, args) => (callee.block_alias()?, args),
         _ => return None,
     };
     let E::Name(alias) = &receiver.kind else {

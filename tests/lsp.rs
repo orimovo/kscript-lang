@@ -837,6 +837,232 @@ mod protocol {
         c.finish();
     }
 
+    fn block_workspace(label: &str) -> (std::path::PathBuf, String) {
+        use std::fs;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-{label}-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root
+            .to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/")
+            .replace(' ', "%20");
+        let base = format!("file:///{}", path.trim_start_matches('/'));
+        (root, base)
+    }
+
+    #[test]
+    fn block_handler_references_resolve_without_entering_leaf_bodies() {
+        use std::fs;
+        let (root, base) = block_workspace("handlers");
+        let uri = &format!("{base}/main.kscript");
+        let lib = &format!("{base}/selection.kscript");
+        let library = "export interface State { path: string }
+export fn block(): State => {path: ''}
+export fn get(self: State, path: string): State => self
+export fn group(self: State, prefix: string): State => self
+export fn leaveGroup(self: State): State => self
+export fn matches(self: State): bool => true
+export fn handle(self: State, value: string): bool => true
+export fn finish(self: State): bool => false
+export fn context(self: State): string => self.path";
+        let main = "import './selection.kscript' as api
+fn home(path: string): string => path
+fn get(): string => 'local'
+api {
+    group('/') {
+        get('/home', home)
+        get('/other') { return get() }
+    }
+}";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        fs::write(root.join("selection.kscript"), library).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+            c.finish();
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        assert_eq!(c.open(uri, main), json!([]));
+        let p = point(uri, 5, 21);
+        let help = c.request("textDocument/signatureHelp", p);
+        assert_eq!(help["activeParameter"], 1, "{help}");
+        assert_eq!(
+            help["signatures"][0]["parameters"][1]["label"],
+            "handler: fn(): string | fn(string): string"
+        );
+        let inline = c.request("textDocument/signatureHelp", point(uri, 6, 12));
+        assert_eq!(
+            inline["signatures"][0]["parameters"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+        for (line, col, file, range) in [
+            (5, 10, lib, span(2, 10, 13)),
+            (5, 22, uri, span(1, 3, 7)),
+            (6, 32, uri, span(2, 3, 6)),
+        ] {
+            let p = point(uri, line, col);
+            assert_eq!(
+                c.request("textDocument/definition", p.clone()),
+                json!({"uri":file,"range":range}),
+                "{p}"
+            );
+        }
+        assert_eq!(
+            c.request("textDocument/references", point(uri, 1, 4))
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            c.request("textDocument/prepareRename", point(lib, 8, 12)),
+            Value::Null
+        );
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn block_contracts_follow_edits_and_nested_scopes() {
+        use std::fs;
+        let (root, base) = block_workspace("contracts");
+        let source = format!("{base}/main.kscript");
+        let lib = format!("{base}/config.kscript");
+        let library = "export interface Setup { name: string }
+export enum Mode { readOnly, edit }
+export fn block(name: string, mode: Mode): Setup => {name: name}
+export fn optionalOnReady(self: Setup): Setup => self
+export fn section(self: Setup, path: string): Setup => self
+export fn leaveSection(self: Setup): Setup => self
+export fn get(self: Setup, path: string, active: bool = false): Setup => self
+export fn modifyUse(self: Setup, mode: Mode): Setup => self
+export fn field(self: Setup, name: string, kind: string): Setup => self";
+        let main = "import './config.kscript' as config
+let value = 'hello'
+config Site(readOnly) {
+    title: string,
+    fn onReady() { echo value }
+    section('/') {
+        section('/api') {
+            get('/home', active: true)->use(edit)
+        }
+    }
+}
+echo Site.name";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        fs::write(root.join("config.kscript"), library).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+            c.finish();
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        assert_eq!(c.open(&source, main), json!([]));
+        for (line, col, target, range) in [
+            (2, 2, &lib, span(2, 10, 15)),
+            (3, 6, &lib, span(8, 10, 15)),
+            (4, 8, &lib, span(3, 10, 25)),
+            (4, 26, &source, span(1, 4, 9)),
+            (6, 10, &lib, span(4, 10, 17)),
+            (7, 13, &lib, span(6, 10, 13)),
+            (7, 42, &lib, span(7, 10, 19)),
+            (11, 6, &source, span(2, 7, 11)),
+        ] {
+            let p = point(&source, line, col);
+            assert_eq!(
+                c.request("textDocument/definition", p.clone()),
+                json!({"uri":target,"range":range}),
+                "{p}"
+            );
+            if target == &lib {
+                assert_eq!(c.request("textDocument/prepareRename", p), Value::Null);
+            }
+        }
+        for (line, col, name) in [(3, 11, "onReady"), (7, 11, "use"), (8, 11, "title")] {
+            let refs = c.request("textDocument/references", point(&lib, line, col));
+            assert_eq!(refs.as_array().unwrap().len(), 2, "{name}: {refs}");
+        }
+        let help = c.request("textDocument/signatureHelp", point(&source, 7, 34));
+        assert_eq!(help["activeParameter"], 1, "{help}");
+        assert_eq!(
+            help["signatures"][0]["parameters"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let change = |c: &mut Client, version: u32, text: &str| {
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":source,"version":version},"contentChanges":[{"text":text}]}}));
+            c.read()["params"]["diagnostics"].clone()
+        };
+        for (version, bad, line, start, end) in [(2, "OnReady", 4, 7, 14), (3, "Use", 7, 40, 43)] {
+            let text = main.replace(if version == 2 { "onReady" } else { "use" }, bad);
+            let diagnostics = change(&mut c, version, &text);
+            assert_eq!(diagnostics[0]["code"], "KS_CALL", "{diagnostics}");
+            assert_eq!(diagnostics[0]["range"], span(line, start, end));
+            assert_eq!(
+                c.request("textDocument/definition", point(&source, line, start + 1)),
+                Value::Null
+            );
+        }
+        for (i, (prefix, expected)) in [
+            ("config Site(re", "readOnly"),
+            ("config Site(edit) { fn onR", "onReady()"),
+            (
+                "config Site(edit) { section('/') { section('/') { ge",
+                "get()",
+            ),
+            ("config Site(edit) { section('/') { get('/', ac", "active"),
+            ("config Site(edit) { section('/') { get('/')->u", "use()"),
+            (
+                "config Site(edit) { section('/') { get('/')->use(re",
+                "readOnly",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = format!("{}\n{prefix}", main.lines().next().unwrap());
+            assert!(
+                !change(&mut c, 4 + i as u32, &text)
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+            let p = point(&source, 1, prefix.len() as u32);
+            let items = c.request("textDocument/completion", p.clone());
+            assert_eq!(
+                items["items"][0]["textEdit"]["newText"], expected,
+                "{prefix}: {items}"
+            );
+            if prefix.ends_with("re") {
+                let help = c.request("textDocument/signatureHelp", p);
+                assert_eq!(
+                    help["signatures"][0]["parameters"].as_array().map(Vec::len),
+                    Some(1),
+                    "{prefix}: {help}"
+                );
+                assert!(
+                    help["signatures"][0]["label"]
+                        .as_str()
+                        .unwrap()
+                        .contains("mode: Mode")
+                );
+            }
+        }
+        assert_eq!(change(&mut c, 10, main), json!([]));
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn workspace_rejects_unselected_links_parent_imports_and_stale_locks() {
         use std::fs;

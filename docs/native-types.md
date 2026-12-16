@@ -78,7 +78,13 @@ flowchart LR
 | `string` | Unicode scalar count | Exact text after conversion to string |
 | `handle` | ASCII name length excluding `@` | Canonical handles, so `@ADMIN` matches `@admin` |
 
-Rules are declarative. Use `not` for literal exclusions. Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. Type names themselves remain local to the file. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation, custom storage and directly exported type names remain planned.
+Use `oneOf` to allow a nonempty set of literals or `not` to exclude literals. Pick one list per refinement. Bounds apply in both cases. Values are checked after conversion to the base type, so `@ADMIN` and `@admin` match the same handle. For example, the [schema builder](../examples/blocks/model.kscript) restricts a block argument with this rule.
+
+```kscript
+export type Storage with [string] { oneOf: ["local", "remote"] }
+```
+
+Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. Type names themselves remain local to the file. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation, custom storage and directly exported type names remain planned.
 
 Arithmetic and text transformations produce base values. Assigning them back to a constrained variable triggers validation. A new request, a value read back from storage or text returned by a client must be checked at the receiving boundary. A valid company number carries no proof of membership or access rights. A future UI can use the same declaration for immediate feedback while the server retains its own checks.
 

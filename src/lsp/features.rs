@@ -490,7 +490,7 @@ impl Server {
             | "textDocument/documentSymbol" => self.snapshot(uri)?,
             _ => self.documents.get(uri)?,
         };
-        let a = Analysis::new(doc);
+        let a = Analysis::analyze(doc, Some((self, uri)));
         Some(match method {
             "textDocument/completion" => {
                 let caret = offset(a.source, &params["position"])?;
@@ -499,6 +499,11 @@ impl Server {
                     caret,
                     &self.docs,
                 )
+            }
+            "textDocument/signatureHelp" => {
+                let at = offset(a.source, &params["position"])?;
+                a.block_signature(self, uri, at)
+                    .unwrap_or_else(|| a.signature(at, &self.docs))
             }
             "textDocument/foldingRange" => a.folding(),
             "textDocument/semanticTokens/full" => a.semantic(&self.legend)?,

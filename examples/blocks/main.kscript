@@ -1,0 +1,21 @@
+import "./model.kscript" as model
+
+model User(with: SoftDelete) {
+    username: handle,
+    password: Password,
+
+    fn primaryKey() => "username"
+    fn onReady() {
+        echo "User schema ready"
+    }
+}
+
+model Contact(readOnly, storage: "remote") {
+    address: email,
+    fn primaryKey() => "address"
+}
+
+assert(User.columns["deletedAt"] == "datetime?")
+assert(User.columns["username"] == "handle")
+assert(Contact.mode == model.Mode.readOnly)
+echo Contact.storage

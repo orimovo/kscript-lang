@@ -18,7 +18,7 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 mod scoped;
 use exceptions::Exit;
-pub(crate) use scoped::scope_child;
+pub(crate) use scoped::{scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
     json!({"code":code,"message":message,"start":span.0,"end":span.1})
 }
@@ -279,6 +279,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         base,
         min: decl.min,
         max: decl.max,
+        one_of: decl.one_of,
         text: vec![],
         numbers: vec![],
         variants: vec![],
@@ -293,16 +294,16 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     rule.variants.sort_unstable();
-    for item in &decl.forbidden {
+    for item in &decl.choices {
         let value = rule_literal(item, blocks)
-            .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal exclusion"))?
+            .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
             .and_then(|v| v.coerce(base))
-            .map_err(|code| err(&code, span(item), "Invalid exclusion"))?;
+            .map_err(|code| err(&code, span(item), "Invalid rule value"))?;
         match value {
             Val::Int(n) => rule.numbers.push(n),
             Val::Handle(s) => rule.text.push(s.to_string()),
             Val::Str(s) => rule.text.push(s.to_string()),
-            _ => return Err(err("KS_TYPE", span(item), "Invalid exclusion")),
+            _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
     rule.text.sort_unstable();
@@ -894,7 +895,7 @@ fn compile_with_root(
                     descriptor["kind"] = json!("type");
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
-                    descriptor["not"] = if rule.base == "int" {
+                    descriptor[if rule.one_of { "oneOf" } else { "not" }] = if rule.base == "int" {
                         json!(rule.numbers)
                     } else {
                         json!(rule.text)
@@ -1920,7 +1921,7 @@ impl Compiler<'_, '_> {
                     kind
                 }
             }
-            E::Method(v, name, args) => {
+            E::Method(v, name, args, _) => {
                 let t = self.expr(v)?;
                 let base = self.cx.underlying(&t);
                 if let Some(id) = rule_id(&t) {
@@ -2087,6 +2088,11 @@ impl Compiler<'_, '_> {
             .get(name.as_str())
             .ok_or_else(|| err("KS_CALL", span(target), "Unknown function"))?;
         self.check_access(owner, id, span(target))?;
+        if let Some(alias) = target.block_alias()
+            && let Some(result) = self.declaration_block(owner, id, alias, target.end, args)
+        {
+            return result;
+        }
         self.bind_call(owner, id, args, None)
     }
     fn bind_call(

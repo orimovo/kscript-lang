@@ -1,0 +1,35 @@
+// A local schema builder. Each field contributes a column to the schema.
+export enum Mode { readOnly, editable }
+export enum Trait { SoftDelete, none }
+export enum Kind { handle, Password, email }
+export type Storage with [string] { oneOf: ["local", "remote"] }
+
+export interface Schema {
+    name: string
+    columns: map
+    mode: Mode
+    storage: Storage
+}
+
+export fn block(name: string, mode: Mode = editable, with: Trait = none, storage: Storage = "local"): Schema {
+    var columns = {}
+    if with == Trait.SoftDelete => columns = columns->set("deletedAt", "datetime?")
+    return {name: name, columns: columns, mode: mode, storage: storage}
+}
+
+export fn field(self: Schema, name: string, typeName: Kind): Schema {
+    assert(not self.columns->has(name))
+    return {
+        name: self.name,
+        columns: self.columns->set(name, typeName),
+        mode: self.mode,
+        storage: self.storage
+    }
+}
+
+export fn requiredPrimaryKey(self: Schema, value: string): Schema {
+    assert(self.columns->has(value))
+    return self
+}
+
+export fn optionalOnReady(self: Schema): Schema => self
