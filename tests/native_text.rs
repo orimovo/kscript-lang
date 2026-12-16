@@ -21,7 +21,7 @@ for i in 0..12 {
     let id: Id = i + 1
     let key = i % 2
     let user: User = users[key]
-    for j in 4..1 {
+    for j in 2..5 {
         var label = user.name
         let length = label.length
         let col = j % 2
@@ -39,7 +39,7 @@ echo total"#;
 let expected = ["é", "猫猫", "🎸ab", "Z", "", "absent"]
 var state = 73
 var total = 0
-for i in 1000..0 {
+for i in 0..1000 {
     state = (state * 48271) % 2147483647
     let index = state % 6
     let field = rows[index]->after("|")->before("!")
@@ -92,7 +92,7 @@ echo total"#,
             "KS_OVERFLOW",
         ),
         (
-            "let rows = [\"a\"]\nvar n = 3\nfor i in 2..-2 { let t = rows[0]\nn = n % i }\necho n",
+            "let rows = [\"a\"]\nvar n = 3\nfor i in 2..-2 by -1 { let t = rows[0]\nn = n % i }\necho n",
             "KS_DIV_ZERO",
         ),
         (
@@ -100,7 +100,7 @@ echo total"#,
             "KS_OVERFLOW",
         ),
         (
-            "var n = 3\nfor i in 2..-2 { n = n % i }\necho n",
+            "var n = 3\nfor i in 2..-2 by -1 { n = n % i }\necho n",
             "KS_DIV_ZERO",
         ),
     ]

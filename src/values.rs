@@ -157,6 +157,10 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("list", "union", 1, "list"),
     ("list", "product", 0, "any"),
     ("list", "average", 0, "float?"),
+    ("list", "filter", 1, "list"),
+    ("list", "map", 1, "list"),
+    ("list", "sortBy", 1, "list"),
+    ("list", "sortBy", 2, "list"),
     ("map", "keys", 0, "list"),
     ("map", "values", 0, "list"),
     ("map", "contains", 1, "bool"),
@@ -1017,15 +1021,18 @@ impl Val {
             (Native(Domain::Ip(a)), "-", Native(Domain::Ip(b))) => Domain::distance(a, b),
             (Bool(a), "and" | "&&", Bool(b)) => Ok(Bool(a && b)),
             (Bool(a), "or" | "||", Bool(b)) => Ok(Bool(a || b)),
+            // A reversed range is empty, as in a for loop.
             (Int(a), ".." | "..=", Int(b)) => {
-                let count = a.abs_diff(b).saturating_add(u64::from(op == "..="));
+                let count = if a > b {
+                    0
+                } else {
+                    a.abs_diff(b).saturating_add(u64::from(op == "..="))
+                };
                 if count > MAX_ITEMS as u64 {
                     return Err(LIMIT.into());
                 }
                 Ok(List(Shared::new(
-                    (0..count as i64)
-                        .map(|i| Int(if a <= b { a + i } else { a - i }))
-                        .collect(),
+                    (0..count as i64).map(|i| Int(a + i)).collect(),
                 )))
             }
             (Int(a), "+", Int(b)) => Ok(Int(a.checked_add(b).ok_or(OVERFLOW)?)),
@@ -1177,6 +1184,44 @@ impl Val {
             _ => None,
         }
         .ok_or_else(|| "KS_INDEX".into())
+    }
+
+    /// `#items` gives a loop's elements: list items, sorted map keys or the
+    /// characters of text. `#pairs` gives `[key, value]` map entries.
+    /// `#sortBy` orders a list by a parallel list of keys, stably.
+    pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
+        match (self, name, args) {
+            (v @ List(_), "#items", []) => Ok(v),
+            (Map(xs), "#items", []) => list(xs.keys().map(|k| Str(k.as_str().into()))),
+            (Str(s), "#items", []) => characters(&s),
+            (Map(xs), "#pairs", []) => list(
+                xs.iter()
+                    .map(|(k, v)| List(Shared::new(vec![Str(k.as_str().into()), v.clone()]))),
+            ),
+            (List(xs), "#sortBy", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
+                let mut order: Vec<usize> = (0..xs.len()).collect();
+                let mut failed = false;
+                order.sort_by(|&a, &b| {
+                    let ordering = keys[a].compare(&keys[b]).unwrap_or_else(|| {
+                        failed = true;
+                        Ordering::Equal
+                    });
+                    if *descending {
+                        ordering.reverse()
+                    } else {
+                        ordering
+                    }
+                });
+                if failed {
+                    return Err("KS_TYPE".into());
+                }
+                Ok(List(Shared::new(
+                    order.into_iter().map(|i| xs[i].clone()).collect(),
+                )))
+            }
+            (_, "#items" | "#pairs", []) => Err("KS_TYPE".into()),
+            _ => Err("KS_METHOD".into()),
+        }
     }
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {

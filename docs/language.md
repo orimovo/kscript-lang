@@ -49,14 +49,34 @@ Only a CIDR has members, so `cidr->contains(ip)` and `ip in cidr` test membershi
 ## Keep the distinction between data and operations
 
 ```kscript
-let domain = user.email.domain
+let users = [
+    {name: "Ann", active: true, createdAt: 3},
+    {name: "Bob", active: false, createdAt: 1},
+    {name: "Cy", active: true, createdAt: 2},
+]
 let names = users
     ->filter(.active)
     ->sortBy(.createdAt, descending)
     ->map(.name)
+echo names
 ```
 
-A dot reads a property. An arrow calls a method. Retain shorthand callbacks such as `.active` and `->trim()`. The punctuation communicates intent and carries no performance target.
+A dot reads a property. An arrow calls a method. The example prints `[Ann, Cy]`. The punctuation communicates intent and carries no performance target.
+
+### Function values and callbacks
+
+A list's `filter`, `map` and `sortBy` take a function of one value. `filter` keeps the items for which it returns `true`. `sortBy` orders the items by the key it returns, with a stable sort. Add the `descending` option to reverse the order. Keys must be comparable with each other, or the call fails with `KS_TYPE`. A typed list such as `int[]` keeps its type through `filter` and `sortBy`.
+
+Pass the function in any of these forms.
+
+| Form | Example |
+| --- | --- |
+| `fn` expression | `xs->map(fn(x) => x * 2)` |
+| Shorthand: a property or method chain on the item | `users->filter(.active)`, `names->map(->trim()->upper())` |
+| Local function | `let short = fn(s: string) => s->trim()` then `xs->map(short)` |
+| Declared function | `fn double(x: int): int => x * 2` then `xs->map(double)` or `let twice = double` |
+
+A function value is resolved at compile time. Bind it with `let`, call it or pass it as a callback. Storing one in a list or map, returning it or passing it to another function reports `KS_CALL`. A function that is not a value of one parameter reports `KS_ARGUMENT`.
 
 ## Naming and bindings
 
@@ -131,7 +151,7 @@ echo mode() == Process.site
 
 ## Single-line bodies
 
-With `=>`, a function returns its expression or executes one statement such as `echo`. For `if`, `else`, `for` and `while`, the arrow introduces one statement. Write `return` explicitly when leaving a function from an `if`. Keep the arrow and the start of the body on the same line as the header. Use braces for multiple statements.
+With `=>`, a function returns its expression or executes one statement such as `echo`. For `if`, `else`, `for` and `while`, the arrow introduces one statement. Write `return` explicitly when leaving a function from an `if`. Keep the arrow and the start of the body on the same line as the header. A function, loop or route block with `=>` on the next line reports `KS_SYNTAX`. `kscript fmt` joins the lines. Use braces for multiple statements.
 
 ```kscript
 fn square(n: int): int => n * n
@@ -141,6 +161,38 @@ for n in 0..10 {
     echo square(n)
 }
 ```
+
+## Expressions and control flow
+
+`if … else` is an expression when each branch is a single value in braces. It needs an `else`. Keep the ternary for one-line cases. An `else if` chain is a flat list of branches, so its length is limited only by the source size.
+
+```kscript
+let n = 7
+let size = if n > 5 { "big" } else { "small" }
+echo if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
+echo n > 5 ? "big" : "small"
+```
+
+Write the logical operators as words: `and`, `or` and `not`. The symbols `&&`, `||` and `!` report `KS_SYNTAX`. The diagnostic's `replacement` field holds the word, and `kscript fmt` rewrites them. A condition must be a `bool`. `if 1 => …` reports `KS_TYPE` with `expected` and `actual` fields. A `match` needs a final `_` arm. Without one it reports `KS_SYNTAX` with `expected: "_"` at the closing brace.
+
+`catch` and `finally` are reserved words, so a bare `return` can be followed by a handler on the same line: `try => return catch => echo "failed"`. The other reserved words are `true`, `false`, `null`, `not`, `let`, `var`, `const`, `if`, `else`, `while`, `for`, `fn`, `break`, `continue`, `return`, `echo`, `export` and `import`.
+
+### Loops
+
+`for` iterates a list's items, a map's keys in sorted order and a string's characters. `for key, value in map` gives each entry. A value of type `any` is checked when the loop starts.
+
+```kscript
+for c in "ab" { echo c }
+for key, value in {b: 1, a: 2} { echo "{key}={value}" }
+for i in 3..0 by -1 { echo i }
+for i in 0..=6 by 3 { echo i }
+```
+
+A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is a nonzero integer literal, and the sign chooses the direction.
+
+### Strings
+
+Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` (with surrogate pairs), `\u{X}` with one to six hexadecimal digits, and `\{` and `\}` for literal braces. Any other escape reports `KS_SYNTAX`. An interpolation that never closes, such as `"a {{ b"`, reports `KS_SYNTAX` at its opening brace. Single-quoted strings never interpolate and only escape `\'` and `\\`.
 
 ## Exceptions
 
@@ -214,6 +266,19 @@ echo reader->read("news")
 ```
 
 The method returns `missing` for the empty key. The type handler returns `cached: offline` for the network failure. With an empty fallback it rethrows the failure to the caller.
+
+A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function cannot call itself.
+
+```kscript
+const limit = 5
+fn describe(n: int): string {
+    fn cap(m: int): int => m > limit ? limit : m
+    return "capped at {cap(n)}"
+}
+echo describe(9)
+```
+
+A declared function can read a top-level `const` whose value is a scalar literal, as `limit` shows. Other top-level bindings stay private to the script body.
 
 ## Other proposals to prototype
 
@@ -392,7 +457,7 @@ fn status(request: http.Request): http.StatusCode {
 }
 ```
 
-In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const`. It cannot capture a binding from the top-level script body.
+In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with a scalar literal value. It cannot capture any other binding from the top-level script body.
 
 A declared field must be present even when its value may be null. Extra fields are preserved. Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
 
