@@ -37,19 +37,38 @@ impl Module {
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
-        self.manifest
-            .as_ref()
-            .and_then(|m| m["name"].as_str())
-            .is_some_and(|name| reviewed(name, &self.source))
+        self.manifest.as_ref().is_some_and(|m| {
+            m["name"]
+                .as_str()
+                .is_some_and(|name| reviewed(name, &self.source, m.get("parts")))
+        })
     }
 }
 
 // Authority belongs to the compiler. Installing a new catalogue cannot
 // whitelist an altered host adapter, even if it reuses a package name.
 #[cfg(feature = "host")]
-pub(crate) fn reviewed(name: &str, source: &str) -> bool {
+pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool {
+    // A declaration can change validation just as an implementation can.
+    // Older adapters had no separate contracts.
+    if let Some(parts) = parts {
+        let (entry, types) = match name {
+            "kscript/service" => (
+                "fc04626ae888e833ebc3805440e66b1102f698497042978eea68dd10055561be",
+                "ca68adb000015887a61452e64672a429889465b436821edf5d8667fcc6894294",
+            ),
+            "kscript/http" => (
+                "804729d6e5d9cdc47ea4f326abb93b132c616a9e0f8ffe12320467ac8fc160a9",
+                "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf",
+            ),
+            _ => return false,
+        };
+        return parts
+            .as_object()
+            .is_some_and(|o| o.len() == 1 && parts["types.kscript"] == types)
+            && digest(source) == entry;
+    }
     let expected = match name {
-        "kscript/service" => "fc04626ae888e833ebc3805440e66b1102f698497042978eea68dd10055561be",
         "kscript/io" => "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7",
         "kscript/net" => "a1e198615eee2251bf09a5b6edf0f8b8ef65542e5065cfba130df6e2e5a8104d",
         "kscript/redis" => "cca6d34d2a7e028291ec423043fdf11ee7fe0540e43a0e41150d5a4a684380e2",
@@ -245,7 +264,6 @@ type Labels = BTreeSet<String>;
 
 struct Dependency {
     tool_version: Option<String>,
-    #[cfg(feature = "host")]
     service: bool,
     // Only source libraries have a local path. Tools never enter a source graph.
     path: Option<String>,
@@ -339,7 +357,6 @@ impl Dependency {
             path,
             labels,
             pin: pin.cloned(),
-            #[cfg(feature = "host")]
             service: service.is_some(),
             tool_version: value["version"].as_str().map(str::to_owned),
         })
@@ -426,7 +443,7 @@ fn manifest_error() -> Value {
 
 // Contract files are separate sources. They may only declare types and
 // cannot import code, acquire host privileges or execute at package load.
-fn part_names(manifest: &Value) -> Result<Vec<&str>> {
+pub(crate) fn part_names(manifest: &Value) -> Result<Vec<&str>> {
     let Some(value) = manifest.get("parts") else {
         return Ok(Vec::new());
     };
@@ -993,6 +1010,20 @@ impl<'a> Graph<'a> {
             }
             Rc::make_mut(manifest.as_mut().unwrap())["parts"] = json!(hashes);
         }
+        let service_access = path == package.entry
+            && package
+                .name
+                .as_ref()
+                .and_then(|name| self.app.dependencies.get(name))
+                .is_some_and(|d| {
+                    d.service
+                        && d.path
+                            .as_ref()
+                            .is_some_and(|p| self.app.root.join(p) == package.root)
+                });
+        if service_access && let Some(info) = manifest.as_mut() {
+            Rc::make_mut(info)["serviceDelegated"] = json!(true);
+        }
         self.seen.insert(path.clone(), None);
         self.modules.push(Module {
             dev: self.dev,
@@ -1000,17 +1031,7 @@ impl<'a> Graph<'a> {
             #[cfg(feature = "lsp")]
             parts: package.parts.iter().cloned().zip(parts).collect(),
             #[cfg(feature = "host")]
-            service_access: path == package.entry
-                && package
-                    .name
-                    .as_ref()
-                    .and_then(|name| self.app.dependencies.get(name))
-                    .is_some_and(|d| {
-                        d.service
-                            && d.path
-                                .as_ref()
-                                .is_some_and(|p| self.app.root.join(p) == package.root)
-                    }),
+            service_access,
             path: path.clone(),
             source,
             imports: BTreeMap::new(),
@@ -1073,7 +1094,7 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     Ok(graph.modules)
 }
 
-fn digest(data: &str) -> String {
+pub(crate) fn digest(data: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(data.as_bytes()))
 }
@@ -1214,11 +1235,18 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
         .filter(|(_, file)| file["manifest"]["name"] == package)
         .map(|(path, file)| (path, &file["sha256"]))
         .collect();
-    Ok(json!({
+    let mut detail = json!({
         "package":package, "version":manifest["version"], "origin":"local",
         "entry":entry, "manifestSha256":manifest["sha256"], "sourceSha256":sources,
         "effectiveGrants":[], "chain":chain
-    }))
+    });
+    if let Some(parts) = manifest.get("parts") {
+        detail["contractSha256"] = parts.clone();
+    }
+    if manifest["serviceDelegated"] == true {
+        detail["serviceDelegated"] = json!(true);
+    }
+    Ok(detail)
 }
 
 /// Create only a new directory and known files. No network, external

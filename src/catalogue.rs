@@ -99,9 +99,24 @@ impl Catalogue {
             self.file(key)?;
         }
         #[cfg(feature = "host")]
-        for name in ["http", "io", "net", "process", "redis"] {
+        for name in ["http", "io", "net", "process", "redis", "service"] {
+            if name == "service"
+                && !self.0["files"]
+                    .as_object()
+                    .is_some_and(|files| files.keys().any(|k| k.starts_with("kscript-service/")))
+            {
+                continue; // Pre-service catalogue.
+            }
             let id = format!("kscript/{name}");
-            if !crate::modules::reviewed(&id, self.package(&id)?.1) {
+            let (raw, entry) = self.package(&id)?;
+            let manifest: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+            let mut hashes = json!({});
+            let parts = crate::modules::part_names(&manifest)?;
+            for part in &parts {
+                let text = self.file(&format!("kscript-{name}/{part}"))?;
+                hashes[part.trim_start_matches("src/")] = json!(crate::modules::digest(text));
+            }
+            if !crate::modules::reviewed(&id, entry, (!parts.is_empty()).then_some(&hashes)) {
                 return Err(
                     json!({"code":"KS_CATALOG_INCOMPATIBLE","message":format!("The {id} host adapter requires a matching compiler version")}),
                 );

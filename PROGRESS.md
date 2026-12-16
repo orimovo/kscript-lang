@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**16 December, independent security review.** [Boolean argument binding](docs/language.md) preserves false locals in positional calls and rejects ambiguous flags. The LSP resolves the same local. The service reaps timed-out processes off the caller thread. HTTP and service adapter reviews cover declaration files and implementation bytes. The library suite tests the private route, account-store replacement, private responses and locked catalogue. The host retains backward support for older HTTP locks. Two independent reviewers examined the changes. External audit and real deployment remain open.
+
 **16 December, library contracts and services.** Apps can pin [split type declarations](docs/packages.md#exporting-library-contracts-from-separate-files), select shared dependencies and explicitly [grant a provider](docs/security.md#optional-service-processes). Linux VM and standalone notebook tests exercised registration, login, migrations, per-user data, restart and revocation with two server workers. Changing an installed declaration invalidated the lock. The optional provider and the app require independent review and deployment. Platform release checks remain open.
 
 Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completion. The new engine is experimental. C# examples are comparison fixtures. The new language has no backward compatibility requirement.

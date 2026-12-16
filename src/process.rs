@@ -226,14 +226,18 @@ pub(crate) fn invoke(
         .map_err(|_| "KS_IO")?;
     let result = collect(&mut child, deadline, &permit, input);
     if result.is_err() {
-        let _ = child.kill();
-        if !matches!(child.try_wait(), Ok(Some(_))) {
-            // Do not extend the caller's deadline waiting on kernel cleanup.
-            let _ = thread::Builder::new().spawn(move || {
-                let _ = child.wait();
-                drop(permit);
-            });
-        }
+        terminate(child, permit);
     }
     result
+}
+
+pub(crate) fn terminate<T: Send + 'static>(mut child: Child, permit: T) {
+    let _ = child.kill();
+    if !matches!(child.try_wait(), Ok(Some(_))) {
+        // Do not extend the caller's deadline waiting on kernel cleanup.
+        let _ = thread::Builder::new().spawn(move || {
+            let _ = child.wait();
+            drop(permit);
+        });
+    }
 }

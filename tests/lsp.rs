@@ -429,6 +429,24 @@ mod protocol {
     }
 
     #[test]
+    fn a_shadowed_permission_flag_refers_to_its_local_binding() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:permission";
+        let source = "fn grant(allowed: bool) => allowed\nlet allowed = false\necho grant(allowed)";
+        assert_eq!(c.open(uri, source), json!([]));
+        assert_eq!(
+            c.request("textDocument/definition", point(uri, 2, 13))["range"],
+            span(1, 4, 11)
+        );
+        let mut p = point(uri, 1, 5);
+        p["newName"] = json!("decision");
+        let edit = c.request("textDocument/rename", p);
+        assert_eq!(edit["changes"][uri].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
     fn lexical_rename_disallows_capture_and_tracks_interpolation_and_named_parameters() {
         let Some(mut c) = Client::editor() else {
             return;

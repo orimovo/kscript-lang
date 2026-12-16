@@ -443,3 +443,25 @@ fn scaffold_new_library() {
     s.call("lock", &[], 0);
     assert_eq!(s.run(), "42");
 }
+
+#[test]
+fn flags_cannot_override_a_local_decision() {
+    let decl = "fn authorize(permitted: bool) => permitted\nlet permitted = false\n";
+    let script = |tail: &str| Script::new(&format!("{decl}{tail}"));
+    assert_eq!(script("echo authorize(permitted)").run(), "false");
+    assert_eq!(script("echo authorize(not permitted)").run(), "true");
+    assert_eq!(
+        script("echo authorize(permitted: permitted)").run(),
+        "false"
+    );
+    let call = "fn publish(id: int, permitted: bool) => permitted\nlet permitted = false\n";
+    Script::new(&format!("{call}echo publish(id: 1, permitted)")).fails("check", "KS_ARGUMENT");
+    assert_eq!(
+        Script::new(&format!("{call}echo publish(id: 1, permitted: permitted)")).run(),
+        "false"
+    );
+    assert_eq!(
+        Script::new("fn authorize(permitted: bool) => permitted\necho authorize(permitted)").run(),
+        "true"
+    );
+}

@@ -75,7 +75,7 @@ schedule(task, after: 30m)
 
 The desired shorthand `folder->copy(to: /dir, recursive)` needs a grammar test against division, regex literals, spaces and Windows paths. Keep quoted paths portable. Today's file API includes `->copy_to(path)`. The folder example proposes a new API, beyond a case rename.
 
-**Ambiguity to resolve before removing sigils.** With a local named `recursive`, a bare word could be a value, flag or enum. Prefer the declared flag after a named argument. Require `recursive: recursive` to pass the variable there. Reject ambiguous positional overloads with a suggested labelled form. Never silently reinterpret migrated code.
+**Boolean flags and local variables.** If an in-scope variable has the same name as the boolean parameter at its positional slot, the call reads the variable. For example, `authorize(permitted)` passes false when the local value is false. After a named argument, in a choice group or at a different position, spell out a colliding name as `recursive: recursive` or `recursive: true`. Ambiguous shorthand produces `KS_ARGUMENT`. Unshadowed flags retain their usual shorthand.
 
 ### Acceptance examples
 

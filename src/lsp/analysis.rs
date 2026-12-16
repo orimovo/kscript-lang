@@ -469,7 +469,8 @@ impl<'a> Analysis<'a> {
                 arg.label.as_ref() == Some(&p.name)
                     || arg.label.is_none()
                         && possible_flag == Some(&p.name)
-                        && p.ty.trim_end_matches('?') == "bool"
+                        && p.ty == "bool"
+                        && self.lookup(&p.name).is_none()
             });
             if let Some(id) = named {
                 if let Some(span) =

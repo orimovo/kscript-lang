@@ -120,3 +120,7 @@ The 0.1.3 candidate addresses the nested validation case. See [VM checks](src/vm
 ## Linux target decision · 15 December
 
 Keep the published GNU/Linux installers. The [static build experiment](benchmarks/build/musl.sh) passed the size check with ThinLTO and improved Linux peak RSS. VM interpolation and mixed formatting exceeded their budgets twice. Native interpolation exceeded its budget on the second run. The runtime owner should profile the join buffer, allocation and byte copies before reconsidering. Preserve the ceilings and error ordering. The [measurement record](docs/performance-2026-12-15.md) separates dedicated machine comparisons from the local budget checks.
+
+## 16 December · authorization checks
+
+The security review caught a false local binding being compiled as a true flag. The [language](tests/language.rs) and [LSP](tests/lsp.rs) regressions cover the binding and rename, and the HTTP suite exercises a denied private route on the VM and standalone. The [service](src/service.rs) test covers a stalled provider and fresh channel without replay. Authenticated notebook tests now replace and restore the identity store while retaining application data. Keep the compiler and library CI pins paired when changing reviewed contract digests. Signing requires an independently pinned tool.

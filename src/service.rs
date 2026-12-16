@@ -9,6 +9,7 @@ use std::{
     path::Path,
     process::{Child, Command, Stdio},
     sync::{
+        Arc,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -29,14 +30,16 @@ impl Drop for Permit {
     }
 }
 struct Channel {
-    child: Child,
+    child: Option<Child>,
+    permit: Arc<Permit>,
     requests: mpsc::Sender<Vec<u8>>,
     responses: mpsc::Receiver<Vec<u8>>,
 }
 impl Drop for Channel {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = self.child.take() {
+            crate::process::terminate(child, Arc::clone(&self.permit));
+        }
     }
 }
 
@@ -61,7 +64,7 @@ impl Channel {
                 (n < 32).then_some(n + 1)
             })
             .map_err(|_| LIMIT)?;
-        let permit = Permit;
+        let permit = Arc::new(Permit);
         let mut child = Command::new(path)
             .current_dir(path.parent().ok_or(IO)?)
             .env_clear()
@@ -75,7 +78,8 @@ impl Channel {
         let (requests, rx) = mpsc::channel::<Vec<u8>>();
         let (tx, responses) = mpsc::channel();
         let channel = Self {
-            child,
+            child: Some(child),
+            permit: Arc::clone(&permit),
             requests,
             responses,
         };
@@ -211,5 +215,47 @@ mod tests {
         assert!(matches!(decode(&vec![0; (MAX_FIELDS + 2) * 4]), Err(LIMIT)));
         assert!(decode(&[0; 8]).is_ok());
         assert!(decode(&[1, 0, 0, 0, b'e']).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_discards_channel_without_replay() {
+        use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+        let root = std::env::temp_dir().join(format!("service-timeout-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let provider = root.join("provider");
+        let log = root.join("starts");
+        fs::write(
+            &provider,
+            r#"#!/bin/sh
+if [ ! -e starts ]; then
+    echo first > starts
+    read -r ignored
+else
+    echo next >> starts
+    printf '\004\000\000\000\000\000\000\000'
+    read -r ignored
+fi
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&provider, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut service = Service::default();
+        let args = Val::List(Shared::new(vec![Val::Str("check".into())]));
+        let start = Instant::now();
+        assert!(matches!(
+            service.call(&provider, &args, start + Duration::from_millis(500)),
+            Err(TIMEOUT)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(service.0.is_none());
+        assert_eq!(fs::read_to_string(&log).unwrap(), "first\n");
+        assert!(
+            service
+                .call(&provider, &args, Instant::now() + Duration::from_secs(3))
+                .is_ok()
+        );
+        assert_eq!(fs::read_to_string(&log).unwrap(), "first\nnext\n");
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1797,6 +1797,26 @@ impl Compiler<'_, '_> {
                 })
             };
             let range = (arg.start, arg.end);
+            // Never turn a permission decision held in a local into a
+            // constant flag. A positional expression reads the binding.
+            let flag = if let Some((index, _)) = flag
+                && self
+                    .scopes
+                    .iter()
+                    .rev()
+                    .any(|scope| scope.contains_key(&f.params[index].name))
+            {
+                if named || index != position || f.params[index].group.is_some() {
+                    return Err(err(
+                        "KS_ARGUMENT",
+                        range,
+                        "A local shadows this flag. Pass an explicit labelled value",
+                    ));
+                }
+                None
+            } else {
+                flag
+            };
             let i = if let Some(label) = &arg.label {
                 named = true;
                 f.params
