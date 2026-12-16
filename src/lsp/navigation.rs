@@ -106,7 +106,8 @@ impl Server {
         for (other, doc) in self.snapshots() {
             if other == uri
                 || project_only && !self.workspace.files.contains_key(other)
-                || !doc.text.contains(&symbol.name)
+                || !(doc.text.contains(&symbol.name)
+                    || symbol.name == "block" && doc.text.contains('{'))
             {
                 continue;
             }
@@ -122,7 +123,7 @@ impl Server {
                 .collect();
             for usage in &other_doc.external {
                 if usage.call == (symbol.kind == "function")
-                    && other_doc.source[usage.span.clone()] == symbol.name
+                    && usage.name == symbol.name
                     && usage
                         .alias
                         .as_deref()
@@ -156,7 +157,9 @@ impl Server {
         let mut spans = HashMap::<String, Vec<Span>>::new();
         let mut budget = MAX_BYTES / 2;
         let mut count = 0;
-        if name.len() > 256 || name == "docblock" && a.symbols[id].kind == "function" {
+        if name.len() > 256
+            || matches!(name, "block" | "docblock") && a.symbols[id].kind == "function"
+        {
             return None;
         }
         self.occurrences(uri, a, id, true, |file, _, span| {
@@ -191,7 +194,7 @@ impl Server {
                 && ((s.kind == "parameter" && s.parent.is_some_and(|p| a.symbols[p].exported))
                     || (s.kind == "function"
                         && s.exported
-                        && (s.name == "docblock"
+                        && (matches!(s.name.as_str(), "block" | "docblock")
                             || s.parameters
                                 .first()
                                 .is_some_and(|&p| a.symbols[p].name == "self")))))
@@ -234,12 +237,9 @@ impl Server {
             }
         {
             target = owner;
-            let Some((file, analysis, id)) = self.declaration(
-                &target,
-                &a.source[u.span.clone()],
-                u.call,
-                u.alias.is_some(),
-            ) else {
+            let Some((file, analysis, id)) =
+                self.declaration(&target, u.name, u.call, u.alias.is_some())
+            else {
                 return a.at(method, uri, params, at, &self.docs);
             };
             external = analysis;

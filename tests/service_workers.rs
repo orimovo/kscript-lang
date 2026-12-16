@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
@@ -80,24 +80,25 @@ assert(http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
         let output = cmd.output().unwrap();
         assert!(output.status.success(), "{output:?}");
     }
-    for vm in [true, false] {
-        let mut cmd = if vm {
-            let mut cmd = Command::new(cli);
-            cmd.args(["run", "web.kscript"]);
-            cmd
-        } else {
-            Command::new(&exe)
-        };
-        cmd.current_dir(&site.0).args([
-            "--read",
-            "data",
-            "--listen",
-            "127.0.0.1:0",
-            "--serve",
-            "--workers",
-            "2",
-        ]);
-        if vm {
+    let cli = Path::new(cli);
+    for (program, args) in [
+        (
+            cli,
+            &["run", "web.kscript", "--listen", "127.0.0.1:0", "--serve"][..],
+        ),
+        (cli, &["serve", "--port", "0"]),
+        (
+            cli,
+            &["serve", "web.kscript", "--listen-public", "127.0.0.1:0"],
+        ),
+        (exe.as_path(), &["--listen", "127.0.0.1:0", "--serve"]),
+    ] {
+        let mut cmd = Command::new(program);
+        cmd.current_dir(&site.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .args(["--read", "data", "--workers", "2"]);
+        if program == cli {
             cmd.arg("--locked");
         }
         let mut server = Server(
@@ -122,6 +123,13 @@ assert(http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
             .expect(&ready)
             .parse()
             .unwrap();
+        assert_eq!(address.ip(), std::net::Ipv4Addr::LOCALHOST);
+        if args.first() == Some(&"serve") {
+            assert_eq!(line(), format!("Serving http://{address}/"));
+            if args.contains(&"--listen-public") {
+                assert!(line().contains("plain HTTP"));
+            }
+        }
         // Hold one worker inside the body read. A second worker can fail and
         // then serve another request before the first client's deadline.
         let mut first = send(

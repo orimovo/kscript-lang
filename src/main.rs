@@ -75,6 +75,8 @@ const COMMANDS: &[&str] = &[
     "fmt",
     "complete",
     "run",
+    #[cfg(feature = "host")]
+    "serve",
     "emit-rust",
     "build",
     "bench",
@@ -89,6 +91,14 @@ const COMMANDS: &[&str] = &[
     "bytecode",
 ];
 type Result<T> = std::result::Result<T, Value>;
+// Keep structured failures out of the hot path and share the object
+// construction across command and package diagnostics.
+#[cold]
+#[inline(never)]
+fn diagnostic(code: &str, message: &str) -> Value {
+    json!({"code":code,"message":message})
+}
+
 #[cold]
 fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
@@ -163,7 +173,7 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     {
         use std::io::Write;
         let root = Path::new(directory);
-        let fail = |_| json!({"code":"KS_CREATE","message":"Use a fresh application directory."});
+        let fail = |_| diagnostic("KS_CREATE", "Use a fresh application directory.");
         fs::create_dir(root).map_err(fail)?;
         for (file, contents) in [
             (
@@ -209,7 +219,8 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     {
         return modules::why(&modules::load(path, dev)?, package);
     }
-    if action != "run" && !extra.is_empty() {
+    let runnable = action == "run" || cfg!(feature = "host") && action == "serve";
+    if !runnable && !extra.is_empty() {
         return Err(usage());
     }
     let modules = modules::load(path, dev)?;
@@ -296,6 +307,27 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     };
     match action {
         "bytecode" => Ok(compiled.disassemble()),
+        #[cfg(feature = "host")]
+        "serve" => {
+            system::configure_serve(extra).map_err(|code| {
+                diagnostic(
+                    &code,
+                    "Check the listener and permissions with 'kscript help serve'.",
+                )
+            })?;
+            // Avoid starting an unrelated entry. Even when a receive exists
+            // in the graph, the application can exit before calling it.
+            let program = &compiled.program;
+            if program.bodies.iter().flat_map(|b| &b.ops).any(
+                |op| matches!(*op, vm::Op::Host(k) if program.strings[k].as_ref() == "hostReceive"),
+            ) {
+                run()?;
+            }
+            Err(diagnostic(
+                "KS_SERVE",
+                "The entry did not listen. Use an HTTP handler that calls http.receive().",
+            ))
+        }
         "run" if extra == ["--gc-stats"] => {
             let (result, stats) = gc::measure(run);
             let gc = json!({
@@ -481,7 +513,12 @@ fn tool_root() -> Result<std::path::PathBuf> {
 }
 
 fn environment(args: &mut Vec<String>) -> Result<&'static str> {
-    let invalid = || json!({"code":"KS_ENVIRONMENT","message":"Use prod, dev, local or ci. An explicit production environment cannot be promoted."});
+    let invalid = || {
+        diagnostic(
+            "KS_ENVIRONMENT",
+            "Use prod, dev, local or ci. An explicit production environment cannot be promoted.",
+        )
+    };
     let parse = |value: &str| match value {
         "prod" => Ok("prod"),
         "local" => Ok("local"),
@@ -517,7 +554,12 @@ fn environment(args: &mut Vec<String>) -> Result<&'static str> {
 
 fn formatter(file: &str, json_mode: bool) -> Result<ExitCode> {
     modules::check_fmt(&tool_root()?)?;
-    let unavailable = || json!({"code":"KS_FMT_UNAVAILABLE","message":"Install the CLI and kscript-fmt together with the fmt feature."});
+    let unavailable = || {
+        diagnostic(
+            "KS_FMT_UNAVAILABLE",
+            "Install the CLI and kscript-fmt together with the fmt feature.",
+        )
+    };
     #[cfg(feature = "fmt")]
     {
         // Never search the working directory, package paths or PATH for executable code.
@@ -629,9 +671,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             _ => (flags, cfg!(feature = "fast-build")),
         };
         if fast && !cfg!(feature = "fast-build") {
-            return Err(
-                json!({"code":"KS_FAST_UNAVAILABLE","message":"Install the developer CLI to build without Rust."}),
-            );
+            return Err(diagnostic(
+                "KS_FAST_UNAVAILABLE",
+                "Install the developer CLI to build without Rust.",
+            ));
         }
         if flags == ["--session"] {
             return build_session(file, environment, locked, musl, fast);
@@ -681,9 +724,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Err(usage());
         };
         if environment == "prod" {
-            return Err(
-                json!({"code":"KS_FMT_ENVIRONMENT","message":"Formatting is available in dev, local and ci."}),
-            );
+            return Err(diagnostic(
+                "KS_FMT_ENVIRONMENT",
+                "Formatting is available in dev, local and ci.",
+            ));
         }
         return formatter(file, json_mode);
     }
@@ -692,9 +736,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Err(usage());
         }
         if !matches!(environment, "dev" | "local") {
-            return Err(
-                json!({"code":"KS_DEBUG_ENVIRONMENT","message":"Debugging requires dev or local."}),
-            );
+            return Err(diagnostic(
+                "KS_DEBUG_ENVIRONMENT",
+                "Debugging requires dev or local.",
+            ));
         }
         modules::check_tool(&tool_root()?, "kscript/debug", "KS_DEBUG_OMITTED")?;
         #[cfg(feature = "debug")]
@@ -706,9 +751,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             |_| Ok(ExitCode::SUCCESS),
         );
         #[cfg(not(feature = "debug"))]
-        return Err(
-            json!({"code":"KS_DEBUG_UNAVAILABLE","message":"Install the development CLI."}),
-        );
+        return Err(diagnostic(
+            "KS_DEBUG_UNAVAILABLE",
+            "Install the development CLI.",
+        ));
     }
     if args.first().is_some_and(|s| s == "lsp") {
         let workspace = match args.as_slice() {
@@ -717,9 +763,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             _ => return Err(usage()),
         };
         if !matches!(environment, "dev" | "local") {
-            return Err(
-                json!({"code":"KS_LSP_ENVIRONMENT","message":"LSP requires dev or local."}),
-            );
+            return Err(diagnostic(
+                "KS_LSP_ENVIRONMENT",
+                "LSP requires dev or local.",
+            ));
         }
         modules::check_tool(&tool_root()?, "kscript/lsp", "KS_LSP_OMITTED")?;
         #[cfg(not(feature = "lsp"))]
@@ -737,18 +784,20 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             },
         );
         #[cfg(not(feature = "lsp"))]
-        return Err(
-            json!({"code":"KS_LSP_UNAVAILABLE","message":"Install the development CLI with LSP support."}),
-        );
+        return Err(diagnostic(
+            "KS_LSP_UNAVAILABLE",
+            "Install the development CLI with LSP support.",
+        ));
     }
     if args.first().is_some_and(|s| s == "mcp") {
         if args.len() != 1 {
             return Err(usage());
         }
         if !matches!(environment, "dev" | "local") {
-            return Err(
-                json!({"code":"KS_MCP_ENVIRONMENT","message":"MCP requires the dev or local environment."}),
-            );
+            return Err(diagnostic(
+                "KS_MCP_ENVIRONMENT",
+                "MCP requires the dev or local environment.",
+            ));
         }
         modules::require_mcp(&tool_root()?)?;
         #[cfg(feature = "mcp")]
@@ -778,9 +827,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         #[cfg(not(feature = "mcp"))]
-        return Err(
-            json!({"code":"KS_MCP_UNAVAILABLE","message":"Install a development CLI built with the mcp feature."}),
-        );
+        return Err(diagnostic(
+            "KS_MCP_UNAVAILABLE",
+            "Install a development CLI built with the mcp feature.",
+        ));
     }
     #[cfg(feature = "ide")]
     if let [first, rest @ ..] = args.as_slice() {

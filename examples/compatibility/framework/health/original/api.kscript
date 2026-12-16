@@ -1,0 +1,10 @@
+// Extracted from samples/http-app/api.kscript. Keep just the health route and its header middleware.
+import KScript.Http
+import "controllers/people.kscript" as people
+import "middleware/security.kscript"
+
+Routes {
+  Middleware(use: [secure_headers])
+
+  Get(path: /health, to: @people.health)
+}

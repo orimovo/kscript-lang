@@ -75,6 +75,26 @@ Permissions for host programs
 Example
   kscript run main.kscript --gc-stats"#
         }
+        #[cfg(feature = "host")]
+        "serve" => {
+            r#"kscript serve [FILE] [OPTIONS] [--env NAME] [--locked]
+
+Serve the project entry or a .kscript file that calls http.receive().
+The default URL is http://127.0.0.1:8000/ and no certificate is required.
+
+  --port PORT                Choose a loopback port (0 for an available port)
+  --listen 127.0.0.1:PORT    Specify the loopback address and port
+  --listen-public IPV4:PORT  Expose plain HTTP on one explicit IPv4 address
+  --workers 1..32            Set the number of workers (default 1)
+  --locked                   Require the matching dependency lock
+
+Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
+File, process, service and outbound grants are explicit, as in 'kscript help run'.
+
+Examples
+  kscript serve --locked
+  kscript serve web.kscript --read data --port 8080 --locked"#
+        }
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native]
               [--target x86_64-unknown-linux-musl] [--locked]
@@ -220,7 +240,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "host")]
     if name.is_none() {
         text.push_str(
-            "  make        Generate files or list project templates with kscript make --list\n  agents      Generate or check offline project guides\n",
+            "  serve       Serve an HTTP application on loopback by default\n  make        Generate files or list project templates with kscript make --list\n  agents      Generate or check offline project guides\n",
         );
     }
     if name.is_none() && !cfg!(feature = "ide") {

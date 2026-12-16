@@ -139,9 +139,27 @@ flowchart LR
     G["Ordinary dependency"] --> E
 ```
 
-The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Only the entry module can call the pinned adapters. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
+The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Calls into pinned adapters are restricted to the entry module, with the explicit service delegation described below. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
 
 `--read DIR` permits regular UTF-8 files up to 1 MiB. `--write DIR` creates new files only. Use trusted, stationary directories. The portable checks reject links and traversal but cannot prevent concurrent replacement. Hard link checks currently use Unix metadata. The five-second file deadline applies between synchronous OS calls. This prototype is unsuitable for hostile directory trees.
+
+### Third-party host operations
+
+For a new non-`kscript/` package, the application can [delegate specific operations](packages.md#give-an-independently-authored-library-a-host-operation). Only direct local package entry files at the exact declared path qualify. The compiler rejects duplicate, unknown and library-supplied grants. The graph must have a matching lock, including the application's manifest, delegated operations and package bytes. A caller outside the application entry must have every delegation of its callee, including on extension methods and fenced blocks. Recheck source before renewing any lock.
+
+| Application delegation | Operations available to that package entry | Additional runtime limit |
+| --- | --- | --- |
+| `read`, `write` | `hostRead`, `hostWrite` respectively | Each operation has its own directory grant |
+| `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend` | Explicit listener or the local default from `serve` |
+| `connect` | `hostExchange` | One approved network endpoint |
+| `exec` | `hostProcess` | One absolute executable |
+| `service` | `hostService` | Every operation enabled on the chosen provider |
+
+Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only.
+
+### Serving HTTP
+
+Run `kscript serve` in a generated full-stack or API project. It serves plain HTTP on `127.0.0.1:8000`. No certificate, directory, process, provider or outbound connection is required. The file-backed web starter needs `kscript serve --read data`. Supply a file explicitly or use the project entry. To require a current lock append `--locked`. Use `--port 0` for an available port, or explicitly choose one listener. The server prints its URL after binding. The developer command warns when you opt in to public HTTP. Network observers can read or change plaintext traffic. Keep credentials off public HTTP and leave secure cookies and outbound certificate checks enabled.
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address. A handler receives a UTF-8 HTTP/1.1 request with bounded headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. Concurrency can multiply total memory and simultaneously exercise the same grants. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 

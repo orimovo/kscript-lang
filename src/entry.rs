@@ -66,7 +66,10 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
         if let Some(file) = resolve(&env::current_dir().map_err(|_| missing())?, true)? {
             args.push(file);
         }
-    } else if matches!(args[0].as_str(), "run" | "check" | "lock" | "build") {
+    } else if matches!(
+        args[0].as_str(),
+        "run" | "serve" | "check" | "lock" | "build"
+    ) {
         match args.get(1).map(String::as_str) {
             Some("--help" | "-h") => {}
             Some(name) if !name.starts_with('-') => {

@@ -28,6 +28,8 @@ struct Host {
     listen: Option<SocketAddrV4>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
     serve: bool,
+    announce_http: bool,
+    public: bool,
     workers: Option<usize>,
     stream: Option<Connection>,
     deadline: Option<Instant>,
@@ -82,6 +84,8 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 listen: host.listen,
                 listener: host.listener.clone(),
                 serve: true,
+                announce_http: host.announce_http,
+                public: host.public,
                 workers: host.workers,
                 ..Host::default()
             });
@@ -127,10 +131,24 @@ fn worker<T, E>(
     }
 }
 
-// A failed configuration must revoke all rights and close any old sockets.
 pub fn configure(flags: &[String]) -> Result<(), String> {
+    configure_host(flags, false)
+}
+
+// Only the explicit CLI subcommand grants the default loopback listener.
+// A run or standalone program still needs both --serve and a listener.
+pub fn configure_serve(flags: &[String]) -> Result<(), String> {
+    configure_host(flags, true)
+}
+
+// A failed configuration must revoke all rights and close any old sockets.
+fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     HOST.set(Host::default());
-    let mut host = Host::default();
+    let mut host = Host {
+        serve: serve_command,
+        announce_http: serve_command,
+        ..Host::default()
+    };
     let mut args = flags.iter();
     while let Some(flag) = args.next() {
         if flag == "--serve" && !host.serve {
@@ -160,6 +178,14 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
             "--exec" if host.exec.is_none() => host.exec = Some(crate::process::grant(value)?),
             "--read" if host.read.is_none() => host.read = Some(root(value)?),
             "--write" if host.write.is_none() => host.write = Some(root(value)?),
+            "--port" if serve_command && host.listen.is_none() => {
+                let port = value
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|p| p.to_string() == *value)
+                    .ok_or(DENIED)?;
+                host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+            }
             "--listen" | "--listen-public" if host.listen.is_none() => {
                 let addr = value.parse::<SocketAddrV4>().map_err(|_| DENIED)?;
                 let ip = *addr.ip();
@@ -171,9 +197,14 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
                     return Err(DENIED.into());
                 }
                 host.listen = Some(addr);
+                host.public = flag == "--listen-public";
             }
             _ => return Err(DENIED.into()),
         }
+    }
+    if serve_command {
+        host.listen
+            .get_or_insert(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8000));
     }
     if (host.serve && host.listen.is_none()) || (host.workers.is_some() && !host.serve) {
         return Err(DENIED.into());
@@ -359,7 +390,14 @@ impl Host {
             .get_or_init(|| {
                 let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
-                eprintln!("LISTENING {}", listener.local_addr().map_err(|_| "KS_IO")?);
+                let address = listener.local_addr().map_err(|_| "KS_IO")?;
+                eprintln!("LISTENING {address}");
+                if self.announce_http {
+                    eprintln!("Serving http://{address}/");
+                    if self.public {
+                        eprintln!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
+                    }
+                }
                 Ok(listener)
             })
             .as_ref()
@@ -593,406 +631,4 @@ pub(crate) fn send(mut output: impl Write, mut bytes: &[u8], deadline: Instant) 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn text(value: &str) -> Val {
-        Val::Str(value.into())
-    }
-
-    fn invoke(name: &str, args: &[&str]) -> Result<Val, String> {
-        let mut stack = vec![Val::Null];
-        stack.extend(args.iter().map(|s| text(s)));
-        let result = call(name, &mut stack);
-        assert_eq!(stack, [Val::Null]);
-        result
-    }
-
-    fn flags(args: &[&str]) -> Result<(), String> {
-        configure(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-    }
-
-    #[test]
-    fn failed_configuration_revokes_all_grants() {
-        for invalid in [
-            &["--read"][..],
-            &["--write", ""],
-            &["--read", "--write"],
-            &["--other", "."],
-            &["--read", ".", "--read", "."],
-            &["--write", ".", "--write", "."],
-            &["--listen", "127.0.0.1:0", "--listen", "127.0.0.1:1"],
-            &["--listen", "localhost:0"],
-            &["--listen", "[::1]:80"],
-            &["--listen", "0.0.0.0:0"],
-            &["--listen", "127.0.0.2:1"],
-            &["--listen", "127.0.0.1:65536"],
-            &["--serve"],
-            &["--serve", "--listen", "127.0.0.1:0", "--serve"],
-            &["--workers", "2", "--listen", "127.0.0.1:0"],
-            &["--workers", "2", "--serve"],
-            &["--serve", "--listen", "127.0.0.1:0", "--workers", "0"],
-            &["--serve", "--listen", "127.0.0.1:0", "--workers", "33"],
-            &["--serve", "--listen", "127.0.0.1:0", "--workers", "+4"],
-            &["--serve", "--listen", "127.0.0.1:0", "--workers", "01"],
-            &[
-                "--serve",
-                "--listen",
-                "127.0.0.1:0",
-                "--workers",
-                "1",
-                "--workers",
-                "2",
-            ],
-            &["--listen-public", "0.0.0.0:80"],
-            &["--listen-public", "224.0.0.1:80"],
-            &["--listen-public", "255.255.255.255:80"],
-            &["--listen-public", "127.0.0.1:0", "--listen", "127.0.0.1:0"],
-        ] {
-            flags(&["--read", ".", "--write", ".", "--listen", "127.0.0.1:0"]).unwrap();
-            assert_eq!(flags(invalid), Err(DENIED.into()), "{invalid:?}");
-            HOST.with_borrow(|h| {
-                assert!(h.read.is_none() && h.write.is_none() && h.listen.is_none())
-            });
-        }
-        assert_eq!(invoke("hostRead", &["Cargo.toml"]), Err(DENIED.into()));
-        assert_eq!(invoke("hostReceive", &["\n"]), Err(DENIED.into()));
-        assert_eq!(invoke("hostSend", &["x"]), Err(DENIED.into()));
-        assert_eq!(
-            call("hostRead", &mut vec![Val::Null]),
-            Err("KS_TYPE".into())
-        );
-        assert_eq!(call("hostWrite", &mut vec![]), Err("KS_STACK".into()));
-    }
-
-    #[test]
-    fn startup_failure_returns_once_per_worker_without_retrying() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let calls = AtomicUsize::new(0);
-        flags(&["--serve", "--listen", "127.0.0.1:0", "--workers", "3"]).unwrap();
-        let execute = || {
-            calls.fetch_add(1, Ordering::Relaxed);
-            assert!(parallel() && !deadline_active());
-            HOST.with_borrow(|host| {
-                assert!(host.serve && host.stream.is_none());
-                assert!(host.listener.as_ref().unwrap().get().is_none());
-                assert!(host.read.is_none() && host.write.is_none());
-                assert!(host.exec.is_none() && host.connect.is_none());
-            });
-            Err::<(), _>("KS_ASSERT")
-        };
-        assert_eq!(run(execute, || execute, |code| code), Err("KS_ASSERT"));
-        assert_eq!(calls.load(Ordering::Relaxed), 3);
-        configure(&[]).unwrap();
-    }
-
-    #[test]
-    fn parallel_services_cannot_duplicate_effects_before_receive() {
-        let dir = Temp::new();
-        let root = dir.0.to_str().unwrap();
-        for workers in ["2", "32"] {
-            flags(&[
-                "--listen",
-                "127.0.0.1:0",
-                "--serve",
-                "--workers",
-                workers,
-                "--write",
-                root,
-                "--read",
-                root,
-            ])
-            .unwrap();
-            assert!(parallel());
-            assert_eq!(invoke("hostWrite", &["first", "x"]), Err(DENIED.into()));
-            assert_eq!(invoke("hostRead", &["first"]), Err(DENIED.into()));
-            assert!(!dir.0.join("first").exists());
-        }
-        flags(&[
-            "--serve",
-            "--workers",
-            "1",
-            "--listen",
-            "127.0.0.1:0",
-            "--write",
-            root,
-        ])
-        .unwrap();
-        assert!(!parallel());
-        assert_eq!(invoke("hostWrite", &["first", "x"]), Ok(Val::Bool(true)));
-    }
-
-    #[test]
-    fn public_listener_requires_a_separate_exact_grant() {
-        let address = "192.0.2.7:8080";
-        assert_eq!(flags(&["--listen", address]), Err(DENIED.into()));
-        flags(&["--serve", "--listen-public", address]).unwrap();
-        HOST.with_borrow(|host| {
-            assert!(host.serve && host.listener.is_none());
-            assert_eq!(host.listen, Some(address.parse().unwrap()));
-        });
-        assert_eq!(invoke("hostRead", &["Cargo.toml"]), Err(DENIED.into()));
-        assert_eq!(invoke("hostWrite", &["new", "x"]), Err(DENIED.into()));
-        configure(&[]).unwrap();
-    }
-
-    struct Temp(PathBuf);
-
-    impl Temp {
-        fn new() -> Self {
-            let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-                "ksystem-{}-{:?}",
-                std::process::id(),
-                std::thread::current().id()
-            ));
-            fs::create_dir(&root).unwrap();
-            fs::create_dir(root.join("sub")).unwrap();
-            let value = root.to_str().unwrap();
-            flags(&["--read", value, "--write", value]).unwrap();
-            Self(root)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            configure(&[]).unwrap();
-            fs::remove_dir_all(&self.0).unwrap();
-        }
-    }
-
-    #[test]
-    fn create_once_and_read_bounded_utf8() {
-        let dir = Temp::new();
-        let full = "é".repeat(MAX_BYTES / 2);
-        assert_eq!(
-            invoke("hostWrite", &["sub/file", &full]),
-            Ok(Val::Bool(true))
-        );
-        assert_eq!(
-            invoke("hostWrite", &["sub/file", ""]),
-            Err("KS_EXISTS".into())
-        );
-        assert_eq!(invoke("hostRead", &["sub/file"]), Ok(text(&full)));
-        let large = format!("{full}x");
-        assert_eq!(invoke("hostWrite", &["large", &large]), Err(LIMIT.into()));
-        assert!(!dir.0.join("large").exists());
-        fs::write(dir.0.join("large"), large).unwrap();
-        assert_eq!(invoke("hostRead", &["large"]), Err(LIMIT.into()));
-        fs::write(dir.0.join("invalid"), [255]).unwrap();
-        assert_eq!(invoke("hostRead", &["invalid"]), Err("KS_UTF8".into()));
-        assert_eq!(invoke("hostRead", &["sub"]), Err(DENIED.into()));
-        std::thread::spawn(|| {
-            assert_eq!(invoke("hostRead", &["sub/file"]), Err(DENIED.into()));
-        })
-        .join()
-        .unwrap();
-        flags(&["--read", dir.0.to_str().unwrap()]).unwrap();
-        assert_eq!(invoke("hostWrite", &["denied", "x"]), Err(DENIED.into()));
-        assert!(!dir.0.join("denied").exists());
-        flags(&["--write", dir.0.to_str().unwrap()]).unwrap();
-        assert_eq!(invoke("hostRead", &["sub/file"]), Err(DENIED.into()));
-    }
-
-    #[test]
-    fn reject_escapes_and_device_paths() {
-        let _dir = Temp::new();
-        for name in [
-            "",
-            ".",
-            "..",
-            "sub/../out",
-            "sub/./out",
-            "sub//out",
-            "sub/",
-            "/root",
-            r"..\outside",
-            r"\\server\file",
-            "C:/out",
-            "file:stream",
-            "file\0x",
-            ".. /out",
-            "nul.txt",
-            "COM1",
-            "LPT³.xyz",
-            "conout$",
-            "AUX .txt",
-        ] {
-            assert_eq!(invoke("hostRead", &[name]), Err(DENIED.into()), "{name:?}");
-            assert_eq!(
-                invoke("hostWrite", &[name, "x"]),
-                Err(DENIED.into()),
-                "{name:?}"
-            );
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn refuse_symlinks_hardlinks_and_special_files() {
-        use std::os::unix::fs::symlink;
-        let dir = Temp::new();
-        let sub = dir.0.join("sub");
-        let grant = sub.to_str().unwrap();
-        fs::write(dir.0.join("outside"), "x").unwrap();
-        symlink("..", sub.join("alias")).unwrap();
-        symlink("../outside", sub.join("link")).unwrap();
-        symlink("../new", sub.join("dangling")).unwrap();
-        fs::hard_link(dir.0.join("outside"), sub.join("hard")).unwrap();
-        flags(&["--read", grant, "--write", grant]).unwrap();
-        for file in ["alias/outside", "link", "hard", "dangling"] {
-            assert_eq!(invoke("hostRead", &[file]), Err(DENIED.into()));
-            assert!(invoke("hostWrite", &[file, "x"]).is_err());
-        }
-        assert_eq!(invoke("hostWrite", &["alias/new", "x"]), Err(DENIED.into()));
-        assert!(!dir.0.join("new").exists());
-        assert_eq!(fs::read(dir.0.join("outside")).unwrap(), b"x");
-        for name in ["alias", "alias/sub"] {
-            assert_eq!(
-                flags(&["--read", sub.join(name).to_str().unwrap()]),
-                Err(DENIED.into())
-            );
-        }
-        flags(&["--read", "/dev"]).unwrap();
-        assert_eq!(invoke("hostRead", &["null"]), Err(DENIED.into()));
-    }
-
-    #[test]
-    fn frame_includes_split_delimiter_and_respects_byte_limit() {
-        let deadline = Instant::now() + TIMEOUT;
-        let read = |bytes: &[u8]| read_text(bytes, Some(b"\r\n"), deadline).map(|(text, _)| text);
-        let split = format!("{}\r\n", "a".repeat(8191));
-        assert_eq!(
-            read_text(format!("{split}tail").as_bytes(), Some(b"\r\n"), deadline),
-            Ok((text(&split), b"tail".to_vec()))
-        );
-        let full = format!("{}\r\n", "a".repeat(FRAME - 2));
-        assert_eq!(read(full.as_bytes()), Ok(text(&full)));
-        assert_eq!(read(format!("a{full}").as_bytes()), Err(LIMIT));
-        assert_eq!(read(b"unterminated"), Err("KS_STREAM"));
-        assert_eq!(read(b"\xff\r\n"), Err("KS_UTF8"));
-        assert_eq!(read(b"ok\r\n\xff"), Ok(text("ok\r\n")));
-        assert_eq!(send(io::sink(), b"x", Instant::now()), Err("KS_TIMEOUT"));
-    }
-
-    fn listen() -> std::net::SocketAddr {
-        flags(&["--listen", "127.0.0.1:0"]).unwrap();
-        HOST.with_borrow_mut(|h| h.listener().unwrap().local_addr().unwrap())
-    }
-
-    #[test]
-    fn one_reply_per_connection_and_one_listener() {
-        let addr = listen();
-        assert_eq!(addr.ip(), Ipv4Addr::LOCALHOST);
-        assert_ne!(addr.port(), 0);
-        assert_eq!(invoke("hostReceive", &[""]), Err("KS_STREAM".into()));
-        assert_eq!(
-            invoke("hostReceive", &[&"x".repeat(FRAME + 1)]),
-            Err(LIMIT.into())
-        );
-        assert_eq!(invoke("hostSend", &["x"]), Err("KS_STREAM".into()));
-        for request in ["one\n", "two\n"] {
-            let mut client = TcpStream::connect(addr).unwrap();
-            client.set_read_timeout(Some(TIMEOUT)).unwrap();
-            client.write_all(request.as_bytes()).unwrap();
-            assert_eq!(invoke("hostReceive", &["\n"]), Ok(text(request)));
-            assert_eq!(invoke("hostReceive", &["\n"]), Err("KS_STREAM".into()));
-            assert_eq!(invoke("hostSend", &["é"]), Ok(Val::Bool(true)));
-            assert_eq!(invoke("hostSend", &["x"]), Err("KS_STREAM".into()));
-            let mut received = String::new();
-            client.read_to_string(&mut received).unwrap();
-            assert_eq!(received, "é");
-        }
-        let mut client = TcpStream::connect(addr).unwrap();
-        client.write_all(b"x").unwrap();
-        assert_eq!(invoke("hostReceive", &["x"]), Ok(text("x")));
-        assert_eq!(
-            invoke("hostSend", &[&"x".repeat(MAX_BYTES + 1)]),
-            Err(LIMIT.into())
-        );
-        assert_eq!(invoke("hostSend", &["x"]), Err("KS_STREAM".into()));
-    }
-
-    #[test]
-    fn finishing_a_reply_does_not_wait_for_the_peer_to_close() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        client.set_read_timeout(Some(TIMEOUT)).unwrap();
-        let (mut server, _) = listener.accept().unwrap();
-        server.set_read_timeout(Some(TIMEOUT)).unwrap();
-        client.write_all(b"extra").unwrap();
-        server.write_all(b"ok").unwrap();
-        finish_reply(&server, Instant::now() + TIMEOUT).unwrap();
-        let mut reply = Vec::new();
-        client.read_to_end(&mut reply).unwrap();
-        assert_eq!(reply, b"ok");
-    }
-
-    #[test]
-    fn replies_flush_even_with_unread_input_and_preserve_frame_boundaries() {
-        let addr = listen();
-        for size in [128, FRAME, FRAME + 1] {
-            let mut client = TcpStream::connect(addr).unwrap();
-            client.set_read_timeout(Some(TIMEOUT)).unwrap();
-            client.write_all(b"head\n").unwrap();
-            assert_eq!(invoke("hostReceive", &["\n"]), Ok(text("head\n")));
-            // The server deliberately ignores trailing data after its frame.
-            client.write_all(b"ignored").unwrap();
-            let reply = "x".repeat(size);
-            // A reply may exceed the peer's socket buffer.
-            let reader = std::thread::spawn(move || {
-                let mut data = vec![0; size];
-                client.read_exact(&mut data).unwrap();
-                data
-            });
-            assert_eq!(invoke("hostSend", &[&reply]), Ok(Val::Bool(true)));
-            assert_eq!(reader.join().unwrap(), reply.as_bytes());
-            assert_eq!(invoke("hostSend", &["again"]), Err("KS_STREAM".into()));
-        }
-    }
-
-    #[test]
-    fn rejected_frames_do_not_leave_a_reply_socket() {
-        let addr = listen();
-        for (request, code) in [
-            (vec![b'x'; FRAME], LIMIT),
-            (vec![0xff, b'\n'], "KS_UTF8"),
-            (b"incomplete".to_vec(), "KS_STREAM"),
-        ] {
-            let mut client = TcpStream::connect(addr).unwrap();
-            client.set_write_timeout(Some(TIMEOUT)).unwrap();
-            let writer = std::thread::spawn(move || client.write_all(&request));
-            assert_eq!(invoke("hostReceive", &["\n"]), Err(code.into()));
-            writer.join().unwrap().unwrap();
-            assert_eq!(invoke("hostSend", &["x"]), Err("KS_STREAM".into()));
-        }
-    }
-
-    #[test]
-    fn delayed_body_keeps_the_original_deadline() {
-        let addr = listen();
-        let mut client = TcpStream::connect(addr).unwrap();
-        client.write_all(b"head\nA").unwrap();
-        assert_eq!(invoke("hostReceive", &["\n"]), Ok(text("head\n")));
-        let deadline = Instant::now() + Duration::from_millis(40);
-        let result = HOST.with_borrow_mut(|host| host.receive_bytes(2, deadline));
-        assert_eq!(result, Err("KS_TIMEOUT"));
-        assert!(Instant::now() >= deadline);
-        assert_eq!(invoke("hostReceive", &["\n"]), Err("KS_STREAM".into()));
-        configure(&[]).unwrap();
-    }
-
-    #[test]
-    fn deadline_bounds_accept_and_incomplete_frames() {
-        let addr = listen();
-        let timeout = || {
-            HOST.with_borrow_mut(|h| h.receive("\n", Instant::now() + Duration::from_millis(20)))
-        };
-        assert_eq!(timeout(), Err("KS_TIMEOUT"));
-        let mut client = TcpStream::connect(addr).unwrap();
-        client.write_all(b"partial").unwrap();
-        assert_eq!(timeout(), Err("KS_TIMEOUT"));
-        assert_eq!(invoke("hostSend", &["x"]), Err("KS_STREAM".into()));
-        configure(&[]).unwrap();
-        HOST.with_borrow(|h| assert!(h.listener.is_none() && h.stream.is_none()));
-    }
-}
+mod tests;

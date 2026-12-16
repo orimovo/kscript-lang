@@ -84,6 +84,15 @@ pub fn start(numbers: Numbers, strings: Strings) {{
     Ok((image, entry))
 }
 
+// An emitted program is a single file, even when compiled with rustc --test.
+// Omit only the trailing reference to our separate unit test module.
+fn runtime_source(source: &str) -> &str {
+    match source.rsplit_once("#[cfg(test)]") {
+        Some((code, tests)) if tests.trim() == "mod tests;" => code,
+        _ => source,
+    }
+}
+
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
         "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
@@ -94,7 +103,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("email", include_str!("email.rs")),
         ("gc", include_str!("gc.rs")),
         ("refinement", include_str!("refinement.rs")),
-        ("values", include_str!("values.rs")),
+        ("values", runtime_source(include_str!("values.rs"))),
         ("runtime", include_str!("runtime.rs")),
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
@@ -140,7 +149,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",
-            include_str!("system.rs")
+            runtime_source(include_str!("system.rs"))
         )
         .unwrap();
         setup = r#"if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) { eprintln!("{code}"); std::process::exit(3); }"#;

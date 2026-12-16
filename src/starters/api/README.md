@@ -3,14 +3,14 @@
 ```sh
 kscript check main.kscript --locked
 kscript test
-kscript run main.kscript --serve --listen 127.0.0.1:8080 --locked
+kscript serve --locked
 ```
 
 Use a second terminal to try the read-only routes.
 
 ```sh
-curl http://127.0.0.1:8080/health
-curl 'http://127.0.0.1:8080/api/invoices/1?seats=2'
+curl http://127.0.0.1:8000/health
+curl 'http://127.0.0.1:8000/api/invoices/1?seats=2'
 ```
 
 Invoice 1 costs GBP 12.50 per seat and defaults to three seats. A request for two seats returns `{"id":1,"seats":2,"total":"GBP 25.00"}`. A duplicate or invalid seat count returns HTTP 422. Other invoice IDs return HTTP 404.

@@ -72,6 +72,12 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
         include_str!("stubs/extension.kscript"),
     ),
     (
+        "guard",
+        "guards/{{file}}.kscript",
+        "Check a verified subject against the stored owner",
+        include_str!("stubs/guard.kscript"),
+    ),
+    (
         "job",
         "jobs/{{file}}.kscript",
         "Queue payload handler and retry delays",

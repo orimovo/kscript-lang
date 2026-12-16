@@ -36,8 +36,9 @@ pub(super) struct Usage {
 
 // Unbound names can denote a declaration in a contract part. Qualified
 // names need a checked import edge. Keep the AST spans for interpolation.
-pub(super) struct External {
+pub(super) struct External<'a> {
     pub span: Span,
+    pub name: &'a str,
     pub alias: Option<String>,
     pub call: bool,
 }
@@ -53,7 +54,7 @@ pub(super) struct Analysis<'a> {
     pub members: HashMap<usize, Scope>,
     pub hints: Vec<(usize, String, &'static str)>,
     pub imports: Vec<(Span, String, String)>,
-    pub external: Vec<External>,
+    pub external: Vec<External<'a>>,
     pub builtin: HashMap<usize, (Span, String)>,
     pub blocks: Vec<(Span, String)>,
     lines: Vec<usize>,
@@ -350,6 +351,7 @@ impl<'a> Analysis<'a> {
                 {
                     self.external.push(External {
                         span: start + i..start + i + member.len(),
+                        name: member,
                         alias: Some(token.into()),
                         call: false,
                     });
@@ -360,6 +362,7 @@ impl<'a> Analysis<'a> {
                 } else {
                     self.external.push(External {
                         span,
+                        name: token,
                         alias: None,
                         call: false,
                     });
@@ -543,12 +546,23 @@ impl<'a> Analysis<'a> {
     fn qualified_member(&mut self, e: &Expr, call: bool) -> bool {
         if let E::Property(receiver, name, false) = &e.kind
             && let E::Name(alias) = &receiver.kind
-            && self.lookup(alias).is_none()
-            && !self.types.contains_key(alias)
-            && let Some(span) = name_span(self.source, receiver.end..e.end, name)
         {
+            // In a named block the alias itself is the call site. Keep the
+            // real export name for references and jump-to-definition.
+            let (span, name) = if call && receiver.end == e.end && name == "block" {
+                (e.start..e.end, "block")
+            } else if self.lookup(alias).is_none()
+                && !self.types.contains_key(alias)
+                && let Some(span) = name_span(self.source, receiver.end..e.end, name)
+            {
+                let member = &self.source[span.clone()];
+                (span, member)
+            } else {
+                return false;
+            };
             self.external.push(External {
                 span,
+                name,
                 alias: Some(alias.clone()),
                 call,
             });
@@ -568,6 +582,7 @@ impl<'a> Analysis<'a> {
                         ty = self.symbols[id].ty.clone();
                     } else {
                         self.external.push(External {
+                            name: &self.source[at.clone()],
                             span: at,
                             alias: None,
                             call: false,

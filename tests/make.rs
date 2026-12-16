@@ -52,7 +52,7 @@ fn every_template_can_be_generated_and_checked() {
     let project = Work::new();
     let list = project.make(&["--list"], true);
     let templates = list["templates"].as_array().unwrap();
-    assert_eq!(templates.len(), 37);
+    assert_eq!(templates.len(), 38);
     for spec in templates {
         let kind = spec["type"].as_str().unwrap();
         let result = project.make(&[kind, "BlogPost"], true);
@@ -166,4 +166,27 @@ fn refuse_non_text_roots_before_writes() {
     fs::copy(project.0.join("kscript.json"), path.join("kscript.json")).unwrap();
     project.call(&path, &["make", "script", "Atomic"], false);
     assert!(!path.join("scripts").exists());
+}
+
+#[test]
+fn generated_guard_and_middleware_deny_missing_and_foreign_subjects() {
+    let project = Work::new();
+    project.make(&["guard", "Owner"], true);
+    project.make(&["middleware", "Access"], true);
+    fs::write(
+        project.0.join("main.kscript"),
+        r#"
+import "./guards/owner.kscript" as owner
+import "./middleware/access.kscript" as access
+
+assert(not owner.permits(null, "first"))
+assert(not owner.permits("", ""))
+assert(not owner.permits("01", "1"))
+assert(not owner.permits("second", "first"))
+assert(access.checkAccess(owner.permits("first", "first"), 403).allowed)
+assert(not access.checkAccess(owner.permits(null, "first"), 403).allowed)
+"#,
+    )
+    .unwrap();
+    project.call(&project.0, &["run", "main.kscript"], true);
 }

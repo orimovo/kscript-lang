@@ -87,6 +87,40 @@ The desired shorthand `folder->copy(to: /dir, recursive)` needs a grammar test a
 
 Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Prototype typed failures with `T!`, propagation and `catch`. Reserve `??` for absence so failures cannot disappear into a default. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
 
+## Typed blocks from libraries
+
+A direct import can expose a block by exporting an ordinary function named `block`. For example, save this file as `badge.kscript`.
+
+```kscript
+export interface Badge { title: string, visible: bool }
+
+export fn block(title: string, visible: bool = true): Badge {
+    return {title: title, visible: visible}
+}
+```
+
+Save this caller beside it as `main.kscript` and run `kscript main.kscript`. It prints `Ready`.
+
+```kscript
+import "./badge.kscript" as tag
+
+let badge = tag {
+    title: "Ready",
+    visible: true
+}
+if badge.visible { echo badge.title }
+assert(badge == tag.block(title: "Ready"))
+```
+
+The parser translates `tag { title: "Ready" }` to `tag.block(title: "Ready")`. The alias determines which direct import supplies the function. Renaming the alias changes the spelling of the block. The same rule lets [the providers library](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-providers) offer `environment { name: "stage", kind: "site", port: 9090 }` when imported as `environment`. Both `environment` and `block` remain ordinary identifiers.
+
+- Put the opening brace on the same line as the alias. Supply at least one `label: expression` field. Separate fields with commas. A trailing comma is allowed. Use explicit values for flags, including `visible: false`.
+- The first field distinguishes a call from a statement body. `if ready {}`, `while ready {}` and `for item in items {}` keep their meaning. For a function requiring no arguments, use `tag.block()`.
+- Fields evaluate once in source order. The [ordinary call rules](#calls-are-a-language-feature) check names, types, defaults and alternatives. A field can take a nested block or a typed interface. Checking or formatting the caller never runs the library. Locks, visibility and host grants apply exactly as for the qualified call.
+- Older compilers reject this brace syntax. For an existing export, keep the explicit call or replace its named argument list with the block. Existing calls continue to work.
+
+The [block tests](../tests/typed_blocks.rs) cover both execution paths, invalid fields, editor suggestions and denied host access.
+
 ## Package-defined docblocks
 
 A direct import alias selects the handler for a matching fence. Here the ordinary library export `export fn docblock(source: string): int => source.length` receives the raw body.
@@ -114,7 +148,7 @@ fn status(request: http.Request): http.StatusCode {
 }
 ```
 
-In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules.
+In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const`. It cannot capture a binding from the top-level script body.
 
 A declared field must be present even when its value may be null. Extra fields are preserved. Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
 

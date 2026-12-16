@@ -1,0 +1,66 @@
+import "kscript/http" as http
+import "kscript/html" as html
+
+interface Issue { id: int, title: string, points: int, open: bool }
+
+fn row(issue: Issue, template: bool): string {
+    if template {
+        return html.render('<li>#{id} {title} ({points})</li>', {
+            id: issue.id->toString(), title: issue.title, points: issue.points->toString()
+        })
+    }
+    // This fixed layout has one untrusted text node and two integers.
+    let title = html.escape(issue.title)
+    return "<li>#{issue.id} {title} ({issue.points})</li>"
+}
+
+fn handle(req: http.Request): bool {
+    if req.status != http.ok { return http.respond(req, req.status) }
+    if req.method != http.Method.GET { return http.respond(req, http.methodNotAllowed, "Use GET", allow: "GET") }
+    if req.path == "/health" { return http.respond(req, http.ok, "ok") }
+    if not (req.path in ["/issues", "/issues-template", "/api/issues"]) {
+        return http.respond(req, http.notFound, "Missing")
+    }
+    if not (req.query in ["state=open", "state=closed"]) {
+        return http.respond(req, http.unprocessableContent, "Invalid state")
+    }
+
+    let issues = [
+        {id: 1, title: "Filter <tags> & links", points: 3, open: true},
+        {id: 2, title: "Fix 'export'", points: 5, open: false},
+        {id: 3, title: 'Read "notes"', points: 1, open: true},
+        {id: 4, title: "Résumé → PDF", points: 8, open: false},
+        {id: 5, title: "Sort 雪", points: 2, open: true},
+        {id: 6, title: "Save A & B", points: 2, open: false}
+    ]
+    let open = req.query == "state=open"
+    let api = req.path == "/api/issues"
+    let template = req.path == "/issues-template"
+    var count = 0
+    var points = 0
+    var rows = ""
+    for issue in issues {
+        if issue.open == open {
+            count += 1
+            points += issue.points
+            if not api { rows += row(issue, template) }
+        }
+    }
+    if api {
+        let summary = '{"count":' + count->toString() + ',"points":' + points->toString() + '}'
+        return http.respond(req, http.ok, summary, "application/json")
+    }
+    let viewer = req.headers->get("x-viewer", "Guest")
+    var header = ""
+    if template {
+        header = html.render('<!doctype html><h1>{name} · {count} issues · {points} points</h1><ol>', {
+            name: viewer, count: count->toString(), points: points->toString()
+        })
+    } else {
+        let name = html.escape(viewer)
+        header = "<!doctype html><h1>{name} · {count} issues · {points} points</h1><ol>"
+    }
+    return http.respond(req, http.ok, header + rows + "</ol>", "text/html")
+}
+
+assert(handle(http.receive()))

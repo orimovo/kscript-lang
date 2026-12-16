@@ -1,0 +1,4 @@
+import "kscript/markdown" as markdown
+
+echo markdown.render('Nice post <script>steal()</script>')
+echo markdown.render('**Bold** and [docs](https://example.com/docs)')

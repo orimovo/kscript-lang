@@ -13,6 +13,8 @@ kscript check web.kscript --locked
 kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked
 ```
 
+On main use `kscript serve --port 8080 --read data --locked` for the same server. In a generated API or full-stack project, `kscript serve` works without a file grant. The command finds the project entry, binds only to loopback and prints the actual HTTP URL. For a free port use `--port 0`. See [serving HTTP](security.md#serving-http).
+
 Try `curl http://127.0.0.1:8080/`, `curl -I http://127.0.0.1:8080/health` and `curl -d hello http://127.0.0.1:8080/echo`. With `--serve` the listener stays open between requests. Omit that option to handle a single request. On current main, add `--workers 4` after `--serve` for up to four concurrent handlers. Put `--locked` last. The range is 1 to 32 and the default is one. The [worker tests](../tests/service_workers.rs) keep a client waiting while a second worker handles a failed request and serves the next one. See the [grant and resource limits](security.md#grants-for-library-adapters).
 
 The [entry point](https://github.com/orimovo/kscript-libraries/blob/main/libraries/web.kscript) imports the file and HTTP adapters, calls [the home component](https://github.com/orimovo/kscript-libraries/blob/main/libraries/_components/home.kscript) and replies with HTML. Components are ordinary checked functions. In the [card](https://github.com/orimovo/kscript-libraries/blob/main/libraries/_components/hello-card.kscript), the fenced literal passes text unchanged to the [renderer](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-html/src/index.kscript). Text slots are escaped once. No JavaScript, YAML, XML script interpreter or automatic folder discovery is involved.
@@ -65,6 +67,37 @@ The output field is `42`. Review and commit the lockfile. Editing the library re
 Only local source packages and relative source imports work today. See the [shop](../examples/shop/main.kscript) for money, named parameters and flags. Read the [lockfile trust boundary](security.md) before using external code.
 
 The `--why` query requires an intact lock even if you omit `--locked`. It walks the verified graph and returns one shortest chain, breaking ties by alias. Results include relative paths, version, local origin, source and manifest SHA-256 digests and effective grants. [Tests](../tests/packages.rs) cover shared dependencies and edits outside the reported chain.
+
+### Give an independently authored library a host operation
+
+The host-enabled developer build can check a new adapter without a compiler release. For example, create a package with `kscript new --lib acme/config config`. In `config/src/index.kscript`, export just the operation your application needs.
+
+```kscript
+export fn greeting(): string => hostRead("welcome.txt")
+```
+
+Give the application this `kscript.json`. A library cannot add permissions to its own manifest.
+
+```json
+{"schemaVersion":1,"dependencies":{"acme/config":{"path":"config","host":["read"]}}}
+```
+
+Import it in `main.kscript`.
+
+```kscript
+import "acme/config" as config
+echo config.greeting()
+```
+
+Place a UTF-8 `welcome.txt` inside a private directory named `messages`. Review the dependency source before generating the lock.
+
+```sh
+kscript lock main.kscript
+kscript tree main.kscript --why acme/config
+kscript run main.kscript --read messages --locked
+```
+
+Removing the runtime grant produces `KS_GRANT`. Editing the library invalidates the lock. The adapter could read **any permitted file** under the granted root, so keep unrelated files elsewhere. See [operation scope](security.md#third-party-host-operations) and [the regression suite](../tests/package_authority.rs).
 
 ## Choose libraries by label
 

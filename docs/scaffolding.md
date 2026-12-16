@@ -21,7 +21,7 @@ kscript new --fullstack accounts
 cd accounts
 kscript check --locked
 kscript test
-kscript run --serve --listen 127.0.0.1:8080 --locked
+kscript serve --port 8080 --locked
 ```
 
 Open [the page](http://127.0.0.1:8080/) or [the invoice API](http://127.0.0.1:8080/api/invoices/1?seats=3). The CLI listens only on the address you granted. Review the generated README for routes and permissions before exposing a service.
@@ -60,11 +60,15 @@ kscript make --list
 kscript make component InvoiceCard --dry-run
 kscript make component InvoiceCard
 kscript make model Invoice,Customer
+kscript make guard InvoiceOwner
+kscript make middleware Access
 kscript make test Invoice
 kscript test
 ```
 
 Open `_components/invoice-card.kscript` and import the component in a page as needed. Generated files have no effect on registered routes, permissions or dependencies until you connect them to your application. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker.
+
+The guard checks whether a verified subject owns a record. The middleware turns a policy decision and public failure status into a typed guard. Wire them into the [middleware pipeline](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-middleware) before the controller runs. Scope database writes to the same identity.
 
 ## Customise a template
 

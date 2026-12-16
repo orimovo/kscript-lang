@@ -1,0 +1,5 @@
+// Adapted from samples/scripts/tests/language/safe-markdown.test.kscript
+import KScript.Markdown
+
+echo @markdown('Nice post <script>steal()</script>').html->trim()
+echo @markdown('**Bold** and [docs](https://example.com/docs)').html->trim()

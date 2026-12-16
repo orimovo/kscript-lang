@@ -148,6 +148,8 @@ kscript check web.kscript --locked
 kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked
 ```
 
+The development build on main also accepts `kscript serve --read data --port 8080 --locked`. A new `--api` or `--fullstack` project can run `kscript serve` with no extra flags. Both start a plain HTTP listener on the local machine. The default port is 8000. See [local and public HTTP](docs/security.md#serving-http).
+
 Visit [localhost on port 8080](http://127.0.0.1:8080). The [web starter](docs/packages.md#web-starter) explains the routes and permissions. The [package guide](docs/packages.md#choose-libraries-by-label) covers dependency labels and omitting developer tools from deployment.
 
 ## Editor support
@@ -180,10 +182,12 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
 | [Performance](docs/performance.md) | How do we measure speed, memory and executable size against Go and PHP? |
+| [Application benchmarks](docs/application-benchmarks.md) | How do HTTP, HTML and JSON requests compare with Go and PHP? |
 | [16 December measurements](docs/performance-2026-12-16.md) | How does the current compiler compare to the published CLI, Go and PHP under load? |
 | [0.1.5 performance](docs/performance-0.1.5.md) | How fast are first builds and structural edits, and what does the bundled runtime cost? |
 | [0.1.4 performance](docs/performance-0.1.4.md) | Which Linux workloads led Go on execution and memory, and when does Go build faster? |
 | [Linux performance report](docs/performance-2026-12-15.md) | Where did 0.1.3 lead Go and PHP and which gaps remain? |
+| [Example length audit](docs/conciseness.md) | How much application code does each example require compared with the original KScript? |
 | [Delivery and migration](docs/roadmap.md) | What gets built first and when can an existing project switch? |
 
 ## Decision record

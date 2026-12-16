@@ -11,7 +11,9 @@ The comparisons below are pinned to their original commits. Use this table for t
 | Area | Native verification | Still open |
 | --- | --- | --- |
 | Entry point | [Discovery](tests/discovery.rs), [compiler checks](tests/entry.rs) and debugger coverage for the root function, top-level setup, imports and denied repeats | CLI arguments, exit values and configurable entry function |
-| Generation | [37 checked templates](tests/make.rs), dry runs, batch generation, project overrides and [four working starters](tests/projects.rs) | Interactive CLI wizard, project-wide template packs and automatic route registration |
+| Generation | [38 checked templates](tests/make.rs) including guards and middleware, dry runs, batch generation, project overrides and [four working starters](tests/projects.rs) | Interactive CLI wizard, project-wide template packs and automatic route registration |
+| Application code | [Source audit](docs/conciseness.md) measures 21 pairs with a 110% ceiling. [Typed blocks](tests/typed_blocks.rs) call a library export with the usual argument checks. | Remaining samples, exact large integers, equivalent whole-site behaviour and measured cost of shared helpers |
+| Host access | [Local package delegations](tests/package_authority.rs) cover six operation groups, lock drift and denied transitive calls. [HTTP serving](docs/security.md#serving-http) starts on loopback without a certificate. | Per-package runtime resources, separate provider operations and externally audited deployment policies |
 | Tooling | [Test filter](tests/test_runner.rs), [CLI updates and uninstall](docs/install.md) and [first app](docs/guide.md) | Earlier preview releases do not include every command |
 | Publishing | [Static documentation from native components](site/README.md), locked graph, tested rendering, original theme and local search | Translation coverage and production cutover |
 | Coding agents | [Project guides](docs/llm.md#generate-a-project-guide), entry and package exports, generated command and type references, preview and CI drift checks | Automatic refresh and route or call graphs |

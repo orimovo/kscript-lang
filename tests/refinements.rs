@@ -369,6 +369,31 @@ export fn authorized(): bool => gate(allowed)"#,
 }
 
 #[test]
+fn typed_native_exports_keep_the_checked_representation_in_defaults_and_fields() {
+    let script = Script::new(
+        r#"import "./settings.kscript" as settings
+assert(settings.queue.words[0] == "reading")
+assert(settings.owner.name == "joan")
+assert(settings.port == 8080)
+echo settings.first()"#,
+    );
+    script.write(
+        "settings.kscript",
+        r#"export const queue: slug = "reading-plan"
+export const owner: handle = "@Joan"
+export const port: port = 8080
+export fn first(name: slug = queue): string => name.words[1]"#,
+    );
+    script.parity(Ok("plan"));
+    let invalid = r#"export const queue: slug = "reading plan""#;
+    script.write("settings.kscript", invalid);
+    let diagnostic = script.invoke("check", &[], 3);
+    assert_eq!(diagnostic["code"], "KS_SLUG");
+    assert_eq!(diagnostic["start"], invalid.find('"').unwrap());
+    assert_eq!(diagnostic["end"], invalid.len());
+}
+
+#[test]
 fn invalid_or_ambiguous_constant_exports_are_rejected_even_when_unused() {
     let script = Script::new("import './codes.kscript' as http\necho 1");
     script.write(

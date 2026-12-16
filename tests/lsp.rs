@@ -762,6 +762,38 @@ mod protocol {
     }
 
     #[test]
+    fn block_navigation_uses_the_imported_export_without_rewriting_the_alias() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let source = "file:///folder/main.kscript";
+        let lib = "file:///folder/badge.kscript";
+        let main = "import './badge.kscript' as tag\necho tag { title: 'hi' }";
+        assert_eq!(c.open(source, main)[0]["code"], "KS_IMPORT");
+        assert_eq!(
+            c.open(lib, "export fn block(title: string): string => title"),
+            json!([])
+        );
+        let call = point(source, 1, 6);
+        assert_eq!(
+            c.request("textDocument/definition", call.clone()),
+            json!({"uri":lib,"range":span(0,10,15)})
+        );
+        assert_eq!(
+            c.request("textDocument/hover", call.clone())["contents"]["value"],
+            "export fn block(title: string): string"
+        );
+        let refs = c.request("textDocument/references", point(lib, 0, 12));
+        assert!(
+            refs.as_array()
+                .unwrap()
+                .contains(&json!({"uri":source,"range":span(1,5,8)}))
+        );
+        assert_eq!(c.request("textDocument/prepareRename", call), Value::Null);
+        c.finish();
+    }
+
+    #[test]
     fn workspace_rejects_unselected_links_parent_imports_and_stale_locks() {
         use std::fs;
         let parent = std::env::temp_dir()

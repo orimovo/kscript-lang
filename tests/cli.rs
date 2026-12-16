@@ -76,3 +76,79 @@ fn web_starter_is_offline_locked_and_refuses_replacement() {
     assert_eq!(fs::read_to_string(app).unwrap(), "echo 42");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn serve_checks_locks_and_grants_before_listening() {
+    let root = env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ks-serve-{}", std::process::id()));
+    let cli = env!("CARGO_BIN_EXE_kscript");
+    let create = Command::new(cli)
+        .args(["new", "--web"])
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(create.status.success(), "{create:?}");
+    // Exercise startup without accepting a connection, even on a failed assertion.
+    let script = root.join("web.kscript");
+    let source = fs::read_to_string(&script).unwrap();
+    let imports = source
+        .lines()
+        .take_while(|line| line.starts_with("import "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(
+        &script,
+        format!("{imports}\necho io.readText(\"name.txt\")\nassert(false)"),
+    )
+    .unwrap();
+    let denied = |flags: &[&str], code| {
+        let output = Command::new(cli)
+            .current_dir(&root)
+            .env_remove("KSCRIPT_ENV")
+            .arg("serve")
+            .args(flags)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3), "{flags:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            result["diagnostics"][0]["code"], code,
+            "{flags:?}: {result}"
+        );
+    };
+    denied(&["--locked"], "KS_GRANT");
+    denied(&["--read", "data", "--locked"], "KS_ASSERT");
+    for flags in [
+        &["--port", "65536"][..],
+        &["--port", "0", "--listen", "127.0.0.1:0"],
+        &["--listen-public", "127.0.0.1:0", "--port", "1"],
+        &["--listen", "192.0.2.7:8000"],
+        &["--listen-public", "0.0.0.0:8000"],
+        &["--workers", "0"],
+        &["--workers", "33"],
+        &["--serve"],
+    ] {
+        let mut grants = vec!["--read", "data"];
+        grants.extend_from_slice(flags);
+        denied(&grants, "KS_GRANT");
+    }
+    denied(&["--env", "dev", "--locked"], "KS_LOCK_MISSING");
+    fs::write(root.join("kscript.lock"), "{}").unwrap();
+    denied(&[], "KS_LOCK_DRIFT");
+    fs::remove_file(root.join("kscript.lock")).unwrap();
+    denied(&["web.kscript", "--locked"], "KS_LOCK_MISSING");
+    fs::write(
+        root.join("main.kscript"),
+        r#"import "kscript/io" as io
+assert(io.writeText("unrelated", "x"))"#,
+    )
+    .unwrap();
+    denied(&["--write", "data"], "KS_SERVE");
+    assert!(!root.join("data/unrelated").exists());
+    fs::remove_dir_all(root).unwrap();
+}

@@ -1,7 +1,7 @@
-export const ok = 200
-export const forbidden = 403
+// Combine this checked decision with other guards in ctx->through([...]).
+// Choose a public failure such as http.forbidden or http.notFound.
+export interface {{Name}}Guard { allowed: bool, failure: int }
 
-export fn check{{Name}}(status: int, permitted: bool): int {
-    if status != ok { return status }
-    return permitted ? ok : forbidden
+export fn check{{Name}}(permitted: bool, failure: int): {{Name}}Guard {
+    return {allowed: permitted, failure: failure}
 }

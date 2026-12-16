@@ -58,3 +58,31 @@ fn topic_help_never_launches_a_tool_or_creates_a_project() {
         assert!(invoke(args, 2).contains("KS_USAGE"));
     }
 }
+
+#[test]
+fn only_the_host_cli_offers_certificate_free_serving() {
+    let context: serde_json::Value = serde_json::from_str(&invoke(&["context"], 0)).unwrap();
+    let commands = context["result"]["commands"].as_array().unwrap();
+    assert_eq!(
+        commands.iter().any(|s| s == "serve"),
+        cfg!(feature = "host")
+    );
+    if cfg!(feature = "host") {
+        let help = invoke(&["serve", "--help"], 0);
+        assert_eq!(help, invoke(&["help", "serve"], 0));
+        for option in [
+            "kscript serve [FILE]",
+            "http://127.0.0.1:8000",
+            "--read data",
+            "--port",
+            "--listen-public",
+            "plain HTTP",
+            "--workers",
+            "--locked",
+        ] {
+            assert!(help.contains(option), "{option}: {help}");
+        }
+    } else {
+        assert!(invoke(&["help", "serve"], 2).contains("KS_USAGE"));
+    }
+}

@@ -441,7 +441,14 @@ impl<'a> Context<'a> {
             Some(t) => self.checked_type(owner, t, at)?,
             None => value.ty().into(),
         };
-        if self.underlying(&kind) != value.ty() {
+        if text_native(&kind) {
+            // Keep the scalar for bytecode and validate the same conversion
+            // as a typed local, even when the import is unused.
+            value
+                .clone()
+                .coerce(&kind)
+                .map_err(|code| err(&code, at, "Invalid native constant"))?;
+        } else if self.underlying(&kind) != value.ty() {
             return Err(err(
                 "KS_TYPE",
                 at,
@@ -586,7 +593,13 @@ impl<'a> Context<'a> {
                         return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
                     }
                     let literal = if let Some(index) = self.exported_constant(owner, default) {
-                        Ok(self.constant_values[index].value.clone())
+                        let constant = &self.constant_values[index];
+                        let value = constant.value.clone();
+                        if text_native(&constant.kind) {
+                            value.coerce(&constant.kind)
+                        } else {
+                            Ok(value)
+                        }
                     } else if let E::Property(_, member, _) = &default.kind
                         && self.enum_member(owner, default)?.is_some()
                     {
@@ -1563,7 +1576,12 @@ impl Compiler<'_, '_> {
             op
         };
         self.emit(op);
-        self.cx.constant_values[index].kind.clone()
+        let kind = self.cx.constant_values[index].kind.clone();
+        if text_native(&kind) {
+            let index = self.key(&kind);
+            self.emit(Op::Cast(index));
+        }
+        kind
     }
     fn constant(&self, e: &Expr) -> bool {
         if self.inline_constant(e).is_some() {
@@ -1857,14 +1875,16 @@ impl Compiler<'_, '_> {
         #[cfg(feature = "host")]
         if self.module != 0 && owner != self.module {
             let target = &self.cx.modules[owner];
-            let service = self.cx.modules[self.module].service_access;
-            if (target.service_access && !service)
+            let caller = &self.cx.modules[self.module];
+            let service = caller.service_access;
+            if !caller.grants.covers(target.grants)
+                || (target.service_access && !service)
                 || (target.host_adapter() && !(service && target.service_adapter()))
             {
                 return Err(err(
                     "KS_GRANT",
                     at,
-                    "Host adapters need an application entry or an explicit service delegation",
+                    "A library must have every host delegation required by the called package",
                 ));
             }
         }
@@ -1879,7 +1899,8 @@ impl Compiler<'_, '_> {
             E::Name(n)
                 if self.module != 0
                     && n.starts_with("host")
-                    && self.cx.modules[self.module].host_adapter() =>
+                    && (self.cx.modules[self.module].grants.any()
+                        || self.cx.modules[self.module].host_adapter()) =>
             {
                 let (count, result) = match n.as_str() {
                     "hostRead" | "hostReceive" => (1, "string"),
@@ -1891,6 +1912,14 @@ impl Compiler<'_, '_> {
                     "hostSend" => (1, "bool"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
                 };
+                let grants = self.cx.modules[self.module].grants;
+                if grants.any() && !grants.allows(n) {
+                    return Err(err(
+                        "KS_GRANT",
+                        span(target),
+                        "Application did not delegate this host operation",
+                    ));
+                }
                 if args.len() != count || args.iter().any(|a| a.label.is_some()) {
                     return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
                 }

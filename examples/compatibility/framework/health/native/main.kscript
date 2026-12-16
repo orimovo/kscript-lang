@@ -1,0 +1,12 @@
+import "kscript/http" as http
+import "kscript/router" as router
+import "kscript/web" as web
+
+let routes = router.table([
+    web.route(http.Method.GET, "/api/health", "health")
+])
+let request = http.receive()
+let context = web.dispatch(routes, request)
+// The HTTP adapter sets X-Frame-Options and X-Content-Type-Options.
+let reply = context->json('{"ok":true}')
+assert(http.respond(request, reply.status, reply.body, reply.contentType, reply.allow))

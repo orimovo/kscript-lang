@@ -1,0 +1,8 @@
+// From docs/http.md, Basic routing.
+import KScript.Http
+
+Routes {
+  Get(path: /ping) {
+    return 'pong'
+  }
+}

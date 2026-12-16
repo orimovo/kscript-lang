@@ -1,0 +1,3 @@
+import "kscript/http" as http
+
+http.serveText("/ping", "pong")

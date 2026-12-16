@@ -1,0 +1,256 @@
+use super::*;
+
+#[test]
+fn money_keeps_minor_units() {
+    let price = Val::literal("GBP19.99").unwrap();
+    assert_eq!(
+        price.clone().binary("*", Int(3)).unwrap().text(),
+        "GBP 59.97"
+    );
+    let half = price
+        .clone()
+        .unary("-")
+        .unwrap()
+        .binary("/", Int(2))
+        .unwrap();
+    assert_eq!(half.text(), "GBP -10.00");
+    let shares = price.clone().method("split", &[Int(3)]).unwrap();
+    assert_eq!(shares.method("sum", &[]).unwrap(), price);
+    assert!(price.binary("+", Val::literal("EUR1").unwrap()).is_err());
+    assert_eq!(Val::literal("JPY124").unwrap().text(), "JPY 124");
+    for invalid in [
+        "JPY1.2",
+        "BAD1",
+        "GBP1.005",
+        "GBP1.",
+        "GBP92233720368547758.08",
+    ] {
+        assert!(Val::literal(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn durations_normalize_and_check_precision() {
+    let total = Val::literal("5m")
+        .unwrap()
+        .binary("+", Val::literal("30s").unwrap())
+        .unwrap();
+    assert_eq!(total.text(), "5m30s");
+    assert_eq!(total.field("minutes"), Ok(Float(5.5)));
+    assert_eq!(total.binary("==", Str("330s".into())), Ok(Bool(true)));
+    assert_eq!(
+        Val::literal("1h30m").unwrap().field("seconds"),
+        Ok(Float(5400.0))
+    );
+    for invalid in ["1xs", "0.0001s", "9223372036854775808ms", "1.2.3s"] {
+        assert!(Val::literal(invalid).is_err());
+    }
+}
+
+#[test]
+fn contains_only_checks_unicode_scalars_without_case_folding() {
+    for (input, alphabet, ok) in [
+        ("", "", true),
+        ("a", "", false),
+        ("a-2", "2-a", true),
+        ("aaA", "a", false),
+        ("ö", "o", false),
+        ("💡ö", "ö💡", true),
+        ("e\u{301}", "é", false),
+        ("a\0", "ab", false),
+    ] {
+        assert_eq!(
+            Str(input.into()).method("containsOnly", &[Str(alphabet.into())]),
+            Ok(Bool(ok))
+        );
+    }
+    assert!(Str("a".into()).method("containsOnly", &[Int(1)]).is_err());
+}
+
+#[test]
+fn normalized_names_compare_as_text() {
+    let address = Str(" Joan@ExAmple.com ".into()).coerce("email").unwrap();
+    assert_eq!(address.field("local"), Ok(Str("Joan".into())));
+    assert_eq!(address.field("domain"), Ok(Str("example.com".into())));
+    assert_eq!(
+        address.binary("==", Str("Joan@EXAMPLE.com".into())),
+        Ok(Bool(true))
+    );
+    let h = Val::literal("@Joan").unwrap();
+    assert_eq!(h.field("name"), Ok(Str("joan".into())));
+    assert_eq!(h.clone().method("upper", &[]), Ok(Str("@JOAN".into())));
+    assert!(h.method("trim", &[]).is_err());
+    for len in [1, INLINE - 1, INLINE, 30] {
+        let raw = format!("  @{}  ", "X".repeat(len));
+        let h = Str(raw.into()).coerce("handle").unwrap();
+        assert_eq!(h.field("name"), Ok(Str("x".repeat(len).into())));
+        assert_eq!(
+            h.clone().coerce("string"),
+            Ok(Str(format!("@{}", "x".repeat(len)).into()))
+        );
+        assert!(matches!(h, Handle(Text(Storage::Inline(..)))) == (len < INLINE));
+    }
+    assert!(Val::literal(&format!("@{}", "x".repeat(31))).is_err());
+    for invalid in ["@-joan", "@a..b", "@", "@bad#", "@猫"] {
+        assert!(Val::literal(invalid).is_err());
+    }
+}
+
+#[test]
+fn uuid_checks_version_and_variant_and_reuses_canonical_text() {
+    #[cfg(target_arch = "x86_64")]
+    assert!(size_of::<Val>() <= 32);
+    for version in 1..=8 {
+        for variant in ["8", "9", "a", "b"] {
+            let canonical = format!("3f2a8c1e-9b7d-{version}c2a-{variant}e1f-0a9b8c7d6e5f");
+            let raw = Text::from(canonical.as_str());
+            let id = Str(raw.clone()).coerce("uuid").unwrap();
+            assert_eq!(id.field("version"), Ok(Int(version)));
+            let urn = format!(" urn:uuid:{{{canonical}}} ");
+            assert_eq!(Str(urn.into()).coerce("uuid"), Ok(id.clone()));
+            let Str(text) = id.coerce("string").unwrap() else {
+                panic!("expected string");
+            };
+            assert_eq!(text.as_ptr(), raw.as_ptr());
+        }
+    }
+    let nil = Str("00000000000000000000000000000000".into())
+        .coerce("uuid")
+        .unwrap();
+    assert_eq!(nil.binary("<", Str("bad".into())), Err("KS_COMPARE".into()));
+    assert_eq!(Int(0).coerce("uuid"), Err("KS_TYPE".into()));
+}
+
+#[test]
+fn arithmetic_errors_are_checked() {
+    for result in [
+        Int(i64::MAX).binary("+", Int(1)),
+        Int(i64::MIN).binary("%", Int(-1)),
+        Int(i64::MIN).unary("-"),
+        Int(1).binary("/", Int(0)),
+        Int(2).binary("**", Int(100)),
+        Float(f64::MAX).binary("*", Float(2.0)),
+        Duration(i64::MIN).binary("/", Int(-1)),
+        Duration(i64::MAX).binary("*", Int(2)),
+    ] {
+        assert!(result.is_err());
+    }
+    assert_eq!(
+        Int(9007199254740993).binary(">", Float(9007199254740992.)),
+        Ok(Bool(true))
+    );
+}
+
+#[test]
+fn short_copies_cover_every_byte_without_touching_surrounding_text() {
+    let source = std::array::from_fn::<_, JOIN_BYTES, _>(|i| i as u8);
+    for n in 0..=JOIN_BYTES {
+        let mut dst = [255; JOIN_BYTES + 2];
+        copy_fragment(&mut dst[1..], &source[..n]);
+        assert_eq!(&dst[1..1 + n], &source[..n]);
+        assert_eq!(dst[0], 255);
+        assert!(dst[1 + n..].iter().all(|&b| b == 255));
+    }
+}
+
+#[test]
+fn only_the_last_join_alias_releases_a_cleared_short_buffer() {
+    SPARE.set(None);
+    for len in [INLINE, INLINE + 1, JOIN_BYTES, JOIN_BYTES + 1] {
+        let source = "x".repeat(len - 4) + "🦀";
+        let text = Text::joined(&source);
+        let copy = text.clone();
+        drop(text);
+        assert!(SPARE.take().is_none());
+        assert_eq!(copy.as_str(), source);
+        drop(copy);
+        let spare = SPARE.take();
+        assert_eq!(spare.is_some(), (INLINE + 1..=JOIN_BYTES).contains(&len));
+        if let Some(bytes) = spare {
+            assert_eq!(bytes.len(), len);
+            assert!(bytes.iter().all(|&b| b == 0));
+            let address = bytes.as_ptr();
+            SPARE.set(Some(bytes));
+            let next = Text::joined(&"y".repeat(len));
+            assert_eq!(next.as_ptr(), address);
+            drop(next);
+            SPARE.set(None);
+        }
+    }
+}
+
+#[test]
+fn immutable_text_preserves_unicode_and_shares_large_copies() {
+    let raw = "🦀 a sufficiently long shared literal with Unicode";
+    let pooled: std::rc::Rc<str> = raw.into();
+    let vm = Text::from(&pooled);
+    let native = Text::literal(raw);
+    assert_eq!(vm, native);
+    assert_eq!(vm.as_ptr(), pooled.as_ptr());
+    assert_eq!(native.as_ptr(), raw.as_ptr());
+    for len in [INLINE - 1, INLINE, INLINE + 1, 128, 129, 8192] {
+        let source = "x".repeat(len - 4) + "🦀";
+        let text = Text::from(source.as_str());
+        let copy = text.clone();
+        assert_eq!(text, Text::from(source.clone()));
+        assert_eq!(copy.as_str(), source);
+        if len > INLINE {
+            assert_eq!(text.as_ptr(), copy.as_ptr());
+        }
+        assert_eq!(Str(text).field("length"), Ok(Int((len - 3) as i64)));
+    }
+    assert_eq!(
+        Str("a".into()).binary("<", Str("z".repeat(50).into())),
+        Ok(Bool(true))
+    );
+}
+
+#[test]
+fn validation_matches_rendering_at_collection_limits() {
+    let check = |value: Val, expected: Result<(), String>| {
+        assert_eq!(value.checked_text().map(drop), expected);
+        assert_eq!(value.check_text_limits(), expected);
+    };
+    let record = |suffix: &str| {
+        let body = "🦀".repeat((MAX_BYTES - "{k: []}".len()) / 4) + suffix;
+        Map(Shared::new(BTreeMap::from([(
+            "k".into(),
+            List(Shared::new(vec![Str(body.into())])),
+        )])))
+    };
+    check(record("a"), Ok(()));
+    check(record("aa"), Err(LIMIT.into()));
+    check(List(Shared::new(vec![Null; MAX_ITEMS])), Ok(()));
+    check(
+        List(Shared::new(vec![Null; MAX_ITEMS + 1])),
+        Err(LIMIT.into()),
+    );
+    let mut nested = Money("XXX".into(), 0);
+    for _ in 0..64 {
+        nested = List(Shared::new(vec![nested]));
+    }
+    check(nested.clone(), Err("KS_CURRENCY".into()));
+    check(List(Shared::new(vec![nested])), Err(LIMIT.into()));
+}
+
+#[test]
+fn unicode_and_limits() {
+    let s = Str("a🧭".into());
+    assert_eq!(s.field("length"), Ok(Int(2)));
+    assert_eq!(s.index(&Int(1)), Ok(Str("🧭".into())));
+    assert!(s.index(&Int(-1)).is_err());
+    assert!(Int(i64::MIN).binary("..=", Int(i64::MAX)).is_err());
+    assert!(
+        Str("aa".into())
+            .method(
+                "replace",
+                &[Str("a".into()), Str("x".repeat(MAX_BYTES).into())]
+            )
+            .is_err()
+    );
+    let mut nested = Null;
+    for _ in 0..65 {
+        nested = List(Shared::new(vec![nested]));
+    }
+    assert_eq!(nested.checked_text(), Err(LIMIT.into()));
+}

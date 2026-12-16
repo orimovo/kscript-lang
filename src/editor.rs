@@ -269,7 +269,7 @@ fn call_args<'a>(tokens: &'a [&'a str]) -> Option<(usize, Vec<&'a [&'a str]>)> {
     for (i, token) in tokens.iter().enumerate().rev() {
         match *token {
             ")" | "]" | "}" => depth += 1,
-            "(" if depth == 0 => {
+            "(" | "{" if depth == 0 => {
                 if i + 1 < end {
                     args.push(&tokens[i + 1..end]);
                 }
@@ -277,7 +277,7 @@ fn call_args<'a>(tokens: &'a [&'a str]) -> Option<(usize, Vec<&'a [&'a str]>)> {
                 return Some((i, args));
             }
             "(" | "[" | "{" if depth > 0 => depth -= 1,
-            "[" | "{" => return None,
+            "[" => return None,
             "," if depth == 0 => {
                 if i + 1 < end {
                     args.push(&tokens[i + 1..end])
@@ -432,14 +432,30 @@ pub(crate) fn complete_with(
         if negated {
             tokens.pop();
         }
-        if !matches!(tokens.last(), Some(&"(" | &",")) {
+        if !matches!(tokens.last(), Some(&"(" | &"{" | &",")) {
             return Ok(empty);
         }
         let Some((at, args)) = call_args(&tokens) else {
             return Ok(empty);
         };
+        // A block accepts only explicit labels, even for boolean parameters.
+        // Resolve its alias against the same checked graph as a dotted call.
+        let block = tokens[at] == "{";
+        let qualified;
+        let target = if block {
+            let Some((&alias, before)) = tokens[..at].split_last() else {
+                return Ok(empty);
+            };
+            if negated || matches!(before.last(), Some(&"." | &"?." | &"->")) {
+                return Ok(empty);
+            }
+            qualified = [alias, ".", "block"];
+            qualified.as_slice()
+        } else {
+            &tokens[..at]
+        };
         let graph;
-        let params = match &tokens[..at] {
+        let params = match target {
             [.., "." | "?." | "->", _, "->", _] => return Ok(empty),
             [.., receiver, "->", name] => {
                 let Some(tree) = member_tree(s, start, &tokens) else {
@@ -505,7 +521,7 @@ pub(crate) fn complete_with(
             {
                 continue;
             }
-            let flag = param.ty == "bool";
+            let flag = !block && param.ty == "bool";
             if !negated || flag {
                 offer(
                     &param.name,

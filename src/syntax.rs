@@ -1000,7 +1000,27 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(E::Money(s.into()))
             }
-            _ => Ok(E::Name(self.name()?)),
+            _ => {
+                let name = E::Name(self.name()?);
+                // A statement body never starts with "label:". Requiring a
+                // first field leaves even empty if/while/for bodies alone.
+                if self.text() != "{" || self.peek().newline || self.ahead(2) != ":" {
+                    return Ok(name);
+                }
+                // Lower directly to alias.block(label: value). The implicit
+                // property shares the alias span: no invented source offsets.
+                let at_alias = |kind| {
+                    Box::new(Expr {
+                        kind,
+                        start: t.start,
+                        end: t.end,
+                    })
+                };
+                let target = at_alias(E::Property(at_alias(name), "block".into(), false));
+                let args = self.args(true)?;
+                self.height = self.height.max(2);
+                Ok(E::Call(target, args))
+            }
         }
     }
 
@@ -1017,16 +1037,21 @@ impl<'a> Parser<'a> {
         Ok(items)
     }
 
-    fn args(&mut self) -> Result<Vec<Arg>> {
-        self.tokens[self.at].left = true;
-        self.need("(")?;
+    fn args(&mut self, block: bool) -> Result<Vec<Arg>> {
+        let (open, close) = if block { ("{", "}") } else { ("(", ")") };
+        self.tokens[self.at].left = !block;
+        self.tokens[self.at].block = block;
+        self.need(open)?;
         let mut args = vec![];
-        while self.text() != ")" {
+        while self.text() != close {
+            self.tokens[self.at].statement = block;
             let start = self.peek().start;
             let label = if self.peek().word() && self.ahead(1) == ":" {
                 let name = self.name()?;
                 self.bump();
                 Some(name)
+            } else if block {
+                return Err(self.peek().error("Expected a named block field"));
             } else {
                 None
             };
@@ -1041,7 +1066,8 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.need(")")?;
+        self.tokens[self.at].block = block;
+        self.need(close)?;
         Ok(args)
     }
 
@@ -1083,7 +1109,7 @@ impl<'a> Parser<'a> {
             }
             let left = Box::new(node);
             let kind = match op {
-                "(" => E::Call(left, self.args()?),
+                "(" => E::Call(left, self.args(false)?),
                 "[" => {
                     self.tokens[self.at].left = true;
                     self.bump();
@@ -1097,7 +1123,7 @@ impl<'a> Parser<'a> {
                 }
                 "->" => {
                     self.join();
-                    E::Method(left, self.name()?, self.args()?)
+                    E::Method(left, self.name()?, self.args(false)?)
                 }
                 "?" => {
                     self.bump();
@@ -1239,6 +1265,15 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_blocks_format_as_fields_without_consuming_statement_bodies() {
+        let source = "let x=lib{item:other{count:1}, // keep\nshow:false,}\nif x.ok{}\nwhile x{}\nfor i in x{}\necho x\n{a:1}";
+        let expected = "let x = lib {\n    item: other {\n        count: 1\n    }, // keep\n    show: false,\n}\nif x.ok {\n}\nwhile x {\n}\nfor i in x {\n}\necho x\n{ a: 1 }";
+        assert_eq!(format(source).unwrap(), expected);
+        assert_eq!(format(expected).unwrap(), expected);
+        assert_eq!(parse(expected).unwrap().len(), 6);
+    }
 
     #[test]
     fn raw_fences_preserve_data_and_suppress_editor_suggestions() {

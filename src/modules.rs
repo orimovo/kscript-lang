@@ -10,6 +10,11 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(feature = "host")]
+mod grants;
+#[cfg(feature = "host")]
+use grants::Grants;
+
 #[derive(Debug)]
 #[cfg_attr(feature = "lsp", derive(Clone))]
 pub struct Module {
@@ -25,6 +30,8 @@ pub struct Module {
     part_starts: Vec<(usize, PathBuf)>,
     #[cfg(feature = "host")]
     pub(crate) service_access: bool,
+    #[cfg(feature = "host")]
+    pub(crate) grants: Grants,
 }
 
 impl Module {
@@ -86,6 +93,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                     digest(source).as_str(),
                     "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4"
                         | "202c089435648ec8d4cacd62af0a167ef4333bb6cb15bdc3f87c2bec885e44f1"
+                        | "3a394079cd8781ebce271e442540f79d12d867b8cc83e3658a51286fa2cdac45"
                 );
         }
         let (entry, types) = match name {
@@ -161,6 +169,8 @@ pub(crate) fn memory(source: &str) -> Result<Module> {
         dev: false,
         #[cfg(feature = "host")]
         service_access: false,
+        #[cfg(feature = "host")]
+        grants: Grants::default(),
         source: source.into(),
         imports: BTreeMap::new(),
         stmts,
@@ -182,9 +192,7 @@ pub(crate) fn embedded(source: &str) -> Result<Module> {
     Ok(module)
 }
 
-fn error(code: &str, message: &str) -> Value {
-    json!({"code":code, "message":message})
-}
+use crate::diagnostic as error;
 
 fn at(mut diagnostic: Value, path: &Path, stmt: Option<&Stmt>) -> Value {
     if diagnostic.get("file").is_none() {
@@ -305,6 +313,8 @@ type Labels = BTreeSet<String>;
 struct Dependency {
     tool_version: Option<String>,
     service: bool,
+    #[cfg(feature = "host")]
+    grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
     path: Option<String>,
     labels: Labels,
@@ -322,6 +332,16 @@ impl Dependency {
         let fields = value.as_object().ok_or_else(manifest_error)?;
         let shared = fields.get("shared");
         let service = fields.get("service");
+        #[cfg(feature = "host")]
+        let grants = match fields.get("host") {
+            None => Grants::default(),
+            Some(v)
+                if application && fields.contains_key("path") && !id.starts_with("kscript/") =>
+            {
+                Grants::parse(v)?
+            }
+            Some(_) => return Err(manifest_error()),
+        };
         if shared.is_some_and(|v| v != true || application || !identity(id))
             || service.is_some_and(|v| v != true || !application || !fields.contains_key("path"))
         {
@@ -343,8 +363,13 @@ impl Dependency {
         {
             return Err(manifest_error());
         }
+        #[cfg(feature = "host")]
+        let extra = usize::from(grants.any());
+        #[cfg(not(feature = "host"))]
+        let extra = 0;
         if fields.len()
-            != 1 + usize::from(explicit.is_some())
+            != 1 + extra
+                + usize::from(explicit.is_some())
                 + usize::from(pin.is_some())
                 + usize::from(service.is_some())
         {
@@ -398,6 +423,8 @@ impl Dependency {
             labels,
             pin: pin.cloned(),
             service: service.is_some(),
+            #[cfg(feature = "host")]
+            grants,
             tool_version: value["version"].as_str().map(str::to_owned),
         })
     }
@@ -1070,17 +1097,27 @@ impl<'a> Graph<'a> {
             }
             Rc::make_mut(manifest.as_mut().unwrap())["parts"] = json!(hashes);
         }
-        let service_access = path == package.entry
-            && package
-                .name
-                .as_ref()
-                .and_then(|name| self.app.dependencies.get(name))
-                .is_some_and(|d| {
-                    d.service
-                        && d.path
-                            .as_ref()
-                            .is_some_and(|p| self.app.root.join(p) == package.root)
-                });
+        // Only the precise package entry at the application's chosen local path
+        // can hold a delegation. Never inherit it in a relative source file.
+        let direct = package
+            .name
+            .as_ref()
+            .filter(|_| path == package.entry)
+            .and_then(|name| self.app.dependencies.get(name))
+            .filter(|d| {
+                d.path
+                    .as_ref()
+                    .is_some_and(|p| self.app.root.join(p) == package.root)
+            });
+        let service_access = direct.is_some_and(|d| d.service);
+        #[cfg(feature = "host")]
+        let grants = direct.map(|d| d.grants).unwrap_or_default();
+        #[cfg(feature = "host")]
+        if grants.any()
+            && let Some(info) = manifest.as_mut()
+        {
+            Rc::make_mut(info)["hostDelegated"] = json!(grants.names());
+        }
         if service_access && let Some(info) = manifest.as_mut() {
             Rc::make_mut(info)["serviceDelegated"] = json!(true);
         }
@@ -1093,6 +1130,8 @@ impl<'a> Graph<'a> {
             parts: package.parts.iter().cloned().zip(parts).collect(),
             #[cfg(feature = "host")]
             service_access,
+            #[cfg(feature = "host")]
+            grants,
             path: path.clone(),
             source,
             imports: BTreeMap::new(),
@@ -1200,6 +1239,8 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     };
     let path = root.join(filename);
     let exists = lock_exists(&path)?;
+    #[cfg(feature = "host")]
+    let required = required || modules.iter().any(|m| m.grants.any());
     if !write && !exists {
         if required {
             return Err(error(
@@ -1309,6 +1350,10 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     });
     if let Some(parts) = manifest.get("parts") {
         detail["contractSha256"] = parts.clone();
+    }
+    #[cfg(feature = "host")]
+    if let Some(grants) = manifest.get("hostDelegated") {
+        detail["effectiveGrants"] = grants.clone();
     }
     if manifest["serviceDelegated"] == true {
         detail["serviceDelegated"] = json!(true);

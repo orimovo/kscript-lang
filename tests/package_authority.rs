@@ -1,0 +1,214 @@
+//! A local third party may implement an adapter without being in the compiler.
+//! Installing a dependency or signing its contents never delegates authority.
+#![cfg(feature = "host")]
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf, process::Command};
+
+struct App(PathBuf);
+
+impl App {
+    fn new() -> Self {
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "ks-authority-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let app = Self(root);
+        for name in ["reader", "wrapper"] {
+            fs::create_dir(app.0.join(name)).unwrap();
+            let deps = if name == "wrapper" {
+                json!({"acme/reader":{"shared":true}})
+            } else {
+                json!({})
+            };
+            app.put(&format!("{name}/kscript.json"), &json!({
+                "schemaVersion":1,"kind":"library","name":format!("acme/{name}"),"version":"1.0.0",
+                "exports":{".":"index.kscript"},"dependencies":deps
+            }).to_string());
+        }
+        app.put(
+            "main.kscript",
+            "import 'acme/reader' as reader\necho reader.load()",
+        );
+        app.put(
+            "reader/index.kscript",
+            "export fn load(): string => hostRead('sample')",
+        );
+        app.put(
+            "wrapper/index.kscript",
+            "import 'acme/reader' as reader\nexport fn get(): string => reader.load()",
+        );
+        app.grant(json!(["read"]));
+        app
+    }
+    fn grant(&self, grants: Value) {
+        self.put(
+            "kscript.json",
+            &json!({"schemaVersion":1,"dependencies":{
+                "acme/reader":{"path":"reader","host":grants},
+                "acme/wrapper":{"path":"wrapper"}
+            }})
+            .to_string(),
+        );
+    }
+    fn put(&self, path: &str, source: &str) {
+        fs::write(self.0.join(path), source).unwrap();
+    }
+    fn cli(&self, args: &[&str], error: &str) -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            error.is_empty(),
+            "{args:?}: {output:?}"
+        );
+        let msg: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if !error.is_empty() {
+            assert_eq!(msg["diagnostics"][0]["code"], error, "{args:?}: {msg}");
+        }
+        msg["result"].clone()
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn authority_requires_a_lock_and_an_explicit_runtime_resource() {
+    let a = App::new();
+    fs::create_dir(a.0.join("private")).unwrap();
+    a.put("private/sample", "hello");
+    a.cli(
+        &["run", "main.kscript", "--read", "private"],
+        "KS_LOCK_MISSING",
+    );
+    a.cli(&["lock", "main.kscript"], "");
+    let why = a.cli(&["tree", "main.kscript", "--why", "acme/reader"], "");
+    assert_eq!(why["effectiveGrants"], json!(["read"]));
+    a.cli(&["run", "main.kscript"], "KS_GRANT");
+    a.cli(&["run", "main.kscript", "--write", "private"], "KS_GRANT");
+    assert_eq!(
+        a.cli(
+            &["run", "main.kscript", "--read", "private", "--locked"],
+            ""
+        )["output"],
+        "hello"
+    );
+    let exe = a.0.join(format!("example{}", std::env::consts::EXE_SUFFIX));
+    a.cli(
+        &[
+            "build",
+            "main.kscript",
+            "--out",
+            exe.to_str().unwrap(),
+            "--locked",
+        ],
+        "",
+    );
+    let invoke = |args: &[&str]| {
+        Command::new(&exe)
+            .current_dir(&a.0)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(!invoke(&[]).status.success());
+    let result = invoke(&["--read", "private"]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "hello");
+    a.grant(json!(["read", "write"]));
+    a.cli(
+        &["run", "main.kscript", "--read", "private"],
+        "KS_LOCK_DRIFT",
+    );
+    a.grant(json!(["read"]));
+    a.put(
+        "reader/index.kscript",
+        "export fn load(): string => hostRead('../sample')",
+    );
+    a.cli(
+        &["build", "main.kscript", "--out", "other"],
+        "KS_LOCK_DRIFT",
+    );
+    a.cli(&["lock", "main.kscript"], "");
+    a.cli(&["run", "main.kscript", "--read", "private"], "KS_GRANT");
+}
+
+#[test]
+fn authority_is_closed_and_cannot_be_lent_by_a_library() {
+    let a = App::new();
+    for v in [
+        json!([]),
+        json!("read"),
+        json!(["read", "read"]),
+        json!(["all"]),
+        json!([true]),
+        json!(["read", "listen-public"]),
+    ] {
+        a.grant(v);
+        a.cli(&["lock", "main.kscript"], "KS_MANIFEST");
+    }
+    a.grant(json!(["write"]));
+    a.cli(&["lock", "main.kscript"], "KS_GRANT");
+    a.grant(json!(["read"]));
+    a.put("main.kscript", "import 'acme/wrapper' as w\necho w.get()");
+    a.cli(&["lock", "main.kscript"], "KS_GRANT");
+    a.put(
+        "wrapper/index.kscript",
+        "import 'acme/reader' as reader\nexport fn get(): string => 'x'->load()",
+    );
+    a.put(
+        "reader/index.kscript",
+        "export fn load(self: string): string => hostRead(self)",
+    );
+    a.cli(&["lock", "main.kscript"], "KS_GRANT");
+    a.put(
+        "reader/index.kscript",
+        "export fn docblock(text: string): string => hostRead(text)",
+    );
+    a.put(
+        "wrapper/index.kscript",
+        "import 'acme/reader' as reader\nexport fn get(): string => ```reader\nsample\n```",
+    );
+    a.cli(&["lock", "main.kscript"], "KS_GRANT");
+    let manifest = a.0.join("wrapper/kscript.json");
+    let mut m: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    m["dependencies"]["acme/reader"]["host"] = json!(["read"]);
+    fs::write(manifest, m.to_string()).unwrap();
+    a.cli(&["lock", "main.kscript"], "KS_MANIFEST");
+}
+
+#[test]
+fn host_operations_are_independent() {
+    let a = App::new();
+    for (effect, call) in [
+        ("read", "hostRead('sample')"),
+        ("write", "hostWrite('sample','x')"),
+        ("exec", "hostProcess(['x'])"),
+        ("connect", "hostExchange('hello','')"),
+        ("service", "hostService(['x'])"),
+        ("listen", "hostReceive('x')"),
+        ("listen", "hostReceiveBytes(10)"),
+        ("listen", "hostSend('x')"),
+    ] {
+        a.put(
+            "reader/index.kscript",
+            &format!("export fn load(): any => {call}"),
+        );
+        a.grant(json!([effect]));
+        a.cli(&["lock", "main.kscript"], "");
+        a.grant(if effect == "read" {
+            json!(["write"])
+        } else {
+            json!(["read"])
+        });
+        a.cli(&["lock", "main.kscript"], "KS_GRANT");
+    }
+}

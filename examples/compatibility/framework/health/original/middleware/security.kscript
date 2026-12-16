@@ -1,0 +1,10 @@
+import KScript.Http
+
+/// Adds headers that stop other sites framing these pages or browsers guessing
+/// content types.
+fn secure_headers(request: map, next: fn) {
+  return $next($request)->with(headers: {
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+  })
+}

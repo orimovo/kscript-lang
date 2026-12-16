@@ -29,6 +29,17 @@ jobs:
       - name: Keep framework packages and generated assets outside the compiler tree
         run: test -z "$(git ls-files libraries '*.vsix' 'kscript-libraries-v*.json')"
       - run: python3 -B tools/check.py
+      - name: Check the 110% source budget for comparable applications
+        run: python3 -B tools/conciseness.py --check --report target/conciseness-ci.md
+      - name: Save the example comparison including failures
+        if: always() && hashFiles('target/conciseness-ci.md') != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: example-comparison
+          path: target/conciseness-ci.md
+          if-no-files-found: error
+      - run: python3 -B benchmarks/application/test_run.py
+      - run: python3 -B benchmarks/application/run.py --verify benchmarks/application/report-a.json benchmarks/application/report-b.json
       - run: python3 -B -m unittest discover -s benchmarks -p test_agent.py
       - run: python3 -B -m unittest discover -s benchmarks/build -p test_compare.py
 
@@ -56,7 +67,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked
-      - run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test agents --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test service_workers --test cli
+      - run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test agents --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test package_authority --test service_workers --test cli --test typed_blocks
       - run: cargo test --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json
