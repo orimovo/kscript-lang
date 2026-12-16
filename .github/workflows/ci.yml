@@ -117,14 +117,76 @@ jobs:
           rustup target add x86_64-unknown-linux-musl
           python3 -B tools/performance.py --target x86_64-unknown-linux-musl
 
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: candidate
+    env:
+      # The PR merge commit and its actual target use the same toolchain and fixtures.
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}
+      CANDIDATE: ${{ inputs.candidate || github.sha }}
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+          persist-credentials: false
+      - name: Install the instruction profiler
+        run: |
+          if ! command -v valgrind >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends valgrind
+          fi
+          valgrind --version
+      - name: Build both optimized CLIs with symbols
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git -C ../base rev-parse HEAD)" = "$BASE"
+          cargo build --locked --release --no-default-features --bin kscript --manifest-path ../base/Cargo.toml --target-dir target/base-build
+          cargo build --locked --release --no-default-features --bin kscript --target-dir target/candidate-build
+      - name: Compare compiler and VM instruction counts
+        run: |
+          set -euo pipefail
+          mkdir -p target/pr-profile
+          {
+            echo "Base $BASE"
+            echo "Candidate $CANDIDATE"
+            rustc --version
+            valgrind --version
+            sha256sum target/{base,candidate}-build/release/kscript
+            sha256sum examples/bench/mixed.kscript benchmarks/types/main.kscript
+          } > target/pr-profile/build.txt
+          printf 'Base %s · Candidate %s\n\n' "$BASE" "$CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
+          python3 -B tools/pr_profile.py --base target/base-build/release/kscript \
+            --candidate target/candidate-build/release/kscript --out target/pr-profile
+      - name: Save profiles including failed comparisons
+        if: always() && hashFiles('candidate/target/pr-profile/build.txt') != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: instruction-profiles
+          path: candidate/target/pr-profile/
+          if-no-files-found: error
+          retention-days: 14
+
   required:
     if: always()
-    needs: [quick, frontend, performance]
+    needs: [quick, frontend, performance, profile]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$QUICK" = success && test "$FRONTEND" = success && test "$PERFORMANCE" = success
+      - run: test "$QUICK" = success && test "$FRONTEND" = success && test "$PERFORMANCE" = success && test "$PROFILE" = success
         env:
+          PROFILE: ${{ needs.profile.result }}
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
           QUICK: ${{ needs.quick.result }}

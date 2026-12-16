@@ -8,6 +8,27 @@ The Linux x64 production CLI and standalone apps built with `--target x86_64-unk
 
 The [0.1.5 report](performance-0.1.5.md) measures the developer CLI's default standalone builds, structural edits and the resulting applications against Go and the previous KScript backend. The [0.1.4 results](performance-0.1.4.md) cover native builds and the earlier VM experiment. Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
 
+## Pull request profiles
+
+Open the **profile** job in [CI](../.github/workflows/ci.yml) for the comparison with the pull request's target commit. The candidate is the proposed merge. A merge group uses its base commit, a direct main push uses the previous tip and a release candidate uses the original main commit. One Linux x64 runner builds both CLIs with the candidate's Rust toolchain, release optimisations and debug line tables. The shipped binaries keep their usual stripping settings.
+
+The [profiler](../tools/pr_profile.py) runs `check` and `run` on the same [mixed interpolation](../examples/bench/mixed.kscript) and [validated types](../benchmarks/types/main.kscript) inputs with each binary. It verifies the JSON responses and reconciles the per-function Cachegrind instruction counts with each process total. Missing results, incorrect output, timeouts and incomplete profiles fail the job.
+
+Each row reports executed instructions (Ir), including startup and compilation. A workload fails when it uses **over 10% more instructions and over 10,000 additional instructions**. The floor protects small cases from fixed setup differences. The summary lists the busiest functions and the largest increase for each workload. For example, a change from 600,000 to 675,000 instructions fails the check even if the elapsed time stays inside its existing budget.
+
+Download the **instruction-profiles** artifact within 14 days for the Markdown report, JSON, build identifiers, logs and both sets of raw profiles. Use `cg_annotate candidate-run-mixed.cachegrind` with the corresponding source tree to inspect individual lines. Compare the same function in `base-run-mixed.cachegrind` before changing it. Inlining can move costs between functions.
+
+To reproduce on Linux with Valgrind installed, set `BASE` to the path of a clean checkout of the target commit and run from the candidate checkout.
+
+```sh
+export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none
+cargo build --locked --release --no-default-features --bin kscript --manifest-path "$BASE/Cargo.toml" --target-dir target/base-build
+cargo build --locked --release --no-default-features --bin kscript --target-dir target/candidate-build
+python3 -B tools/pr_profile.py --base target/base-build/release/kscript --candidate target/candidate-build/release/kscript --out target/pr-profile
+```
+
+Instruction counts measure CPU work on these four paths. They cannot establish wall time, latency under contention, I/O cost or memory consumption. Keep the [absolute budgets](../benchmarks/budgets.json), standalone measurements and [application benchmarks](application-benchmarks.md) alongside this comparison.
+
 ## Nightly performance requests
 
 The [benchmark agent](../benchmarks/agent.py) runs [nightly at 03:37 UTC and on demand](../.github/workflows/competition.yml). It checks output before accepting a time. Seven workloads compare the VM and standalone executable with Go and PHP. They cover startup, two integer loop sizes, repeated text extraction, validated IDs, a dependent integer recurrence and the same text operation with changing indices. The latter two controls preserve dependencies between iterations, so a fixed range sum or a short repeating input cannot stand in for general execution. The runner alternates the order and records versions, source hashes, raw samples, medians and p95. Build time, HTTP and long-running server memory require their own experiments.

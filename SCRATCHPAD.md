@@ -1,5 +1,7 @@
 # KScript shared scratch pad
 
+**16 December · profiling.** Keep the symbolised Cachegrind binaries in separate build directories. Use the same fixture bytes and Rust toolchain on both sides. The [profile comparison](docs/performance.md#pull-request-profiles) records function counts for diagnosis and gates the per-process total. Runtime, memory and size checks continue to use the original release settings. Review workload and threshold edits together.
+
 **16 December · release ownership.** Use [Cut release](docs/ci-cd.md#cut-a-release) on main for the compiler. The version helper keeps six pins in five files aligned. A dry run changes only the runner checkout. If a live cut fails after tagging, inspect the release and both refs before choosing a new version. The catalogue is released independently.
 
 **16 December · paired release checks.** Build the libraries against compiler `f3aecfe`. Use the same catalogue in the mock installer download and in both archives' test environment. The earlier mock contained HTML 0.2.2 while the developer archive contained 0.2.3. The paired run passed. Use distinct `CARGO_TARGET_DIR` values for concurrent host and default suites. Both suites execute `debug/kscript` by path and a concurrent host rebuild replaced the default binary in the process permission test. It passed on its own and in the full isolated default run. Recheck the [application benchmarks](docs/application-benchmarks.md) with the performance owner before site migration.
