@@ -265,8 +265,25 @@ def measure(args):
     return report
 
 
+# e81bc82 used the original web starter command. Pin the complete archived
+# comparisons so its runner fingerprint cannot be reused for new measurements.
+ARCHIVED_REPORTS = {
+    "d238500e629c8f46646aef264077e332b8ccd8c7cebadf1fa7e84b1cdb22ab3e",
+    "02a4274e4e67993616a91b1a55859b70e9b7003643f232b8412d274e8361cd2c",
+    "4e61d355eb1200310caaab7768ed8ff7c4efc55adb52b8a0cd5d25ea41aa460d",
+    "8a6c758cb27b2c5e3266dbec20ac6bafbcf4c47e011e9b5cc5b75242641625ce",
+}
+
+
 def verify(report):
-    if report["protocol"] != protocol() or report["results"] != summarize(report["runs"]):
+    expected = protocol()
+    runner = report["protocol"]["sources"]["run.py"]
+    if runner != expected["sources"]["run.py"]:
+        content = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+        if sha256(content).hexdigest() not in ARCHIVED_REPORTS:
+            raise ValueError("unrecognized report from a different benchmark runner")
+        expected["sources"]["run.py"] = runner
+    if report["protocol"] != expected or report["results"] != summarize(report["runs"]):
         raise ValueError("source, protocol or result mismatch")
 
 
@@ -281,6 +298,8 @@ def main():
         reports = [json.loads(path.read_text()) for path in args.verify]
         for report in reports:
             verify(report)
+            if report["protocol"] != reports[0]["protocol"]:
+                raise ValueError("different protocols in repetitions")
             if report["meta"]["artifacts"] != reports[0]["meta"]["artifacts"]:
                 raise ValueError("different artifacts in repetitions")
     elif args.before and args.after and args.output and not args.output.exists():

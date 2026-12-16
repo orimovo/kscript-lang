@@ -1,6 +1,7 @@
 """Regression tests for an incomplete or altered HTTP comparison."""
 import json
 import unittest
+from unittest.mock import patch
 
 import run
 
@@ -8,7 +9,35 @@ import run
 class Reports(unittest.TestCase):
     def setUp(self):
         self.report = json.loads((run.HERE / "report-a.json").read_text())
+        # Test validation of fresh runs independently of the archive digest.
+        self.report["protocol"] = run.protocol()
         self.samples = self.report["runs"][0]["after-app"]["samples"]
+
+    def test_current_and_archived_reports(self):
+        run.verify(self.report)
+        for name in ("report-a", "report-b", "report-integrated-a", "report-integrated-b"):
+            with self.subTest(name=name):
+                archived = json.loads((run.HERE / (name + ".json")).read_text())
+                run.verify(archived)
+                archived["meta"]["cpu"] = "changed"
+                with self.assertRaisesRegex(ValueError, "unrecognized report"):
+                    run.verify(archived)
+
+    def test_archive_still_checks_live_workload(self):
+        archived = json.loads((run.HERE / "report-a.json").read_text())
+        changed = run.sources()
+        changed["issues.kscript"]["sha256"] = "0" * 64
+        with patch.object(run, "sources", return_value=changed):
+            with self.assertRaisesRegex(ValueError, "source, protocol or result mismatch"):
+                run.verify(archived)
+
+    def test_unknown_runner_and_changed_source(self):
+        for name in ("run.py", "client.go"):
+            with self.subTest(name=name):
+                self.report["protocol"] = run.protocol()
+                self.report["protocol"]["sources"][name]["sha256"] = "0" * 64
+                with self.assertRaises(ValueError):
+                    run.verify(self.report)
 
     def test_missing_trial(self):
         self.report["runs"].pop()

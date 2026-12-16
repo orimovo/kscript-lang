@@ -53,6 +53,8 @@ Latencies below are in microseconds with eight clients. Resident memory includes
 
 ## Reproduce and check
 
+The four archived comparisons used the [runner at e81bc82](https://github.com/orimovo/kscript-lang/blob/e81bc8209c7420b46ab04f80f111dee76e3c7948/benchmarks/application/run.py). The current runner creates web projects with `kscript make app --web app`. For the earlier runner fingerprint the verifier requires a pinned SHA-256 of the entire report, encoded as compact JSON with sorted keys. New measurements require the current runner fingerprint. Each pair must use the same protocol.
+
 Verify the archived comparisons offline. The Python verifier checks the source hashes, expected requests, batch sizes, positive timings and calculated statistics. It compares the recorded artifact identities across runs. The client test injects invalid responses. The Python tests alter copies of the measurements to check that the verifier fails.
 
 ```sh
@@ -62,7 +64,7 @@ go test benchmarks/application/client.go benchmarks/application/client_test.go
 php -n -l benchmarks/application/issues.php
 ```
 
-To rerun on Linux supply two trusted developer CLIs with host support and their matching catalogues. Both measured development builds report 0.1.5, built with Rust 1.91.1 and features `host,ide,debug,mcp,fast-build`. The pre-integration CLI SHA-256 is `0f8c0890efcf7c3f2e7a76b05f507c2958a47d7193d4dbf34d28b89867e7770e`. The baseline CLI starts with `221ce73ad998`. The catalogue digests start with `ca3b06476b02` before and `a3d716bafadf` after. HTTP changed from 0.2.1-rc.4 to 0.2.1-rc.5 and HTML from 0.2.2 to 0.2.3. The raw files record complete digests of tools, locks, applications and sources. The measurements used Go 1.27.5, PHP 8.4.22 and Python 3.14.4.
+To run a fresh comparison on Linux supply two trusted developer CLIs with host support, the `make app` command and their matching catalogues. To repeat the original measurements with the older CLIs use the runner from `e81bc82`. Both measured development builds report 0.1.5, built with Rust 1.91.1 and features `host,ide,debug,mcp,fast-build`. The pre-integration CLI SHA-256 is `0f8c0890efcf7c3f2e7a76b05f507c2958a47d7193d4dbf34d28b89867e7770e`. The baseline CLI starts with `221ce73ad998`. The catalogue digests start with `ca3b06476b02` before and `a3d716bafadf` after. HTTP changed from 0.2.1-rc.4 to 0.2.1-rc.5 and HTML from 0.2.2 to 0.2.3. The raw files record complete digests of tools, locks, applications and sources. The measurements used Go 1.27.5, PHP 8.4.22 and Python 3.14.4.
 
 ```sh
 out=$(mktemp -d)
