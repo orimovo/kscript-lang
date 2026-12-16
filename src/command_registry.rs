@@ -1,0 +1,361 @@
+//! Discover typed project inputs only in the files named by a selected command.
+//! Names come from literal fields in the parsed graph. Discovery never runs a plan.
+use super::*;
+use crate::syntax::{E, Expr};
+use crate::vm::Program;
+
+const MAX_TARGETS: usize = 64;
+
+pub(super) struct Target {
+    graph: usize,
+    owner: usize,
+    statement: Option<usize>,
+    provider: String,
+}
+
+pub(super) struct Registry<'a> {
+    app: &'a Package,
+    specs: &'a BTreeMap<String, Value>,
+    graphs: Vec<Vec<Module>>,
+    targets: BTreeMap<String, Target>,
+    legacy: Option<Target>,
+}
+
+fn conflict() -> Value {
+    error(
+        "KS_COMMAND_CONFLICT",
+        "Repeated target name or ambiguous command provider",
+    )
+}
+
+fn target_error() -> Value {
+    error(
+        "KS_COMMAND_TARGET",
+        "Use a unique literal name in each top-level provider block",
+    )
+}
+
+fn limit() -> Value {
+    error("KS_MODULE_LIMIT", "Too many command inputs or targets")
+}
+
+fn files(app: &Package, filename: &str) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let file = resolve_path(app, &app.root, filename, false)?;
+    if lock_exists(&file)? {
+        paths.push(file);
+    }
+    let directory = app.root.join(
+        filename
+            .strip_suffix(".kscript")
+            .ok_or_else(manifest_error)?,
+    );
+    match directory.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Ok(_)
+            if regular(&directory)?.is_dir()
+                && !has_manifest(&directory)?
+                && !app.dependency_roots.contains(&directory) =>
+        {
+            for (i, item) in fs::read_dir(&directory).map_err(|_| denied())?.enumerate() {
+                if i >= 256 {
+                    return Err(limit());
+                }
+                let path = item.map_err(|_| denied())?.path();
+                if path.extension().is_none_or(|ext| ext != "kscript") {
+                    continue;
+                }
+                if paths.len() >= MAX_TARGETS {
+                    return Err(limit());
+                }
+                let relative = path
+                    .strip_prefix(&app.root)
+                    .map_err(|_| denied())?
+                    .to_str()
+                    .ok_or_else(denied)?;
+                let name = relative.replace(std::path::MAIN_SEPARATOR, "/");
+                if !regular(&path)?.is_file() || !local_path(&name) {
+                    return Err(denied());
+                }
+                paths.push(resolve_path(app, &app.root, &name, false)?);
+            }
+        }
+        _ => return Err(denied()),
+    }
+    paths.sort();
+    if paths.is_empty() {
+        return Err(error(
+            "KS_INPUT",
+            &format!("Define a target in {filename} or in the adjacent directory of the same name"),
+        ));
+    }
+    Ok(paths)
+}
+
+fn registration(expr: &Expr) -> Option<(&str, &str)> {
+    let (receiver, args) = match &expr.kind {
+        E::Scope(alias, args, _) => (alias, args),
+        E::Call(callee, args) => {
+            let E::Property(receiver, field, false) = &callee.kind else {
+                return None;
+            };
+            if field != "block" || receiver.end != callee.end {
+                return None;
+            }
+            (receiver, args)
+        }
+        _ => return None,
+    };
+    let E::Name(alias) = &receiver.kind else {
+        return None;
+    };
+    let mut names = args
+        .iter()
+        .filter(|arg| arg.label.as_deref() == Some("name"));
+    let E::Str(name) = &names.next()?.value.kind else {
+        return None;
+    };
+    (names.next().is_none() && name.len() <= 128 && identifier_part(name)).then_some((alias, name))
+}
+
+impl<'a> Registry<'a> {
+    pub(super) fn discover(
+        app: &'a Rc<Package>,
+        omit: &Labels,
+        specs: &'a BTreeMap<String, Value>,
+    ) -> Result<Self> {
+        let mut result = Self {
+            app,
+            specs,
+            graphs: vec![],
+            targets: BTreeMap::new(),
+            legacy: None,
+        };
+        let filename = specs.values().next().unwrap()["file"]
+            .as_str()
+            .ok_or_else(manifest_error)?;
+        let paths = files(app, filename)?;
+        let mut budget = MAX_BYTES;
+        for path in paths {
+            let mut graph = Graph::new(app, omit.clone(), true, None);
+            graph.budget = budget;
+            graph.visit(app, path.clone(), 0)?;
+            budget = graph.budget;
+            let id = result.graphs.len();
+            let entry = &graph.modules[0];
+            let provider = |owner: usize| {
+                graph.modules[owner]
+                    .manifest
+                    .as_ref()
+                    .and_then(|m| m["name"].as_str())
+                    .filter(|key| specs.contains_key(*key))
+            };
+            let mut blocks = false;
+            for (index, stmt) in entry.stmts.iter().enumerate() {
+                match &stmt.kind {
+                    S::Import { .. } | S::Type(_) | S::Constant { .. } | S::Fn(_) => continue,
+                    S::Expr(expr) => {
+                        let (alias, name) = registration(expr)
+                            .ok_or_else(|| at(target_error(), &path, Some(stmt)))?;
+                        let owner = *entry.imports.get(alias).ok_or_else(|| {
+                            error("KS_IMPORT", "Import the target provider directly")
+                        })?;
+                        let package = provider(owner).ok_or_else(|| {
+                            error(
+                                "KS_IMPORT",
+                                "The block must be supplied by a direct command provider",
+                            )
+                        })?;
+                        if result.targets.len() >= MAX_TARGETS {
+                            return Err(limit());
+                        }
+                        let target = Target {
+                            graph: id,
+                            owner,
+                            statement: Some(index),
+                            provider: package.to_owned(),
+                        };
+                        if result.targets.insert(name.to_owned(), target).is_some() {
+                            return Err(conflict());
+                        }
+                        blocks = true;
+                    }
+                    _ => {
+                        return Err(at(
+                            error(
+                                "KS_MODULE_BODY",
+                                "Only declarations and named command blocks are allowed",
+                            ),
+                            &path,
+                            Some(stmt),
+                        ));
+                    }
+                }
+            }
+            let mut owners = entry
+                .imports
+                .values()
+                .filter_map(|&owner| provider(owner).map(|p| (owner, p)));
+            if blocks {
+                if entry.stmts.iter().any(|stmt| match &stmt.kind {
+                    S::Fn(f) if f.export => specs.values().any(|spec| spec["export"] == f.name),
+                    _ => false,
+                }) {
+                    return Err(conflict());
+                }
+            } else {
+                if path != app.root.join(filename) {
+                    return Err(target_error());
+                }
+                let (owner, p) = owners.next().ok_or_else(|| {
+                    error(
+                        "KS_IMPORT",
+                        "The command input must directly import its library",
+                    )
+                })?;
+                if owners.next().is_some() {
+                    return Err(conflict());
+                }
+                result.legacy = Some(Target {
+                    graph: id,
+                    owner,
+                    statement: None,
+                    provider: p.to_owned(),
+                });
+            }
+            result.graphs.push(graph.modules);
+        }
+        if result.legacy.is_some() && !result.targets.is_empty() {
+            return Err(conflict());
+        }
+        Ok(result)
+    }
+
+    pub(super) fn list(&self, command: &str) -> Value {
+        let entries = self.targets.iter().map(|(name,t)| {
+            let path = &self.graphs[t.graph][0].path;
+            let file = path.strip_prefix(&self.app.root).expect("validated command path");
+            json!({"name": name, "provider": t.provider, "file": file.to_string_lossy().replace('\\', "/")})
+        }).collect::<Vec<_>>();
+        json!({"command":command,"targets":entries,"selector":self.legacy.as_ref().map(|t|&t.provider)})
+    }
+
+    pub(super) fn select<'b>(
+        &'b self,
+        name: Option<&'b str>,
+        option: &str,
+    ) -> Result<(&'b str, &'b Target)> {
+        if let Some(t) = &self.legacy {
+            return Ok((
+                name.ok_or_else(|| {
+                    error(
+                        "KS_COMMAND_USAGE",
+                        &format!("Supply {option} NAME for this project's selector"),
+                    )
+                })?,
+                t,
+            ));
+        }
+        if let Some(name) = name {
+            return Ok((
+                name,
+                self.targets.get(name).ok_or_else(|| {
+                    error(
+                        "KS_COMMAND_TARGET",
+                        "Unknown target. Use --list to see registered targets.",
+                    )
+                })?,
+            ));
+        }
+        if self.targets.len() != 1 {
+            return Err(error(
+                "KS_COMMAND_AMBIGUOUS",
+                &format!("Choose a target with {option} NAME or inspect --list"),
+            ));
+        }
+        let (name, t) = self.targets.first_key_value().unwrap();
+        Ok((name, t))
+    }
+
+    pub(super) fn compile(&self, target: &Target) -> Result<Program> {
+        let graph = &self.graphs[target.graph];
+        let spec = &self.specs[&target.provider];
+        let expr = target
+            .statement
+            .and_then(|i| match &graph[0].stmts[i].kind {
+                S::Expr(expr) => Some(expr),
+                _ => None,
+            });
+        compiler::compile_command(
+            graph,
+            target.owner,
+            spec["export"].as_str().ok_or_else(manifest_error)?,
+            spec["handler"].as_str().ok_or_else(manifest_error)?,
+            expr,
+        )
+    }
+
+    pub(super) fn verify(&self, command: &str, write: bool, required: bool) -> Result<()> {
+        if write {
+            for t in self.targets.values().chain(self.legacy.iter()) {
+                self.compile(t)?;
+            }
+        }
+        if self.legacy.is_some() {
+            return lock(&self.graphs[0], write, required).map(|_| ());
+        }
+        let path = self
+            .app
+            .root
+            .join(format!("kscript.command-{command}.lock"));
+        if !lock_exists(&path)? && !write {
+            if required {
+                return Err(error(
+                    "KS_LOCK_MISSING",
+                    &format!("Review the plan, then run kscript {command} --lock"),
+                ));
+            }
+            return Ok(());
+        }
+        let relative = |path: &Path| {
+            path.strip_prefix(&self.app.root)
+                .ok()
+                .and_then(Path::to_str)
+                .map(|name| name.replace('\\', "/"))
+                .ok_or_else(denied)
+        };
+        let mut files = BTreeMap::new();
+        for graph in &self.graphs {
+            for m in graph {
+                let name = relative(&m.path)?;
+                let mut imports = BTreeMap::new();
+                for (alias, id) in &m.imports {
+                    imports.insert(alias, relative(&graph[*id].path)?);
+                }
+                let pin = json!({"sha256":digest(&m.source),"manifest":m.manifest.as_deref(),"imports":imports});
+                if files
+                    .insert(name, pin.clone())
+                    .is_some_and(|prev| prev != pin)
+                {
+                    return Err(conflict());
+                }
+            }
+        }
+        let data = json!({"schemaVersion":1,"registry":self.list(command),"files":files});
+        let text = serde_json::to_string_pretty(&data).unwrap() + "\n";
+        if text.len() > MAX_BYTES as usize {
+            return Err(limit());
+        }
+        let mut budget = MAX_BYTES;
+        if write {
+            commit_lock(&path, &text)
+        } else if read(&path, &mut budget)? != text {
+            Err(error(
+                "KS_LOCK_DRIFT",
+                &format!("Command inputs changed. Review before running kscript {command} --lock"),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}

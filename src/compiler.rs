@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
+mod scoped;
+pub(crate) use scoped::scope_child;
 fn err(code: &str, span: Span, message: &str) -> Value {
     json!({"code":code,"message":message,"start":span.0,"end":span.1})
 }
@@ -723,8 +725,14 @@ pub(crate) fn compile_command(
     owner: usize,
     export: &str,
     handler: &str,
+    block: Option<&Expr>,
 ) -> Result<Program> {
     if modules[0].stmts.iter().any(|s| {
+        if block.is_some() && matches!(s.kind, S::Expr(_)) {
+            // The registry verified every top-level expression is a direct
+            // provider block. Only the selected one is compiled below.
+            return false;
+        }
         !matches!(
             s.kind,
             S::Import { .. } | S::Fn(_) | S::Type(_) | S::Constant { .. }
@@ -764,18 +772,24 @@ pub(crate) fn compile_command(
                 }
                 Ok((id, f))
             };
-            let (config, f) = function(0, export, 1)?;
+            let config = block
+                .is_none()
+                .then(|| function(0, export, 1))
+                .transpose()?;
             let (command, g) = function(owner, handler, 2)?;
+            let expected = c.cx.resolve(owner, &g.params[1].ty);
             let slot = c.slot()?;
             c.emit(Op::Load(slot));
-            c.emit(Op::Load(slot));
-            let layout = c.layout(vec![0]);
-            c.emit(Op::Call(config, layout));
-            c.cast(
-                &c.cx.resolve(0, f.result.as_ref().unwrap()),
-                &c.cx.resolve(owner, &g.params[1].ty),
-                None,
-            )?;
+            let actual = if let Some(expr) = block {
+                c.expr(expr)?
+            } else {
+                let (id, f) = config.unwrap();
+                c.emit(Op::Load(slot));
+                let layout = c.layout(vec![0]);
+                c.emit(Op::Call(id, layout));
+                c.cx.resolve(0, f.result.as_ref().unwrap())
+            };
+            c.cast(&actual, &expected, None)?;
             let layout = c.layout(vec![0, 1]);
             c.emit(Op::Call(command, layout));
             c.emit(Op::Halt);
@@ -890,6 +904,7 @@ fn compile_with_root(
                 ops: vec![],
             },
             loops: vec![],
+            handler: None,
             at: (0, 0),
             spans: vec![],
             function,
@@ -927,6 +942,7 @@ struct Compiler<'a, 'b> {
     allocated: usize,
     body: Body,
     loops: Vec<Loop>,
+    handler: Option<Box<scoped::Handler>>,
     at: Span,
     spans: Vec<Span>,
 }
@@ -1306,6 +1322,7 @@ impl Compiler<'_, '_> {
                     self.cast(&actual, &b.kind, if op == "=" { Some(value) } else { None })?;
                     self.emit(Op::Store(b.slot));
                 }
+                S::Return(v) if self.handler.is_some() => self.handler_return(v.as_ref())?,
                 S::Return(v) => {
                     let f = self
                         .function
@@ -1859,6 +1876,7 @@ impl Compiler<'_, '_> {
                 kind
             }
             E::Call(target, args) => return self.call(target, args),
+            E::Scope(alias, args, children) => return self.scoped_call(alias, args, children),
             _ => unreachable!(),
         };
         Ok(kind.into())
@@ -1876,10 +1894,10 @@ impl Compiler<'_, '_> {
         if self.module != 0 && owner != self.module {
             let target = &self.cx.modules[owner];
             let caller = &self.cx.modules[self.module];
-            let service = caller.service_access;
             if !caller.grants.covers(target.grants)
-                || (target.service_access && !service)
-                || (target.host_adapter() && !(service && target.service_adapter()))
+                || (target.service_access && !caller.service_access)
+                || (target.listen_access && !caller.listen_access)
+                || (target.host_adapter() && !caller.allows_adapter(target))
             {
                 return Err(err(
                     "KS_GRANT",

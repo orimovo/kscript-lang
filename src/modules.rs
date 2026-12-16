@@ -31,6 +31,8 @@ pub struct Module {
     #[cfg(feature = "host")]
     pub(crate) service_access: bool,
     #[cfg(feature = "host")]
+    pub(crate) listen_access: bool,
+    #[cfg(feature = "host")]
     pub(crate) grants: Grants,
 }
 
@@ -60,11 +62,14 @@ impl Module {
 // cannot acquire their host interface by copying a name or changing code.
 #[cfg(feature = "host")]
 impl Module {
-    pub(crate) fn service_adapter(&self) -> bool {
-        self.manifest
-            .as_ref()
-            .is_some_and(|m| m["name"] == "kscript/service")
-            && self.host_adapter()
+    // Delegation permits calls into the reviewed adapter only. It never
+    // enables raw host primitives in the caller.
+    pub(crate) fn allows_adapter(&self, target: &Module) -> bool {
+        match target.manifest.as_ref().and_then(|m| m["name"].as_str()) {
+            Some("kscript/service") => self.service_access,
+            Some("kscript/http") => self.listen_access,
+            _ => false,
+        }
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -169,6 +174,8 @@ pub(crate) fn memory(source: &str) -> Result<Module> {
         dev: false,
         #[cfg(feature = "host")]
         service_access: false,
+        #[cfg(feature = "host")]
+        listen_access: false,
         #[cfg(feature = "host")]
         grants: Grants::default(),
         source: source.into(),
@@ -313,6 +320,7 @@ type Labels = BTreeSet<String>;
 struct Dependency {
     tool_version: Option<String>,
     service: bool,
+    listen: bool,
     #[cfg(feature = "host")]
     grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
@@ -332,6 +340,7 @@ impl Dependency {
         let fields = value.as_object().ok_or_else(manifest_error)?;
         let shared = fields.get("shared");
         let service = fields.get("service");
+        let listen = fields.get("listen");
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
             None => Grants::default(),
@@ -343,7 +352,10 @@ impl Dependency {
             Some(_) => return Err(manifest_error()),
         };
         if shared.is_some_and(|v| v != true || application || !identity(id))
-            || service.is_some_and(|v| v != true || !application || !fields.contains_key("path"))
+            || [service, listen]
+                .into_iter()
+                .flatten()
+                .any(|v| v != true || !application || !fields.contains_key("path"))
         {
             return Err(manifest_error());
         }
@@ -372,6 +384,7 @@ impl Dependency {
                 + usize::from(explicit.is_some())
                 + usize::from(pin.is_some())
                 + usize::from(service.is_some())
+                + usize::from(listen.is_some())
         {
             return Err(manifest_error());
         }
@@ -423,6 +436,7 @@ impl Dependency {
             labels,
             pin: pin.cloned(),
             service: service.is_some(),
+            listen: listen.is_some(),
             #[cfg(feature = "host")]
             grants,
             tool_version: value["version"].as_str().map(str::to_owned),
@@ -1110,6 +1124,7 @@ impl<'a> Graph<'a> {
                     .is_some_and(|p| self.app.root.join(p) == package.root)
             });
         let service_access = direct.is_some_and(|d| d.service);
+        let listen_access = direct.is_some_and(|d| d.listen);
         #[cfg(feature = "host")]
         let grants = direct.map(|d| d.grants).unwrap_or_default();
         #[cfg(feature = "host")]
@@ -1121,6 +1136,9 @@ impl<'a> Graph<'a> {
         if service_access && let Some(info) = manifest.as_mut() {
             Rc::make_mut(info)["serviceDelegated"] = json!(true);
         }
+        if listen_access && let Some(info) = manifest.as_mut() {
+            Rc::make_mut(info)["listenDelegated"] = json!(true);
+        }
         self.seen.insert(path.clone(), None);
         self.modules.push(Module {
             dev: self.dev,
@@ -1130,6 +1148,8 @@ impl<'a> Graph<'a> {
             parts: package.parts.iter().cloned().zip(parts).collect(),
             #[cfg(feature = "host")]
             service_access,
+            #[cfg(feature = "host")]
+            listen_access,
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),
@@ -1240,7 +1260,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     let path = root.join(filename);
     let exists = lock_exists(&path)?;
     #[cfg(feature = "host")]
-    let required = required || modules.iter().any(|m| m.grants.any());
+    let required = required || modules.iter().any(|m| m.grants.any() || m.listen_access);
     if !write && !exists {
         if required {
             return Err(error(
@@ -1357,6 +1377,9 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     }
     if manifest["serviceDelegated"] == true {
         detail["serviceDelegated"] = json!(true);
+    }
+    if manifest["listenDelegated"] == true {
+        detail["listenDelegated"] = json!(true);
     }
     Ok(detail)
 }

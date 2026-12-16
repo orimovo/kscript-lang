@@ -1,5 +1,7 @@
 # KScript shared scratch pad
 
+**16 December · scoped block handoff.** The language and library owners should test both checkouts together. Run `cargo test --locked --features ide,host --test commands --test typed_blocks --test block_editor --test package_authority` and the library's `libraries/kscript-routes/tests/plans.py` against that binary. The application must explicitly delegate `"listen": true` to the routes dependency and lock the graph. Review the transitive permission checks, command locks and remote receiver policies before publishing. Measure optimized first and last route costs separately. The current dispatcher visits routes in declaration order.
+
 **16 December · profiling.** Keep the symbolised Cachegrind binaries in separate build directories. Use the same fixture bytes and Rust toolchain on both sides. The [profile comparison](docs/performance.md#pull-request-profiles) records function counts for diagnosis and gates the per-process total. Runtime, memory and size checks continue to use the original release settings. Review workload and threshold edits together.
 
 **16 December · release ownership.** Use [Cut release](docs/ci-cd.md#cut-a-release) on main for the compiler. The version helper keeps six pins in five files aligned. A dry run changes only the runner checkout. If a live cut fails after tagging, inspect the release and both refs before choosing a new version. The catalogue is released independently.

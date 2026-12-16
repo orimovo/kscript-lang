@@ -8,7 +8,7 @@ use crate::{
     values::{FIELDS, TYPES},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, rc::Rc};
 
 pub(super) type Span = Range<usize>;
 type Scope = HashMap<String, usize>;
@@ -24,6 +24,7 @@ pub(super) struct Symbol {
     pub selection: Span,
     pub parent: Option<usize>,
     pub exported: bool,
+    pub scope_child: bool,
     pub visible: Span,
     pub parameters: Vec<usize>,
 }
@@ -39,8 +40,9 @@ pub(super) struct Usage {
 pub(super) struct External<'a> {
     pub span: Span,
     pub name: &'a str,
-    pub alias: Option<String>,
+    pub alias: Option<Rc<str>>,
     pub call: bool,
+    pub scoped: bool,
 }
 
 pub(super) struct Analysis<'a> {
@@ -210,6 +212,7 @@ impl<'a> Analysis<'a> {
             visible: span.clone(),
             parent: self.parent,
             exported: false,
+            scope_child: false,
             parameters: vec![],
             span,
             selection: selection.clone(),
@@ -231,6 +234,10 @@ impl<'a> Analysis<'a> {
     }
 
     fn declarations(&mut self, tree: &[Stmt]) {
+        let block = tree.iter().find_map(|s| match &s.kind {
+            S::Fn(f) if f.export && f.name == "block" => Some(f),
+            _ => None,
+        });
         for s in tree {
             let span = s.start..s.end;
             let (name, kind, ty) = match &s.kind {
@@ -284,6 +291,8 @@ impl<'a> Analysis<'a> {
             let id = self.declare(span, selection, kind, ty, signature);
             if let S::Fn(f) = &s.kind {
                 self.symbols[id].exported = f.export;
+                self.symbols[id].scope_child =
+                    block.is_some_and(|block| compiler::scope_child(block, f));
                 self.functions.insert(name.clone(), id);
                 self.parent = Some(id);
                 for p in &f.params {
@@ -354,6 +363,7 @@ impl<'a> Analysis<'a> {
                         name: member,
                         alias: Some(token.into()),
                         call: false,
+                        scoped: false,
                     });
                 } else if let Some(&id) = self.types.get(token) {
                     self.record(span, id, false);
@@ -365,6 +375,7 @@ impl<'a> Analysis<'a> {
                         name: token,
                         alias: None,
                         call: false,
+                        scoped: false,
                     });
                 }
             }
@@ -563,8 +574,9 @@ impl<'a> Analysis<'a> {
             self.external.push(External {
                 span,
                 name,
-                alias: Some(alias.clone()),
+                alias: Some(alias.as_str().into()),
                 call,
+                scoped: false,
             });
             return true;
         }
@@ -586,6 +598,7 @@ impl<'a> Analysis<'a> {
                             span: at,
                             alias: None,
                             call: false,
+                            scoped: false,
                         });
                     }
                 }
@@ -611,6 +624,40 @@ impl<'a> Analysis<'a> {
                 self.expr(test);
                 self.expr(yes);
                 self.expr(no);
+            }
+            E::Scope(target, args, children) => {
+                let E::Name(name) = &target.kind else {
+                    return ty;
+                };
+                // Children share one import even if the source contains a very
+                // long alias. Each handler gets an independent lexical scope.
+                let alias: Rc<str> = name.as_str().into();
+                self.external.push(External {
+                    span: target.start..target.end,
+                    name: "block",
+                    alias: Some(alias.clone()),
+                    call: true,
+                    scoped: false,
+                });
+                for arg in args {
+                    self.expr(&arg.value);
+                }
+                for child in children {
+                    let span = child.start..child.start + child.name.len();
+                    self.external.push(External {
+                        name: &self.source[span.clone()],
+                        span,
+                        alias: Some(alias.clone()),
+                        call: true,
+                        scoped: true,
+                    });
+                    for arg in &child.args {
+                        self.expr(&arg.value);
+                    }
+                    if let Some(body) = &child.body {
+                        self.block(body, child.end);
+                    }
+                }
             }
             E::Call(target, args) => {
                 let mut function = None;

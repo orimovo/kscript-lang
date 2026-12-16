@@ -123,6 +123,7 @@ impl Server {
                 .collect();
             for usage in &other_doc.external {
                 if usage.call == (symbol.kind == "function")
+                    && (!usage.scoped || symbol.scope_child)
                     && usage.name == symbol.name
                     && usage
                         .alias
@@ -229,7 +230,7 @@ impl Server {
             && let Some(owner) = match &u.alias {
                 Some(alias) => a
                     .unique_imports()
-                    .get(alias.as_str())
+                    .get(alias.as_ref())
                     .copied()
                     .flatten()
                     .and_then(|path| self.imported_uri(uri, path, alias)),
@@ -242,6 +243,9 @@ impl Server {
             else {
                 return a.at(method, uri, params, at, &self.docs);
             };
+            if u.scoped && !analysis.symbols[id].scope_child {
+                return a.at(method, uri, params, at, &self.docs);
+            }
             external = analysis;
             (file, &external, id, &u.span)
         } else {

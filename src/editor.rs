@@ -1,7 +1,7 @@
 use crate::{
     compiler::{self, Extension},
     modules::{self, Module},
-    syntax::{self, E, Refinement, S, Stmt},
+    syntax::{self, E, Expr, Refinement, S, Stmt},
     values::FIELDS,
 };
 use serde_json::{Value, json};
@@ -25,6 +25,18 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
             return Some(tree);
         }
     }
+    let hole = match tokens {
+        [.., "let" | "var" | "const", _, ":", _, "."] | [.., "let" | "var" | "const", _, ":"] => {
+            "_ = null"
+        }
+        [.., ")", "->"] => "_",
+        [.., "->"] => "_()",
+        _ => "_",
+    };
+    recover(&source[..at], tokens, hole)
+}
+
+fn recover(prefix: &str, tokens: &[&str], hole: &str) -> Option<Vec<Stmt>> {
     let mut close = Vec::new();
     for &token in tokens {
         match token {
@@ -37,15 +49,8 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
             _ => {}
         }
     }
-    let mut recovered = source[..at].to_owned();
-    recovered.push_str(match tokens {
-        [.., "let" | "var" | "const", _, ":", _, "."] | [.., "let" | "var" | "const", _, ":"] => {
-            "_ = null"
-        }
-        [.., ")", "->"] => "_",
-        [.., "->"] => "_()",
-        _ => "_",
-    });
+    let mut recovered = prefix.to_owned();
+    recovered.push_str(hole);
     recovered.extend(close.into_iter().rev());
     syntax::parse(&recovered).ok().or_else(|| {
         // A condition or iterable can still be missing its block.
@@ -60,6 +65,7 @@ enum Binding<'a> {
     Typed(&'a str, bool),
     // Look up just the selected binding's result in its defining module.
     Call(&'a E),
+    Block(&'a E, bool),
 }
 type Scope<'a> = HashMap<&'a str, Binding<'a>>;
 
@@ -67,6 +73,33 @@ enum Site<'a> {
     Kind(&'a str, Option<&'a Refinement>),
     Fields(&'a [(String, String)]),
     Annotation,
+    Call(&'a E),
+}
+
+// A scoped call can occur anywhere an expression can. Follow the parsed
+// path, so a nested call, a map and a handler have distinct completion sites.
+fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
+    if !(e.start..e.end).contains(&at) {
+        return None;
+    }
+    let visit = |item| enclosing_call(item, at);
+    let arg = |arg: &'a syntax::Arg| enclosing_call(&arg.value, at);
+    match &e.kind {
+        E::Scope(_, args, children) => args
+            .iter()
+            .find_map(arg)
+            .or_else(|| children.iter().flat_map(|c| &c.args).find_map(arg))
+            .or(Some(&e.kind)),
+        E::Call(target, args) | E::Method(target, _, args) => visit(target)
+            .or_else(|| args.iter().find_map(arg))
+            .or(Some(&e.kind)),
+        E::List(items) | E::Interpolate(items) => items.iter().find_map(visit),
+        E::Map(items) => items.iter().find_map(|(_, item)| visit(item)),
+        E::Unary(_, item) | E::Property(item, ..) => visit(item),
+        E::Binary(left, _, right) | E::Index(left, right) => visit(left).or_else(|| visit(right)),
+        E::Ternary(test, yes, no) => visit(test).or_else(|| visit(yes)).or_else(|| visit(no)),
+        _ => None,
+    }
 }
 
 fn literal_type<'a>(value: &E, fence: &impl Fn(&str) -> &'a str) -> &'a str {
@@ -138,6 +171,10 @@ fn completion_site<'a>(
                         .copied()
                         .unwrap_or(Binding::Typed("any", false)),
                     (_, E::Call(target, _)) => Binding::Call(&target.kind),
+                    (_, E::Scope(target, _, children)) => Binding::Block(
+                        &target.kind,
+                        children.iter().any(|child| child.body.is_some()),
+                    ),
                     (_, literal) => Binding::Typed(literal_type(literal, &fence), false),
                 };
                 bindings.insert(name, binding);
@@ -146,7 +183,8 @@ fn completion_site<'a>(
         let contains = |body: &[Stmt]| {
             body.first().is_some_and(|s| s.start <= at) && body.last().is_some_and(|s| at < s.end)
         };
-        block = match &rest.first()?.kind {
+        let current = &rest.first()?.kind;
+        block = match current {
             S::Fn(f) if contains(&f.body) => {
                 bindings.clear(); // Functions do not capture top-level bindings.
                 for p in &f.params {
@@ -180,7 +218,31 @@ fn completion_site<'a>(
                 );
                 body
             }
-            _ => break,
+            _ => {
+                let call = match current {
+                    S::Bind { value, .. }
+                    | S::Assign { value, .. }
+                    | S::If(value, ..)
+                    | S::While(value, _)
+                    | S::For(_, value, _)
+                    | S::Expr(value)
+                    | S::Echo(value)
+                    | S::Return(Some(value)) => enclosing_call(value, at),
+                    _ => None,
+                };
+                if let Some(E::Scope(_, _, children)) = call
+                    && let Some(handler) = children
+                        .iter()
+                        .filter_map(|c| c.body.as_deref())
+                        .find(|body| contains(body))
+                {
+                    handler
+                } else if member.is_none() {
+                    return call.map(Site::Call);
+                } else {
+                    break;
+                }
+            }
         };
     }
     let (var, op) = member?;
@@ -196,6 +258,14 @@ fn completion_site<'a>(
     };
     let (ty, nullable, owner) = match binding {
         Binding::Typed(ty, nullable) => (ty, nullable, 0),
+        Binding::Block(target, handles) => {
+            let E::Name(alias) = target else { return None };
+            let graph = graph?;
+            let owner = *graph[0].imports.get(alias)?;
+            let name = if handles { "finish" } else { "block" };
+            let block = functions(&graph[owner].stmts, true).find(|f| f.name == name)?;
+            (block.result.as_deref()?, false, owner)
+        }
         Binding::Call(target) => {
             let (owner, stmts, name) = match target {
                 E::Name(name) => (0, decls, name),
@@ -288,6 +358,54 @@ fn call_args<'a>(tokens: &'a [&'a str]) -> Option<(usize, Vec<&'a [&'a str]>)> {
         }
     }
     None
+}
+
+enum BlockSite<'a> {
+    Header,
+    Fields,
+    Members(&'a [syntax::Child]),
+    Child(&'a str),
+}
+
+fn block_site(tree: &[Stmt], start: usize, body: bool) -> Option<(&str, BlockSite<'_>)> {
+    let Site::Call(call) = completion_site(tree, start, None, None)? else {
+        return None;
+    };
+    match call {
+        E::Scope(target, _, children) => {
+            let E::Name(alias) = &target.kind else {
+                return None;
+            };
+            let site = if body {
+                BlockSite::Members(children)
+            } else if let Some(child) = children.iter().find(|c| (c.start..c.end).contains(&start))
+            {
+                BlockSite::Child(&child.name)
+            } else {
+                BlockSite::Header
+            };
+            Some((alias, site))
+        }
+        E::Call(target, _) => match &target.kind {
+            E::Property(receiver, name, false) if receiver.end == target.end && name == "block" => {
+                let E::Name(alias) = &receiver.kind else {
+                    return None;
+                };
+                Some((
+                    alias,
+                    if body {
+                        BlockSite::Fields
+                    } else {
+                        BlockSite::Header
+                    },
+                ))
+            }
+            // The opening brace may not have been typed yet.
+            E::Name(alias) if !body => Some((alias, BlockSite::Header)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Value> {
@@ -432,30 +550,22 @@ pub(crate) fn complete_with(
         if negated {
             tokens.pop();
         }
-        if !matches!(tokens.last(), Some(&"(" | &"{" | &",")) {
+        let sibling = matches!(tokens.last(), Some(&")" | &"}" | &";"));
+        if !sibling && !matches!(tokens.last(), Some(&"(" | &"{" | &",")) {
             return Ok(empty);
         }
-        let Some((at, args)) = call_args(&tokens) else {
+        let Some((at, mut args)) = call_args(&tokens) else {
             return Ok(empty);
         };
-        // A block accepts only explicit labels, even for boolean parameters.
-        // Resolve its alias against the same checked graph as a dotted call.
         let block = tokens[at] == "{";
-        let qualified;
-        let target = if block {
-            let Some((&alias, before)) = tokens[..at].split_last() else {
-                return Ok(empty);
-            };
-            if negated || matches!(before.last(), Some(&"." | &"?." | &"->")) {
-                return Ok(empty);
-            }
-            qualified = [alias, ".", "block"];
-            qualified.as_slice()
-        } else {
-            &tokens[..at]
-        };
+        if block && negated || sibling && !block {
+            return Ok(empty);
+        }
+        let target = &tokens[..at];
         let graph;
+        let mut members = None;
         let params = match target {
+            [.., "." | "?." | "->", _] if block => return Ok(empty),
             [.., "." | "?." | "->", _, "->", _] => return Ok(empty),
             [.., receiver, "->", name] => {
                 let Some(tree) = member_tree(s, start, &tokens) else {
@@ -492,9 +602,89 @@ pub(crate) fn complete_with(
                     .find(|f| f.name == *name)
                     .map(|f| f.params.as_slice())
             }
-            [.., name] => functions(&decls, false)
-                .find(|f| f.name == *name)
-                .map(|f| f.params.as_slice()),
+            [.., name] => {
+                // Ask the parser which block owns the caret. Preserve later
+                // imports for the lock check whenever the full buffer parses.
+                let hole = if sibling {
+                    "_()"
+                } else if block {
+                    "_: null"
+                } else {
+                    "_"
+                };
+                let tree = syntax::parse(s)
+                    .ok()
+                    .or_else(|| recover(&s[..start], &tokens, hole));
+                let site = tree.as_deref().and_then(|t| block_site(t, start, block));
+                let local = functions(&decls, false).find(|f| f.name == *name);
+                if !block && local.is_some() && !matches!(site, Some((_, BlockSite::Child(_)))) {
+                    local.map(|f| f.params.as_slice())
+                } else {
+                    let Some((alias, site)) = site else {
+                        return Ok(empty);
+                    };
+                    let Some(g) = project(tree.as_deref().unwrap()) else {
+                        return Ok(empty);
+                    };
+                    graph = g;
+                    let Some(&owner) = graph[0].imports.get(alias) else {
+                        return Ok(empty);
+                    };
+                    let library = &graph[owner].stmts;
+                    let Some(init) = functions(library, true).find(|f| f.name == "block") else {
+                        return Ok(empty);
+                    };
+                    let scoped = init
+                        .result
+                        .as_deref()
+                        .filter(|ty| !ty.ends_with('?'))
+                        .and_then(|ty| compiler::declaration(&graph, owner, ty))
+                        .is_some_and(|d| d.export && d.base == "interface");
+                    match site {
+                        BlockSite::Header => Some(init.params.as_slice()),
+                        BlockSite::Child(child) => functions(library, true)
+                            .find(|f| scoped && f.name == child && compiler::scope_child(init, f))
+                            .map(|f| &f.params[1..]),
+                        BlockSite::Members(children) => {
+                            if !scoped
+                                || children.iter().any(|c| c.start < start && start < c.end)
+                                || sibling
+                                    && *tokens.last().unwrap() != ";"
+                                    && !children
+                                        .iter()
+                                        .rev()
+                                        .find(|c| c.end <= start)
+                                        .is_some_and(|c| s[c.end..start].contains('\n'))
+                            {
+                                return Ok(empty);
+                            }
+                            members = Some((library, init));
+                            Some(&[][..])
+                        }
+                        BlockSite::Fields => {
+                            if sibling {
+                                return Ok(empty);
+                            }
+                            if *name == ")" {
+                                let Some((open, mut header)) = call_args(&target[..at - 1]) else {
+                                    return Ok(empty);
+                                };
+                                if open == 0 || target[open - 1] != alias {
+                                    return Ok(empty);
+                                }
+                                header.append(&mut args);
+                                args = header;
+                            } else if *name != alias {
+                                return Ok(empty);
+                            }
+                            if scoped && tokens.len() == at + 1 && !after.starts_with(':') {
+                                members = Some((library, init));
+                            }
+                            Some(init.params.as_slice())
+                        }
+                    }
+                }
+            }
             _ => return Ok(empty),
         };
         let Some(params) = params else {
@@ -531,6 +721,11 @@ pub(crate) fn complete_with(
                         ": "
                     },
                 )
+            }
+        }
+        if let Some((library, init)) = members {
+            for child in functions(library, true).filter(|f| compiler::scope_child(init, f)) {
+                offer(&child.name, parens);
             }
         }
     }

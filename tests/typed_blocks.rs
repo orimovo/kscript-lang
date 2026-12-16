@@ -241,3 +241,110 @@ fn a_block_cannot_lend_a_dependencies_host_grant() {
     p.invoke("run", &["--locked"], "KS_GRANT");
     assert!(!p.standalone("denied").status.success());
 }
+
+const MENU: &str = r#"
+export interface Menu { active: string, allowed: bool, found: bool }
+export fn block(active: string = "home", with: bool = true): Menu {
+    return {active: active, allowed: with, found: false}
+}
+export fn page(self: Menu, path: string): Menu {
+    return {active: self.active, allowed: self.allowed, found: self.active === path}
+}
+export fn matches(self: Menu): bool => self.allowed and self.found
+export fn handle(self: Menu, value: string): string => "selected " + value
+export fn finish(self: Menu): string => self.allowed ? "absent" : "denied"
+fn hidden(self: Menu): Menu => self
+export fn other(value: Menu): Menu => value
+export fn wrong(self: Menu): bool => true
+"#;
+
+#[test]
+fn imported_scope_evaluates_only_selected_body_and_returns_locally() {
+    let p = Project::new();
+    p.put("badge.kscript", MENU);
+    p.main(
+        r#"
+fn fail(): string { assert(false); return "never" }
+fn test(ok: bool): string {
+    var calls = 0
+    let result = tag(with: ok) {
+        page(path: "absent") { return fail() }
+        page("home") {
+            let title = "Home"
+            calls += 1
+            if ok { return title }
+            return fail()
+        }
+        page("home") { return fail() }
+    }
+    assert(calls == (ok ? 1 : 0))
+    return result + "!"
+}
+echo test(true)
+echo test(false)
+echo tag { page("away") { return fail() } }
+echo tag {
+    page("home") {
+        return tag { page("home") { return "nested" } }
+    }
+    page(fail()) { return fail() }
+}
+if test(true) == "selected Home!" { echo "ok" }
+"#,
+    );
+    p.invoke("lock", &[], "");
+    let expected = "selected Home!\ndenied!\nabsent\nselected selected nested\nok";
+    assert_eq!(p.invoke("run", &["--locked"], "")["output"], expected);
+    let output = p.standalone("scoped");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+}
+
+#[test]
+fn block_headers_share_binding_and_member_signatures_are_checked() {
+    let p = Project::new();
+    p.main("echo tag(title: 'x') { times: 3 }.title");
+    assert_eq!(p.invoke("run", &[], "")["output"], "xxx");
+    p.main("tag(title: 'x') { title: 'y' }");
+    p.invoke("check", &[], "KS_DUPLICATE");
+    p.put("badge.kscript", MENU);
+    for (source, error) in [
+        ("tag { hidden() }", "KS_PRIVATE"),
+        ("tag { unknown() }", "KS_CALL"),
+        ("tag { wrong() }", "KS_SIGNATURE"),
+        ("tag { other() }", "KS_SIGNATURE"),
+        ("tag { finish() }", "KS_SIGNATURE"),
+        ("tag(with: 7) { page('a') { return 'a' } }", "KS_TYPE"),
+        ("tag { page(where: 'a') { return 'a' } }", "KS_LABEL"),
+        ("tag { page(1) { return 'a' } }", "KS_TYPE"),
+        ("tag { page() { return 'a' } }", "KS_MISSING"),
+        ("tag { page('a') }", "KS_SIGNATURE"),
+        ("tag { page('a') { return 42 } }", "KS_TYPE"),
+        ("tag { page('a') { if true { return 'x' } } }", "KS_RETURN"),
+        (
+            "while false { echo tag { page('a') { break; return 'a' } } }",
+            "KS_LOOP",
+        ),
+        ("tag { page('a') { return 'x' }\nassert(true) }", "KS_CALL"),
+        ("tag { page('a') { return 'x' }\nwith: false }", "KS_SYNTAX"),
+    ] {
+        p.main(source);
+        let diag = p.invoke("check", &[], error);
+        if source.contains("unknown") {
+            assert_eq!(
+                diag["start"],
+                IMPORT.len() + source.find("unknown").unwrap()
+            );
+            assert_eq!(
+                diag["end"],
+                IMPORT.len() + source.find("unknown").unwrap() + 7
+            );
+        }
+    }
+    p.put(
+        "badge.kscript",
+        &MENU.replace("matches(self: Menu)", "matches(self: Menu, x: bool)"),
+    );
+    p.main("tag { page('x') { return 'x' } }");
+    p.invoke("check", &[], "KS_SIGNATURE");
+}

@@ -108,7 +108,17 @@ pub enum E {
     Property(Box<Expr>, String, bool), // optional access
     Method(Box<Expr>, String, Vec<Arg>),
     Call(Box<Expr>, Vec<Arg>),
+    Scope(Box<Expr>, Vec<Arg>, Vec<Child>),
     Index(Box<Expr>, Box<Expr>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Child {
+    pub name: String,
+    pub args: Vec<Arg>,
+    pub body: Option<Vec<Stmt>>,
+    pub start: usize,
+    pub end: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -334,6 +344,7 @@ struct Parser<'a> {
     at: usize,
     depth: usize,
     height: usize,
+    condition: bool,
 }
 impl<'a> Parser<'a> {
     fn new(source: &'a str, start: usize, depth: usize) -> Result<Self> {
@@ -365,6 +376,7 @@ impl<'a> Parser<'a> {
             at: 0,
             depth,
             height: 0,
+            condition: false,
         })
     }
     fn peek(&self) -> Token<'a> {
@@ -456,6 +468,14 @@ impl<'a> Parser<'a> {
         self.need("}")?;
         Ok(body)
     }
+    // A brace after a condition or iterable belongs to the statement,
+    // even when its first statement is an ordinary function call.
+    fn condition(&mut self) -> Result<Expr> {
+        let outer = std::mem::replace(&mut self.condition, true);
+        let result = self.expr(0);
+        self.condition = outer;
+        result
+    }
     fn statement(&mut self, top: bool) -> Result<Stmt> {
         self.enter()?;
         let start = self.peek().start;
@@ -474,7 +494,7 @@ impl<'a> Parser<'a> {
             }
             "if" => {
                 self.bump();
-                let test = self.expr(0)?;
+                let test = self.condition()?;
                 let yes = self.block()?;
                 let no = if self.take("else") {
                     if self.text() == "if" {
@@ -489,13 +509,13 @@ impl<'a> Parser<'a> {
             }
             "while" => {
                 self.bump();
-                S::While(self.expr(0)?, self.block()?)
+                S::While(self.condition()?, self.block()?)
             }
             "for" => {
                 self.bump();
                 let name = self.name()?;
                 self.need("in")?;
-                S::For(name, self.expr(0)?, self.block()?)
+                S::For(name, self.condition()?, self.block()?)
             }
             "break" => {
                 self.bump();
@@ -1002,26 +1022,67 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let name = E::Name(self.name()?);
-                // A statement body never starts with "label:". Requiring a
-                // first field leaves even empty if/while/for bodies alone.
-                if self.text() != "{" || self.peek().newline || self.ahead(2) != ":" {
+                if !self.import_body() {
                     return Ok(name);
                 }
-                // Lower directly to alias.block(label: value). The implicit
-                // property shares the alias span: no invented source offsets.
-                let at_alias = |kind| {
+                self.import_block(
                     Box::new(Expr {
-                        kind,
+                        kind: name,
                         start: t.start,
                         end: t.end,
-                    })
-                };
-                let target = at_alias(E::Property(at_alias(name), "block".into(), false));
-                let args = self.args(true)?;
-                self.height = self.height.max(2);
-                Ok(E::Call(target, args))
+                    }),
+                    vec![],
+                )
             }
         }
+    }
+
+    fn import_body(&self) -> bool {
+        self.text() == "{" && !self.peek().newline && (!self.condition || self.ahead(2) == ":")
+    }
+
+    fn import_block(&mut self, alias: Box<Expr>, mut args: Vec<Arg>) -> Result<E> {
+        self.height = self.height.max(2);
+        if self.ahead(2) != "(" || self.ahead(1) == "}" {
+            // Fields following a parameter list participate in the same call.
+            let target = Box::new(Expr {
+                start: alias.start,
+                end: alias.end,
+                kind: E::Property(alias, "block".into(), false),
+            });
+            let fields = self.args(true)?;
+            if args.is_empty() {
+                args = fields;
+            } else {
+                args.extend(fields);
+            }
+            return Ok(E::Call(target, args));
+        }
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let mut children = vec![];
+        while self.text() != "}" {
+            self.tokens[self.at].statement = true;
+            let start = self.peek().start;
+            let name = self.name()?;
+            let args = self.args(false)?;
+            let body = (self.text() == "{").then(|| self.block()).transpose()?;
+            children.push(Child {
+                name,
+                args,
+                body,
+                start,
+                end: self.end(),
+            });
+            if !self.take(";") && !self.peek().newline && self.text() != "}" {
+                return Err(self
+                    .peek()
+                    .error("Expected a newline or ; after a block member"));
+            }
+        }
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        Ok(E::Scope(alias, args, children))
     }
 
     fn list_items(&mut self) -> Result<Vec<Expr>> {
@@ -1109,7 +1170,14 @@ impl<'a> Parser<'a> {
             }
             let left = Box::new(node);
             let kind = match op {
-                "(" => E::Call(left, self.args(false)?),
+                "(" => {
+                    let args = self.args(false)?;
+                    if matches!(left.kind, E::Name(_)) && self.import_body() {
+                        self.import_block(left, args)?
+                    } else {
+                        E::Call(left, args)
+                    }
+                }
                 "[" => {
                     self.tokens[self.at].left = true;
                     self.bump();

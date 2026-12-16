@@ -1,0 +1,254 @@
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf, process::Command};
+
+const IMPORT: &str = "import './setup.kscript' as config\n";
+const LIB: &str = "export interface Setup { title: string, active: bool }
+export fn block(name: string = '', active: bool = false, (left: string | right: string)?): Setup => {title: name, active: active}
+export fn enable(self: Setup, value: bool, note: string = ''): Setup => self
+export fn set(self: Setup, title: string): Setup => self
+export fn inspect(self: Setup): string => self.title
+export fn create(value: Setup): Setup => value
+fn hidden(self: Setup): Setup => self
+export fn other(self: string): string => self";
+
+const ROUTES: &str = "export interface Routes { path: string }
+export fn block(with: string = ''): Routes => {path: with}
+export fn get(self: Routes, path: string): Routes => self
+export fn matches(self: Routes): bool => true
+export fn handle(self: Routes, value: string): bool => true
+export fn finish(self: Routes): bool => false";
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(library: &str) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "ks-block-editor-{}-{:?}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("setup.kscript"), library).unwrap();
+        Self(root)
+    }
+
+    fn complete(&self, marked: &str) -> Value {
+        let (before, after) = marked.split_once('▏').unwrap();
+        fs::write(
+            self.0.join("main.kscript"),
+            format!("{IMPORT}{before}{after}"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args([
+                "complete",
+                "main.kscript",
+                &(IMPORT.len() + before.len()).to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"].take()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn header_body_and_children_use_their_own_signatures() {
+    let p = Project::new(LIB);
+    for (source, expected) in [
+        ("config(na▏", json!(["name: "])),
+        ("config(name: 'x', a▏) {}", json!(["active"])),
+        (
+            "config(name: 'x', left: 'y') { ▏",
+            json!(["active: ", "enable()", "set()"]),
+        ),
+        (
+            "config('x') { active: true, ▏",
+            json!(["left: ", "right: "]),
+        ),
+        ("config { enable(▏", json!(["value", "note: "])),
+        ("config { enable(true, ▏", json!(["note: "])),
+        ("config { enable(not ▏", json!(["value"])),
+        ("config { enable(true); ▏", json!(["enable()", "set()"])),
+        ("config { enable(true)\ns▏", json!(["set()"])),
+        ("let x = config { enable(true) }\nx.ac▏", json!(["active"])),
+        (
+            "let x = config(name: 'x') { enable(true) }\nx->ins▏",
+            json!(["inspect()"]),
+        ),
+        ("fn enable(local: string) {}\nenable(▏", json!(["local: "])),
+        (
+            "fn enable(local: string) {}\nconfig { enable(▏",
+            json!(["value", "note: "]),
+        ),
+        (
+            "fn label(prefix: string) {}\nconfig { set(title: label(▏",
+            json!(["prefix: "]),
+        ),
+        ("config.create(▏", json!(["value: "])),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
+    let prefix = "config(name: 'é') { ";
+    let start = IMPORT.len() + prefix.len();
+    assert_eq!(
+        p.complete(&format!("{prefix}en▏錯(true) }}")),
+        json!({"items":["enable"],"start":start,"end":start+"en錯".len()})
+    );
+}
+
+#[test]
+fn child_suggestions_stop_at_expression_and_statement_boundaries() {
+    let p = Project::new(LIB);
+    for source in [
+        "config { hidden(▏",
+        "config { inspect(▏",
+        "config { create(▏",
+        "config { other(▏",
+        "config { name: en▏",
+        "config { name: 'en▏",
+        "config { // en▏",
+        "config { name: { en▏",
+        "config { name: 'x', en▏",
+        "config { enable(true) en▏ }",
+        "config { enable(true), en▏",
+        "config { enable(value: en▏",
+        "config { enable([1, en▏",
+        "if config { en▏",
+        "while config { en▏",
+        "for x in config { en▏",
+        "config\n{ en▏",
+        "unknown { en▏",
+        "config.block() { en▏",
+        "config.block { na▏",
+    ] {
+        assert_eq!(p.complete(source)["items"], json!([]), "{source}");
+    }
+}
+
+#[test]
+fn handler_scopes_preserve_outer_bindings_and_hide_sibling_locals() {
+    let p = Project::new(ROUTES);
+    for (source, expected) in [
+        ("config(wi▏", json!(["with: "])),
+        ("config(with: 'x') { ▏", json!(["get()"])),
+        ("config { get(pa▏", json!(["path: "])),
+        ("config { get('/') { return 'ok' }\n▏", json!(["get()"])),
+        ("config { get('/') { ge▏", json!([])),
+        (
+            "config { get('/') { let a = @Joan; return a.na▏",
+            json!(["name"]),
+        ),
+        (
+            "let a = @Joan\nconfig { get('/') { return a.na▏",
+            json!(["name"]),
+        ),
+        (
+            "config { get('/') { let a = @Joan; return a.name }; get('/b') { return a.na▏",
+            json!([]),
+        ),
+        (
+            "let result = config { get('/') { return 'ok' } }\nresult.pa▏",
+            json!([]),
+        ),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn scoped_navigation_resolves_only_eligible_exports() {
+    use std::{io::Write, process::Stdio};
+    let project = Project::new(LIB);
+    let path = project
+        .0
+        .to_str()
+        .unwrap()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/")
+        .replace(' ', "%20");
+    let base = format!("file:///{}", path.trim_start_matches('/'));
+    let uri = format!("{base}/main.kscript");
+    let lib = format!("{base}/setup.kscript");
+    let main = format!("{IMPORT}config(name: 'x') {{ enable(true) }}");
+    fs::write(project.0.join("main.kscript"), &main).unwrap();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(["lsp", "--workspace"])
+        .arg(&project.0)
+        .args(["--env", "dev"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let at =
+        |character| json!({"textDocument":{"uri":uri},"position":{"line":1,"character":character}});
+    for mut message in [
+        json!({"id":0,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"kscript","text":main}}}),
+        json!({"id":1,"method":"textDocument/definition","params":at(2)}),
+        json!({"id":2,"method":"textDocument/definition","params":at(22)}),
+        json!({"id":3,"method":"textDocument/references","params":at(22)}),
+        json!({"id":4,"method":"textDocument/completion","params":at(22)}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":format!("{IMPORT}config {{ inspect() }}")} ]}}),
+        json!({"id":5,"method":"textDocument/definition","params":at(11)}),
+        json!({"id":6,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ] {
+        message["jsonrpc"] = json!("2.0");
+        let body = message.to_string();
+        write!(
+            server.stdin.as_mut().unwrap(),
+            "Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    }
+    let output = server.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let mut bytes = output.stdout.as_slice();
+    let mut replies = std::collections::HashMap::new();
+    while !bytes.is_empty() {
+        let end = bytes.windows(4).position(|s| s == b"\r\n\r\n").unwrap();
+        let len: usize = std::str::from_utf8(&bytes[..end])
+            .unwrap()
+            .strip_prefix("Content-Length: ")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let (body, rest) = bytes[end + 4..].split_at(len);
+        bytes = rest;
+        let response: Value = serde_json::from_slice(body).unwrap();
+        if let Some(id) = response["id"].as_u64() {
+            replies.insert(id, response);
+        }
+    }
+    if replies[&0]["result"]["capabilities"]["definitionProvider"] != true {
+        return; // The oldest catalogue only supports completion and diagnostics.
+    }
+    for id in [1, 2] {
+        assert_eq!(replies[&id]["result"]["uri"], lib, "{replies:?}");
+        assert_eq!(
+            replies[&id]["result"]["range"]["start"],
+            json!({"line":id,"character":10})
+        );
+    }
+    assert_eq!(replies[&3]["result"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        replies[&4]["result"]["items"][0]["textEdit"]["newText"],
+        "enable"
+    );
+    assert_eq!(replies[&5]["result"], Value::Null);
+    assert!(replies[&5].get("error").is_none(), "{}", replies[&5]);
+}

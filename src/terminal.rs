@@ -111,6 +111,29 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         }
         "emit-rust" => print!("{}", value["source"].as_str().unwrap_or_default()),
         "bench" => println!("Median  {} ns over 9 runs", value["medianNs"]),
+        #[cfg(feature = "ide")]
+        name if args.get(1).is_some_and(|arg| arg == "--list") && value["targets"].is_array() => {
+            println!("{} targets", clean(name));
+            for entry in value["targets"].as_array().unwrap() {
+                let field = |key: &str| entry[key].as_str().map(clean).unwrap_or_default();
+                println!(
+                    "  {:<20} {:<28} {}",
+                    field("name"),
+                    field("provider"),
+                    field("file")
+                );
+            }
+            if let Some(provider) = value["selector"].as_str() {
+                println!(
+                    "  {} uses an explicit selector. Supply the target name.",
+                    clean(provider)
+                );
+            }
+        }
+        #[cfg(feature = "ide")]
+        name if args.get(1).is_some_and(|arg| arg == "--lock") && value["locked"] == true => {
+            println!("Locked inputs for {}", clean(name))
+        }
         _ => println!("{value:#}"),
     }
 }

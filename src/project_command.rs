@@ -2,15 +2,17 @@
 //! Only explicit CLI grants can send that plan to a child process.
 use super::*;
 use crate::{compiler, values::Val};
+#[path = "command_registry.rs"]
+mod registry;
 
 pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> {
-    let root = Path::new(".");
+    let root = &env::current_dir().map_err(|_| denied())?;
     if !has_manifest(root)? {
         return Ok(None);
     }
-    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let app = Rc::new(Package::load(root.to_owned(), None, PathBuf::new())?);
     let omit = app.selection(false)?;
-    let mut selected = None;
+    let mut selected = BTreeMap::new();
     let mut budget = MAX_BYTES;
     for (name, dep) in &app.dependencies {
         let (Some(pin), Some(path)) = (&dep.pin, &dep.path) else {
@@ -35,16 +37,20 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         if data["name"] != *name || !command_spec(spec) {
             return Err(manifest_error());
         }
-        if selected.replace((name, spec.clone())).is_some() {
-            return Err(error(
-                "KS_COMMAND_CONFLICT",
-                "Multiple selected libraries declare this command",
-            ));
-        }
+        selected.insert(name.clone(), spec.clone());
     }
-    let Some((package, spec)) = selected else {
+    let Some(spec) = selected.values().next() else {
         return Ok(None);
     };
+    if selected
+        .values()
+        .any(|item| item["file"] != spec["file"] || item["option"] != spec["option"])
+    {
+        return Err(error(
+            "KS_COMMAND_CONFLICT",
+            "Selected libraries disagree on command input",
+        ));
+    }
     if env::var_os("KSCRIPT_ENV").is_some() && crate::environment(&mut vec![])? == "prod" {
         return Err(error(
             "KS_TOOL_ENVIRONMENT",
@@ -62,40 +68,21 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
             "An installed tool also declares this command",
         ));
     }
-    let field = |key: &str| spec[key].as_str().ok_or_else(manifest_error);
-    let opts = Options::parse(args, field("option")?)?;
-    let entry = Path::new(field("file")?);
-    if !entry.try_exists().map_err(|_| denied())? {
-        return Err(error(
-            "KS_INPUT",
-            &format!(
-                "Define export fn {} in {} and import {package}",
-                field("export")?,
-                entry.display()
-            ),
-        ));
+    let option = spec["option"].as_str().ok_or_else(manifest_error)?;
+    let opts = Options::parse(args, option)?;
+    let registry = registry::Registry::discover(&app, &omit, &selected)?;
+    if opts.list {
+        return Ok(Some(registry.list(command)));
     }
-    let graph = load(entry, true)?;
-    lock(&graph, false, opts.executable.is_some())?;
-    let owner = graph[0]
-        .imports
-        .values()
-        .copied()
-        .find(|&i| {
-            graph[i]
-                .manifest
-                .as_ref()
-                .is_some_and(|m| m["name"] == *package)
-        })
-        .ok_or_else(|| {
-            error(
-                "KS_IMPORT",
-                "The command input must directly import its library",
-            )
-        })?;
-    let program = compiler::compile_command(&graph, owner, field("export")?, field("handler")?)?;
+    if opts.write {
+        registry.verify(command, true, false)?;
+        return Ok(Some(json!({"command":command,"locked":true})));
+    }
+    let (selector, target) = registry.select(opts.selector, option)?;
+    registry.verify(command, false, opts.executable.is_some())?;
+    let program = registry.compile(target)?;
     let result = program
-        .call_export(vec![Val::Str(opts.selector.to_owned().into())])
+        .call_export(vec![Val::Str(selector.to_owned().into())])
         .and_then(|val| stdio::to_json(&val))
         .map_err(|code| error(&code, "The project or library rejected this command input"))?;
     if let Some(executable) = opts.executable {
@@ -105,7 +92,9 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
 }
 
 struct Options<'a> {
-    selector: &'a str,
+    selector: Option<&'a str>,
+    list: bool,
+    write: bool,
     executable: Option<&'a str>,
     pass: BTreeSet<&'a str>,
 }
@@ -115,10 +104,23 @@ impl<'a> Options<'a> {
         let usage = || {
             error(
                 "KS_COMMAND_USAGE",
-                &format!("Use {option} NAME with --plan or --exec ABSOLUTE_FILE [--pass-env KEY]"),
+                &format!(
+                    "Use --list, --lock, or {option} NAME with --plan or --exec ABSOLUTE_FILE [--pass-env KEY]"
+                ),
             )
         };
+        let list = args == ["--list"];
+        let write = args == ["--lock"];
         let mut args = args.iter().map(String::as_str);
+        if list || write {
+            return Ok(Self {
+                list,
+                write,
+                selector: None,
+                executable: None,
+                pass: BTreeSet::new(),
+            });
+        }
         let mut selector = None;
         let mut plan = false;
         let mut executable = None;
@@ -130,7 +132,10 @@ impl<'a> Options<'a> {
                     executable = Some(args.next().ok_or_else(usage)?)
                 }
                 "--pass-env" if pass.insert(args.next().ok_or_else(usage)?) => {}
-                s if selector.is_none() && s == option => selector = args.next(),
+                s if selector.is_none() && s == option => {
+                    selector = Some(args.next().ok_or_else(usage)?)
+                }
+                s if selector.is_none() && identifier_part(s) => selector = Some(s),
                 s if selector.is_none() => {
                     selector = Some(
                         s.strip_prefix(option)
@@ -144,11 +149,13 @@ impl<'a> Options<'a> {
         if (plan && executable.is_some()) || (executable.is_none() && !pass.is_empty()) {
             return Err(usage());
         }
-        let selector = selector
-            .filter(|s| s.len() <= 128 && identifier_part(s))
-            .ok_or_else(usage)?;
+        if selector.is_some_and(|s| s.len() > 128 || !identifier_part(s)) {
+            return Err(usage());
+        }
         Ok(Self {
             selector,
+            list,
+            write,
             executable,
             pass,
         })

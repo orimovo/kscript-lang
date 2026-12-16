@@ -517,3 +517,145 @@ fn only_selected_dev_commands_may_share_other_dev_commands() {
     fs::write(&manifest, app.to_string()).unwrap();
     assert_eq!(p.invoke(&["lib", "get"], false), "KS_IMPORT");
 }
+
+fn add_planner(p: &Project, name: &str) {
+    let folder = p.0.join(name);
+    fs::create_dir_all(folder.join("src")).unwrap();
+    let manifest = json!({"schemaVersion":1,"name":format!("acme/{name}"),"version":"1.0.0","kind":"library",
+        "exports":{".":"src/index.kscript"},"commands":{"deploy":{"option":"--env","file":"environments.kscript","export":"environment","handler":"deploy"}}});
+    fs::write(folder.join("kscript.json"), manifest.to_string()).unwrap();
+    fs::write(
+        folder.join("src/index.kscript"),
+        format!(
+            r#"
+export interface Environment {{ name: string }}
+export fn block(name: string, fail: bool = false): Environment {{
+    assert(not fail)
+    return {{name: name}}
+}}
+export fn validate(self: Environment, expected: string): Environment {{
+    assert(self.name == expected)
+    return self
+}}
+export fn deploy(name: string, target: Environment): map {{
+    assert(name == target.name)
+    return {{program: "{name}", args: [name], input: "", required: []}}
+}}
+"#
+        ),
+    )
+    .unwrap();
+    p.invoke(&["lib", "add", &format!("./{name}")], true);
+}
+
+#[test]
+fn command_blocks_route_across_project_files_without_running_siblings() {
+    let p = Project::new("command-registrations");
+    add_planner(&p, "cloud");
+    add_planner(&p, "machine");
+    let dir = p.0.join("environments");
+    fs::create_dir(&dir).unwrap();
+    let root = p.0.join("environments.kscript");
+    let stage = dir.join("staging.kscript");
+    fs::write(
+        &root,
+        "import 'acme/cloud' as cloud\ncloud { name: 'live', fail: true }",
+    )
+    .unwrap();
+    fs::write(
+        &stage,
+        "import 'acme/machine' as environment\nenvironment(name: 'staging') { validate(expected: 'staging') }",
+    )
+    .unwrap();
+    let list = p.invoke(&["deploy", "--list"], true);
+    assert_eq!(list["targets"][0]["name"], "live");
+    assert_eq!(list["targets"][1]["provider"], "acme/machine");
+    assert_eq!(
+        p.invoke(&["deploy", "--plan"], false),
+        "KS_COMMAND_AMBIGUOUS"
+    );
+    assert_eq!(
+        p.invoke(&["deploy", "--env=unknown"], false),
+        "KS_COMMAND_TARGET"
+    );
+    assert_eq!(
+        p.invoke(&["deploy", "--env", "staging", "--plan"], true)["program"],
+        "machine"
+    );
+    assert_eq!(p.invoke(&["deploy", "live"], false), "KS_ASSERT");
+    assert_eq!(
+        p.invoke(&["deploy", "staging", "--exec", "machine"], false),
+        "KS_LOCK_MISSING"
+    );
+    p.invoke(&["deploy", "--lock"], true);
+    assert!(p.0.join("kscript.command-deploy.lock").is_file());
+    assert_eq!(
+        p.invoke(&["deploy", "staging"], true)["args"],
+        json!(["staging"])
+    );
+    fs::write(
+        &stage,
+        "import 'acme/machine' as environment\nenvironment { name: 'staging', fail: false }",
+    )
+    .unwrap();
+    assert_eq!(p.invoke(&["deploy", "staging"], false), "KS_LOCK_DRIFT");
+    p.invoke(&["deploy", "--lock"], true);
+    fs::remove_file(&root).unwrap();
+    assert_eq!(p.invoke(&["deploy"], false), "KS_LOCK_DRIFT");
+    p.invoke(&["deploy", "--lock"], true);
+    assert_eq!(p.invoke(&["deploy"], true)["program"], "machine");
+    fs::write(
+        &root,
+        "import 'acme/cloud' as cloud\ncloud { name: 'staging' }",
+    )
+    .unwrap();
+    assert_eq!(
+        p.invoke(&["deploy", "--list"], false),
+        "KS_COMMAND_CONFLICT"
+    );
+}
+
+#[test]
+fn discovery_checks_direct_imports_literals_types_effects_and_boundaries() {
+    let p = Project::new("registration-policy");
+    add_planner(&p, "cloud");
+    let entry = p.0.join("environments.kscript");
+    let prefix = "import 'acme/cloud' as environment\n";
+    for (source, code) in [
+        ("environment {name: 'bad/name'}", "KS_COMMAND_TARGET"),
+        ("environment {name: 'bad' + 'name'}", "KS_COMMAND_TARGET"),
+        ("environment {name: 'bad', fail: 'wrong'}", "KS_TYPE"),
+        ("environment {name: 'bad'}\necho 'no'", "KS_MODULE_BODY"),
+        (
+            "environment {name: 'bad'}\nfn leak() { echo 'no' }",
+            "KS_OUTPUT",
+        ),
+        (
+            "environment {name: 'x'}\nenvironment {name: 'x'}",
+            "KS_COMMAND_CONFLICT",
+        ),
+        (
+            "environment {name: 'x'}\nexport fn environment(name: string): map => {}",
+            "KS_COMMAND_CONFLICT",
+        ),
+    ] {
+        fs::write(&entry, format!("{prefix}{source}")).unwrap();
+        assert_eq!(p.invoke(&["deploy", "--lock"], false), code, "{source}");
+    }
+    fs::remove_file(entry).unwrap();
+    let dir = p.0.join("environments");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("kscript.json"), "{}").unwrap();
+    fs::write(
+        dir.join("demo.kscript"),
+        format!("{prefix}environment {{name: 'demo'}}"),
+    )
+    .unwrap();
+    assert_eq!(p.invoke(&["deploy", "--list"], false), "KS_IMPORT_PATH");
+    #[cfg(unix)]
+    {
+        fs::remove_file(dir.join("kscript.json")).unwrap();
+        std::os::unix::fs::symlink(dir.join("demo.kscript"), dir.join("link.kscript")).unwrap();
+        assert_eq!(p.invoke(&["deploy", "--list"], false), "KS_IMPORT_PATH");
+    }
+}
