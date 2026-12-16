@@ -1,19 +1,20 @@
 # Language contradictions
 
-Places where the language disagrees with itself or with its documentation. Every row was reproduced with the CLI built from this branch on 16 December 2026 (macOS arm64). Each proposal is **open** until a maintainer accepts it. None is implemented here unless the row says so.
+Places where the language disagreed with itself or with its documentation. Every row was reproduced with the CLI on 16 December 2026 (macOS arm64). The maintainer accepted the first-listed proposal of every row, including the ⚠️ behaviour changes. The tables below keep the original evidence, which shows the behaviour **before** the fix. The owning chapters describe the current rules.
 
 - **Evidence** shows `input` → result. A code such as `KS_SYNTAX` is the diagnostic returned.
-- ⚠️ marks a proposal that changes the behaviour of programs that run today.
-- Reproduce a row by saving the input as `main.kscript` and running `kscript main.kscript`.
+- ⚠️ marks a fix that changes the behaviour of programs that ran before.
 
-## Decide first
+## Resolution
 
-| Priority | Rows | Why |
+Regressions live in [language](../tests/language.rs) and [methods](../tests/methods.rs) unless noted. Rules live in the [language chapter](language.md) and [native types](native-types.md).
+
+| Rows | Status | Still open |
 | --- | --- | --- |
-| 1 | [1, 2](#documented-but-not-implemented) | The first example in the language chapter does not parse |
-| 2 | [22, 23, 24](#errors-and-handlers) | Error handling changes meaning with a capital letter or a line break |
-| 3 | [4, 5, 6](#values-and-operators) | Equal-looking values compare or print differently |
-| 4 | [27](#names-and-declarations) | A naming rule the grammar depends on is not enforced |
+| 1, 3–21, 23, 25, 26, 28–33 | ✅ Fixed as proposed | — |
+| 2 | ⚠️ Partial. A `fn` value or declared name works as a callback, as `let g = double` and when called | Storing a function in a list or map, returning it, `var` and passing it to a user function still report `KS_CALL`. This needs a runtime function value |
+| 22, 27 | ✅ Fixed. `kscript check` reports `KS_CATCH` and `KS_NAMING` warnings and a lowercase type name is an error | The editor shows the error but not the warnings until the `kscript/lsp` library publishes warning severity |
+| 24 | ✅ Every fatal code is listed in the [fatal failures table](language.md#fatal-failures) | Whether arithmetic and index faults become catchable types |
 
 ## Documented but not implemented
 

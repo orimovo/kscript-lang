@@ -1,6 +1,19 @@
 # KScript implementation progress
 
-**16 December · audit fixes and language contradictions (unreleased).** A full-language audit fixed the defects below and recorded 33 open [language contradictions](docs/contradictions.md) with proposals. Run `cargo test --locked --no-fail-fast` and the feature run in [CI](.github/workflows/ci.yml).
+**16 December · language contradictions resolved (unreleased).** All 33 rows of the [contradictions chapter](docs/contradictions.md#resolution) take the first-listed proposal. Row 2 is partial and rows 22, 24 and 27 keep one open item each, as listed there. Run `cargo test --locked --no-fail-fast`, `cargo test --locked --features fmt --test formatter` and `python3 -B tools/check.py`.
+
+| Area | Verified change | Regression |
+| --- | --- | --- |
+| Lists and functions | `filter`, `map`, `sortBy` and `count(f)` take `fn` values, declared names and `.name` shorthand. The selection pipeline runs | [language](tests/language.rs), [methods](tests/methods.rs) |
+| Syntax ⚠️ | `&&`, `\|\|` and `!` are rejected and `kscript fmt` rewrites them. `fn` keeps `=>` on the header line. `catch` and `finally` are reserved. `if … else` is an expression and `else if` chains are flat | [language](tests/language.rs), [formatter](tests/formatter.rs) |
+| Strings and loops ⚠️ | `\{` and `\u{…}` escapes. `for` iterates map keys, characters and `key, value` pairs. A reversed range is empty; count down with `by -1` | [language](tests/language.rs) |
+| Values ⚠️ | Floats print `3.0` and rounding returns `int`. Money prints `GBP19.99`. Lists compare elements like scalars. `string + number` is `KS_OPERATOR`. Durations need a unit. `text` and `number` are gone | [methods](tests/methods.rs) |
+| Methods ⚠️ | `.length` is the only size spelling. Native text search is `includes`. `modFloor`, checked `bump(minor)`, `money[]` literals and `KS_KEY` for a missing key. Negative counts are `KS_ARGUMENT` | [methods](tests/methods.rs) |
+| Errors and names ⚠️ | A function-level `catch => value` returns the value. `KS_CATCH` and `KS_NAMING` warnings, and a lowercase type name is an error. Money lexes only for known currency codes. Locals count live slots | [language](tests/language.rs) |
+
+Gaps: storing or returning function values (row 2), editor display of warnings, a catchable arithmetic decision, and libraries in kscript-libraries that use the removed spellings were not checked. The feature run and LSP tests fail identically at the unchanged revision with the stale local catalogue. `tools/test_pr_profile.py` fails at the unchanged revision on macOS.
+
+**16 December · audit fixes and language contradictions (unreleased).** A full-language audit fixed the defects below and recorded 33 [language contradictions](docs/contradictions.md) with proposals, since resolved. Run `cargo test --locked --no-fail-fast` and the feature run in [CI](.github/workflows/ci.yml).
 
 | Area | Verified change | Regression |
 | --- | --- | --- |
@@ -15,7 +28,7 @@
 
 Paired release medians on macOS arm64 (`kscript bench`, five interleaved rounds each): [text](examples/bench/text.kscript) 20.97 ms → 19.27 ms from searching inline text without decoding it, a 5,000-element `int[]` argument passed 3,000 times 113.8 ms → 38.9 ms from keeping a list that already conforms, and 300,000 money additions 35.2 ms → 18.2 ms from parsing each literal once per run. Mixed, interpolation, allocation and alias benchmarks stayed within 1%. Linux and Windows were not measured, and the static size budget was not rebuilt locally.
 
-Gaps: the else-if nesting limit, the cumulative locals budget, stdin `EPIPE` reporting and the editor PATH lookup remain as recorded in the [scratch pad](SCRATCHPAD.md). `tools/test_pr_profile.py` fails on macOS at the unchanged revision because the temporary directory resolves through `/private`. With the local catalogue, 20 feature-run tests fail identically at the unchanged revision because its libraries predate the assert rule. Rerun them against the pinned catalogue in CI.
+Gaps: stdin `EPIPE` reporting and the editor PATH lookup remain as recorded in the [scratch pad](SCRATCHPAD.md). `tools/test_pr_profile.py` fails on macOS at the unchanged revision because the temporary directory resolves through `/private`. With the local catalogue, 20 feature-run tests fail identically at the unchanged revision because its libraries predate the assert rule. Rerun them against the pinned catalogue in CI.
 
 **16 December · archived HTTP measurements.** The production handler now throws on failed delivery. The [verifier](benchmarks/application/run.py) checks the migrated source separately from the four pinned historical reports. Run `python3 -B benchmarks/application/test_run.py` and both [verification commands](docs/application-benchmarks.md). No timings were regenerated.
 
