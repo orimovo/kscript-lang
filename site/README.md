@@ -8,7 +8,7 @@ Use Python 3.10 or newer and the repository's Rust toolchain. From the repositor
 
 ```sh
 git clone https://github.com/orimovo/kscript-libraries.git target/docs-libraries
-git -C target/docs-libraries checkout --detach ff0377b2883edd0345b3da2dc5838637a0aec92e
+git -C target/docs-libraries checkout --detach a410017039ec88333342e49b5c612d029a4a858c
 export KSCRIPT_LIBRARIES="$PWD/target/docs-libraries/libraries"
 cargo build --locked --features host --bin kscript
 python3 -m venv target/docs-venv

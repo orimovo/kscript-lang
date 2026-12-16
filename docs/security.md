@@ -145,6 +145,40 @@ The optional [host](../src/system.rs) supplies text file and explicitly granted 
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address. A handler receives a UTF-8 HTTP/1.1 request with bounded headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. Concurrency can multiply total memory and simultaneously exercise the same grants. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
+### HTTPS and certificate failures
+
+The public endpoint and the outbound client have separate trust decisions.
+
+```mermaid
+flowchart LR
+    A[Browser] -->|HTTPS| B[Reverse proxy]
+    B -->|Private loopback HTTP| C[Locked KScript app]
+    C -->|Explicit service grant| D[Optional services provider]
+    D --> E{Exact origin allowed?}
+    E -->|No| F[Reject]
+    E -->|Yes, HTTPS| G{Trusted chain, correct name and valid dates?}
+    G -->|No| F
+    G -->|Yes| H[Send request to API]
+```
+
+**Serving a site.** Bind the application to `--listen 127.0.0.1:8080` on the proxy host. Both listener flags speak plaintext HTTP. Keep the backend port private. Neither a Host header nor a Secure cookie proves that a proxy used TLS. Use a trusted proxy to handle HTTPS, reject unknown public hostnames, limit request sizes, throttle authentication attempts and manage certificate renewal. Give the proxy exclusive access to its private key. Keep the application and its file grants away from that key.
+
+For example, [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https) can obtain and renew a certificate for a public DNS name. Replace the example name with the application's configured HTTPS origin. This fragment only sets up the proxy route.
+
+```caddyfile
+accounts.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Monitor expiry from outside the deployment. Test renewal, rejection of an unexpected hostname and backend isolation in staging. Keep credentials, cookies, recovery codes and request bodies out of logs. The [browser account example](https://github.com/orimovo/kscript-libraries/tree/main/examples/browser-auth) uses a fixed external origin and a separate trusted recovery sender. Its loopback tests simulate proxy headers. They cannot validate a deployed certificate.
+
+**Calling another service.** Give [kscript/client](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-client) only the required HTTPS origins. The optional provider matches scheme, host and port. It disables ambient proxies, automatic redirects and retries. Plain HTTP requires an explicitly allowed numeric loopback address. An origin grant covers every path on that origin. Give unrelated services separate credentials and providers.
+
+The provider uses [rustls server certificate verification](https://docs.rs/rustls/latest/rustls/client/struct.WebPkiServerVerifier.html) with bundled trust roots. A failed handshake returns a transport failure with no HTTP status or body. Stop the operation. Never retry over plaintext or copy a credential to a redirect target. The [isolated TLS tests](https://github.com/orimovo/kscript-libraries/blob/main/tests/client_tls.rs) check a valid response and reject an unknown issuer, a mismatched address, an expired certificate and a certificate whose validity period has not started. The temporary CA exists only in the test.
+
+**Remaining limits.** The provider has no enforced revocation check or certificate pinning. A compromised trusted endpoint can still serve hostile content. Keep the provider and bundled roots updated. If revocation enforcement is mandatory, require a separately verified gateway or provider that checks revocation before permitting the connection. Never assume a successful handshake authorises an application action. Check the signed-in identity, ownership and CSRF proof for each mutation. A KScript grant also does not confine an external process. Use a dedicated OS account and limit its filesystem and network access.
+
 ### What would count as more secure?
 
 Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.
