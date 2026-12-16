@@ -135,6 +135,9 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
                 return Err(invalid());
             }
             let (title, camel, file) = names(input)?;
+            if kind == "env" && file.len() > 63 {
+                return Err(invalid());
+            }
             let path = pattern.replace("{{file}}", &file);
             let rendered = body
                 .replace("{{Name}}", &title)

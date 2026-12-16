@@ -143,12 +143,25 @@ impl<'a> Registry<'a> {
             budget = graph.budget;
             let id = result.graphs.len();
             let entry = &graph.modules[0];
-            let provider = |owner: usize| {
+            let providers: BTreeMap<_, _> = entry
+                .stmts
+                .iter()
+                .filter_map(|stmt| {
+                    let S::Import { path, alias } = &stmt.kind else {
+                        return None;
+                    };
+                    specs
+                        .contains_key(path)
+                        .then_some((alias.as_str(), path.as_str()))
+                })
+                .collect();
+            let provider = |alias: &str, owner: usize| {
+                let spec = *providers.get(alias)?;
                 graph.modules[owner]
                     .manifest
                     .as_ref()
                     .and_then(|m| m["name"].as_str())
-                    .filter(|key| specs.contains_key(*key))
+                    .filter(|key| *key == spec)
             };
             let mut blocks = false;
             for (index, stmt) in entry.stmts.iter().enumerate() {
@@ -160,7 +173,7 @@ impl<'a> Registry<'a> {
                         let owner = *entry.imports.get(alias).ok_or_else(|| {
                             error("KS_IMPORT", "Import the target provider directly")
                         })?;
-                        let package = provider(owner).ok_or_else(|| {
+                        let package = provider(alias, owner).ok_or_else(|| {
                             error(
                                 "KS_IMPORT",
                                 "The block must be supplied by a direct command provider",
@@ -194,8 +207,8 @@ impl<'a> Registry<'a> {
             }
             let mut owners = entry
                 .imports
-                .values()
-                .filter_map(|&owner| provider(owner).map(|p| (owner, p)));
+                .iter()
+                .filter_map(|(alias, &owner)| provider(alias, owner).map(|p| (owner, p)));
             if blocks {
                 if entry.stmts.iter().any(|stmt| match &stmt.kind {
                     S::Fn(f) if f.export => specs.values().any(|spec| spec["export"] == f.name),

@@ -6,7 +6,41 @@ use std::{env, path::PathBuf, process::Command};
 #[path = "src/image_codec.rs"]
 mod image_codec;
 
+// Keep the standalone emitter's largest Rust source out of the CLI's
+// read-only data in plain text. Only the compiler build creates this stream.
+fn pack_values(out: &std::path::Path) {
+    println!("cargo:rerun-if-changed=src/values.rs");
+    let bytes = include_str!("src/values.rs").as_bytes();
+    let mut offsets = std::collections::HashMap::new();
+    let mut packed = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if let Some(key) = bytes.get(i..i + 5)
+            && let Some(previous) = offsets.insert(key, i)
+            && let Ok(distance) = u16::try_from(i - previous)
+        {
+            let length = bytes[previous..]
+                .iter()
+                .zip(&bytes[i..])
+                .take(usize::from(distance).min(255))
+                .take_while(|(a, b)| a == b)
+                .count();
+            if length >= 5 {
+                // FF cannot occur in a UTF-8 literal.
+                packed.extend([0xff, length as u8]);
+                packed.extend(distance.to_le_bytes());
+                i += length;
+                continue;
+            }
+        }
+        packed.push(bytes[i]);
+        i += 1;
+    }
+    std::fs::write(out.join("values.pack"), packed).unwrap();
+}
+
 fn main() {
+    pack_values(&PathBuf::from(env::var_os("OUT_DIR").unwrap()));
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=KSCRIPT_FAST_TARGET");
     println!("cargo:rustc-check-cfg=cfg(fast_musl)");

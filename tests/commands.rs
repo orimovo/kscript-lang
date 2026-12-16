@@ -519,6 +519,11 @@ fn only_selected_dev_commands_may_share_other_dev_commands() {
 }
 
 fn add_planner(p: &Project, name: &str) {
+    write_planner(p, name);
+    p.invoke(&["lib", "add", &format!("./{name}")], true);
+}
+
+fn write_planner(p: &Project, name: &str) {
     let folder = p.0.join(name);
     fs::create_dir_all(folder.join("src")).unwrap();
     let manifest = json!({"schemaVersion":1,"name":format!("acme/{name}"),"version":"1.0.0","kind":"library",
@@ -545,7 +550,6 @@ export fn deploy(name: string, target: Environment): map {{
         ),
     )
     .unwrap();
-    p.invoke(&["lib", "add", &format!("./{name}")], true);
 }
 
 #[test]
@@ -658,4 +662,66 @@ fn discovery_checks_direct_imports_literals_types_effects_and_boundaries() {
         std::os::unix::fs::symlink(dir.join("demo.kscript"), dir.join("link.kscript")).unwrap();
         assert_eq!(p.invoke(&["deploy", "--list"], false), "KS_IMPORT_PATH");
     }
+}
+
+#[test]
+fn registration_paths_and_selectors_must_be_unambiguous() {
+    let p = Project::new("command-file");
+    add_planner(&p, "cloud");
+    let path = p.0.join("cloud/kscript.json");
+    let original: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    for (key, bad) in [
+        ("file", "...kscript"),
+        ("file", ".kscript"),
+        ("file", "targets .kscript"),
+        ("option", "--list"),
+        ("option", "--lock"),
+    ] {
+        let mut manifest = original.clone();
+        manifest["commands"]["deploy"][key] = json!(bad);
+        fs::write(&path, manifest.to_string()).unwrap();
+        assert_eq!(
+            p.invoke(&["lib", "add", "./cloud"], false),
+            "KS_MANIFEST",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn registration_requires_an_actual_provider_import() {
+    let p = Project::new("command-identity");
+    fs::write(
+        p.0.join("kscript.json"),
+        json!({"schemaVersion":1,"name":"acme/cloud","dependencies":{}}).to_string(),
+    )
+    .unwrap();
+    write_planner(&p, "cloud");
+    assert_eq!(
+        p.invoke(&["lib", "add", "./cloud"], false),
+        "KS_PACKAGE_CONFLICT"
+    );
+}
+
+#[test]
+fn registration_handler_locals_are_not_command_arguments() {
+    let p = Project::new("command-handler");
+    write_planner(&p, "cloud");
+    let path = p.0.join("cloud/src/index.kscript");
+    let mut source = fs::read_to_string(&path).unwrap();
+    source.push_str(
+        "
+export fn matches(self: Environment): bool => true
+export fn handle(self: Environment, value: string): Environment => self
+export fn finish(self: Environment): Environment => self
+",
+    );
+    fs::write(path, source).unwrap();
+    p.invoke(&["lib", "add", "./cloud"], true);
+    fs::write(p.0.join("environments.kscript"), "import 'acme/cloud' as env\nenv(name: 'test') { validate(expected: 'test') { return 'yes' } }").unwrap();
+    p.invoke(&["deploy", "--lock"], true);
+    assert_eq!(
+        p.invoke(&["deploy", "--plan"], true)["args"],
+        json!(["test"])
+    );
 }

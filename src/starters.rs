@@ -47,22 +47,41 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
             if kind == "fullstack" {
                 packages.push("html");
                 files.extend([
-                    template!("main.kscript", "fullstack/main.kscript"),
                     template!("routes/web.kscript", "fullstack/web.kscript"),
                     template!("_components/invoice.kscript", "fullstack/invoice.kscript"),
                     template!("web.test.kscript", "fullstack/checks.kscript"),
-                    template!("README.md", "fullstack/README.md"),
-                ]);
-            } else {
-                files.extend([
-                    template!("main.kscript", "api/main.kscript"),
-                    template!("README.md", "api/README.md"),
                 ]);
             }
+            let mut readme = if kind == "api" {
+                include_str!("starters/api/README.md").to_owned()
+            } else {
+                include_str!("starters/fullstack/README.md").to_owned()
+            };
+            // Earlier catalogues only include the table-based router.
+            let blocks = catalogue.file("kscript-routes/kscript.json").is_ok();
+            if blocks {
+                packages.extend(["web", "middleware", "routes"]);
+                let module = if kind == "api" { "api" } else { "web" };
+                files.push((
+                    "main.kscript".into(),
+                    include_str!("starters/api/blocks.kscript")
+                        .replace("{{module}}", module)
+                        .into(),
+                ));
+                readme.push_str(include_str!("starters/api/blocks.md"));
+            } else if kind == "api" {
+                files.push(template!("main.kscript", "api/main.kscript"));
+            } else {
+                files.push(template!("main.kscript", "fullstack/main.kscript"));
+            }
+            files.push(("README.md".into(), readme.into()));
             for name in packages {
                 let path = format!("libraries/kscript-{name}");
                 library(&catalogue, name, &path, &mut files)?;
                 manifest["dependencies"][format!("kscript/{name}")] = json!({"path":path});
+            }
+            if blocks {
+                manifest["dependencies"]["kscript/routes"]["listen"] = json!(true);
             }
             if !files
                 .iter()

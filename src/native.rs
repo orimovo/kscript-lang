@@ -93,17 +93,39 @@ fn runtime_source(source: &str) -> &str {
     }
 }
 
+fn values_source() -> String {
+    let mut packed = &include_bytes!(concat!(env!("OUT_DIR"), "/values.pack"))[..];
+    let mut source = Vec::with_capacity(include_str!("values.rs").len());
+    while let Some((&byte, rest)) = packed.split_first() {
+        packed = rest;
+        if byte == 0xff {
+            let start = source.len() - usize::from(u16::from_le_bytes([rest[1], rest[2]]));
+            source.extend_from_within(start..start + usize::from(rest[0]));
+            packed = &rest[3..];
+        } else {
+            source.push(byte);
+        }
+    }
+    String::from_utf8(source).expect("compiler-owned values source")
+}
+
+#[test]
+fn standalone_values_source_is_byte_exact() {
+    assert_eq!(values_source(), include_str!("values.rs"));
+}
+
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
         "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
     );
+    let values = values_source();
     for (name, code) in [
         ("domain", include_str!("domain.rs")),
         ("version", include_str!("version.rs")),
         ("email", include_str!("email.rs")),
         ("gc", include_str!("gc.rs")),
         ("refinement", include_str!("refinement.rs")),
-        ("values", runtime_source(include_str!("values.rs"))),
+        ("values", runtime_source(&values)),
         ("runtime", include_str!("runtime.rs")),
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();

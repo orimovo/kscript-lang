@@ -64,7 +64,19 @@ fn every_template_can_be_generated_and_checked() {
                 .unwrap()
                 .replace("{{file}}", "blog-post")
         );
-        project.call(&project.0, &["check", file], true);
+        // These two templates require explicit dependencies. Check their
+        // runnable forms in tests/projects.rs with the installed catalogue.
+        if matches!(kind, "route" | "env") {
+            let source = fs::read_to_string(project.0.join(file)).unwrap();
+            assert!(source.contains(if kind == "route" {
+                r#"get(path: "/blog-post")"#
+            } else {
+                r#"name: "blog-post""#
+            }));
+            project.call(&project.0, &["check", file], false);
+        } else {
+            project.call(&project.0, &["check", file], true);
+        }
     }
 }
 #[test]
@@ -106,6 +118,7 @@ fn custom_source_never_controls_paths_or_runs_at_generation() {
     }
     project.make(&["model", "Invoice", "--env", "prod"], false);
     project.make(&["unknown", "Invoice"], false);
+    project.make(&["env", &"A".repeat(64)], false);
     project.make(&["model", "Customer,Invoice"], true);
     assert!(project.0.join("models/invoice.kscript").exists());
     assert!(project.0.join("models/customer.kscript").exists());

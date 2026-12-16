@@ -50,7 +50,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "env",
         "environments/{{file}}.kscript",
-        "Environment-specific defaults without credentials",
+        "Docker environment for kscript/docker 0.2+",
         include_str!("stubs/env.kscript"),
     ),
     (
@@ -175,8 +175,8 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "route",
-        "routes/{{file}}.kscript",
-        "GET route for kscript/router",
+        "{{file}}.routes.kscript",
+        "Plain-text GET handler for kscript/routes",
         include_str!("stubs/route.kscript"),
     ),
     (

@@ -510,13 +510,18 @@ fn command_spec(value: &Value) -> bool {
         || (value.as_object().is_some_and(|m| m.len() == 4)
             && function(&value["handler"])
             && function(&value["export"])
-            && script_name(&value["file"]).is_some()
+            && script_name(&value["file"])
+                .and_then(|s| s.strip_suffix(".kscript"))
+                .is_some_and(local_path)
             && value["option"]
                 .as_str()
                 .and_then(|s| s.strip_prefix("--"))
                 .is_some_and(|s| {
                     identifier_part(s)
-                        && !matches!(s, "plan" | "exec" | "pass-env" | "json" | "locked")
+                        && !matches!(
+                            s,
+                            "list" | "lock" | "plan" | "exec" | "pass-env" | "json" | "locked"
+                        )
                 }))
 }
 

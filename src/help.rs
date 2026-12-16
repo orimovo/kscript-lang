@@ -157,7 +157,16 @@ references in .kscript/agents from the application entry and its imports.
 Examples
   kscript make component InvoiceCard --dry-run
   kscript make model Invoice,Customer
-  kscript make test Invoice"#
+  kscript make test Invoice
+  kscript make route Ping --dry-run
+  kscript make env Staging --dry-run
+
+Route files use kscript/routes with explicit listener delegation and a lock.
+Use the generated .routes.kscript file as an entry or copy the GET into a routes block.
+Environment files register a Docker plan with kscript/docker 0.2+.
+Run kscript lib add kscript/docker before generating an environment.
+Review the image digest and inspect kscript deploy --env staging --plan.
+Generators never install dependencies or grant permissions."#
         }
         #[cfg(feature = "host")]
         "new" => {

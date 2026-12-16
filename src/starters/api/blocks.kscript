@@ -1,0 +1,15 @@
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "./routes/{{module}}.kscript" as invoices
+
+fn main() {
+    let request = http.receive()
+    if request.status == http.ok and request.path === "/ping" {
+        routes(request: request) {
+            get(path: "/ping") { return "pong" }
+        }
+    } else {
+        let response = invoices.dispatch(request)
+        assert(http.respond(request, response.status, response.body, response.contentType, response.allow))
+    }
+}

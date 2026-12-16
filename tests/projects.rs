@@ -196,6 +196,13 @@ fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
         }
         (headers.to_owned(), body.to_owned())
     };
+    if kind == "route" {
+        assert_eq!(request("GET /blog-post", 200).1, "Hello BlogPost");
+        request("HEAD /blog-post", 200);
+        request("POST /blog-post", 405);
+        request("GET /unknown", 404);
+        return;
+    }
     request("HEAD /health", 200);
     request("GET /unknown", 404);
     request("POST /health", 405);
@@ -205,6 +212,16 @@ fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
         assert!(headers.contains("Content-Type: text/html"));
         assert!(body.contains("Hello, KScript!"));
     } else {
+        let (headers, body) = request("GET /health", 200);
+        assert!(headers.contains("Content-Type: application/json"));
+        assert_eq!(body, r#"{"ok":true}"#);
+        if root.join("libraries/kscript-routes").exists() {
+            let (headers, body) = request("GET /ping", 200);
+            assert!(headers.contains("Content-Type: text/plain"));
+            assert_eq!(body, "pong");
+            request("HEAD /ping", 200);
+            request("POST /ping", 405);
+        }
         let (headers, body) = request("GET /api/invoices/1?seats=4", 200);
         assert!(headers.contains("Content-Type: application/json"));
         assert_eq!(
@@ -266,4 +283,39 @@ fn invalid_source_keeps_target_available_for_retry() {
     assert!(!root.exists());
     let mut retry = Command::new(CLI);
     invoke(retry.args(["new", "--api"]).arg(&root), None);
+}
+
+#[test]
+fn generated_blocks_serve_and_register_without_implicit_permissions() {
+    let temp = Directory::new("blocks");
+    let root = temp.0.join("api");
+    invoke(Command::new(CLI).args(["new", "--api"]).arg(&root), None);
+    let run = |args: &[&str], error| invoke(Command::new(CLI).current_dir(&root).args(args), error);
+    let docker = run(&["lib", "add", "kscript/docker"], None);
+    if docker["version"] == "0.1.0" {
+        // Catalogues prior to typed handlers only ship the original router.
+        assert!(!root.join("libraries/kscript-routes").exists());
+        return;
+    }
+    let manifest = fs::read(root.join("kscript.json")).unwrap();
+    let app: Value = serde_json::from_slice(&manifest).unwrap();
+    assert_eq!(app["dependencies"]["kscript/routes"]["listen"], true);
+    run(&["make", "route", "BlogPost"], None);
+    run(&["make", "env", "Staging"], None);
+    assert_eq!(fs::read(root.join("kscript.json")).unwrap(), manifest);
+    let list = run(&["deploy", "--list"], None);
+    assert_eq!(list["targets"][0]["name"], "staging");
+    assert_eq!(list["targets"][0]["provider"], "kscript/docker");
+    run(&["deploy", "--lock"], None);
+    let plan = run(&["deploy", "--env", "staging", "--plan"], None);
+    assert_eq!(plan["program"], "docker");
+    let compose: Value = serde_json::from_str(plan["input"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        compose["services"]["worker"]["ports"][0],
+        "127.0.0.1:8080:8080"
+    );
+    let entry = "blog-post.routes.kscript";
+    run(&["lock", entry], None);
+    run(&["run", entry, "--locked"], Some("KS_GRANT"));
+    exercise_server(&root, "route", Command::new(CLI).args(["run", entry]), true);
 }

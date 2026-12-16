@@ -81,8 +81,13 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     let (selector, target) = registry.select(opts.selector, option)?;
     registry.verify(command, false, opts.executable.is_some())?;
     let program = registry.compile(target)?;
-    let result = program
-        .call_export(vec![Val::Str(selector.to_owned().into())])
+    // The selector occupies slot zero. Scoped handlers can allocate scratch locals.
+    let mut locals = vec![Val::Null; program.bodies[0].slots];
+    locals[0] = Val::Str(selector.to_owned().into());
+    let plan = || program.call_export(locals);
+    #[cfg(feature = "host")]
+    let plan = || crate::system::with_plan_deadline(plan);
+    let result = plan()
         .and_then(|val| stdio::to_json(&val))
         .map_err(|code| error(&code, "The project or library rejected this command input"))?;
     if let Some(executable) = opts.executable {

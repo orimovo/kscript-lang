@@ -45,6 +45,18 @@ thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
 }
 
+#[cfg(feature = "ide")]
+pub(crate) fn with_plan_deadline<T>(plan: impl FnOnce() -> T) -> T {
+    let previous = HOST.with_borrow_mut(|host| {
+        let limit = Instant::now() + TIMEOUT;
+        host.deadline
+            .replace(host.deadline.map_or(limit, |d| d.min(limit)))
+    });
+    let result = plan();
+    HOST.with_borrow_mut(|host| host.deadline = previous);
+    result
+}
+
 // Both backends poll this between instructions in a request handler.
 pub fn check_deadline() -> Checked<()> {
     HOST.with_borrow(|host| host.deadline.map_or(Ok(()), check))

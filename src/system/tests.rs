@@ -419,3 +419,15 @@ fn deadline_bounds_accept_and_incomplete_frames() {
     configure(&[]).unwrap();
     HOST.with_borrow(|h| assert!(h.listener.is_none() && h.stream.is_none()));
 }
+
+#[cfg(feature = "ide")]
+#[test]
+fn planning_deadline_respects_and_restores_the_callers_budget() {
+    assert!(!deadline_active());
+    with_plan_deadline(|| assert!(deadline_active()));
+    assert!(!deadline_active());
+    let expired = Instant::now();
+    HOST.with_borrow_mut(|host| host.deadline = Some(expired));
+    assert_eq!(with_plan_deadline(check_deadline), Err("KS_TIMEOUT"));
+    HOST.with_borrow_mut(|host| assert_eq!(host.deadline.take(), Some(expired)));
+}

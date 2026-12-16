@@ -159,6 +159,8 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 
 ### Serving HTTP
 
+A library that delegates HTTP calls to the reviewed adapter needs `"listen": true` on its direct dependency record in the application manifest. Review the wrapper code and lock the graph. The delegation permits use of the adapter and still requires a runtime listener grant. Removing or changing a delegation requires another lock review.
+
 Run `kscript serve` in a generated full-stack or API project. It serves plain HTTP on `127.0.0.1:8000`. No certificate, directory, process, provider or outbound connection is required. The file-backed web starter needs `kscript serve --read data`. Supply a file explicitly or use the project entry. To require a current lock append `--locked`. Use `--port 0` for an available port, or explicitly choose one listener. The server prints its URL after binding. The developer command warns when you opt in to public HTTP. Network observers can read or change plaintext traffic. Keep credentials off public HTTP and leave secure cookies and outbound certificate checks enabled.
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address. A handler receives a UTF-8 HTTP/1.1 request with bounded headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. Concurrency can multiply total memory and simultaneously exercise the same grants. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
@@ -249,11 +251,13 @@ Publish a private reporting channel and supported-version policy before public p
 
 ## Command and process grants
 
-Plans run in a bounded VM without host operations. Only a direct, pinned and selected command provider can consume the typed project export. The host treats the provider result as data. Review projects and providers before authorising a process. Grants never make a third-party executable safe to run.
+Discovery reads literal names from top-level blocks in the declared input file and its sibling directory. It rejects symlinks, duplicate names and indirect provider aliases. `--list` reads declarations without running a plan. Review every input before `--lock`. A registration lock records all targets, module content hashes, manifests and imports. Adding, editing or removing a sibling invalidates the lock. A plan may be previewed before locking. Execution requires a matching lock.
+
+Plans run in a step-limited VM without host operations. The host-enabled CLI also checks a five-second deadline during VM execution. Only a direct, pinned and selected command provider can consume a typed block or project export. The host treats the provider result as data. Review projects and providers before authorising a process. Grants never make a third-party executable safe to run.
 
 ```mermaid
 flowchart TD
-    A["Project selector and typed export"] --> B["Selected library builds a plan"]
+    A["Selected typed block or project export"] --> B["Selected library builds a plan"]
     B --> C["Review JSON arguments, input and variable names"]
     C --> D{"Explicit execution grant?"}
     D -- No --> E["Return plan without launching a child"]

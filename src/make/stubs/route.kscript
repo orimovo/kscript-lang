@@ -1,6 +1,5 @@
-export interface {{Name}}Route { method: string, path: string, name: string }
+import "kscript/routes" as routes
 
-// Pass this entry to router.table alongside the other routes.
-export fn route(): {{Name}}Route {
-    return {method: "GET", path: "/{{file}}", name: "{{name}}"}
+routes {
+    get(path: "/{{file}}") { return "Hello {{Name}}" }
 }
