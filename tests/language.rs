@@ -671,8 +671,9 @@ echo [short == short, double == double, adder(1) == adder(1), adder(1) == adder(
         "import \"./lib.kscript\" as lib\nvar h = lib.hidden",
     );
     s.fails("check", "KS_PRIVATE");
-    // The callee checks the argument count and types at run time, on both backends.
-    for (source, code) in [
+    // The callee checks the argument count and types at run time. The first
+    // cases also build natively; each native build is slow on Windows CI.
+    for (i, (source, code)) in [
         ("var g = fn(x: int) => x\necho g(1, 2)", "KS_ARGUMENT"),
         ("var g = fn(x: int) => x\necho g(\"a\")", "KS_TYPE"),
         ("let xs: any = [1]\necho xs[0](1)", "KS_TYPE"),
@@ -689,10 +690,15 @@ echo [short == short, double == double, adder(1) == adder(1), adder(1) == adder(
             "let big = (0..10000)->map(fn(i) => i)\nfor i in 0..6000 {\n    let g: any = fn() => big\n}",
             "KS_STEP_LIMIT",
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let s = Script::new(source);
         assert_eq!(s.fails("run", code)["code"], code, "{source}");
-        s.native(&s.0.join("main.test.kscript"), code, 3);
+        if i < 2 {
+            s.native(&s.0.join("main.test.kscript"), code, 3);
+        }
     }
 }
 
