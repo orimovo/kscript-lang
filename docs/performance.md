@@ -22,9 +22,10 @@ To reproduce on Linux with Valgrind installed, set `BASE` to the path of a clean
 
 ```sh
 export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none
-cargo build --locked --release --no-default-features --bin kscript --manifest-path "$BASE/Cargo.toml" --target-dir target/base-build
+toolchain=$(rustup show active-toolchain | cut -d' ' -f1)
+(cd "$BASE" && cargo +"$toolchain" build --locked --release --no-default-features --bin kscript --target-dir target/base-build)
 cargo build --locked --release --no-default-features --bin kscript --target-dir target/candidate-build
-python3 -B tools/pr_profile.py --base target/base-build/release/kscript --candidate target/candidate-build/release/kscript --out target/pr-profile
+python3 -B tools/pr_profile.py --base "$BASE/target/base-build/release/kscript" --candidate target/candidate-build/release/kscript --out target/pr-profile
 ```
 
 Instruction counts measure CPU work on these four paths. They cannot establish wall time, latency under contention, I/O cost or memory consumption. Keep the [absolute budgets](../benchmarks/budgets.json), standalone measurements and [application benchmarks](application-benchmarks.md) alongside this comparison.
