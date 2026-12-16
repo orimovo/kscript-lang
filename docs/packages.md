@@ -272,7 +272,7 @@ The libraries repository creates immutable tags such as `http/v0.2.0` once the c
 
 ## Exporting library contracts from separate files
 
-A library can keep its types, enums and interfaces in named files. Declare them in the package manifest. Only the entry contains executable definitions.
+A library can keep its types, enums, constants and interfaces in named files. Declare them in the package manifest. Only the entry contains executable definitions.
 
 ```json
 {
@@ -285,6 +285,8 @@ A library can keep its types, enums and interfaces in named files. Declare them 
   "dependencies": {}
 }
 ```
+
+For example, put `export enum Status { open, paid }` and `export const defaultStatus: Status = Status.open` in `src/status.kscript`. Clients can write `let state: orders.Status = orders.defaultStatus`. The compiler resolves a default argument in the defining module. The editor offers constants in value positions and navigates to the declaring file.
 
 Each part has its own parser and shares the package namespace. Consumers import one package and use its public names, such as `orders.Status.paid`. Mark each public declaration with `export`. Keep internal declarations private. The manifest lists direct children of `src` in order. Duplicate paths, traversal, extra entry points and statements in a declaration file fail during checking. The catalogue, installed source pin and application lock cover every listed part. Older packages with just one source file keep their original hashes.
 

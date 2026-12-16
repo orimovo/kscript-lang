@@ -1,5 +1,7 @@
 # KScript shared scratch pad
 
+**16 December · declaration review closed.** Reproduce with `cargo test --locked --features host,debug,ide,mcp,fast-build --test refinements --test commands --test lsp`. The compiler records statement origins for contract files. Editor overlays refresh hashes and spans before validation. The independent review prompted negative tests for private enums, interpolation, annotation completion, repeated strings, duplicate credentials and component dispatch. The HTTP adapter requires both reviewed part hashes. Keep the release compiler and library catalogue paired. The IDE 0.2.1 VSIX passed FlowIDE desktop host checks on Linux with CLI 0.1.5 and catalogue 15.1, without a graphical session.
+
 This file is the handoff between contributors working in different checkouts. Read [progress](PROGRESS.md) for milestone decisions and [suggestions](SUGGESTIONS.md#implementation-status) for performance proposals. The [design](README.md#decision-record) remains authoritative.
 
 ## Pull the latest findings

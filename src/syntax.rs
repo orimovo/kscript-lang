@@ -32,6 +32,12 @@ pub enum S {
     Expr(Expr),
     Fn(Function),
     Type(Refinement),
+    // A module declaration, never an executable binding or initializer.
+    Constant {
+        name: String,
+        ty: Option<String>,
+        value: Expr,
+    },
     Import {
         path: String,
         alias: String,
@@ -512,6 +518,18 @@ impl<'a> Parser<'a> {
             "echo" => {
                 self.bump();
                 S::Echo(self.expr(0)?)
+            }
+            "export" if top && self.ahead(1) == "const" => {
+                self.bump();
+                self.bump();
+                let name = self.name()?;
+                let ty = self.result_type()?;
+                self.need("=")?;
+                S::Constant {
+                    name,
+                    ty,
+                    value: self.expr(0)?,
+                }
             }
             "export" if top && matches!(self.ahead(1), "type" | "interface" | "enum") => {
                 self.bump();

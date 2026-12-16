@@ -339,3 +339,111 @@ echo [user][0].name
     script.parity(Ok("joan\nnull\n2\njoan"));
     Script::new("let items = [1]\necho items[1]").parity(Err("KS_INDEX"));
 }
+
+#[test]
+fn exported_constants_are_checked_once_and_inlined_across_modules() {
+    let script = Script::new(
+        r#"import "./codes.kscript" as http
+const saved = http.ok
+let ok = 500
+let code: http.Status = saved
+assert(code == 200 and http.error() == 403)
+assert(http.authorized() == false and http.label->upper() == "OK")
+assert(http.allowed == false and http.offset == -1)
+echo http.ok"#,
+    );
+    script.write(
+        "codes.kscript",
+        r#"export type Status with [int] { min: 100, max: 599 }
+export const ok: Status = 200
+export const forbidden: Status = 403
+export const label = "ok"
+export const offset = -1
+export const allowed = false
+export fn error(status: Status = forbidden): Status => status
+fn gate(allowed: bool = true): bool => allowed
+export fn authorized(): bool => gate(allowed)"#,
+    );
+    assert_eq!(script.refinements(), 0);
+    script.parity(Ok("200"));
+}
+
+#[test]
+fn invalid_or_ambiguous_constant_exports_are_rejected_even_when_unused() {
+    let script = Script::new("import './codes.kscript' as http\necho 1");
+    script.write(
+        "codes.kscript",
+        "export type Status with [int] { min: 100 }\nexport const ok: Status = 99",
+    );
+    script.invalid_literal("codes.kscript", "99");
+    for (source, code) in [
+        ("export const x = hostRead(\"file\")", "KS_CONST"),
+        ("export const x = [1, 2]", "KS_CONST"),
+        (r#"export const x = "value {read()}" "#, "KS_CONST"),
+        ("export const x: bool = 1", "KS_TYPE"),
+        (
+            "export const x = false\nexport const x = true",
+            "KS_DUPLICATE",
+        ),
+        (
+            "export const x = 2\nexport fn x(): int => 1",
+            "KS_DUPLICATE",
+        ),
+        (
+            "export enum Status { ok }\nexport const Status = 3",
+            "KS_DUPLICATE",
+        ),
+        ("const private = 3", "KS_MODULE_BODY"),
+    ] {
+        script.write("codes.kscript", source);
+        let diag = script.invoke("check", &[], 3);
+        assert_eq!(diag["code"], code, "{source}: {diag}");
+    }
+}
+
+#[test]
+fn constants_complete_as_values_only_and_preserve_the_caret_range() {
+    for (suffix, items) in [
+        ("echo codes.foZZ", json!(["forbidden"])),
+        ("let x: codes.foZZ = 1", json!([])),
+        ("export const x: codes.foZZ = 1", json!([])),
+        ("// codes.foZZ", json!([])),
+        ("echo 'codes.foZZ'", json!([])),
+    ] {
+        let source = format!("import './codes.kscript' as codes\n// 🐇\n{suffix}");
+        let script = Script::new(&source);
+        script.write("codes.kscript", "export const forbidden = 403");
+        let start = source.find("foZZ").unwrap();
+        let result = script.invoke("complete", &[&(start + 2).to_string()], 0);
+        assert_eq!(
+            result,
+            json!({"start":start,"end":start+4,"items":items}),
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
+fn constants_cannot_read_private_enums_and_unused_text_is_not_linked() {
+    let script = Script::new("import './lib.kscript' as lib\necho lib.title");
+    script.write("codes.kscript", "enum Internal { only }");
+    script.write(
+        "lib.kscript",
+        "import './codes.kscript' as codes\nexport const title = codes.Internal.only",
+    );
+    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_PRIVATE");
+    let text = "a".repeat(64000);
+    script.write(
+        "lib.kscript",
+        &format!("export const title = '{text}'\nexport const unused = 'skip me'"),
+    );
+    script.write(
+        "main.kscript",
+        &format!(
+            "import './lib.kscript' as lib\n{}",
+            "echo lib.title\n".repeat(256)
+        ),
+    );
+    let bytecode = script.invoke("bytecode", &[], 0);
+    assert_eq!(bytecode["strings"], json!([text]));
+}

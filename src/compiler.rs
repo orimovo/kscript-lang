@@ -213,6 +213,12 @@ struct Loop {
     breaks: Vec<usize>,
     continues: Vec<usize>,
 }
+struct Constant {
+    value: Val,
+    kind: String,
+    op: Option<Op>,
+}
+
 struct Context<'a> {
     modules: &'a [Module],
     blocks: Vec<Blocks<'a>>,
@@ -220,6 +226,8 @@ struct Context<'a> {
     names: Vec<HashMap<&'a str, usize>>,
     type_ids: Vec<HashMap<&'a str, usize>>,
     declarations: Vec<&'a Refinement>,
+    constants: Vec<HashMap<&'a str, usize>>,
+    constant_values: Vec<Constant>,
     program: Program,
     strings: HashMap<std::rc::Rc<str>, usize>,
 }
@@ -328,6 +336,8 @@ impl<'a> Context<'a> {
             names: vec![],
             type_ids: vec![HashMap::new(); modules.len()],
             declarations: vec![],
+            constants: vec![HashMap::new(); modules.len()],
+            constant_values: vec![],
             program: Program::default(),
             strings: HashMap::new(),
         };
@@ -346,32 +356,120 @@ impl<'a> Context<'a> {
                 continue;
             }
             let mut local = BTreeMap::new();
-            for stmt in &module.stmts {
+            for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Type(decl) = &stmt.kind else { continue };
                 let name = decl.name.as_str();
                 let at = (stmt.start, stmt.end);
                 if known(name)
                     || module.imports.contains_key(name)
-                    || local.insert(name, (decl, at)).is_some()
+                    || local.insert(name, (decl, at, index)).is_some()
                 {
-                    return Err(in_module(
+                    return Err(in_declaration(
                         module,
+                        index,
                         err("KS_DUPLICATE", at, "Duplicate or reserved type"),
                     ));
                 }
             }
-            for (name, (decl, at)) in local {
+            for (name, (decl, at, index)) in local {
                 cx.type_ids[owner].insert(name, rules.len());
                 cx.declarations.push(decl);
-                rules.push((owner, decl, at));
+                rules.push((owner, decl, at, index));
             }
         }
-        for (owner, decl, at) in rules {
-            let rule =
-                make_rule(&cx, owner, decl, at).map_err(|e| in_module(&modules[owner], e))?;
+        for (owner, decl, at, index) in rules {
+            let rule = make_rule(&cx, owner, decl, at)
+                .map_err(|e| in_declaration(&modules[owner], index, e))?;
             cx.program.rules.push(rule);
         }
+        for (owner, module) in modules.iter().enumerate().skip(first) {
+            for (index, stmt) in module.stmts.iter().enumerate() {
+                let S::Constant { name, ty, value } = &stmt.kind else {
+                    continue;
+                };
+                let key = name.as_str();
+                if module.imports.contains_key(key)
+                    || cx.type_ids[owner].contains_key(key)
+                    || cx.constants[owner].contains_key(key)
+                    || key == "assert"
+                {
+                    return Err(in_declaration(
+                        module,
+                        index,
+                        err(
+                            "KS_DUPLICATE",
+                            (stmt.start, stmt.end),
+                            "Duplicate or reserved constant",
+                        ),
+                    ));
+                }
+                let checked = cx
+                    .check_constant(owner, ty.as_deref(), value)
+                    .map_err(|e| in_declaration(module, index, e))?;
+                cx.constants[owner].insert(key, cx.constant_values.len());
+                cx.constant_values.push(checked);
+            }
+        }
         Ok(cx)
+    }
+
+    // Imported declarations are data. Never invoke functions, evaluate
+    // interpolation or construct collections when importing a package.
+    fn check_constant(&self, owner: usize, declared: Option<&str>, e: &Expr) -> Result<Constant> {
+        let at = span(e);
+        let value = match &e.kind {
+            E::Int(_) | E::Float(_) | E::Bool(_) | E::Str(_) | E::Unary(..) => {
+                rule_literal(e, &self.blocks[owner])
+                    .transpose()
+                    .map_err(|code| err(&code, at, "Invalid constant literal"))?
+            }
+            E::Property(_, member, false) if self.enum_member(owner, e)?.is_some() => {
+                Some(Val::Str(member.as_str().into()))
+            }
+            _ => None,
+        }
+        .ok_or_else(|| {
+            err(
+                "KS_CONST",
+                at,
+                "An exported constant requires a scalar literal or enum member",
+            )
+        })?;
+        let kind = match declared {
+            Some(t) => self.checked_type(owner, t, at)?,
+            None => value.ty().into(),
+        };
+        if self.underlying(&kind) != value.ty() {
+            return Err(err(
+                "KS_TYPE",
+                at,
+                "Constant literal does not match its declared type",
+            ));
+        }
+        if let Some(id) = rule_id(&kind) {
+            self.program.rules[id]
+                .check(value.clone(), false, false, &self.program.rules)
+                .map_err(|code| err(&code, at, "Invalid constant for the declared type"))?;
+        }
+        Ok(Constant {
+            value,
+            kind,
+            op: None,
+        })
+    }
+
+    fn exported_constant(&self, owner: usize, e: &Expr) -> Option<usize> {
+        match &e.kind {
+            E::Name(name) => self.constants[owner].get(name.as_str()).copied(),
+            E::Property(base, name, false) => {
+                let E::Name(alias) = &base.kind else {
+                    return None;
+                };
+                let id = *self.modules[owner].imports.get(alias)?;
+                self.constants[id].get(name.as_str()).copied()
+            }
+            _ => None,
+        }
     }
     fn lookup(&self, owner: usize, t: &str) -> Option<usize> {
         let (module, name) = type_owner(self.modules, owner, t)?;
@@ -466,6 +564,7 @@ impl<'a> Context<'a> {
             let name = function.name.as_str();
             if names.insert(name, first_id + names.len()).is_some()
                 || module.imports.contains_key(name)
+                || self.constants[owner].contains_key(name)
                 || name == "assert"
             {
                 return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
@@ -484,7 +583,9 @@ impl<'a> Context<'a> {
                     if p.group.is_some() {
                         return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
                     }
-                    let literal = if let E::Property(_, member, _) = &default.kind
+                    let literal = if let Some(index) = self.exported_constant(owner, default) {
+                        Ok(self.constant_values[index].value.clone())
+                    } else if let E::Property(_, member, _) = &default.kind
                         && self.enum_member(owner, default)?.is_some()
                     {
                         Ok(Val::Str(member.as_str().into()))
@@ -509,6 +610,11 @@ impl<'a> Context<'a> {
         }
         Ok(names)
     }
+}
+
+fn in_declaration(module: &Module, index: usize, mut diagnostic: Value) -> Value {
+    diagnostic["file"] = json!(module.statement_file(index).to_string_lossy());
+    diagnostic
 }
 
 fn in_module(module: &Module, mut diagnostic: Value) -> Value {
@@ -603,11 +709,12 @@ pub(crate) fn compile_command(
     export: &str,
     handler: &str,
 ) -> Result<Program> {
-    if modules[0]
-        .stmts
-        .iter()
-        .any(|s| !matches!(s.kind, S::Import { .. } | S::Fn(_) | S::Type(_)))
-    {
+    if modules[0].stmts.iter().any(|s| {
+        !matches!(
+            s.kind,
+            S::Import { .. } | S::Fn(_) | S::Type(_) | S::Constant { .. }
+        )
+    }) {
         return Err(err(
             "KS_MODULE_BODY",
             (0, 0),
@@ -903,6 +1010,9 @@ impl Compiler<'_, '_> {
     fn declare(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
         let slot = self.slot()?;
         if self.cx.modules[self.module].imports.contains_key(name)
+            || (self.function.is_none()
+                && self.scopes.len() == 1
+                && self.cx.constants[self.module].contains_key(name))
             || self
                 .scopes
                 .last_mut()
@@ -1090,12 +1200,15 @@ impl Compiler<'_, '_> {
             self.at = (stmt.start, stmt.end);
             #[cfg(feature = "debug")]
             if let Some(info) = &mut self.debug
-                && !matches!(stmt.kind, S::Import { .. } | S::Fn(_) | S::Type(_))
+                && !matches!(
+                    stmt.kind,
+                    S::Import { .. } | S::Fn(_) | S::Type(_) | S::Constant { .. }
+                )
             {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
             match &stmt.kind {
-                S::Import { .. } | S::Fn(_) | S::Type(_) => {
+                S::Import { .. } | S::Fn(_) | S::Type(_) | S::Constant { .. } => {
                     if self.function.is_some() || self.scopes.len() != 1 {
                         return Err(err(
                             "KS_SCOPE",
@@ -1391,7 +1504,38 @@ impl Compiler<'_, '_> {
         }
         self.cx.enum_member(self.module, e)
     }
+    fn inline_constant(&self, e: &Expr) -> Option<usize> {
+        let entry = self.cx.exported_constant(self.module, e)?;
+        if let E::Name(name) = &e.kind
+            && self.scopes.iter().any(|s| s.contains_key(name))
+        {
+            return None;
+        }
+        Some(entry)
+    }
+    fn emit_constant(&mut self, index: usize) -> String {
+        // Intern large strings only on first use. Unreferenced constants
+        // do not contribute any strings or instructions to the program.
+        let op = if let Some(op) = self.cx.constant_values[index].op {
+            op
+        } else {
+            let op = match self.cx.constant_values[index].value.clone() {
+                Val::Int(n) => Op::Int(n),
+                Val::Float(n) => Op::Float(n),
+                Val::Bool(b) => Op::Bool(b),
+                Val::Str(s) => Op::String(self.key(&s)),
+                _ => unreachable!("checked scalar constant"),
+            };
+            self.cx.constant_values[index].op = Some(op);
+            op
+        };
+        self.emit(op);
+        self.cx.constant_values[index].kind.clone()
+    }
     fn constant(&self, e: &Expr) -> bool {
+        if self.inline_constant(e).is_some() {
+            return true;
+        }
         match &e.kind {
             E::Unary(_, v) => self.constant(v),
             E::Binary(a, _, b) => self.constant(a) && self.constant(b),
@@ -1425,6 +1569,9 @@ impl Compiler<'_, '_> {
         Ok(t)
     }
     fn expression(&mut self, e: &Expr) -> Result<String> {
+        if let Some(entry) = self.inline_constant(e) {
+            return Ok(self.emit_constant(entry));
+        }
         if let E::Fence { label, start, body } = &e.kind {
             let key = self.key(body);
             self.emit(Op::String(key));
@@ -1800,11 +1947,12 @@ impl Compiler<'_, '_> {
             // Never turn a permission decision held in a local into a
             // constant flag. A positional expression reads the binding.
             let flag = if let Some((index, _)) = flag
-                && self
-                    .scopes
-                    .iter()
-                    .rev()
-                    .any(|scope| scope.contains_key(&f.params[index].name))
+                && (self.cx.constants[self.module].contains_key(f.params[index].name.as_str())
+                    || self
+                        .scopes
+                        .iter()
+                        .rev()
+                        .any(|scope| scope.contains_key(&f.params[index].name)))
             {
                 if named || index != position || f.params[index].group.is_some() {
                     return Err(err(
@@ -1901,6 +2049,12 @@ impl Compiler<'_, '_> {
                 // inserted here belong to the caller's whole call expression.
                 // Lower a checked enum member as text so a caller's local
                 // with the same name cannot shadow the defining enum.
+                if let Some(entry) = self.cx.exported_constant(owner, d) {
+                    let kind = self.emit_constant(entry);
+                    self.cast(&kind, &self.cx.resolve(owner, &p.ty), None)?;
+                    layout.push(i);
+                    continue;
+                }
                 let member;
                 let d = if let E::Property(_, name, _) = &d.kind {
                     member = Expr {

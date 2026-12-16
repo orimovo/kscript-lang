@@ -19,7 +19,8 @@ pub(crate) struct Workspace {
 
 pub(super) struct Snapshot {
     pub doc: Document,
-    entry: Option<String>,
+    entry: String,
+    is_part: bool,
     // Keep both strings so an edited alias cannot redirect a checked edge.
     imports: HashMap<String, (String, String)>,
     pub parts: Vec<String>,
@@ -136,7 +137,8 @@ impl Workspace {
                     part,
                     Snapshot {
                         doc: Document::new(0, text),
-                        entry: None,
+                        entry: uris[0].clone(),
+                        is_part: true,
                         imports: HashMap::new(),
                         parts: vec![],
                     },
@@ -146,7 +148,8 @@ impl Workspace {
                 uri.clone(),
                 Snapshot {
                     doc: Document::new(0, std::mem::take(&mut module.source)),
-                    entry: Some(uris[0].clone()),
+                    entry: uris[0].clone(),
+                    is_part: false,
                     imports,
                     parts,
                 },
@@ -192,16 +195,19 @@ impl Server {
         };
         let tree = syntax::parse(&doc.text)?;
         if !self.workspace.roots.contains_key(uri) {
-            let Some(entry) = &file.entry else {
-                if let Some(stmt) = tree.iter().find(|s| !matches!(s.kind, S::Type(_))) {
-                    return Err(
-                        json!({"code":"KS_MODULE_BODY","message":"Expected a type declaration","start":stmt.start,"end":stmt.end}),
-                    );
-                }
-                return Ok(());
-            };
-            let Some(graph) = self.graph(entry, uri, &doc.text, &tree) else {
-                return doc.check();
+            if file.is_part
+                && let Some(stmt) = tree
+                    .iter()
+                    .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
+            {
+                return Err(
+                    json!({"code":"KS_MODULE_BODY","message":"Expected a type or constant declaration","start":stmt.start,"end":stmt.end}),
+                );
+            }
+            let Some(graph) = self.graph(&file.entry, uri, &doc.text, &tree) else {
+                // The rest of an incomplete workspace can contain types
+                // this declaration depends on.
+                return if file.is_part { Ok(()) } else { doc.check() };
             };
             // Keep the original module identities and authority. In particular
             // a dependency never becomes the entry just because it was opened.
@@ -268,7 +274,7 @@ impl Server {
                         self.workspace.imported(&key, alias, path)?;
                         remaining.remove(alias)?;
                     }
-                    S::Fn(_) | S::Type(_) => {}
+                    S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
                     _ if i > 0 => return None,
                     _ => {}
                 }
@@ -276,13 +282,21 @@ impl Server {
             if !remaining.is_empty() {
                 return None;
             }
-            for part in &file.parts {
-                let text = &self.snapshot(part)?.text;
+            for (index, part) in file.parts.iter().enumerate() {
+                let text = if part == uri {
+                    source
+                } else {
+                    &self.snapshot(part)?.text
+                };
                 budget = budget.checked_sub(text.len())?;
                 let types = syntax::parse(text).ok()?;
-                if !types.iter().all(|stmt| matches!(stmt.kind, S::Type(_))) {
+                if !types
+                    .iter()
+                    .all(|stmt| matches!(stmt.kind, S::Type(_) | S::Constant { .. }))
+                {
                     return None;
                 }
+                module.overlay_part(index, text)?;
                 module.stmts.extend(types);
             }
         }

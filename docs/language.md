@@ -103,16 +103,18 @@ The result is 5. A handler must be public, take exactly one required string and 
 
 ## Public library types
 
-A library can export a refinement, a string-backed enum or a structural interface. Use the import alias to qualify types and enum members. The [HTTP package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-http/src/index.kscript) exports `StatusCode`, `Method` and `Request`.
+A library can export a typed constant, a refinement, a string-backed enum or a structural interface. Use the import alias to qualify types and enum members. The [HTTP package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-http/src/index.kscript) exports `StatusCode`, `Method` and `Request`.
 
 ```kscript
 import "kscript/http" as http
 
 fn status(request: http.Request): http.StatusCode {
-    if request.method == http.Method.GET { return 200 }
-    return 405
+    if request.method == http.Method.GET { return http.ok }
+    return http.methodNotAllowed
 }
 ```
+
+In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules.
 
 A declared field must be present even when its value may be null. Extra fields are preserved. Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
 

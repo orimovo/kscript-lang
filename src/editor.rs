@@ -165,8 +165,10 @@ fn completion_site<'a>(
                 return Some(Site::Annotation);
             }
             S::Type(d) if d.base == "interface" => return Some(Site::Annotation),
-            S::Bind { value, .. } if at < value.start => return Some(Site::Annotation),
-            S::Fn(_) | S::Type(_) | S::Import { .. } => return None,
+            S::Bind { value, .. } | S::Constant { value, .. } if at < value.start => {
+                return Some(Site::Annotation);
+            }
+            S::Fn(_) | S::Type(_) | S::Constant { .. } | S::Import { .. } => return None,
             S::If(_, yes, _) if contains(yes) => yes,
             S::If(_, _, no) if contains(no) => no,
             S::While(_, body) if contains(body) => body,
@@ -410,6 +412,7 @@ pub(crate) fn complete_with(
                                 offer(&d.name, "")
                             }
                             S::Fn(f) if f.export && !annotation => offer(&f.name, parens),
+                            S::Constant { name, .. } if !annotation => offer(name, ""),
                             _ => {}
                         }
                     }

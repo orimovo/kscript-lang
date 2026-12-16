@@ -21,8 +21,32 @@ pub struct Module {
     pub source: String,
     pub imports: BTreeMap<String, usize>,
     pub stmts: Vec<Stmt>,
+    // Statement offsets are relative to each part, not the package entry.
+    part_starts: Vec<(usize, PathBuf)>,
     #[cfg(feature = "host")]
     pub(crate) service_access: bool,
+}
+
+impl Module {
+    pub(crate) fn statement_file(&self, index: usize) -> &Path {
+        self.part_starts
+            .iter()
+            .rev()
+            .find(|(first, _)| *first <= index)
+            .map_or(&self.path, |(_, path)| path)
+    }
+
+    // A workspace overlay has the same paths, but its content and statement
+    // counts may differ. Never carry trust from the on-disk adapter across it.
+    #[cfg(feature = "lsp")]
+    pub(crate) fn overlay_part(&mut self, index: usize, text: &str) -> Option<()> {
+        let (first, path) = self.part_starts.get_mut(index)?;
+        *first = self.stmts.len();
+        let name = path.file_name()?.to_str()?;
+        let manifest = Rc::make_mut(self.manifest.as_mut()?);
+        *manifest.get_mut("parts")?.get_mut(name)? = json!(digest(text));
+        Some(())
+    }
 }
 
 // An application may pass data to these reviewed adapters. A dependency
@@ -52,6 +76,15 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
     // A declaration can change validation just as an implementation can.
     // Older adapters had no separate contracts.
     if let Some(parts) = parts {
+        if name == "kscript/http" && parts.get("status.kscript").is_some() {
+            return parts.as_object().is_some_and(|o| o.len() == 2)
+                && parts["types.kscript"]
+                    == "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf"
+                && parts["status.kscript"]
+                    == "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420"
+                && digest(source)
+                    == "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4";
+        }
         let (entry, types) = match name {
             "kscript/service" => (
                 "fc04626ae888e833ebc3805440e66b1102f698497042978eea68dd10055561be",
@@ -120,6 +153,7 @@ pub(crate) fn memory(source: &str) -> Result<Module> {
         path: "<embedded>".into(),
         #[cfg(feature = "lsp")]
         parts: Vec::new(),
+        part_starts: Vec::new(),
         manifest: None,
         dev: false,
         #[cfg(feature = "host")]
@@ -135,9 +169,12 @@ pub(crate) fn embedded(source: &str) -> Result<Module> {
     if module
         .stmts
         .iter()
-        .any(|s| !matches!(s.kind, S::Fn(_) | S::Type(_)))
+        .any(|s| !matches!(s.kind, S::Fn(_) | S::Type(_) | S::Constant { .. }))
     {
-        return Err(error("KS_MODULE_BODY", "Expected a function or type"));
+        return Err(error(
+            "KS_MODULE_BODY",
+            "Expected a function, type or exported constant",
+        ));
     }
     Ok(module)
 }
@@ -991,21 +1028,26 @@ impl<'a> Graph<'a> {
             syntax::parse(&source).map_err(|e| at(e, &path, None))?
         };
         let mut manifest = package.manifest.clone();
+        let mut part_starts = Vec::new();
         if !parts.is_empty() {
             let mut hashes = BTreeMap::new();
             for (file, text) in package.parts.iter().zip(&parts) {
                 let declarations = syntax::parse(text).map_err(|e| at(e, file, None))?;
-                if let Some(stmt) = declarations.iter().find(|s| !matches!(s.kind, S::Type(_))) {
+                if let Some(stmt) = declarations
+                    .iter()
+                    .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
+                {
                     return Err(at(
                         error(
                             "KS_MODULE_BODY",
-                            "Contract files may only declare types, interfaces and enums",
+                            "Contract files may only declare types, interfaces, enums and constants",
                         ),
                         file,
                         Some(stmt),
                     ));
                 }
                 hashes.insert(file.file_name().unwrap().to_string_lossy(), digest(text));
+                part_starts.push((stmts.len(), file.clone()));
                 stmts.extend(declarations);
             }
             Rc::make_mut(manifest.as_mut().unwrap())["parts"] = json!(hashes);
@@ -1027,6 +1069,7 @@ impl<'a> Graph<'a> {
         self.seen.insert(path.clone(), None);
         self.modules.push(Module {
             dev: self.dev,
+            part_starts,
             manifest,
             #[cfg(feature = "lsp")]
             parts: package.parts.iter().cloned().zip(parts).collect(),
@@ -1058,11 +1101,11 @@ impl<'a> Graph<'a> {
                     }
                     imports.insert(alias.clone(), target);
                 }
-                S::Fn(_) | S::Type(_) => {}
+                S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
                 _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
-                        "Imported modules may only declare functions, types and imports",
+                        "Imported modules may only declare functions, types, exported constants and imports",
                     )));
                 }
                 _ => {}
@@ -1326,6 +1369,30 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+
+    #[cfg(feature = "lsp")]
+    #[test]
+    fn editing_a_contract_updates_only_the_overlay_hash_and_offsets() {
+        let project = Project::new();
+        project.write(MANIFEST, APP);
+        let mut package: Value = serde_json::from_str(LIB).unwrap();
+        package["parts"] = json!(["src/status.kscript"]);
+        project.write(MANIFEST_PATH, &package.to_string());
+        project.write(INDEX, "export fn code(): int => ok");
+        let original = "export const ok = 200";
+        let edited = "export const ok = 201";
+        project.write("packages/math/src/status.kscript", original);
+        let files = project.parse(IMPORT).unwrap();
+        let mut overlay = files[1].clone();
+        overlay.stmts.clear();
+        overlay.overlay_part(0, edited).unwrap();
+        assert!(overlay.statement_file(0).ends_with("status.kscript"));
+        assert!(files[1].statement_file(0).ends_with("index.kscript"));
+        let hash =
+            |module: &Module| module.manifest.as_ref().unwrap()["parts"]["status.kscript"].clone();
+        assert_eq!(hash(&files[1]), digest(original));
+        assert_eq!(hash(&overlay), digest(edited));
     }
 
     #[test]

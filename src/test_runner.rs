@@ -62,11 +62,12 @@ fn suite(file: &Path, mut report: impl FnMut(&str, Result<String>)) -> Result<()
         code.program.run().map_err(|fault| code.diagnostic(fault))
     };
     if cases.is_empty() {
-        if !graph[0]
-            .stmts
-            .iter()
-            .any(|s| !matches!(s.kind, S::Import { .. } | S::Type(_) | S::Fn(_)))
-        {
+        if !graph[0].stmts.iter().any(|s| {
+            !matches!(
+                s.kind,
+                S::Import { .. } | S::Type(_) | S::Constant { .. } | S::Fn(_)
+            )
+        }) {
             return Err(json!({"code":"KS_TEST_EMPTY"}));
         }
         report("script", run(&graph));

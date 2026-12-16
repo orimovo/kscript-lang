@@ -381,18 +381,38 @@ fn package_contracts_share_a_namespace_and_are_locked_as_separate_sources() {
     .unwrap();
     fs::write(root.join("src/types.kscript"),"export type InvoiceId with [int] { min: 1 }\nexport interface Invoice { id: InvoiceId, status: Status }").unwrap();
     let status = root.join("src/status.kscript");
-    fs::write(&status, "export enum Status { open, paid }").unwrap();
-    fs::write(p.0.join("main.kscript"),"import 'acme/invoices' as bills\nlet id: bills.InvoiceId = 3\nlet invoice: bills.Invoice = bills.open(id)\nassert(invoice.status == bills.Status.open)\necho invoice.id").unwrap();
+    fs::write(
+        &status,
+        "export enum Status { open, paid }\nexport const minimum: InvoiceId = 3",
+    )
+    .unwrap();
+    fs::write(p.0.join("main.kscript"),"import 'acme/invoices' as bills\nlet id: bills.InvoiceId = bills.minimum\nlet invoice: bills.Invoice = bills.open(id)\nassert(invoice.status == bills.Status.open)\necho invoice.id").unwrap();
     p.invoke(&["lock", "main.kscript"], true);
     assert_eq!(
         p.invoke(&["run", "main.kscript", "--locked"], true)["output"],
         "3"
     );
-    fs::write(&status, "export enum Status { open, paid, cancelled }").unwrap();
+    fs::write(
+        &status,
+        "export enum Status { open, paid }\nexport const minimum: InvoiceId = 4",
+    )
+    .unwrap();
     assert_eq!(
         p.invoke(&["check", "main.kscript", "--locked"], false),
         "KS_LOCK_DRIFT"
     );
+    let invalid = "export enum Status { open, paid }\nexport const minimum: InvoiceId = 0";
+    fs::write(&status, invalid).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&p.0)
+        .args(["lock", "main.kscript"])
+        .output()
+        .unwrap();
+    let msg: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = &msg["diagnostics"][0];
+    assert_eq!(error["code"], "KS_REFINEMENT", "{error}");
+    assert!(error["file"].as_str().unwrap().ends_with("status.kscript"));
+    assert_eq!(error["start"], invalid.len() - 1);
     fs::write(&status, "echo 12").unwrap();
     assert_eq!(
         p.invoke(&["check", "main.kscript"], false),

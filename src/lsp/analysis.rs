@@ -50,6 +50,7 @@ pub(super) struct Analysis<'a> {
     lines: Vec<usize>,
     utf16_prefix: Vec<usize>,
     scopes: Vec<Scope>,
+    constants: Scope,
     parent: Option<usize>,
 }
 
@@ -123,6 +124,7 @@ impl<'a> Analysis<'a> {
             types: Scope::new(),
             members: HashMap::new(),
             scopes: vec![Scope::new()],
+            constants: Scope::new(),
             parent: None,
         };
         let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
@@ -162,6 +164,7 @@ impl<'a> Analysis<'a> {
             .position(|s| s.kind == "function" && s.span.contains(&at));
         self.symbols.iter().enumerate().rev().filter(move |(_, s)| {
             s.kind == "function"
+                || (s.kind == "constant" && s.exported)
                 || (s.parent == owner
                     && s.visible.contains(&at)
                     && matches!(s.kind, "variable" | "constant" | "parameter"))
@@ -213,6 +216,7 @@ impl<'a> Analysis<'a> {
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).copied())
+            .or_else(|| self.constants.get(name).copied())
     }
 
     fn declarations(&mut self, tree: &[Stmt]) {
@@ -220,6 +224,17 @@ impl<'a> Analysis<'a> {
             let span = s.start..s.end;
             let (name, kind, ty) = match &s.kind {
                 S::Fn(f) => (&f.name, "function", f.result.as_deref().unwrap_or("any")),
+                S::Constant { name, ty, value } => (
+                    name,
+                    "constant",
+                    ty.as_deref().unwrap_or(match &value.kind {
+                        E::Str(_) => "string",
+                        E::Bool(_) => "bool",
+                        E::Int(_) | E::Unary(..) => "int",
+                        E::Float(_) => "float",
+                        _ => "any",
+                    }),
+                ),
                 S::Type(t) => (
                     &t.name,
                     match t.base.as_str() {
@@ -278,6 +293,9 @@ impl<'a> Analysis<'a> {
                     self.symbols[id].parameters.push(param);
                 }
                 self.parent = None;
+            } else if let S::Constant { .. } = &s.kind {
+                self.symbols[id].exported = true;
+                self.constants.insert(name.clone(), id);
             } else if let S::Type(t) = &s.kind {
                 self.symbols[id].exported = t.export;
                 self.types.insert(name.clone(), id);
@@ -372,6 +390,7 @@ impl<'a> Analysis<'a> {
                     self.parent = None;
                     self.scopes = outside;
                 }
+                S::Constant { .. } => self.annotations(s.start, s.end),
                 S::Type(t) if t.base == "interface" => self.annotations(s.start, s.end),
                 S::Bind {
                     mode,

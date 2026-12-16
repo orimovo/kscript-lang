@@ -891,7 +891,7 @@ mod protocol {
         let lib = format!("{base}/math/src/index.kscript");
         let part = format!("{base}/math/src/types.kscript");
         let shared = format!("{base}/shared/src/index.kscript");
-        let main = "import 'acme/math' as m\r\necho '🧭'; echo m.price(2)\r\n";
+        let main = "import 'acme/math' as m\r\necho '🧭'; echo m.price(2)\r\necho m.limit\r\n";
         let library = "import 'acme/shared' as shared\nexport fn price(n: int): Count => shared.cost(n)\nfn hidden(): int => 7";
         fs::write(
             root.join("kscript.json"),
@@ -908,7 +908,7 @@ mod protocol {
         fs::write(root.join("math/src/index.kscript"), library).unwrap();
         fs::write(
             root.join("math/src/types.kscript"),
-            "/* 🧭 */ export type Count with [int] { min: 0 }",
+            "/* 🧭 */ export type Count with [int] { min: 0 }\nexport const limit: Count = 7",
         )
         .unwrap();
         fs::write(root.join("main.kscript"), main).unwrap();
@@ -934,6 +934,10 @@ mod protocol {
             c.request("textDocument/definition", point(&lib, 1, 42)),
             json!({"uri":shared,"range":span(0,10,14)})
         );
+        assert_eq!(
+            c.request("textDocument/definition", point(&source, 2, 9)),
+            json!({"uri":part,"range":span(1,13,18)})
+        );
         let p = point(&source, 1, 20);
         assert_eq!(c.request("textDocument/definition", p.clone()), location);
         assert_eq!(
@@ -952,6 +956,14 @@ mod protocol {
                 .unwrap()
                 .contains(&json!({"uri":source,"range":span(1,18,23)}))
         );
+        let errors = c.open(
+            &part,
+            "export type Count with [int] { min: 0 }\nexport const limit: Count = -1",
+        );
+        assert_eq!(errors[0]["code"], "KS_REFINEMENT", "{errors}");
+        assert_eq!(errors[0]["range"], span(1, 28, 30));
+        c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":part}}}));
+        c.read();
         assert_eq!(c.open(&lib, library), json!([]));
         let edited = library.replace("price(", "priced(");
         c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":lib,"version":2},"contentChanges":[{"text":edited}]}}));
