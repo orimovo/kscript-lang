@@ -375,6 +375,31 @@ impl Text {
         if let Storage::Static(s) = self.0 {
             return Self::literal(Self::segment(s, separator, before, last));
         }
+        // Decoding an inline value validates its UTF-8 on every call. Search
+        // the stored bytes instead. A match of whole UTF-8 text inside whole
+        // UTF-8 text starts and ends on a character boundary, and at most
+        // INLINE bytes bound the plain window search.
+        if let Storage::Inline(len, bytes) = &self.0 {
+            let text = &bytes[..*len as usize];
+            let found = match separator.as_bytes() {
+                [] => None,
+                [b] if last => text.iter().rposition(|x| x == b),
+                [b] => text.iter().position(|x| x == b),
+                s if last => text.windows(s.len()).rposition(|w| w == s),
+                s => text.windows(s.len()).position(|w| w == s),
+            };
+            let Some(at) = found else {
+                return self;
+            };
+            let part = if before {
+                &text[..at]
+            } else {
+                &text[at + separator.as_bytes().len()..]
+            };
+            let mut copy = [0; INLINE];
+            copy_fragment(&mut copy, part);
+            return Self(Storage::Inline(part.len() as u8, copy));
+        }
         let part = Self::segment(&self, separator, before, last);
         if part.len() == self.as_bytes().len() {
             self
@@ -696,6 +721,18 @@ impl Val {
             let List(items) = self else {
                 return Err("KS_TYPE".into());
             };
+            // Casting an element to its own type returns it unchanged, so a
+            // list that already conforms needs no copy. Lists are immutable.
+            let plain = match inner {
+                "text" => "string",
+                "number" => "float",
+                _ => inner,
+            };
+            if !plain.contains(['?', '|', '['])
+                && (plain == "any" || items.iter().all(|v| v.ty() == plain))
+            {
+                return Ok(List(items));
+            }
             let checked = items
                 .iter()
                 .map(|v| v.clone().coerce(inner))
@@ -1097,8 +1134,12 @@ impl Val {
             }
             (Str(s), "length") => Ok(Int(s.chars().count() as i64)),
             (List(xs), "length") => Ok(Int(xs.len() as i64)),
-            (Map(xs), k) if xs.contains_key(k) => Ok(xs[k].clone()),
-            (Map(xs), "length") => Ok(Int(xs.len() as i64)),
+            // A stored key named length wins over the entry count.
+            (Map(xs), k) => match xs.get(k) {
+                Some(value) => Ok(value.clone()),
+                None if k == "length" => Ok(Int(xs.len() as i64)),
+                None => Err("KS_FIELD".into()),
+            },
             _ => Err("KS_FIELD".into()),
         }
     }

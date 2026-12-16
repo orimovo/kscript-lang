@@ -86,6 +86,22 @@ fn files_cannot_lend_each_other_test_status() {
     assert_eq!(err["end"], import.len());
     project.write("entry.test.kscript", &source);
     project.invoke("run", "entry.test.kscript", "");
+    // A case-insensitive file system opens a test module under another
+    // spelling of its suffix. Production refuses each spelling on every host.
+    project.write("plain.Test.kscript", "export fn value(): int => 1");
+    let import = "import './plain.Test.kscript' as lib";
+    project.write("entry.kscript", &format!("{import}\necho lib.value()"));
+    let err = project.invoke("check", "entry.kscript", "KS_TEST_ONLY");
+    assert_eq!(err["end"], import.len());
+    // Some file systems also fold characters outside ASCII. Where such a
+    // spelling opens the test module, production refuses it as well.
+    project.write("fold.test.kscript", "export fn value(): int => 1");
+    let folded = "fold.te\u{17f}t.kscript";
+    if project.0.join(folded).exists() {
+        let source = format!("import './{folded}' as lib\necho lib.value()");
+        project.write("entry.kscript", &source);
+        project.invoke("check", "entry.kscript", "KS_TEST_ONLY");
+    }
 }
 
 #[test]

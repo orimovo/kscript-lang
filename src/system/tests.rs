@@ -271,11 +271,15 @@ fn refuse_symlinks_hardlinks_and_special_files() {
     assert_eq!(invoke("hostWrite", &["alias/new", "x"]), Err(DENIED.into()));
     assert!(!dir.0.join("new").exists());
     assert_eq!(fs::read(dir.0.join("outside")).unwrap(), b"x");
-    for name in ["alias", "alias/sub"] {
-        assert_eq!(
-            flags(&["--read", sub.join(name).to_str().unwrap()]),
-            Err(DENIED.into())
-        );
+    // A trailing separator or dot must not make the check follow the link.
+    for name in ["alias", "alias/", "alias/.", "alias/sub", "alias/sub/"] {
+        for flag in ["--read", "--write"] {
+            assert_eq!(
+                flags(&[flag, sub.join(name).to_str().unwrap()]),
+                Err(DENIED.into()),
+                "{flag} {name}"
+            );
+        }
     }
     flags(&["--read", "/dev"]).unwrap();
     assert_eq!(invoke("hostRead", &["null"]), Err(DENIED.into()));

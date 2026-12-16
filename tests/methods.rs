@@ -354,6 +354,38 @@ echo total
     );
 }
 
+// The handler below costs exactly one loop iteration of steps. A sample the
+// exception interrupted must not resume on the retry.
+#[test]
+fn a_retried_loop_reruns_every_iteration_after_a_caught_exception() {
+    let pads: String = (0..15)
+        .map(|i| format!("            let p{i} = 0\n"))
+        .collect();
+    parity(
+        &format!(
+            r#"let rows = ["1", "x"]
+var total = 0
+var attempts = 0
+var caught = 0
+while attempts < 2 {{
+    attempts += 1
+    try {{
+        for i in 0..100 {{
+            let v = rows[i % 2]->toInt()
+{pads}            total += v
+        }}
+    }} catch Type as e {{
+        caught += 1
+        var h0 = 0
+    }}
+}}
+echo "total={{total}} caught={{caught}}"
+"#
+        ),
+        "total=2 caught=2",
+    );
+}
+
 #[test]
 fn exception_control_flow() {
     parity(

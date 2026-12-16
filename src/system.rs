@@ -351,6 +351,9 @@ pub(crate) fn root(value: &str) -> Checked<PathBuf> {
     }
     // Inspect ancestors before resolving the root, including links hidden by
     // a trailing separator or an otherwise ordinary directory below a link.
+    // `absolute` keeps a trailing separator, which would make the metadata
+    // call follow a final link, so rebuild the path from its components.
+    let path: PathBuf = path.components().collect();
     for part in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         if !metadata(part)?.is_dir() {
             return Err(DENIED);

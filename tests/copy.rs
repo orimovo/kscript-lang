@@ -186,6 +186,18 @@ fn bytecode_and_native_copy_agree() {
                 );
                 assert!(!failed.exists());
                 fs::remove_file(link).unwrap();
+                // A trailing separator or dot must not hide a linked source.
+                let alias = root.join("alias");
+                std::os::unix::fs::symlink(&src, &alias).unwrap();
+                for name in ["alias", "alias/", "alias/."] {
+                    let refused = root.join("refused");
+                    check(
+                        grant(&mut program(), &root.join(name), &refused),
+                        Err(("denied", "KS_SOURCE")),
+                    );
+                    assert!(!refused.exists(), "{name}");
+                }
+                fs::remove_file(alias).unwrap();
             }
         }
     }

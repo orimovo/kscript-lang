@@ -44,6 +44,14 @@ pub(crate) fn is_test_source(path: &Path) -> bool {
         .ends_with(b".test.kscript")
 }
 
+// A case-insensitive file system opens a test module under any spelling of
+// its suffix. Production imports refuse every such spelling on all hosts.
+fn test_spelling(path: &Path) -> bool {
+    const SUFFIX: &[u8] = b".test.kscript";
+    let name = path.as_os_str().as_encoded_bytes();
+    name.len() >= SUFFIX.len() && name[name.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
+}
+
 impl Module {
     pub(crate) fn statement_file(&self, index: usize) -> &Path {
         self.part_starts
@@ -1198,7 +1206,13 @@ impl<'a> Graph<'a> {
                         return Err(duplicate());
                     }
                     let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
-                    if !is_test_source(&path) && is_test_source(&self.modules[target].path) {
+                    // The file system may fold more than ASCII case, so also
+                    // check the name the imported file has on disk.
+                    let resolved = &self.modules[target].path;
+                    if !is_test_source(&path)
+                        && (test_spelling(resolved)
+                            || resolved.canonicalize().is_ok_and(|p| test_spelling(&p)))
+                    {
                         return Err(here(error(
                             "KS_TEST_ONLY",
                             "Only .test.kscript files can import test modules",

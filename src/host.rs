@@ -159,6 +159,9 @@ fn copy(
     if cancelled() {
         return Err("KS_CANCELLED");
     }
+    // Rebuild the source from its components. A trailing separator or dot
+    // would otherwise make symlink_metadata follow a linked directory.
+    let src = &src.components().collect::<std::path::PathBuf>();
     let meta = src.symlink_metadata().map_err(|_| "KS_SOURCE")?;
     if link(&meta) || !meta.is_dir() {
         return Err("KS_SOURCE");

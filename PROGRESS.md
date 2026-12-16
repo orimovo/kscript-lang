@@ -1,5 +1,22 @@
 # KScript implementation progress
 
+**16 December · audit fixes and language contradictions (unreleased).** A full-language audit fixed the defects below and recorded 33 open [language contradictions](docs/contradictions.md) with proposals. Run `cargo test --locked --no-fail-fast` and the feature run in [CI](.github/workflows/ci.yml).
+
+| Area | Verified change | Regression |
+| --- | --- | --- |
+| Permissions | A `--read` or `--write` root and a copy source spelled `link/` or `link/.` no longer follow a symlink | [grant roots](src/system/tests.rs), [copy](tests/copy.rs) |
+| Runtime | A caught exception discards a half-sampled periodic loop in the VM and in native programs. Before, a retry could skip iterations and the exception with them | [sweep](tests/vm_loop.rs), [parity](tests/methods.rs) |
+| Debugger | Launching a program with deferred block methods no longer panics | [DAP](tests/debug.rs) |
+| Formatter | Line breaks that separate `catch`, `finally`, `else` and thrown fields survive formatting | [syntax](src/syntax.rs) |
+| Parser | A literal TAB in a double-quoted string and `-9223372036854775808` are values. Member errors on a parenthesised receiver point at the name | [language](tests/language.rs) |
+| Compiler | A binding spelled like a money literal, such as `MAX1`, fails at its declaration. Class fields keep such names | [language](tests/language.rs) |
+| Modules | A production import of a test module is refused under any spelling the file system folds to `.test.kscript` | [assertions](tests/assertions.rs) |
+| LSP | An edit past the end of a line applies at the line end | [LSP](tests/lsp.rs) |
+
+Paired release medians on macOS arm64 (`kscript bench`, five interleaved rounds each): [text](examples/bench/text.kscript) 20.97 ms → 19.27 ms from searching inline text without decoding it, a 5,000-element `int[]` argument passed 3,000 times 113.8 ms → 38.9 ms from keeping a list that already conforms, and 300,000 money additions 35.2 ms → 18.2 ms from parsing each literal once per run. Mixed, interpolation, allocation and alias benchmarks stayed within 1%. Linux and Windows were not measured, and the static size budget was not rebuilt locally.
+
+Gaps: the else-if nesting limit, the cumulative locals budget, stdin `EPIPE` reporting and the editor PATH lookup remain as recorded in the [scratch pad](SCRATCHPAD.md). `tools/test_pr_profile.py` fails on macOS at the unchanged revision because the temporary directory resolves through `/private`. With the local catalogue, 20 feature-run tests fail identically at the unchanged revision because its libraries predate the assert rule. Rerun them against the pinned catalogue in CI.
+
 **16 December · archived HTTP measurements.** The production handler now throws on failed delivery. The [verifier](benchmarks/application/run.py) checks the migrated source separately from the four pinned historical reports. Run `python3 -B benchmarks/application/test_run.py` and both [verification commands](docs/application-benchmarks.md). No timings were regenerated.
 
 **16 December · test-only assertions.** Milestones 1 and 5 restrict [assertions](docs/language.md#test-assertions) to `.test.kscript` sources. Production imports of test files fail. The [regressions](tests/assertions.rs) check dead code, interpolation, imported modules and source spans. Run `cargo test --locked --test assertions` and `cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --test block_editor --test lsp --test test_runner` with the matching catalogue. On macOS arm64 the installed extension, 13 completion tests and 23 LSP tests passed. The [Outcoded check](tests/compatibility/outcoded.test.kscript) now composes middleware and evaluates a named ownership policy. The paired catalogue separates 17 deployment providers, with unchanged package names. In the libraries checkout run `kscript test libraries` and `python3 -B tests/provider_dispatch.py /path/to/kscript` for unit tests and isolated provider plans. No live deployment was tested. Other operating systems remain unverified.

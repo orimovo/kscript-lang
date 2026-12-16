@@ -396,6 +396,7 @@ impl Compiler<'_, '_> {
         #[cfg(feature = "debug")]
         let mut debug = self.debug.as_ref().map(|_| DebugInfo {
             module: self.module,
+            name: method.name.clone(),
             ..Default::default()
         });
         let mut child = Compiler {
@@ -516,7 +517,7 @@ impl Compiler<'_, '_> {
             && child.body.is_none()
             && let Some((last, rest)) = args.split_last()
             && (last.label.is_none() || last.label.as_deref() == Some("handler"))
-            && matches!(last.value.kind, E::Name(_) | E::Property(_, _, false))
+            && matches!(last.value.kind, E::Name(_) | E::Property(_, _, false, _))
         {
             args = rest;
             reference = Some(&last.value);
@@ -655,7 +656,7 @@ impl Compiler<'_, '_> {
                         .is_some_and(|id| self.cx.functions[id - 1].1.params.is_empty())
                 }
             }
-            E::Property(alias, name, false) => {
+            E::Property(alias, name, false, _) => {
                 matches!(&alias.kind, E::Name(n) if self.cx.modules[self.module].imports.get(n)
                     .and_then(|owner| self.cx.names[*owner].get(name.as_str()))
                     .is_some_and(|id| self.cx.functions[id-1].1.params.is_empty()))

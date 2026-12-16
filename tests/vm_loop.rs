@@ -120,6 +120,49 @@ echo n
     assert_eq!(diag["start"], invalid.find("assert(").unwrap());
 }
 
+// An exception can leave a periodic loop halfway through its sample. The
+// handler's step count depends on the surrounding source, so sweep it.
+fn interrupted(padding: usize, handler: usize) -> String {
+    let pads: String = (0..padding)
+        .map(|i| format!("            let p{i} = 0\n"))
+        .collect();
+    let handled: String = (0..handler)
+        .map(|i| format!("        var h{i} = 0\n"))
+        .collect();
+    format!(
+        r#"let rows = ["1", "x"]
+var total = 0
+var attempts = 0
+var caught = 0
+while attempts < 2 {{
+    attempts += 1
+    try {{
+        for i in 0..100 {{
+            let v = rows[i % 2]->toInt()
+{pads}            total += v
+        }}
+    }} catch Type as e {{
+        caught += 1
+{handled}    }}
+}}
+echo "total={{total}} caught={{caught}}"
+"#
+    )
+}
+
+#[test]
+fn a_caught_exception_discards_the_interrupted_loop_sample() {
+    for padding in 0..30 {
+        for handler in 0..3 {
+            assert_eq!(
+                run(&interrupted(padding, handler), 0)["result"]["output"],
+                "total=2 caught=2",
+                "{padding} {handler}"
+            );
+        }
+    }
+}
+
 #[test]
 fn non_periodic_reads_and_effects_are_never_skipped() {
     let source = r#"
