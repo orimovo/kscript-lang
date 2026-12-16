@@ -591,6 +591,15 @@ impl TextOutput for String {
     }
 }
 
+// Renderer checks each value's byte budget before forwarding a fragment.
+// Construction needs those checks without storing a second copy of the value.
+struct Discard;
+impl TextOutput for Discard {
+    fn push_checked(&mut self, _: &str) -> Result<(), &'static str> {
+        Ok(())
+    }
+}
+
 // Track the current operand independently from the aggregate. Once the
 // aggregate fills, validate the rest of this operand without copying it.
 // A malformed or oversized operand must still win over a full join.
@@ -767,6 +776,10 @@ impl Val {
         Ok(out)
     }
 
+    pub(crate) fn check_text_limits(&self) -> Result<(), String> {
+        self.append_text(&mut Discard, LIMIT)
+    }
+
     pub(crate) fn append_text(
         &self,
         out: &mut impl TextOutput,
@@ -790,7 +803,7 @@ impl Val {
         }
         match self {
             Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) => out.push(s),
-            Native(n) => out.push(&n.text()),
+            Native(n) => out.format(format_args!("{n}")),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
             Null => out.push("null"),
             Int(n) => out.format(format_args!("{n}")),
@@ -1996,6 +2009,34 @@ mod tests {
             Str("a".into()).binary("<", Str("z".repeat(50).into())),
             Ok(Bool(true))
         );
+    }
+
+    #[test]
+    fn validation_matches_rendering_at_collection_limits() {
+        let check = |value: Val, expected: Result<(), String>| {
+            assert_eq!(value.checked_text().map(drop), expected);
+            assert_eq!(value.check_text_limits(), expected);
+        };
+        let record = |suffix: &str| {
+            let body = "🦀".repeat((MAX_BYTES - "{k: []}".len()) / 4) + suffix;
+            Map(Shared::new(BTreeMap::from([(
+                "k".into(),
+                List(Shared::new(vec![Str(body.into())])),
+            )])))
+        };
+        check(record("a"), Ok(()));
+        check(record("aa"), Err(LIMIT.into()));
+        check(List(Shared::new(vec![Null; MAX_ITEMS])), Ok(()));
+        check(
+            List(Shared::new(vec![Null; MAX_ITEMS + 1])),
+            Err(LIMIT.into()),
+        );
+        let mut nested = Money("XXX".into(), 0);
+        for _ in 0..64 {
+            nested = List(Shared::new(vec![nested]));
+        }
+        check(nested.clone(), Err("KS_CURRENCY".into()));
+        check(List(Shared::new(vec![nested])), Err(LIMIT.into()));
     }
 
     #[test]

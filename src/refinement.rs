@@ -65,7 +65,7 @@ impl Rule {
             }
             if let Some(fields) = copy {
                 let converted = Val::Map(Shared::new(fields));
-                converted.checked_text()?;
+                converted.check_text_limits()?;
                 return Ok(converted);
             }
             return Ok(value);

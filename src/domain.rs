@@ -6,6 +6,7 @@ use crate::{
 };
 use std::{
     cmp::Ordering,
+    fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     rc::Rc,
 };
@@ -75,6 +76,21 @@ fn inside(ip: IpAddr, network: IpAddr, prefix: u8) -> bool {
 fn loopback(ip: IpAddr) -> bool {
     ip.is_loopback()
         || matches!(ip,IpAddr::V6(a) if a.to_ipv4_mapped().is_some_and(|v|v.is_loopback()))
+}
+
+impl fmt::Display for Domain {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ip(ip) => write!(out, "{ip}"),
+            Cidr(net, prefix) => write!(out, "{net}/{prefix}"),
+            Mac([a, b, c, d, e, f]) => {
+                write!(out, "{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}")
+            }
+            Port(port) => write!(out, "{port}"),
+            Hex(text) | Slug(text) => out.write_str(text),
+            Semver(version) => out.write_str(&version.text),
+        }
+    }
 }
 
 impl Domain {
@@ -161,14 +177,9 @@ impl Domain {
 
     pub fn text(&self) -> Text {
         match self {
-            Ip(ip) => ip.to_string().into(),
-            Cidr(net, prefix) => format!("{net}/{prefix}").into(),
-            Mac([a, b, c, d, e, f]) => {
-                format!("{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}").into()
-            }
-            Port(port) => port.to_string().into(),
             Hex(text) | Slug(text) => text.as_ref().into(),
             Semver(version) => version.text.as_str().into(),
+            _ => self.to_string().into(),
         }
     }
 
@@ -339,7 +350,7 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
     // Method calls can build nested values without going through a literal.
     // Apply the same aggregate depth and output bounds as list/map construction.
     if matches!(result, Val::List(_) | Val::Map(_)) {
-        result.checked_text()?;
+        result.check_text_limits()?;
     }
     Ok(result)
 }

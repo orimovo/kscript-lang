@@ -45,7 +45,7 @@ pub fn echo(out: &mut String, v: Val) -> Result<(), String> {
 }
 pub fn list(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     let v = Val::List(Shared::new(stack.split_off(stack.len() - n)));
-    v.checked_text()?;
+    v.check_text_limits()?;
     Ok(v)
 }
 pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
@@ -58,7 +58,7 @@ pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
         items.insert(key.to_string(), value);
     }
     let v = Val::Map(Shared::new(items));
-    v.checked_text()?;
+    v.check_text_limits()?;
     Ok(v)
 }
 // Render short joins into a stack buffer. Spill once on larger output.
