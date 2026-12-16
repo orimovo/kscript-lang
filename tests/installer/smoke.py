@@ -303,7 +303,7 @@ function Get-KScriptAsset($Name, $Limit) {
             pin.write_text(f"    version={dist.VERSION}\nexit 77\n")
             target = asset.stem.split("-")[2:]
             self.env["KSCRIPT_HOME"] = str(self.home / "elsewhere")
-            for current in (dist.VERSION, "9999.0.0"):
+            for current in (dist.VERSION, "2147483647.2147483647.2147483647"):
                 marker.write_bytes(f"{current}\n".encode())
                 self.assertEqual(len(self.bootstrap(update=(current, *target))), 1)
                 self.assertEqual(json.loads(self.last.stdout)["result"]["version"], current)

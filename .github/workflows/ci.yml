@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   merge_group:
+  workflow_call:
+    inputs:
+      candidate:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -25,9 +30,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - name: Keep framework packages and generated assets outside the compiler tree
         run: test -z "$(git ls-files libraries '*.vsix' 'kscript-libraries-v*.json')"
+      - run: python3 -B tools/cut_release.py --current
       - run: python3 -B tools/check.py
       - name: Check the 110% source budget for comparable applications
         run: python3 -B tools/conciseness.py --check --report target/conciseness-ci.md
@@ -58,6 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -100,6 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - if: matrix.target == 'host'
         run: python3 -B tools/performance.py

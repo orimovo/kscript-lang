@@ -1,0 +1,106 @@
+name: Cut release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Bump patch, minor or major, or enter a higher version such as 0.2.0-rc.1'
+        type: string
+        default: patch
+        required: true
+      dry-run:
+        description: 'Show the version and changes without creating a commit, tag or release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Check the requested version and show its exact changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST: ${{ inputs.version }}
+          PREVIEW: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          current=$(python3 -B tools/cut_release.py --current)
+          version=$(python3 -B tools/cut_release.py --version="$REQUEST")
+          if git show-ref --verify --quiet "refs/tags/v$version"; then
+            echo "::error::v$version already exists"
+            exit 1
+          fi
+          python3 -B tools/cut_release.py --version="$version" --write
+          cargo metadata --no-deps --locked --offline --format-version 1 >/dev/null
+          git diff --check
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "## KScript v$current → v$version"
+            echo "Source \`$GITHUB_SHA\` · GitHub prerelease · dry run \`$PREVIEW\`"
+            echo
+            echo 'Development and production builds for Linux, macOS and Windows on x64 and ARM64.'
+            echo 'Installer pins move on main only after the release is verified.'
+            echo
+            echo '```diff'
+            git diff -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  stage:
+    needs: plan
+    if: github.ref == 'refs/heads/main' && !inputs.dry-run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      branch: ${{ steps.commit.outputs.branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: commit
+        name: Stage the version on a temporary branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          python3 -B tools/cut_release.py --version="$VERSION" --write
+          git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Release v$VERSION"
+          branch="release-candidates/kscript-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$branch"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: stage
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release.yml
+    with:
+      candidate: ${{ needs.stage.outputs.sha }}
+      branch: ${{ needs.stage.outputs.branch }}

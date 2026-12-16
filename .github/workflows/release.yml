@@ -1,6 +1,14 @@
 name: Prebuilt KScript
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate:
+        type: string
+        required: true
+      branch:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -10,15 +18,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  candidate_ci:
+    if: github.ref == 'refs/heads/main' && inputs.candidate != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      candidate: ${{ inputs.candidate }}
+
+  # Candidate CI already uploads this run's library-catalog artifact.
   catalog:
+    if: github.ref == 'refs/heads/main' && inputs.candidate == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
       - uses: orimovo/kscript-libraries/.github/actions/catalog@e57a134d00c6f952b8e5a66006ee98a6a186a340
 
   package:
-    needs: catalog
-    if: github.ref == 'refs/heads/main'
+    needs: [catalog, candidate_ci]
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      ((inputs.candidate != '' && needs.candidate_ci.result == 'success') ||
+       (inputs.candidate == '' && needs.catalog.result == 'success'))
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
       - name: Build and package static Linux x64 production
         if: matrix.os == 'ubuntu-24.04'
@@ -66,16 +86,22 @@ jobs:
 
   publish:
     needs: package
+    if: always() && !cancelled() && needs.package.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      CANDIDATE: ${{ inputs.candidate }}
+      BRANCH: ${{ inputs.branch }}
     permissions:
       actions: read
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Require a successful main push CI run at this exact commit
+        if: inputs.candidate == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -91,25 +117,4 @@ jobs:
       - name: Publish a new preview after verifying all platform pairs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
-          tag="v$version"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$ ]]
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-            echo "Tag already exists" >&2
-            exit 1
-          fi
-          cd dist
-          archives=(kscript-{linux,macos,windows}-{x64,arm64}-{dev,prod}.zip)
-          installers=(kscript-setup-{linux,macos}-{x64,arm64}-{dev,prod} kscript-setup-windows-{x64,arm64}-{dev,prod}.exe)
-          files=("${archives[@]}" "${installers[@]}")
-          test "$(find . -type f | wc -l)" -eq 24
-          for file in "${archives[@]}"; do unzip -tq "$file"; done
-          sha256sum "${files[@]}" > SHA256SUMS
-          sha256sum --check SHA256SUMS
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --draft \
-            --title "KScript $version preview" \
-            --notes "Prebuilt KScript for Linux, macOS and Windows on x64 and ARM64. See the [installation guide](https://github.com/$GITHUB_REPOSITORY/blob/$tag/docs/install.md) for profiles, requirements and limitations." \
-            SHA256SUMS "${files[@]}"
-          gh release edit "$tag" --draft=false --prerelease
+        run: bash tools/publish_release.sh

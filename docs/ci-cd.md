@@ -12,11 +12,23 @@ The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests a
 
 Linux x64 runs the same budgets in parallel for the GNU host and static production configuration. Use `python3 -B tools/performance.py` and `python3 -B tools/performance.py --target x86_64-unknown-linux-musl` with both Rust targets installed. CI checks that the static production installer and CLI have no dynamic interpreter before publishing. The job reports observed values and ceilings in the Actions summary. One slow sample cannot fail a timing check. A wrong result or an exceeded allocation budget fails the run without a retry. The quick job tests the decision logic with deliberately failing measurements.
 
-The [optional C# workflow](../.github/workflows/reference.yml) preserves the original inventory and selected comparisons for manual use. Required CI verifies the pinned KScript packages and the VM and standalone behaviours. The [installer tests](../tests/installer/smoke.py) run on prebuilt ZIPs with an isolated PATH. They exercise upgrades, rollback, invalid archives and integrity checks. The [release workflow](../.github/workflows/release.yml) builds developer and production profiles for six OS and architecture pairs. Publication requires successful CI on the same main commit and a new tag.
+The [optional C# workflow](../.github/workflows/reference.yml) preserves the original inventory and selected comparisons for manual use. Required CI verifies the pinned KScript packages and the VM and standalone behaviours. The [installer tests](../tests/installer/smoke.py) run on prebuilt ZIPs with an isolated PATH. They exercise upgrades, rollback, invalid archives and integrity checks.
 
 For deployments use isolated build directories. Select with `kscript lib get --omit=local` in CI when formatting is required. Use `kscript lib get --omit=dev,local,ci` in a separate production staging directory and compile with `--env prod --locked`. Never copy an entire Cargo target directory into a release. A previous build may have left developer executables in it.
 
-### Library and executable boundaries
+## Cut a release
+
+1. Open [Actions → Cut release](https://github.com/orimovo/kscript-lang/actions/workflows/cut-release.yml) and select **Run workflow** on `main`. Choose `patch`, `minor`, `major` or a higher version without the `v` prefix. Explicit versions can end in `-alpha.1`, `-beta.2` or `-rc.3`. A patch after `0.2.0-rc.3` selects `0.2.0`.
+2. Leave **dry-run** checked first. Review the commit, proposed version and five-file diff in the run summary. This read-only job checks both Cargo manifests, both lock entries, the two installer pins and tag availability. It skips packaging and publication.
+3. To publish, run again from the same `main` with the explicit reviewed version and clear **dry-run**. The workflow stages a temporary branch, runs the full compiler CI suite on that commit and builds both profiles on Linux, macOS and Windows for x64 and ARM64. All six runners must pass installation checks.
+
+The [publisher](../tools/publish_release.sh) reconstructs the version change from the original commit, checks the candidate tree, reserves a fresh tag and checks 24 asset digests plus `SHA256SUMS` before opening the GitHub prerelease. All releases remain previews, including versions without a suffix. After downloading and checking every file, it fast-forwards `main` to the tested commit. That makes the release available through the installer and `kscript update`. Library releases have their own version and workflow.
+
+If a check fails, inspect the run summary, temporary branch and release state. A failure before tag creation permits a fresh cut from current `main`. If a tag already exists, keep it intact. Inspect any draft or public assets and choose a higher unused version for a replacement. A change to `main` during publication can leave a verified preview available by tag while the installer stays on its previous version. The separate [Prebuilt KScript workflow](../.github/workflows/release.yml) only packages the current version on `main` with successful push CI and an unused tag.
+
+Use Python 3.11 or newer for the local release checks. Run `python3 -B tools/cut_release.py --version=patch` to print a proposal, and `python3 -B -m unittest discover -s tools -p 'test_*release.py'` for the planner and Linux publication tests. The tests use temporary repositories and a simulated GitHub CLI.
+
+## Library and executable boundaries
 
 The [installer smoke suite](../tests/installer/smoke.py) builds a locked full-stack server twice with an empty PATH. The second build has `kscript/graph` installed but unused. CI compares the file lengths and checks the SHA-256 digests on Linux and Windows. macOS re-signs each executable. The suite checks for complete library sources in executables and for editor and SQLite markers in the server and production CLI. These checks supplement the feature and archive checks. They cannot detect every possible dependency.
 

@@ -181,6 +181,7 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [Security](docs/security.md) | What may each dependency do and how do we prove the limits hold? |
 | [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
+| [Cut a release](docs/ci-cd.md#cut-a-release) | How do I preview a version bump and publish the verified binaries? |
 | [Performance](docs/performance.md) | How do we measure speed, memory and executable size against Go and PHP? |
 | [Application benchmarks](docs/application-benchmarks.md) | How do HTTP, HTML and JSON requests compare with Go and PHP? |
 | [16 December measurements](docs/performance-2026-12-16.md) | How does the current compiler compare to the published CLI, Go and PHP under load? |

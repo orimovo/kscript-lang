@@ -1,0 +1,115 @@
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import cut_release
+
+
+def fixture(version):
+    cli = f'name = "kscript"\nversion = "{version}"\n'
+    image = f'name = "kscript-image"\nversion = "{version}"\n'
+    dependency = 'name = "other"\nversion = "1.9.8"\n'
+    return {
+        "Cargo.toml": f'[package]\n{cli}\n[dependencies.other]\nversion = "1.9.8"\n',
+        "image/Cargo.toml": f"[package]\n{image}",
+        "Cargo.lock": f"version = 4\n[[package]]\n{cli}[[package]]\n{dependency}[[package]]\n{image}",
+        "install.sh": f"    version={version}\n# 1.9.8\n",
+        "install.ps1": f"$version = '{version}'\r\n    $version = $lines[0].Split('=', 2)[1]\r\n",
+    }
+
+
+class CutReleaseTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        (self.root / "image").mkdir()
+        (self.root / "tools").mkdir()
+        self.script = shutil.copy2(cut_release.__file__, self.root / "tools")
+        self.populate(fixture("1.9.8"))
+
+    def populate(self, files):
+        for path, text in files.items():
+            (self.root / path).write_bytes(text.encode())
+
+    def snapshot(self):
+        return {path: (self.root / path).read_bytes().decode() for path in fixture("")}
+
+    def cli(self, *args, reject=False):
+        before = self.snapshot()
+        run = subprocess.run([sys.executable, "-B", self.script, *args], cwd=self.root,
+                             text=True, capture_output=True, timeout=10)
+        if reject or "--write" not in args:
+            self.assertEqual(before, self.snapshot())
+        if reject:
+            self.assertEqual(run.returncode, 2, run.stderr)
+            self.assertEqual(run.stdout, "")
+        else:
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stderr, "")
+        return run.stdout
+
+    def test_dry_run_and_exact_version_edits(self):
+        self.assertEqual(self.cli("--current"), "1.9.8\n")
+        for request, target in (("patch", "1.9.9"), ("minor", "1.10.0"), ("major", "2.0.0")):
+            self.assertEqual(self.cli(f"--version={request}"), target + "\n")
+        for request, target in (("1.9.9-rc.2", "1.9.9-rc.2"), ("patch", "1.9.9")):
+            self.assertEqual(self.cli(f"--version={request}", "--write"), target + "\n")
+            self.assertEqual(self.snapshot(), fixture(target))
+            self.assertEqual(self.cli("--current"), target + "\n")
+
+    def test_strict_order(self):
+        versions = ["1.9.8", "1.9.9-alpha.0", "1.9.9-beta.11", "1.9.9-rc.2", "1.9.9-rc.10", "1.9.9"]
+        for old, new in zip(versions, versions[1:]):
+            self.assertEqual(cut_release.next_version(old, new), new)
+            with self.assertRaises(ValueError):
+                cut_release.next_version(new, old)
+        for invalid in ("1.9.8", "2.0", "2.0.0+meta", "v2.0.0", "02.0.0", "2.0.0-rc.01", "2.0.0-rc",
+                        "2.0.0-dev.1", "2.0.0-β.2", "2.0.0\n", "2147483648.0.0", "2.0.0-alpha.9007199254740992"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                cut_release.next_version("1.9.8", invalid)
+
+    def test_rejected_arguments(self):
+        for args in (("--current",), ("--version=patch", "--version=major"),
+                     ("--version=1.9.8",), ("--version=2.0.0\nx=true",), ("--version=../Cargo.toml",),
+                     ("--version=patch", "--root=."), ("--version=patch", "--write")):
+            with self.subTest(args=args):
+                self.cli(*args, "--write", reject=True)
+
+    def test_stale_or_duplicate_pins_fail_before_writes(self):
+        originals = fixture("1.9.8")
+        for path, text in originals.items():
+            for broken in (text.replace("1.9.8", "1.9.7", 1), text + text):
+                with self.subTest(path=path):
+                    self.populate({**originals, path: broken})
+                    self.cli("--version=patch", "--write", reject=True)
+        for shell in ("\tversion=1.9.8\n", originals["install.sh"] + "\tversion=1.9.7\n"):
+            self.populate({**originals, "install.sh": shell})
+            self.cli("--version=patch", "--write", reject=True)
+        lock = originals["Cargo.lock"]
+        for broken in (lock.replace("kscript-image", "other-image"),
+                       lock.replace('name = "kscript-image"', 'name = "kscript-image"\nsource = "external"'),
+                       lock + '[[package]]\nname = "kscript"\nversion = "1.9.8"\n',
+                       lock.replace('name = "kscript-image"\nversion = "1.9.8"',
+                                    'name = "kscript-image"\nversion = "1.9.7"')):
+            self.populate({**originals, "Cargo.lock": broken})
+            self.cli("--current", reject=True)
+            self.cli("--version=patch", "--write", reject=True)
+
+    @unittest.skipIf(os.name == "nt", "Windows symlinks may require special privileges")
+    def test_refuses_linked_targets(self):
+        shell = self.root / "install.sh"
+        original = shell.rename(self.root / "copy.sh")
+        shell.symlink_to(original)
+        self.cli("--version=patch", "--write", reject=True)
+        shell.unlink()
+        shell.hardlink_to(original)
+        self.cli("--version=patch", "--write", reject=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

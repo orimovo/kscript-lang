@@ -42,7 +42,7 @@ The extension uses the executable under `~/.kscript/bin` by default. For a custo
 
 ## Update KScript
 
-Run `kscript update` from a managed installation. Use `kscript --version` to confirm the installed version. **Preview 0.1.5 does not yet have the update command.** To move from that version, rerun the online installer with your original profile and root after the next release.
+Run `kscript update` for either managed profile. The updater detects a developer installation automatically. Use `kscript --version` to confirm the installed version. **Preview 0.1.5 predates the update command.** After the next release, rerun the online installer once with your original profile and root. Use `kscript ide install` to refresh the VS Code extension separately.
 
 On Linux the updater uses curl and sha256sum. On macOS it uses curl and shasum. Windows uses Windows PowerShell. The updater reads the release version selected by the online installer and checks the downloaded native setup against that release’s SHA-256 manifest. It keeps the install location and profile. It skips downgrades and leaves project dependencies and locks alone. Updating a CLI does not update extensions already installed in an editor. To change profiles or select another library catalogue, rerun the installer with the desired options.
 
