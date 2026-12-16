@@ -7,9 +7,9 @@ Updated 16 December 2026. **1 of 5 implemented** in this repository. An experime
 | ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
 | --- | --- | --- | --- | --- |
 | 1 | [Bounded interpolation](#1-write-interpolated-values-into-one-bounded-string) | Implemented | 2, 4 | [Renderer](src/values.rs), [parity tests](tests/interpolation.rs), [follow-up measurements](evidence/2026-12-15/scalar-text-pairs.json) and [CI budgets](benchmarks/budgets.json) |
-| 2 | [Prepared statements](#2-reuse-prepared-postgresql-statements-per-physical-connection) | Partial | 5 | [Local PostgreSQL statements](https://github.com/orimovo/kscript-libraries/blob/main/services/src/storage/pg.rs) are cached per connection. The 30-call versus three-query comparison remains open. |
+| 2 | [Prepared statements](#2-reuse-prepared-postgresql-statements-per-physical-connection) | In progress | 5 | [Local PostgreSQL statements](https://github.com/orimovo/kscript-libraries/blob/main/services/src/storage/pg.rs) are cached per connection. The 30-call versus three-query comparison remains open. |
 | 3 | [Escaped rows](#3-render-simple-rows-directly-into-escaped-output) | Proposed | 5 | Verify byte-for-byte escaping, layouts, cancellation and backpressure in the template renderer. |
-| 4 | [Connection reuse and request verification](#4-reuse-outbound-connections-and-verify-every-signed-request) | Partial | 5 | The [outbound client](https://github.com/orimovo/kscript-libraries/blob/main/services/src/client.rs) reuses connections per worker. Test signed request verification and pool isolation. The token optimisation has inconclusive results. |
+| 4 | [Connection reuse and request verification](#4-reuse-outbound-connections-and-verify-every-signed-request) | In progress | 5 | The [outbound client](https://github.com/orimovo/kscript-libraries/blob/main/services/src/client.rs) reuses connections per worker. Test signed request verification and pool isolation. The token optimisation has inconclusive results. |
 | 5 | [Interrupted writes](#5-treat-interrupted-writes-as-a-correctness-gate) | Proposed | 4, 5 | Exercise disconnects and rollback against the future database host. Verify rows and pool recovery after every burst. |
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
@@ -72,7 +72,7 @@ Build each copy once. Alternate which copy runs first for 30 pairs. For each inv
 
 ## 2. Reuse prepared PostgreSQL statements per physical connection
 
-**Proposed for Rust.** [Go driver samples](evidence/2026-12-15/http.csv) · [Binary identities and SQL counts](evidence/2026-12-15/runs.json)
+**In progress in the optional SQL provider.** [Go driver samples](evidence/2026-12-15/http.csv) · [Binary identities and SQL counts](evidence/2026-12-15/runs.json)
 
 **Milestone 5, after the database host interface exists.** A separate Go backend ran the same generated ten-read handler with three database configurations. Each request issued ten sequential, parameterised statements. Four rounds at 16 connections gave these median requests per second.
 
@@ -97,7 +97,7 @@ For a simple, statically known template, resolve field positions once per result
 
 ## 4. Reuse outbound connections and verify every signed request
 
-**Proposed for Rust, milestone 5.** [Go request samples](evidence/2026-12-15/http.csv) in the `improved` suite, paths `/api/external` and `/api/me`.
+**In progress in the optional client, milestone 5.** [Go request samples](evidence/2026-12-15/http.csv) in the `improved` suite, paths `/api/external` and `/api/me`.
 
 The Go follow-up retained more idle connections per upstream. CPU per request fell about 47% while throughput rose only 0.7–1.2% on a delayed upstream. Test connection reuse, handshake counts, deadlines, cancellation and bounded response bodies. Isolate pools by authority and relevant transport settings. Enforce destination and redirect policy on each operation.
 

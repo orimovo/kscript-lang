@@ -116,6 +116,8 @@ Explore [custom types](examples/refinements.kscript), [interfaces and functions]
 
 ## Libraries and web services
 
+**Preview on main.** The [authenticated notebook](https://github.com/orimovo/kscript-libraries/tree/main/examples/notebook) uses [separate type declarations](docs/packages.md#exporting-library-contracts-from-separate-files), a [service grant](docs/security.md#optional-service-processes) and the optional provider from [catalogue 17.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog%2F17.1). The published 0.1.5 compiler predates these APIs. On older compilers always use explicit labels when a boolean argument shares a name with a local variable, for example `authorize(permitted: permitted)`. A bare name could be interpreted as true. Rebuild affected applications with the corrected compiler.
+
 [Source libraries](https://github.com/orimovo/kscript-libraries) supply HTTP, file access, HTML components, tests and other APIs. The application declares what it imports. The person running it grants access to specific paths, addresses or executables.
 
 ```sh
@@ -150,6 +152,7 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
 | [Performance](docs/performance.md) | How do we measure speed, memory and executable size against Go and PHP? |
+| [16 December measurements](docs/performance-2026-12-16.md) | How does the current compiler compare to the published CLI, Go and PHP under load? |
 | [0.1.5 performance](docs/performance-0.1.5.md) | How fast are first builds and structural edits, and what does the bundled runtime cost? |
 | [0.1.4 performance](docs/performance-0.1.4.md) | Which Linux workloads led Go on execution and memory, and when does Go build faster? |
 | [Linux performance report](docs/performance-2026-12-15.md) | Where did 0.1.3 lead Go and PHP and which gaps remain? |
