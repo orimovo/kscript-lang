@@ -92,7 +92,7 @@ echo {up: fn(s) => s->upper()}.up("hi")
 | --- | --- |
 | Captures | A function value copies the bindings it reads when the value is created. Assigning a captured binding inside the body reports `KS_IMMUTABLE` |
 | `let f = fn…` | Still names the function. A call or callback expands it inline and reads the current bindings. Using `f` as a value copies them at that point |
-| Calling a value | `f(x)`, `fs[0](x)`, `make()(x)` or `table.key(x)`. Arguments are positional. A label reports `KS_LABEL`. A value whose type cannot be a function reports `KS_CALL` |
+| Calling a value | `f(x)`, `make()(x)`, `table.key(x)` or a list item such as `fs[0]` followed by its arguments. Arguments are positional. A label reports `KS_LABEL`. A value whose type cannot be a function reports `KS_CALL` |
 | Checks at run time | The wrong argument count reports `KS_ARGUMENT`. An argument that does not match a declared parameter type, or calling a value that is not a function, reports `KS_TYPE`. The result has type `any` |
 | Declared functions | Only functions with required positional parameters are values. Optional, default or grouped parameters report `KS_SIGNATURE`. A private export reports `KS_PRIVATE` |
 | Display and equality | `echo` prints `<function>`. JSON output and sorting reject a function with `KS_TYPE`. `==` is true for the same function with equal captures, so `f == f` and `adder(1) == adder(1)` hold |
