@@ -14,6 +14,13 @@ from load import summary
 
 REVISION = "7860ba394f4ebdc10a39a88648538184e8a56596"
 PUBLISHED = "bd795147027182a5f64397ee66d85d2891eb9be58c9745bb50a53bc104a27c0e"
+HTTP_CLI = "28f4925f33f9f3d963e127a7b1732df8158a0c4923b41ce87017b72888e50cd8"
+HTTP_ASSETS = {
+    "kscript-libraries-v1.json": "09e77a2dc3650ec22d5d7e82e22fb06fc69ee299e07216c9ecb0f15aff0a1cab",
+    "app/kscript-http/src/index.kscript": "202c089435648ec8d4cacd62af0a167ef4333bb6cb15bdc3f87c2bec885e44f1",
+    "app/kscript.lock": "e856cc3aecdb1b312aaf76a668ec55012ff7a9ede89ed9f510b991711ef60b9b",
+    "health-native": "a901ddfcb16cff0b17e4cd8a721a8b24f33ff3bb18ef407ab4ad2614a33ac49e",
+}
 
 
 def require(ok, message):
@@ -39,10 +46,21 @@ def builds(name):
     return meta["compilers"]["kscript"]["sha256"]
 
 
-def http(name, digest, workers):
+def http(name, digest, workers, cpu=None):
     report = load_file(name)
     meta = report["meta"]
     require(meta["artifacts"]["kscript"]["sha256"] == digest, "CLI mismatch")
+    if cpu:
+        print(name, meta["startUTC"])
+        require(cpu in meta["cpu"] and (meta["warmup"], meta["rounds"], meta["perBatch"]) == (250, 4, 512),
+                "Machine or workload mismatch")
+        require(meta["request"] == "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                "Request mismatch")
+        for path, expected in HTTP_ASSETS.items():
+            require(meta["artifacts"][path]["sha256"] == expected, f"Mismatched {path}")
+        for path in ("app/health.kscript", "health.go", "health.php"):
+            require(sha256((ROOT / "benchmarks/http" / Path(path).name).read_bytes()).hexdigest()
+                    == meta["artifacts"][path]["sha256"], "HTTP implementation mismatch")
     for tool in ("bench.py", "load.py", "client.go"):
         require(sha256((ROOT / "benchmarks/http" / tool).read_bytes()).hexdigest()
                 == meta["artifacts"][tool]["sha256"], "HTTP probe mismatch")
@@ -71,6 +89,9 @@ if __name__ == "__main__":
     require(builds("reference.json") == PUBLISHED, "Expected published 0.1.5 archive")
     for workers in (1, 4):
         http(f"load-{workers}.json", digest, workers)
+        http(f"http/i9-load-{workers}.json", HTTP_CLI, workers, "i9-11950H")
+    for trial in ("a", "b"):
+        http(f"http/epyc-load-1-{trial}.json", HTTP_CLI, 1, "EPYC 9354")
     pairs = load_file("pairs.json")
     require(pairs["compilers"] == {"candidate": digest, "reference": PUBLISHED}, "Compiler pair")
     require(pairs["workloads"].keys() == compare.agent.ANSWERS.keys(), "Paired workload set")

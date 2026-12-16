@@ -10,6 +10,16 @@ class BudgetTests(unittest.TestCase):
         self.limits = json.loads(perf.BUDGETS.read_text(encoding="utf-8"))
         perf.validate(self.limits)
 
+    def test_minimal_cli_and_image_omit_host_and_meter_dependencies(self):
+        base = "kscript v1\nserde_json v1\n\nkscript-image v1\n"
+        with patch.object(perf.subprocess, "check_output", return_value=base) as tree:
+            perf.check_production_dependencies("x86_64-unknown-linux-musl")
+            self.assertIn("x86_64-unknown-linux-musl", tree.call_args.args[0])
+            for extra in ("socket2 v0.6.7", "stats_alloc v0.1.10 (*)", ""):
+                tree.return_value = base + extra if extra else "kscript v1"
+                with self.assertRaises(ValueError):
+                    perf.check_production_dependencies(None)
+
     def test_invalid_or_missing_budget_fails(self):
         for invalid in (float("nan"), float("inf"), True, -1, 0, "1", None):
             self.limits["vm_ms"]["imported"] = invalid

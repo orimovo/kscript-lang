@@ -248,11 +248,26 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostSend", [Val::Str(text)]) => {
             host.listen.ok_or(DENIED)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
-            send(
-                TimedSocket(&stream.socket, deadline),
-                payload(text)?,
-                deadline,
-            )?;
+            let bytes = payload(text)?;
+            // Every reply closes this connection. Linux can join the tail
+            // of a single-frame reply and the FIN in one TCP segment. Larger
+            // responses keep the original streaming and back-pressure path.
+            #[cfg(all(target_os = "linux", feature = "host"))]
+            let corked = bytes.len() <= FRAME
+                && socket2::SockRef::from(&stream.socket)
+                    .set_tcp_cork(true)
+                    .is_ok();
+            send(TimedSocket(&stream.socket, deadline), bytes, deadline)?;
+            #[cfg(all(target_os = "linux", feature = "host"))]
+            if corked {
+                // A plain close with unread input can reset the connection
+                // before the queued bytes leave. Flush with a write shutdown.
+                stream
+                    .socket
+                    .shutdown(std::net::Shutdown::Write)
+                    .map_err(|_| "KS_IO")?;
+                check(deadline)?;
+            }
             Ok(Val::Bool(true))
         }
         _ => Err("KS_TYPE"),
@@ -390,7 +405,11 @@ impl Host {
         if addr.ip().is_loopback() && !peer.ip().is_loopback() {
             return Err(DENIED);
         }
-        stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
+        // The persistent listener already accepts blocking sockets. A
+        // one-shot listener can pass on nonblocking mode on some systems.
+        if !serve {
+            stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
+        }
         let (value, remainder) = read_text(
             TimedSocket(&stream, deadline),
             Some(delimiter.as_bytes()),
@@ -869,6 +888,25 @@ mod tests {
             Err(LIMIT.into())
         );
         assert_eq!(invoke("hostSend", &["x"]), Err("KS_STREAM".into()));
+    }
+
+    #[test]
+    fn replies_flush_even_with_unread_input_and_preserve_frame_boundaries() {
+        let addr = listen();
+        for size in [128, FRAME, FRAME + 1] {
+            let mut client = TcpStream::connect(addr).unwrap();
+            client.set_read_timeout(Some(TIMEOUT)).unwrap();
+            client.write_all(b"head\n").unwrap();
+            assert_eq!(invoke("hostReceive", &["\n"]), Ok(text("head\n")));
+            // The server deliberately ignores trailing data after its frame.
+            client.write_all(b"ignored").unwrap();
+            let reply = "x".repeat(size);
+            assert_eq!(invoke("hostSend", &[&reply]), Ok(Val::Bool(true)));
+            let mut data = vec![0; size];
+            client.read_exact(&mut data).unwrap();
+            assert_eq!(data, reply.as_bytes());
+            assert_eq!(invoke("hostSend", &["again"]), Err("KS_STREAM".into()));
+        }
     }
 
     #[test]

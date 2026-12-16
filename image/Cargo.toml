@@ -1,0 +1,21 @@
+[package]
+name = "kscript-image"
+version = "0.1.5"
+edition = "2024"
+publish = false
+
+[lib]
+name = "ks_image"
+path = "../src/image_runtime.rs"
+test = false
+doctest = false
+
+[features]
+host = ["dep:socket2"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+socket2 = { workspace = true, optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("debug", "mcp", "lsp", "ide"))'] }

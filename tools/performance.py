@@ -209,6 +209,21 @@ def check(limits, cli, meter, directory, *, target=None):
         raise ValueError("Exceeded performance budgets: " + ", ".join(failures))
 
 
+def check_production_dependencies(target):
+    """Check resolved normal edges. Optional entries in Cargo.lock are expected."""
+    command = ["cargo", "tree", "--locked", "--no-default-features", "--edges", "normal",
+               "--prefix", "none", "--package", "kscript", "--package", "kscript-image"]
+    if target:
+        command.extend(["--target", target])
+    tree = subprocess.check_output(command, cwd=ROOT, timeout=60, text=True)
+    packages = {line.split()[0] for line in tree.splitlines() if line.strip()}
+    if not {"kscript", "kscript-image"} <= packages:
+        raise ValueError("Incomplete production dependency tree")
+    unexpected = packages & {"socket2", "stats_alloc"}
+    if unexpected:
+        raise ValueError("Optional dependencies in minimal builds: " + ", ".join(sorted(unexpected)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--budgets", type=Path, default=BUDGETS)
@@ -216,6 +231,7 @@ def main():
     args = parser.parse_args()
     limits = json.loads(args.budgets.read_text(encoding="utf-8"))
     validate(limits)
+    check_production_dependencies(args.target)
     build = ["cargo", "build", "--locked", "--release"]
     if args.target:
         build.extend(["--target", args.target])

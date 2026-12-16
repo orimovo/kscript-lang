@@ -35,6 +35,23 @@ With four workers and eight clients, standalone p95 latency was 509 µs versus 7
 
 Earlier trials of the explicitly static musl runtime slowed down as worker counts grew. GNU builds handled concurrent requests better on this machine. Allocator contention is a hypothesis. Some exploratory load-client runs timed out, so their partial results were discarded. Both final one- and four-worker runs completed. GNU host applications require a compatible glibc environment. For static deployment select `--target x86_64-unknown-linux-musl` and measure that binary under the intended load.
 
+## One-worker recheck
+
+The [follow-up data](https://github.com/orimovo/kscript-lang/tree/main/evidence/2026-12-16/http) cover 262,144 verified responses. Each row used eight concurrent clients, four rotating trials and fresh loopback connections. Each file also includes a one-client run. Go used its default HTTP server throughout. The worker setting applies to KScript. The Go process could use all available cores.
+
+| Machine | KScript workers | Standalone requests/s | VM requests/s | Go requests/s | PHP CLI requests/s | Standalone / Go p95 (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| EPYC 9354 A | 1 | 18,867 | 18,643 | 17,851 | 10,477 | 818 / 981 |
+| EPYC 9354 B | 1 | 19,593 | 20,179 | 17,579 | 10,574 | 612 / 1,002 |
+| i9-11950H | 1 | 29,267 | 31,009 | 38,762 | 11,556 | 381 / 300 |
+| i9-11950H | 4 | 53,344 | 53,312 | 38,358 | 11,488 | 176 / 306 |
+
+Both KScript modes led on throughput and p95 in the two EPYC runs. Go had lower median latency there, 321 and 332 µs against standalone's 346 and 349 µs. The one-worker comparison reversed on the i9. The EPYC host had substantial variability. During development some closely spaced probes timed out. We spaced the final pairs to allow older connections to drain. These short HTTP/1.1 probes cover a health check. They do not measure HTTPS, keep-alive, database workloads or sustained capacity.
+
+The [stream host](../src/system.rs) can coalesce single-frame writes on Linux and flush on write shutdown. The optional socket dependency is used in the developer VM and Linux host templates. The source-emitted Rust path remains independent. The HTTP library parses a content length once and defers constructing error results. Five pure templates remained byte-identical. The GNU web executable grew by 20,600 bytes to 1,230,512 bytes. Its median sampled RSS was 3,534 and 3,530 KiB on EPYC, against 14,408 and 14,144 KiB for Go.
+
+The measured development snapshot used CLI `28f4925f`, catalogue `09e77a2d`, HTTP source `202c0894` and web executable `a901ddfc`. The same web executable and lock ran on both systems. Later editor and live component checks changed the development kit. The [offline verifier](../evidence/2026-12-16/verify.py) checks complete hashes, inputs and calculated results.
+
 ## Reproduce
 
 Run the offline verifier from the checkout with `python3 -B evidence/2026-12-16/verify.py`. It checks expected answers, fixtures, compiler identities, sample counts and calculated results. To repeat on Linux x64, place the developer executable in `$CLI`, the published 0.1.4 production executable in `$BASE`, the 0.1.5 developer executable in `$PREVIOUS` and the matching preview catalogue in `$CATALOG`. Use absolute paths.

@@ -85,7 +85,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                 && matches!(
                     digest(source).as_str(),
                     "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4"
-                        | "1550c92db38341e12dc7cf3f169115d28ec6da54393143ebe19fa3feae103671"
+                        | "202c089435648ec8d4cacd62af0a167ef4333bb6cb15bdc3f87c2bec885e44f1"
                 );
         }
         let (entry, types) = match name {

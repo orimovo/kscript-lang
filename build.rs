@@ -1,5 +1,5 @@
 // Build the optional application runtime once on the publisher's machine.
-// Its only inputs are this crate's checked-in sources and the pinned toolchain.
+// The Linux stream host also uses Cargo's locked offline dependencies.
 // Embed it in the build-capable CLI so linking never trusts project archives.
 #![forbid(unsafe_code)]
 use std::{env, path::PathBuf, process::Command};
@@ -15,6 +15,8 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=image/Cargo.toml");
+    println!("cargo:rerun-if-changed=Cargo.lock");
     let host = env::var("TARGET").unwrap();
     let target = env::var("KSCRIPT_FAST_TARGET")
         .ok()
@@ -43,31 +45,33 @@ fn main() {
 }
 
 fn templates(out: &std::path::Path, target: &str, host: bool) {
-    let mut rustc = Command::new(env::var_os("RUSTC").unwrap());
-    if host {
-        rustc.args(["--cfg", "feature=\"host\""]);
-    }
-    let status = rustc
-        .args([
-            "--edition=2024",
-            "--target",
-            target,
-            "--crate-name=ks_image",
-            "--crate-type=rlib",
-            "-Copt-level=s",
-            "-Ccodegen-units=1",
-            "-Cembed-bitcode=no",
-            "-Cpanic=abort",
-            "-Coverflow-checks=yes",
-            "-Cdebuginfo=0",
-            "-Funsafe_code",
-            "src/image_runtime.rs",
-            "-o",
-        ])
-        .arg(out.join("libks_image.rlib"))
-        .status()
-        .expect("Cannot launch rustc to build the KScript runtime");
-    assert!(status.success(), "Failed to build the KScript runtime");
+    let lib = if host && target.contains("-linux-") {
+        // A private target directory keeps the inner build independent of
+        // the publisher's lock. Only this template needs a socket helper.
+        let dir = out.join("runtime");
+        let status = Command::new(env::var_os("CARGO").unwrap())
+            .args([
+                "build",
+                "--package",
+                "kscript-image",
+                "--frozen",
+                "--profile",
+                "image",
+                "--features",
+                "host",
+                "--target",
+                target,
+                "--target-dir",
+            ])
+            .arg(&dir)
+            .status()
+            .expect("Cannot build the KScript stream host");
+        assert!(status.success(), "Failed to build the KScript stream host");
+        dir.join(target).join("image")
+    } else {
+        compile_runtime(out, target, host);
+        out.to_owned()
+    };
     use image_codec::{INLINE, LIMIT, MARKER};
     use std::fs;
     let variants: &[(&str, usize)] = if host {
@@ -87,7 +91,10 @@ fn templates(out: &std::path::Path, target: &str, host: bool) {
         fs::write(slot.with_extension("rs"), cap.to_string()).unwrap();
         let mut command = Command::new(env::var_os("RUSTC").unwrap());
         let mut archive = std::ffi::OsString::from("ks_image=");
-        archive.push(out.join("libks_image.rlib"));
+        archive.push(lib.join("libks_image.rlib"));
+        if lib != out {
+            command.arg("-L").arg(lib.join("deps"));
+        }
         command
             .env("KSCRIPT_SLOT", slot)
             .args([
@@ -135,4 +142,32 @@ fn templates(out: &std::path::Path, target: &str, host: bool) {
         bytes.extend_from_slice(&(cap as u32).to_le_bytes());
         fs::write(out.join(name), bytes).unwrap();
     }
+}
+
+fn compile_runtime(out: &std::path::Path, target: &str, host: bool) {
+    let mut rustc = Command::new(env::var_os("RUSTC").unwrap());
+    if host {
+        rustc.args(["--cfg", "feature=\"host\""]);
+    }
+    let status = rustc
+        .args([
+            "--edition=2024",
+            "--target",
+            target,
+            "--crate-name=ks_image",
+            "--crate-type=rlib",
+            "-Copt-level=s",
+            "-Ccodegen-units=1",
+            "-Cembed-bitcode=no",
+            "-Cpanic=abort",
+            "-Coverflow-checks=yes",
+            "-Cdebuginfo=0",
+            "-Funsafe_code",
+            "src/image_runtime.rs",
+            "-o",
+        ])
+        .arg(out.join("libks_image.rlib"))
+        .status()
+        .expect("Cannot launch rustc to build the KScript runtime");
+    assert!(status.success(), "Failed to build the KScript runtime");
 }
