@@ -396,6 +396,13 @@ impl<'a> Context<'a> {
                 let S::Type(decl) = &stmt.kind else { continue };
                 let name = decl.name.as_str();
                 let at = (stmt.start, stmt.end);
+                if crate::syntax::money_literal(name) {
+                    return Err(in_declaration(
+                        module,
+                        index,
+                        err("KS_DUPLICATE", at, "Reserved for a money literal"),
+                    ));
+                }
                 if known(name)
                     || module.imports.contains_key(name)
                     || local.insert(name, (decl, at, index)).is_some()
@@ -1002,7 +1009,6 @@ fn compile_with_root(
             module: m,
             scopes: vec![HashMap::new()],
             live: 0,
-            allocated: 0,
             body: Body {
                 slots: 0,
                 ops: vec![],
@@ -1060,10 +1066,9 @@ struct Compiler<'a, 'b> {
     module: usize,
     function: Option<&'a Function>,
     scopes: Vec<HashMap<String, Binding>>,
-    // Nested scopes use the live prefix of a frame. Keep the existing
-    // declaration budget independent of the peak frame size.
+    // Nested scopes use the live prefix of a frame. The locals budget
+    // limits this peak, so slots of ended blocks are reused.
     live: usize,
-    allocated: usize,
     body: Body,
     lambdas: HashMap<usize, std::rc::Rc<scoped::Lambda>>,
     lambda_work: usize,
@@ -1198,10 +1203,10 @@ impl Compiler<'_, '_> {
         }
     }
     fn slot(&mut self) -> Result<usize> {
-        if self.allocated >= 4096 {
-            return Err(err("KS_LIMIT", self.at, "Too many locals"));
+        // Count simultaneously live slots. A block's slots are reused after it ends.
+        if self.live >= 4096 {
+            return Err(err("KS_LIMIT", self.at, "Too many live locals"));
         }
-        self.allocated += 1;
         let i = self.live;
         self.live += 1;
         self.body.slots = self.body.slots.max(self.live);

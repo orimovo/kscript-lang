@@ -506,13 +506,17 @@ fn a_binding_cannot_take_the_spelling_of_a_money_literal() {
     // An expression reads USD5 as money, so the binding could never be used.
     for source in [
         "let USD5 = 2\necho USD5",
-        "var MAX1 = 3\necho 1",
+        "var GBP1 = 3\necho 1",
         "fn f(USD1: int): int => 1\necho f(7)",
-        "for ROW1 in 0..2 => echo 1",
-        "fn SHA1(): int => 1\necho 1",
-        "const UTF8 = 1\necho 1",
+        "for EUR1 in 0..2 => echo 1",
+        "fn JPY1(): int => 1\necho 1",
+        "const CHF8 = 1\necho 1",
+        "enum USD5 { a }\necho 1",
+        "import './lib.kscript' as USD5\necho 1",
     ] {
-        Script::new(source).fails("check", "KS_DUPLICATE");
+        let s = Script::new(source);
+        s.write("lib.kscript", "export const one = 1");
+        s.fails("check", "KS_DUPLICATE");
     }
     assert_eq!(
         Script::new("echo USD5\nlet usd5 = 2\necho usd5").run(),
@@ -775,4 +779,306 @@ fn catch_and_finally_are_reserved_words() {
     }
     let source = "fn f() {\n    try => return catch => echo 1\n    echo 2\n}\nf()\necho 3";
     assert_eq!(Script::new(source).run(), "3");
+}
+
+#[test]
+fn only_known_currency_codes_read_as_money() {
+    let source = "let MAX1 = 5\nvar UTF8 = 1\nconst ISO8601 = 2\nfor ROW1 in 0..1 => echo ROW1\nfn SHA1(): int => 3\necho MAX1 + UTF8 + ISO8601 + SHA1()";
+    let s = Script::new(source);
+    assert_eq!(s.run(), "0\n11");
+    s.native(&s.0.join("main.test.kscript"), "0\n11\n", 0);
+    let s =
+        Script::new("enum SHA1 { a }\nimport './lib.kscript' as UTF8\necho SHA1.a\necho UTF8.one");
+    s.write("lib.kscript", "export const one = 1");
+    assert_eq!(s.run(), "a\n1");
+    // A currency-shaped word with an unknown code is an ordinary name.
+    Script::new("echo ABC5").fails("check", "KS_NAME");
+    assert_eq!(Script::new("echo GBP5 + GBP1.50").run(), "GBP6.50");
+}
+
+fn check_warnings(source: &str) -> Vec<(String, String)> {
+    let s = Script::new(source);
+    let result = s.call("check", &[], 0);
+    result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            assert_eq!(w["severity"], "warning", "{w}");
+            let (start, end) = (w["start"].as_u64().unwrap(), w["end"].as_u64().unwrap());
+            let word = &source[start as usize..end as usize];
+            (w["code"].as_str().unwrap().to_owned(), word.to_owned())
+        })
+        .collect()
+}
+
+fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+#[test]
+fn types_in_documentation_examples_exist() {
+    let types = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("describe")
+        .output()
+        .unwrap();
+    let catalogue: Value = serde_json::from_slice(&types.stdout).unwrap();
+    let known: Vec<&str> = catalogue["result"]["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap())
+        .collect();
+    let planned = [
+        "decimal", "date", "datetime", "url", "password", "regex", "color",
+    ];
+    for name in planned {
+        assert!(
+            !known.contains(&name),
+            "{name} is implemented; move it out of the planned table"
+        );
+    }
+    for doc in ["docs/native-types.md", "docs/language.md"] {
+        let text = fs::read_to_string(doc).unwrap();
+        // The planned table names each unimplemented type.
+        if doc.ends_with("native-types.md") {
+            let table = &text[text.find("## Planned types").expect("planned table")..];
+            for name in planned {
+                assert!(table.contains(&format!("`{name}`")), "{name}");
+            }
+        }
+        for block in text.split("```kscript").skip(1) {
+            let code = &block[..block.find("```").unwrap()];
+            for line in code.lines() {
+                let line = line.trim();
+                let mut annotations = vec![];
+                for keyword in ["let ", "var ", "const "] {
+                    if let Some(rest) = line.strip_prefix(keyword)
+                        && let Some((_, ty)) = rest.split_once(':')
+                        && rest
+                            .split_once('=')
+                            .is_none_or(|(left, _)| left.contains(':'))
+                    {
+                        annotations.push(ty);
+                    }
+                }
+                if let Some(signature) = line.strip_prefix("fn ")
+                    && let Some(params) = signature.split_once('(').map(|(_, p)| p)
+                {
+                    annotations.extend(
+                        params
+                            .split([',', '|', '('])
+                            .filter_map(|p| p.split_once(':').map(|(_, t)| t)),
+                    );
+                }
+                for ty in annotations {
+                    let word: String = ty
+                        .trim()
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '.')
+                        .collect();
+                    // A qualified name such as http.Request belongs to a package.
+                    if word.starts_with(|c: char| c.is_ascii_lowercase()) && !word.contains('.') {
+                        assert!(known.contains(&word.as_str()), "{doc}: {word} in {line}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_lowercase_catch_word_naming_an_error_type_is_reported() {
+    let source = "fn risky() { throw Custom \"x\" }\ntry { risky() } catch custom { echo custom.type }\ntry { risky() } catch Custom { echo 1 }\ntry { risky() } catch err { echo err.type }\necho risky() catch custom => 2\ntry { risky() } catch type { echo 3 }";
+    assert_eq!(
+        check_warnings(source),
+        pairs(&[
+            ("KS_CATCH", "custom"),
+            ("KS_CATCH", "custom"),
+            ("KS_CATCH", "type")
+        ])
+    );
+    // A shared class handler is reported once, not once per method.
+    assert_eq!(
+        check_warnings(
+            "fn risky(): int { throw Custom \"x\" }\nclass Box {\n    fn a(): int => risky()\n    fn b(): int => risky()\n} catch custom => 0"
+        ),
+        pairs(&[("KS_CATCH", "custom")])
+    );
+    // A lowercase word binds every failure. A capitalised one filters.
+    let s = Script::new(
+        "fn risky() { throw Custom \"x\" }\ntry { risky() } catch custom { echo custom.type }\ntry { try { risky() } catch Other { echo 0 } } catch Custom { echo 1 }",
+    );
+    assert_eq!(s.run(), "Custom\n1");
+    Script::new("throw custom \"x\"").fails("check", "KS_SYNTAX");
+    assert!(
+        check_warnings(
+            "fn risky() { throw Custom \"x\" }\ntry { risky() } catch failure { echo 1 }"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_function_level_arrow_handler_returns_its_value() {
+    let source = r#"fn risky(): int { throw Custom "x" }
+fn f() => risky()
+catch => 1
+fn g(): int {
+    return risky()
+} catch Custom => 2
+fn h() => risky()
+catch Other => 3
+catch => echo "logged"
+class Box {
+    fn open(): int => risky()
+} catch => 4
+echo f()
+echo g()
+echo h() catch => 5
+echo Box()->open()
+try { risky() } catch => 6
+echo "done""#;
+    let s = Script::new(source);
+    let want = "1\n2\nlogged\nnull\n4\ndone";
+    assert_eq!(s.run(), want);
+    s.native(&s.0.join("main.test.kscript"), &format!("{want}\n"), 0);
+    // The handler value must match a declared result.
+    Script::new(
+        "fn risky(): int { throw Custom \"x\" }\nfn f(): int => risky()\ncatch => \"text\"",
+    )
+    .fails("check", "KS_TYPE");
+}
+
+#[test]
+fn only_throw_and_method_type_failures_are_catchable() {
+    for (source, code) in [
+        ("echo (1 / 0) catch => 5", "KS_DIV_ZERO"),
+        ("echo [1][5] catch => 5", "KS_INDEX"),
+        ("echo (9223372036854775807 + 1) catch => 5", "KS_OVERFLOW"),
+        ("echo (GBP1 + USD1) catch => 5", "KS_CURRENCY"),
+        ("echo {a: 1}.b catch => 5", "KS_KEY"),
+        ("echo (throw 5) catch => 5", "KS_THROW"),
+    ] {
+        Script::new(source).fails("run", code);
+    }
+    assert_eq!(Script::new("echo \"x\"->toInt() catch => 5").run(), "5");
+    assert_eq!(
+        Script::new("echo \"x\"->toInt() catch Type => err.type").run(),
+        "Type"
+    );
+    // Every runtime code is fatal except a thrown failure. List them all.
+    let doc = fs::read_to_string("docs/language.md").unwrap();
+    let section = &doc[doc.find("### Fatal failures").unwrap()..];
+    let section = &section[..section[4..].find("\n#").map_or(section.len(), |i| i + 4)];
+    let mut sources = vec![
+        "src/vm.rs",
+        "src/runtime.rs",
+        "src/values.rs",
+        "src/domain.rs",
+        "src/refinement.rs",
+        "src/version.rs",
+        "src/native/scalar_text.rs",
+        "src/system.rs",
+        "src/process.rs",
+        "src/service.rs",
+        "src/host.rs",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    for entry in fs::read_dir("src/vm").unwrap() {
+        sources.push(entry.unwrap().path().to_str().unwrap().to_owned());
+    }
+    for path in sources {
+        let text = fs::read_to_string(&path).unwrap();
+        for part in text.split("\"KS_").skip(1) {
+            let code: String = part
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                .collect();
+            if part[code.len()..].starts_with('"') {
+                assert!(
+                    section.contains(&format!("`KS_{code}`")),
+                    "KS_{code} from {path}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
+    let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\nclass Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1";
+    let s = Script::new(source);
+    s.write("lib.kscript", "export const one = 1");
+    let result = s.call("check", &[], 0);
+    let words: Vec<_> = result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            assert_eq!(
+                (&w["code"], &w["severity"]),
+                (&json!("KS_NAMING"), &json!("warning"))
+            );
+            let (start, end) = (w["start"].as_u64().unwrap(), w["end"].as_u64().unwrap());
+            &source[start as usize..end as usize]
+        })
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "first_name",
+            "f_snake",
+            "my_arg",
+            "Red",
+            "Bad_Name",
+            "full_name",
+            "Row",
+            "MAX"
+        ]
+    );
+    // Warnings never stop a run.
+    assert_eq!(s.run(), "1\n1\n1");
+    for (source, word) in [
+        ("type user { name: string }", "user"),
+        ("class point { x: int }", "point"),
+        ("enum colour { red }", "colour"),
+        ("interface shape { area: int }", "shape"),
+        ("type seats with [int] { min: 1 }", "seats"),
+        ("export type count with [int] { min: 0 }", "count"),
+    ] {
+        let e = Script::new(source).fails("check", "KS_NAMING");
+        let start = source.find(word).unwrap();
+        assert_eq!(
+            (e["start"].as_u64(), e["end"].as_u64()),
+            (Some(start as u64), Some((start + word.len()) as u64))
+        );
+    }
+    assert!(check_warnings("type User { name: string }\nenum Mode { site, worker }\nlet user = User(name: \"a\")\necho user.name").is_empty());
+}
+
+#[test]
+fn locals_count_live_slots_not_declarations() {
+    let separate: String = (0..4097)
+        .map(|i| format!("if true {{ let a{i} = {i} }}\n"))
+        .collect();
+    let s = Script::new(&format!("{separate}echo \"ok\""));
+    // Native builds share this compiled program, so its slot count is the same.
+    assert_eq!(s.run(), "ok");
+    let body: String = (0..4097)
+        .map(|i| format!("    if true {{ let a{i} = {i} }}\n"))
+        .collect();
+    assert_eq!(
+        Script::new(&format!("fn f(): int {{\n{body}    return 1\n}}\necho f()")).run(),
+        "1"
+    );
+    let live: String = (0..4097).map(|i| format!("let a{i} = {i}\n")).collect();
+    Script::new(&live).fails("check", "KS_LIMIT");
+    let inner: String = (0..4097).map(|i| format!("let a{i} = {i}\n")).collect();
+    Script::new(&format!("if true {{\n{inner}}}")).fails("check", "KS_LIMIT");
 }

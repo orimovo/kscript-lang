@@ -30,6 +30,7 @@ mod lsp;
 #[cfg(feature = "host")]
 mod make;
 mod modules;
+mod naming;
 mod native;
 #[cfg(feature = "host")]
 mod process;
@@ -403,7 +404,7 @@ fn command(
         "run" if extra.is_empty() => {
             Ok(json!({"output":run()?.strip_suffix('\n').unwrap_or_default()}))
         }
-        "check" => Ok(json!({"diagnostics":[]})),
+        "check" => Ok(json!({"diagnostics":naming::warnings(&modules)})),
         "explain" | "describe" => Ok(
             json!({"modules":module_info(),"functions":compiled.symbols,"types":compiled.types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()}),
         ),

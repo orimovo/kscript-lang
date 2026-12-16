@@ -1205,6 +1205,10 @@ impl<'a> Graph<'a> {
                     if imports.contains_key(alias) {
                         return Err(duplicate());
                     }
+                    if syntax::money_literal(alias) {
+                        // An expression would read the literal, never this alias.
+                        return Err(here(error("KS_DUPLICATE", "Reserved for a money literal")));
+                    }
                     let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
                     // The file system may fold more than ASCII case, so also
                     // check the name the imported file has on disk.

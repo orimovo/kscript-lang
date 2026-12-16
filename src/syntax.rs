@@ -460,11 +460,7 @@ impl<'a> Lexer<'a> {
                     return Err(self.token(start).error("Expected duration unit"));
                 }
             }
-        } else if c.is_ascii_uppercase()
-            && self.rest().as_bytes().get(..3).is_some_and(|s| {
-                s[0].is_ascii_uppercase() && s[1].is_ascii_uppercase() && s[2].is_ascii_digit()
-            })
-        {
+        } else if self.source[start..].get(..4).is_some_and(money_literal) {
             self.pos += 2;
             self.number();
         } else if c.is_alphabetic() || c == '_' {
@@ -614,6 +610,18 @@ impl<'a> Parser<'a> {
             Ok(self.bump().text.to_owned())
         }
     }
+    // A capitalised word in `catch` filters by type, so a type name must
+    // start with a capital letter.
+    fn type_name(&mut self) -> Result<String> {
+        let token = self.peek();
+        let name = self.name()?;
+        if !name.starts_with(char::is_uppercase) {
+            return Err(
+                json!({"code":"KS_NAMING","message":"Start a type name with a capital letter","start":token.start,"end":token.end}),
+            );
+        }
+        Ok(name)
+    }
     fn enter(&mut self) -> Result<()> {
         if self.depth >= LIMIT {
             return Err(self.peek().error("Nesting limit exceeded"));
@@ -640,7 +648,7 @@ impl<'a> Parser<'a> {
     // Method-level handlers are inside the common class handlers.
     fn class(&mut self, output: &mut Vec<Stmt>) -> Result<()> {
         let start = self.bump().start;
-        let name = self.name()?;
+        let name = self.type_name()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
         let mut fields = vec![];
@@ -746,7 +754,7 @@ impl<'a> Parser<'a> {
             }),
         });
         let handlers = if self.text() == "catch" {
-            let S::Try(_, catches, cleanup) = self.handlers(vec![])? else {
+            let S::Try(_, catches, cleanup) = self.handlers(vec![], true)? else {
                 unreachable!()
             };
             if (self.end() - end).saturating_mul(methods.len()) > 65536 {
@@ -822,7 +830,7 @@ impl<'a> Parser<'a> {
     }
     fn try_body(&mut self) -> Result<S> {
         let body = self.clause_body()?;
-        self.handlers(body)
+        self.handlers(body, false)
     }
     fn clause_body(&mut self) -> Result<Vec<Stmt>> {
         let arrow = self.text() == "=>";
@@ -841,7 +849,9 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].statement = true;
         }
     }
-    fn handlers(&mut self, body: Vec<Stmt>) -> Result<S> {
+    // On a function or type, `catch => value` returns the value like a
+    // function's own `=>` body. In a try statement it is one statement.
+    fn handlers(&mut self, body: Vec<Stmt>, function: bool) -> Result<S> {
         let mut catches = vec![];
         while self.text() == "catch" {
             self.own_line();
@@ -864,11 +874,21 @@ impl<'a> Parser<'a> {
                 }
             }
             let filter = self.take("when").then(|| self.condition()).transpose()?;
+            let arrow = self.text() == "=>";
+            let mut body = self.clause_body()?;
+            if function
+                && arrow
+                && let [stmt] = body.as_mut_slice()
+                && let S::Expr(value) = &stmt.kind
+                && !matches!(value.kind, E::Throw(_))
+            {
+                stmt.kind = S::Return(Some(value.clone()));
+            }
             catches.push(Catch {
                 kind,
                 name,
                 filter,
-                body: self.clause_body()?,
+                body,
             });
         }
         let cleanup = if self.text() == "finally" {
@@ -1172,7 +1192,7 @@ impl<'a> Parser<'a> {
     fn refinement(&mut self, export: bool) -> Result<Refinement> {
         if matches!(self.text(), "enum" | "interface") {
             let base = self.bump().text.to_owned();
-            let name = self.name()?;
+            let name = self.type_name()?;
             self.tokens[self.at].block = true;
             self.need("{")?;
             let mut members = vec![];
@@ -1216,7 +1236,7 @@ impl<'a> Parser<'a> {
             });
         }
         self.need("type")?;
-        let name = self.name()?;
+        let name = self.type_name()?;
         self.need("with")?;
         self.need("[")?;
         let base = self.name()?;
@@ -1595,7 +1615,7 @@ impl<'a> Parser<'a> {
             let start = body.first().map_or(self.end(), |s| s.start);
             vec![Stmt {
                 start,
-                kind: self.handlers(body)?,
+                kind: self.handlers(body, true)?,
                 end: self.end(),
             }]
         } else {
@@ -2290,12 +2310,19 @@ pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)>
     .take(150_000)
 }
 
-/// Three capitals and a digit start a money literal such as GBP5. An
-/// expression never reads a binding with such a name.
+/// Currency codes with a money literal. Keep in step with the precision
+/// table in values.rs. Other words such as MAX1, UTF8 or SHA1 are names.
+pub(crate) const CURRENCIES: [&str; 38] = [
+    "AED", "AUD", "BHD", "BRL", "BTN", "CAD", "CHF", "CLP", "CNY", "CZK", "DKK", "EUR", "GBP",
+    "HKD", "INR", "JOD", "JPY", "KRW", "KWD", "MXN", "NOK", "NZD", "OMR", "PLN", "SEK", "SGD",
+    "THB", "TND", "USD", "VND", "XAF", "XAG", "XAU", "XCD", "XDR", "XOF", "XPF", "ZAR",
+];
+
+/// A known currency code and a digit start a money literal such as GBP5.
+/// An expression never reads a binding with such a name.
 pub(crate) fn money_literal(word: &str) -> bool {
-    word.as_bytes()
-        .get(..4)
-        .is_some_and(|a| a[..3].iter().all(u8::is_ascii_uppercase) && a[3].is_ascii_digit())
+    word.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
+        && word.get(..3).is_some_and(|code| CURRENCIES.contains(&code))
 }
 
 pub fn parse(source: &str) -> Result<Vec<Stmt>> {
