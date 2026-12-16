@@ -1745,6 +1745,16 @@ impl Compiler<'_, '_> {
             _ => literal(e, self.blocks()).is_some(),
         }
     }
+    // A declared record or class field named `length` is read as a key,
+    // since `.length` on a map value is its entry count.
+    fn declared_length(&self, name: &str, kind: &str) -> bool {
+        name == "length"
+            && rule_id(kind).is_some_and(|id| {
+                let rule = &self.cx.program.rules[id];
+                rule.base == "map" && rule.fields.contains_key("length")
+            })
+    }
+
     fn expr(&mut self, e: &Expr) -> Result<String> {
         let saved = self.at;
         self.at = span(e);
@@ -1952,11 +1962,22 @@ impl Compiler<'_, '_> {
                     self.at = span(v);
                     let binding = self.find(local)?;
                     self.at = field;
-                    self.emit(Op::LocalField(binding.slot, key, *optional));
+                    if !*optional && self.declared_length(name, &binding.kind) {
+                        self.emit(Op::Load(binding.slot));
+                        self.emit(Op::String(key));
+                        self.emit(Op::Index);
+                    } else {
+                        self.emit(Op::LocalField(binding.slot, key, *optional));
+                    }
                     binding.kind
                 } else {
                     let t = self.expr(v)?;
-                    self.emit(Op::Field(key, *optional));
+                    if !*optional && self.declared_length(name, &t) {
+                        self.emit(Op::String(key));
+                        self.emit(Op::Index);
+                    } else {
+                        self.emit(Op::Field(key, *optional));
+                    }
                     t
                 };
                 if t.ends_with('?') && !optional {

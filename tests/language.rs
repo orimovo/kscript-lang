@@ -1012,7 +1012,7 @@ fn only_throw_and_method_type_failures_are_catchable() {
 
 #[test]
 fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
-    let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\nclass Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1";
+    let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\nclass Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1\nenum Method { GET, HEAD, HTTP2 }";
     let s = Script::new(source);
     s.write("lib.kscript", "export const one = 1");
     let result = s.call("check", &[], 0);

@@ -239,7 +239,7 @@ fn transient_prefix_overflow_and_map_fields_cannot_be_assumed_safe() {
             "KS_OVERFLOW",
         ),
         (
-            "var n = 0\nlet m = {length: \"9\"}\nfor i in 0..50 { let j = i % 2\nn += m.length }",
+            "var n = 0\nlet m = {size: \"9\"}\nfor i in 0..50 { let j = i % 2\nn += m.size }",
             "KS_OPERATOR",
         ),
         (

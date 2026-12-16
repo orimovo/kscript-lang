@@ -209,6 +209,14 @@ fn camel(name: &str) -> bool {
         || name.starts_with(|c: char| c.is_ascii_lowercase()) && !name.contains('_')
 }
 
+/// A protocol spelling in capitals and digits, such as `GET` or `HTTP2`.
+fn protocol(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
 /// PascalCase for declared types, enums and components.
 fn pascal(name: &str) -> bool {
     !identifier(name) || name.starts_with(|c: char| c.is_ascii_uppercase()) && !name.contains('_')
@@ -291,6 +299,11 @@ impl Lint<'_> {
                 }
                 if decl.base == "enum" {
                     for (member, _) in &decl.members {
+                        // A member in capitals keeps an external spelling,
+                        // such as the HTTP method `GET`.
+                        if protocol(member) {
+                            continue;
+                        }
                         let span = self.word(member, at.1, end, None);
                         self.binding(member, span)
                     }
