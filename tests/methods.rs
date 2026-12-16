@@ -578,6 +578,12 @@ fn length_is_the_only_size_spelling() {
         "echo [1, 2].length\necho {a: 1}.length\necho 'ab'.length\necho [1, 2, 3]->count(fn(x) => x > 1)",
         "2\n1\n2\n2",
     );
+    // A stored key named length never hides the size of a map. A declared
+    // record or class field named length is still read as that field.
+    parity(
+        "let m = {length: 'x', a: 1}\necho m.length\necho m['length']\necho m->get('length')\ntype Box { length: int }\nlet b: Box = {length: 5}\necho b.length\nclass Rope { length: int }\nlet r = Rope(length: 7)\necho r.length",
+        "2\nx\nx\n5\n7",
+    );
     for source in [
         "echo [1, 2]->length()",
         "echo [1, 2]->count()",

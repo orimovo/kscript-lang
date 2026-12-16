@@ -11,8 +11,8 @@ Regressions live in [language](../tests/language.rs) and [methods](../tests/meth
 
 | Rows | Status | Still open |
 | --- | --- | --- |
-| 1–21, 23, 25, 26, 28–33 | ✅ Fixed as proposed. Row 2 adds the runtime `function` type, with captures, on the VM and native backends | — |
-| 22, 27 | ✅ Fixed. `kscript check` reports `KS_CATCH` and `KS_NAMING` warnings and a lowercase type name is an error | The editor shows the error but not the warnings until the `kscript/lsp` library publishes warning severity |
+| 1–21, 23, 25, 26, 28–33 | ✅ Fixed as proposed. Row 2 adds the runtime `function` type, with captures, on the VM and native backends. Row 7: a stored `length` key never hides a map's size | — |
+| 22, 27 | ✅ Fixed. `kscript check` reports `KS_CATCH` and `KS_NAMING` warnings and a lowercase type name is an error. Enum members in capitals, such as `GET`, keep their protocol spelling. `kscript/lsp` 0.3.0 shows the warnings | — |
 | 24 | ✅ Every fatal code is listed in the [fatal failures table](language.md#fatal-failures) | Whether arithmetic and index faults become catchable types |
 
 ## Documented but not implemented

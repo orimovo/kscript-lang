@@ -274,14 +274,14 @@ fn a_cast_copies_a_list_only_when_an_element_changes() {
 }
 
 #[test]
-fn a_stored_length_key_wins_over_the_entry_count() {
+fn length_is_the_entry_count_even_with_a_length_key() {
     let map = |keys: &[&str]| {
         Map(Shared::new(
             keys.iter().map(|k| (k.to_string(), Int(7))).collect(),
         ))
     };
     assert_eq!(map(&["a", "b"]).field("length").unwrap(), Int(2));
-    assert_eq!(map(&["a", "length"]).field("length").unwrap(), Int(7));
+    assert_eq!(map(&["a", "length"]).field("length").unwrap(), Int(2));
     assert_eq!(map(&["a"]).field("a").unwrap(), Int(7));
     assert_eq!(map(&["a"]).field("b").unwrap_err(), "KS_KEY");
 }

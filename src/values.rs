@@ -1180,12 +1180,10 @@ impl Val {
             }
             (Str(s), "length") => Ok(Int(s.chars().count() as i64)),
             (List(xs), "length") => Ok(Int(xs.len() as i64)),
-            // A stored key named length wins over the entry count.
-            (Map(xs), k) => match xs.get(k) {
-                Some(value) => Ok(value.clone()),
-                None if k == "length" => Ok(Int(xs.len() as i64)),
-                None => Err("KS_KEY".into()),
-            },
+            // `.length` is always the entry count. Read a stored key named
+            // length with `m["length"]` or `m->get("length")`.
+            (Map(xs), "length") => Ok(Int(xs.len() as i64)),
+            (Map(xs), k) => xs.get(k).cloned().ok_or_else(|| "KS_KEY".into()),
             _ => Err("KS_FIELD".into()),
         }
     }
