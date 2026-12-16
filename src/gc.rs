@@ -3,14 +3,20 @@
 use std::{cell::Cell, ops::Deref, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Shared<T>(Rc<Object<T>>);
+pub struct Shared<T, M = ()> {
+    value: Rc<Object<T>>,
+    pub(crate) metadata: M,
+}
 
 #[derive(Debug, PartialEq)]
 struct Object<T>(T);
 
-impl<T> Shared<T> {
+impl<T, M: Default> Shared<T, M> {
     pub fn new(value: T) -> Self {
-        let handle = Self(Rc::new(Object(value)));
+        let handle = Self {
+            value: Rc::new(Object(value)),
+            metadata: M::default(),
+        };
         record(|stats| {
             stats.created += 1;
             stats.peak_live = stats.peak_live.max(stats.live());
@@ -19,10 +25,10 @@ impl<T> Shared<T> {
     }
 }
 
-impl<T> Deref for Shared<T> {
+impl<T, M> Deref for Shared<T, M> {
     type Target = T;
     fn deref(&self) -> &T {
-        &self.0.0
+        &self.value.0
     }
 }
 
@@ -85,8 +91,8 @@ mod tests {
     fn aliases_keep_children_alive_and_runs_are_isolated() {
         for _ in 0..2 {
             let (_, stats) = measure::<()>(|| {
-                let child = Shared::new(7);
-                let parent = Shared::new(vec![child.clone(), child.clone()]);
+                let child: Shared<_> = Shared::new(7);
+                let parent: Shared<_> = Shared::new(vec![child.clone(), child.clone()]);
                 drop(child);
                 assert_eq!(ACTIVE.get().unwrap().live(), 2);
                 let saved = parent[0].clone();

@@ -429,7 +429,7 @@ fn anonymous_blocks_offer_declared_methods() {
         "export enum Mode { readOnly, edit }
 export interface Model { mode: Mode }
 export fn block(mode: Mode): Model => {mode: mode}
-export fn requiredOnLazyLoad(self: Model): Model => self",
+export fn requiredOnLazyLoad(self: Model): string => ''",
     );
     assert_eq!(
         p.complete("config(readOnly) { fn onL▏")["items"],
@@ -439,4 +439,98 @@ export fn requiredOnLazyLoad(self: Model): Model => self",
         p.complete("config(readOnly) { ▏")["items"],
         json!(["fn onLazyLoad()"])
     );
+}
+
+#[test]
+fn deferred_methods_use_the_declared_signature_and_lexical_scope() {
+    let p = Project::new(
+        "export interface Policy { name: string }
+export fn block(name: string): Policy => {name: name}
+export fn requiredAllowed(self: Policy, verified: bool): bool => false
+export fn optionalAudit(self: Policy, user: string, allowed: bool): bool => allowed",
+    );
+    for (source, expected) in [
+        (
+            "export config SignedIn { fn al▏",
+            json!(["allowed(verified: bool)"]),
+        ),
+        (
+            "export config SignedIn { fn au▏",
+            json!(["audit(user: string, allowed: bool)"]),
+        ),
+        ("config signedIn { al▏", json!([])),
+        (
+            "config signedIn { fn al▏(verify: bool) => verify }",
+            json!(["allowed"]),
+        ),
+        (
+            "config signedIn { fn allowed(verified: bool) => verified\nfn al▏",
+            json!([]),
+        ),
+        (
+            "config SignedIn { fn audit(user: string, allowed: bool) { echo user->upp▏",
+            json!(["upper()"]),
+        ),
+        (
+            "config SignedIn { fn allowed(verified: bool) { echo self.na▏",
+            json!(["name"]),
+        ),
+        (
+            "config SignedIn { fn allowed(verified: bool) => verified }\necho SignedIn->al▏",
+            json!(["allowed()"]),
+        ),
+        (
+            "config SignedIn { fn allowed(verified: bool) => verified }\necho SignedIn->req▏",
+            json!([]),
+        ),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
+    fs::write(
+        p.0.join("policies.kscript"),
+        format!("{IMPORT}export config SignedIn {{ fn allowed(verified: bool) => verified }}"),
+    )
+    .unwrap();
+    let prefix =
+        "import './policies.kscript' as policies\nlet guard = policies.SignedIn()\necho guard->";
+    assert_eq!(
+        p.complete(&format!("{prefix}al▏"))["items"],
+        json!(["allowed()"])
+    );
+    assert_eq!(
+        p.complete(&format!("{prefix}allowed(ver▏"))["items"],
+        json!(["verified"])
+    );
+}
+
+#[test]
+fn deferred_signatures_use_visible_imports_and_respect_naming() {
+    let p = Project::new(
+        "import './types.kscript' as http
+export interface Policy { name: string }
+export fn block(name: string, enabled: bool = true): Policy => {name: name}
+export fn requiredAllowed(self: Policy, request: http.Request): bool => false
+export fn optionalCompare(self: Policy, other: Policy): bool => true",
+    );
+    fs::write(
+        p.0.join("types.kscript"),
+        "export interface Request { path: string }",
+    )
+    .unwrap();
+    for (source, expected) in [
+        ("config signedIn(en▏", json!(["enabled"])),
+        ("config SignedIn { fn al▏", json!([])),
+        (
+            "config SignedIn { fn com▏",
+            json!(["compare(other: config.Policy)"]),
+        ),
+        (
+            "import './types.kscript' as web\nexport config SignedIn { fn al▏",
+            json!(["allowed(request: web.Request)"]),
+        ),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
+    let anonymous = Project::new(ROUTES);
+    assert_eq!(anonymous.complete("config api { ge▏")["items"], json!([]));
 }

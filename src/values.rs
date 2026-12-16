@@ -406,7 +406,7 @@ pub enum Val {
     Null,
     Str(Text),
     List(Shared<Vec<Val>>),
-    Map(Shared<BTreeMap<String, Val>>),
+    Map(Shared<BTreeMap<String, Val>, crate::runtime::Methods>),
     Money(Text, i64), // integer minor units
     Duration(i64),    // fixed milliseconds
     Handle(Text),

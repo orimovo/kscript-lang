@@ -272,6 +272,18 @@ fn site_at<'a>(
                     _ => None,
                 };
                 if !outer_scope
+                    && let Some(E::Scope(target, _, children)) = call
+                    && let Some(method) = children
+                        .iter()
+                        .filter_map(|c| c.method.as_ref())
+                        .find(|m| contains(&m.body))
+                {
+                    bindings.insert("self", Binding::Block(&target.kind, false));
+                    for p in &method.params {
+                        bindings.insert(&p.name, Binding::Typed(&p.ty, false));
+                    }
+                    &method.body
+                } else if !outer_scope
                     && let Some(E::Scope(_, _, children)) = call
                     && let Some(handler) = children
                         .iter()
@@ -392,15 +404,65 @@ fn project(path: &Path, decls: &[Stmt], dev: bool) -> Option<Vec<Module>> {
     Some(graph)
 }
 
+// Use the consumer's import spelling. An indirect dependency cannot
+// supply an annotation until the consumer imports it directly.
+fn visible_type(graph: &[Module], owner: usize, ty: &str) -> Option<String> {
+    let (module, name) = if let Some((alias, name)) = ty.split_once('.') {
+        (*graph[owner].imports.get(alias)?, name)
+    } else if compiler::declaration(
+        graph,
+        owner,
+        ty.trim_end_matches('?').trim_end_matches("[]"),
+    )
+    .is_some()
+    {
+        (owner, ty)
+    } else {
+        return Some(ty.to_owned());
+    };
+    let alias = graph[0]
+        .imports
+        .iter()
+        .filter_map(|(alias, &id)| (id == module).then_some(alias))
+        .min()?;
+    Some(format!("{alias}.{name}"))
+}
+
+fn deferred_name(name: &str) -> Option<String> {
+    compiler::scope_member(name, "required").or_else(|| compiler::scope_member(name, "optional"))
+}
+
 fn extensions<'a>(
     graph: &'a [Module],
     kind: &str,
     rule: Option<&Refinement>,
-) -> BTreeMap<&'a str, Extension<'a>> {
+) -> BTreeMap<String, Extension<'a>> {
     let exports = graph[0].imports.iter().flat_map(|(alias, &owner)| {
         functions(&graph[owner].stmts, true).map(move |f| (alias.as_str(), owner, f))
     });
-    compiler::extensions(graph, kind, rule, exports)
+    let mut blocks = HashMap::new();
+    let mut methods = BTreeMap::new();
+    for (raw, method) in compiler::extensions(graph, kind, rule, exports) {
+        let name = match &method {
+            Extension::Export(_, owner, hook)
+                if blocks
+                    .entry(*owner)
+                    .or_insert_with(|| {
+                        functions(&graph[*owner].stmts, true).find(|init| init.name == "block")
+                    })
+                    .is_some_and(|init| compiler::receiver_hook(init, hook)) =>
+            {
+                deferred_name(raw)
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| raw.to_owned());
+        methods
+            .entry(name)
+            .and_modify(|e| *e = Extension::Conflict("block", "method"))
+            .or_insert(method);
+    }
+    methods
 }
 
 // Only collect arguments at this call's nesting level.
@@ -503,7 +565,11 @@ fn contract_site(
     let arrow = last == "->";
     let (open, _) = call_args(tokens)?;
     let body = tokens[open] == "{";
-    let named_header = !body && open >= 2 && tokens[open - 1].starts_with(char::is_uppercase);
+    let named_header = !body
+        && open >= 2
+        && tokens[open - 2..open]
+            .iter()
+            .all(|word| word.starts_with(|ch: char| ch.is_alphabetic() || ch == '_'));
     if !tokens[..=open].contains(&"{") && !named_header {
         return None;
     }
@@ -562,15 +628,17 @@ fn contract_site(
     if state.base != "interface" {
         return None;
     }
-    let hooks = || functions(library, true).filter(|f| compiler::scope_hook(init, f));
-    let method_name = |hook: &syntax::Function| {
-        if !matches!(hook.params.len(), 1 | 2) {
-            return None;
-        }
-        compiler::scope_member(&hook.name, "required")
-            .or_else(|| compiler::scope_member(&hook.name, "optional"))
+    if named && init.block_name().is_none() {
+        return Some(ContractSite::Names(vec![]));
+    }
+    let hooks = || {
+        functions(library, true).filter(|f| {
+            compiler::scope_hook(init, f)
+                || compiler::receiver_hook(init, f) && deferred_name(&f.name).is_some()
+        })
     };
-    let declaration_block = named || hooks().any(|f| f.name == "field" || method_name(f).is_some());
+    let declaration_block =
+        named || hooks().any(|f| f.name == "field" || deferred_name(&f.name).is_some());
     let mut nested = false;
     let mut children = std::borrow::Cow::Borrowed(children.as_slice());
     let mut items = vec![];
@@ -695,11 +763,29 @@ fn contract_site(
                         }
                     }
                 }
-                if let Some(name) = method_name(hook)
+                if let Some(name) = deferred_name(&hook.name)
                     && !present(&name)
                 {
                     let prefix = if method { "" } else { "fn " };
-                    items.push(format!("{prefix}{name}{parens}"));
+                    let mut text = format!("{prefix}{name}");
+                    if !parens.is_empty() {
+                        let Some(params) = hook.params[1..]
+                            .iter()
+                            .map(|p| {
+                                if p.optional || p.group.is_some() || p.default.is_some() {
+                                    return None;
+                                }
+                                let ty = visible_type(&graph, owner, &p.ty)?;
+                                Some(format!("{}: {ty}", p.name))
+                            })
+                            .collect::<Option<Vec<_>>>()
+                        else {
+                            continue;
+                        };
+                        let params = params.join(", ");
+                        text.push_str(&format!("({params})"));
+                    }
+                    items.push(text);
                 }
             }
             if !method && compiler::scope_child(init, hook) {
@@ -729,6 +815,18 @@ pub(crate) fn block_parameters(
     let tree = syntax::parse(source)
         .ok()
         .or_else(|| recover(&source[..at], tokens, "_"))?;
+    if let [.., receiver, "->", _] = &tokens[..open] {
+        let graph = project(&tree)?;
+        let Site::Kind(kind, rule) =
+            completion_site(&tree, at, Some((receiver, "->")), Some(&graph))?
+        else {
+            return None;
+        };
+        let Extension::Export(_, _, f) = extensions(&graph, kind, rule).remove(name)? else {
+            return None;
+        };
+        return Some(f.params[1..].to_vec());
+    }
     let (alias, BlockSite::Header) = block_site(&tree, at, false)? else {
         return None;
     };
@@ -934,6 +1032,21 @@ pub(crate) fn complete_with(
                     }
                 }
                 if let Some(rule) = rule {
+                    if let Some(block) = functions(&tree, true).find(|f| {
+                        f.name == "block"
+                            && f.result
+                                .as_deref()
+                                .and_then(|ty| declaration(&tree, graph.as_deref(), 0, ty))
+                                .is_some_and(|d| std::ptr::eq(d, rule))
+                    }) {
+                        for hook in
+                            functions(&tree, true).filter(|f| compiler::receiver_hook(block, f))
+                        {
+                            if let Some(name) = deferred_name(&hook.name) {
+                                offer(&name, parens);
+                            }
+                        }
+                    }
                     let prefix = format!("#{}.", rule.name);
                     for f in functions(&tree, false) {
                         if let Some(name) = f.name.strip_prefix(&prefix) {
@@ -943,7 +1056,7 @@ pub(crate) fn complete_with(
                 }
                 for (name, method) in methods {
                     if matches!(method, Extension::Export(..)) {
-                        offer(name, parens)
+                        offer(&name, parens)
                     }
                 }
             }

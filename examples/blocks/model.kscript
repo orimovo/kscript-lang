@@ -27,9 +27,16 @@ export fn field(self: Schema, name: string, typeName: Kind): Schema {
     }
 }
 
-export fn requiredPrimaryKey(self: Schema, value: string): Schema {
-    assert(self.columns->has(value))
-    return self
-}
+export fn requiredPrimaryKey(self: Schema): string => ""
+export fn optionalOnLazyLoad(self: Schema) {}
 
-export fn optionalOnReady(self: Schema): Schema => self
+// A local data source keeps this example independent of a database.
+export fn load(self: Schema, key: string, rows: map, cache: map): map {
+    if cache->has(key) or not rows->has(key) { return cache }
+    let row: map = rows[key]
+    let primary = self->primaryKey()
+    assert(self.columns->has(primary))
+    assert(row[primary] == key)
+    self->onLazyLoad()
+    return cache->set(key, row)
+}

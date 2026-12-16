@@ -48,7 +48,7 @@ routes {
 
 From `ping`, run `kscript lock main.kscript` and `kscript serve --locked`. Visit [the ping endpoint](http://127.0.0.1:8000/ping). The block receives a request and sends one text response. Literal paths are quoted, exact and case-sensitive. GET also covers HEAD. A missing path returns 404 and a method mismatch returns 405.
 
-In an existing application, install the shared packages first. For this preview catalogue use `kscript lib add` with each of `kscript/http@rc`, `kscript/router@rc`, `kscript/query@rc`, `kscript/web@rc`, `kscript/middleware@rc` and finally `kscript/routes`. Review the packages, set `"listen": true` on the application's `kscript/routes` dependency and refresh the lock. The server still needs a runtime listener. See [the middleware example](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-routes) for `routes(with: middleware, request: request)` when the caller has already received a request.
+In an existing application, install the shared packages first. For this preview catalogue use `kscript lib add` with each of `kscript/http@rc`, `kscript/router@rc`, `kscript/query@rc`, `kscript/web@rc`, `kscript/middleware@rc`, `kscript/policy` and finally `kscript/routes`. Review the packages, set `"listen": true` on the application's `kscript/routes` dependency and refresh the lock. The server still needs a runtime listener. See [the middleware example](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-routes) for `routes(with: middleware, request: request)` when the caller has already received a request.
 
 Handlers run only after selection and a successful guard. Keep work inside the handler. For custom statuses, HTML, JSON or cookies use the lower-level router and HTTP response APIs. See [the health comparison](../examples/compatibility/framework/health/native/main.kscript).
 
@@ -77,6 +77,8 @@ routes(middleware) {
 ```
 
 For `GET /challenge/7/input` the handler receives `"7"`. Only the PUT route checks ownership. Nested groups inherit outer guards. The first rejection on a matching route prevents a later handler from answering the same request. Keep guard expressions free of side effects. First-match ordering applies, so put specific paths before parameterised paths. The [Outcoded fixture](../tests/compatibility/outcoded.kscript) retains the lower-level pipeline to test validation, status codes and rejected responses without a listener.
+
+To defer a decision until a route matches, import [the policy file](language.md#library-defined-contracts) as `policies` and use `put("/answer", submit)->require(policies.HasAnswer())`. The routes library passes the current request to `allowed` only after earlier guards pass. An empty answer fails the check. The [route example](https://github.com/orimovo/kscript-libraries/tree/feature/library-blocks/examples/route-groups) sets the failure status to 422. This is a payload check. Authentication requires a verified identity.
 
 ## Build a local library today
 

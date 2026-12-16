@@ -65,7 +65,9 @@ impl Rule {
                 }
             }
             if let Some(fields) = copy {
-                let converted = Val::Map(Shared::new(fields));
+                let mut checked = Shared::new(fields);
+                checked.metadata = items.metadata.clone();
+                let converted = Val::Map(checked);
                 converted.check_text_limits()?;
                 return Ok(converted);
             }

@@ -69,17 +69,11 @@ impl<'a> Contract<'a> {
         let mut result = Self::default();
         for (stmt, f) in functions() {
             result.selection |= f.name == "matches";
-            if !compiler::scope_hook(block, f) {
+            if !compiler::receiver_hook(block, f) {
                 continue;
             }
             let export = &source[name_span(source, stmt.start..stmt.end, &f.name)?];
-            if export == "field" && f.params.len() == 3 {
-                result.field = true;
-            } else if let Some(name) = compiler::scope_member(export, "leave") {
-                result.groups.insert(name);
-            } else if let Some(name) = compiler::scope_member(export, "modify") {
-                result.modifiers.insert(name, export);
-            } else if let Some(name) = compiler::scope_member(export, "optional")
+            if let Some(name) = compiler::scope_member(export, "optional")
                 .or_else(|| compiler::scope_member(export, "required"))
             {
                 result
@@ -87,6 +81,14 @@ impl<'a> Contract<'a> {
                     .entry(name)
                     .and_modify(|slot| *slot = None)
                     .or_insert(Some(export));
+            } else if !compiler::scope_hook(block, f) {
+                continue;
+            } else if export == "field" && f.params.len() == 3 {
+                result.field = true;
+            } else if let Some(name) = compiler::scope_member(export, "leave") {
+                result.groups.insert(name);
+            } else if let Some(name) = compiler::scope_member(export, "modify") {
+                result.modifiers.insert(name, export);
             }
         }
         Some(result)
@@ -621,24 +623,7 @@ impl<'a> Analysis<'a> {
                     self.scopes.pop();
                 }
                 S::Lambda(name, f) => {
-                    self.scopes.push(Scope::new());
-                    for param in &f.params {
-                        let selection = param.start..param.end;
-                        let id = self.declare(
-                            selection.clone(),
-                            selection,
-                            "parameter",
-                            &param.ty,
-                            format!("{}: {}", param.name, param.ty),
-                        );
-                        self.symbols[id].visible = param.end..s.end;
-                        self.scopes
-                            .last_mut()
-                            .unwrap()
-                            .insert(param.name.clone(), id);
-                    }
-                    self.statements(&f.body, s.end);
-                    self.scopes.pop();
+                    self.closure_body(f, s.end);
                     if let Some(selection) = name_span(self.source, span.clone(), name) {
                         let id = self.declare(
                             span,
@@ -796,6 +781,27 @@ impl<'a> Analysis<'a> {
         false
     }
 
+    fn closure_body(&mut self, f: &syntax::Function, end: usize) {
+        self.scopes.push(Scope::new());
+        for param in &f.params {
+            let selection = param.start..param.end;
+            let id = self.declare(
+                selection.clone(),
+                selection,
+                "parameter",
+                &param.ty,
+                format!("{}: {}", param.name, param.ty),
+            );
+            self.symbols[id].visible = param.end..end;
+            self.scopes
+                .last_mut()
+                .unwrap()
+                .insert(param.name.clone(), id);
+        }
+        self.statements(&f.body, end);
+        self.scopes.pop();
+    }
+
     fn child(&mut self, alias: &Rc<str>, contract: &Contract<'a>, child: &syntax::Child) {
         let span = child.start..child.start + child.name.len();
         let export = if child.property.is_some() {
@@ -815,7 +821,7 @@ impl<'a> Analysis<'a> {
             });
         }
         if let Some(method) = &child.method {
-            self.block(&method.body, child.end);
+            self.closure_body(method, child.end);
             return;
         }
         let group = contract.groups.contains(&child.name);
@@ -975,6 +981,23 @@ impl<'a> Analysis<'a> {
                 };
                 if let Some(at) = name_span(self.source, receiver.end..e.end, name) {
                     if method
+                        && let Some((alias, export)) =
+                            self.doc.types.deferred.get(&(e.start, e.end))
+                    {
+                        if alias.is_empty() {
+                            if let Some(&id) = self.functions.get(export) {
+                                self.record(at, id, false);
+                            }
+                        } else {
+                            self.external.push(External {
+                                span: at,
+                                name: export,
+                                alias: Some(alias.as_str().into()),
+                                call: true,
+                                scoped: false,
+                            });
+                        }
+                    } else if method
                         && let Some(alias) = &self.builder
                         && base
                             .split_once('.')
@@ -1013,6 +1036,11 @@ impl<'a> Analysis<'a> {
             }
             _ => {}
         }
-        self.doc.types.get(&(e.start, e.end)).cloned().unwrap_or(ty)
+        self.doc
+            .types
+            .values
+            .get(&(e.start, e.end))
+            .cloned()
+            .unwrap_or(ty)
     }
 }

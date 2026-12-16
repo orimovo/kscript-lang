@@ -174,7 +174,7 @@ fn scalar_limits() {
     fn probe(remaining: usize, stack: usize, depth: usize, locals: usize)
         -> (Result<(), String>, (usize, usize)) {
         let mut state = State {
-            thrown: None, rules: rules(), locals: vec![Val::Null; locals], stack: vec![Val::Null; stack],
+            methods: Default::default(), thrown: None, rules: rules(), locals: vec![Val::Null; locals], stack: vec![Val::Null; stack],
             output: String::new(), depth, remaining, location: (0, 0)
         };
         let outcome = f0(&mut state, 0);

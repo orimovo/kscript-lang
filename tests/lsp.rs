@@ -930,6 +930,63 @@ api {
     }
 
     #[test]
+    fn deferred_policy_follows_the_factory_and_its_contract() {
+        use std::fs;
+        let (root, base) = block_workspace("policy");
+        let source = format!("{base}/main.kscript");
+        let lib = format!("{base}/policy.kscript");
+        let policies = format!("{base}/guards.kscript");
+        let library = "export interface Policy { name: string }
+export fn block(name: string): Policy => {name: name}
+export fn requiredAllowed(self: Policy, verified: bool): bool => false";
+        let guards = "import './policy.kscript' as policy
+export policy SignedIn {
+    fn allowed(verified: bool) => verified
+}";
+        let main = "import './policy.kscript' as policy
+import './guards.kscript' as guards
+let guard = guards.SignedIn()
+echo guard->allowed(true)";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        fs::write(root.join("policy.kscript"), library).unwrap();
+        fs::write(root.join("guards.kscript"), guards).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] == true {
+            assert_eq!(c.open(&source, main), json!([]));
+            assert_eq!(c.open(&policies, guards), json!([]));
+            for (uri, line, col, target, range) in [
+                (&source, 2, 20, &policies, span(1, 14, 22)),
+                (&policies, 2, 9, &lib, span(2, 10, 25)),
+                (&policies, 2, 37, &policies, span(2, 15, 23)),
+                (&source, 3, 14, &lib, span(2, 10, 25)),
+            ] {
+                let pos = point(uri, line, col);
+                assert_eq!(
+                    c.request("textDocument/definition", pos.clone()),
+                    json!({"uri":target,"range":range}),
+                    "{pos}"
+                );
+            }
+            let help = c.request("textDocument/signatureHelp", point(&source, 3, 21));
+            assert_eq!(
+                help["signatures"][0]["label"], "allowed(verified: bool)",
+                "{help}"
+            );
+            let refs = c.request("textDocument/references", point(&lib, 2, 13));
+            assert_eq!(refs.as_array().unwrap().len(), 3, "{refs}");
+            let bad = guards.replace("verified: bool", "verified: string");
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":policies,"version":2},"contentChanges":[{"text":bad}]}}));
+            let diagnostics = c.read()["params"]["diagnostics"].clone();
+            assert_eq!(diagnostics[0]["code"], "KS_SIGNATURE", "{diagnostics}");
+            assert_eq!(diagnostics[0]["range"]["start"]["line"], 2);
+        } else {
+            assert!(!cfg!(feature = "ide"));
+        }
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn block_contracts_follow_edits_and_nested_scopes() {
         use std::fs;
         let (root, base) = block_workspace("contracts");
@@ -938,7 +995,7 @@ api {
         let library = "export interface Setup { name: string }
 export enum Mode { readOnly, edit }
 export fn block(name: string, mode: Mode): Setup => {name: name}
-export fn optionalOnReady(self: Setup): Setup => self
+export fn optionalOnReady(self: Setup) {}
 export fn section(self: Setup, path: string): Setup => self
 export fn leaveSection(self: Setup): Setup => self
 export fn get(self: Setup, path: string, active: bool = false): Setup => self

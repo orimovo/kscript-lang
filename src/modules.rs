@@ -1231,7 +1231,52 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     let app = Rc::new(Package::load(root, None, entry)?);
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
     graph.visit(&app, app.entry.clone(), 0)?;
+    link_factories(&mut graph.modules)?;
     Ok(graph.modules)
+}
+
+/// An exported named block is a zero-argument factory. Use the same qualified
+/// result as an explicit function returning the imported builder's interface.
+pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
+    let results: Vec<_> = graph
+        .iter()
+        .map(|module| {
+            module.stmts.iter().find_map(|stmt| match &stmt.kind {
+                S::Fn(f) if f.export && f.name == "block" => f.result.clone(),
+                _ => None,
+            })
+        })
+        .collect();
+    let mut budget = MAX_BYTES as usize;
+    for module in graph {
+        for stmt in &mut module.stmts {
+            let S::Fn(f) = &mut stmt.kind else { continue };
+            if f.export
+                && let [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] = f.body.as_slice()
+                && let syntax::E::Scope(target, args, _) = &value.kind
+                && args.first().and_then(syntax::Arg::implicit_name).is_some()
+                && let syntax::E::Name(alias) = &target.kind
+                && let Some(&owner) = module.imports.get(alias)
+                && let Some(result) = &results[owner]
+            {
+                budget = budget
+                    .checked_sub(alias.len() + result.len() + 1)
+                    .ok_or_else(|| {
+                        error(
+                            "KS_MODULE_LIMIT",
+                            "Expanded block signatures exceed size limit",
+                        )
+                    })?;
+                f.result = Some(format!("{alias}.{result}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn digest(data: &str) -> String {
@@ -1517,6 +1562,22 @@ mod tests {
             |module: &Module| module.manifest.as_ref().unwrap()["parts"]["status.kscript"].clone();
         assert_eq!(hash(&files[1]), digest(original));
         assert_eq!(hash(&overlay), digest(edited));
+    }
+
+    #[test]
+    fn factory_results_use_the_imported_interface_and_preserve_source_locations() {
+        let project = Project::new();
+        project.write("config.kscript", "export interface Settings { name: string }\nexport fn block(name: string): Settings => {name: name}");
+        let source = "import './config.kscript' as setup\nexport setup api {}";
+        let graph = project.parse(source).unwrap();
+        let S::Fn(factory) = &graph[0].stmts[1].kind else {
+            panic!()
+        };
+        assert!(factory.export && factory.params.is_empty());
+        assert_eq!(factory.name, "api");
+        assert_eq!(factory.result.as_deref(), Some("setup.Settings"));
+        let returned = &factory.body[0];
+        assert_eq!(&source[returned.start..returned.end], "setup api {}");
     }
 
     #[test]

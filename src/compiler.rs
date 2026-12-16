@@ -18,7 +18,7 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 mod scoped;
 use exceptions::Exit;
-pub(crate) use scoped::{scope_child, scope_fields, scope_hook, scope_member};
+pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
     json!({"code":code,"message":message,"start":span.0,"end":span.1})
 }
@@ -228,6 +228,14 @@ struct Constant {
     op: Option<Op>,
 }
 
+struct DeferredBody {
+    module: usize,
+    body: Body,
+    spans: Vec<Span>,
+    #[cfg(feature = "debug")]
+    debug: Option<DebugInfo>,
+}
+
 struct Context<'a> {
     modules: &'a [Module],
     entry: Option<usize>,
@@ -239,6 +247,7 @@ struct Context<'a> {
     constants: Vec<HashMap<&'a str, usize>>,
     constant_values: Vec<Constant>,
     program: Program,
+    deferred: Vec<DeferredBody>,
     strings: HashMap<std::rc::Rc<str>, usize>,
 }
 
@@ -352,6 +361,7 @@ impl<'a> Context<'a> {
             constant_values: vec![],
             program: Program::default(),
             strings: HashMap::new(),
+            deferred: vec![],
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -659,7 +669,11 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 // Collect the same expression types used for code generation. Keep the
 // successful prefix available when a later expression is still being edited.
 #[cfg(feature = "lsp")]
-pub(crate) type ExpressionTypes = HashMap<Span, String>;
+#[derive(Default)]
+pub(crate) struct ExpressionTypes {
+    pub values: HashMap<Span, String>,
+    pub deferred: HashMap<Span, (String, String)>,
+}
 
 #[cfg(feature = "lsp")]
 pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> Result<()> {
@@ -965,6 +979,21 @@ fn compile_with_root(
         c.pop_scope();
         sources.push((modules[m].path.display().to_string(), c.spans));
         c.cx.program.bodies.push(c.body);
+    }
+    #[cfg(feature = "host")]
+    cx.check_deferred_grants(&sources)?;
+    // Deferred bodies follow all named functions, so earlier references
+    // to a function retain their signature table index.
+    for deferred in cx.deferred {
+        #[cfg(feature = "debug")]
+        if let (Some(info), Some(details)) = (&mut debug, deferred.debug) {
+            info.push(details);
+        }
+        sources.push((
+            modules[deferred.module].path.display().to_string(),
+            deferred.spans,
+        ));
+        cx.program.bodies.push(deferred.body);
     }
     Ok(Compiled {
         program: cx.program,
@@ -1673,7 +1702,7 @@ impl Compiler<'_, '_> {
         let t = self.expression(e)?;
         #[cfg(feature = "lsp")]
         if let Some(types) = &mut self.expression_types
-            && types.len() < 8192
+            && types.values.len() < 8192
         {
             let name = match rule_id(&t) {
                 Some(id) => self.cx.declarations[id].name.as_str(),
@@ -1681,7 +1710,7 @@ impl Compiler<'_, '_> {
             };
             if name.len() <= 256 {
                 let nullable = t.ends_with('?') && !name.ends_with('?');
-                types.insert(
+                types.values.insert(
                     span(e),
                     format!("{name}{}", if nullable { "?" } else { "" }),
                 );
@@ -1925,6 +1954,34 @@ impl Compiler<'_, '_> {
                 let t = self.expr(v)?;
                 let base = self.cx.underlying(&t);
                 if let Some(id) = rule_id(&t) {
+                    if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
+                        self.check_access(owner, signature, self.at)?;
+                        let result = self.bind_call(owner, signature, args, Some((&t, v)))?;
+                        let call = self.body.ops.last_mut().unwrap();
+                        let Op::Call(_, layout) = *call else {
+                            unreachable!()
+                        };
+                        *call = Op::Invoke(signature, layout, required);
+                        // Keep the resolved owner for navigation even if two imports
+                        // use the same interface and method spellings.
+                        #[cfg(feature = "lsp")]
+                        if let Some(types) = &mut self.expression_types
+                            && types.deferred.len() < 8192
+                        {
+                            let alias = self.cx.modules[self.module]
+                                .imports
+                                .iter()
+                                .find_map(|(alias, &id)| (id == owner).then_some(alias.as_str()))
+                                .unwrap_or("");
+                            let export = &self.cx.functions[signature - 1].1.name;
+                            if alias.len() + export.len() <= 512 {
+                                types
+                                    .deferred
+                                    .insert(span(e), (alias.into(), export.clone()));
+                            }
+                        }
+                        return Ok(result);
+                    }
                     let decl = self.cx.declarations[id];
                     if self.cx.type_ids[self.module].get(decl.name.as_str()) == Some(&id)
                         && let Some(&method) = self.cx.names[self.module]
@@ -1993,21 +2050,7 @@ impl Compiler<'_, '_> {
         }
         let f = self.cx.functions[id - 1].1;
         #[cfg(feature = "host")]
-        if self.module != 0 && owner != self.module {
-            let target = &self.cx.modules[owner];
-            let caller = &self.cx.modules[self.module];
-            if !caller.grants.covers(target.grants)
-                || (target.service_access && !caller.service_access)
-                || (target.listen_access && !caller.listen_access)
-                || (target.host_adapter() && !caller.allows_adapter(target))
-            {
-                return Err(err(
-                    "KS_GRANT",
-                    at,
-                    "A library must have every host delegation required by the called package",
-                ));
-            }
-        }
+        self.cx.check_grants(self.module, owner, at)?;
         if owner != self.module && !f.export {
             return Err(err("KS_PRIVATE", at, "Function is private to its module"));
         }

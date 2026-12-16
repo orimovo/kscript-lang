@@ -253,7 +253,7 @@ model User(with: SoftDelete) {
     password: Password,
 
     fn primaryKey() => "username"
-    fn onReady() {
+    fn onLazyLoad() {
         echo "User schema ready"
     }
 }
@@ -261,21 +261,35 @@ model User(with: SoftDelete) {
 echo User.columns["username"]
 ```
 
-The capitalised name supplies the first argument to `block` and binds its final result as an immutable value. The example builds a schema. It does not create a new runtime class. A library can also accept an anonymous block such as `model(readOnly) { ... }` by declaring an enum parameter first. Ordinary parameter rules apply, including flags, defaults, named alternatives and [refined values](native-types.md). The caller's bindings take precedence over bare enum words.
+A library opts into names through the first parameter of `block`. A required `name: string` requires a name. A default such as `name: string = "Anon"` also allows anonymous calls. Without that parameter the block is anonymous, so `routes api(middleware) { ... }` is rejected. The name supplies the first argument and binds the completed value as a local constant. An explicit argument such as `environment(name: "staging")` also supplies the name without introducing a binding. Both `model User` and `model user` are valid. The remaining arguments follow ordinary rules for flags, defaults, named alternatives, enums and [refined values](native-types.md). Local bindings take precedence over bare enum words.
 
 For a block returning an exported interface `S`, the library controls the available members.
 
 | Export | Meaning inside the block |
 | --- | --- |
 | `field(self: S, name: string, typeName: Kind): S` | Accept a field such as `username: handle`. Use an enum for either argument to restrict the names or type spellings. Use `string` for an open set. |
-| `requiredPrimaryKey(self: S, value: string): S` | Require one `fn primaryKey()` that returns a string. |
-| `optionalOnReady(self: S): S` | Allow a parameterless `fn onReady()` with no return value. |
-| `matchesOnReady(self: S): bool` | Run the method and its hook only if this test succeeds. |
+| `requiredPrimaryKey(self: S): string` | Require one `fn primaryKey()` that returns a string. |
+| `optionalOnLazyLoad(self: S)` | Accept a void `fn onLazyLoad()`. The library function supplies the fallback when omitted. |
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
 | `modifyUse(self: S, guard: Guard): S` | Allow `->use(guard)` on a leaf. Apply modifiers in order before testing for a match. |
 | `context(self: S): Context` | Supply an argument to the selected handler when it accepts a context. |
 
-Use lower camelCase for method and modifier names. The compiler rejects `OnReady` and `->Use` even when the library defines `optionalOnReady` and `modifyUse`. Method bodies run in declaration order during block evaluation. A method can read enclosing locals. Its return exits the method alone. There are no stored callbacks or automatic lifecycle events. Both the body and hook are skipped when the associated predicate returns false. Duplicate fields and methods, unknown members and missing required methods are errors.
+Use lower camelCase for method and modifier names. The compiler rejects `OnLazyLoad` and `->Use`, duplicate fields and methods, unknown members and missing required methods. A method receives the completed value as `self`. Declare its remaining parameters in order with the types from the signature. The result annotation can be inferred from the contract. Method parameters are required and typed. Defaults and flags belong on the block header. A method can call module functions and read immutable snapshots of enclosing values. Capturing a local function is unsupported. See [grant checks](security.md#grants-for-library-adapters).
+
+**The library controls timing.** Declaration captures the values of referenced locals. Each call to `self->primaryKey()` or `self->onLazyLoad()` runs the corresponding body with a fresh frame. The [example loader](../examples/blocks/model.kscript) returns early for a cache hit or missing row. Only a successful first fetch invokes `onLazyLoad`. A missing required method on a plain map fails with `KS_BLOCK_METHOD`. Converting a block to data and reconstructing a map does not transfer executable methods.
+
+An exported declaration makes a zero-argument factory. For example, a separate `policies.kscript` file can contain the following check.
+
+```kscript
+import "kscript/http" as http
+import "kscript/policy" as policy
+
+export policy HasAnswer {
+    fn allowed(request: http.Request): bool => request.body != ""
+}
+```
+
+Import the file as `policies` and use `policies.HasAnswer()` to construct a fresh value. With a direct import of `kscript/policy`, call `rule->allowed(request)` for a boolean. See [grouped routes](packages.md#grouped-routes) for passing a policy to a route.
 
 A selection block can pass a function as the last argument to a child, such as `get("/", home)`. The compiler checks the function's result against the library's `handle` parameter. Inline bodies and named handlers follow the same first-match rules. See [text routes](packages.md#text-routes) and the [contract tests](../tests/typed_blocks.rs).
 

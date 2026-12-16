@@ -1,5 +1,5 @@
-//! Scoped calls are a compile-time protocol. The VM sees direct calls,
-//! lexical slots and branches, with no handler objects or lookup tables.
+//! Scoped calls lower to direct calls and branches. Declared methods
+//! are separate bodies attached to the completed interface value.
 use super::*;
 use crate::syntax::Child;
 
@@ -44,7 +44,7 @@ pub(crate) fn scope_hook(block: &Function, child: &Function) -> bool {
     receiver_hook(block, child) && child.result == block.result
 }
 
-fn receiver_hook(block: &Function, child: &Function) -> bool {
+pub(crate) fn receiver_hook(block: &Function, child: &Function) -> bool {
     block.export
         && child.export
         && child.params.first().is_some_and(|p| {
@@ -140,7 +140,8 @@ impl Compiler<'_, '_> {
             .is_some_and(|id| receiver_hook(block, self.cx.functions[id - 1].1))
         {
             if self.cx.names[owner].iter().any(|(name, id)| {
-                scope_member(name, "required").is_some()
+                (scope_member(name, "required").is_some()
+                    || scope_member(name, "optional").is_some())
                     && receiver_hook(block, self.cx.functions[*id - 1].1)
             }) {
                 return Some(self.scoped_call(alias, args, &[]));
@@ -167,6 +168,29 @@ impl Compiler<'_, '_> {
             .ok_or_else(|| err("KS_IMPORT", span(alias), "Import a block library directly"))?;
         let init = self.scoped_export(owner, "block", span(alias))?;
         let block = self.cx.functions[init - 1].1;
+        let name = args.first().filter(|arg| arg.implicit_name().is_some());
+        match (block.block_name(), name) {
+            (None, Some(arg)) => {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    span(&arg.value),
+                    "This block does not accept a name",
+                ));
+            }
+            // Command registrations can supply the same name explicitly
+            // without declaring a local binding.
+            (Some(param), None)
+                if param.default.is_none()
+                    && !args.iter().any(|arg| arg.label.as_deref() == Some("name")) =>
+            {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    span(alias),
+                    "This block requires a name",
+                ));
+            }
+            _ => {}
+        }
         let state = self.bind_call(owner, init, args, None)?;
         if !rule_id(&state).is_some_and(|id| {
             let decl = self.cx.declarations[id];
@@ -188,6 +212,7 @@ impl Compiler<'_, '_> {
         };
         let mut declared = HashSet::new();
         let mut methods = HashSet::new();
+        let mut callbacks = vec![];
         let at = self.at;
         for child in children {
             self.at = (child.start, child.start + child.name.len());
@@ -221,7 +246,7 @@ impl Compiler<'_, '_> {
                     self.bind_call(owner, id, &fields, Some((&contract.state, alias)))?;
                 } else if let Some(method) = &child.method {
                     methods.insert(child.name.as_str());
-                    self.block_method(&contract, method)?;
+                    callbacks.push(self.block_method(&contract, method)?);
                 }
             } else {
                 self.block_child(&mut contract, child)?;
@@ -244,6 +269,13 @@ impl Compiler<'_, '_> {
             }
         }
         if let Some(s) = contract.selection {
+            if !callbacks.is_empty() {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    span(alias),
+                    "Selection blocks cannot store methods",
+                ));
+            }
             self.emit(Op::Call(s.miss, s.one));
             for i in contract.exits {
                 self.patch(i)
@@ -254,6 +286,9 @@ impl Compiler<'_, '_> {
                 owner,
                 self.cx.functions[s.miss - 1].1.result.as_deref().unwrap(),
             ));
+        }
+        for callback in callbacks {
+            self.emit(callback);
         }
         Ok(contract.state)
     }
@@ -277,7 +312,50 @@ impl Compiler<'_, '_> {
         Ok(id)
     }
 
-    fn block_method(&mut self, c: &Contract, method: &Function) -> Result<()> {
+    pub(super) fn deferred_signature(
+        &self,
+        state: &str,
+        member: &str,
+    ) -> Result<Option<(usize, usize, bool)>> {
+        if !member.starts_with(|c: char| c.is_ascii_lowercase()) {
+            return Ok(None);
+        }
+        let mut matched = None;
+        let modules = std::iter::once(self.module)
+            .chain(self.cx.modules[self.module].imports.values().copied());
+        for owner in modules {
+            let Some(&init) = self.cx.names[owner].get("block") else {
+                continue;
+            };
+            let block = self.cx.functions[init - 1].1;
+            if block
+                .result
+                .as_ref()
+                .is_none_or(|t| self.cx.resolve(owner, t) != state.trim_end_matches('?'))
+            {
+                continue;
+            }
+            for prefix in ["required", "optional"] {
+                let name = hook_name(prefix, member, self.at)?;
+                if let Some(&id) = self.cx.names[owner].get(name.as_str())
+                    && receiver_hook(block, self.cx.functions[id - 1].1)
+                {
+                    let signature = (owner, id, prefix == "required");
+                    if matched.is_some_and(|previous| previous != signature) {
+                        return Err(err(
+                            "KS_METHOD_AMBIGUOUS",
+                            self.at,
+                            "Ambiguous block method",
+                        ));
+                    }
+                    matched = Some(signature);
+                }
+            }
+        }
+        Ok(matched)
+    }
+
+    fn block_method(&mut self, c: &Contract, method: &Function) -> Result<Op> {
         let required = hook_name("required", &method.name, self.at)?;
         let optional = hook_name("optional", &method.name, self.at)?;
         let hook = if self.exported(c.owner, &required) {
@@ -290,51 +368,131 @@ impl Compiler<'_, '_> {
         };
         let id = self.scoped_export(c.owner, &hook, self.at)?;
         let f = self.cx.functions[id - 1].1;
-        if !scope_hook(c.block, f) || !method.params.is_empty() || !matches!(f.params.len(), 1 | 2)
+        if !receiver_hook(c.block, f)
+            || f.params.len() != method.params.len() + 1
+            || f.params
+                .iter()
+                .chain(&method.params)
+                .any(|p| p.optional || p.group.is_some() || p.default.is_some())
         {
             return Err(err(
                 "KS_SIGNATURE",
                 self.at,
-                "Expected a parameterless method and a state hook",
+                "Expected the block method parameters",
             ));
         }
-        self.fixed_hook(c, &hook, f.params.len())?;
-        let value = f.params.get(1).map(|p| self.cx.resolve(c.owner, &p.ty));
+        let value = f.result.as_ref().map(|t| self.cx.resolve(c.owner, t));
         if let Some(result) = &method.result
             && value.as_ref() != Some(&self.cx.checked_type(self.module, result, self.at)?)
         {
             return Err(err("KS_SIGNATURE", self.at, "Incorrect method result type"));
         }
-        let guard = hook_name("matches", &method.name, self.at)?;
-        let first = self.live;
-        let skip = if self.exported(c.owner, &guard) {
-            let test = self.fixed_hook(c, &guard, 1)?;
-            if self.cx.functions[test - 1].1.result.as_deref() != Some("bool") {
-                return Err(err(
-                    "KS_SIGNATURE",
-                    self.at,
-                    "Expected a boolean method guard",
-                ));
-            }
-            let slot = self.slot()?;
-            self.emit(Op::Store(slot));
-            self.emit(Op::Load(slot));
-            self.emit(Op::Load(slot));
-            let one = self.layout(vec![0]);
-            self.emit(Op::Call(test, one));
-            Some(self.emit(Op::BranchFalse(0)))
-        } else {
-            None
-        };
-        self.handler_body(&method.body, value.unwrap_or_default())?;
-        let layout = self.layout((0..f.params.len()).collect());
-        self.emit(Op::Call(id, layout));
-        if let Some(skip) = skip {
-            self.patch(skip);
-            self.clear_from(first);
-            self.live = first;
+
+        let count = self.scopes.iter().map(HashMap::len).sum::<usize>();
+        self.lambda_work += count * 64;
+        if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
+            return Err(err("KS_LIMIT", self.at, "Block method capture limit"));
         }
-        Ok(())
+        #[cfg(feature = "debug")]
+        let mut debug = self.debug.as_ref().map(|_| DebugInfo {
+            module: self.module,
+            ..Default::default()
+        });
+        let mut child = Compiler {
+            #[cfg(feature = "debug")]
+            debug: debug.as_mut(),
+            #[cfg(feature = "lsp")]
+            expression_types: self.expression_types.as_deref_mut(),
+            cx: self.cx,
+            module: self.module,
+            function: None,
+            scopes: vec![HashMap::new(), HashMap::new()],
+            live: 0,
+            allocated: 0,
+            body: Body {
+                slots: 0,
+                ops: vec![],
+            },
+            lambdas: HashMap::new(),
+            lambda_work: self.lambda_work,
+            lambda_depth: self.lambda_depth + 1,
+            regions: vec![],
+            caught: vec![],
+            loops: vec![],
+            handler: None,
+            at: self.at,
+            spans: vec![],
+        };
+        child.declare("self", c.state.clone(), false)?;
+        for (param, expected) in method.params.iter().zip(&f.params[1..]) {
+            let at = (param.start, param.end);
+            let kind = child.cx.checked_type(self.module, &param.ty, at)?;
+            if kind != child.cx.resolve(c.owner, &expected.ty) {
+                return Err(err("KS_SIGNATURE", at, "Incorrect method parameter type"));
+            }
+            child.at = at;
+            child.declare(&param.name, kind, false)?;
+        }
+        // Assign stable frame slots in lexical order. Only values read by
+        // generated code are retained beyond construction.
+        let visible: BTreeMap<_, _> = self.scopes.iter().flatten().collect();
+        let mut captures = vec![];
+        for (name, binding) in visible {
+            if child.scopes[1].contains_key(name) {
+                continue;
+            }
+            let slot = child.slot()?;
+            child.scopes[0].insert(
+                name.clone(),
+                Binding {
+                    slot,
+                    mutable: false,
+                    #[cfg(feature = "debug")]
+                    start_pc: 0,
+                    ..binding.clone()
+                },
+            );
+            captures.push((binding.slot, slot));
+        }
+        child.at = self.at;
+        let void = value.is_none();
+        child.handler_body(&method.body, value.unwrap_or_default())?;
+        if void {
+            child.emit(Op::Null);
+        }
+        child.emit(Op::Return);
+        let mut used = HashSet::new();
+        for op in &child.body.ops {
+            match *op {
+                Op::Load(slot) | Op::LocalField(slot, _, _) => {
+                    used.insert(slot);
+                }
+                Op::Attach(_, _, layout) => {
+                    used.extend(child.cx.program.slots[layout].iter().step_by(2).copied())
+                }
+                _ => {}
+            }
+        }
+        let layout = child.layout(
+            captures
+                .into_iter()
+                .filter(|(_, slot)| used.contains(slot))
+                .flat_map(|(source, dest)| [source, dest])
+                .collect(),
+        );
+        child.pop_scope();
+        child.scopes[0].retain(|_, b| used.contains(&b.slot));
+        child.pop_scope();
+        self.lambda_work = child.lambda_work;
+        let body = child.cx.functions.len() + 1 + child.cx.deferred.len();
+        child.cx.deferred.push(DeferredBody {
+            module: self.module,
+            body: child.body,
+            spans: child.spans,
+            #[cfg(feature = "debug")]
+            debug: child.debug.map(std::mem::take),
+        });
+        Ok(Op::Attach(id, body, layout))
     }
 
     fn block_child(&mut self, c: &mut Contract, child: &Child) -> Result<()> {
@@ -490,7 +648,7 @@ impl Compiler<'_, '_> {
                     if b.kind != "#lambda" {
                         return Err(err("KS_CALL", self.at, "Expected a handler function"));
                     }
-                    self.lambdas[&b.slot].function.params.is_empty()
+                    self.local_lambda(b.slot)?.function.params.is_empty()
                 } else {
                     self.cx.names[self.module]
                         .get(name.as_str())
@@ -627,8 +785,20 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
+    // A local function needs the enclosing frame for inline expansion.
+    // Preserve its name so a module function cannot silently replace it.
+    fn local_lambda(&self, slot: usize) -> Result<&std::rc::Rc<Lambda>> {
+        self.lambdas.get(&slot).ok_or_else(|| {
+            err(
+                "KS_CALL",
+                self.at,
+                "A deferred method cannot capture a local function",
+            )
+        })
+    }
+
     pub(super) fn lambda_call(&mut self, slot: usize, args: &[Arg]) -> Result<String> {
-        let lambda = self.lambdas[&slot].clone();
+        let lambda = self.local_lambda(slot)?.clone();
         let f = &lambda.function;
         if args.len() != f.params.len() || args.iter().any(|a| a.label.is_some()) {
             return Err(err(
@@ -670,5 +840,100 @@ impl Compiler<'_, '_> {
         self.clear_from(first);
         self.live = first;
         Ok(ty)
+    }
+}
+
+#[cfg(feature = "host")]
+impl Context<'_> {
+    pub(super) fn check_grants(&self, caller: usize, owner: usize, at: Span) -> Result<()> {
+        if caller != 0 && owner != caller {
+            let target = &self.modules[owner];
+            let caller = &self.modules[caller];
+            if !caller.grants.covers(target.grants)
+                || (target.service_access && !caller.service_access)
+                || (target.listen_access && !caller.listen_access)
+                || (target.host_adapter() && !caller.allows_adapter(target))
+            {
+                return Err(err(
+                    "KS_GRANT",
+                    at,
+                    "A library must have every host delegation required by the called package",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    // A library can invoke any implementation of a signature that flows
+    // through a value. Check every possible edge, including indirect calls
+    // through private application helpers. Never rely on a runtime branch.
+    pub(super) fn check_deferred_grants(&self, sources: &[(String, Vec<Span>)]) -> Result<()> {
+        if self.deferred.is_empty() {
+            return Ok(());
+        }
+        let bodies: Vec<_> = self
+            .program
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(i, body)| {
+                let owner = if i == 0 { 0 } else { self.functions[i - 1].0 };
+                (owner, body, &sources[i].1)
+            })
+            .chain(self.deferred.iter().map(|d| (d.module, &d.body, &d.spans)))
+            .collect();
+        let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut invocations = BTreeMap::new();
+        for &(module, body, spans) in &bodies {
+            for (&op, &at) in body.ops.iter().zip(spans) {
+                match op {
+                    Op::Attach(signature, id, _) => {
+                        implementations.entry(signature).or_default().push(id)
+                    }
+                    Op::Invoke(signature, _, _) if module != 0 => {
+                        invocations.entry((module, signature)).or_insert(at);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut visited = HashSet::new();
+        // A recursive invocation can reach the entire implementation set.
+        // Queue that set once per caller, even when the graph contains cycles.
+        let mut expanded = HashSet::new();
+        for ((caller, signature), at) in invocations {
+            if !expanded.insert((caller, signature)) {
+                continue;
+            }
+            let mut pending = implementations.get(&signature).cloned().unwrap_or_default();
+            while let Some(id) = pending.pop() {
+                if !visited.insert((caller, id)) {
+                    continue;
+                }
+                let (owner, body, _) = bodies[id];
+                self.check_grants(caller, owner, at)
+                    .map_err(|e| in_module(&self.modules[caller], e))?;
+                // Non-root libraries have already checked their callees
+                // against their own grants. The application has no such
+                // restriction, so inspect its calls on the invoker's behalf.
+                if owner == 0 {
+                    for op in &body.ops {
+                        match *op {
+                            Op::Call(target, _) => pending.push(target),
+                            Op::Invoke(target, _, _) => {
+                                pending.push(target);
+                                if expanded.insert((caller, target))
+                                    && let Some(ids) = implementations.get(&target)
+                                {
+                                    pending.extend(ids);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

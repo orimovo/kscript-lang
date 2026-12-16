@@ -141,6 +141,8 @@ flowchart LR
 
 The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Calls into pinned adapters are restricted to the entry module, with the explicit service delegation described below. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
 
+[Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers. This conservative check can reject an unprivileged library even when a particular request would never reach the privileged method. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
+
 `--read DIR` permits regular UTF-8 files up to 1 MiB. `--write DIR` creates new files only. Use trusted, stationary directories. The portable checks reject links and traversal but cannot prevent concurrent replacement. Hard link checks currently use Unix metadata. The five-second file deadline applies between synchronous OS calls. This prototype is unsuitable for hostile directory trees.
 
 ### Third-party host operations

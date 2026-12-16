@@ -61,6 +61,9 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
             let blocks = catalogue.file("kscript-routes/kscript.json").is_ok();
             if blocks {
                 packages.extend(["web", "middleware", "routes"]);
+                if catalogue.file("kscript-policy/kscript.json").is_ok() {
+                    packages.push("policy");
+                }
                 let module = if kind == "api" { "api" } else { "web" };
                 files.push((
                     "main.kscript".into(),

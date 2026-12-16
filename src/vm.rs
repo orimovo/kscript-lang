@@ -51,6 +51,8 @@ pub enum Op {
     KeepFalse(usize),
     KeepValue(usize),
     Call(usize, usize),
+    Attach(usize, usize, usize),
+    Invoke(usize, usize, bool),
     Group(usize, bool),
     Guard(usize),
     Unguard,
@@ -196,6 +198,7 @@ impl Program {
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
+        let methods = runtime::MethodScope::default();
         let mut frames: Vec<Frame> = Vec::new();
         let mut guards: Vec<(usize, usize, usize)> = Vec::new();
         let mut stack: Vec<Val> = Vec::with_capacity(32);
@@ -416,15 +419,36 @@ impl Program {
                     }
                     continue;
                 }
-                Call(id, layout) => {
+                Attach(id, body, layout) => {
+                    methods.attach(
+                        stack.last_mut().ok_or("KS_STACK")?,
+                        id,
+                        body,
+                        &locals[f.base..],
+                        self.slots.get(layout).ok_or("KS_STACK")?,
+                    )?;
+                    continue;
+                }
+                Call(id, layout) | Invoke(id, layout, _) => {
+                    let args = self.slots.get(layout).ok_or("KS_STACK")?;
+                    let method = match op {
+                        Invoke(_, _, required) => {
+                            methods.resolve(&stack, args.len(), id, required)?
+                        }
+                        _ => None,
+                    };
+                    let id = method.as_ref().map_or(id, |m| m.body);
                     let base = locals.len();
-                    let count = self.bodies[id].slots;
-                    if frames.len() >= 256 || base + count > 65_536 {
+                    let count = self.bodies.get(id).ok_or("KS_INSTRUCTION")?.slots;
+                    if frames.len() >= 256 || count > 65_536 - base {
                         return Err(LIMIT.into());
                     }
                     locals.resize(base + count, Val::Null);
-                    for slot in self.slots[layout].iter().rev() {
-                        locals[base + slot] = pop!();
+                    for &slot in args.iter().rev() {
+                        *locals[base..].get_mut(slot).ok_or("KS_STACK")? = pop!();
+                    }
+                    if let Some(method) = method {
+                        method.restore(&mut locals[base..])?;
                     }
                     frames.push(std::mem::replace(
                         f,

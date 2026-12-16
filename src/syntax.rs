@@ -84,6 +84,15 @@ pub struct Function {
     pub body: Vec<Stmt>,
 }
 
+impl Function {
+    /// Only an ordinary first parameter called name opts into named blocks.
+    pub(crate) fn block_name(&self) -> Option<&Param> {
+        self.params
+            .first()
+            .filter(|p| p.name == "name" && p.ty == "string" && p.group.is_none() && !p.optional)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
     pub name: String,
@@ -1002,6 +1011,10 @@ impl<'a> Parser<'a> {
                     alias: self.name()?,
                 }
             }
+            "export" if self.ahead(1) != "fn" => {
+                self.bump();
+                self.named_scope(true)?
+            }
             "fn" | "export" => S::Fn(self.function()?),
             _ if self.peek().word()
                 && matches!(self.ahead(1), "=" | "+=" | "-=" | "*=" | "/=" | "%=") =>
@@ -1012,15 +1025,15 @@ impl<'a> Parser<'a> {
                     value: self.expr(0)?,
                 }
             }
-            _ if top
-                && self.peek().word()
+            _ if self.peek().word()
+                && !matches!(self.text(), "match" | "not")
                 && self.tokens.get(self.at + 1).is_some_and(|t| {
                     t.word() && !t.newline && !matches!(t.text, "in" | "and" | "or")
                 })
                 && matches!(self.ahead(2), "(" | "{" | "extends") =>
             {
-                if self.ahead(1).starts_with(char::is_uppercase) && !self.has_build_callback() {
-                    self.named_scope()?
+                if !top || !self.has_build_callback() {
+                    self.named_scope(false)?
                 } else {
                     S::Fn(self.named_builder()?)
                 }
@@ -1219,7 +1232,7 @@ impl<'a> Parser<'a> {
                 && self.ahead(i + 4) != ")")
     }
 
-    fn named_scope(&mut self) -> Result<S> {
+    fn named_scope(&mut self, export: bool) -> Result<S> {
         let t = self.peek();
         let alias = Box::new(Expr {
             kind: E::Name(self.name()?),
@@ -1247,15 +1260,32 @@ impl<'a> Parser<'a> {
             },
         );
         let children = self.children(true)?;
+        let value = Expr {
+            kind: E::Scope(alias, args, children),
+            start: t.start,
+            end: self.end(),
+        };
+        if export {
+            // Imported files cannot execute top-level code. Construct a fresh
+            // value per call. The loader links its result to the block type.
+            return Ok(S::Fn(Function {
+                builder: None,
+                name,
+                export,
+                params: vec![],
+                result: None,
+                body: vec![Stmt {
+                    start: value.start,
+                    end: value.end,
+                    kind: S::Return(Some(value)),
+                }],
+            }));
+        }
         Ok(S::Bind {
             mode: "let".into(),
             name,
             ty: None,
-            value: Expr {
-                kind: E::Scope(alias, args, children),
-                start: t.start,
-                end: self.end(),
-            },
+            value,
         })
     }
 
@@ -2074,6 +2104,9 @@ mod tests {
             "model Config { field: lib.Type[]? }",
             "model Config { fn build(s: Setup) { return s } }",
             "model Config { fn build() => 7 }",
+            "model user { fn load() => 7 }",
+            "fn newUser() { model user { fn load() => 7 }; return user }",
+            "export policy SignedIn { fn allowed(verified: bool): bool => verified }",
         ] {
             let formatted = format(source).unwrap();
             assert_eq!(format(&formatted).unwrap(), formatted);
@@ -2087,9 +2120,34 @@ mod tests {
     }
 
     #[test]
+    fn named_blocks_leave_expression_statements_and_builders_intact() {
+        let source = "fn run() { not ready(); match item { _ => false }; model item {} }";
+        let tree = parse(source).unwrap();
+        let S::Fn(f) = &tree[0].kind else { panic!() };
+        assert!(matches!(
+            &f.body[0].kind,
+            S::Expr(Expr {
+                kind: E::Unary(_, _),
+                ..
+            })
+        ));
+        assert!(matches!(
+            &f.body[1].kind,
+            S::Expr(Expr {
+                kind: E::Match(..),
+                ..
+            })
+        ));
+        assert!(matches!(&f.body[2].kind, S::Bind { name, .. } if name == "item"));
+        let tree = parse("environment local(default) { fn build(s: Setup) => s }").unwrap();
+        assert!(matches!(&tree[0].kind, S::Fn(f) if f.builder.is_some()));
+    }
+
+    #[test]
     fn incomplete_contracts_are_safe_for_editor_requests() {
         for example in [
             include_str!("../examples/blocks/main.kscript"),
+            "export policy SignedIn { fn allowed(verified: bool): bool => verified }",
             "routes(middleware) { group('/🌍/:id', guard) { get('/x', handler)->use(owner) } }",
         ] {
             for (end, _) in example.char_indices() {

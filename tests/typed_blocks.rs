@@ -49,8 +49,18 @@ impl Project {
         data["result"].take()
     }
     fn standalone(&self, name: &str) -> std::process::Output {
+        self.built(
+            name,
+            if cfg!(feature = "fast-build") {
+                "--fast"
+            } else {
+                "--native"
+            },
+        )
+    }
+    fn built(&self, name: &str, mode: &str) -> std::process::Output {
         let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-        self.invoke("build", &["--out", &exe, "--locked"], "");
+        self.invoke("build", &["--out", &exe, mode, "--locked"], "");
         Command::new(self.0.join(exe))
             .current_dir(&self.0)
             .output()
@@ -271,6 +281,31 @@ export fn get(): string {
 }"#,
     );
     p.invoke("lock", &[], "KS_GRANT");
+    // Registering a deferred method checks its author's grants, even if never called.
+    p.put("wrapper/policy.kscript", POLICY);
+    p.put(
+        "wrapper/index.kscript",
+        r#"import 'acme/reader' as read
+import './policy.kscript' as policy
+export fn get(): string {
+    policy SignedIn {
+        fn allowed(verified: bool): bool => read.block('sample') == 'yes'
+    }
+    return SignedIn.name
+}"#,
+    );
+    p.invoke("lock", &[], "KS_GRANT");
+    // Calling an application callback cannot give this library read access either.
+    p.put("wrapper/index.kscript", POLICY);
+    p.put(
+        "main.kscript",
+        r#"import 'acme/reader' as read
+import 'acme/wrapper' as policy
+fn decision(): bool => read.block('sample') == 'yes'
+policy SignedIn { fn allowed(verified: bool): bool => decision() }
+echo SignedIn->check(true)"#,
+    );
+    p.invoke("lock", &[], "KS_GRANT");
     p.put(
         "main.kscript",
         "import 'acme/reader' as read\necho read { file: 'sample' }",
@@ -399,12 +434,11 @@ export fn block(name: string = "Anon", mode: Mode = edit, with: Trait = Strict, 
 export fn field(self: Model, name: Column, typeName: Kind): Model {
     return {summary: self.summary + " " + name + ":" + typeName}
 }
-export fn requiredOnLazyLoad(self: Model, value: string): Model {
-    return {summary: self.summary + " " + value}
-}
-export fn matchesOnSave(self: Model): bool => self.summary != "Guest:Strict fetch"
-export fn optionalOnSave(self: Model, value: string): Model {
-    return {summary: self.summary + " " + value}
+export fn requiredOnLazyLoad(self: Model): string => "missing"
+export fn optionalOnSave(self: Model): string => "unsaved"
+export fn load(self: Model, cached: bool): string {
+    if cached { return self.summary }
+    return self.summary + " " + self->onLazyLoad()
 }
 "#;
 
@@ -417,20 +451,22 @@ fn named_models_check_fields_and_distinguish_required_and_optional_methods() {
 model User(with: SoftDelete) {
     username: handle,
     password: Password,
-    fn onLazyLoad() { return "load" }
+    fn onLazyLoad() { echo "loading"; return "load" }
 }
-echo User.summary
+echo User->load(true)
+echo User->load(false)
+echo User->onSave()
 model Account(readOnly, storage: "remote") {
     fn onLazyLoad() { return "fetch" }
     fn onSave() { return "save" }
 }
-echo Account.summary
+echo Account->load(false) + " " + Account->onSave()
 model Guest {
-    fn onLazyLoad() { return "fetch" }
+    fn onLazyLoad() { assert(false); return "never" }
     fn onSave() { assert(false); return "never" }
 }
-echo Guest.summary"#,
-        "User:SoftDelete username:handle password:Password load\nAccount:Strict:remote fetch save\nGuest:Strict fetch",
+echo Guest->load(true)"#,
+        "User:SoftDelete username:handle password:Password\nloading\nUser:SoftDelete username:handle password:Password load\nunsaved\nAccount:Strict:remote fetch save\nGuest:Strict",
     );
 }
 
@@ -491,6 +527,182 @@ echo model(with: SoftDelete) { username: handle }.summary
 echo model(with: SoftDelete) {}.summary"#,
         "Anon:SoftDelete username:handle\nAnon:SoftDelete",
     );
+}
+
+const POLICY: &str = r#"
+export interface Policy { name: string }
+export fn block(name: string): Policy => {name: name}
+export fn requiredAllowed(self: Policy, verified: bool): bool => false
+export fn optionalAudit(self: Policy, ok: bool) { echo "default" }
+export fn check(self: Policy, verified: bool): bool {
+    let ok = self->allowed(verified)
+    self->audit(ok)
+    return ok
+}
+"#;
+
+#[test]
+fn exported_policy_runs_only_when_asked_and_keeps_its_source_lock() {
+    let p = Project::new();
+    p.put("policy.kscript", POLICY);
+    let policies = r#"import "./policy.kscript" as policy
+fn decide(verified: bool): bool => verified
+export policy SignedIn {
+    fn allowed(verified: bool): bool => decide(verified)
+    fn audit(ok: bool) { echo self.name; echo ok }
+}"#;
+    p.put("guards.kscript", policies);
+    let main = r#"import "./guards.kscript" as guards
+import "./policy.kscript" as policy
+let current = guards.SignedIn()
+echo "created"
+echo current->check(false)
+echo current->check(true)
+echo current->allowed(verified: true)
+policy Local { fn allowed(verified: bool) => not verified }
+echo Local->check(false)"#;
+    let expected = "created\nSignedIn\nfalse\nfalse\nSignedIn\ntrue\ntrue\ntrue\ndefault\ntrue";
+    p.parity(main, expected);
+    #[cfg(feature = "fast-build")]
+    {
+        let output = p.built("other", "--native");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    }
+    p.put(
+        "guards.kscript",
+        &policies.replace("=> verified", "=> false"),
+    );
+    p.invoke("run", &["--locked"], "KS_LOCK_DRIFT");
+    p.put(
+        "guards.kscript",
+        &policies.replace("export policy", "policy"),
+    );
+    p.invoke("check", &[], "KS_MODULE_BODY");
+}
+
+#[test]
+fn callbacks_capture_per_instance_and_receive_the_current_receiver() {
+    let p = Project::new();
+    p.put("model.kscript", MODEL);
+    p.parity(
+        r#"import "./model.kscript" as model
+fn create(label: string): model.Model {
+    var snapshot = label
+    let item = model() {
+        fn onLazyLoad() { return self.summary + ":" + snapshot }
+        username: handle
+    }
+    snapshot = "changed"
+    return item
+}
+let a = create("a")
+let b = create("b")
+echo b->onLazyLoad()
+echo a->onLazyLoad()
+echo b->onLazyLoad()"#,
+        "Anon:Strict username:handle:b\nAnon:Strict username:handle:a\nAnon:Strict username:handle:b",
+    );
+}
+
+#[test]
+fn method_signatures_captures_and_name_contracts_are_checked_before_invocation() {
+    let p = Project::new();
+    p.put("badge.kscript", POLICY);
+    for (source, code, offending) in [
+        (
+            "let guard = tag() { fn allowed(verified: bool) => true }",
+            "KS_SIGNATURE",
+            "tag",
+        ),
+        (
+            "tag Admin { fn allowed(verified: int) => true }",
+            "KS_SIGNATURE",
+            "verified",
+        ),
+        (
+            "tag Admin { fn allowed(verified: bool): int => 1 }",
+            "KS_SIGNATURE",
+            "allowed",
+        ),
+        (
+            "fn decide(): bool => true\nlet decide = fn() => false\ntag Admin { fn allowed(verified: bool) => decide() }",
+            "KS_CALL",
+            "decide()",
+        ),
+        (
+            "var seen = false\ntag Admin { fn allowed(verified: bool) { seen = true; return verified } }",
+            "KS_IMMUTABLE",
+            "seen = true",
+        ),
+        (
+            "tag Admin { fn allowed(verified: bool) => verified }\necho Admin->allowed(42)",
+            "KS_TYPE",
+            "42",
+        ),
+    ] {
+        p.reject(&format!("{IMPORT}{source}"), code, offending);
+    }
+    p.put("badge.kscript", ROUTES);
+    p.reject(&format!("{IMPORT}tag Named {{}}"), "KS_SIGNATURE", "Named");
+    p.put("badge.kscript", POLICY);
+    p.parity(
+        &format!("{IMPORT}let check = tag(name: 'local') {{ fn allowed(verified: bool) => verified }}\necho check.name"),
+        "local",
+    );
+}
+
+#[test]
+fn a_structural_value_cannot_forge_a_required_callback() {
+    let p = Project::new();
+    p.put(
+        "badge.kscript",
+        &POLICY.replace(": bool => false", ": bool => true"),
+    );
+    p.main("let forged: tag.Policy = {name: 'SignedIn'}\necho forged->allowed(false)");
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked"], "KS_BLOCK_METHOD");
+    let output = p.standalone("forged");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("KS_BLOCK_METHOD"));
+}
+
+#[test]
+fn deferred_recursion_and_chains_of_hidden_captures_are_bounded() {
+    let p = Project::new();
+    p.put("badge.kscript", POLICY);
+    for (name, source) in [
+        (
+            "recursion",
+            r#"tag Loop { fn allowed(verified: bool) => self->allowed(verified) }
+echo Loop->allowed(false)"#,
+        ),
+        (
+            "captures",
+            r#"fn wrap(parent: tag.Policy): tag.Policy {
+    tag Wrapped { fn allowed(verified: bool) => parent->allowed(verified) }
+    return Wrapped
+}
+tag Start { fn allowed(verified: bool) => verified }
+var current = Start
+var i = 0
+while i < 100 {
+    current = wrap(current)
+    i += 1
+}
+echo current.name"#,
+        ),
+    ] {
+        p.main(source);
+        p.invoke("lock", &[], "");
+        p.invoke("run", &["--locked"], "KS_RESOURCE_LIMIT");
+        let output = p.standalone(name);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("KS_RESOURCE_LIMIT"),
+            "{output:?}"
+        );
+    }
 }
 
 const OPTIONS: &str = r#"

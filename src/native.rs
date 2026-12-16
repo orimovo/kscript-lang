@@ -207,6 +207,30 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         source.push_str("])},");
     }
     source.push_str("] }\n");
+    let targets: BTreeSet<_> = program
+        .bodies
+        .iter()
+        .flat_map(|b| &b.ops)
+        .filter_map(|op| match op {
+            Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
+            _ => None,
+        })
+        .collect();
+    if !targets.is_empty() {
+        source.push_str("fn invoke(s:&mut State,id:usize,args:&[usize],required:bool)->Result<(),String>{
+            let method=s.methods.resolve(&s.stack,args.len(),id,required)?;
+            let (slots,run):(usize,fn(&mut State,usize)->Result<(),String>)=match method.as_ref().map_or(id,|m|m.body){");
+        for id in targets {
+            writeln!(source, "{id}=>({},f{id}),", program.bodies[id].slots).unwrap();
+        }
+        source.push_str(
+            "_=>return Err(\"KS_BLOCK_METHOD\".into())};
+            let next=s.enter(slots,args)?;
+            if let Some(m)=method { m.restore(&mut s.locals[next..])?; }
+            let result=run(s,next);s.leave(next);result
+        }\n",
+        );
+    }
     for (id, body) in program.bodies.iter().enumerate() {
         let mut blocks = BTreeSet::from([0]);
         for (i, op) in body.ops.iter().enumerate() {
@@ -717,6 +741,13 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                     p.slots[layout]
                 ),
                 AssertBool => "boolean(s.top()?)?;".into(),
+                Attach(id, body, layout) => format!(
+                    "s.methods.attach(s.stack.last_mut().ok_or(\"KS_STACK\")?,{id},{body},&s.locals[base..],&{:?})?;",
+                    p.slots[layout]
+                ),
+                Invoke(id, layout, required) => {
+                    format!("invoke(s,{id},&{:?},{required})?;", p.slots[layout])
+                }
                 Call(id, layout) => format!(
                     "{{let next=s.enter({}, &{:?})?;let result=f{id}(s,next);s.leave(next);result?;}}",
                     p.bodies[id].slots, p.slots[layout]

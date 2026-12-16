@@ -198,6 +198,130 @@ pub fn type_error() -> Val {
     ])))
 }
 
+// Methods are private metadata on a map handle. Reading, rendering and
+// serialising fields cannot expose captures or manufacture an entry point.
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone, Default)]
+pub struct Methods(Option<Rc<BTreeMap<usize, Rc<Callback>>>>);
+
+impl std::fmt::Debug for Methods {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Methods")
+    }
+}
+impl PartialEq for Methods {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+// The live slot counter doubles as an identity unique to this execution.
+// An export called from another VM must never interpret stale body IDs.
+#[derive(Default)]
+pub(crate) struct MethodScope(Rc<Cell<usize>>);
+
+pub(crate) struct Callback {
+    scope: Rc<Cell<usize>>,
+    pub body: usize,
+    captures: Vec<(usize, Val)>,
+}
+impl Drop for Callback {
+    fn drop(&mut self) {
+        self.scope.set(self.scope.get() - (1 + self.captures.len()));
+    }
+}
+impl Callback {
+    pub fn restore(&self, frame: &mut [Val]) -> Result<(), String> {
+        for (slot, value) in &self.captures {
+            *frame.get_mut(*slot).ok_or("KS_STACK")? = value.clone();
+        }
+        Ok(())
+    }
+}
+
+impl MethodScope {
+    pub fn attach(
+        &self,
+        receiver: &mut Val,
+        id: usize,
+        body: usize,
+        locals: &[Val],
+        layout: &[usize],
+    ) -> Result<(), String> {
+        let Val::Map(map) = receiver else {
+            return Err("KS_TYPE".into());
+        };
+        let live = self.0.get() + 1 + layout.len() / 2;
+        if live > 65_536 || !layout.len().is_multiple_of(2) {
+            return Err(LIMIT.into());
+        }
+        let mut captures = Vec::with_capacity(layout.len() / 2);
+        let mut remaining = 65_536;
+        for pair in layout.chunks_exact(2) {
+            let value = locals.get(pair[0]).ok_or("KS_STACK")?;
+            check_capture(value, 1, &mut remaining)?;
+            captures.push((pair[1], value.clone()));
+        }
+        self.0.set(live);
+        let callback = Callback {
+            scope: self.0.clone(),
+            body,
+            captures,
+        };
+        Rc::make_mut(map.metadata.0.get_or_insert_with(Rc::default)).insert(id, Rc::new(callback));
+        Ok(())
+    }
+
+    pub fn resolve(
+        &self,
+        stack: &[Val],
+        count: usize,
+        id: usize,
+        required: bool,
+    ) -> Result<Option<Rc<Callback>>, String> {
+        let Some(Val::Map(map)) = stack.get(stack.len().checked_sub(count).ok_or("KS_STACK")?)
+        else {
+            return Err("KS_TYPE".into());
+        };
+        match map.metadata.0.as_ref().and_then(|methods| methods.get(&id)) {
+            Some(m) if Rc::ptr_eq(&self.0, &m.scope) => Ok(Some(m.clone())),
+            None if !required => Ok(None),
+            _ => Err("KS_BLOCK_METHOD".into()),
+        }
+    }
+}
+
+// Hidden capture edges are invisible to normal collection rendering limits.
+// Bound their nesting too, including lists and maps between callbacks.
+fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(), String> {
+    if depth > 64 || *remaining == 0 {
+        return Err(LIMIT.into());
+    }
+    *remaining -= 1;
+    let visit = |v, budget: &mut usize| check_capture(v, depth + 1, budget);
+    match value {
+        Val::List(items) => items.iter().try_for_each(|v| visit(v, remaining))?,
+        Val::Map(fields) => {
+            fields.values().try_for_each(|v| visit(v, remaining))?;
+            if let Some(methods) = &fields.metadata.0 {
+                *remaining = remaining.checked_sub(methods.len()).ok_or(LIMIT)?;
+                for method in methods.values() {
+                    for (_, v) in &method.captures {
+                        visit(v, remaining)?;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
