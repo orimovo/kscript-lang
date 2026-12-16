@@ -343,7 +343,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         source.push_str("}\n_=>return Err(\"KS_BRANCH\".into())}}");
         if guarded {
-            source.push_str("})(); if let Some(value)=s.thrown.take(){if let Some((height,dest))=guards.pop(){s.stack.truncate(height);s.stack.push(value);block=dest;continue} s.thrown=Some(value);}return result;}");
+            // The handler may re-enter a loop this exception interrupted.
+            let reset = if periodic.is_empty() {
+                ""
+            } else {
+                "cycles=cycle::Cycle::default();"
+            };
+            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
         }
         source.push_str("}\n");
     }

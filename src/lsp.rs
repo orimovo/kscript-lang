@@ -102,13 +102,15 @@ fn offset(source: &str, position: &Value) -> Option<usize> {
     let mut units = position["character"].as_u64()?;
     let mut at = start;
     for c in source[start..].chars() {
+        // A character beyond the line clamps to the line's length. Only a
+        // position inside a surrogate pair is refused.
         if units == 0 || matches!(c, '\r' | '\n') {
             break;
         }
         units = units.checked_sub(c.len_utf16() as u64)?;
         at += c.len_utf8();
     }
-    (units == 0).then_some(at)
+    Some(at)
 }
 
 fn range(source: &str, span: &Value) -> Value {

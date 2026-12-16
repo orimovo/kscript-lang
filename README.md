@@ -182,6 +182,7 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [Documentation site](site/README.md) | How do I build and publish the documentation? |
 | [Language and calls](docs/language.md) | What stays familiar and which changes break existing scripts? |
 | [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
+| [Language contradictions](docs/contradictions.md) | Where does the language disagree with itself or its documentation, and what is proposed? |
 | [Compiler and platforms](docs/compiler.md) | How will scripts and native executables share semantics? |
 | [Packages](docs/packages.md) | How does an author publish one small, explicit API? |
 | [Security](docs/security.md) | What may each dependency do and how do we prove the limits hold? |

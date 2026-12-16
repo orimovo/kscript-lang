@@ -465,3 +465,63 @@ fn flags_cannot_override_a_local_decision() {
         "true"
     );
 }
+
+#[test]
+fn parenthesised_member_errors_point_at_the_name() {
+    for (source, code, name) in [
+        ("let s = \"a\"\necho (s.é)", "KS_FIELD", "é"),
+        ("let s = \"a\"\necho ( s.size )", "KS_FIELD", "size"),
+        ("enum Color { red }\necho (Color.blue)", "KS_ENUM", "blue"),
+    ] {
+        let err = Script::new(source).fails("check", code);
+        let start = source.find(name).unwrap();
+        assert_eq!(err["start"], start, "{err}");
+        assert_eq!(err["end"], start + name.len(), "{err}");
+    }
+}
+
+#[test]
+fn literal_tabs_and_the_minimum_integer_are_values() {
+    assert_eq!(Script::new("echo \"a\tb{1}\tc\"").run(), "a\tb1\tc");
+    Script::new("echo \"a\\\tb\"").fails("check", "KS_SYNTAX");
+    let min = "-9223372036854775808";
+    assert_eq!(Script::new(&format!("echo {min}")).run(), min);
+    assert_eq!(
+        Script::new(&format!("let low: int = {min}\necho low + 1")).run(),
+        "-9223372036854775807"
+    );
+    // A postfix call still binds to the unsigned magnitude. A power and a
+    // bracket on the next line do not.
+    Script::new(&format!("echo {min}->abs()")).fails("check", "KS_SYNTAX");
+    assert_eq!(Script::new(&format!("echo {min} ** 1")).run(), min);
+    assert_eq!(
+        Script::new(&format!("let low = {min}\n(1 + 2)->abs()\necho low")).run(),
+        min
+    );
+    Script::new("echo 9223372036854775808").fails("check", "KS_SYNTAX");
+}
+
+#[test]
+fn a_binding_cannot_take_the_spelling_of_a_money_literal() {
+    // An expression reads USD5 as money, so the binding could never be used.
+    for source in [
+        "let USD5 = 2\necho USD5",
+        "var MAX1 = 3\necho 1",
+        "fn f(USD1: int): int => 1\necho f(7)",
+        "for ROW1 in 0..2 => echo 1",
+        "fn SHA1(): int => 1\necho 1",
+        "const UTF8 = 1\necho 1",
+    ] {
+        Script::new(source).fails("check", "KS_DUPLICATE");
+    }
+    assert_eq!(
+        Script::new("echo USD5\nlet usd5 = 2\necho usd5").run(),
+        "USD 5.00\n2"
+    );
+    assert_eq!(Script::new("let m = {USD5: 1}\necho m.USD5").run(), "1");
+    // A class field is read through its owner, like a map key.
+    assert_eq!(
+        Script::new("class P { USD1: int }\nlet p = P(USD1: 2)\necho p.USD1").run(),
+        "2"
+    );
+}

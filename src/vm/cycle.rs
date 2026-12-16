@@ -18,6 +18,7 @@ pub struct Plan {
 pub struct Cycle {
     pending: usize,
     next_fuel: usize,
+    next_counter: i64,
     first: i64,
     min: i64,
     max: i64,
@@ -56,7 +57,9 @@ impl Cycle {
             self.min = total;
             self.max = total;
         } else {
-            if *remaining != self.next_fuel {
+            // A sample continues only at the very next iteration. Anything
+            // else re-entered the loop, so the earlier values are unrelated.
+            if *remaining != self.next_fuel || i != self.next_counter {
                 self.pending = 0;
                 return false;
             }
@@ -91,6 +94,7 @@ impl Cycle {
             }
         }
         self.next_fuel = *remaining - plan.steps;
+        self.next_counter = if i < stop { i + 1 } else { i.wrapping_sub(1) };
         true
     }
 

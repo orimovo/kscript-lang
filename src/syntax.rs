@@ -117,7 +117,7 @@ impl Expr {
     /// property spans the receiver too. Keep that distinction in one place.
     pub fn block_alias(&self) -> Option<&Expr> {
         match &self.kind {
-            E::Property(alias, name, false) if name == "block" && self.start >= alias.end => {
+            E::Property(alias, name, false, _) if name == "block" && self.start >= alias.end => {
                 Some(alias)
             }
             _ => None,
@@ -150,7 +150,7 @@ pub enum E {
     Unary(String, Box<Expr>),
     Binary(Box<Expr>, String, Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
-    Property(Box<Expr>, String, bool),          // optional access
+    Property(Box<Expr>, String, bool, usize), // optional access, byte offset of name
     Method(Box<Expr>, String, Vec<Arg>, usize), // byte offset of method name
     Call(Box<Expr>, Vec<Arg>),
     Scope(Box<Expr>, Vec<Arg>, Vec<Child>),
@@ -465,6 +465,9 @@ struct Parser<'a> {
     clause: bool,
     condition: bool,
     allow_assert: bool,
+    // Token index just past the braced body of the latest statement or
+    // function. An arrow body clears it, even when it ends in a brace.
+    braced: usize,
 }
 impl<'a> Parser<'a> {
     fn new(source: &'a str, start: usize, depth: usize) -> Result<Self> {
@@ -499,6 +502,7 @@ impl<'a> Parser<'a> {
             clause: false,
             condition: false,
             allow_assert: true,
+            braced: usize::MAX,
         })
     }
     fn peek(&self) -> Token<'a> {
@@ -753,9 +757,13 @@ impl<'a> Parser<'a> {
     }
     fn control_body(&mut self) -> Result<Vec<Stmt>> {
         if self.inline_arrow()? {
-            Ok(vec![self.statement(false)?])
+            let body = vec![self.statement(false)?];
+            self.braced = usize::MAX;
+            Ok(body)
         } else {
-            self.block()
+            let body = self.block()?;
+            self.braced = self.at;
+            Ok(body)
         }
     }
     // A brace after a condition or iterable belongs to the statement,
@@ -777,9 +785,21 @@ impl<'a> Parser<'a> {
         self.clause = previous;
         body
     }
+    // A clause that starts its own line after an inline body must stay
+    // there. Joined to that line it would parse as part of the expression
+    // before it. A clause after the brace closing its own body keeps its
+    // compact form. A brace that only ends an expression does not count.
+    fn own_line(&mut self) {
+        let closed = self.braced == self.at;
+        if self.peek().newline && !closed {
+            self.tokens[self.at].statement = true;
+        }
+    }
     fn handlers(&mut self, body: Vec<Stmt>) -> Result<S> {
         let mut catches = vec![];
-        while self.take("catch") {
+        while self.text() == "catch" {
+            self.own_line();
+            self.bump();
             let mut kind = None;
             let mut name = "err".to_owned();
             if self.peek().word() && self.text() != "when" {
@@ -805,7 +825,9 @@ impl<'a> Parser<'a> {
                 body: self.clause_body()?,
             });
         }
-        let cleanup = if self.take("finally") {
+        let cleanup = if self.text() == "finally" {
+            self.own_line();
+            self.bump();
             self.control_body()?
         } else if catches.is_empty() {
             return Err(self.peek().error("Expected catch or finally"));
@@ -828,13 +850,30 @@ impl<'a> Parser<'a> {
             return Ok(E::Throw(None));
         }
         let mut fields = vec![];
-        if self.take("{") {
+        if self.text() == "{" {
+            let open = self.at;
+            self.bump();
+            let mut keys = vec![];
+            let mut lines = false;
             while self.text() != "}" {
+                keys.push(self.at);
                 let key = self.name()?;
                 self.need(":")?;
                 fields.push((key, self.expr(0)?));
-                if !self.take(",") && !self.peek().newline {
+                if self.take(",") {
+                    continue;
+                }
+                if !self.peek().newline {
                     break;
+                }
+                lines |= self.text() != "}";
+            }
+            if lines {
+                // Fields separated only by newlines keep one line each.
+                self.tokens[open].block = true;
+                self.tokens[self.at].block = true;
+                for key in keys {
+                    self.tokens[key].statement = true;
                 }
             }
             self.need("}")?;
@@ -924,6 +963,9 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let test = self.condition()?;
                 let yes = self.control_body()?;
+                if self.text() == "else" {
+                    self.own_line();
+                }
                 let no = if self.take("else") {
                     if self.text() == "if" {
                         vec![self.statement(false)?]
@@ -956,7 +998,7 @@ impl<'a> Parser<'a> {
             "return" => {
                 self.bump();
                 S::Return(
-                    if self.peek().newline || matches!(self.text(), ";" | "}" | "") {
+                    if self.peek().newline || matches!(self.text(), ";" | "}" | "" | "else") {
                         None
                     } else {
                         Some(self.expr(0)?)
@@ -1459,7 +1501,9 @@ impl<'a> Parser<'a> {
                 self.returned_expression()?
             }
         } else {
-            self.block()?
+            let body = self.block()?;
+            self.braced = self.at;
+            body
         };
         let body = if matches!(self.text(), "catch" | "finally") {
             let start = body.first().map_or(self.end(), |s| s.start);
@@ -1495,9 +1539,22 @@ impl<'a> Parser<'a> {
             }
             return Ok(E::Str(value));
         }
-        let decode = |a, b| {
-            serde_json::from_str::<String>(&format!("\"{}\"", &self.source[a..b]))
-                .map_err(|_| t.error("Invalid string escape"))
+        let decode = |a: usize, b: usize| {
+            // JSON decoding rejects raw control characters. A literal tab
+            // is ordinary text, as it is between single quotes.
+            let mut text = String::with_capacity(b - a + 2);
+            text.push('"');
+            let mut escaped = false;
+            for c in self.source[a..b].chars() {
+                if c == '\t' && !escaped {
+                    text.push_str("\\t");
+                } else {
+                    text.push(c);
+                }
+                escaped = c == '\\' && !escaped;
+            }
+            text.push('"');
+            serde_json::from_str::<String>(&text).map_err(|_| t.error("Invalid string escape"))
         };
         let mut parts = vec![];
         let mut cursor = Lexer {
@@ -1583,6 +1640,18 @@ impl<'a> Parser<'a> {
             "not" | "!" | "-" | "+" => {
                 self.tokens[self.at].right = t.text != "not";
                 self.bump();
+                // The magnitude of the minimum integer has no positive
+                // literal. A following postfix still binds first. A bracket
+                // on the next line starts another statement.
+                let postfix = match self.tokens.get(self.at + 1) {
+                    Some(next) if matches!(next.text, "(" | "[") => !next.newline,
+                    Some(next) => matches!(next.text, "." | "?." | "->"),
+                    None => false,
+                };
+                if t.text == "-" && self.text() == "9223372036854775808" && !postfix {
+                    self.bump();
+                    return Ok(E::Int(i64::MIN));
+                }
                 Ok(E::Unary(t.text.into(), Box::new(self.expr(12)?)))
             }
             "(" => {
@@ -1660,10 +1729,7 @@ impl<'a> Parser<'a> {
                         .map_err(|_| t.error("Integer overflow"))
                 }
             }
-            s if s.as_bytes().get(..4).is_some_and(|a| {
-                a[..3].iter().all(u8::is_ascii_uppercase) && a[3].is_ascii_digit()
-            }) =>
-            {
+            s if money_literal(s) => {
                 self.bump();
                 Ok(E::Money(s.into()))
             }
@@ -1699,7 +1765,7 @@ impl<'a> Parser<'a> {
                 // The synthetic block target marks the boundary between arguments and fields.
                 start: self.peek().start,
                 end: self.peek().end,
-                kind: E::Property(alias, "block".into(), false),
+                kind: E::Property(alias, "block".into(), false, self.peek().start),
             });
             let fields = self.args(true)?;
             if args.is_empty() {
@@ -1933,7 +1999,8 @@ impl<'a> Parser<'a> {
                 }
                 "." | "?." => {
                     self.join();
-                    E::Property(left, self.name()?, op == "?.")
+                    let start = self.peek().start;
+                    E::Property(left, self.name()?, op == "?.", start)
                 }
                 "->" => {
                     self.join();
@@ -1995,6 +2062,14 @@ pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)>
         (!token.text.is_empty()).then_some((token.start, token.text))
     })
     .take(150_000)
+}
+
+/// Three capitals and a digit start a money literal such as GBP5. An
+/// expression never reads a binding with such a name.
+pub(crate) fn money_literal(word: &str) -> bool {
+    word.as_bytes()
+        .get(..4)
+        .is_some_and(|a| a[..3].iter().all(u8::is_ascii_uppercase) && a[3].is_ascii_digit())
 }
 
 pub fn parse(source: &str) -> Result<Vec<Stmt>> {
@@ -2283,6 +2358,52 @@ mod tests {
             assert_eq!(err["start"], source.rfind(token).unwrap(), "{source}");
             assert_eq!(format(source).unwrap_err(), err);
         }
+    }
+
+    #[test]
+    fn formatting_keeps_line_breaks_the_grammar_depends_on() {
+        // Joined to the previous line, each clause or field would parse
+        // differently or stop parsing.
+        for source in [
+            "fn f() => risky()\ncatch => 1\necho f()",
+            "fn f(): int => risky()\ncatch A => 1\ncatch B => 2\nfinally => echo 3",
+            "fn f(x: bool) {\n    if x => return\n    else => echo 1\n}",
+            "fn g() {\n    throw {\n        type: \"Bad\"\n        message: \"boom\"\n    }\n}",
+        ] {
+            assert_eq!(format(source).unwrap(), source);
+        }
+        let S::Fn(f) = &parse("fn f() => risky()\ncatch => 1").unwrap()[0].kind else {
+            panic!()
+        };
+        assert!(matches!(f.body[0].kind, S::Try(..)));
+        // A brace that ends an expression body does not end the function.
+        // Joined to it, the handler would become that expression's fallback.
+        for source in [
+            "fn h(x: int) => match x {\n    1 => throw Bad \"x\"\n    _ => 0\n}\ncatch => 7",
+            "fn g() => throw {\n    type: \"Bad\"\n    message: \"boom\"\n}\ncatch => 1",
+        ] {
+            for text in [source.to_owned(), format(source).unwrap()] {
+                let S::Fn(f) = &parse(&text).unwrap()[0].kind else {
+                    panic!()
+                };
+                assert!(matches!(f.body[0].kind, S::Try(..)), "{text}");
+            }
+        }
+        // Braced bodies keep their compact clause layout.
+        for (source, expected) in [
+            ("try {\n}\ncatch {\n}", "try {\n} catch {\n}"),
+            ("if a {\n}\nelse {\n}", "if a {\n} else {\n}"),
+            (
+                "throw {\n    type: \"Bad\",\n    message: \"boom\"\n}",
+                "throw { type: \"Bad\", message: \"boom\" }",
+            ),
+        ] {
+            assert_eq!(format(source).unwrap(), expected);
+        }
+        let S::If(_, yes, no) = &parse("if x => return else => echo 1").unwrap()[0].kind else {
+            panic!()
+        };
+        assert!(matches!(yes[0].kind, S::Return(None)) && no.len() == 1);
     }
 
     #[test]

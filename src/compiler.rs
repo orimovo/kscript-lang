@@ -213,6 +213,8 @@ struct Binding {
 #[derive(Default)]
 pub(crate) struct DebugInfo {
     pub module: usize,
+    // Deferred block methods have no entry in the symbol table.
+    pub name: String,
     pub statements: Vec<(usize, usize)>, // (pc, source byte)
     pub locals: Vec<(String, usize, std::ops::Range<usize>)>,
 }
@@ -414,6 +416,7 @@ impl<'a> Context<'a> {
                     || cx.type_ids[owner].contains_key(key)
                     || cx.constants[owner].contains_key(key)
                     || key == "assert"
+                    || crate::syntax::money_literal(key)
                 {
                     return Err(in_declaration(
                         module,
@@ -445,7 +448,7 @@ impl<'a> Context<'a> {
                     .transpose()
                     .map_err(|code| err(&code, at, "Invalid constant literal"))?
             }
-            E::Property(_, member, false) if self.enum_member(owner, e)?.is_some() => {
+            E::Property(_, member, false, _) if self.enum_member(owner, e)?.is_some() => {
                 Some(Val::Str(member.as_str().into()))
             }
             _ => None,
@@ -490,7 +493,7 @@ impl<'a> Context<'a> {
     fn exported_constant(&self, owner: usize, e: &Expr) -> Option<usize> {
         match &e.kind {
             E::Name(name) => self.constants[owner].get(name.as_str()).copied(),
-            E::Property(base, name, false) => {
+            E::Property(base, name, false, _) => {
                 let E::Name(alias) = &base.kind else {
                     return None;
                 };
@@ -519,12 +522,12 @@ impl<'a> Context<'a> {
         Ok(resolved)
     }
     fn enum_member(&self, owner: usize, e: &Expr) -> Result<Option<usize>> {
-        let E::Property(target, member, false) = &e.kind else {
+        let E::Property(target, member, false, at) = &e.kind else {
             return Ok(None);
         };
         let id = match &target.kind {
             E::Name(name) => self.lookup(owner, name),
-            E::Property(alias, name, false) => {
+            E::Property(alias, name, false, _) => {
                 let E::Name(alias) = &alias.kind else {
                     return Ok(None);
                 };
@@ -551,7 +554,7 @@ impl<'a> Context<'a> {
         if rule.variants.binary_search(member).is_err() {
             return Err(err(
                 "KS_ENUM",
-                (e.end - member.len(), e.end),
+                (*at, at + member.len()),
                 "Unknown enum member",
             ));
         }
@@ -595,6 +598,7 @@ impl<'a> Context<'a> {
                 || module.imports.contains_key(name)
                 || self.constants[owner].contains_key(name)
                 || name == "assert"
+                || crate::syntax::money_literal(name)
             {
                 return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
             }
@@ -629,7 +633,7 @@ impl<'a> Context<'a> {
                         })
                     {
                         Ok(Val::Str(member.as_str().into()))
-                    } else if let E::Property(_, member, _) = &default.kind
+                    } else if let E::Property(_, member, _, _) = &default.kind
                         && self.enum_member(owner, default)?.is_some()
                     {
                         Ok(Val::Str(member.as_str().into()))
@@ -1085,7 +1089,13 @@ impl Compiler<'_, '_> {
             if (p.group.is_some() || p.optional && p.default.is_none()) && !kind.ends_with('?') {
                 kind.push('?')
             }
-            self.declare(&p.name, kind, false)?;
+            // A class constructor reads its fields through generated names,
+            // which never pass through the literal syntax.
+            if f.result.as_deref() == Some(f.name.as_str()) {
+                self.bind(&p.name, kind, false)?;
+            } else {
+                self.declare(&p.name, kind, false)?;
+            }
         }
         for (_, (members, required)) in groups {
             let i = self.layout(members);
@@ -1153,6 +1163,13 @@ impl Compiler<'_, '_> {
         Ok(i)
     }
     fn declare(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
+        if crate::syntax::money_literal(name) {
+            // An expression would read the literal, never this binding.
+            return Err(err("KS_DUPLICATE", self.at, "Reserved for a money literal"));
+        }
+        self.bind(name, kind, mutable)
+    }
+    fn bind(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
         let slot = self.slot()?;
         if self.cx.modules[self.module].imports.contains_key(name)
             || (self.function.is_none()
@@ -1204,7 +1221,7 @@ impl Compiler<'_, '_> {
             let nullable = expected.ends_with('?');
             let rule = &self.cx.program.rules[id];
             let literal = if let Some(e) = value
-                && let E::Property(_, member, _) = &e.kind
+                && let E::Property(_, member, _, _) = &e.kind
                 && self.enum_member(e)?.is_some()
             {
                 Some(Ok(Val::Str(member.as_str().into())))
@@ -1520,6 +1537,9 @@ impl Compiler<'_, '_> {
             if self.cx.modules[self.module].imports.contains_key(name) {
                 return Err(err("KS_DUPLICATE", self.at, "Loop variable shadows import"));
             }
+            if crate::syntax::money_literal(name) {
+                return Err(err("KS_DUPLICATE", self.at, "Reserved for a money literal"));
+            }
             self.scopes.last_mut().unwrap().insert(
                 name.into(),
                 Binding {
@@ -1635,7 +1655,7 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
-        if let E::Property(receiver, _, _) = &e.kind
+        if let E::Property(receiver, _, _, _) = &e.kind
             && let E::Name(local) = &receiver.kind
             && self.scopes.iter().any(|scope| scope.contains_key(local))
         {
@@ -1888,7 +1908,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Index);
                 "any"
             }
-            E::Property(v, name, optional) => {
+            E::Property(v, name, optional, at) => {
                 let key = self.key(name);
                 if let Some(id) = self.enum_member(e)? {
                     self.emit(Op::String(key));
@@ -1923,7 +1943,7 @@ impl Compiler<'_, '_> {
                         .ok_or_else(|| {
                             err(
                                 "KS_FIELD",
-                                (e.end - name.len(), e.end),
+                                (*at, at + name.len()),
                                 "Unknown interface field",
                             )
                         })?;
@@ -1941,7 +1961,7 @@ impl Compiler<'_, '_> {
                         .iter()
                         .find(|(recv, n, _)| *recv == base && n == name)
                         .ok_or_else(|| {
-                            err("KS_FIELD", (e.end - name.len(), e.end), "Unknown property")
+                            err("KS_FIELD", (*at, at + name.len()), "Unknown property")
                         })?;
                     if *optional && t.ends_with('?') {
                         return Ok(format!("{kind}?"));
@@ -2111,7 +2131,7 @@ impl Compiler<'_, '_> {
                 return Ok("null".into());
             }
             E::Name(n) => (self.module, n),
-            E::Property(receiver, n, false) => {
+            E::Property(receiver, n, false, _) => {
                 let E::Name(alias) = &receiver.kind else {
                     return Err(err("KS_CALL", span(target), "Expected module"));
                 };
@@ -2302,7 +2322,7 @@ impl Compiler<'_, '_> {
                     continue;
                 }
                 let member;
-                let d = if let E::Property(_, name, _) | E::Name(name) = &d.kind {
+                let d = if let E::Property(_, name, _, _) | E::Name(name) = &d.kind {
                     member = Expr {
                         kind: E::Str(name.clone()),
                         start: d.start,

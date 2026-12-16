@@ -269,6 +269,38 @@ mod protocol {
     }
 
     #[test]
+    fn an_edit_past_the_line_end_applies_at_the_line_end() {
+        let mut client = Client::start();
+        client.initialize();
+        let uri = "untitled:clamp.kscript";
+        client.send(json!({"method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":uri,"version":1,"languageId":"kscript","text":"let a = 1\r\necho a\n"}
+        }}));
+        assert_eq!(client.read()["params"]["diagnostics"], json!([]));
+        // The protocol clamps a character beyond the line to its length.
+        client.send(json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":2},
+            "contentChanges":[{"range":span(0,99,99),"text":"\r\nlet b = a"},{"range":span(2,99,99),"text":" + b"}]
+        }}));
+        assert_eq!(
+            client.read()["params"],
+            json!({"uri":uri,"version":2,"diagnostics":[]})
+        );
+        client.send(json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":3},
+            "contentChanges":[{"range":span(9,0,0),"text":"x"}]
+        }}));
+        client.send(json!({"id":7,"method":"textDocument/hover","params":{
+            "textDocument":{"uri":uri},"position":{"line":2,"character":99}
+        }}));
+        // A line outside the document is still refused, leaving version 2.
+        let reply = client.read();
+        assert_eq!(reply["id"], 7);
+        assert!(reply.get("error").is_none(), "{reply}");
+        client.finish();
+    }
+
+    #[test]
     fn imports_are_inert_and_buffers_are_isolated() {
         let mut client = Client::start();
         client.initialize();

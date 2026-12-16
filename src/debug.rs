@@ -233,7 +233,9 @@ impl Session {
         let mut names = vec!["<main>".into()];
         for (id, body) in bodies.iter().enumerate() {
             if id > 0 {
-                names.push(preview(compiled.symbols[id - 1]["name"].as_str().unwrap()));
+                // Bodies after the named functions are deferred block methods.
+                let name = compiled.symbols[id - 1]["name"].as_str();
+                names.push(preview(name.unwrap_or(&body.name)));
             }
             let source = &mut sources[body.module];
             for &(_, byte) in &body.statements {

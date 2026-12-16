@@ -753,7 +753,7 @@ impl<'a> Analysis<'a> {
     }
 
     fn qualified_member(&mut self, e: &Expr, call: bool) -> bool {
-        if let E::Property(receiver, name, false) = &e.kind
+        if let E::Property(receiver, name, false, _) = &e.kind
             && let E::Name(alias) = &receiver.kind
         {
             // In a named block the alias itself is the call site. Keep the
@@ -967,7 +967,7 @@ impl<'a> Analysis<'a> {
                     self.argument(function, i, arg);
                 }
             }
-            E::Property(receiver, name, _) | E::Method(receiver, name, _, _) => {
+            E::Property(receiver, name, _, _) | E::Method(receiver, name, _, _) => {
                 self.qualified_member(e, false);
                 let base = self.expr(receiver);
                 let method = matches!(e.kind, E::Method(..));

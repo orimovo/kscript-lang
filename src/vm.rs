@@ -127,6 +127,7 @@ impl Ranges {
             // The expression has already advanced the counter to its bound.
         } else if let Some(plan) = periodic::analyze(program, range) {
             self.cached = Some((site, plan));
+            self.cycle = Default::default();
             self.cycle.observe(plan, locals, remaining);
         } else if scalar_limits && text::apply(program, range, locals, remaining).is_some() {
             // Only per-index results are reused. The dependent input still
@@ -211,6 +212,7 @@ impl Program {
         let mut ops = &self.bodies[0].ops;
         let mut remaining = runtime::STEPS;
         let mut ranges = Ranges::default();
+        let mut literals: Vec<Option<Val>> = Vec::new();
         #[cfg(feature = "debug")]
         let observed = observer.is_some();
         #[cfg(not(feature = "debug"))]
@@ -240,6 +242,8 @@ impl Program {
                 let Some((depth, height, dest)) = guards.pop() else {
                     return Err($code.into());
                 };
+                // The handler may re-enter a loop this exception interrupted.
+                ranges.cycle = Default::default();
                 while frames.len() > depth {
                     locals.truncate(f.base);
                     *f = frames.pop().unwrap();
@@ -274,7 +278,21 @@ impl Program {
                 Bool(b) => Val::Bool(b),
                 Null => Val::Null,
                 String(i) => Val::Str((&strings[i]).into()),
-                Literal(i) => Val::literal(&strings[i])?,
+                // Parsing depends only on the constant text. Keep each value
+                // for this execution. A failure is never stored.
+                Literal(i) => {
+                    if literals.is_empty() {
+                        literals.resize(strings.len(), None);
+                    }
+                    match &literals[i] {
+                        Some(value) => value.clone(),
+                        None => {
+                            let value = Val::literal(&strings[i])?;
+                            literals[i] = Some(value.clone());
+                            value
+                        }
+                    }
+                }
                 Load(i) => locals[f.base + i].clone(),
                 Store(i) => {
                     locals[f.base + i] = pop!();

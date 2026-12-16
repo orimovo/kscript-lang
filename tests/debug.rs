@@ -215,6 +215,25 @@ mod protocol {
     }
 
     #[test]
+    fn block_methods_launch_and_stop_with_their_own_frame_name() {
+        let mut client = Client::start(include_str!("../examples/blocks/main.kscript"));
+        fs::write(
+            client.file.with_file_name("model.kscript"),
+            include_str!("../examples/blocks/model.kscript"),
+        )
+        .unwrap();
+        client.launch(false);
+        client.request(
+            "setBreakpoints",
+            json!({"source":{"path":client.file},"breakpoints":[{"line":9}]}),
+        );
+        client.request("configurationDone", json!({}));
+        let frames = client.stack("breakpoint");
+        assert_eq!(frames[0]["name"], "onLazyLoad");
+        assert_eq!(frames[0]["line"], 9);
+    }
+
+    #[test]
     fn break_in_function_inspect_both_frames_and_step_to_completion() {
         let mut client = Client::start(
             "fn inc(n: int): int {\r\n    let x = n + 1\r\n    return x\r\n}\r\nlet start = 4\r\nlet answer = inc(start)\r\necho answer\r\n",

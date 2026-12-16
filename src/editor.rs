@@ -335,7 +335,7 @@ fn site_at<'a>(
         Binding::Call(target) => {
             let (owner, stmts, name) = match target {
                 E::Name(name) => (0, decls, name),
-                E::Property(alias, name, false) => {
+                E::Property(alias, name, false, _) => {
                     let E::Name(alias) = &alias.kind else {
                         return None;
                     };
@@ -521,7 +521,7 @@ fn block_site(tree: &[Stmt], start: usize, body: bool) -> Option<(&str, BlockSit
             Some((alias, site))
         }
         E::Call(target, _) => match &target.kind {
-            E::Property(receiver, _, _) if target.block_alias().is_some() => {
+            E::Property(receiver, _, _, _) if target.block_alias().is_some() => {
                 let E::Name(alias) = &receiver.kind else {
                     return None;
                 };

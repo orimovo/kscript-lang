@@ -206,6 +206,87 @@ fn immutable_text_preserves_unicode_and_shares_large_copies() {
 }
 
 #[test]
+fn inline_parts_match_the_text_search_without_decoding() {
+    // Cover both sides of the inline limit, multibyte text and separators,
+    // repeated and overlapping matches, and absent or empty separators.
+    let texts = [
+        "",
+        "a",
+        "task|ok|73",
+        "||",
+        "aaa",
+        "é|ü|é",
+        "日本語日本",
+        "🧭a🧭b🧭",
+        "abababab",
+        "twenty-two bytes here!",
+        "twenty-three bytes here",
+        "x".repeat(40).as_str(),
+    ]
+    .map(str::to_owned);
+    let separators = [
+        "",
+        "|",
+        "a",
+        "é",
+        "本",
+        "🧭",
+        "ab",
+        "aa",
+        "||",
+        "bytes here!",
+        "zz",
+    ];
+    for text in &texts {
+        for separator in separators {
+            for before in [false, true] {
+                for last in [false, true] {
+                    let expected = Text::segment(text, separator, before, last);
+                    let actual =
+                        Text::from(text.as_str()).part(&Text::from(separator), before, last);
+                    assert_eq!(
+                        actual.as_str(),
+                        expected,
+                        "{text:?} {separator:?} {before} {last}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cast_copies_a_list_only_when_an_element_changes() {
+    let (_, stats) = crate::gc::measure::<()>(|| {
+        let list = List(Shared::new(vec![Int(1), Int(2)]));
+        for ty in ["int[]", "any[]", "int[]?"] {
+            assert_eq!(list.clone().coerce(ty).unwrap(), list, "{ty}");
+        }
+        let floats = list.clone().coerce("number[]").unwrap();
+        assert_eq!(floats.index(&Int(1)).unwrap(), Float(2.0));
+        assert_eq!(floats.clone().coerce("float[]").unwrap(), floats);
+        let mixed = List(Shared::new(vec![Int(1), Str("x".into())]));
+        assert_eq!(mixed.clone().coerce("int[]").unwrap_err(), "KS_TYPE");
+        Err(())
+    });
+    // The two sources and the converted floats.
+    assert_eq!(stats.created, 3);
+}
+
+#[test]
+fn a_stored_length_key_wins_over_the_entry_count() {
+    let map = |keys: &[&str]| {
+        Map(Shared::new(
+            keys.iter().map(|k| (k.to_string(), Int(7))).collect(),
+        ))
+    };
+    assert_eq!(map(&["a", "b"]).field("length").unwrap(), Int(2));
+    assert_eq!(map(&["a", "length"]).field("length").unwrap(), Int(7));
+    assert_eq!(map(&["a"]).field("a").unwrap(), Int(7));
+    assert_eq!(map(&["a"]).field("b").unwrap_err(), "KS_FIELD");
+}
+
+#[test]
 fn validation_matches_rendering_at_collection_limits() {
     let check = |value: Val, expected: Result<(), String>| {
         assert_eq!(value.checked_text().map(drop), expected);
