@@ -5,7 +5,7 @@ environment {{file}} {
     fn build(setup: Setup) {
         // Replace the example image with your reviewed digest before deployment.
         let image = "registry.example.org/team/site@sha256:" + "a"->repeat(64)
-        let app = setup->run(in: Docker, as: site, port: 8080)
+        let app = setup->run(in: docker, as: site, port: 8080)
         return app->deploy(to: docker.deploy(app.name, docker.block(app.name, image, port: app.port)))
     }
 }

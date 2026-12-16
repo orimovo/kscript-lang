@@ -114,6 +114,19 @@ class ProfileTests(unittest.TestCase):
                   patch.object(pr.subprocess, "run", side_effect=lambda *args, **opts: opts["stdout"].write(data))):
                 pr.measure(self.base, mode, "types", raw)
 
+    def test_only_the_base_run_accepts_the_previous_output(self):
+        raw = self.out / "out.cachegrind"
+        data = json.dumps({"schemaVersion": 1, "result": {"output": pr.PREVIOUS["mixed"][:-1]}}).encode()
+
+        def run(*args, **opts):
+            opts["stdout"].write(data)
+            raw.write_text(HEADER + "1 9\nsummary: 9\n")
+
+        with patch.object(pr.subprocess, "run", side_effect=run):
+            self.assertEqual(sum(pr.measure(self.base, "run", "mixed", raw, base=True).values()), 9)
+            with self.assertRaisesRegex(ValueError, "JSON"):
+                pr.measure(self.candidate, "run", "mixed", raw)
+
     def test_timeout_and_missing_executable_are_reported_without_child_output(self):
         for failure in [subprocess.TimeoutExpired(["unsafe"], 60), FileNotFoundError("unsafe"),
                         subprocess.CalledProcessError(1, ["unsafe"], stderr=b"::warning::unsafe")]:

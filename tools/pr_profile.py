@@ -61,7 +61,12 @@ def unique_fields(pairs):
     return result
 
 
-def measure(binary, mode, case, raw):
+# Output the base binary printed before an intentional change to the language.
+# Only the base run accepts it; the candidate must print EXPECTED exactly.
+PREVIOUS = {"mixed": "9999: @joan Joan@example.com 5m GBP 19.50 [1, 2, 3] ✓\n"}
+
+
+def measure(binary, mode, case, raw, base=False):
     raw.unlink(missing_ok=True)  # Never reuse an old profile after a failed launch.
     command = ["valgrind", "--command-line-only=yes", "--tool=cachegrind",
                "--cache-sim=no", "--branch-sim=no", f"--cachegrind-out-file={raw}",
@@ -74,12 +79,14 @@ def measure(binary, mode, case, raw):
                        env=env, timeout=60, check=True, preexec_fn=limit_output)
         output.seek(0)
         data = output.read(4097)
-    expected = {"diagnostics": []} if mode == "check" else {"output": EXPECTED[case].removesuffix("\n")}
+    outputs = [EXPECTED[case], *([PREVIOUS[case]] if base and case in PREVIOUS else [])]
+    accepted = [{"diagnostics": []}] if mode == "check" else [
+        {"output": text.removesuffix("\n")} for text in outputs]
     try:
         result = json.loads(data, object_pairs_hook=unique_fields) if len(data) <= 4096 else None
     except (ValueError, RecursionError):
         result = None
-    if (result != {"schemaVersion": 1, "result": expected}
+    if (result not in [{"schemaVersion": 1, "result": expected} for expected in accepted]
             or type(result["schemaVersion"]) is not int):
         raise ValueError("missing or incorrect KScript JSON result")
     return parse_profile(raw)
@@ -145,7 +152,8 @@ def profile(base, candidate, out):
             for role, binary in (("base", base), ("candidate", candidate)):
                 stem = f"{role}-{mode}-{case}"
                 try:
-                    samples.append(measure(binary.resolve(), mode, case, out / f"{stem}.cachegrind"))
+                    samples.append(measure(binary.resolve(), mode, case, out / f"{stem}.cachegrind",
+                                           base=role == "base"))
                 except (OSError, subprocess.SubprocessError, ValueError) as exc:
                     reason = str(exc) if type(exc) is ValueError else type(exc).__name__
                     report["errors"].append(f"{stem} — {reason}")
