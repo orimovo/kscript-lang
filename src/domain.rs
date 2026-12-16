@@ -343,6 +343,10 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
     if name == "type" && args.is_empty() {
         return Ok(Val::Str(receiver.ty().into()));
     }
+    // Compiler-owned helpers for loops and callbacks. Source cannot spell them.
+    if name.starts_with('#') {
+        return receiver.internal(name, args);
+    }
     let result = match receiver {
         Native(value) => value.invoke(name, args),
         value => value.method(name, args),

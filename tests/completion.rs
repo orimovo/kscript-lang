@@ -40,7 +40,7 @@ fn members_in_incomplete_functions_use_parameters_and_prior_locals() {
         ("fn f(mail: email) { if mail.do▏", json!(["domain"])),
         (
             "fn f(names: list) { for name in names->fi▏",
-            json!(["first()"]),
+            json!(["first()", "filter()"]),
         ),
         ("fn f(rows: int[]) { echo rows->jo▏", json!(["join()"])),
         ("fn f() { var id = @Joan; echo id.▏", json!(["name"])),

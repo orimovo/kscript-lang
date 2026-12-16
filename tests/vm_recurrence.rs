@@ -55,7 +55,8 @@ echo x
     };
     assert_eq!(
         run(source, 0)["result"]["output"],
-        format!("{}\n{}\n-1", expected(27, 3, 47), expected(-11, 5, -101))
+        // The reversed range is empty: x and the sum keep their start values.
+        format!("{}\n17\n4\n-1", expected(27, 3, 47))
     );
 }
 

@@ -8,14 +8,16 @@ pub(crate) fn method_flags(kind: &str, name: &str) -> Option<(usize, &'static [&
         ("string", "indexOf") => Some((1, &["ignoreCase", "last"])),
         ("string", "contains" | "startsWith" | "endsWith") => Some((1, &["ignoreCase"])),
         ("string", "replace") => Some((2, &["ignoreCase"])),
+        ("list", "sortBy") => Some((1, &["descending"])),
         _ => None,
     }
 }
 
 impl Compiler<'_, '_> {
-    fn bound_word(&self, name: &str) -> bool {
+    pub(super) fn bound_word(&self, name: &str) -> bool {
         self.scopes.iter().any(|scope| scope.contains_key(name))
             || self.cx.constants[self.module].contains_key(name)
+            || self.cx.local_constants[self.module].contains_key(name)
             || self.builder_constant(name).is_some()
     }
 

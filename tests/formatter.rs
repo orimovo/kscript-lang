@@ -126,6 +126,33 @@ echo 'abc'->indexOf('x', not last)";
         assert_eq!(project.compare(expected, 0), result);
     }
 
+    // The parser rejects retired spellings. The formatter accepts them so it
+    // can produce the canonical form, which then checks.
+    #[test]
+    fn retired_logical_symbols_and_split_arrows_are_rewritten() {
+        let project = Project::new();
+        let source = "fn f(x: int): bool\n=> x > 1&&!(x == 3)||false\necho f(2)";
+        let expected = "fn f(x: int): bool => x > 1 and not (x == 3) or false\necho f(2)";
+        let result = project.compare(source, 0);
+        assert_eq!(result["result"]["formatted"], expected);
+        assert_eq!(project.compare(expected, 0), result);
+        let path = project.0.join("main.kscript");
+        for (text, code) in [(source, "KS_SYNTAX"), (expected, "")] {
+            fs::write(&path, text).unwrap();
+            let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .arg("check")
+                .arg(&path)
+                .output()
+                .unwrap();
+            let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+            if code.is_empty() {
+                assert!(out.status.success(), "{response}");
+            } else {
+                assert_eq!(response["diagnostics"][0]["code"], code);
+            }
+        }
+    }
+
     #[test]
     fn missing_sibling_never_falls_back_to_path_or_project_executables() {
         let project = Project::new();

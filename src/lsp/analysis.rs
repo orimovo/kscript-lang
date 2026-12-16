@@ -599,27 +599,35 @@ impl<'a> Analysis<'a> {
                     }
                     self.expr(value);
                 }
-                S::For(name, items, body) => {
+                S::For(l) => {
+                    let items = &l.items;
                     self.expr(items);
-                    self.scopes.push(Scope::new());
-                    if let Some(selection) = name_span(self.source, s.start..items.start, name) {
-                        let ty = if matches!(&items.kind,E::Binary(_,op,_) if matches!(op.as_str(),".."|"..="))
-                        {
-                            "int"
-                        } else {
-                            "any"
-                        };
-                        let id = self.declare(
-                            span,
-                            selection,
-                            "variable",
-                            ty,
-                            format!("for {name}: {ty}"),
-                        );
-                        self.symbols[id].visible = items.end..s.end;
-                        self.scopes.last_mut().unwrap().insert(name.clone(), id);
+                    if let Some(step) = &l.step {
+                        self.expr(step);
                     }
-                    self.block(body, s.end);
+                    self.scopes.push(Scope::new());
+                    let range =
+                        matches!(&items.kind,E::Binary(_,op,_) if matches!(op.as_str(),".."|"..="));
+                    let mut from = s.start;
+                    for (name, ty) in [
+                        (Some(&l.name), if range { "int" } else { "any" }),
+                        (l.value.as_ref(), "any"),
+                    ] {
+                        let Some(name) = name else { continue };
+                        if let Some(selection) = name_span(self.source, from..items.start, name) {
+                            from = selection.end;
+                            let id = self.declare(
+                                span.clone(),
+                                selection,
+                                "variable",
+                                ty,
+                                format!("for {name}: {ty}"),
+                            );
+                            self.symbols[id].visible = items.end..s.end;
+                            self.scopes.last_mut().unwrap().insert(name.clone(), id);
+                        }
+                    }
+                    self.block(&l.body, s.end);
                     self.scopes.pop();
                 }
                 S::Lambda(name, f) => {
@@ -674,9 +682,11 @@ impl<'a> Analysis<'a> {
                     }
                     self.block(cleanup, s.end);
                 }
-                S::If(test, yes, no) => {
-                    self.expr(test);
-                    self.block(yes, yes.last().map_or(s.end, |s| s.end));
+                S::If(branches, no) => {
+                    for (test, yes) in branches {
+                        self.expr(test);
+                        self.block(yes, yes.last().map_or(s.end, |s| s.end));
+                    }
                     self.block(no, s.end);
                 }
                 S::While(test, body) => {
@@ -926,6 +936,7 @@ impl<'a> Analysis<'a> {
                 self.expr(yes);
                 self.expr(no);
             }
+            E::Fn(f) => self.closure_body(f, e.end),
             E::Scope(target, args, children) => {
                 let E::Name(name) = &target.kind else {
                     return ty;

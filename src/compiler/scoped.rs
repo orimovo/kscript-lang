@@ -746,14 +746,34 @@ impl Compiler<'_, '_> {
 
 // A local function captures lexical slots, never the call site's names.
 // The declaration and each invocation share the compiler's expansion budget.
+// A binding such as `let g = double` names a declared function instead.
 pub(super) struct Lambda {
     function: Function,
     bindings: HashMap<String, Binding>,
     size: usize,
+    declared: Option<(usize, usize)>,
+}
+
+impl Lambda {
+    pub(super) fn declared(owner: usize, id: usize) -> Self {
+        Self {
+            function: Function {
+                builder: None,
+                name: String::new(),
+                export: false,
+                params: vec![],
+                result: None,
+                body: vec![],
+            },
+            bindings: HashMap::new(),
+            size: 0,
+            declared: Some((owner, id)),
+        }
+    }
 }
 
 impl Compiler<'_, '_> {
-    pub(super) fn lambda(&mut self, name: &str, f: &Function, size: usize) -> Result<()> {
+    pub(super) fn local_function(&mut self, f: &Function, size: usize) -> Result<Lambda> {
         if f.params
             .iter()
             .any(|p| p.default.is_some() || p.group.is_some() || p.optional)
@@ -774,21 +794,28 @@ impl Compiler<'_, '_> {
             .iter()
             .flat_map(|s| s.iter().map(|(k, v)| (k.clone(), v.clone())))
             .collect();
+        Ok(Lambda {
+            function: f.clone(),
+            bindings,
+            size,
+            declared: None,
+        })
+    }
+
+    pub(super) fn lambda(&mut self, name: &str, f: &Function, size: usize) -> Result<()> {
+        let lambda = self.local_function(f, size)?;
+        self.bind_function(name, std::rc::Rc::new(lambda))
+    }
+
+    pub(super) fn bind_function(&mut self, name: &str, lambda: std::rc::Rc<Lambda>) -> Result<()> {
         let slot = self.declare(name, "#lambda".into(), false)?;
-        self.lambdas.insert(
-            slot,
-            std::rc::Rc::new(Lambda {
-                function: f.clone(),
-                bindings,
-                size,
-            }),
-        );
+        self.lambdas.insert(slot, lambda);
         Ok(())
     }
 
     // A local function needs the enclosing frame for inline expansion.
     // Preserve its name so a module function cannot silently replace it.
-    fn local_lambda(&self, slot: usize) -> Result<&std::rc::Rc<Lambda>> {
+    pub(super) fn local_lambda(&self, slot: usize) -> Result<&std::rc::Rc<Lambda>> {
         self.lambdas.get(&slot).ok_or_else(|| {
             err(
                 "KS_CALL",
@@ -800,6 +827,10 @@ impl Compiler<'_, '_> {
 
     pub(super) fn lambda_call(&mut self, slot: usize, args: &[Arg]) -> Result<String> {
         let lambda = self.local_lambda(slot)?.clone();
+        if let Some((owner, id)) = lambda.declared {
+            self.check_access(owner, id, self.at)?;
+            return self.bind_call(owner, id, args, None);
+        }
         let f = &lambda.function;
         if args.len() != f.params.len() || args.iter().any(|a| a.label.is_some()) {
             return Err(err(
@@ -808,10 +839,6 @@ impl Compiler<'_, '_> {
                 "Expected positional local arguments",
             ));
         }
-        self.lambda_work += lambda.size + lambda.bindings.len() * 64;
-        if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
-            return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
-        }
         let first = self.live;
         let mut kinds = vec![];
         for (arg, param) in args.iter().zip(&f.params) {
@@ -819,6 +846,44 @@ impl Compiler<'_, '_> {
             let actual = self.expr_for(&arg.value, &expected)?;
             self.cast(&actual, &expected, Some(&arg.value))?;
             kinds.push(if expected == "any" { actual } else { expected });
+        }
+        self.expand(&lambda, first, kinds)
+    }
+
+    // Apply a callback to the value on top of the stack.
+    pub(super) fn apply(&mut self, lambda: &Lambda, kind: &str) -> Result<String> {
+        if let Some((owner, id)) = lambda.declared {
+            self.check_access(owner, id, self.at)?;
+            let f = self.cx.functions[id - 1].1;
+            let [param] = f.params.as_slice() else {
+                return Err(err("KS_ARGUMENT", self.at, "A callback takes one value"));
+            };
+            let expected = self.cx.resolve(owner, &param.ty);
+            self.cast(kind, &expected, None)?;
+            let layout = self.layout(vec![0]);
+            self.emit(Op::Call(id, layout));
+            return Ok(self.cx.resolve(owner, f.result.as_deref().unwrap_or("any")));
+        }
+        let [param] = lambda.function.params.as_slice() else {
+            return Err(err("KS_ARGUMENT", self.at, "A callback takes one value"));
+        };
+        let expected = self.cx.checked_type(self.module, &param.ty, self.at)?;
+        self.cast(kind, &expected, None)?;
+        let kind = if expected == "any" {
+            kind.to_owned()
+        } else {
+            expected
+        };
+        let first = self.live;
+        self.expand(lambda, first, vec![kind])
+    }
+
+    // Arguments are on the stack, last on top. Bind them, then inline the body.
+    fn expand(&mut self, lambda: &Lambda, first: usize, kinds: Vec<String>) -> Result<String> {
+        let f = &lambda.function;
+        self.lambda_work += lambda.size + lambda.bindings.len() * 64;
+        if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
+            return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
         }
         let saved = std::mem::replace(
             &mut self.scopes,
