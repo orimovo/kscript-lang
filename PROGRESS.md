@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**16 December, library contracts and services.** Apps can pin [split type declarations](docs/packages.md#exporting-library-contracts-from-separate-files), select shared dependencies and explicitly [grant a provider](docs/security.md#optional-service-processes). Linux VM and standalone notebook tests exercised registration, login, migrations, per-user data, restart and revocation with two server workers. Changing an installed declaration invalidated the lock. The optional provider and the app require independent review and deployment. Platform release checks remain open.
+
 Updated 15 December 2026. The [delivery plan](docs/roadmap.md) defines completion. The new engine is experimental. C# examples are comparison fixtures. The new language has no backward compatibility requirement.
 
 **All seven milestones have runnable examples or tests.** Each still has work before it meets the [exit criteria](docs/roadmap.md#delivery-order). Track individual performance proposals in the [suggestions register](SUGGESTIONS.md#implementation-status).

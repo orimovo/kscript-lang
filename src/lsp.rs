@@ -4,12 +4,13 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::{self, BufRead, ErrorKind::InvalidData, Read, Write},
-    path::Path,
 };
 
 mod analysis;
 mod features;
 mod queries;
+mod workspace;
+pub(crate) use workspace::Workspace;
 
 const HEADER_BYTES: u64 = 8192;
 
@@ -54,8 +55,12 @@ pub(crate) fn write_frame(output: &mut impl Write, reply: Value) -> io::Result<(
     output.flush()
 }
 
-pub(crate) fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-    let mut server = Server::new()?;
+pub(crate) fn serve(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    workspace: Workspace,
+) -> io::Result<()> {
+    let mut server = Server::new(workspace)?;
     while let Some(body) = frame(&mut input)? {
         let request = serde_json::from_slice::<Value>(&body);
         let reply = match request {
@@ -147,7 +152,7 @@ impl Document {
         if crate::host_call(&module) {
             frontend::parse(&self.text)?;
         } else {
-            compiler::check_editor(&module, &mut self.types)?;
+            compiler::check_editor(&[module], &mut self.types)?;
         }
         self.valid = true;
         Ok(())
@@ -174,9 +179,14 @@ impl Document {
         Some(Self::new(version, text))
     }
 
-    fn complete(&self, position: &Value) -> Option<Value> {
+    fn complete(&self, server: &Server, uri: &str, position: &Value) -> Option<Value> {
         let at = offset(&self.text, position)?;
-        let answer = editor::complete(Path::new(""), &self.text, at, false).ok()?;
+        let answer = editor::complete_with(&self.text, at, |tree| {
+            let graph = server.graph(uri, uri, &self.text, tree)?;
+            compiler::signatures(&graph).ok()?;
+            Some(graph)
+        })
+        .ok()?;
         // Bound expansion of source-defined labels into repeated text edits.
         let mut budget = 64 * 1024_usize;
         let all = answer["items"].as_array()?;
@@ -202,12 +212,13 @@ struct Server {
     docs: Vec<Value>,
     legend: Value,
     documents: HashMap<String, Document>,
+    workspace: Workspace,
     initialized: bool,
     shutdown: bool,
 }
 
 impl Server {
-    fn new() -> io::Result<Self> {
+    fn new(workspace: Workspace) -> io::Result<Self> {
         let libraries =
             crate::catalogue::Catalogue::load().map_err(|e| io::Error::other(e.to_string()))?;
         let source = libraries
@@ -219,7 +230,9 @@ impl Server {
             documents: HashMap::new(),
             editor: false,
             formatting: cfg!(feature = "fmt")
+                && !workspace.omit_fmt
                 && crate::tool_root().is_ok_and(|root| modules::check_fmt(&root).is_ok()),
+            workspace,
             docs: vec![],
             legend: Value::Null,
             initialized: false,
@@ -265,7 +278,7 @@ impl Server {
                 .changed(version, params["contentChanges"].as_array()?)?,
             _ => return None,
         };
-        let issue = document.check().err().map(|e| {
+        let issue = self.check_document(uri, &mut document).err().map(|e| {
             document.issue = e.clone();
             if e["code"] == "KS_SYNTAX"
                 && let Some(last) = analysis::prefix(&document.text).last()
@@ -273,7 +286,7 @@ impl Server {
             {
                 // Preserve types for earlier expressions while typing an
                 // unfinished call, without clearing the actual diagnostic.
-                let _ = compiler::check_editor(&module, &mut document.types);
+                let _ = compiler::check_editor(&[module], &mut document.types);
             }
             let message = e["message"]
                 .as_str()
@@ -341,10 +354,11 @@ impl Server {
                 self.reply(id, method, Value::Null)
             }
             "textDocument/completion" if !self.editor => {
-                let result = params["textDocument"]["uri"]
-                    .as_str()
-                    .and_then(|uri| self.documents.get(uri))
-                    .and_then(|doc| doc.complete(&params["position"]));
+                let result = params["textDocument"]["uri"].as_str().and_then(|uri| {
+                    self.documents
+                        .get(uri)?
+                        .complete(self, uri, &params["position"])
+                });
                 match result {
                     Some(data) => self.reply(id, method, data),
                     None => self.error(id, -32602, "Invalid document or position"),

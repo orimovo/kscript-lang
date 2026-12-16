@@ -21,6 +21,8 @@ type Checked<T> = Result<T, &'static str>;
 struct Host {
     connect: Option<std::net::SocketAddr>,
     exec: Option<PathBuf>,
+    provider: Option<PathBuf>,
+    service: crate::service::Service,
     read: Option<PathBuf>,
     write: Option<PathBuf>,
     listen: Option<SocketAddrV4>,
@@ -74,6 +76,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
             let host = HOST.with_borrow(|host| Host {
                 connect: host.connect,
                 exec: host.exec.clone(),
+                provider: host.provider.clone(),
                 read: host.read.clone(),
                 write: host.write.clone(),
                 listen: host.listen,
@@ -151,6 +154,9 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
             "--connect" if host.connect.is_none() => {
                 host.connect = Some(crate::connect::grant(value)?)
             }
+            "--service" if host.provider.is_none() => {
+                host.provider = Some(crate::process::grant(value)?)
+            }
             "--exec" if host.exec.is_none() => host.exec = Some(crate::process::grant(value)?),
             "--read" if host.read.is_none() => host.read = Some(root(value)?),
             "--write" if host.write.is_none() => host.write = Some(root(value)?),
@@ -178,8 +184,8 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
-        "hostProcess" | "hostRead" | "hostReceive" | "hostReceiveBytes" | "hostByteLength"
-        | "hostSend" => 1,
+        "hostService" | "hostProcess" | "hostRead" | "hostReceive" | "hostReceiveBytes"
+        | "hostByteLength" | "hostSend" => 1,
         "hostExchange" | "hostWrite" => 2,
         _ => return Err(DENIED.into()),
     };
@@ -196,6 +202,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
+        }
+        ("hostService", [args]) => {
+            host.service
+                .call(host.provider.as_deref().ok_or(DENIED)?, args, deadline)
         }
         ("hostProcess", [args]) => {
             crate::process::run(host.exec.as_deref().ok_or(DENIED)?, args, deadline)

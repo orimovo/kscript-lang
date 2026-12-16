@@ -1,4 +1,4 @@
-//! Bounded document requests. Disk-backed links are suggestions, never reads.
+//! Bounded document requests. Query only open buffers and approved snapshots.
 use super::{
     Server,
     analysis::{Analysis, comment},
@@ -314,67 +314,180 @@ impl Analysis<'_> {
     }
 }
 
+impl Analysis<'_> {
+    // Avoid rescanning the whole import list for each alias in a document
+    // containing incomplete or duplicate declarations.
+    fn unique_imports(&self) -> std::collections::HashMap<&str, Option<&str>> {
+        let mut aliases = std::collections::HashMap::new();
+        for (_, path, alias) in &self.imports {
+            aliases
+                .entry(alias.as_str())
+                .and_modify(|path| *path = None)
+                .or_insert(Some(path.as_str()));
+        }
+        aliases
+    }
+
+    // Resolve only an unshadowed, directly qualified member. The lexer keeps
+    // comments and quoted text out of both definition and reference queries.
+    fn member(&self, index: usize) -> Option<(&str, bool)> {
+        let mut prior = self.tokens[..index]
+            .iter()
+            .rev()
+            .filter(|(_, t)| !comment(t));
+        if prior.next()?.1 != "." {
+            return None;
+        }
+        let &(start, alias) = prior.next()?;
+        if matches!(prior.next().map(|(_, t)| *t), Some("." | "?." | "->"))
+            || self
+                .uses
+                .binary_search_by_key(&start, |u| u.span.start)
+                .is_ok()
+        {
+            return None;
+        }
+        let call = self.tokens[index + 1..]
+            .iter()
+            .find(|(_, t)| !comment(t))
+            .is_some_and(|(_, t)| *t == "(");
+        Some((alias, call))
+    }
+}
+
 impl Server {
-    // Navigation can match an explicit exported name against another buffer
-    // supplied by the same client. This never constructs a module graph,
-    // changes compiler diagnostics, or follows an import on disk.
+    fn imported_uri(&self, uri: &str, path: &str, alias: &str) -> Option<String> {
+        if let Some(target) = self.workspace.imported(uri, alias, path) {
+            return Some(target.into());
+        }
+        // Outside a checked graph only an already open sibling can match.
+        let (directory, _) = local_file(uri)?;
+        let file = path.strip_prefix("./")?;
+        if file.contains('/') || !script_path(file) {
+            return None;
+        }
+        let target = format!("{directory}/{file}");
+        (target != uri && self.documents.contains_key(&target)).then_some(target)
+    }
+
+    fn exported<'a>(
+        &'a self,
+        target: &'a str,
+        name: &str,
+        call: bool,
+    ) -> Option<(&'a str, Analysis<'a>, usize)> {
+        let parts = self
+            .workspace
+            .files
+            .get(target)
+            .into_iter()
+            .flat_map(|m| m.parts.iter().map(String::as_str));
+        for uri in std::iter::once(target).chain(parts.filter(|_| !call)) {
+            let analysis = Analysis::new(self.snapshot(uri)?);
+            if let Some(id) = analysis
+                .symbols
+                .iter()
+                .position(|s| s.exported && s.name == name && (s.kind == "function") == call)
+            {
+                return Some((uri, analysis, id));
+            }
+        }
+        None
+    }
+
+    fn references(&self, uri: &str, source: &Analysis<'_>, id: usize, params: &Value) -> Value {
+        let symbol = &source.symbols[id];
+        let include = params["context"]["includeDeclaration"] != false;
+        let mut results = vec![];
+        let mut budget = MAX_BYTES / 2;
+        let mut add = |uri: &str, range: Value| {
+            budget = budget.checked_sub(uri.len() + 256)?;
+            results.push(json!({"uri":uri,"range":range}));
+            Some(())
+        };
+        for u in &source.uses {
+            if u.id == id
+                && (include || u.span != symbol.selection)
+                && add(uri, source.range(&u.span)).is_none()
+            {
+                return json!(results);
+            }
+        }
+        if symbol.exported {
+            for (other, doc) in self.snapshots() {
+                if other == uri || !doc.text.contains(&symbol.name) {
+                    continue;
+                }
+                let a = Analysis::new(doc);
+                let aliases: std::collections::HashSet<_> = a
+                    .unique_imports()
+                    .into_iter()
+                    .filter_map(|(alias, path)| {
+                        let target = self.imported_uri(other, path?, alias)?;
+                        (target == uri
+                            || self
+                                .workspace
+                                .files
+                                .get(&target)
+                                .is_some_and(|f| f.parts.iter().any(|p| p == uri)))
+                        .then_some(alias)
+                    })
+                    .collect();
+                if aliases.is_empty() {
+                    continue;
+                }
+                for (i, &(start, name)) in a.tokens.iter().enumerate() {
+                    if name == symbol.name
+                        && let Some((alias, call)) = a.member(i)
+                        && aliases.contains(alias)
+                        && call == (symbol.kind == "function")
+                        && add(other, a.range(&(start..start + name.len()))).is_none()
+                    {
+                        return json!(results);
+                    }
+                }
+            }
+        }
+        json!(results)
+    }
+
     fn imported_definition(
         &self,
         uri: &str,
         source: &Analysis<'_>,
         at: usize,
         method: &str,
+        params: &Value,
     ) -> Option<Value> {
-        let (directory, _) = local_file(uri)?;
-        let mut before = source
+        let index = source
             .tokens
-            .iter()
-            .rev()
-            .filter(|(i, text)| *i <= at && !comment(text));
-        let &(index, name) = before.next()?;
-        if index + name.len() < at || before.next()?.1 != "." {
+            .partition_point(|(i, _)| *i <= at)
+            .checked_sub(1)?;
+        let (start, name) = source.tokens[index];
+        if at > start + name.len() {
             return None;
         }
-        let alias = before.next()?.1;
-        if !matches!(before.next().map(|(_, t)| *t), Some("." | "?." | "->"))
-            && !source.visible(at).any(|(_, s)| s.name == alias)
-        {
-            let mut paths = source.imports.iter().filter(|(_, _, a)| a == alias);
-            let path = paths.next()?.1.strip_prefix("./")?;
-            if paths.next().is_some() || path.contains('/') || !script_path(path) {
-                return None;
-            }
-            let target = format!("{directory}/{path}");
-            if target == uri {
-                return None;
-            }
-            let analysis = Analysis::new(self.documents.get(&target)?);
-            let next = source.tokens.partition_point(|(i, _)| *i <= index);
-            let call = source.tokens[next..]
-                .iter()
-                .find(|(_, token)| !comment(token))
-                .is_some_and(|(_, token)| *token == "(");
-            let public = analysis
-                .symbols
-                .iter()
-                .find(|s| s.exported && s.name == name && (s.kind == "function") == call)?;
-            if method == "textDocument/hover" {
-                return Some(json!({"range":source.range(&(index..index+name.len())),
-                    "text":format!("{}\n\n{}",public.signature,public.docs).trim_end()}));
-            }
-            let definition = if method == "textDocument/typeDefinition" && call {
-                let id = analysis.types.get(public.ty.trim_end_matches('?'))?;
-                let ty = &analysis.symbols[*id];
-                if !ty.exported {
-                    return None;
-                }
-                ty
-            } else {
-                public
-            };
-            return Some(json!({"uri":target,"range":analysis.range(&definition.selection)}));
+        let (alias, call) = source.member(index)?;
+        let path = source.unique_imports().get(alias).copied().flatten()?;
+        let target = self.imported_uri(uri, path, alias)?;
+        let (mut file, analysis, id) = self.exported(&target, name, call)?;
+        let public = &analysis.symbols[id];
+        if method == "textDocument/hover" {
+            return Some(json!({"range":source.range(&(start..start+name.len())),
+                "text":format!("{}\n\n{}",public.signature,public.docs).trim_end()}));
         }
-        None
+        if method == "textDocument/references" {
+            return Some(self.references(file, &analysis, id, params));
+        }
+        let range = if method == "textDocument/typeDefinition" && call {
+            let (part, types, ty) =
+                self.exported(&target, public.ty.trim_end_matches('?'), false)?;
+            file = part;
+            types.range(&types.symbols[ty].selection)
+        } else {
+            analysis.range(&public.selection)
+        };
+        Some(json!({"uri":file,"range":range}))
     }
 
     // Suggest edits only to open buffers. Do not turn the client's URIs into
@@ -428,10 +541,8 @@ impl Server {
     fn workspace(&self, query: &str) -> Value {
         let query = query.to_lowercase();
         let mut results = vec![];
-        let mut files: Vec<_> = self.documents.iter().collect();
-        files.sort_by_key(|(uri, _)| *uri);
         let mut budget = MAX_BYTES / 2;
-        for (uri, doc) in files {
+        for (uri, doc) in self.snapshots() {
             let analysis = Analysis::new(doc);
             for s in analysis
                 .symbols
@@ -495,12 +606,23 @@ impl Server {
             _ => {}
         }
         let uri = params["textDocument"]["uri"].as_str()?;
-        let doc = self.documents.get(uri)?;
+        let doc = match method {
+            "textDocument/hover"
+            | "textDocument/definition"
+            | "textDocument/typeDefinition"
+            | "textDocument/references"
+            | "textDocument/documentSymbol" => self.snapshot(uri)?,
+            _ => self.documents.get(uri)?,
+        };
         let a = Analysis::new(doc);
         Some(match method {
             "textDocument/completion" => {
                 let caret = offset(a.source, &params["position"])?;
-                a.enrich(doc.complete(&params["position"])?, caret, &self.docs)
+                a.enrich(
+                    doc.complete(self, uri, &params["position"])?,
+                    caret,
+                    &self.docs,
+                )
             }
             "textDocument/foldingRange" => a.folding(),
             "textDocument/semanticTokens/full" => a.semantic(&self.legend)?,
@@ -548,10 +670,18 @@ impl Server {
                     .map(|s| json!({"name":s.name,"range":a.range(&s.span)}))
                     .collect::<Vec<_>>()
             ),
-            "textDocument/definition" | "textDocument/typeDefinition" | "textDocument/hover" => {
+            "textDocument/definition"
+            | "textDocument/typeDefinition"
+            | "textDocument/hover"
+            | "textDocument/references" => {
                 let at = offset(a.source, &params["position"])?;
-                if let Some(result) = self.imported_definition(uri, &a, at, method) {
+                if let Some(result) = self.imported_definition(uri, &a, at, method, params) {
                     result
+                } else if method == "textDocument/references"
+                    && let Some(u) = a.selected(at)
+                    && a.symbols[u.id].exported
+                {
+                    self.references(uri, &a, u.id, params)
                 } else {
                     a.at(method, uri, params, at, &self.docs)?
                 }

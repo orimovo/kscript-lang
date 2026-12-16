@@ -289,6 +289,14 @@ fn call_args<'a>(tokens: &'a [&'a str]) -> Option<(usize, Vec<&'a [&'a str]>)> {
 }
 
 pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Value> {
+    complete_with(s, pos, |tree| project(path, tree, dev))
+}
+
+pub(crate) fn complete_with(
+    s: &str,
+    pos: usize,
+    project: impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> crate::Result<Value> {
     let prefix = s.get(..pos).ok_or_else(crate::usage)?;
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let start = prefix.trim_end_matches(word).len();
@@ -332,7 +340,7 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
                 }
             }
         }
-        if let Some(graph) = project(path, &tree, dev) {
+        if let Some(graph) = project(&tree) {
             for (alias, &owner) in &graph[0].imports {
                 if graph[owner]
                     .stmts
@@ -347,7 +355,7 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
         };
-        let graph = project(path, &tree, dev);
+        let graph = project(&tree);
         let target = match tokens.as_slice() {
             [.., "." | "?." | "->", _, ".", _, "."] => return Ok(empty),
             [.., alias, ".", name, "."] => {
@@ -434,7 +442,7 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
                 let Some(tree) = member_tree(s, start, &tokens) else {
                     return Ok(empty);
                 };
-                let Some(g) = project(path, &tree, dev) else {
+                let Some(g) = project(&tree) else {
                     return Ok(empty);
                 };
                 graph = g;
@@ -454,7 +462,7 @@ pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Va
             [.., alias, ".", name] => {
                 // A lock covers imports after the caret too. Use a recovered
                 // prefix only if the complete source cannot be parsed.
-                let Some(g) = project(path, &syntax::parse(s).unwrap_or(decls), dev) else {
+                let Some(g) = project(&syntax::parse(s).unwrap_or(decls)) else {
                     return Ok(empty);
                 };
                 graph = g;

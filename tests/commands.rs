@@ -358,3 +358,142 @@ fn inventory_is_read_only_and_never_returns_command_source() {
         "KS_LOCK_DRIFT"
     );
 }
+
+#[test]
+fn package_contracts_share_a_namespace_and_are_locked_as_separate_sources() {
+    let p = Project::new("contracts");
+    let root = p.0.join("invoices");
+    fs::create_dir_all(root.join("src")).unwrap();
+    let manifest = json!({
+        "schemaVersion":1,"kind":"library","name":"acme/invoices","version":"1.0.0",
+        "exports":{".":"src/index.kscript"},"parts":["src/types.kscript","src/status.kscript"]
+    });
+    fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+    fs::write(
+        p.0.join("kscript.json"),
+        r#"{"schemaVersion":1,"dependencies":{"acme/invoices":{"path":"invoices"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.kscript"),
+        "export fn open(id: InvoiceId): Invoice => {id:id, status: Status.open}",
+    )
+    .unwrap();
+    fs::write(root.join("src/types.kscript"),"export type InvoiceId with [int] { min: 1 }\nexport interface Invoice { id: InvoiceId, status: Status }").unwrap();
+    let status = root.join("src/status.kscript");
+    fs::write(&status, "export enum Status { open, paid }").unwrap();
+    fs::write(p.0.join("main.kscript"),"import 'acme/invoices' as bills\nlet id: bills.InvoiceId = 3\nlet invoice: bills.Invoice = bills.open(id)\nassert(invoice.status == bills.Status.open)\necho invoice.id").unwrap();
+    p.invoke(&["lock", "main.kscript"], true);
+    assert_eq!(
+        p.invoke(&["run", "main.kscript", "--locked"], true)["output"],
+        "3"
+    );
+    fs::write(&status, "export enum Status { open, paid, cancelled }").unwrap();
+    assert_eq!(
+        p.invoke(&["check", "main.kscript", "--locked"], false),
+        "KS_LOCK_DRIFT"
+    );
+    fs::write(&status, "echo 12").unwrap();
+    assert_eq!(
+        p.invoke(&["check", "main.kscript"], false),
+        "KS_MODULE_BODY"
+    );
+    for bad in [
+        "../outside.kscript",
+        "src/index.kscript",
+        "src/nested/x.kscript",
+    ] {
+        let mut next = manifest.clone();
+        next["parts"] = json!([bad]);
+        fs::write(root.join("kscript.json"), next.to_string()).unwrap();
+        assert_eq!(p.invoke(&["check", "main.kscript"], false), "KS_MANIFEST");
+    }
+}
+
+#[test]
+fn shared_sources_cannot_promote_omitted_or_service_dependencies() {
+    let p = Project::new("shared-authorization");
+    for (name, source, deps) in [
+        (
+            "model",
+            "import 'acme/db' as db\nexport fn load(): int => db.find()",
+            json!({"acme/db":{"shared":true}}),
+        ),
+        ("db", "export fn find(): int => 4", json!({})),
+    ] {
+        let root = p.0.join(name);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("kscript.json"),json!({"schemaVersion":1,"kind":"library",
+            "name":format!("acme/{name}"),"version":"1.0.0","exports":{".":"src/index.kscript"},"dependencies":deps}).to_string()).unwrap();
+        fs::write(root.join("src/index.kscript"), source).unwrap();
+    }
+    let mut app = json!({"schemaVersion":1,"dependencies":{"acme/model":{"path":"model"},"acme/db":{"path":"db","labels":["extra"]}}});
+    let file = p.0.join("kscript.json");
+    fs::write(&file, app.to_string()).unwrap();
+    fs::write(
+        p.0.join("main.kscript"),
+        "import 'acme/model' as model\necho model.load()",
+    )
+    .unwrap();
+    p.invoke(&["check", "main.kscript"], true);
+    assert_eq!(
+        p.invoke(&["lib", "get", "--omit=extra"], false),
+        "KS_IMPORT"
+    );
+    if cfg!(feature = "host") {
+        app["dependencies"]["acme/db"]["service"] = json!(true);
+        fs::write(&file, app.to_string()).unwrap();
+        assert_eq!(p.invoke(&["check", "main.kscript"], false), "KS_GRANT");
+        app["dependencies"]["acme/model"]["service"] = json!(true);
+        fs::write(&file, app.to_string()).unwrap();
+        p.invoke(&["check", "main.kscript"], true);
+    }
+    app["dependencies"]["acme/db"] = json!({"shared":true});
+    fs::write(&file, app.to_string()).unwrap();
+    assert_eq!(p.invoke(&["check", "main.kscript"], false), "KS_MANIFEST");
+}
+
+#[test]
+fn only_selected_dev_commands_may_share_other_dev_commands() {
+    let p = Project::new("cmd-sharing");
+    let commands = json!({"deploy":{"file":"environments.kscript","export":"environment","option":"--env","handler":"deploy"}});
+    let mut app = json!({"schemaVersion":1, "dependencies": {}});
+    for (name, source, dependencies) in [
+        (
+            "plan",
+            "import 'acme/base' as base\nexport fn run(): int => base.run()",
+            json!({"acme/base":{"shared":true}}),
+        ),
+        ("base", "export fn run(): int => 7", json!({})),
+    ] {
+        let root = p.0.join(name);
+        fs::create_dir_all(root.join("src")).unwrap();
+        let id = format!("acme/{name}");
+        let manifest = json!({"schemaVersion":1, "name":id, "kind":"library", "version":"1.0.0",
+            "exports":{".":"src/index.kscript"},"commands":commands,"dependencies":dependencies});
+        fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+        fs::write(root.join("src/index.kscript"), source).unwrap();
+        app["dependencies"][id] = json!({"path":name,"labels":["dev"]});
+    }
+    let manifest = p.0.join("kscript.json");
+    fs::write(&manifest, app.to_string()).unwrap();
+    fs::write(
+        p.0.join("main.kscript"),
+        "import 'acme/plan' as plan\necho plan.run()",
+    )
+    .unwrap();
+    p.invoke(&["lib", "get"], true);
+    p.invoke(&["check", "main.kscript", "--env", "dev"], true);
+    assert_eq!(
+        p.invoke(&["check", "main.kscript", "--env", "prod"], false),
+        "KS_IMPORT"
+    );
+    p.invoke(&["lib", "get", "--omit=dev"], true);
+    assert_eq!(
+        p.invoke(&["check", "main.kscript", "--env", "dev"], false),
+        "KS_IMPORT"
+    );
+    app["dependencies"]["acme/plan"] = json!({"path":"plan"});
+    fs::write(&manifest, app.to_string()).unwrap();
+    assert_eq!(p.invoke(&["lib", "get"], false), "KS_IMPORT");
+}

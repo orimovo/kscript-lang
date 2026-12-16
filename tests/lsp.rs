@@ -57,8 +57,16 @@ mod protocol {
         }
 
         fn launch(command: &mut Command) -> Self {
+            Self::launch_with(command, None)
+        }
+
+        fn launch_with(command: &mut Command, workspace: Option<&std::path::Path>) -> Self {
+            command.arg("lsp");
+            if let Some(root) = workspace {
+                command.arg("--workspace").arg(root);
+            }
             let mut server = command
-                .args(["lsp", "--env", "dev"])
+                .args(["--env", "dev"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
@@ -733,6 +741,217 @@ mod protocol {
         assert_eq!(c.read()["params"]["diagnostics"], json!([]));
         assert_eq!(c.request("textDocument/definition", p), Value::Null);
         c.finish();
+    }
+
+    #[test]
+    fn workspace_rejects_unselected_links_parent_imports_and_stale_locks() {
+        use std::fs;
+        let parent = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-lsp-deny-{}", std::process::id()));
+        let root = parent.join("app");
+        fs::create_dir_all(root.join("lib")).unwrap();
+        let main = root.join("main.kscript");
+        let library = root.join("lib/math.kscript");
+        fs::write(&main, "import './lib/math.kscript' as m\necho m.answer()").unwrap();
+        fs::write(&library, "export fn answer(): int => 42").unwrap();
+        fs::write(
+            parent.join("outside.kscript"),
+            "export fn secret(): int => 99",
+        )
+        .unwrap();
+        fs::write(
+            root.join("bad.kscript"),
+            "import '../outside.kscript' as o\necho o.secret()",
+        )
+        .unwrap();
+        fs::write(
+            root.join("lib/unused.kscript"),
+            "export fn secretUnused(): int => 4",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(parent.join("outside.kscript"), root.join("link.kscript")).unwrap();
+            symlink(&parent, root.join("linked")).unwrap();
+            fs::write(
+                root.join("indirect.kscript"),
+                "import './linked/outside.kscript' as o\necho o.secret()",
+            )
+            .unwrap();
+            let denied = cli()
+                .args(["lsp", "--workspace"])
+                .arg(root.join("linked"))
+                .args(["--env", "dev"])
+                .output()
+                .unwrap();
+            assert!(!denied.status.success());
+        }
+        let mut c = Client::start();
+        let uri = format!("file://{}", root.display());
+        c.send(json!({"id":1,"method":"initialize","params":{"rootUri":uri,"workspaceFolders":[{"uri":uri}],"initializationOptions":{"workspace":uri}}}));
+        if c.read()["result"]["capabilities"]["workspaceSymbolProvider"] != true {
+            c.finish();
+            fs::remove_dir_all(parent).unwrap();
+            return;
+        }
+        let query = json!({"query":""});
+        assert_eq!(c.request("workspace/symbol", query.clone()), json!([]));
+        c.finish();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        let matches = c.request("workspace/symbol", query.clone());
+        assert_eq!(matches.as_array().unwrap().len(), 1, "{matches}");
+        assert_eq!(matches[0]["name"], "answer");
+        let target = &matches[0]["location"]["uri"];
+        assert_eq!(
+            c.request(
+                "textDocument/references",
+                point(target.as_str().unwrap(), 0, 11)
+            )
+            .as_array()
+            .unwrap()
+            .len(),
+            2
+        );
+        c.finish();
+        assert!(
+            cli()
+                .arg("lock")
+                .arg(&main)
+                .args(["--env", "dev"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        fs::write(library, "export fn answer(): int => 1").unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        assert_eq!(c.request("workspace/symbol", query), json!([]));
+        c.finish();
+        fs::write(root.join("kscript.json"), r#"{"schemaVersion":1}"#).unwrap();
+        assert!(
+            cli()
+                .current_dir(&root)
+                .args(["lib", "get", "--omit=dev"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let denied = cli()
+            .args(["lsp", "--workspace"])
+            .arg(&root)
+            .args(["--env", "dev"])
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&denied.stdout).unwrap();
+        assert_eq!(result["diagnostics"][0]["code"], "KS_LSP_OMITTED");
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn workspace_uses_checked_imports_real_part_locations_and_unsaved_overlays() {
+        use std::fs;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks workspace {}", std::process::id()));
+        fs::create_dir_all(root.join("math/src")).unwrap();
+        fs::create_dir_all(root.join("shared/src")).unwrap();
+        let path = root
+            .to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/")
+            .replace(' ', "%20");
+        let base = format!("file:///{}", path.trim_start_matches('/'));
+        let source = format!("{base}/main.kscript");
+        let lib = format!("{base}/math/src/index.kscript");
+        let part = format!("{base}/math/src/types.kscript");
+        let shared = format!("{base}/shared/src/index.kscript");
+        let main = "import 'acme/math' as m\r\necho '🧭'; echo m.price(2)\r\n";
+        let library = "import 'acme/shared' as shared\nexport fn price(n: int): Count => shared.cost(n)\nfn hidden(): int => 7";
+        fs::write(
+            root.join("kscript.json"),
+            r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"math"},"acme/shared":{"path":"shared"}}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("math/kscript.json"),r#"{"schemaVersion":1,"name":"acme/math","version":"1.0.0","kind":"library","exports":{".":"src/index.kscript"},"parts":["src/types.kscript"],"dependencies":{"acme/shared":{"shared":true}}}"#).unwrap();
+        fs::write(root.join("shared/kscript.json"),r#"{"schemaVersion":1,"name":"acme/shared","version":"1.0.0","kind":"library","exports":{".":"src/index.kscript"}}"#).unwrap();
+        fs::write(
+            root.join("shared/src/index.kscript"),
+            "export fn cost(n: int): int => n",
+        )
+        .unwrap();
+        fs::write(root.join("math/src/index.kscript"), library).unwrap();
+        fs::write(
+            root.join("math/src/types.kscript"),
+            "/* 🧭 */ export type Count with [int] { min: 0 }",
+        )
+        .unwrap();
+        fs::write(root.join("main.kscript"), main).unwrap();
+        fs::write(
+            root.join("other.kscript"),
+            "import 'acme/math' as m\necho m.price(3) // m.price(2)",
+        )
+        .unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            c.finish();
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        let query = json!({"query":"price"});
+        let location = json!({"uri":lib,"range":span(1,10,15)});
+        assert_eq!(
+            c.request("workspace/symbol", query.clone())[0]["location"],
+            location
+        );
+        assert_eq!(c.open(&source, main), json!([]));
+        assert_eq!(
+            c.request("textDocument/definition", point(&lib, 1, 42)),
+            json!({"uri":shared,"range":span(0,10,14)})
+        );
+        let p = point(&source, 1, 20);
+        assert_eq!(c.request("textDocument/definition", p.clone()), location);
+        assert_eq!(
+            c.request("textDocument/typeDefinition", p.clone()),
+            json!({"uri":part,"range":span(0,21,26)})
+        );
+        let edit = c.request("textDocument/completion", p.clone());
+        assert_eq!(
+            edit["items"][0]["textEdit"],
+            json!({"newText":"price","range":span(1,18,23)})
+        );
+        let refs = c.request("textDocument/references", p.clone());
+        assert_eq!(refs.as_array().unwrap().len(), 3, "{refs}");
+        assert!(
+            refs.as_array()
+                .unwrap()
+                .contains(&json!({"uri":source,"range":span(1,18,23)}))
+        );
+        assert_eq!(c.open(&lib, library), json!([]));
+        let edited = library.replace("price(", "priced(");
+        c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":lib,"version":2},"contentChanges":[{"text":edited}]}}));
+        assert_eq!(
+            c.read()["params"],
+            json!({"uri":lib,"version":2,"diagnostics":[]})
+        );
+        assert_eq!(c.request("textDocument/definition", p.clone()), Value::Null);
+        assert_eq!(
+            c.request("textDocument/completion", p.clone())["items"][0]["label"],
+            "priced"
+        );
+        assert_eq!(c.request("workspace/symbol", query)[0]["name"], "priced");
+        c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":lib}}}));
+        c.read();
+        assert_eq!(c.request("textDocument/definition", p), location);
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

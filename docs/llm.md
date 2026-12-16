@@ -24,9 +24,23 @@ Configure a standard LSP client to launch the developer CLI with the following p
 
 The [kscript/lsp library](https://github.com/orimovo/kscript-libraries/blob/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/libraries/kscript-lsp/src/index.kscript) declares the capabilities and builds protocol replies. The optional [host](../src/lsp.rs) handles bounded transport, UTF-16 positions, document snapshots and compiler queries. The production build leaves the server out. Older catalogues retain diagnostics and completion.
 
-With 0.2.0, editors can request hover, signatures, detailed completions, definitions, type definitions, references, highlights, local rename, outline, folding, hints, semantic tokens, quick fixes, formatting, links, code lenses and offline docs. See [transcript tests](../tests/lsp.rs). Formatting respects the formatter selection. Workspace symbols cover open buffers. Open sibling files can supply exported definitions and same-directory file renames can update relative imports in open buffers.
+With 0.2.0, editors can request hover, signatures, detailed completions, definitions, type definitions, references, highlights, local rename, outline, folding, hints, semantic tokens, quick fixes, formatting, links, code lenses and offline docs. See [transcript tests](../tests/lsp.rs). Formatting respects the formatter selection. By default the server only analyses open buffers. Open sibling files can supply exported definitions and same-directory file renames can update relative imports in open buffers.
 
-Full parity with the C# server remains open. There is no background disk index, workspace-wide symbol rename, field rename or execution of documentation examples. The isolated server reports the first error and does not load imports from disk. Use `kscript check FILE --env dev` for the full dependency graph. Semantic highlighting returns at most 2,000 tokens. Legacy XML scripts are outside the language design.
+To include closed files, grant a trusted application directory when starting the process.
+
+```sh
+kscript lsp --workspace ./shop --env dev
+```
+
+The [workspace index](../src/lsp/workspace.rs) takes one read-only snapshot. It considers the first 64 non-hidden top-level `.kscript` files in filename order. Each entry must pass development package selection, any existing development lock and compilation. Only resolved imports and declared contract parts join the index. Keep paths stationary. Linked paths are rejected and client-provided workspace folders cannot grant access. The directory can contain up to 4,096 entries. The index admits at most 512 files and has a 4 MiB source budget across graphs. Over-budget graphs are skipped.
+
+Workspace symbol search, hover, definitions and direct references use these snapshots. Type definitions point to the original contract file. Entry diagnostics and completions use the checked graph while the same imports remain in place. An open document with the same file URI takes precedence until closed. Restart the server after changing dependencies or files on disk. Run `kscript check FILE --env dev` for a fresh project check.
+
+Full parity with the C# server remains open. There is no background watcher, workspace-wide symbol rename, field rename or execution of documentation examples. Diagnostics report the first error. Semantic highlighting returns at most 2,000 tokens. Legacy XML scripts are outside the language design.
+
+### Inspect a paused VM
+
+Start `kscript debug --env dev` over stdio and launch an absolute `.kscript` path from a trusted client. The [debug adapter tests](../tests/debug.rs) cover stepping through imported functions, one-based UTF-16 stack positions and expandable list and map values. Request up to 128 variables per page. Up to 4,096 collection handles are valid per stop and expire on resume. Breakpoints can target only files in the loaded program. Debugging rejects host operations and expression evaluation.
 
 ## First five minutes
 

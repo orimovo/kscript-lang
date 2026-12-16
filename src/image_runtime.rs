@@ -10,6 +10,8 @@ mod gc;
 mod host;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(feature = "host")]
+mod service;
 mod refinement;
 mod runtime;
 #[cfg(feature = "host")]

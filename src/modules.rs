@@ -11,19 +11,31 @@ use std::{
 };
 
 #[derive(Debug)]
+#[cfg_attr(feature = "lsp", derive(Clone))]
 pub struct Module {
     pub path: PathBuf,
+    #[cfg(feature = "lsp")]
+    pub(crate) parts: Vec<(PathBuf, String)>,
     manifest: Option<Rc<Value>>,
     dev: bool,
     pub source: String,
     pub imports: BTreeMap<String, usize>,
     pub stmts: Vec<Stmt>,
+    #[cfg(feature = "host")]
+    pub(crate) service_access: bool,
 }
 
 // An application may pass data to these reviewed adapters. A dependency
 // cannot acquire their host interface by copying a name or changing code.
 #[cfg(feature = "host")]
 impl Module {
+    pub(crate) fn service_adapter(&self) -> bool {
+        self.manifest
+            .as_ref()
+            .is_some_and(|m| m["name"] == "kscript/service")
+            && self.host_adapter()
+    }
+
     pub(crate) fn host_adapter(&self) -> bool {
         self.manifest
             .as_ref()
@@ -37,6 +49,7 @@ impl Module {
 #[cfg(feature = "host")]
 pub(crate) fn reviewed(name: &str, source: &str) -> bool {
     let expected = match name {
+        "kscript/service" => "fc04626ae888e833ebc3805440e66b1102f698497042978eea68dd10055561be",
         "kscript/io" => "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7",
         "kscript/net" => "a1e198615eee2251bf09a5b6edf0f8b8ef65542e5065cfba130df6e2e5a8104d",
         "kscript/redis" => "cca6d34d2a7e028291ec423043fdf11ee7fe0540e43a0e41150d5a4a684380e2",
@@ -86,8 +99,12 @@ pub(crate) fn memory(source: &str) -> Result<Module> {
     }
     Ok(Module {
         path: "<embedded>".into(),
+        #[cfg(feature = "lsp")]
+        parts: Vec::new(),
         manifest: None,
         dev: false,
+        #[cfg(feature = "host")]
+        service_access: false,
         source: source.into(),
         imports: BTreeMap::new(),
         stmts,
@@ -128,7 +145,7 @@ fn denied() -> Value {
     )
 }
 
-fn regular(path: &Path) -> Result<fs::Metadata> {
+pub(crate) fn regular(path: &Path) -> Result<fs::Metadata> {
     let meta = path.symlink_metadata().map_err(|_| denied())?;
     #[cfg(windows)]
     {
@@ -220,12 +237,16 @@ struct Package {
     entry: PathBuf,
     dependencies: BTreeMap<String, Dependency>,
     dependency_roots: BTreeSet<PathBuf>,
+    parts: Vec<PathBuf>,
+    has_commands: bool,
 }
 
 type Labels = BTreeSet<String>;
 
 struct Dependency {
     tool_version: Option<String>,
+    #[cfg(feature = "host")]
+    service: bool,
     // Only source libraries have a local path. Tools never enter a source graph.
     path: Option<String>,
     labels: Labels,
@@ -241,6 +262,13 @@ impl Dependency {
 
     fn parse(id: &str, value: &Value, dev: bool, application: bool) -> Result<Self> {
         let fields = value.as_object().ok_or_else(manifest_error)?;
+        let shared = fields.get("shared");
+        let service = fields.get("service");
+        if shared.is_some_and(|v| v != true || application || !identity(id))
+            || service.is_some_and(|v| v != true || !application || !fields.contains_key("path"))
+        {
+            return Err(manifest_error());
+        }
         let explicit = fields.get("labels");
         let pin = fields.get("pin");
         if let Some(v) = pin
@@ -257,7 +285,11 @@ impl Dependency {
         {
             return Err(manifest_error());
         }
-        if fields.len() != 1 + usize::from(explicit.is_some()) + usize::from(pin.is_some()) {
+        if fields.len()
+            != 1 + usize::from(explicit.is_some())
+                + usize::from(pin.is_some())
+                + usize::from(service.is_some())
+        {
             return Err(manifest_error());
         }
         let mut labels = match explicit {
@@ -268,7 +300,9 @@ impl Dependency {
             labels.extend(DEV_LABELS.map(str::to_owned));
         }
         let source_mcp = application && id == MCP && fields.contains_key("path");
-        let path = if (matches!(id, MCP | FMT) && !source_mcp)
+        let path = if shared.is_some() {
+            None
+        } else if (matches!(id, MCP | FMT) && !source_mcp)
             || (application
                 && matches!(
                     id,
@@ -305,6 +339,8 @@ impl Dependency {
             path,
             labels,
             pin: pin.cloned(),
+            #[cfg(feature = "host")]
+            service: service.is_some(),
             tool_version: value["version"].as_str().map(str::to_owned),
         })
     }
@@ -388,6 +424,42 @@ fn manifest_error() -> Value {
     )
 }
 
+// Contract files are separate sources. They may only declare types and
+// cannot import code, acquire host privileges or execute at package load.
+fn part_names(manifest: &Value) -> Result<Vec<&str>> {
+    let Some(value) = manifest.get("parts") else {
+        return Ok(Vec::new());
+    };
+    let names = value
+        .as_array()
+        .filter(|v| !v.is_empty() && v.len() <= 32)
+        .ok_or_else(manifest_error)?;
+    let mut parts = Vec::new();
+    for name in names {
+        let name = name.as_str().ok_or_else(manifest_error)?;
+        let stem = name
+            .strip_prefix("src/")
+            .and_then(|s| s.strip_suffix(".kscript"))
+            .ok_or_else(manifest_error)?;
+        if !identifier_part(stem) || stem == "index" || parts.contains(&name) {
+            return Err(manifest_error());
+        }
+        parts.push(name);
+    }
+    Ok(parts)
+}
+
+fn package_digest(entry: &str, parts: &[String]) -> String {
+    if parts.is_empty() {
+        return digest(entry);
+    }
+    let mut hashes = digest(entry);
+    for part in parts {
+        hashes.push_str(&digest(part));
+    }
+    digest(&hashes)
+}
+
 impl Package {
     fn load(root: PathBuf, expected: Option<&str>, entry: PathBuf) -> Result<Self> {
         let mut package = Self {
@@ -397,6 +469,8 @@ impl Package {
             entry,
             dependencies: BTreeMap::new(),
             dependency_roots: BTreeSet::new(),
+            has_commands: false,
+            parts: Vec::new(),
         };
         if expected.is_none() {
             // The user-wide installation can be absent. Never follow a link
@@ -430,6 +504,7 @@ impl Package {
                         | "version"
                         | "kind"
                         | "exports"
+                        | "parts"
                         | "dependencies"
                         | "devDependencies"
                         | "capabilities"
@@ -442,6 +517,7 @@ impl Package {
         {
             return Err(manifest_error());
         }
+        self.has_commands = fields.contains_key("commands");
         if let Some(entries) = fields.get("commands") {
             let commands = entries.as_object().ok_or_else(manifest_error)?;
             if expected.is_none()
@@ -526,7 +602,15 @@ impl Package {
                 .and_then(Value::as_str)
                 .ok_or_else(manifest_error)?;
             self.entry = resolve_path(self, &self.root, export, false)?;
+            for part in part_names(&data)? {
+                let path = resolve_path(self, &self.root, part, false)?;
+                if path == self.entry {
+                    return Err(manifest_error());
+                }
+                self.parts.push(path);
+            }
         } else if fields.contains_key("exports")
+            || fields.contains_key("parts")
             || fields.get("kind").is_some_and(|k| k != "application")
         {
             return Err(manifest_error());
@@ -681,6 +765,7 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
     }
     let mut graph = Graph::new(&app, omit, true, None);
     let mut queue = VecDeque::from([(Rc::clone(&app), 0)]);
+    let mut queued = BTreeSet::new();
     let mut selected = BTreeSet::new();
     let mut omitted = BTreeSet::new();
     while let Some((owner, depth)) = queue.pop_front() {
@@ -690,14 +775,16 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
                 continue;
             }
             selected.insert(id.clone());
-            if dep.path.is_none() {
+            if dep.tool_version.is_some() {
                 continue;
             }
             let library = graph.library(&owner, id)?;
             // Visit a library as an import, never as an application. The same
             // graph accounts for shared imports only once across all roots.
             graph.visit(&library, library.entry.clone(), depth + 1)?;
-            queue.push_back((library, depth + 1));
+            if queued.insert(id.clone()) {
+                queue.push_back((library, depth + 1));
+            }
         }
     }
     if !selected.is_disjoint(&omitted) {
@@ -783,16 +870,46 @@ impl<'a> Graph<'a> {
                 "Library excluded by lib get. Review the omitted labels.",
             ));
         }
-        // A nested manifest cannot promote a dev-only identity to runtime.
-        if (dep.dev_only() && !self.dev)
-            || (package.root != self.app.root
-                && self
-                    .app
-                    .dependencies
-                    .get(spec)
-                    .is_some_and(Dependency::dev_only))
-        {
+        // A dev command may share another explicitly selected dev command.
+        // Ordinary libraries cannot promote a dev-only identity to runtime.
+        let nested = package.root != self.app.root;
+        let shared = nested && dep.path.is_none() && dep.tool_version.is_none();
+        if dep.dev_only() && !self.dev {
             return Err(unavailable());
+        }
+        if nested
+            && self
+                .app
+                .dependencies
+                .get(spec)
+                .is_some_and(Dependency::dev_only)
+        {
+            let command = self.dev
+                && shared
+                && package.has_commands
+                && package
+                    .name
+                    .as_ref()
+                    .and_then(|id| self.app.dependencies.get(id))
+                    .is_some_and(|owner| {
+                        owner.dev_only()
+                            && owner
+                                .path
+                                .as_ref()
+                                .is_some_and(|p| self.app.root.join(p) == package.root)
+                    });
+            if !command {
+                return Err(unavailable());
+            }
+            let selected = self.library(self.app, spec)?;
+            if !selected.has_commands {
+                return Err(unavailable());
+            }
+            return Ok(selected);
+        }
+        // Re-use the root path, pin, labels and identity checks.
+        if shared {
+            return self.library(self.app, spec);
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
         let root = resolve_path(package, &package.root, path, true)?;
@@ -832,28 +949,68 @@ impl<'a> Graph<'a> {
             ));
         }
         let source = read(&path, &mut self.budget)?;
+        let mut parts = Vec::new();
+        if path == package.entry {
+            for file in &package.parts {
+                parts.push(read(file, &mut self.budget).map_err(|e| at(e, file, None))?);
+            }
+        }
         if path == package.entry
             && let Some(pin) = package
                 .name
                 .as_ref()
                 .and_then(|id| self.app.dependencies.get(id))
                 .and_then(|dep| dep.pin.as_ref())
-            && digest(&source) != pin["sourceSha256"]
+            && package_digest(&source, &parts) != pin["sourceSha256"]
         {
             return Err(error(
                 "KS_LOCK_DRIFT",
                 "Installed package source differs from the selected version",
             ));
         }
-        let stmts = if let Some(stmts) = self.partial.take() {
+        let mut stmts = if let Some(stmts) = self.partial.take() {
             stmts
         } else {
             syntax::parse(&source).map_err(|e| at(e, &path, None))?
         };
+        let mut manifest = package.manifest.clone();
+        if !parts.is_empty() {
+            let mut hashes = BTreeMap::new();
+            for (file, text) in package.parts.iter().zip(&parts) {
+                let declarations = syntax::parse(text).map_err(|e| at(e, file, None))?;
+                if let Some(stmt) = declarations.iter().find(|s| !matches!(s.kind, S::Type(_))) {
+                    return Err(at(
+                        error(
+                            "KS_MODULE_BODY",
+                            "Contract files may only declare types, interfaces and enums",
+                        ),
+                        file,
+                        Some(stmt),
+                    ));
+                }
+                hashes.insert(file.file_name().unwrap().to_string_lossy(), digest(text));
+                stmts.extend(declarations);
+            }
+            Rc::make_mut(manifest.as_mut().unwrap())["parts"] = json!(hashes);
+        }
         self.seen.insert(path.clone(), None);
         self.modules.push(Module {
             dev: self.dev,
-            manifest: package.manifest.clone(),
+            manifest,
+            #[cfg(feature = "lsp")]
+            parts: package.parts.iter().cloned().zip(parts).collect(),
+            #[cfg(feature = "host")]
+            service_access: path == package.entry
+                && package
+                    .name
+                    .as_ref()
+                    .and_then(|name| self.app.dependencies.get(name))
+                    .is_some_and(|d| {
+                        d.service
+                            && d.path
+                                .as_ref()
+                                .is_some_and(|p| self.app.root.join(p) == package.root)
+                    }),
             path: path.clone(),
             source,
             imports: BTreeMap::new(),

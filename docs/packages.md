@@ -269,3 +269,25 @@ Review the project entry, dependencies, plan and image digests. Supply an instal
 The CLI records the selected version, manifest digest and entry source digest in the application and `kscript.libs.lock`. A modified pinned file fails selection and loading. Existing local files and user declarations are preserved. Use `kscript lib add kscript/mcp`, `kscript/lsp`, `kscript/fmt` or `kscript/debug` for declarations that select tools supplied with the distribution. Adding a library never runs a build script. A [package-specific CI build](https://github.com/orimovo/kscript-libraries#custom-ci-builds) prepares extra artifacts on the publisher's builder.
 
 The libraries repository creates immutable tags such as `http/v0.2.0` once the checks on main pass. A separate `kscript/vX.Y.Z` tag identifies the collection used by a compiler release. No moving tag is needed for channel selection.
+
+## Exporting library contracts from separate files
+
+A library can keep its types, enums and interfaces in named files. Declare them in the package manifest. Only the entry contains executable definitions.
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "library",
+  "name": "acme/orders",
+  "version": "1.0.0",
+  "exports": { ".": "src/index.kscript" },
+  "parts": ["src/types.kscript", "src/status.kscript"],
+  "dependencies": {}
+}
+```
+
+Each part has its own parser and shares the package namespace. Consumers import one package and use its public names, such as `orders.Status.paid`. Mark each public declaration with `export`. Keep internal declarations private. The manifest lists direct children of `src` in order. Duplicate paths, traversal, extra entry points and statements in a declaration file fail during checking. The catalogue, installed source pin and application lock cover every listed part. Older packages with just one source file keep their original hashes.
+
+A library can declare `"kscript/sql": {"shared": true}` under `dependencies`. The application chooses that dependency once, by path and pin, and determines its environment labels. Install shared dependencies first. A missing or omitted shared library causes resolution to fail. Libraries cannot choose a path outside their package using this feature.
+
+See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/examples/notebook) for the typed web, SQL, ORM and authentication APIs. Read the [service grant](security.md#optional-service-processes) before allowing libraries to call native services.

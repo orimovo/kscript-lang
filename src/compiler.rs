@@ -522,13 +522,13 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 pub(crate) type ExpressionTypes = HashMap<Span, String>;
 
 #[cfg(feature = "lsp")]
-pub(crate) fn check_editor(module: &Module, types: &mut ExpressionTypes) -> Result<()> {
+pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> Result<()> {
     compile_with_root(
-        std::slice::from_ref(module),
+        modules,
         #[cfg(feature = "debug")]
         None,
         Some(types),
-        |c| c.build(&module.stmts),
+        |c| c.build(&modules[0].stmts),
     )
     .map(|_| ())
 }
@@ -748,7 +748,8 @@ fn compile_with_root(
         };
         let mut c = Compiler {
             #[cfg(feature = "lsp")]
-            expression_types: expression_types.as_deref_mut(),
+            // Byte offsets are local to a single document.
+            expression_types: expression_types.as_deref_mut().filter(|_| m == 0),
             #[cfg(feature = "debug")]
             debug: debug.as_mut().map(|info| {
                 info.push(DebugInfo {
@@ -1667,12 +1668,18 @@ impl Compiler<'_, '_> {
     fn check_access(&self, owner: usize, id: usize, at: Span) -> Result<()> {
         let f = self.cx.functions[id - 1].1;
         #[cfg(feature = "host")]
-        if self.module != 0 && owner != self.module && self.cx.modules[owner].host_adapter() {
-            return Err(err(
-                "KS_GRANT",
-                at,
-                "Only the application entry can invoke host adapters",
-            ));
+        if self.module != 0 && owner != self.module {
+            let target = &self.cx.modules[owner];
+            let service = self.cx.modules[self.module].service_access;
+            if (target.service_access && !service)
+                || (target.host_adapter() && !(service && target.service_adapter()))
+            {
+                return Err(err(
+                    "KS_GRANT",
+                    at,
+                    "Host adapters need an application entry or an explicit service delegation",
+                ));
+            }
         }
         if owner != self.module && !f.export {
             return Err(err("KS_PRIVATE", at, "Function is private to its module"));
@@ -1692,7 +1699,7 @@ impl Compiler<'_, '_> {
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
                     "hostExchange" => (2, "string"),
-                    "hostProcess" => (1, "map"),
+                    "hostProcess" | "hostService" => (1, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostSend" => (1, "bool"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),

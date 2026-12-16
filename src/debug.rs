@@ -100,6 +100,7 @@ impl<R: BufRead, W: Write> Channel<R, W> {
 
 struct Source {
     path: String,
+    text: String,
     lines: Vec<usize>,
     executable: HashSet<usize>,
     breaks: HashSet<usize>,
@@ -125,6 +126,38 @@ struct Pause<'a> {
     // Suspended callers point at the instruction after Call.
     frames: Vec<(&'a Frame, usize)>,
     locals: &'a [Val],
+    // Collection handles borrow immutable values only until the VM resumes.
+    children: Vec<&'a Val>,
+}
+
+impl<'a> Pause<'a> {
+    fn variable(&mut self, first: usize, name: &str, value: &'a Val) -> Value {
+        let mut data = json!({"name":preview(name),"type":value.ty(),"variablesReference":0});
+        let (key, count) = match value {
+            Val::List(values) => ("indexedVariables", values.len()),
+            Val::Map(values) => ("namedVariables", values.len()),
+            _ => {
+                data["value"] = json!(preview(&value.text()));
+                return data;
+            }
+        };
+        data["value"] = json!(format!("{} ({count})", value.ty()));
+        data[key] = json!(count);
+        if count != 0 {
+            let idx = self
+                .children
+                .iter()
+                .position(|&v| std::ptr::eq(v, value))
+                .unwrap_or(self.children.len());
+            if idx < 4096 {
+                if idx == self.children.len() {
+                    self.children.push(value);
+                }
+                data["variablesReference"] = json!(first + self.frames.len() + idx);
+            }
+        }
+        data
+    }
 }
 
 fn preview(text: &str) -> String {
@@ -183,7 +216,7 @@ impl Session {
             return Err(json!({"code":"KS_DEBUG_HOST"}));
         }
         let mut sources = Vec::new();
-        for (index, module) in modules.iter().enumerate() {
+        for (index, module) in modules.into_iter().enumerate() {
             let file = if index == 0 { path } else { &module.path };
             let path = file
                 .to_str()
@@ -192,6 +225,7 @@ impl Session {
             sources.push(Source {
                 path: path.into(),
                 lines: lsp::starts(&module.source).collect(),
+                text: module.source,
                 executable: HashSet::new(),
                 breaks: HashSet::new(),
             });
@@ -260,16 +294,22 @@ impl Session {
                 .statements
                 .partition_point(|&(at, _)| at <= pc)
                 .checked_sub(1)?;
-            let line = source.line(body.statements[idx].1);
+            let byte = body.statements[idx].1;
+            let line = source.line(byte);
+            let column = 1 + source
+                .text
+                .get(source.lines[line - 1]..byte)?
+                .encode_utf16()
+                .count();
             frames.push(
                 json!({"id":self.first_id+i, "name":self.names[frame.body], "line":line,
-                "column":1, "source":{"path":source.path}}),
+                "column":column, "source":{"path":source.path}}),
             );
         }
         Some(json!({"frames":frames, "total":pause.frames.len()}))
     }
 
-    fn inspect(&self, pause: &Pause<'_>, command: &str, args: &Value) -> Option<Value> {
+    fn inspect(&self, pause: &mut Pause<'_>, command: &str, args: &Value) -> Option<Value> {
         if command == "stackTrace" {
             return (args["threadId"] == 1).then(|| self.stack(pause, args))?;
         }
@@ -279,11 +319,37 @@ impl Session {
             "variablesReference"
         };
         let id = usize::try_from(args[key].as_u64()?).ok()?;
-        let &(frame, pc) = pause.frames.get(id.checked_sub(self.first_id)?)?;
+        let index = id.checked_sub(self.first_id)?;
         if command == "scopes" {
+            pause.frames.get(index)?;
             return Some(json!(id));
         }
         let (start, count) = page(args, "start", "count", 128)?;
+        let filter = match args.get("filter") {
+            None => None,
+            Some(v) => Some(v.as_str().filter(|f| matches!(*f, "named" | "indexed"))?),
+        };
+        let mut variables = Vec::new();
+        if let Some(child) = index.checked_sub(pause.frames.len()) {
+            match *pause.children.get(child)? {
+                Val::List(values) if filter != Some("named") => {
+                    for (i, v) in values.iter().enumerate().skip(start).take(count) {
+                        variables.push(pause.variable(self.first_id, &format!("[{i}]"), v));
+                    }
+                }
+                Val::Map(values) if filter != Some("indexed") => {
+                    for (key, v) in values.iter().skip(start).take(count) {
+                        variables.push(pause.variable(self.first_id, key, v));
+                    }
+                }
+                _ => {}
+            }
+            return Some(Value::Array(variables));
+        }
+        if filter == Some("indexed") {
+            return Some(json!([]));
+        }
+        let (frame, pc) = pause.frames[index];
         let mut visible = BTreeMap::new();
         for (name, slot, range) in &self.bodies[frame.body].locals {
             if range.contains(&pc) {
@@ -293,12 +359,8 @@ impl Session {
                     .or_insert(&pause.locals[frame.base + slot]);
             }
         }
-        let mut variables = Vec::new();
         for (name, value) in visible.into_iter().skip(start).take(count) {
-            let text = value
-                .checked_text()
-                .unwrap_or_else(|_| "<unavailable>".into());
-            variables.push(json!({"name":preview(name),"type":value.ty(),"value":preview(&text),"variablesReference":0}));
+            variables.push(pause.variable(self.first_id, name, value));
         }
         Some(Value::Array(variables))
     }
@@ -307,7 +369,7 @@ impl Session {
     fn commands(
         &mut self,
         io: &mut Channel<impl BufRead, impl Write>,
-        pause: Option<&Pause<'_>>,
+        mut pause: Option<&mut Pause<'_>>,
     ) -> io::Result<bool> {
         while let Some(req) = io.read()? {
             let args = &req.args;
@@ -323,9 +385,9 @@ impl Session {
                     io.reply(&req, Value::Null)?;
                     return Ok(true);
                 }
-                "stackTrace" | "scopes" | "variables" => {
-                    pause.and_then(|p| self.inspect(p, &req.command, args))
-                }
+                "stackTrace" | "scopes" | "variables" => pause
+                    .as_deref_mut()
+                    .and_then(|p| self.inspect(p, &req.command, args)),
                 "next" | "stepIn" | "stepOut" | "continue"
                     if pause.is_some() && args["threadId"] == 1 =>
                 {
@@ -387,13 +449,17 @@ impl Session {
                 let frames = std::iter::once((frame, frame.pc))
                     .chain(callers.iter().rev().map(|f| (f, f.pc - 1)))
                     .collect();
-                let pause = Pause { frames, locals };
+                let mut pause = Pause {
+                    frames,
+                    locals,
+                    children: vec![],
+                };
                 connected = io
                     .output("stdout", &text[self.printed..])
                     .and_then(|_| io.event("stopped", json!(reason)))
-                    .and_then(|_| self.commands(io, Some(&pause)));
+                    .and_then(|_| self.commands(io, Some(&mut pause)));
                 self.printed = text.len();
-                self.first_id += pause.frames.len();
+                self.first_id += pause.frames.len() + pause.children.len();
                 matches!(connected, Ok(true))
             }),
         );

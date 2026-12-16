@@ -60,6 +60,7 @@ Permissions for host programs
   --read DIR           Allow reads below a directory
   --write DIR          Allow writes below a directory
   --exec ABSOLUTE_FILE Allow a specific executable
+  --service FILE       Grant a trusted service by absolute path
   --connect IP:PORT    Allow an outbound connection
   --listen 127.0.0.1:PORT
   --listen-public IPV4:PORT
@@ -128,7 +129,9 @@ Set KSCRIPT_CODE to the absolute VS Code launcher path if needed."#
         "debug" => {
             "kscript debug --env dev\n\nServe the debug adapter protocol over standard input and output."
         }
-        "lsp" => "kscript lsp --env dev\n\nServe editor requests over standard input and output.",
+        "lsp" => {
+            "kscript lsp [--workspace DIR] --env dev\n\nServe editor requests over stdio. Use --workspace to index checked scripts and their imports under DIR."
+        }
         "mcp" => {
             "kscript mcp --env local\n\nServe the language catalogue over standard input and output."
         }

@@ -61,7 +61,13 @@ fn store(path: &Path, bytes: &[u8]) -> Result<()> {
 
 // Copy the reviewed package without fetching a repository or running any hook.
 // Existing files and existing dependency declarations are never overwritten.
-fn dependency(name: &str, tool_version: &str, files: Option<(&str, &str)>) -> Result<()> {
+struct SourcePackage<'a> {
+    manifest: &'a str,
+    source: &'a str,
+    parts: &'a [String],
+}
+
+fn dependency(name: &str, tool_version: &str, files: Option<SourcePackage<'_>>) -> Result<()> {
     let root = Path::new(".");
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(false)?.into_iter().collect();
@@ -80,10 +86,20 @@ fn dependency(name: &str, tool_version: &str, files: Option<(&str, &str)>) -> Re
         )
     };
     let existing = app.dependencies.get(name);
-    if existing.is_some_and(|dep| dep.path.as_ref() != files.map(|_| &relative)) {
+    if existing.is_some_and(|dep| dep.path.as_ref() != files.as_ref().map(|_| &relative)) {
         return Err(mismatch());
     }
-    let declaration = if let Some((manifest, source)) = files {
+    let declaration = if let Some(SourcePackage {
+        manifest,
+        source,
+        parts,
+    }) = files
+    {
+        let version: Value = serde_json::from_str(manifest).map_err(|_| manifest_error())?;
+        let names = part_names(&version)?;
+        if names.len() != parts.len() {
+            return Err(manifest_error());
+        }
         let libs = dir(root, "libraries")?;
         let package = libs.join(&slug);
         if package.try_exists().map_err(|_| denied())? {
@@ -94,17 +110,24 @@ fn dependency(name: &str, tool_version: &str, files: Option<(&str, &str)>) -> Re
             {
                 return Err(mismatch());
             }
+            for (name, part) in names.iter().zip(parts) {
+                if read(&package.join(name), &mut (4 * 1024 * 1024))? != *part {
+                    return Err(mismatch());
+                }
+            }
         } else {
             let stage = dir(&libs, &format!(".add-{}", std::process::id()))?;
             let temp = stage.join(&slug);
             fs::create_dir(&temp).map_err(|_| denied())?;
             store(&temp.join(MANIFEST), manifest.as_bytes())?;
             store(&dir(&temp, "src")?.join("index.kscript"), source.as_bytes())?;
+            for (name, part) in names.iter().zip(parts) {
+                store(&temp.join(name), part.as_bytes())?;
+            }
             fs::rename(&temp, &package).map_err(|_| denied())?;
             let _ = fs::remove_dir(&stage);
         }
-        let version: Value = serde_json::from_str(manifest).map_err(|_| manifest_error())?;
-        let mut dep = json!({"path":relative,"pin":{"version":version["version"],"sourceSha256":digest(source),"manifestSha256":digest(manifest)}});
+        let mut dep = json!({"path":relative,"pin":{"version":version["version"],"sourceSha256":package_digest(source,parts),"manifestSha256":digest(manifest)}});
         if name == "kscript/providers" {
             dep["labels"] = json!(["dev", "ci", "providers"]);
         } else if name == "kscript/test" || version["commands"].is_object() {
@@ -174,9 +197,18 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         return Ok(json!({"package":name, "version":version}));
     }
     let (manifest, source, local);
+    let mut parts = Vec::new();
     if name.starts_with("kscript/") {
         let libraries = Catalogue::load()?;
         let (m, s) = libraries.package(name).map_err(|_| unavailable())?;
+        let info: Value = serde_json::from_str(m).map_err(|_| manifest_error())?;
+        for part in part_names(&info)? {
+            parts.push(
+                libraries
+                    .file(&format!("{}/{}", name.replace('/', "-"), part))?
+                    .to_owned(),
+            );
+        }
         manifest = m.to_owned();
         source = s.to_owned();
         local = false;
@@ -206,7 +238,7 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
     if !local && !permitted(ver, selector)? {
         return Err(unavailable());
     }
-    let mut installed = json!({"package":id,"version":ver,"sourceSha256":digest(&source),"manifestSha256":digest(&manifest)});
+    let mut installed = json!({"package":id,"version":ver,"sourceSha256":package_digest(&source,&parts),"manifestSha256":digest(&manifest)});
     if let Some(entries) = data["commands"].as_object()
         && entries.values().any(Value::is_object)
     {
@@ -218,7 +250,15 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
             return Err(manifest_error());
         }
         installed["commands"] = json!(entries.keys().collect::<Vec<_>>());
-        dependency(id, TOOL_VERSION, Some((&manifest, &source)))?;
+        dependency(
+            id,
+            TOOL_VERSION,
+            Some(SourcePackage {
+                manifest: &manifest,
+                source: &source,
+                parts: &parts,
+            }),
+        )?;
     } else if id == IDE || local {
         let entries = data["commands"]
             .as_object()
@@ -247,7 +287,15 @@ pub(crate) fn add(spec: &str) -> Result<Value> {
         snapshot["source"] = json!(source);
         commit_lock(&path, &snapshot.to_string())?;
     } else {
-        dependency(id, TOOL_VERSION, Some((&manifest, &source)))?;
+        dependency(
+            id,
+            TOOL_VERSION,
+            Some(SourcePackage {
+                manifest: &manifest,
+                source: &source,
+                parts: &parts,
+            }),
+        )?;
     }
     Ok(installed)
 }

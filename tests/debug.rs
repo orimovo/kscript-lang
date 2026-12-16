@@ -288,6 +288,54 @@ mod protocol {
     }
 
     #[test]
+    fn inspect_nested_collections_only_while_paused_in_import() {
+        let mut c = Client::start(
+            "import './items.kscript' as items\nlet answer = items.first({names: ['a','b']})\necho answer",
+        );
+        let items = c.file.with_file_name("items.kscript");
+        fs::write(
+            &items,
+            "export fn first(data: map): any {\r\n    /* 🧭 */ return data.names[0]\r\n}",
+        )
+        .unwrap();
+        let path = items.canonicalize().unwrap();
+        c.launch(false);
+        for (file, verified) in [
+            (c.file.with_file_name("secret.kscript"), false),
+            (path, true),
+        ] {
+            let result = c.request(
+                "setBreakpoints",
+                json!({"source":{"path":file},"breakpoints":[{"line":2}]}),
+            );
+            assert_eq!(result["breakpoints"][0]["verified"], verified);
+        }
+        c.request("configurationDone", json!({}));
+        let stack = c.stack("breakpoint");
+        assert_eq!(stack[0]["column"], 14);
+        let vars = c.locals(&stack[0]);
+        assert_eq!(vars[0]["namedVariables"], 1);
+        let children = c.request(
+            "variables",
+            json!({"variablesReference":vars[0]["variablesReference"], "filter":"named"}),
+        );
+        let names = &children["variables"][0];
+        assert_eq!(names["name"], "names");
+        assert_eq!(names["indexedVariables"], 2);
+        let args = json!({"variablesReference":names["variablesReference"], "filter":"indexed", "start":1,"count":1});
+        assert_eq!(
+            c.request("variables", args.clone())["variables"],
+            json!([{"name":"[1]","type":"string","value":"b","variablesReference":0}])
+        );
+        c.request("next", json!({"threadId":1}));
+        c.stack("step");
+        c.send("variables", args, false);
+        c.request("continue", json!({"threadId":1}));
+        assert_eq!(c.event("output")["output"], "a\n");
+        c.exit(0);
+    }
+
+    #[test]
     fn loops_reuse_slots_and_breakpoint_changes_apply_to_live_execution() {
         let mut client = Client::start(
             "let x = 9\nfor i in 1..=3 {\n    let x = i + 1\n    echo x\n}\nlet z = 0\necho x\n",

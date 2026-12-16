@@ -205,3 +205,23 @@ flowchart TD
 The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, clears the child environment, closes stdin and caps each UTF-8 stream at 1 MiB. Its deadline is five seconds or the remaining request budget. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
 
 `--connect` grants a single numeric loopback or private TCP endpoint. The [network](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-net/src/index.kscript) and [Redis](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-redis/src/index.kscript) adapters share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. Redis currently requires unauthenticated RESP2, QUIT and the default database. Never assume a timed-out write was rolled back.
+
+## Optional service processes
+
+The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application entry itself is trusted. Neither installation nor a manifest alone starts a process.
+
+```mermaid
+flowchart LR
+  App[Application] --> Auth[Explicitly trusted auth library]
+  Auth --> Adapter[Reviewed service adapter]
+  Adapter --> Grant{Service path granted?}
+  Grant -->|no| Stop[Denied]
+  Grant -->|yes| Worker[Private pipe to provider]
+  Worker --> Config{Operation configured?}
+  Config -->|no| Reject[Denied]
+  Config -->|yes| DB[Session database]
+```
+
+A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with an empty environment and no arguments. It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The host starts at most one provider per active worker, up to 32 per process. Size the pool for its database connections and password hashing memory.
+
+A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.

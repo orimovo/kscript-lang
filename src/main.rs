@@ -27,6 +27,8 @@ mod native;
 mod process;
 mod refinement;
 mod runtime;
+#[cfg(feature = "host")]
+mod service;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 mod stdio;
 mod syntax;
@@ -665,18 +667,24 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         );
     }
     if args.first().is_some_and(|s| s == "lsp") {
-        if args.len() != 1 {
-            return Err(usage());
-        }
+        let workspace = match args.as_slice() {
+            [_] => None,
+            [_, flag, dir] if flag == "--workspace" && !dir.is_empty() => Some(Path::new(dir)),
+            _ => return Err(usage()),
+        };
         if !matches!(environment, "dev" | "local") {
             return Err(
                 json!({"code":"KS_LSP_ENVIRONMENT","message":"LSP requires dev or local."}),
             );
         }
         modules::check_tool(&tool_root()?, "kscript/lsp", "KS_LSP_OMITTED")?;
+        #[cfg(not(feature = "lsp"))]
+        let _ = workspace;
+        #[cfg(feature = "lsp")]
+        let workspace = lsp::Workspace::load(workspace)?;
         #[cfg(feature = "lsp")]
         return Ok(
-            match lsp::serve(std::io::stdin().lock(), std::io::stdout().lock()) {
+            match lsp::serve(std::io::stdin().lock(), std::io::stdout().lock(), workspace) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => {
                     eprintln!("KS_LSP_IO");
