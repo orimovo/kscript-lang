@@ -673,9 +673,9 @@ echo $installed->satisfies('<1.0.0 || 1.x')
 
 ```kscript
 let current: semver = '1.4.2-beta.1'
-echo current->bump('minor')
-echo current->bump('major')
-echo current->bump('patch')
+echo current->bump(minor)
+echo current->bump(major)
+echo current->bump(patch)
 echo current->compare('1.4.2')
 echo current->compare('1.3.9')
 let installed: semver = '1.4.2'

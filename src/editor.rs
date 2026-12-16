@@ -1188,6 +1188,25 @@ pub(crate) fn complete_with(
                 let method = modules.and_then(|g| extensions(g, kind, rule).remove(*name));
                 if method.is_none()
                     && label.is_none()
+                    && let Some((position, _, words)) = compiler::method_words(kind, name)
+                {
+                    let Some(Site::Call(E::Method(_, actual, _, _), scope)) =
+                        completion_site(&tree, start, None, modules)
+                    else {
+                        return Ok(empty);
+                    };
+                    if negated || actual != name || args.len() != position {
+                        return Ok(empty);
+                    }
+                    for word in words {
+                        if !shadowed(&tree, start, modules, &scope, word) {
+                            offer(word, "")
+                        }
+                    }
+                    return Ok(json!({"items":items,"start":start,"end":end}));
+                }
+                if method.is_none()
+                    && label.is_none()
                     && let Some((offset, flags)) = compiler::method_flags(kind, name)
                 {
                     let Some(Site::Call(E::Method(_, actual, _, _), scope)) =

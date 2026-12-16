@@ -118,7 +118,7 @@ fn typed_properties_and_offsets() {
 #[test]
 fn native_and_vm_agree() {
     for (path, want) in [
-        ("examples/shop/main.kscript", "example.com owes GBP 67.50"),
+        ("examples/shop/main.kscript", "example.com owes GBP67.50"),
         (
             "examples/language.kscript",
             "joan at example.com\n5m30s\nadd report\n55",
@@ -516,7 +516,7 @@ fn a_binding_cannot_take_the_spelling_of_a_money_literal() {
     }
     assert_eq!(
         Script::new("echo USD5\nlet usd5 = 2\necho usd5").run(),
-        "USD 5.00\n2"
+        "USD5.00\n2"
     );
     assert_eq!(Script::new("let m = {USD5: 1}\necho m.USD5").run(), "1");
     // A class field is read through its owner, like a map key.

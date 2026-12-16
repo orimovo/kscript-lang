@@ -4,11 +4,11 @@
 
 ## Working helper examples
 
-The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
+The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. A nonempty list literal of money, such as `[GBP1, GBP2]`, is inferred as `money[]`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
 
 Use `text->utf8Bytes()` for an `int[]` of UTF-8 bytes. The 10,000-item limit counts bytes here, so `'é'->utf8Bytes()` uses two items. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
 
-Use `n->divFloor(divisor)` for exact integer division rounded towards negative infinity. For example, `(-7)->divFloor(3)` returns −3. Zero and signed overflow produce `KS_DIV_ZERO` and `KS_OVERFLOW` respectively.
+Use `n->divFloor(divisor)` for exact integer division rounded towards negative infinity. For example, `(-7)->divFloor(3)` returns −3. Zero and signed overflow produce `KS_DIV_ZERO` and `KS_OVERFLOW` respectively. `n->modFloor(divisor)` is its remainder and takes the sign of the divisor, so `(-7)->modFloor(3)` returns 2. The `%` operator pairs with truncating division instead: `-7 % 3` is −1.
 
 Use `value->containsOnly(allowed)` to check that every Unicode scalar in a string belongs to a set of allowed characters. It is case sensitive. Empty text passes, so a required digit sequence needs `value != "" and value->containsOnly("0123456789")`.
 
@@ -28,6 +28,23 @@ echo [1, 2, 1]->indexOf(1, not last) == 0
 ```
 
 Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
+
+A built-in parameter can also take one contextual word, as an [enum parameter](#contextual-enum-members) does. `version->bump(part: major | minor | patch)` accepts `v->bump(minor)`, `v->bump(part: minor)` or the string `"minor"`. The compiler rejects any other word or string literal with `KS_ARGUMENT`. A string value is checked when the call runs. An existing binding wins over the word. `kscript describe` lists these words under `methodWords`.
+
+### Values and operators
+
+| Rule | Example |
+| --- | --- |
+| Numbers compare by value, inside lists and maps too. `===` also compares types | `[1] == [1.0]` and `[1, 2]->contains(1.0)` are true |
+| A float always prints a decimal point. `floor`, `ceil` and `round` return `int` | `6 / 2` prints `3.0`. `7.5->floor()` is the `int` 7 |
+| `.length` is the size of text, a list or a map. There is no `->length()` or zero-argument `->count()` | `{a: 1}.length` is 1 |
+| `in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
+| `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
+| A missing map key fails with `KS_KEY` for `m.b` and `m["b"]`. `m->get("b")` returns null | A list position out of range stays `KS_INDEX` |
+| `take`, `skip` and `repeat` reject a negative count with `KS_ARGUMENT` | `[1, 2]->take(0)` is `[]` |
+| Core type names are those `kscript describe` lists. `text` and `number` are not aliases | Write `string`, and `float` or `int` |
+
+Only a CIDR has members, so `cidr->contains(ip)` and `ip in cidr` test membership. The text search on other native types is `->includes(text)`. See [native types](native-types.md).
 
 ## Keep the distinction between data and operations
 

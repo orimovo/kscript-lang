@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod arguments;
-pub(crate) use arguments::method_flags;
+pub(crate) use arguments::{method_flags, method_words};
 mod builders;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
@@ -25,19 +25,27 @@ fn err(code: &str, span: Span, message: &str) -> Value {
 fn span(e: &Expr) -> Span {
     (e.start, e.end)
 }
-fn ty(t: &str) -> &str {
-    match t {
-        "text" => "string",
-        "number" => "float",
-        _ => t,
-    }
-}
 fn known(t: &str) -> bool {
     t.len() <= 256
         && t.split('|').all(|part| {
             let base = part.trim_end_matches('?').trim_end_matches("[]");
-            base == "any" || TYPES.contains(&ty(base))
+            base == "any" || TYPES.contains(&base)
         })
+}
+// Name the core type that replaces a removed alias.
+fn unknown_type(t: &str) -> String {
+    let alias =
+        t.split('|').find_map(
+            |part| match part.trim_end_matches('?').trim_end_matches("[]") {
+                "text" => Some("text with string"),
+                "number" => Some("number with float or int"),
+                _ => None,
+            },
+        );
+    match alias {
+        Some(fix) => format!("Unknown type. Replace {fix}"),
+        None => "Unknown or private type".into(),
+    }
 }
 // Native values with checked text input and a canonical string representation.
 pub(crate) fn text_native(ty: &str) -> bool {
@@ -54,7 +62,7 @@ pub(crate) fn receiver(t: &str) -> &str {
     } else if base.ends_with("[]") {
         "list"
     } else {
-        ty(base)
+        base
     }
 }
 // Typed lists also expose the generic list operations.
@@ -90,7 +98,7 @@ pub(crate) fn extensions<'a>(
         // A named receiver keeps its base operations. An extension on a
         // declared type must resolve to that same declaration in this graph.
         let matches = if known(&p.ty) {
-            accepts_receiver(ty(&p.ty), kind)
+            accepts_receiver(&p.ty, kind)
         } else {
             actual.is_some_and(|rule| {
                 declaration(graph, owner, &p.ty).is_some_and(|d| std::ptr::eq(d, rule))
@@ -135,8 +143,7 @@ fn block_result(f: &Function) -> Option<&str> {
     let [p] = f.params.as_slice() else {
         return None;
     };
-    if !f.export || p.optional || p.default.is_some() || p.group.is_some() || ty(&p.ty) != "string"
-    {
+    if !f.export || p.optional || p.default.is_some() || p.group.is_some() || p.ty != "string" {
         return None;
     }
     f.result.as_deref()
@@ -512,12 +519,12 @@ impl<'a> Context<'a> {
         if let Some(id) = self.lookup(owner, t) {
             return format!("#{id}{}", if t.ends_with('?') { "?" } else { "" });
         }
-        ty(t).to_owned()
+        t.to_owned()
     }
     fn checked_type(&self, owner: usize, t: &str, at: Span) -> Result<String> {
         let resolved = self.resolve(owner, t);
         if !known(&resolved) && rule_id(&resolved).is_none() {
-            return Err(err("KS_TYPE", at, "Unknown or private type"));
+            return Err(err("KS_TYPE", at, &unknown_type(t)));
         }
         Ok(resolved)
     }
@@ -771,7 +778,7 @@ impl<'a> Compiler<'a, '_> {
         if !f.export
             || f.result.is_none()
             || f.params.len() != arity
-            || ty(&f.params[0].ty) != "string"
+            || f.params[0].ty != "string"
             || f.params
                 .iter()
                 .any(|p| p.default.is_some() || p.optional || p.group.is_some())
@@ -1259,11 +1266,10 @@ impl Compiler<'_, '_> {
             self.spans[pc] = where_;
             return Ok(());
         }
-        let expected = ty(expected);
         let actual_base = self.cx.underlying(actual);
         let actual = actual_base.as_ref();
         if !known(expected) {
-            return Err(err("KS_TYPE", where_, "Unknown declared type"));
+            return Err(err("KS_TYPE", where_, &unknown_type(expected)));
         }
         if expected == "any" || actual == expected || Some(actual) == expected.strip_suffix('?') {
             return Ok(());
@@ -1292,10 +1298,7 @@ impl Compiler<'_, '_> {
             || (receiver(actual) == "list" && receiver(base) == "list")
             || actual.ends_with('?')
             || (actual == "null" && expected.ends_with('?'))
-            || matches!(
-                (actual, base),
-                ("int", "float" | "duration" | "port") | ("port", "int")
-            )
+            || matches!((actual, base), ("int", "float" | "port") | ("port", "int"))
             || (actual == "string" && text_native(base))
             || (text_native(actual) && base == "string"))
         {
@@ -1578,6 +1581,13 @@ impl Compiler<'_, '_> {
             (_, "==" | "!=" | "===" | "!==" | "<" | ">" | "<=" | ">=" | "in", _) => "bool",
             ("any", _, _) | (_, _, "any") => "any",
             ("int", ".." | "..=", "int") => "list",
+            ("string", "+", "int" | "float") | ("int" | "float", "+", "string") => {
+                return Err(err(
+                    "KS_OPERATOR",
+                    self.at,
+                    "Text does not convert a number. Use interpolation such as \"{a}{b}\"",
+                ));
+            }
             ("string", "+", _) | (_, "+", "string") => "string",
             ("int", "+" | "-" | "*" | "%", "int") => "int",
             ("int", "**", "int") => "any",
@@ -1828,12 +1838,15 @@ impl Compiler<'_, '_> {
                 if items.len() > 10000 {
                     return Err(err("KS_LIMIT", self.at, "Too many items"));
                 }
+                // A nonempty list of money is money[], so ->total() applies.
+                let mut money = !items.is_empty();
                 for item in items {
-                    self.expr(item)?;
+                    let t = self.expr(item)?;
+                    money &= self.cx.underlying(&t) == "money";
                 }
                 if matches!(e.kind, E::List(_)) {
                     self.emit(Op::List(items.len()));
-                    "list"
+                    if money { "money[]" } else { "list" }
                 } else {
                     self.emit(Op::Join(items.len()));
                     "string"

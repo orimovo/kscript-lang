@@ -109,7 +109,7 @@ assert('a🧭'->chars() == ['a','🧭'] and 'a🧭'->reverse() == '🧭a')
 assert('a🧭'->slice(-1) == '🧭' and 'a🧭b'->slice(1, 2) == '🧭')
 assert('abc'->first() == 'a' and ''->last() == '')
 assert(' '->isBlank() and not ' '->isEmpty())
-assert('xy'->repeat(2)->count() == 4 and 'xy'->repeat(-1)->isEmpty())
+assert('xy'->repeat(2).length == 4 and 'xy'->repeat(0)->isEmpty())
 assert('aaaa'->countOf('aa') == 2 and 'abc'->countOf('') == 0)
 assert('-3.5'->toInt() == -3 and '1.25'->toNumber() == 1.25)
 assert('42'->toInt() + 1 == 43 and '1e2'->toNumber() == 100)
@@ -165,7 +165,7 @@ assert(shift->remove(key) == labels and shift->has(key))
 let defaults = { region: 'north', alerts: { email: true, sms: true } }
 let merged = defaults->merge({ alerts: { sms: false }, timeout: 5 })
 assert(merged == { region: 'north', alerts: { sms: false }, timeout: 5 })
-assert(defaults.alerts.email and merged->count() == 3)
+assert(defaults.alerts.email and merged.length == 3)
 assert(labels->entries() == [{key:'team',value:'support'}])
 let rows = [{ id: 1, owner: 'Joan' }, { id: 2 }]
 assert(rows->pluck('owner') == ['Joan',null])
@@ -193,7 +193,7 @@ assert(bytes == [65,195,169,231,140,171,240,159,142,181])
 assert(bytes->utf8Text() == 'Aé猫🎵')
 assert([0]->utf8Text()->utf8Bytes() == [0])
 assert(''->utf8Bytes()->utf8Text() == '')
-assert('é'->repeat(5000)->utf8Bytes()->length() == 10000)
+assert('é'->repeat(5000)->utf8Bytes().length == 10000)
 assert([256]->utf8Text() == null and [-1]->utf8Text() == null)
 assert(['0']->utf8Text() == null and [1.0]->utf8Text() == null)
 assert([192,128]->utf8Text() == null and [237,160,128]->utf8Text() == null)
@@ -508,5 +508,306 @@ fn fail() => throw Network "gone"
 try => fail() catch Network => note(err.message) finally => note("done")
 "#,
         "gone\ndone",
+    );
+}
+
+// docs/contradictions.md rows 4-8, 11-17 and 29. Each row keeps one rule.
+fn code(source: &str, action: &str) -> Value {
+    Script::new(source).invoke(action, &[], 3)["code"].clone()
+}
+
+#[test]
+fn collections_compare_elements_like_scalars() {
+    parity(
+        r#"
+assert(1 == 1.0)
+assert([1] == [1.0])
+assert({a: 1} == {a: 1.0})
+assert([[1, 2], {b: [3]}] == [[1.0, 2], {b: [3.0]}])
+assert([1, 2]->contains(1.0))
+assert([1] != [1.5] and [1] != [1, 2] and {a: 1} != {b: 1})
+assert(not ([1] === [1.0]))
+echo 'equal'
+"#,
+        "equal",
+    );
+}
+
+#[test]
+fn floats_print_their_type_and_rounding_returns_int() {
+    parity(
+        r#"
+echo 6 / 2
+echo 7.5->floor()
+echo 7.5->floor()->type()
+echo 7.2->ceil()->type()
+echo (-7.5)->round()
+echo 2.5
+echo [1.0, 2, -0.5]
+echo "{3.0}"
+echo (4.0)->toString()
+echo 1e20
+"#,
+        "3.0\n7\nint\nint\n-8\n2.5\n[1.0, 2, -0.5]\n3.0\n4.0\n100000000000000000000.0",
+    );
+    assert_eq!(code("echo 1e300->floor()", "run"), "KS_OVERFLOW");
+}
+
+#[test]
+fn money_prints_its_literal_form() {
+    parity(
+        r#"
+echo GBP19.99
+echo -GBP19.99
+echo GBP19.99 * 3
+echo JPY500
+echo KWD1.001
+let typed: money = "GBP19.99"
+assert(typed == GBP19.99)
+let back: money = (-GBP0.05)->toString()
+assert(back == -GBP0.05)
+echo "{back}"
+"#,
+        "GBP19.99\n-GBP19.99\nGBP59.97\nJPY500\nKWD1.001\n-GBP0.05",
+    );
+}
+
+#[test]
+fn length_is_the_only_size_spelling() {
+    parity(
+        "echo [1, 2].length\necho {a: 1}.length\necho 'ab'.length",
+        "2\n1\n2",
+    );
+    for source in [
+        "echo [1, 2]->length()",
+        "echo [1, 2]->count()",
+        "echo 'ab'->length()",
+        "echo 'ab'->count()",
+        "echo {a: 1}->count()",
+        "echo {a: 1}->length()",
+    ] {
+        assert_eq!(code(source, "check"), "KS_METHOD", "{source}");
+    }
+    let catalog = cli(&["describe"], 0);
+    let methods = catalog["methods"].as_array().unwrap();
+    for (kind, name) in [
+        ("list", "length"),
+        ("string", "length"),
+        ("list", "count"),
+        ("string", "count"),
+        ("map", "count"),
+    ] {
+        assert!(
+            !methods
+                .iter()
+                .any(|m| m[0] == kind && m[1] == name && m[2] == 0)
+        );
+    }
+}
+
+#[test]
+fn membership_uses_in_contains_and_has() {
+    parity(
+        r#"
+let address: email = "joan@example.com"
+let person = @joan
+let site: cidr = "10.0.0.0/8"
+let host: ip = "10.1.2.3"
+let release: semver = "1.2.3"
+assert(address->includes("example") and person->includes("oa"))
+assert(release->includes("2.3") and host->includes("1.2"))
+assert(site->contains(host) and host in site and host->in(site))
+assert({a: 1}->has("a") and {a: 1}->contains("a") and "a" in {a: 1})
+assert([1, 2]->contains(2) and 2 in [1, 2] and "b" in "abc")
+echo 'member'
+"#,
+        "member",
+    );
+    for source in [
+        "let a: email = 'joan@example.com'\necho a->contains('x')",
+        "echo @joan->contains('x')",
+        "let v: semver = '1.2.3'\necho v->contains('2')",
+        "echo [1]->has(1)",
+    ] {
+        assert_eq!(code(source, "check"), "KS_METHOD", "{source}");
+    }
+    let prefix = "// 🧭\nfn f(x: email) => x->inc";
+    let script = Script::new(&format!("{prefix}XX"));
+    let result = script.invoke("complete", &[&prefix.len().to_string()], 0);
+    assert_eq!(result["items"], json!(["includes()"]));
+}
+
+#[test]
+fn plus_joins_text_without_converting_numbers() {
+    parity(
+        "let n = 1\necho 'a' + 'b'\necho \"a{n}\"\necho 'x' + @joan",
+        "ab\na1\nx@joan",
+    );
+    for source in ["echo 'a' + 1", "echo 1.5 + 'a'", "let n = 2\necho n + ''"] {
+        assert_eq!(code(source, "check"), "KS_OPERATOR", "{source}");
+    }
+    let source = "fn pick(): any => 1\necho 'a' + pick()";
+    assert_eq!(code(source, "run"), "KS_OPERATOR");
+    let native = Script::new(source).native();
+    assert_eq!(native.status.code(), Some(3));
+    assert!(native.stderr.starts_with(b"KS_OPERATOR "));
+}
+
+#[test]
+fn durations_need_a_unit() {
+    parity(
+        "let a: duration = 5s\nlet b: duration = '5m'\necho a + b",
+        "5m5s",
+    );
+    for source in [
+        "let d: duration = 5",
+        "fn wait(d: duration) => d\necho wait(5)",
+        "let d: duration[] = [5]",
+    ] {
+        assert_eq!(code(source, "check"), "KS_TYPE", "{source}");
+    }
+    let source = "fn pick(): any => 5\nlet d: duration = pick()";
+    assert_eq!(code(source, "run"), "KS_TYPE");
+}
+
+#[test]
+fn floor_remainder_pairs_with_floor_division() {
+    parity(
+        r#"
+assert((-7) % 3 == -1 and (-7)->divFloor(3) == -3)
+assert((-7)->modFloor(3) == 2 and 7->modFloor(-3) == -2)
+assert((-7)->modFloor(-3) == -1 and (-6)->modFloor(3) == 0)
+let min = -9223372036854775807 - 1
+assert(min->modFloor(-1) == 0 and min->modFloor(3) == 1)
+for n in -7..8 {
+    assert(n->divFloor(3) * 3 + n->modFloor(3) == n)
+}
+echo 'floor'
+"#,
+        "floor",
+    );
+    assert_eq!(code("echo 1->modFloor(0)", "run"), "KS_DIV_ZERO");
+    let catalog = cli(&["describe"], 0);
+    assert!(
+        catalog["methods"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["int", "modFloor", 1, "int"]))
+    );
+}
+
+#[test]
+fn semver_bump_takes_a_checked_word() {
+    parity(
+        r#"
+let v: semver = "1.2.3"
+echo v->bump(minor)
+echo v->bump(part: patch)
+echo v->bump("major")
+let part = "patch"
+echo v->bump(part)
+let minor = "major"
+echo v->bump(minor)
+"#,
+        "1.3.0\n1.2.4\n2.0.0\n1.2.4\n2.0.0",
+    );
+    let prefix = "let v: semver = '1.2.3'\necho ";
+    for (call, word) in [
+        ("v->bump('wibble')", "'wibble'"),
+        ("v->bump(wibble)", "wibble"),
+    ] {
+        let source = format!("{prefix}{call}");
+        let error = Script::new(&source).invoke("check", &[], 3);
+        assert_eq!(error["code"], "KS_ARGUMENT", "{source}");
+        let start = prefix.len() + "v->bump(".len();
+        assert_eq!(error["start"], start);
+        assert_eq!(error["end"], start + word.len());
+    }
+    assert_eq!(
+        code("let v: semver = '1.2.3'\necho v->bump(1)", "check"),
+        "KS_TYPE"
+    );
+    assert_eq!(
+        code(
+            "let v: semver = '1.2.3'\necho v->bump(level: minor)",
+            "check"
+        ),
+        "KS_LABEL"
+    );
+    let dynamic = "let v: semver = '1.2.3'\nlet p = 'x'\necho v->bump(p)";
+    assert_eq!(code(dynamic, "run"), "KS_ARGUMENT");
+    let catalog = cli(&["describe"], 0);
+    assert!(catalog["methodWords"].as_array().unwrap().contains(&json!([
+        "semver",
+        "bump",
+        0,
+        "part",
+        ["major", "minor", "patch"]
+    ])));
+    let prefix = "// 🧭\nfn f(v: semver) => v->bump(m";
+    let script = Script::new(&format!("{prefix})"));
+    let result = script.invoke("complete", &[&prefix.len().to_string()], 0);
+    assert_eq!(result["items"], json!(["major", "minor"]));
+}
+
+#[test]
+fn a_money_list_literal_is_typed() {
+    parity(
+        "echo [GBP1, GBP2.50]->total()\necho [GBP1, GBP2]->sum()\nlet xs = [GBP1]\necho xs->total()",
+        "GBP3.50\nGBP3.00\nGBP1.00",
+    );
+    for source in ["echo [GBP1, 1]->total()", "echo []->total()"] {
+        assert_eq!(code(source, "check"), "KS_METHOD", "{source}");
+    }
+}
+
+#[test]
+fn a_missing_map_key_has_one_code() {
+    for source in [
+        "let m = {a: 1}\necho m.b",
+        "let m = {a: 1}\necho m['b']",
+        "fn pick(): any => {a: 1}\necho pick().b",
+    ] {
+        assert_eq!(code(source, "run"), "KS_KEY", "{source}");
+        let native = Script::new(source).native();
+        assert_eq!(native.status.code(), Some(3));
+        assert!(native.stderr.starts_with(b"KS_KEY "), "{native:?}");
+    }
+    assert_eq!(code("echo [1][5]", "run"), "KS_INDEX");
+    parity(
+        "let m = {a: 1}\necho m->get('b')\necho m.a\necho m['a']",
+        "null\n1\n1",
+    );
+}
+
+#[test]
+fn a_negative_count_is_an_argument_error() {
+    for source in [
+        "echo [1, 2]->take(-1)",
+        "echo [1, 2]->skip(-1)",
+        "echo 'ab'->repeat(-1)",
+    ] {
+        assert_eq!(code(source, "run"), "KS_ARGUMENT", "{source}");
+    }
+    parity(
+        "echo [1, 2]->take(0)\necho [1, 2]->skip(0)\necho 'ab'->repeat(0)->isEmpty()\necho [1]->take(5)",
+        "[]\n[1, 2]\ntrue\n[1]",
+    );
+}
+
+#[test]
+fn text_and_number_are_not_type_names() {
+    for source in [
+        "let x: text = 'a'",
+        "let y: number = 1",
+        "fn f(x: text) => x",
+        "fn f(): number => 1.5",
+        "let z: text[] = []",
+    ] {
+        assert_eq!(code(source, "check"), "KS_TYPE", "{source}");
+    }
+    parity(
+        "let x: string = 'a'\nlet y: float = 1\necho x\necho y",
+        "a\n1.0",
     );
 }

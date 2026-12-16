@@ -51,7 +51,7 @@ kscript check main.kscript --locked
 kscript main.kscript
 ```
 
-Expected output is `example.com owes GBP 37.50`. Change `monthly` to `yearly` in the call to get `GBP 450.00`. Try a seat count of zero to see the type check fail, then restore it to three.
+Expected output is `example.com owes GBP37.50`. Change `monthly` to `yearly` in the call to get `GBP450.00`. Try a seat count of zero to see the type check fail, then restore it to three.
 
 Review dependency changes before regenerating a lock. Commit the source files, manifest and lock together. A locked check catches edits to imported source.
 

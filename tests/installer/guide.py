@@ -29,7 +29,7 @@ def verify(cli):
             (app / (name + ".kscript")).write_text(source + "\n", encoding="utf-8")
         run(cli, "lock", "main.kscript")
         run(cli, "check", "main.kscript", "--locked")
-        expected = "example.com owes GBP 37.50"
+        expected = "example.com owes GBP37.50"
         assert run(cli, "main.kscript") == expected
         run(cli, "test")
         binary = app / ("invoice.exe" if os.name == "nt" else "invoice")

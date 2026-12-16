@@ -24,9 +24,9 @@ EXPECTED = {
     "inline": SQUARE,
     "local": SQUARE,
     "imported": SQUARE,
-    "shop": "example.com owes GBP 67.50\n",
+    "shop": "example.com owes GBP67.50\n",
     "interpolate": "<li>99999: User 99999</li>\n",
-    "mixed": "9999: @joan Joan@example.com 5m GBP 19.50 [1, 2, 3] ✓\n",
+    "mixed": "9999: @joan Joan@example.com 5m GBP19.50 [1, 2, 3] ✓\n",
 }
 VM = ("blocks", "inline", "local", "imported", "interpolate", "mixed", "gc", "types", "aliases")
 NATIVE = ("blocks", "startup", "imported", "interpolate", "types", "aliases")

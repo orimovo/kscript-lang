@@ -231,7 +231,7 @@ fn transient_prefix_overflow_and_map_fields_cannot_be_assumed_safe() {
         ),
         (
             "var n = 0\nlet m = {length: \"9\"}\nfor i in 0..50 { let j = i % 2\nn += m.length }",
-            "KS_TYPE",
+            "KS_OPERATOR",
         ),
         (
             "let entries = [\"a\", \"b\"]\nvar total = 0\nfor i in 0..100 { let name = entries[i % 3]->trim()\ntotal += name.length }",

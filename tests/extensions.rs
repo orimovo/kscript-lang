@@ -74,7 +74,7 @@ export fn decorate(self: string, n: int = 2, (prefix: string | suffix: string)?,
     return (loud ?? false) ? word->upper() : word
 }
 export fn doubled(self: int): int => self * 2
-export fn readable(self: text): string => self
+export fn readable(self: string): string => self
 fn hidden(self: string): string => self
 export fn ordinary(value: string): string => value";
 

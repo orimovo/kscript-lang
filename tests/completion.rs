@@ -101,7 +101,7 @@ fn inaccessible_or_unrelated_names_do_not_supply_members() {
 
 #[test]
 fn utf8_edit_replaces_the_full_identifier_without_duplicating_parentheses() {
-    let prefix = "// 🧭\r\nfn format(名: text) {\r\n    return 名->";
+    let prefix = "// 🧭\r\nfn format(名: string) {\r\n    return 名->";
     for (suffix, item) in [("", "upper()"), ("()", "upper")] {
         let source = format!("{prefix}up▏錯{suffix}\r\n}}");
         assert_eq!(

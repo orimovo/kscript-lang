@@ -1,11 +1,11 @@
 // The original int parameters truncate towards zero before taking the magnitude.
-fn magnitude(value: float): float {
-    let whole = value->abs()->floor()
-    if whole > 9007199254740991 => throw Argument "Operand exceeds the exact integer range"
-    return whole
+fn magnitude(value: float): int {
+    let size = value->abs()
+    if size > 9007199254740991 => throw Argument "Operand exceeds the exact integer range"
+    return size->floor()
 }
 
-fn commonDivisor(left: float, right: float): float {
+fn commonDivisor(left: int, right: int): int {
     var a = left
     var b = right
     while b != 0 {
@@ -16,15 +16,15 @@ fn commonDivisor(left: float, right: float): float {
     return a
 }
 
-export fn gcd(a: float, b: float): float => commonDivisor(magnitude(a), magnitude(b))
+export fn gcd(a: float, b: float): int => commonDivisor(magnitude(a), magnitude(b))
 
-export fn lcm(a: float, b: float): float {
+export fn lcm(a: float, b: float): int {
     let left = magnitude(a)
     let right = magnitude(b)
     if left == 0 or right == 0 => return 0
-    let result = left / commonDivisor(left, right) * right
-    if result > 9007199254740991 => throw Argument "LCM exceeds the exact integer range"
-    return result
+    let step = left->divFloor(commonDivisor(left, right))
+    if step > 9007199254740991->divFloor(right) => throw Argument "LCM exceeds the exact integer range"
+    return step * right
 }
 
 // 20! is the largest factorial that fits a signed 64-bit integer.
@@ -50,14 +50,14 @@ export fn factorialText(n: float): string {
     var factor = 2
     while factor <= n {
         var next = ""
-        var carry = 0.0
+        var carry = 0
         var i = result.length
         while i > 0 {
             i -= 1
             let digit: int = digits[result[i]]
             let product = digit * factor + carry
             next = "{product % 10}{next}"
-            carry = (product / 10)->floor()
+            carry = product->divFloor(10)
         }
         result = carry > 0 ? "{carry}{next}" : next
         factor += 1

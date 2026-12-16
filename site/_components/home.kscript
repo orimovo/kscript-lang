@@ -121,7 +121,7 @@ fn hello(): string {
 <span class="hl-kw">let</span> seats = <span class="hl-num">3</span>
 <span class="hl-fn">echo</span> <span class="hl-str">"{name.name} owes {price * seats}"</span>
 ```
-    return window.render("hello.kscript", source->trim(), "joan owes GBP 37.50")
+    return window.render("hello.kscript", source->trim(), "joan owes GBP37.50")
 }
 
 export fn render(): string {

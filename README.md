@@ -40,7 +40,7 @@ let seats = 3
 echo "{contact.domain} owes {price * seats}"
 ```
 
-Save this as `invoice.kscript` and run `kscript invoice.kscript`. It prints `example.com owes GBP 37.50`.
+Save this as `invoice.kscript` and run `kscript invoice.kscript`. It prints `example.com owes GBP37.50`.
 
 > **Preview** · Use trusted projects and review the [current limitations](docs/status.md) before deployment.
 

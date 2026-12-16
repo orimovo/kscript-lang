@@ -34,8 +34,10 @@ def cases(root=CASES):
         if set(data) != {s.stem for s in folder.glob("*.kscript")} or not data:
             raise ValueError(f"Missing or unregistered parity example in {folder}")
     for name, row in data.items():
-        if (not re.fullmatch("[a-z0-9-]+", name) or set(row) != {"source", "stdout"}
-                or not isinstance(row["stdout"], str) or not row["stdout"]
+        # "kscript" records an intentional output change, such as 3.0 for a float.
+        if (not re.fullmatch("[a-z0-9-]+", name)
+                or not {"source", "stdout"} <= set(row) <= {"source", "stdout", "kscript"}
+                or not all(isinstance(row[k], str) and row[k] for k in ("stdout", "kscript") if k in row)
                 or not isinstance(row["source"], str)
                 or not re.fullmatch(r"(samples/scripts|docs/methods)/[a-zA-Z0-9/_.-]+", row["source"])
                 or ".." in row["source"].split("/")):
@@ -71,10 +73,11 @@ def suite_check(ref, original, work):
     print("Pinned C# only: 92 checks across 13 unmodified suites passed")
 
 
-def pair(work, name, original, migrated, legacy, cli, expected, locked=False):
+def pair(work, name, original, migrated, legacy, cli, expected, locked=False, changed=None):
     flags = ["--locked"] if locked else []
     exe = work / (name + (".exe" if os.name == "nt" else ""))
     output(invoke(work, legacy, original), expected, f"{name} C#")
+    expected = changed or expected
     output(invoke(work, cli, migrated, *flags), expected, f"{name} VM")
     build = invoke(work, cli, "build", migrated, "--out", exe, *flags)
     if build.returncode or build.stderr or not exe.is_file():
@@ -126,7 +129,7 @@ def compare(ref, legacy, cli):
         for name, row in fixtures.items():
             file = name + ".kscript"
             pair(work, name, CASES / "original" / file, CASES / file,
-                 legacy, cli, row["stdout"])
+                 legacy, cli, row["stdout"], changed=row.get("kscript"))
 
         # The original import is relative. Copy only the reviewed integer library.
         old = work / "reference"

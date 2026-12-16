@@ -13,6 +13,10 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+Money prints in its literal form, so `echo price` prints `GBP19.99` and a negative amount prints `-GBP19.99`. The printed text is valid source and converts back to the same value. A float prints with a decimal point, so `GBP12.amount` prints `12.0`.
+
+A duration needs a unit. `let d: duration = 5` is a `KS_TYPE` error. Write `5s`. One rule decides which declared types accept text: text converts only to a type whose literal is written as text. That covers `string`, `handle`, `email`, `uuid`, `filePath`, `money`, `duration` and the checked types below. So `let m: money = "GBP1.50"` and `let d: duration = "5m"` work, while `let x: int = "5"` is `KS_TYPE`. Malformed text reports the type's own code, such as `KS_HANDLE`.
+
 ## Additional checked types
 
 ```kscript
@@ -24,13 +28,13 @@ let label: slug = "order-by-id"
 let port: port = 443
 let address: mac = "001a.2B3C.4d5e"
 echo visitor in subnet
-echo release->bump("patch")
+echo release->bump(patch)
 echo key->toNumber()
 echo label.words->join(" ")
 echo "{address} {port}"
 ```
 
-The [domain tests](../tests/native.rs) check static and runtime diagnostics, completion and both execution paths. Semantic versions compare numeric components and prereleases, ignoring build metadata for loose equality. Components and hex conversion must fit checked signed 64-bit integers. IP addresses are pure values. They grant no network access. CIDR normalises host bits, supports both IP families and reports network, last address, prefix and size. IP subtraction checks family and distance. Ports range from 1 to 65535. Slugs use lowercase ASCII words or digits separated by single hyphens. The MAC parser accepts 12 hexadecimal digits with optional separators.
+The [domain tests](../tests/native.rs) check static and runtime diagnostics, completion and both execution paths. Semantic versions compare numeric components and prereleases, ignoring build metadata for loose equality. Components and hex conversion must fit checked signed 64-bit integers. IP addresses are pure values. They grant no network access. CIDR normalises host bits, supports both IP families and reports network, last address, prefix and size. IP subtraction checks family and distance. `bump` takes the word `major`, `minor` or `patch`, which the compiler checks. Only a CIDR has members: `subnet->contains(visitor)` and `visitor in subnet`. Every other checked type, including email, handle and UUID, searches its canonical text with `->includes(text)`. Ports range from 1 to 65535. Slugs use lowercase ASCII words or digits separated by single hyphens. The MAC parser accepts 12 hexadecimal digits with optional separators.
 
 Use typed strings for these values. Unquoted forms, all upstream native list operations and CIDR iteration remain open. The [paired examples](../examples/compatibility/cases.json) cover a subset of the upstream APIs.
 
@@ -104,7 +108,7 @@ echo id.version == 4
 echo id->toString()
 ```
 
-The result is `3f2a8c1e-9b7d-4c2a-8e1f-0a9b8c7d6e5f`. Typed text accepts the compact and dashed forms, optionally prefixed with `urn:uuid:`. Braces may wrap the dashed form. Versions 1–8 require the standard variant. Nil and max report 0 and 15. The catalogue exposes `.version`, `->upper()`, `->startsWith()`, `->endsWith()`, `->contains()`, `->split()` and `->toString()`. Generation, unquoted UUIDs and timestamps remain deferred.
+The result is `3f2a8c1e-9b7d-4c2a-8e1f-0a9b8c7d6e5f`. Typed text accepts the compact and dashed forms, optionally prefixed with `urn:uuid:`. Braces may wrap the dashed form. Versions 1–8 require the standard variant. Nil and max report 0 and 15. The catalogue exposes `.version`, `->upper()`, `->startsWith()`, `->endsWith()`, `->includes()`, `->split()` and `->toString()`. Generation, unquoted UUIDs and timestamps remain deferred.
 
 One migration edge needs review. The pinned C# parser accepts an extra hyphen in place of a digit in `3F2-8C1E-9B7D-4C2A-8E1F-0A9B8C7D6E5F`. The new parser rejects it with `KS_UUID` to enforce the documented number of hex digits. Request a valid source identifier before migrating that value. The [tests](../tests/native_types.rs) exercise formatting, validation, diagnostics, completion and both backends.
 
