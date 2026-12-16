@@ -130,7 +130,10 @@ fn installed_libraries_pin_both_files_and_reject_unreviewed_edits() {
 fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
     let p = Project::new("services");
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
-    assert!(matches!(lsp["version"].as_str(), Some("0.1.0" | "0.2.0")));
+    assert!(matches!(
+        lsp["version"].as_str(),
+        Some("0.1.0" | "0.2.0" | "0.3.0")
+    ));
     for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
         assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
@@ -759,8 +762,8 @@ fn run_environment_selection_is_locked_and_isolated() {
     fs::write(p.0.join("child.kscript"), "echo 'child'").unwrap();
     let file = p.0.join("environments.kscript");
     let source = r#"import "kscript/run" as environment
-environment local(default) { fn build(setup: Setup) => setup->run(as: site, port: 8080)->provide([MySql]) }
-environment test(extends: local) { fn build(setup: Setup) => setup->without([MySql])->run(as: script, entry: "child.kscript") }"#;
+environment local(default) { fn build(setup: Setup) => setup->run(as: site, port: 8080)->provide([mySql]) }
+environment test(extends: local) { fn build(setup: Setup) => setup->without([mySql])->run(as: script, entry: "child.kscript") }"#;
     fs::write(&file, source).unwrap();
     let plan = p.invoke(&["run", "--plan"], true);
     assert_eq!(plan["providers"], json!(["mysql"]));
@@ -789,7 +792,7 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([MyS
     tampered.invoke(&["lib", "add", "kscript/run"], true);
     fs::write(
         tampered.0.join("environments.kscript"),
-        source.replace("provide([MySql])", "set('name','other')"),
+        source.replace("provide([mySql])", "set('name','other')"),
     )
     .unwrap();
     assert_eq!(tampered.invoke(&["run", "--plan"], false), "KS_ENVIRONMENT");
