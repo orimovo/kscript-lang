@@ -107,7 +107,7 @@ fn state(remaining: usize) -> State {
     let mut locals = vec![Val::Null; 6];
     locals[0] = Val::Int(0);
     locals[1] = Val::Int(2000);
-    State { thrown: None, rules: rules(), locals, stack: Vec::new(), output: String::new(),
+    State { methods: Default::default(), thrown: None, rules: rules(), locals, stack: Vec::new(), output: String::new(),
             depth: 1, remaining, location: (0,0) }
 }
 

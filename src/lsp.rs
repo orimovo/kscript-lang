@@ -144,7 +144,7 @@ impl Document {
             text,
             valid: false,
             issue: Value::Null,
-            types: compiler::ExpressionTypes::new(),
+            types: compiler::ExpressionTypes::default(),
         }
     }
 

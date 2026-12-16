@@ -1,32 +1,37 @@
 import "kscript/http" as http
 import "kscript/middleware" as gate
+import "kscript/router" as router
 import "kscript/web" as web
 
 // Synthetic policy decisions stand in for an identity and ownership lookup.
 fn challenge(verified: bool, admitted: bool = true): gate.Pipeline {
-    return gate.pipeline([
-        gate.group([
-            web.route(http.Method.GET, "/challenge/:id/input", "input"),
-            web.route(http.Method.POST, "/challenge/:id/answer", "answer")
-        ], [gate.signedIn(verified)])
-    ], global: [gate.throttle(admitted)])
+    let routes = router.group("/challenge/:id", [
+        router.get("/input", "input"),
+        router.post("/answer", "answer")
+    ])
+    let members = gate.group(routes, [gate.signedIn(verified)])
+    return gate.pipeline([members], global: [gate.throttle(admitted)])
 }
 
 fn request(path: string, method: http.Method = http.Method.POST, body: string = ""): http.Request {
     return {
-        status: http.ok, method: method, path: path, query: "answer=1",
-        headers: {"content-type": "application/x-www-form-urlencoded"}, body: body
+        status: http.ok,
+        method: method,
+        path: path,
+        query: "answer=1",
+        headers: {"content-type": "application/x-www-form-urlencoded"},
+        body: body
     }
 }
 
 fn submit(ctx: web.Context): web.Response {
-    if not ctx->isReady() { return ctx->error(ctx.status) }
-    if ctx.name != "answer" or ctx->id() != 7 { return ctx->notFound() }
+    if not ctx->isReady() => return ctx->error(ctx.status)
+    if ctx.name != "answer" or ctx->id() != 7 => return ctx->notFound()
     let fields = ctx->validate([web.rule("answer", maxLength: 64)])
-    if not fields.ok { return ctx->error(fields.status) }
+    if not fields.ok => return ctx->error(fields.status)
     // A synthetic signed decimal outside the exact double precision range.
     let answer: string = fields.values["answer"]
-    if answer != "-9007199254740993" { return ctx->text("try again") }
+    if answer != "-9007199254740993" => return ctx->text("try again")
     return ctx->text("answer accepted")
 }
 

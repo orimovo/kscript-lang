@@ -156,6 +156,8 @@ Visit [localhost on port 8080](http://127.0.0.1:8080). The [web starter](docs/pa
 
 With the development CLI and matching catalogue, [choose a named environment](docs/packages.md#named-run-environments) with `kscript run --env test`. Preview it first with `kscript run --env test --plan`. Also try [text routes](docs/packages.md#text-routes) or [registered deployment targets](docs/packages.md#environment-and-deployment-commands). Both use [typed library blocks](docs/language.md#typed-blocks-from-libraries). The CLI can list targets and preview a plan offline.
 
+Try `kscript examples/blocks/main.kscript` with a CLI built from this checkout. The [schema example](examples/blocks/main.kscript) defines fields and methods using a local module. Its loader calls `onLazyLoad` only when it retrieves an uncached row. The same [block protocol](docs/language.md#library-defined-contracts) lets [route groups](docs/packages.md#grouped-routes) share middleware and add a guard to a single route.
+
 ## Editor support
 
 Open a `.kscript` file in a trusted VS Code workspace. Use **F12** for a definition, **F2** to rename a symbol, **Ctrl+F5** to run and **F5** to debug. The [extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes an offline reference, signature help and a Testing view for `*.test.kscript` files.

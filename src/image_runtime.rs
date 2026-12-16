@@ -93,6 +93,7 @@ impl Input {
                 base: r.text()?,
                 min: r.bound()?,
                 max: r.bound()?,
+                one_of: r.bool()?,
                 numbers: r.list(Self::i64)?,
                 text: r.list(|r| Some(r.text()?.to_owned()))?,
                 variants: r.list(|r| Some(r.text()?.to_owned()))?,

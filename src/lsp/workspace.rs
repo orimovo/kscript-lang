@@ -448,6 +448,7 @@ impl Server {
                 module.stmts.extend(types);
             }
         }
+        modules::link_factories(&mut graph).ok()?;
         Some(graph)
     }
 }

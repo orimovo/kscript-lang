@@ -254,3 +254,61 @@ fn unicode_and_limits() {
     }
     assert_eq!(nested.checked_text(), Err(LIMIT.into()));
 }
+
+#[test]
+fn attached_methods_are_private_and_execution_local() {
+    use crate::runtime::MethodScope;
+    let scope = MethodScope::default();
+    let mut receiver = Map(Shared::new(BTreeMap::new()));
+    let before = receiver.clone();
+    scope
+        .attach(&mut receiver, 2, 7, &[Str("secret".into())], &[0, 1])
+        .unwrap();
+    assert_eq!(receiver.text(), "{}");
+    assert_eq!(receiver.clone().method("count", &[]).unwrap(), Int(0));
+    assert!(!format!("{receiver:?}").contains("secret"));
+    let stack = [receiver, Int(4)];
+    let method = scope.resolve(&stack, 2, 2, true).unwrap().unwrap();
+    assert_eq!(method.body, 7);
+    assert_eq!(method.restore(&mut [Null]), Err("KS_STACK".into()));
+    let mut frame = [Int(42), Null];
+    method.restore(&mut frame).unwrap();
+    assert_eq!(frame, [Int(42), Str("secret".into())]);
+    assert_eq!(
+        MethodScope::default()
+            .resolve(&stack, 2, 2, false)
+            .err()
+            .as_deref(),
+        Some("KS_BLOCK_METHOD")
+    );
+    assert_eq!(
+        scope.resolve(&[before], 1, 2, true).err().as_deref(),
+        Some("KS_BLOCK_METHOD")
+    );
+    assert!(scope.resolve(&stack, 2, 3, false).unwrap().is_none());
+    assert!(scope.resolve(&stack, usize::MAX, 2, true).is_err());
+}
+
+#[test]
+fn hidden_capture_chains_obey_value_depth_limits() {
+    let scope = crate::runtime::MethodScope::default();
+    let mut value = Null;
+    for _ in 0..64 {
+        let mut next = Map(Shared::new(BTreeMap::new()));
+        scope.attach(&mut next, 1, 2, &[value], &[0, 1]).unwrap();
+        value = next;
+    }
+    let mut last = Map(Shared::new(BTreeMap::new()));
+    assert_eq!(
+        scope.attach(&mut last, 1, 2, &[value], &[0, 1]),
+        Err(crate::runtime::LIMIT.into())
+    );
+    assert_eq!(
+        scope.attach(&mut last, 1, 2, &[], &[0]),
+        Err(crate::runtime::LIMIT.into())
+    );
+    assert_eq!(
+        scope.attach(&mut last, 1, 2, &[], &[0, 1]),
+        Err("KS_STACK".into())
+    );
+}

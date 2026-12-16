@@ -1,0 +1,28 @@
+import "./model.kscript" as model
+
+model User(with: SoftDelete) {
+    username: handle,
+    password: Password,
+
+    fn primaryKey() => "username"
+    fn onLazyLoad() {
+        echo "User schema ready"
+    }
+}
+
+model Contact(readOnly, storage: "remote") {
+    address: email,
+    fn primaryKey() => "address"
+}
+
+assert(User.columns["deletedAt"] == "datetime?")
+assert(User.columns["username"] == "handle")
+assert(Contact.mode == model.Mode.readOnly)
+let rows = {"ada": {username: "ada"}}
+let empty = User->load("missing", rows, {})
+assert(not empty->has("missing"))
+let loaded = User->load("ada", rows, empty)
+assert(loaded->has("ada"))
+let cached = User->load("ada", rows, loaded)
+assert(cached->has("ada"))
+echo Contact.storage

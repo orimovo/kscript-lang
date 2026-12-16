@@ -314,6 +314,11 @@ fn tools_report_the_same_normalized_rules() {
     assert_eq!(login["base"], "handle");
     assert_eq!(login["min"], 3);
     assert_eq!(login["not"], json!(["@admin", "@root"]));
+    let script = Script::new("type Seat with [int] { oneOf: [10, -1, 10] }");
+    let types = &script.invoke("describe", &[], 0)["types"];
+    assert_eq!(types, &script.invoke("bytecode", &[], 0)["types"]);
+    assert_eq!(types[0]["oneOf"], json!([-1, 10]));
+    assert!(types[0].get("not").is_none());
 }
 
 #[test]
@@ -471,4 +476,25 @@ fn constants_cannot_read_private_enums_and_unused_text_is_not_linked() {
     );
     let bytecode = script.invoke("bytecode", &[], 0);
     assert_eq!(bytecode["strings"], json!([text]));
+}
+
+#[test]
+fn one_of_checks_literals_and_dynamic_values_on_both_backends() {
+    Script::new("type Seat with [int] { oneOf: [1, 3] }\nlet seat: Seat = 2")
+        .invalid_literal("main.kscript", "2");
+    Script::new("type User with [handle] { oneOf: [@ADMIN] }\nlet user: User = @admin\necho user")
+        .parity(Ok("@admin"));
+    let mode = r#"type Mode with [string] { oneOf: ["read", "write"] }
+fn choose(value: string): Mode => value
+"#;
+    Script::new(&format!("{mode}echo choose(\"read\")")).parity(Ok("read"));
+    Script::new(&format!("{mode}echo choose(\"other\")")).parity(Err("KS_REFINEMENT"));
+    for invalid in [
+        "oneOf: []",
+        "oneOf: [1], oneOf: [2]",
+        "not: [1], oneOf: [2]",
+        "oneOf: [foo()]",
+    ] {
+        Script::new(&format!("type Seat with [int] {{ {invalid} }}")).invoke("check", &[], 3);
+    }
 }

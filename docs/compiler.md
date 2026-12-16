@@ -67,6 +67,8 @@ flowchart LR
 
 The compiler emits `Clear(start, end)` for dead local slots at block and loop exits, including `break` and `continue`. Calls release their frames on return. Program termination and checked failures drop the remaining stack and frames. The [scope tests](../tests/scope.rs) verify that outer aliases survive. Live top-level bindings may stay allocated until the script ends. The compiler does not yet compute the last use of each variable within a block.
 
+[Block methods](language.md#library-defined-contracts) compile to separate bodies. `Attach` stores a body reference and snapshots of the locals it reads on the completed map handle. `Invoke` checks the execution identity, selects the body by contract signature and restores its captured slots in a fresh frame. The VM and generated Rust share the same [runtime checks](../src/runtime.rs). Captures retain shared collection handles until the last callback reference drops. An execution permits 65,536 live methods and captured slots combined. Capture traversal has a depth limit of 64 and a work limit of 65,536 per attachment.
+
 Use `kscript run examples/bench/gc.kscript --gc-stats`. For a standalone build, use `kscript build examples/bench/gc.kscript --out gc-demo` and `./gc-demo --gc-stats`. The VM reports `gc` in the result or runtime diagnostic. Standalone executables write a JSON line to standard error so the script output is unchanged.
 
 ```json

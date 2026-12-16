@@ -109,7 +109,7 @@ fn host_call(module: &modules::Module) -> bool {
     let syntax::S::Expr(e) = &stmt.kind else {
         return false;
     };
-    matches!(&e.kind,syntax::E::Method(v,name,_) if matches!(&v.kind,syntax::E::Name(n) if n=="folder") && name=="copy")
+    matches!(&e.kind,syntax::E::Method(v,name,_,_) if matches!(&v.kind,syntax::E::Name(n) if n=="folder") && name=="copy")
         || matches!(&e.kind,syntax::E::Call(v,_) if matches!(&v.kind,syntax::E::Name(n) if n=="change"))
 }
 

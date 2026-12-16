@@ -158,6 +158,37 @@ impl Analysis<'_> {
         }
     }
 
+    pub fn block_signature(&self, server: &super::Server, uri: &str, at: usize) -> Option<Value> {
+        let (_, tokens) = syntax::cursor(&self.source[..at])?;
+        let call = active_call(&tokens)?;
+        let params = crate::editor::block_parameters(self.source, at, &tokens, |tree| {
+            let graph = server.graph(uri, uri, self.source, tree)?;
+            compiler::signatures(&graph).ok()?;
+            Some(graph)
+        })?;
+        let active = params
+            .iter()
+            .position(|p| Some(p.name.as_str()) == call.label)
+            .unwrap_or(call.position)
+            .min(params.len().saturating_sub(1));
+        let labels: Vec<_> = params
+            .iter()
+            .map(|p| {
+                let optional = if p.optional || p.default.is_some() {
+                    "?"
+                } else {
+                    ""
+                };
+                format!("{}{optional}: {}", p.name, p.ty)
+            })
+            .collect();
+        let label = format!("{}({})", call.name, labels.join(", "));
+        let parameters: Vec<_> = labels.iter().map(|label| json!({"label":label})).collect();
+        Some(
+            json!({"signatures":[{"label":label,"documentation":"","parameters":parameters}],"activeSignature":0,"activeParameter":active}),
+        )
+    }
+
     pub fn signature(&self, at: usize, docs: &[Value]) -> Value {
         let Some((_, tokens)) = syntax::cursor(&self.source[..at]) else {
             return Value::Null;

@@ -80,7 +80,10 @@ def compare(name, work, legacy, cli, libraries):
     shutil.copytree(ROOT / name / "native", app)
     shutil.copytree(ROOT / name / "original", original)
     dependencies = {}
-    for slug in PACKAGES[name]:
+    packages = PACKAGES[name]
+    if "routes" in packages and (libraries / "libraries/kscript-policy").is_dir():
+        packages += ("policy",)
+    for slug in packages:
         folder = "kscript-" + slug
         shutil.copytree(libraries / "libraries" / folder, app / folder)
         dependencies["kscript/" + slug] = {"path": folder}

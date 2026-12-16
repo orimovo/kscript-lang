@@ -35,6 +35,7 @@ pub fn start(bodies: &[(usize, &[Op])], strings: &[&str], slots: &[&[usize]], ru
                 base: r.base,
                 min: r.min,
                 max: r.max,
+                one_of: false,
                 numbers: r.numbers.to_vec(),
                 text: r.text.iter().map(|x| x.to_string()).collect(),
                 variants: r.variants.iter().map(|x| x.to_string()).collect(),
