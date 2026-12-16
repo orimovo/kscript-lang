@@ -13,6 +13,7 @@ type Span = (usize, usize);
 mod arguments;
 pub(crate) use arguments::{method_flags, method_words};
 mod builders;
+mod closures;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
@@ -261,6 +262,7 @@ struct Context<'a> {
     constant_values: Vec<Constant>,
     program: Program,
     deferred: Vec<DeferredBody>,
+    closures: HashMap<closures::Key, closures::Compiled>,
     strings: HashMap<std::rc::Rc<str>, usize>,
 }
 
@@ -376,6 +378,7 @@ impl<'a> Context<'a> {
             program: Program::default(),
             strings: HashMap::new(),
             deferred: vec![],
+            closures: HashMap::new(),
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -1847,9 +1850,16 @@ impl Compiler<'_, '_> {
                 return self.recover(input, kind.as_deref(), fallback);
             }
             E::Name(name) => {
-                let b = self.find(name)?;
+                let b = match self.find(name) {
+                    Ok(b) => b,
+                    // A declared function's name is a function value.
+                    Err(unknown) => {
+                        return self.function_expression(e)?.ok_or(unknown);
+                    }
+                };
                 if b.kind == "#lambda" {
-                    return Err(err("KS_CALL", self.at, "Call the local function here"));
+                    let lambda = self.local_lambda(b.slot)?.clone();
+                    return self.closure(&lambda);
                 }
                 self.emit(Op::Load(b.slot));
                 return Ok(b.kind);
@@ -1946,6 +1956,13 @@ impl Compiler<'_, '_> {
                 if let Some(id) = self.enum_member(e)? {
                     self.emit(Op::String(key));
                     return Ok(format!("#{id}"));
+                }
+                // `lib.double` names an exported function.
+                if let E::Name(alias) = &v.kind
+                    && self.find(alias).is_err()
+                    && let Some(kind) = self.function_expression(e)?
+                {
+                    return Ok(kind);
                 }
                 let t = if let E::Name(local) = &v.kind {
                     let field = self.at;
@@ -2093,13 +2110,7 @@ impl Compiler<'_, '_> {
             }
             E::Call(target, args) => return self.call(target, args),
             E::Scope(alias, args, children) => return self.scoped_call(alias, args, children),
-            E::Fn(_) => {
-                return Err(err(
-                    "KS_CALL",
-                    self.at,
-                    "Bind a function value with let, call it or pass it as a callback",
-                ));
-            }
+            E::Fn(_) => return Ok(self.function_expression(e)?.unwrap_or_default()),
             _ => unreachable!(),
         };
         Ok(kind.into())
@@ -2123,9 +2134,11 @@ impl Compiler<'_, '_> {
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
         if let E::Name(n) = &target.kind
             && let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(n))
-            && b.kind == "#lambda"
         {
-            return self.lambda_call(b.slot, args);
+            if b.kind == "#lambda" {
+                return self.lambda_call(b.slot, args);
+            }
+            return self.value_call(target, args);
         }
         let (owner, name) = match &target.kind {
             #[cfg(feature = "host")]
@@ -2177,9 +2190,13 @@ impl Compiler<'_, '_> {
             }
             E::Name(n) => (self.module, n),
             E::Property(receiver, n, false, _) => {
+                // A field that holds a function, such as `handlers.save(x)`.
                 let E::Name(alias) = &receiver.kind else {
-                    return Err(err("KS_CALL", span(target), "Expected module"));
+                    return self.value_call(target, args);
                 };
+                if self.find(alias).is_ok() {
+                    return self.value_call(target, args);
+                }
                 let m = self.cx.modules[self.module]
                     .imports
                     .get(alias)
@@ -2187,13 +2204,7 @@ impl Compiler<'_, '_> {
                     .ok_or_else(|| err("KS_IMPORT", span(receiver), "Unknown import alias"))?;
                 (m, n)
             }
-            _ => {
-                return Err(err(
-                    "KS_CALL",
-                    span(target),
-                    "Expected a function or library export",
-                ));
-            }
+            _ => return self.value_call(target, args),
         };
         let id = *self.cx.names[owner]
             .get(name.as_str())

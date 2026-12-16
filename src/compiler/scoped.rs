@@ -461,18 +461,7 @@ impl Compiler<'_, '_> {
             child.emit(Op::Null);
         }
         child.emit(Op::Return);
-        let mut used = HashSet::new();
-        for op in &child.body.ops {
-            match *op {
-                Op::Load(slot) | Op::LocalField(slot, _, _) => {
-                    used.insert(slot);
-                }
-                Op::Attach(_, _, layout) => {
-                    used.extend(child.cx.program.slots[layout].iter().step_by(2).copied())
-                }
-                _ => {}
-            }
-        }
+        let used = child.read_slots();
         let layout = child.layout(
             captures
                 .into_iter()
@@ -691,7 +680,7 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
-    fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
+    pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
         if !result.is_empty() && !returns(stmts) {
             return Err(err(
                 "KS_RETURN",
@@ -747,10 +736,10 @@ impl Compiler<'_, '_> {
 // The declaration and each invocation share the compiler's expansion budget.
 // A binding such as `let g = double` names a declared function instead.
 pub(super) struct Lambda {
-    function: Function,
-    bindings: HashMap<String, Binding>,
-    size: usize,
-    declared: Option<(usize, usize)>,
+    pub(super) function: Function,
+    pub(super) bindings: HashMap<String, Binding>,
+    pub(super) size: usize,
+    pub(super) declared: Option<(usize, usize)>,
 }
 
 impl Lambda {
@@ -908,6 +897,10 @@ impl Compiler<'_, '_> {
     }
 }
 
+// The signature key shared by every function value. Function IDs start at 1.
+#[cfg(feature = "host")]
+const FUNCTIONS: usize = usize::MAX;
+
 #[cfg(feature = "host")]
 impl Context<'_> {
     pub(super) fn check_grants(&self, caller: usize, owner: usize, at: Span) -> Result<()> {
@@ -955,8 +948,13 @@ impl Context<'_> {
                     Op::Attach(signature, id, _) => {
                         implementations.entry(signature).or_default().push(id)
                     }
+                    // Any function value can reach any `Apply`.
+                    Op::Closure(id, _, _) => implementations.entry(FUNCTIONS).or_default().push(id),
                     Op::Invoke(signature, _, _) if module != 0 => {
                         invocations.entry((module, signature)).or_insert(at);
+                    }
+                    Op::Apply(_) if module != 0 => {
+                        invocations.entry((module, FUNCTIONS)).or_insert(at);
                     }
                     _ => {}
                 }
@@ -985,6 +983,13 @@ impl Context<'_> {
                     for op in &body.ops {
                         match *op {
                             Op::Call(target, _) => pending.push(target),
+                            Op::Apply(_) => {
+                                if expanded.insert((caller, FUNCTIONS))
+                                    && let Some(ids) = implementations.get(&FUNCTIONS)
+                                {
+                                    pending.extend(ids);
+                                }
+                            }
                             Op::Invoke(target, _, _) => {
                                 pending.push(target);
                                 if expanded.insert((caller, target))

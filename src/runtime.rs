@@ -228,6 +228,7 @@ pub(crate) struct MethodScope(Rc<Cell<usize>>);
 pub(crate) struct Callback {
     scope: Rc<Cell<usize>>,
     pub body: usize,
+    arity: usize,
     captures: Vec<(usize, Val)>,
 }
 impl Drop for Callback {
@@ -236,6 +237,13 @@ impl Drop for Callback {
     }
 }
 impl Callback {
+    // Same execution, body and captured values. Capture nesting is bounded.
+    pub fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.scope, &other.scope)
+            && self.body == other.body
+            && self.captures == other.captures
+    }
+
     pub fn restore(&self, frame: &mut [Val]) -> Result<(), String> {
         for (slot, value) in &self.captures {
             *frame.get_mut(*slot).ok_or("KS_STACK")? = value.clone();
@@ -252,10 +260,24 @@ impl MethodScope {
         body: usize,
         locals: &[Val],
         layout: &[usize],
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         let Val::Map(map) = receiver else {
             return Err("KS_TYPE".into());
         };
+        let (callback, cost) = self.capture(body, 0, locals, layout)?;
+        Rc::make_mut(map.metadata.0.get_or_insert_with(Rc::default)).insert(id, Rc::new(callback));
+        Ok(cost)
+    }
+
+    // Copy the captured slots, given as (source, destination) pairs. Also
+    // return the number of values checked, which the caller charges as steps.
+    fn capture(
+        &self,
+        body: usize,
+        arity: usize,
+        locals: &[Val],
+        layout: &[usize],
+    ) -> Result<(Callback, usize), String> {
         let live = self.0.get() + 1 + layout.len() / 2;
         if live > 65_536 || !layout.len().is_multiple_of(2) {
             return Err(LIMIT.into());
@@ -271,10 +293,41 @@ impl MethodScope {
         let callback = Callback {
             scope: self.0.clone(),
             body,
+            arity,
             captures,
         };
-        Rc::make_mut(map.metadata.0.get_or_insert_with(Rc::default)).insert(id, Rc::new(callback));
-        Ok(())
+        Ok((callback, 65_536 - remaining))
+    }
+
+    // A function value, such as `fn(x) => x + n`, copies its captures now.
+    pub fn closure(
+        &self,
+        body: usize,
+        arity: usize,
+        locals: &[Val],
+        layout: &[usize],
+    ) -> Result<(Val, usize), String> {
+        let (callback, cost) = self.capture(body, arity, locals, layout)?;
+        Ok((
+            Val::Function(crate::values::FunctionValue(Rc::new(callback))),
+            cost,
+        ))
+    }
+
+    // The function sits below its `count` arguments. A value from another
+    // execution never runs, since its body IDs belong to a different program.
+    pub fn function(&self, stack: &[Val], count: usize) -> Result<Rc<Callback>, String> {
+        let at = stack.len().checked_sub(count + 1).ok_or("KS_STACK")?;
+        let Val::Function(f) = &stack[at] else {
+            return Err("KS_TYPE".into());
+        };
+        if !Rc::ptr_eq(&self.0, &f.0.scope) {
+            return Err("KS_CALL".into());
+        }
+        if f.0.arity != count {
+            return Err("KS_ARGUMENT".into());
+        }
+        Ok(f.0.clone())
     }
 
     pub fn resolve(
@@ -316,6 +369,11 @@ fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(),
                     }
                 }
             }
+        }
+        Val::Function(f) => {
+            f.0.captures
+                .iter()
+                .try_for_each(|(_, v)| visit(v, remaining))?
         }
         _ => {}
     }
