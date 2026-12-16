@@ -267,6 +267,12 @@ def measure(args):
 
 # e81bc82 used the original web starter command. Pin the complete archived
 # comparisons so its runner fingerprint cannot be reused for new measurements.
+# The only workload change since these reports is the response failure
+# path. Keep checking the live source even for a byte-pinned old report.
+MIGRATED_HANDLER = {
+    "bytes": 2681,
+    "sha256": "845ed80dcdc055e574a0ade3125d239a0c4a86ad406ac1f2fcf43cbd7f73df12",
+}
 ARCHIVED_REPORTS = {
     "d238500e629c8f46646aef264077e332b8ccd8c7cebadf1fa7e84b1cdb22ab3e",
     "02a4274e4e67993616a91b1a55859b70e9b7003643f232b8412d274e8361cd2c",
@@ -283,6 +289,8 @@ def verify(report):
         if sha256(content).hexdigest() not in ARCHIVED_REPORTS:
             raise ValueError("unrecognized report from a different benchmark runner")
         expected["sources"]["run.py"] = runner
+        if expected["sources"]["issues.kscript"] == MIGRATED_HANDLER:
+            expected["sources"]["issues.kscript"] = report["protocol"]["sources"]["issues.kscript"]
     if report["protocol"] != expected or report["results"] != summarize(report["runs"]):
         raise ValueError("source, protocol or result mismatch")
 

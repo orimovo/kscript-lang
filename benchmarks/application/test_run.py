@@ -31,6 +31,12 @@ class Reports(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source, protocol or result mismatch"):
                 run.verify(archived)
 
+    def test_current_runner_cannot_reuse_pre_migration_handler(self):
+        archived = json.loads((run.HERE / "report-a.json").read_text())
+        self.report["protocol"]["sources"]["issues.kscript"] = archived["protocol"]["sources"]["issues.kscript"]
+        with self.assertRaisesRegex(ValueError, "source, protocol or result mismatch"):
+            run.verify(self.report)
+
     def test_unknown_runner_and_changed_source(self):
         for name in ("run.py", "client.go"):
             with self.subTest(name=name):

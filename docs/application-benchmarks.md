@@ -53,7 +53,7 @@ Latencies below are in microseconds with eight clients. Resident memory includes
 
 ## Reproduce and check
 
-The four archived comparisons used the [runner at e81bc82](https://github.com/orimovo/kscript-lang/blob/e81bc8209c7420b46ab04f80f111dee76e3c7948/benchmarks/application/run.py). The current runner creates web projects with `kscript make app --web app`. For the earlier runner fingerprint the verifier requires a pinned SHA-256 of the entire report, encoded as compact JSON with sorted keys. New measurements require the current runner fingerprint. Each pair must use the same protocol.
+The four archived comparisons used the [runner at e81bc82](https://github.com/orimovo/kscript-lang/blob/e81bc8209c7420b46ab04f80f111dee76e3c7948/benchmarks/application/run.py). The current runner creates web projects with `kscript make app --web app`. For the earlier runner fingerprint the verifier requires a pinned SHA-256 of the entire report, encoded as compact JSON with sorted keys. The archived KScript handler used an assertion to check response delivery. Its replacement throws a named error if delivery fails. The verifier accepts the older handler only for those four pinned reports and checks the current handler against the reviewed migration digest. New measurements require the current runner and handler fingerprints. Each pair must use the same protocol.
 
 Verify the archived comparisons offline. The Python verifier checks the source hashes, expected requests, batch sizes, positive timings and calculated statistics. It compares the recorded artifact identities across runs. The client test injects invalid responses. The Python tests alter copies of the measurements to check that the verifier fails.
 
