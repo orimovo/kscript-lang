@@ -121,6 +121,26 @@ The parser translates `tag { title: "Ready" }` to `tag.block(title: "Ready")`. T
 
 The [block tests](../tests/typed_blocks.rs) cover both execution paths, invalid fields, editor suggestions and denied host access.
 
+### Blocks with children
+
+A library can export an interface and a `block` function returning it. The arguments in parentheses initialise the block. Each child must be an exported function from that library whose first required parameter is `self` of the same interface type and whose result is also that type. The compiler supplies `self` and checks the remaining arguments as ordinary calls. The words `routes`, `environment` and `get` have no special meaning outside their imports.
+
+For example, after adding `kscript/providers`, use this setup in a development script. Each call receives the preceding result. The block returns the final setup.
+
+```kscript
+import "kscript/providers" as environment
+
+let site = environment(name: "staging", kind: environment.Process.site) {
+    run(entry: "web.kscript", port: 8081)
+    check(path: "/up", every: 60)
+}
+assert(site.port == 8081 and site.health.every == 60)
+```
+
+For a selection block such as [routes](packages.md#text-routes), the library also exports three functions. Given a state type `S`, a handler value type `V` and a result type `R`, their signatures are `matches(self: S): bool`, `handle(self: S, value: V): R` and `finish(self: S): R`. These hook names and `block` are reserved for the protocol within this scope.
+
+The compiler calls each child in order and tests its returned state with `matches`. On the first match it executes that handler body and passes its return value to `handle`. A handler's `return` leaves only that handler. Later children and their arguments are skipped. If no child matches, `finish` receives the last state. Handlers can use enclosing locals. The compiler emits direct calls and branches for both backends. See [the scoped call tests](../tests/typed_blocks.rs).
+
 ## Package-defined docblocks
 
 A direct import alias selects the handler for a matching fence. Here the ordinary library export `export fn docblock(source: string): int => source.length` receives the raw body.

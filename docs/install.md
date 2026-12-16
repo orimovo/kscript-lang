@@ -127,7 +127,7 @@ The installed command checks its installation root for user-wide tool declaratio
 
 ## How the developer package is built
 
-The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/e57a134d00c6f952b8e5a66006ee98a6a186a340/.github/actions/catalog) builds the IDE extension and collects 43 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
+The [catalogue action](https://github.com/orimovo/kscript-libraries/tree/f9c08bce2b97008823f1764b39a690f1576e0a93/.github/actions/catalog) builds the IDE extension and collects 61 packages for the offline installer and ZIP. The language repository keeps the action revision and the reviewed host adapter hashes. The library repository owns package source, tests and release assets.
 
 The online bootstrap downloads `kscript-libraries-v1.json` and `kscript-ide.vsix` from the latest stable library release. Use `--libraries-tag catalog/NUMBER.ATTEMPT` or `-LibrariesTag catalog/NUMBER.ATTEMPT` with a tag from [library releases](https://github.com/orimovo/kscript-libraries/releases) to pin that channel separately. A compiler tag alone pins only the CLI. For a fully offline installation use the native setup file directly.
 

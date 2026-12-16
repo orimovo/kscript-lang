@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FRAMEWORK = {
     "ping": ("docs/http.md", "GET /ping returns pong. HEAD omits the body. POST returns 405. "
              "Missing routes return 404.",
-             "Let the HTTP package own method selection and error replies for a single text route."),
+             "Let the routes package own method selection and error replies for a single text route."),
     "health": ("samples/http-app/api.kscript", "GET and HEAD /api/health return JSON metadata, DENY and "
                "nosniff. POST returns 405. Missing routes return 404. Only the health route and header policy are extracted.",
                "Move dispatch and response forwarding into reusable web APIs. Preserve HEAD and both headers."),
@@ -166,7 +166,7 @@ def examples(root):
                 raise ValueError(f"Missing comparison entry: {path}")
         yield Pair(name, program(root, scripts(folder / "original")),
                    program(root, scripts(folder / "native"),
-                           {"kscript/web", "kscript/router", "kscript/http", "kscript/markdown"}),
+                           {"kscript/web", "kscript/router", "kscript/routes", "kscript/http", "kscript/markdown"}),
                    source, contract, remedy)
 
 
@@ -252,7 +252,7 @@ def report(pairs, remaining, total, covered, missing, math, original_math, libra
     if not any(pair.failed for pair in pairs):
         yield "No application pair exceeds the allowance."
     yield ("\nThe first native ping handler used 353 characters against 55 on C#. "
-           "The HTTP package now handles dispatch, error responses and HEAD. "
+           "The routes package now handles dispatch, error responses and HEAD. "
            "Before adding full applications, compare authentication, persistence, rejected "
            "requests and rendered responses under the same fixtures.")
     yield "\n## Package cost\n"

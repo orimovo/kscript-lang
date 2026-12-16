@@ -146,7 +146,30 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
     assert_eq!(p.invoke(&["lsp", "--env", "dev"], false), "KS_LSP_OMITTED");
 }
 
-const TARGETS: &str = include_str!("../examples/deploy/environments.kscript");
+#[test]
+fn documented_deploy_blocks_register_and_plan_without_execution() {
+    let p = Project::new("documented-targets");
+    p.invoke(&["lib", "add", "kscript/docker"], true);
+    fs::write(
+        p.0.join("environments.kscript"),
+        include_str!("../examples/deploy/environments.kscript"),
+    )
+    .unwrap();
+    let listed = p.invoke(&["deploy", "--list"], true);
+    assert_eq!(listed["targets"].as_array().unwrap().len(), 2);
+    p.invoke(&["deploy", "--lock"], true);
+    for (name, port) in [("staging", 8081), ("production", 8080)] {
+        let plan = p.invoke(&["deploy", "--env", name, "--plan"], true);
+        let config: Value = serde_json::from_str(plan["input"].as_str().unwrap()).unwrap();
+        assert_eq!(config["name"], name);
+        assert_eq!(
+            config["services"]["worker"]["ports"][0],
+            format!("127.0.0.1:{port}:{port}")
+        );
+    }
+}
+
+const TARGETS: &str = include_str!("../examples/deploy/legacy.kscript");
 
 fn deployment(name: &str) -> Project {
     let p = Project::new(name);

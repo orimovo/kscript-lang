@@ -8,6 +8,19 @@ The Linux x64 production CLI and standalone apps built with `--target x86_64-unk
 
 The [0.1.5 report](performance-0.1.5.md) measures the developer CLI's default standalone builds, structural edits and the resulting applications against Go and the previous KScript backend. The [0.1.4 results](performance-0.1.4.md) cover native builds and the earlier VM experiment. Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
 
+## Typed route dispatch
+
+Run `python3 -B libraries/kscript-routes/tests/bench.py /absolute/path/to/kscript` in the libraries checkout with an optimized host and fast-build CLI on Linux. The script compares 32 GET handlers with hand-written calls to the same selection and response functions. Both return the same distinct text for each path. Each measurement uses one loopback connection per request and records the median after 50 warmups and 1,000 checked requests. The listener runs with a single worker. Peak RSS includes startup.
+
+Two shared-host Linux x64 runs on 16 December gave these ranges of medians in microseconds. Both standalone binaries measured 1,231,088 bytes. Peak RSS ranged from 6,948 to 7,072 KiB for the VM and 3,580 to 3,756 KiB for standalone.
+
+| Backend | First direct | First block | Last direct | Last block |
+| --- | ---: | ---: | ---: | ---: |
+| VM | 94–130 | 91–178 | 133–254 | 136–192 |
+| Standalone | 92–260 | 92–98 | 170–177 | 136 |
+
+The last route still requires a linear scan. Host load varied substantially, so these observations do not establish equivalent latency. Recheck on a quiet host before using them as a deployment estimate.
+
 ## Pull request profiles
 
 Open the **profile** job in [CI](../.github/workflows/ci.yml) for the comparison with the pull request's target commit. The candidate is the proposed merge. A merge group uses its base commit, a direct main push uses the previous tip and a release candidate uses the original main commit. One Linux x64 runner builds both CLIs with the candidate's Rust toolchain, release optimisations and debug line tables. The shipped binaries keep their usual stripping settings.

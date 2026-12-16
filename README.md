@@ -154,6 +154,8 @@ The development build on main also accepts `kscript serve --read data --port 808
 
 Visit [localhost on port 8080](http://127.0.0.1:8080). The [web starter](docs/packages.md#web-starter) explains the routes and permissions. The [package guide](docs/packages.md#choose-libraries-by-label) covers dependency labels and omitting developer tools from deployment.
 
+With the development CLI and matching catalogue, try [text routes](docs/packages.md#text-routes) or [registered deployment targets](docs/packages.md#environment-and-deployment-commands). Both use [typed library blocks](docs/language.md#typed-blocks-from-libraries). The CLI can list targets and preview a plan offline.
+
 ## Editor support
 
 Open a `.kscript` file in a trusted VS Code workspace. Use **F12** for a definition, **F2** to rename a symbol, **Ctrl+F5** to run and **F5** to debug. The [extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes an offline reference, signature help and a Testing view for `*.test.kscript` files.

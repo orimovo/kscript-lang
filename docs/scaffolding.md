@@ -66,9 +66,34 @@ kscript make test Invoice
 kscript test
 ```
 
-Open `_components/invoice-card.kscript` and import the component in a page as needed. Generated files have no effect on registered routes, permissions or dependencies until you connect them to your application. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker.
+Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged. The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker.
 
 The guard checks whether a verified subject owns a record. The middleware turns a policy decision and public failure status into a typed guard. Wire them into the [middleware pipeline](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-middleware) before the controller runs. Scope database writes to the same identity.
+
+## Generate routes and environments
+
+Use a development build and matching catalogue. New API and full-stack projects with `kscript/routes` include a public [text route](packages.md#text-routes) at `/ping`. The entry receives each request once. It passes the request into the block for `/ping` and uses the existing dispatcher for HTML and JSON. Older catalogues omit the extra endpoint.
+
+In one of these projects, generate a **separate entry** for a public status endpoint.
+
+```sh
+kscript make route Status
+kscript lock status.routes.kscript
+kscript serve status.routes.kscript --locked
+```
+
+Visit [the status endpoint](http://127.0.0.1:8000/status) for `Hello Status`. Stop the server and run `kscript lock main.kscript` to restore the application lock. To add the endpoint to the application, copy the handler into its block and include `/status` in the path check that selects the block.
+
+To generate a [Docker target](packages.md#environment-and-deployment-commands), start in a project without a staging target.
+
+```sh
+kscript lib add kscript/docker
+kscript make env Staging
+kscript deploy --list
+kscript deploy --env staging --plan
+```
+
+Review `environments/staging.kscript` and replace its placeholder image digest before deployment. The generated block registers the name `staging`. Run `kscript deploy --lock` after reviewing the inputs. Refresh any application locks affected by the manifest change.
 
 ## Customise a template
 

@@ -2,7 +2,7 @@
 
 [Migration tests](status.md#reference-inventory-and-migration) · [All pairs and unmatched files](../examples/compatibility/COMPARISON.md) · [Audit tool](../tools/conciseness.py) · [Framework checks](../examples/compatibility/framework/check.py)
 
-**21 of 21 application pairs fit the 110% limit** in the 16 December 2026 Linux run. The first version of `/ping` failed at 353 characters against 55. A reusable HTTP helper brought the application down to 56. The largest remaining ratio is 108.9% for the two-line email example.
+**21 of 21 application pairs fit the 110% limit** in the 16 December 2026 Linux run. The first version of `/ping` failed at 353 characters against 55. A typed route block brings the application down to 58. The largest remaining ratio is 108.9% for the two-line email example.
 
 “C#” in this report means KScript written for the [original runtime at 6e7ff412](https://github.com/orimovo/kscript/tree/6e7ff4127702ed66397373fea0394cd889768e38). The native column measures the migrated KScript source. The [16 language pairs](../examples/compatibility/cases.json) extract operations and inputs from tests, guides and the tour. Five more pairs cover email, an imported integer library, HTTP and Markdown.
 
@@ -55,11 +55,11 @@ Each pair must satisfy `10 × native ≤ 11 × original`. Compare integers befor
 | whole-sum | 52 | 51 | 98.1% |
 | email | 56 | 61 | 108.9% |
 | integer-math | 422 | 411 | 97.4% |
-| ping | 55 | 56 | 101.8% |
+| ping | 55 | 58 | 105.5% |
 | health | 347 | 339 | 97.7% |
 | markdown | 161 | 159 | 98.8% |
 
-The application source snapshot in the generated report has SHA-256 `d011f1fd72f3379f88656f71c5094dfc31937697b4ae2c81006d9bc60b18b377`.
+The application source snapshot in the generated report has SHA-256 `1b0b8751e47315fdffd4d2a277edaa7eb763329989e57802093039ca00e4543f`.
 
 ## What changed in the code?
 
@@ -77,15 +77,17 @@ Routes {
 }
 ```
 
-The first native handler received each request, checked its status, path and method and sent one of four replies. Those branches pushed it 293 characters past its 60-character allowance. The [current application](../examples/compatibility/framework/ping/native/main.kscript) delegates those decisions to the HTTP package.
+The first native handler received each request, checked its status, path and method and sent one of four replies. Those branches pushed it 293 characters past its 60-character allowance. The [current application](../examples/compatibility/framework/ping/native/main.kscript) delegates those decisions to the routes package. The short import alias and positional path keep the handler within budget.
 
 ```kscript
-import "kscript/http" as http
+import "kscript/routes" as api
 
-http.serveText("/ping", "pong")
+api {
+    get("/ping") { return "pong" }
+}
 ```
 
-The three runtimes returned `pong` on GET and an empty body on HEAD. POST returned 405 and a missing route returned 404. Use a matching build of the HTTP package and CLI for this helper.
+The three runtimes returned `pong` on GET and an empty body on HEAD. POST returned 405 and a missing route returned 404. Use a matching build of the [routes package](packages.md#text-routes) and CLI.
 
 ### Counting middleware and controller code
 
@@ -114,7 +116,7 @@ Above 20! the package multiplies decimal digits and returns text. The original r
 
 ## Remaining migration work
 
-The pinned inventory contains 579 sample scripts. Only 15 supplied extracts, leaving 564 without a comparison. The language checkout had 22 unpaired native script files including benchmarks and application helpers. The library checkout has a separate inventory in the full report. An unmatched file never counts as a pass.
+The pinned inventory contains 579 sample scripts. Only 15 supplied extracts, leaving 564 without a comparison. The language checkout had 23 unpaired native script files including benchmarks and application helpers. The library checkout has a separate inventory in the full report. An unmatched file never counts as a pass.
 
 - The [Markdown pair](../examples/compatibility/framework/markdown/native/main.kscript) matched escaped raw markup, bold text and an HTTPS link. Compare rejected links and unsupported constructs before moving a complete renderer.
 - The [issue policy](../examples/issues/main.kscript) and [shop](../examples/shop/main.kscript) need equivalent application fixtures with the same inputs, permission denials and outputs. Pair their local helper files with the callers.

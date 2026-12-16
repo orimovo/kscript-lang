@@ -34,6 +34,24 @@ export fn render(name: string): string {
 
 An input of `Jo & <friends>` renders as `Jo &amp; &lt;friends&gt;`. Use trusted templates. The renderer restricts substitutions to text positions. Attribute slots, script tags and style tags are unsupported. Keep application logic and loops in KScript. Dynamic event handlers, live state and automatic component tags remain future work.
 
+## Text routes
+
+With the development CLI and matching catalogue, create a disposable project with `kscript new --api ping`. In `ping/main.kscript`, replace the generated entry with this example.
+
+```kscript
+import "kscript/routes" as routes
+
+routes {
+    get(path: "/ping") { return "pong" }
+}
+```
+
+From `ping`, run `kscript lock main.kscript` and `kscript serve --locked`. Visit [the ping endpoint](http://127.0.0.1:8000/ping). The block receives a request and sends one text response. Paths are quoted, exact and case-sensitive. GET also covers HEAD. A missing path returns 404 and a method mismatch returns 405.
+
+In an existing application, install the shared packages first. For this preview catalogue use `kscript lib add` with each of `kscript/http@rc`, `kscript/router@rc`, `kscript/query@rc`, `kscript/web@rc`, `kscript/middleware@rc` and finally `kscript/routes`. Review the packages, set `"listen": true` on the application's `kscript/routes` dependency and refresh the lock. The server still needs a runtime listener. See [the middleware example](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-routes) for `routes(with: middleware, request: request)` when the caller has already received a request.
+
+Handlers run only after selection and a successful guard. Keep work inside the handler. For path parameters, custom statuses, HTML, JSON or cookies use the lower-level router and HTTP response APIs. See [the health comparison](../examples/compatibility/framework/health/native/main.kscript).
+
 ## Build a local library today
 
 With the compiled `kscript` on your PATH, start in an empty directory. Run `kscript new --lib acme/math math`. The generated `math/kscript.json` declares a library whose entry point is `math/src/index.kscript`.
@@ -257,43 +275,32 @@ A name collision requires a qualified call such as `math.doubled(21)`. There is 
 
 ## Environment and deployment commands
 
-Run these commands from the project root using the developer CLI. The [example](../examples/deploy/environments.kscript) defines two deployment targets. Save it as `environments.kscript`.
-
-```sh
-kscript lib add kscript/providers
-kscript lib add kscript/docker
-kscript lock environments.kscript --env dev
-kscript deploy --env staging --plan
-```
+Use a development CLI and matching catalogue with command discovery. Save [this example](../examples/deploy/environments.kscript) as `environments.kscript` in the project root. The example image digest is a placeholder.
 
 ```kscript
-import "kscript/providers" as providers
-import "kscript/docker" as docker
+import "kscript/docker" as environment
 
-export fn environment(name: string): docker.Environment {
-    assert(name in ["staging", "production"])
-    let image = "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
-    let base = providers.setup("production")->run("site", "web.kscript", port: 8080, restart: "unless-stopped")
-    let selected = name == "staging" ? providers.setup("staging", parent: base)->run(port: 8081) : base
-    return docker.target(selected, image)
-}
+fn worker(): string => "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
+
+environment { name: "staging", image: worker(), port: 8081, restart: "unless-stopped" }
+environment { name: "production", image: worker(), port: 8080, restart: "unless-stopped" }
 ```
 
-The project exports a function returning a typed environment. A [library manifest](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-docker/kscript.json) names the command, selector option, input file, project export and handler. The compiler binds both calls in one graph. For this library the result is equivalent to `docker.deploy(name, environment(name))`. The selector is a string value, never generated source code. The host rejects top-level statements, output and host effects in the planning graph. A different library can register another command using the same contract. See [the custom command test](../tests/commands.rs).
+```sh
+kscript lib add kscript/docker
+kscript deploy --list
+kscript deploy --env staging --plan
+kscript deploy --lock
+kscript deploy --env production --plan
+```
 
-The default operation returns a JSON plan. `--env production` identifies the target. It does not switch the caller's dependency profile. Running the command under `KSCRIPT_ENV=prod` is denied. Omission of the development dependencies also disables it. Use a development or CI environment to build and approve the plan.
+The [Docker manifest](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-docker/kscript.json) declares the command, input file, selector option and handler. The CLI also looks in `environments/*.kscript` directly under the project root. A bare top-level block from a directly imported command provider registers one unique literal `name`. You choose the alias. Keep assignments, assertions and calls to `deploy` out of the top level. Use functions for shared values or [inherit a setup](https://github.com/orimovo/kscript-libraries/tree/main/examples/deploy). A project using the [older selector function](../examples/deploy/legacy.kscript) must migrate all targets together before adding registrations.
 
-Review the project entry, dependencies, plan and image digests. Supply an installed Docker Compose CLI with an absolute path to apply the plan, for example `kscript deploy --env staging --exec /usr/bin/docker`. This requires a matching development graph lock. The lock covers imported dependencies. Review the editable application entry separately. Install the images by digest on the target beforehand. The Docker library requests Compose `up --detach --no-build --wait` with the plan on standard input. Each required variable also needs `--pass-env NAME`. See the [Docker requirements](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-docker) and [permission boundary](security.md#command-and-process-grants).
+`--list` reads the names, files and providers without running a plan. A sole registered target can be selected implicitly. With several targets specify `--env NAME`. This chooses a target even when the name is `production`. The calling profile remains unchanged. An explicit `KSCRIPT_ENV=prod` or omission of the development packages disables deployment.
 
-| Original provider capability | Current implementation |
-| --- | --- |
-| Named environments and inheritance | Typed function and immutable setup snapshots, explicit target selection |
-| Runtime settings | Script, service and site plans, health check settings, restarts, required variable names and nested configuration |
-| Compose dependencies | Add, replace or remove named services with digest-pinned images |
-| Local deployment | Docker Compose plans and explicitly granted execution. Health probes need an image with a suitable listener and curl |
-| Environment discovery, defaults, reload and hooks | Pending. No automatic package code execution |
-| Remote server, registry, upload, rollback and backups | Pending separate provider packages and recovery tests |
-| Original provider catalogue | Pending migration. The Redis client performs operations on a running server. Provisioning one is a separate responsibility |
+Planning invokes the selected provider in a graph without host effects. Inspect the JSON program, argument list, input and required variable names. Review every command input before writing `kscript.command-deploy.lock`. The lock covers the registered source files and imported dependencies. After changes review the diff and refresh it with `kscript deploy --lock`. The ordinary application lock is separate.
+
+Execution requires a matching lock, an exact trusted executable via `--exec` and a `--pass-env NAME` grant for each required variable. Replace placeholder digests and verify target configuration first. See [command and process grants](security.md#command-and-process-grants) and [the 17 provider guides](https://github.com/orimovo/kscript-libraries#deploy-an-environment). The examples cover offline planning and mock dispatch. They do not certify a live deployment, registry publishing, custom hooks or cross-provider recovery.
 
 ## Select a package version
 

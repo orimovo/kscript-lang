@@ -1,3 +1,5 @@
-import "kscript/http" as http
+import "kscript/routes" as api
 
-http.serveText("/ping", "pong")
+api {
+    get("/ping") { return "pong" }
+}

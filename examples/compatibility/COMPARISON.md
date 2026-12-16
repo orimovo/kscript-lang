@@ -2,7 +2,7 @@
 
 21/21 application pairs within 110%. 0 over budget.
 
-Measured application source snapshot (SHA-256) `d011f1fd72f3379f88656f71c5094dfc31937697b4ae2c81006d9bc60b18b377`.
+Measured application source snapshot (SHA-256) `1b0b8751e47315fdffd4d2a277edaa7eb763329989e57802093039ca00e4543f`.
 
 C# means KScript for the original runtime at `6e7ff4127702ed66397373fea0394cd889768e38`. The comparisons use selected extracts, including their imports and local helpers. The count excludes comments and whitespace outside literal text. An exact 110% passes. Source lines excluding blank and comment lines are context only. This scan executes no code.
 
@@ -26,7 +26,7 @@ C# means KScript for the original runtime at `6e7ff4127702ed66397373fea0394cd889
 | whole-sum | 52 | 51 | 98.1% | 5 → 5 | pass |
 | email | 56 | 61 | 108.9% | 2 → 2 | pass |
 | integer-math | 422 | 411 | 97.4% | 14 → 14 | pass |
-| ping | 55 | 56 | 101.8% | 6 → 2 | pass |
+| ping | 55 | 58 | 105.5% | 6 → 4 | pass |
 | health | 347 | 339 | 97.7% | 15 → 10 | pass |
 | markdown | 161 | 159 | 98.8% | 3 → 3 | pass |
 
@@ -34,7 +34,7 @@ C# means KScript for the original runtime at `6e7ff4127702ed66397373fea0394cd889
 
 No application pair exceeds the allowance.
 
-The first native ping handler used 353 characters against 55 on C#. The HTTP package now handles dispatch, error responses and HEAD. Before adding full applications, compare authentication, persistence, rejected requests and rendered responses under the same fixtures.
+The first native ping handler used 353 characters against 55 on C#. The routes package now handles dispatch, error responses and HEAD. Before adding full applications, compare authentication, persistence, rejected requests and rendered responses under the same fixtures.
 
 ## Package cost
 
@@ -48,7 +48,7 @@ Reusable libraries are separate from the application budget. Both integer-math c
 
 15 of 579 pinned sample scripts supply extracts. 564 supply none. Extracts do not establish whole-application equivalence. No framework implementation, dependency manifest, generated lock, benchmark outside examples or external app is scored.
 
-### Native example files without a paired case (22)
+### Native example files without a paired case (23)
 
 - `examples/bench/aliases.kscript`
 - `examples/bench/blocks/main.kscript`
@@ -63,6 +63,7 @@ Reusable libraries are separate from the application budget. Both integer-math c
 - `examples/bench/text.kscript`
 - `examples/copy.kscript`
 - `examples/deploy/environments.kscript`
+- `examples/deploy/legacy.kscript`
 - `examples/helpers.kscript`
 - `examples/issues/main.kscript`
 - `examples/issues/packages/issues/src/index.kscript`
@@ -83,7 +84,7 @@ Reusable libraries are separate from the application budget. Both integer-math c
 | `examples/calendar/main.kscript` | 657 | 17 |
 | `examples/codecs/main.kscript` | 682 | 23 |
 | `examples/counter-model/src/index.kscript` | 2551 | 54 |
-| `examples/deploy/environments.kscript` | 879 | 26 |
+| `examples/deploy/environments.kscript` | 465 | 18 |
 | `examples/fullstack/books.kscript` | 416 | 10 |
 | `examples/fullstack/card/src/index.kscript` | 195 | 6 |
 | `examples/fullstack/compact/src/index.kscript` | 187 | 6 |
@@ -99,7 +100,7 @@ Reusable libraries are separate from the application budget. Both integer-math c
 | `examples/notebook/note.kscript` | 271 | 7 |
 | `examples/notebook/rollback.kscript` | 195 | 7 |
 | `examples/notebook/schema.kscript` | 137 | 7 |
-| `examples/providers/plans.kscript` | 829 | 25 |
+| `examples/providers/plans.kscript` | 860 | 23 |
 
 ## Matched source files
 
@@ -779,9 +780,11 @@ Routes {
 **Native** · `examples/compatibility/framework/ping/native/main.kscript`
 
 ```kscript
-import "kscript/http" as http
+import "kscript/routes" as api
 
-http.serveText("/ping", "pong")
+api {
+    get("/ping") { return "pong" }
+}
 ```
 
 ### health

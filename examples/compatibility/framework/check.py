@@ -10,7 +10,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent
-PACKAGES = {"ping": ("http",), "health": ("http", "web", "query", "router"),
+PACKAGES = {"ping": ("http", "routes", "middleware", "web", "query", "router"), "health": ("http", "web", "query", "router"),
             "markdown": ("markdown", "html")}
 MARKDOWN = """<p>Nice post &lt;script&gt;steal()&lt;/script&gt;</p>
 <p><strong>Bold</strong> and <a href="https://example.com/docs">docs</a></p>
@@ -84,6 +84,8 @@ def compare(name, work, legacy, cli, libraries):
         folder = "kscript-" + slug
         shutil.copytree(libraries / "libraries" / folder, app / folder)
         dependencies["kscript/" + slug] = {"path": folder}
+        if slug == "routes":
+            dependencies["kscript/routes"]["listen"] = True
     (app / "kscript.json").write_text(json.dumps({"schemaVersion": 1, "dependencies": dependencies}),
                                      encoding="utf-8")
     run(app, cli, "lock", "main.kscript")
