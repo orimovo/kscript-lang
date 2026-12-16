@@ -2,14 +2,14 @@
 
 ## Implementation status
 
-Updated 15 December 2026. **1 of 5 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
+Updated 16 December 2026. **1 of 5 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
 
 | ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
 | --- | --- | --- | --- | --- |
 | 1 | [Bounded interpolation](#1-write-interpolated-values-into-one-bounded-string) | Implemented | 2, 4 | [Renderer](src/values.rs), [parity tests](tests/interpolation.rs), [follow-up measurements](evidence/2026-12-15/scalar-text-pairs.json) and [CI budgets](benchmarks/budgets.json) |
-| 2 | [Prepared statements](#2-reuse-prepared-postgresql-statements-per-physical-connection) | Proposed | 5 | Build the database interface, then compare 30 sequential calls with three set queries while checking identical rows. |
+| 2 | [Prepared statements](#2-reuse-prepared-postgresql-statements-per-physical-connection) | Partial | 5 | [Local PostgreSQL statements](https://github.com/orimovo/kscript-libraries/blob/main/services/src/storage/pg.rs) are cached per connection. The 30-call versus three-query comparison remains open. |
 | 3 | [Escaped rows](#3-render-simple-rows-directly-into-escaped-output) | Proposed | 5 | Verify byte-for-byte escaping, layouts, cancellation and backpressure in the template renderer. |
-| 4 | [Connection reuse and request verification](#4-reuse-outbound-connections-and-verify-every-signed-request) | Proposed | 5 | Test pool isolation and verify every request. The token optimisation has inconclusive results. |
+| 4 | [Connection reuse and request verification](#4-reuse-outbound-connections-and-verify-every-signed-request) | Partial | 5 | The [outbound client](https://github.com/orimovo/kscript-libraries/blob/main/services/src/client.rs) reuses connections per worker. Test signed request verification and pool isolation. The token optimisation has inconclusive results. |
 | 5 | [Interrupted writes](#5-treat-interrupted-writes-as-a-correctness-gate) | Proposed | 4, 5 | Exercise disconnects and rollback against the future database host. Verify rows and pool recovery after every burst. |
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.

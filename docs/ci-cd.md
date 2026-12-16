@@ -63,3 +63,9 @@ Seed a failing assertion, missing shard, stale digest, broken Markdown link, mal
 5. Restore the last verified channel manifest on failure, verify clean installs again and notify maintainers. Preserve immutable artifacts and incident evidence. Revoke compromised builds. Require a tested recovery plan for irreversible data migrations.
 
 Publish a per-target result table with pass, fail, unavailable and skipped clearly distinguished. A green CI run is separate from confirmed publication and a successful installed smoke test.
+
+## Service packaging and security checks
+
+The [library pipeline](https://github.com/orimovo/kscript-libraries/blob/main/.github/workflows/libraries.yml) builds the optional services and registry commands for x64 and ARM64 on Linux, macOS and Windows. The Linux application job uses a private PostgreSQL socket, SQLite and loopback HTTP. The compiler job builds the dual Linux x64 host templates and checks the selected runtime, offline execution, missing grants and static linkage. Preserve the production size and timing budgets when adding a host operation.
+
+A separate reviewer examines changes to authority, package selection and sensitive data. Regression cases cover shadowed boolean decisions, permission changes, contract tampering, service timeout and account-store replacement. Review [registry trust requirements](https://github.com/orimovo/kscript-libraries/blob/main/registry/README.md) before provisioning a signing key. Signing is optional for the preview. The default installer still checks SHA-256 digests.

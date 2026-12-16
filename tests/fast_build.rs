@@ -254,6 +254,37 @@ fn approved_adapter_still_needs_grants() {
     let out = format!("reader{EXE_SUFFIX}");
     project.invoke("build", &["--out", &out, "--fast"], 0);
     project.write("name", "ok");
+    #[cfg(fast_gnu_host)]
+    {
+        let interpreter = b"ld-linux-x86-64.so.2";
+        let uses_glibc = |executable: &str| {
+            fs::read(project.0.join(executable))
+                .unwrap()
+                .windows(interpreter.len())
+                .any(|bytes| bytes == interpreter)
+        };
+        assert!(uses_glibc(&out));
+        project.invoke(
+            "build",
+            &[
+                "--out",
+                "static-reader",
+                "--fast",
+                "--target",
+                "x86_64-unknown-linux-musl",
+            ],
+            0,
+        );
+        assert!(!uses_glibc("static-reader"));
+        let reader = Command::new(project.0.join("static-reader"))
+            .env("PATH", "")
+            .arg("--read")
+            .arg(project.0.canonicalize().unwrap())
+            .output()
+            .unwrap();
+        assert!(reader.status.success(), "{reader:?}");
+        assert_eq!(reader.stdout, b"ok\n");
+    }
     let mut run = Command::new(project.0.join(out));
     run.current_dir(&project.0).env("PATH", "");
     let denied = run.output().unwrap();

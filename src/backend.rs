@@ -233,6 +233,12 @@ impl Fast {
             }
             Kind::Pure if size <= 262144 => include_bytes!(concat!(env!("OUT_DIR"), "/medium")),
             Kind::Pure => include_bytes!(concat!(env!("OUT_DIR"), "/large")),
+            #[cfg(all(feature = "host", fast_gnu_host))]
+            Kind::Host if !musl && size <= 262144 => {
+                include_bytes!(concat!(env!("OUT_DIR"), "/native/host"))
+            }
+            #[cfg(all(feature = "host", fast_gnu_host))]
+            Kind::Host if !musl => include_bytes!(concat!(env!("OUT_DIR"), "/native/host-large")),
             #[cfg(feature = "host")]
             Kind::Host if size <= 262144 => include_bytes!(concat!(env!("OUT_DIR"), "/host")),
             #[cfg(feature = "host")]

@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=KSCRIPT_FAST_TARGET");
     println!("cargo:rustc-check-cfg=cfg(fast_musl)");
+    println!("cargo:rustc-check-cfg=cfg(fast_gnu_host)");
     if env::var_os("CARGO_FEATURE_FAST_BUILD").is_none() {
         return;
     }
@@ -28,7 +29,16 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     templates(&out, &target, false);
     if env::var_os("CARGO_FEATURE_HOST").is_some() {
-        templates(&out, &target, true)
+        templates(&out, &target, true);
+        // The GNU developer distribution can also build a static Linux
+        // executable on request. Avoid musl allocator contention in the
+        // default host-enabled runtime when running several server workers.
+        if host != target {
+            let native = out.join("native");
+            std::fs::create_dir_all(&native).unwrap();
+            templates(&native, &host, true);
+            println!("cargo:rustc-cfg=fast_gnu_host");
+        }
     }
 }
 

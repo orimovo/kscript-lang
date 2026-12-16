@@ -36,6 +36,7 @@ jobs:
     needs: catalog
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -50,6 +51,8 @@ jobs:
         with:
           name: library-catalog
           path: target
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked

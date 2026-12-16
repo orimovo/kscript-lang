@@ -70,7 +70,8 @@ Example
   kscript run main.kscript --gc-stats"#
         }
         "build" if cfg!(feature = "fast-build") => {
-            r#"kscript build FILE (--out PATH | --session) [--fast | --native] [--locked]
+            r#"kscript build FILE (--out PATH | --session) [--fast | --native]
+              [--target x86_64-unknown-linux-musl] [--locked]
 
   --out PATH   Write a new executable without replacing an existing file
   --session    Read one JSON request per line, e.g. {"out":"demo"}
