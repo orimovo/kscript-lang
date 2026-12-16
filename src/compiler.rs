@@ -1035,9 +1035,8 @@ impl Compiler<'_, '_> {
     // Only a script root gets an implicit call. Embedded exports and command
     // handlers supply their own root frames, and test files run selected cases.
     fn script(&mut self, root: &Module) -> Result<()> {
-        let path = root.path.as_os_str().as_encoded_bytes();
         if let Some(&id) = self.cx.names[0].get("main")
-            && !path.ends_with(b".test.kscript")
+            && !crate::modules::is_test_source(&root.path)
         {
             if let Some(p) = self.cx.functions[id - 1].1.params.first() {
                 return Err(err(
@@ -2100,6 +2099,10 @@ impl Compiler<'_, '_> {
                 return Ok(result.into());
             }
             E::Name(n) if n == "assert" => {
+                // Synthetic trees and editor overlays can bypass file parsing.
+                if !crate::modules::is_test_source(&self.cx.modules[self.module].path) {
+                    return Err(crate::syntax::assertion_error(self.at.0, self.at.1));
+                }
                 if args.len() != 1 || args[0].label.is_some() {
                     return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
                 }

@@ -23,7 +23,7 @@ impl Project {
             }}"#,
         );
         project.write(
-            "main.kscript",
+            "main.test.kscript",
             "import \"kscript/process\" as p\necho p.run([])",
         );
         project
@@ -38,7 +38,7 @@ impl Project {
         command
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
-            .args([action, "main.kscript"]);
+            .args([action, "main.test.kscript"]);
         command
     }
 
@@ -67,7 +67,7 @@ fn only_the_reviewed_adapter_can_call_host_process() {
     altered.push_str("\n// changed\n");
     project.write(path, &altered);
     project.check_error("KS_CALL");
-    project.write("main.kscript", "echo hostProcess([])");
+    project.write("main.test.kscript", "echo hostProcess([])");
     project.check_error("KS_CALL");
 }
 
@@ -77,7 +77,7 @@ fn argument_types_and_transitive_access_are_checked_before_execution() {
     let project = Project::new();
     for args in [r#""one string""#, r#"["text", 42]"#] {
         project.write(
-            "main.kscript",
+            "main.test.kscript",
             &format!("import \"kscript/process\" as p\necho p.run({args})"),
         );
         project.check_error("KS_TYPE");
@@ -87,7 +87,7 @@ fn argument_types_and_transitive_access_are_checked_before_execution() {
         "import \"kscript/process\" as p\nexport fn invoke(): map => p.run([])",
     );
     project.write(
-        "main.kscript",
+        "main.test.kscript",
         "import \"./wrapper.kscript\" as wrap\necho wrap.invoke()",
     );
     project.check_error("KS_GRANT");
@@ -100,7 +100,7 @@ fn standalone_includes_the_runner_only_for_process_operations() {
     for needs_process in [true, false] {
         if !needs_process {
             project.write(
-                "main.kscript",
+                "main.test.kscript",
                 "import \"kscript/io\" as io\necho io.readText(\"file\")",
             );
         }
@@ -180,7 +180,7 @@ fn main() {
         .unwrap();
     assert!(build_fixture.status.success(), "{build_fixture:?}");
     project.write(
-        "main.kscript",
+        "main.test.kscript",
         r#"import "kscript/process" as p
 import "kscript/io" as io
 

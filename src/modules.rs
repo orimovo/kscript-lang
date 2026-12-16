@@ -36,6 +36,14 @@ pub struct Module {
     pub(crate) grants: Grants,
 }
 
+/// Test status belongs to the defining file, never a directory, import
+/// alias, command-line profile or the caller's suite.
+pub(crate) fn is_test_source(path: &Path) -> bool {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .ends_with(b".test.kscript")
+}
+
 impl Module {
     pub(crate) fn statement_file(&self, index: usize) -> &Path {
         self.part_starts
@@ -99,6 +107,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                     "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4"
                         | "202c089435648ec8d4cacd62af0a167ef4333bb6cb15bdc3f87c2bec885e44f1"
                         | "3a394079cd8781ebce271e442540f79d12d867b8cc83e3658a51286fa2cdac45"
+                        | "30b8faaf95cefe69d87e4cf4521280526d80b01aa47a66014cee22a5efbe958a"
                 );
         }
         let (entry, types) = match name {
@@ -119,8 +128,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
     }
     let expected = match name {
         "kscript/io" => "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7",
-        "kscript/net" => "a1e198615eee2251bf09a5b6edf0f8b8ef65542e5065cfba130df6e2e5a8104d",
-        "kscript/redis" => "cca6d34d2a7e028291ec423043fdf11ee7fe0540e43a0e41150d5a4a684380e2",
+        "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
+        "kscript/redis" => "4f9aed09504d00f9109dcee39a6958bccc5f63f0230173ee709228a1dc091424",
         "kscript/process" => "2fa25693359cc57222d475e6748c94082b98b9292d897754bf553526c564c89f",
         // Preserve existing 0.2.0 project locks alongside the reviewed
         // character validation changes in 0.2.1-rc.1.
@@ -156,17 +165,27 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// No path resolution, file reads, implicit imports or ambient project.
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 pub(crate) fn memory(source: &str) -> Result<Module> {
+    memory_source(source, false)
+}
+
+#[cfg(any(feature = "mcp", feature = "lsp"))]
+pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
     if source.len() as u64 > MAX_BYTES {
         return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
     }
-    let stmts = syntax::parse(source)?;
+    let stmts = syntax::parse_source(source, test)?;
     if let Some(stmt) = stmts.iter().find(|s| matches!(s.kind, S::Import { .. })) {
         return Err(
             json!({"code":"KS_IMPORT","message":"Imports are disabled for isolated sources","start":stmt.start,"end":stmt.end}),
         );
     }
     Ok(Module {
-        path: "<embedded>".into(),
+        path: if test {
+            "<buffer>.test.kscript"
+        } else {
+            "<embedded>"
+        }
+        .into(),
         #[cfg(feature = "lsp")]
         parts: Vec::new(),
         part_starts: Vec::new(),
@@ -1089,14 +1108,15 @@ impl<'a> Graph<'a> {
         let mut stmts = if let Some(stmts) = self.partial.take() {
             stmts
         } else {
-            syntax::parse(&source).map_err(|e| at(e, &path, None))?
+            syntax::parse_source(&source, is_test_source(&path)).map_err(|e| at(e, &path, None))?
         };
         let mut manifest = package.manifest.clone();
         let mut part_starts = Vec::new();
         if !parts.is_empty() {
             let mut hashes = BTreeMap::new();
             for (file, text) in package.parts.iter().zip(&parts) {
-                let declarations = syntax::parse(text).map_err(|e| at(e, file, None))?;
+                let declarations =
+                    syntax::parse_source(text, false).map_err(|e| at(e, file, None))?;
                 if let Some(stmt) = declarations
                     .iter()
                     .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
@@ -1178,6 +1198,12 @@ impl<'a> Graph<'a> {
                         return Err(duplicate());
                     }
                     let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
+                    if !is_test_source(&path) && is_test_source(&self.modules[target].path) {
+                        return Err(here(error(
+                            "KS_TEST_ONLY",
+                            "Only .test.kscript files can import test modules",
+                        )));
+                    }
                     if !targets.insert(target) {
                         return Err(duplicate());
                     }
@@ -1648,9 +1674,23 @@ mod tests {
 
     #[test]
     #[cfg(any(feature = "mcp", feature = "lsp"))]
+    fn embedded_and_synthetic_programs_cannot_inherit_test_privileges() {
+        let source = "export fn tool(): bool { assert(true); return true }";
+        assert_eq!(embedded(source).unwrap_err()["code"], "KS_TEST_ONLY");
+        let mut overlay = memory("").unwrap();
+        overlay.stmts = syntax::parse(source).unwrap();
+        let error = crate::compiler::compile_export(&overlay, "tool")
+            .err()
+            .unwrap();
+        assert_eq!(error["code"], "KS_TEST_ONLY");
+        assert_eq!(error["start"], source.find("assert").unwrap());
+    }
+
+    #[test]
+    #[cfg(any(feature = "mcp", feature = "lsp"))]
     fn embedded_handlers_do_not_run_an_application_entry() {
         let handler = crate::embedded::Handler::compile(
-            "fn main() { assert(false) }\nexport fn tool(): int => 42",
+            "fn main() { throw Unexpected 'Unexpected entry' }\nexport fn tool(): int => 42",
             "tool",
         )
         .unwrap();

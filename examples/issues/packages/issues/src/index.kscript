@@ -1,3 +1,5 @@
+import "./policy.kscript" as policy
+
 type TeamId with [int] { min: 1 }
 type IssueId with [int] { min: 1 }
 type Title with [string] { min: 1, max: 120 }
@@ -10,7 +12,10 @@ export fn create(team: TeamId, id: IssueId, author: handle, title: Title): map {
 
 fn belongsTo(ticket: map, team: TeamId): bool {
     let owner: TeamId = ticket.team
-    return team == owner
+    policy SameTeam {
+        fn allowed(team: int): bool => team == owner
+    }
+    return SameTeam->allowed(team)
 }
 
 export fn read(ticket: map, viewerTeam: TeamId): string? {

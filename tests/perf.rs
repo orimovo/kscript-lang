@@ -18,7 +18,7 @@ impl Script {
         ));
         fs::create_dir(&path).unwrap();
         let script = Self(path);
-        fs::write(script.0.join("main.kscript"), source).unwrap();
+        fs::write(script.0.join("main.test.kscript"), source).unwrap();
         script
     }
 
@@ -28,7 +28,7 @@ impl Script {
 
     fn invoke(&self, action: &str, status: i32) -> Value {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript"));
-        cmd.arg(action).arg(self.0.join("main.kscript"));
+        cmd.arg(action).arg(self.0.join("main.test.kscript"));
         if action == "build" {
             cmd.arg("--out").arg(self.binary());
         }

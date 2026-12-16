@@ -36,7 +36,7 @@ impl Project {
         let project = Self::new();
         project.manifest(r#"{"schemaVersion":1,"devDependencies":{"kscript/mcp":{"path":"mcp"}}}"#);
         support::adapter("mcp", &project.0.join("mcp"));
-        fs::write(project.0.join("main.kscript"), main).unwrap();
+        fs::write(project.0.join("main.test.kscript"), main).unwrap();
         project
     }
 
@@ -186,13 +186,13 @@ echo resource.uri
 "#,
     );
     let lock = invoke(
-        project.command(&["lock", "main.kscript", "--env", "dev"]),
+        project.command(&["lock", "main.test.kscript", "--env", "dev"]),
         0,
     );
     let graph = invoke(
         project.command(&[
             "tree",
-            "main.kscript",
+            "main.test.kscript",
             "--why",
             "kscript/mcp",
             "--env",
@@ -208,7 +208,7 @@ echo resource.uri
         lock["result"]["files"][source]["sha256"]
     );
     let vm = invoke(
-        project.command(&["run", "main.kscript", "--env", "dev", "--locked"]),
+        project.command(&["run", "main.test.kscript", "--env", "dev", "--locked"]),
         0,
     );
     assert_eq!(vm["result"]["output"], "kscript://language/calls");
@@ -216,7 +216,7 @@ echo resource.uri
     invoke(
         project.command(&[
             "build",
-            "main.kscript",
+            "main.test.kscript",
             "--out",
             &binary,
             "--env",
@@ -243,7 +243,13 @@ fn local_source_obeys_selection_and_does_not_enable_the_server() {
     let offset = source.len().to_string();
     let complete = |environment| {
         invoke(
-            project.command(&["complete", "main.kscript", &offset, "--env", environment]),
+            project.command(&[
+                "complete",
+                "main.test.kscript",
+                &offset,
+                "--env",
+                environment,
+            ]),
             0,
         )["result"]["items"]
             .clone()
@@ -254,16 +260,16 @@ fn local_source_obeys_selection_and_does_not_enable_the_server() {
     invoke(project.command(&["lib", "get", "--omit=dev"]), 0);
     assert_eq!(complete("dev"), json!([]));
     fs::write(
-        project.0.join("main.kscript"),
+        project.0.join("main.test.kscript"),
         r#"import "kscript/mcp" as mcp"#,
     )
     .unwrap();
     rejected(
-        project.command(&["run", "main.kscript", "--env", "dev"]),
+        project.command(&["run", "main.test.kscript", "--env", "dev"]),
         "KS_IMPORT",
     );
     invoke(project.command(&["lib", "get"]), 0);
-    rejected(project.command(&["run", "main.kscript"]), "KS_IMPORT");
+    rejected(project.command(&["run", "main.test.kscript"]), "KS_IMPORT");
 }
 
 #[cfg(feature = "mcp")]

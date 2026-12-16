@@ -84,13 +84,17 @@ fn custom_source_never_controls_paths_or_runs_at_generation() {
     let project = Work::new();
     project.make(&["templates", "component"], true);
     let template = project.0.join("_templates/component.kscript");
-    fs::write(&template, "// {{Name}} {{name}} {{file}}\nassert(false)").unwrap();
+    fs::write(
+        &template,
+        "// {{Name}} {{name}} {{file}}\nthrow Template 'Unexpected evaluation'",
+    )
+    .unwrap();
     let args = ["component", "InvoiceCard", "--dry-run"];
     let preview = project.make(&args, true);
     let path = "_components/invoice-card.kscript";
     assert_eq!(
         preview["preview"][path],
-        "// InvoiceCard invoiceCard invoice-card\nassert(false)"
+        "// InvoiceCard invoiceCard invoice-card\nthrow Template 'Unexpected evaluation'"
     );
     assert!(!project.0.join("_components").exists());
     project.call(
@@ -188,7 +192,7 @@ fn generated_guard_and_middleware_deny_missing_and_foreign_subjects() {
     project.make(&["guard", "Owner"], true);
     project.make(&["middleware", "Access"], true);
     fs::write(
-        project.0.join("main.kscript"),
+        project.0.join("main.test.kscript"),
         r#"
 import "./guards/owner.kscript" as owner
 import "./middleware/access.kscript" as access
@@ -202,7 +206,7 @@ assert(not access.checkAccess(owner.permits(null, "first"), 403).allowed)
 "#,
     )
     .unwrap();
-    project.call(&project.0, &["run", "main.kscript"], true);
+    project.call(&project.0, &["run", "main.test.kscript"], true);
 }
 
 #[test]

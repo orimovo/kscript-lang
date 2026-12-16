@@ -13,7 +13,7 @@ fn run(source: &str, status: i32) -> Value {
         ID.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir(&dir).unwrap();
-    let path = dir.join("main.kscript");
+    let path = dir.join("main.test.kscript");
     fs::write(&path, source).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
         .arg("run")

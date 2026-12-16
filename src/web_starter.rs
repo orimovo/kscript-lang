@@ -22,7 +22,7 @@ pub(crate) fn create(root: &Path) -> crate::Result<Value> {
         ("data/name.txt".into(), "KScript".into()),
         (
             "home.test.kscript".into(),
-            include_str!("starters/web/checks.kscript").into(),
+            include_str!("starters/web/checks.test.kscript").into(),
         ),
         (
             "README.md".into(),

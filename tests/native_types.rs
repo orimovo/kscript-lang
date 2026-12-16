@@ -24,14 +24,14 @@ impl Script {
         ));
         fs::create_dir(&dir).unwrap();
         let script = Self(dir);
-        fs::write(script.0.join("main.kscript"), source).unwrap();
+        fs::write(script.0.join("main.test.kscript"), source).unwrap();
         script
     }
 
     fn invoke(&self, action: &str, args: &[&str], status: i32) -> Value {
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .arg(action)
-            .arg(self.0.join("main.kscript"))
+            .arg(self.0.join("main.test.kscript"))
             .args(args)
             .output()
             .unwrap();

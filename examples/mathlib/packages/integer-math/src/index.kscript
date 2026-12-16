@@ -1,7 +1,7 @@
 // The original int parameters truncate towards zero before taking the magnitude.
 fn magnitude(value: float): float {
     let whole = value->abs()->floor()
-    assert(whole <= 9007199254740991)
+    if whole > 9007199254740991 => throw Argument "Operand exceeds the exact integer range"
     return whole
 }
 
@@ -23,13 +23,13 @@ export fn lcm(a: float, b: float): float {
     let right = magnitude(b)
     if left == 0 or right == 0 => return 0
     let result = left / commonDivisor(left, right) * right
-    assert(result <= 9007199254740991)
+    if result > 9007199254740991 => throw Argument "LCM exceeds the exact integer range"
     return result
 }
 
 // 20! is the largest factorial that fits a signed 64-bit integer.
 export fn factorial(n: float): int {
-    assert(n > -1 and n < 21)
+    if n <= -1 or n >= 21 => throw Argument "Expected a truncated value from 0 through 20"
     var result = 1
     var factor = 2
     while factor <= n {
@@ -41,7 +41,7 @@ export fn factorial(n: float): int {
 
 // Preserve all digits of the original 0! through 170! for display and export.
 export fn factorialText(n: float): string {
-    assert(n > -1 and n < 171)
+    if n <= -1 or n >= 171 => throw Argument "Expected a truncated value from 0 through 170"
     const digits = {
         "0": 0, "1": 1, "2": 2, "3": 3, "4": 4,
         "5": 5, "6": 6, "7": 7, "8": 8, "9": 9

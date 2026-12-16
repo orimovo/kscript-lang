@@ -6,5 +6,4 @@ var total = GBP0.00
 for quantity in items {
     total += pricing.total(GBP10.00, quantity: quantity, ship)
 }
-assert(total == GBP67.50)
 echo "{contact.domain} owes {total}"

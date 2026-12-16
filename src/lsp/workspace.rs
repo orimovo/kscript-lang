@@ -235,7 +235,7 @@ impl Workspace {
                 snapshots.push((
                     part,
                     Snapshot {
-                        doc: Document::new(0, text),
+                        doc: Document::new(0, text, modules::is_test_source(&path)),
                         entry: uris[0].clone(),
                         path,
                         owner: uri.clone(),
@@ -247,7 +247,11 @@ impl Workspace {
             snapshots.push((
                 uri.clone(),
                 Snapshot {
-                    doc: Document::new(0, std::mem::take(&mut module.source)),
+                    doc: Document::new(
+                        0,
+                        std::mem::take(&mut module.source),
+                        modules::is_test_source(&module.path),
+                    ),
                     entry: uris[0].clone(),
                     path: module.path.clone(),
                     owner: uri.clone(),
@@ -297,7 +301,7 @@ impl Server {
         let Some(file) = self.workspace.files.get(uri) else {
             return doc.check();
         };
-        let tree = syntax::parse(&doc.text)?;
+        let tree = syntax::parse_source(&doc.text, doc.test_source)?;
         if !self.workspace.roots.contains_key(uri) {
             if file.owner != uri
                 && let Some(stmt) = tree
@@ -410,8 +414,12 @@ impl Server {
             if let Some((_, source, tree)) = active.filter(|(key, ..)| *key == uri) {
                 return Some((source, tree.to_vec()));
             }
-            let text = edits.get(uri).unwrap_or(&self.snapshot(uri)?.text);
-            Some((text.as_str(), syntax::parse(text).ok()?))
+            let doc = self.snapshot(uri)?;
+            let text = edits.get(uri).unwrap_or(&doc.text);
+            Some((
+                text.as_str(),
+                syntax::parse_source(text, doc.test_source).ok()?,
+            ))
         };
         for (i, module) in graph.iter_mut().enumerate() {
             let key = file_uri(&module.path)?;

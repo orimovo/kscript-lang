@@ -29,13 +29,13 @@ impl Project {
         fs::write(self.0.join(path), source).unwrap();
     }
     fn main(&self, source: &str) {
-        self.put("main.kscript", &format!("{IMPORT}{source}"));
+        self.put("main.test.kscript", &format!("{IMPORT}{source}"));
     }
     fn invoke(&self, action: &str, args: &[&str], error: &str) -> Value {
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
-            .args([action, "main.kscript"])
+            .args([action, "main.test.kscript"])
             .args(args)
             .output()
             .unwrap();
@@ -67,7 +67,7 @@ impl Project {
             .unwrap()
     }
     fn parity(&self, source: &str, expected: &str) {
-        self.put("main.kscript", source);
+        self.put("main.test.kscript", source);
         self.invoke("lock", &[], "");
         assert_eq!(self.invoke("run", &["--locked"], "")["output"], expected);
         let output = self.standalone("contract");
@@ -76,13 +76,13 @@ impl Project {
     }
 
     fn reject(&self, source: &str, code: &str, offending: &str) {
-        self.put("main.kscript", source);
+        self.put("main.test.kscript", source);
         let diagnostic = self.invoke("check", &[], code);
         assert!(
             diagnostic["file"]
                 .as_str()
                 .unwrap()
-                .ends_with("main.kscript"),
+                .ends_with("main.test.kscript"),
             "{diagnostic}"
         );
         let start = source.rfind(offending).unwrap();
@@ -261,7 +261,7 @@ fn a_block_cannot_lend_a_dependencies_host_grant() {
         "import 'acme/reader' as read\nexport fn get(): string => read { file: 'sample' }",
     );
     p.put(
-        "main.kscript",
+        "main.test.kscript",
         "import 'acme/wrapper' as wrapper\necho wrapper.get()",
     );
     p.invoke("lock", &[], "KS_GRANT");
@@ -298,7 +298,7 @@ export fn get(): string {
     // Calling an application callback cannot give this library read access either.
     p.put("wrapper/index.kscript", POLICY);
     p.put(
-        "main.kscript",
+        "main.test.kscript",
         r#"import 'acme/reader' as read
 import 'acme/wrapper' as policy
 fn decision(): bool => read.block('sample') == 'yes'
@@ -307,7 +307,7 @@ echo SignedIn->check(true)"#,
     );
     p.invoke("lock", &[], "KS_GRANT");
     p.put(
-        "main.kscript",
+        "main.test.kscript",
         "import 'acme/reader' as read\necho read { file: 'sample' }",
     );
     p.invoke("lock", &[], "");
@@ -903,7 +903,7 @@ echo routes("root") {
     }
 }"#;
     p.put("actions.kscript", "fn show(path: string): string => path");
-    p.put("main.kscript", source);
+    p.put("main.test.kscript", source);
     p.invoke("check", &[], "KS_PRIVATE");
     p.put(
         "actions.kscript",

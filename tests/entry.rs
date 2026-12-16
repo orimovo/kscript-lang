@@ -48,7 +48,7 @@ fn only_the_root_main_runs_after_all_statements_on_vm_and_standalone() {
     let app = Project::new();
     app.write(
         "sub.kscript",
-        "fn main() { assert(false) }\nexport fn greeting(): string => 'ready'",
+        "fn main() { throw Unexpected 'Entry executed' }\nexport fn greeting(): string => 'ready'",
     );
     let source = "import './sub.kscript' as sub\nfn main() { echo sub.greeting() }\necho 'setup'";
     app.write("tool.kscript", source);
@@ -87,7 +87,10 @@ fn imported_main_is_an_ordinary_function_and_top_level_scripts_still_work() {
     assert_eq!(completion["items"], serde_json::json!(["main"]));
     assert_eq!(completion["start"], offset);
     assert_eq!(completion["end"], offset + 4);
-    app.write("lib.kscript", "export fn main() { assert(false) }");
+    app.write(
+        "lib.kscript",
+        "export fn main() { throw Unexpected 'Entry executed' }",
+    );
     app.write("app.kscript", "import './lib.kscript' as lib\necho 7");
     assert_eq!(app.invoke(&["run", "app.kscript"], None)["output"], "7");
 }
@@ -123,9 +126,12 @@ fn invalid_entry_and_duplicate_calls_have_source_locations_before_execution() {
 #[test]
 fn checks_do_not_execute_main_or_enable_capturing_setup_variables() {
     let app = Project::new();
-    app.write("tool.kscript", "fn main() { assert(false) }");
+    app.write(
+        "tool.kscript",
+        "fn main() { throw Unexpected 'Entry executed' }",
+    );
     app.invoke(&["check", "tool.kscript"], None);
-    app.invoke(&["run", "tool.kscript"], Some("KS_ASSERT"));
+    app.invoke(&["run", "tool.kscript"], Some("KS_THROW"));
     app.write("tool.kscript", "var hidden = 1\nfn main() { echo hidden }");
     app.invoke(&["check", "tool.kscript"], Some("KS_NAME"));
     app.write("tool.kscript", "fn main() {}\nfn main() {}");

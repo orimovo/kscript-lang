@@ -32,7 +32,7 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
         "app" => files.extend([
             template!("main.kscript", "app/main.kscript"),
             template!("models/user.kscript", "app/user.kscript"),
-            template!("user.test.kscript", "app/checks.kscript"),
+            template!("user.test.kscript", "app/checks.test.kscript"),
             template!("README.md", "app/README.md"),
         ]),
         "api" | "fullstack" => {
@@ -42,14 +42,14 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
                 template!("models/invoice.kscript", "api/invoice.kscript"),
                 template!("controllers/invoices.kscript", "api/invoices.kscript"),
                 template!("routes/api.kscript", "api/api.kscript"),
-                template!("invoice.test.kscript", "api/checks.kscript"),
+                template!("invoice.test.kscript", "api/checks.test.kscript"),
             ]);
             if kind == "fullstack" {
                 packages.push("html");
                 files.extend([
                     template!("routes/web.kscript", "fullstack/web.kscript"),
                     template!("_components/invoice.kscript", "fullstack/invoice.kscript"),
-                    template!("web.test.kscript", "fullstack/checks.kscript"),
+                    template!("web.test.kscript", "fullstack/checks.test.kscript"),
                 ]);
             }
             let mut readme = if kind == "api" {

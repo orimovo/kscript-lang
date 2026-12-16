@@ -19,7 +19,7 @@ impl Project {
             r#"{"schemaVersion":1,"dependencies":{"kscript/io":{"path":"io"}}}"#,
         );
         project.write(
-            "main.kscript",
+            "main.test.kscript",
             r#"import "kscript/io" as io
 let input = io.readText("name")
 let value = io.readText(input)
@@ -38,7 +38,7 @@ echo value
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript"));
         cmd.current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
-            .args([action, "main.kscript"]);
+            .args([action, "main.test.kscript"]);
         cmd
     }
 
@@ -67,7 +67,7 @@ fn raw_effects_reject_an_application_and_a_changed_adapter() {
     altered.push_str("\n// changed\n");
     project.write(path, &altered);
     project.error("KS_CALL");
-    project.write("main.kscript", r#"echo hostRead("name")"#);
+    project.write("main.test.kscript", r#"echo hostRead("name")"#);
     project.error("KS_CALL");
 }
 
@@ -92,7 +92,7 @@ fn a_dependency_cannot_call_the_approved_adapter() {
 export fn inspect(): string => io.readText("secret")"#,
     );
     project.write(
-        "main.kscript",
+        "main.test.kscript",
         r#"import "acme/wrapper" as wrapper
 echo wrapper.inspect()"#,
     );
@@ -253,10 +253,10 @@ fn vm_and_standalone_serve_each_connection_with_a_fresh_handler() {
         format!(
             r#"{}
 let request = http.receive()
-if request.path == "/fail" {{ assert(false) }}
+if request.path == "/fail" {{ throw Request "Deliberate failure" }}
 if request.path == "/spin" {{ while true {{ }} }}
 echo "x"->repeat(600000)
-assert(http.respond(request, request.status, request.body))
+if not http.respond(request, request.status, request.body) => throw Response "Send failed"
 "#,
             imports.join("\n")
         ),
@@ -330,7 +330,7 @@ assert(http.respond(request, request.status, request.body))
         for (input, code) in [
             (&b"incomplete"[..], "KS_STREAM"),
             (b"GET / HTTP/1.1\r\nHost: \xff\r\n\r\n", "KS_UTF8"),
-            (b"GET /fail HTTP/1.1\r\nHost: local\r\n\r\n", "KS_ASSERT"),
+            (b"GET /fail HTTP/1.1\r\nHost: local\r\n\r\n", "KS_THROW"),
         ] {
             let mut client = server.connect();
             client.write_all(input).unwrap();

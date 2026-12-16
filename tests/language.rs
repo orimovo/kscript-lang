@@ -21,7 +21,7 @@ impl Script {
         ));
         fs::create_dir(&path).unwrap();
         let s = Self(path);
-        s.write("main.kscript", source);
+        s.write("main.test.kscript", source);
         s
     }
     fn write(&self, name: &str, source: &str) {
@@ -30,7 +30,7 @@ impl Script {
         fs::write(path, source).unwrap()
     }
     fn call(&self, action: &str, args: &[&str], code: i32) -> Value {
-        invoke(&self.0.join("main.kscript"), action, args, code)
+        invoke(&self.0.join("main.test.kscript"), action, args, code)
     }
     fn run(&self) -> Value {
         self.call("run", &[], 0)["output"].clone()
@@ -93,7 +93,7 @@ fn typed_properties_and_offsets() {
             json!({"start":start,"end":start+6,"items":["domain"]})
         );
         let comment = "// echo address.do";
-        s.write("main.kscript", comment);
+        s.write("main.test.kscript", comment);
         assert_eq!(
             s.call("complete", &[&comment.len().to_string()], 0)["items"],
             json!([])
@@ -150,7 +150,7 @@ fn checked_failures() {
             "{err}"
         );
         if code == "KS_OVERFLOW" {
-            s.native(&s.0.join("main.kscript"), code, 3);
+            s.native(&s.0.join("main.test.kscript"), code, 3);
         }
     }
 }
@@ -177,7 +177,7 @@ echo mail?.domain ?? "anonymous"
     );
     assert_eq!(s.run(), "7\n12\nfalse\ntrue\nanonymous");
     s.native(
-        &s.0.join("main.kscript"),
+        &s.0.join("main.test.kscript"),
         "7\n12\nfalse\ntrue\nanonymous\n",
         0,
     );
@@ -225,17 +225,17 @@ fn package_boundary_and_content_lock() {
     s.call("lock", &[], 0);
     assert_eq!(s.call("run", &["--locked"], 0)["output"], "41");
     let prefix = "import \"acme/math\" as math\necho math.";
-    s.write("main.kscript", prefix);
+    s.write("main.test.kscript", prefix);
     assert_eq!(
         s.call("complete", &[&prefix.len().to_string()], 0)["items"],
         json!(["answer()"])
     );
-    s.write("main.kscript", &format!("{prefix}answer()"));
+    s.write("main.test.kscript", &format!("{prefix}answer()"));
     s.write(lib, "export fn answer() => 42\nfn hidden() => 0");
     s.fails("run", "KS_LOCK_DRIFT");
     s.call("lock", &[], 0);
     assert_eq!(s.run(), "42");
-    s.write("main.kscript", &format!("{prefix}hidden()"));
+    s.write("main.test.kscript", &format!("{prefix}hidden()"));
     s.fails("check", "KS_PRIVATE");
     s.write(lib, "echo 1");
     s.fails("check", "KS_MODULE_BODY");
@@ -342,7 +342,7 @@ fn imported_completion_checks_lock_without_hiding_local_symbols() {
     let before = fs::read(&lockfile).unwrap();
     let complete = |tail: &str| {
         let text = format!("{prefix}{tail}");
-        script.write("main.kscript", &text);
+        script.write("main.test.kscript", &text);
         script.call("complete", &[&text.len().to_string()], 0)["items"].clone()
     };
     assert_eq!(complete("echo math."), json!(["value()"]));
@@ -371,7 +371,7 @@ echo pick(add: a, remove: b)"#,
     );
     assert_eq!(s.run(), "old");
     s.write(
-        "main.kscript",
+        "main.test.kscript",
         r#"fn pick(add|remove: string) => add ?? remove
 let a: string? = "new"
 let b: string? = "old"
@@ -391,7 +391,7 @@ echo show(5)"#,
     );
     assert_eq!(s.run(), "6\nfour\n5");
     s.write(
-        "main.kscript",
+        "main.test.kscript",
         r#"fn total(items: int[]): int => items->sum()
 echo total([1, "wrong"])"#,
     );

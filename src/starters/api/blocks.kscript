@@ -10,6 +10,6 @@ fn main() {
         }
     } else {
         let response = invoices.dispatch(request)
-        assert(http.respond(request, response.status, response.body, response.contentType, response.allow))
+        if not http.respond(request, response.status, response.body, response.contentType, response.allow) => throw Network "Failed to send response"
     }
 }

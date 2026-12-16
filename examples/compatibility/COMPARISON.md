@@ -2,7 +2,7 @@
 
 21/21 application pairs within 110%. 0 over budget.
 
-Measured application source snapshot (SHA-256) `e668a938d17c70416e3091dc32094dbf9eb130b1646a8cf7dd96db2059f24fb9`.
+Measured application source snapshot (SHA-256) `1de4dd4f5682ef1e84548309f8d8df35edac47d5ab57fb49cb235a2f9f37e9f2`.
 
 C# means KScript for the original runtime at `6e7ff4127702ed66397373fea0394cd889768e38`. The comparisons use selected extracts, including their imports and local helpers. The count excludes comments and whitespace outside literal text. An exact 110% passes. Source lines excluding blank and comment lines are context only. This scan executes no code.
 
@@ -27,7 +27,7 @@ C# means KScript for the original runtime at `6e7ff4127702ed66397373fea0394cd889
 | email | 56 | 61 | 108.9% | 2 → 2 | pass |
 | integer-math | 422 | 411 | 97.4% | 14 → 14 | pass |
 | ping | 55 | 58 | 105.5% | 6 → 4 | pass |
-| health | 347 | 339 | 97.7% | 15 → 10 | pass |
+| health | 347 | 375 | 108.1% | 15 → 10 | pass |
 | markdown | 161 | 159 | 98.8% | 3 → 3 | pass |
 
 ## Gaps and remediation
@@ -40,15 +40,15 @@ The first native ping handler used 353 characters against 55 on C#. The routes p
 
 Reusable libraries are separate from the application budget. Both integer-math callers include the import. The native implementation works around the signed 64-bit limit by multiplying decimal digits above 20!. The original supports large integer products.
 
-- Native integer-math package uses 1006 characters on 58 lines.
+- Native integer-math package uses 1213 characters on 58 lines.
 - Original integer-math package uses 608 characters on 29 lines.
-- The implementation alone is 165.5% of the original.
+- The implementation alone is 199.5% of the original.
 
 ## Coverage limits
 
 15 of 579 pinned sample scripts supply extracts. 564 supply none. Extracts do not establish whole-application equivalence. No framework implementation, dependency manifest, generated lock, benchmark outside examples or external app is scored.
 
-### Native example files without a paired case (26)
+### Native example files without a paired case (33)
 
 - `examples/bench/aliases.kscript`
 - `examples/bench/blocks/main.kscript`
@@ -61,49 +61,59 @@ Reusable libraries are separate from the application budget. Both integer-math c
 - `examples/bench/math.kscript`
 - `examples/bench/mixed.kscript`
 - `examples/bench/text.kscript`
+- `examples/blocks/main.kscript`
+- `examples/blocks/model.kscript`
+- `examples/blocks/model.test.kscript`
+- `examples/convert/main.kscript`
 - `examples/copy.kscript`
 - `examples/deploy/environments.kscript`
 - `examples/deploy/legacy.kscript`
 - `examples/helpers.kscript`
+- `examples/helpers.test.kscript`
 - `examples/issues/main.kscript`
 - `examples/issues/packages/issues/src/index.kscript`
+- `examples/issues/packages/issues/src/policy.kscript`
 - `examples/language.kscript`
 - `examples/loop.kscript`
 - `examples/refinements.kscript`
 - `examples/run/checks.kscript`
 - `examples/run/environments.kscript`
 - `examples/run/main.kscript`
+- `examples/run/managed/environments.kscript`
 - `examples/shop/main.kscript`
 - `examples/shop/packages/pricing/src/index.kscript`
 - `examples/starter/main.kscript`
 
-### Unpaired kscript-libraries example files (23)
+### Unpaired kscript-libraries example files (26)
 
 | File | Characters | Source lines |
 | --- | ---: | ---: |
-| `examples/browser-auth/deliver.kscript` | 844 | 18 |
+| `examples/browser-auth/deliver.kscript` | 1073 | 19 |
 | `examples/browser-auth/forms.kscript` | 2377 | 65 |
-| `examples/browser-auth/main.kscript` | 3819 | 94 |
-| `examples/calendar/main.kscript` | 657 | 17 |
-| `examples/codecs/main.kscript` | 682 | 23 |
+| `examples/browser-auth/main.kscript` | 3865 | 94 |
+| `examples/calendar/main.kscript` | 630 | 14 |
+| `examples/codecs/main.kscript` | 698 | 20 |
 | `examples/counter-model/src/index.kscript` | 2551 | 54 |
 | `examples/deploy/environments.kscript` | 447 | 18 |
 | `examples/fullstack/books.kscript` | 416 | 10 |
 | `examples/fullstack/card/src/index.kscript` | 195 | 6 |
 | `examples/fullstack/compact/src/index.kscript` | 187 | 6 |
-| `examples/fullstack/main.kscript` | 4846 | 118 |
-| `examples/fullstack/migrate.kscript` | 364 | 6 |
+| `examples/fullstack/main.kscript` | 4871 | 120 |
+| `examples/fullstack/migrate.kscript` | 472 | 7 |
 | `examples/fullstack/page.kscript` | 3585 | 92 |
-| `examples/fullstack/worker.kscript` | 472 | 15 |
-| `examples/latex/main.kscript` | 384 | 17 |
+| `examples/fullstack/policies.kscript` | 159 | 5 |
+| `examples/fullstack/worker.kscript` | 525 | 15 |
+| `examples/latex/main.kscript` | 439 | 17 |
 | `examples/localized/_components/page.kscript` | 328 | 9 |
-| `examples/localized/main.kscript` | 981 | 25 |
-| `examples/notebook/main.kscript` | 3702 | 97 |
-| `examples/notebook/migrate.kscript` | 164 | 6 |
+| `examples/localized/main.kscript` | 1027 | 25 |
+| `examples/notebook/main.kscript` | 3748 | 97 |
+| `examples/notebook/migrate.kscript` | 264 | 7 |
 | `examples/notebook/note.kscript` | 271 | 7 |
-| `examples/notebook/rollback.kscript` | 195 | 7 |
+| `examples/notebook/rollback.kscript` | 312 | 7 |
 | `examples/notebook/schema.kscript` | 137 | 7 |
-| `examples/providers/plans.kscript` | 840 | 23 |
+| `examples/providers/plans.kscript` | 722 | 22 |
+| `examples/route-groups/main.kscript` | 531 | 17 |
+| `examples/route-groups/policies.kscript` | 168 | 5 |
 
 ## Matched source files
 
@@ -844,7 +854,7 @@ let request = http.receive()
 let context = web.dispatch(routes, request)
 // The HTTP adapter sets X-Frame-Options and X-Content-Type-Options.
 let reply = context->json('{"ok":true}')
-assert(http.respond(request, reply.status, reply.body, reply.contentType, reply.allow))
+if not http.respond(request, reply.status, reply.body, reply.contentType, reply.allow) => throw Network "Failed to send response"
 ```
 
 ### markdown

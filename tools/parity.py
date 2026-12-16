@@ -19,10 +19,10 @@ SUITES = (
     "text-and-collection-helpers", "typed-loops",
 )
 ERRORS = {
-    "gcd(9007199254740992, 1)": ("Argument", "KS_ASSERT"),
-    "lcm(9007199254740991, 2)": ("Argument", "KS_ASSERT"),
-    "factorial(-1)": ("Argument", "KS_ASSERT"),
-    "factorial(171)": ("Argument", "KS_ASSERT"),
+    "gcd(9007199254740992, 1)": ("Argument", "KS_THROW"),
+    "lcm(9007199254740991, 2)": ("Argument", "KS_THROW"),
+    "factorial(-1)": ("Argument", "KS_THROW"),
+    "factorial(171)": ("Argument", "KS_THROW"),
     "gcd(12, 'NaN')": ("Type", "KS_TYPE"),
     "lcm('Infinity', 0)": ("Type", "KS_TYPE"),
 }

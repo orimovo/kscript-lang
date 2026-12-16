@@ -163,11 +163,11 @@ fn binding_never_executes_library_code_during_check_or_in_literal_contexts() {
     let fence = "```latex\nno evaluation\n```";
     app.write(
         "math.kscript",
-        "export fn docblock(source: string): string { assert(false); return source }",
+        "export fn docblock(source: string): string { throw Unexpected 'Handler executed' }",
     );
     app.write("main.kscript", &format!("{import}echo {fence}"));
     app.invoke(&["check", "main.kscript"], None);
-    app.invoke(&["run", "main.kscript"], Some("KS_ASSERT"));
+    app.invoke(&["run", "main.kscript"], Some("KS_THROW"));
     for (body, code) in [
         (format!("const x = [{fence}]"), "KS_CONST"),
         (

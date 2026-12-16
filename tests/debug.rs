@@ -444,7 +444,11 @@ mod protocol {
         );
         let invalid = client.send("launch", json!({"program":client.file}), false);
         assert_eq!(invalid["message"], "KS_NAME");
-        fs::write(&client.file, "echo 'first'\nassert(false)\n").unwrap();
+        fs::write(
+            &client.file,
+            "echo 'first'\nthrow Unexpected 'Debug failure'\n",
+        )
+        .unwrap();
         let missing = client.send(
             "launch",
             json!({"program":client.file,"locked":true}),
@@ -470,7 +474,7 @@ mod protocol {
             error["output"]
                 .as_str()
                 .unwrap()
-                .ends_with(":2: KS_ASSERT\n")
+                .ends_with(":2: KS_THROW\n")
         );
         client.exit(3);
     }

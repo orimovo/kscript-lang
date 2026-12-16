@@ -10,10 +10,10 @@ for i in 0..pages.length {
     let body = io.readText("{i}.html")
     let headings = io.readText("{i}.tsv")
     let document = docs.render(pages, i, edition, assets, body, headings)
-    assert(io.writeText("{i}.html", document))
+    if not io.writeText("{i}.html", document) => throw FileWrite "Could not write {i}.html"
 }
 
 if edition == "Preview" {
-    assert(io.writeText("index.html", home.render()))
-    assert(io.writeText("404.html", home.missing()))
+    if not io.writeText("index.html", home.render()) => throw FileWrite "Could not write index.html"
+    if not io.writeText("404.html", home.missing()) => throw FileWrite "Could not write 404.html"
 }

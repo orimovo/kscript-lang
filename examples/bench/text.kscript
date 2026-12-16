@@ -4,7 +4,7 @@ var total = 0
 for i in 0..100000 {
     let index = i % 2
     let field = lines[index]->after("|")->before("|")
-    assert(field == expected[index])
+    if field != expected[index] => throw Benchmark "Unexpected field"
     total += field.length
 }
 echo total

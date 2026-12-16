@@ -35,20 +35,16 @@ impl Project {
     }
 
     fn complete(&self, marked: &str) -> Value {
+        self.complete_in("main.kscript", marked)
+    }
+
+    fn complete_in(&self, file: &str, marked: &str) -> Value {
         let (before, after) = marked.split_once('▏').unwrap();
-        fs::write(
-            self.0.join("main.kscript"),
-            format!("{IMPORT}{before}{after}"),
-        )
-        .unwrap();
+        fs::write(self.0.join(file), format!("{IMPORT}{before}{after}")).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
-            .args([
-                "complete",
-                "main.kscript",
-                &(IMPORT.len() + before.len()).to_string(),
-            ])
+            .args(["complete", file, &(IMPORT.len() + before.len()).to_string()])
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -533,4 +529,24 @@ export fn optionalCompare(self: Policy, other: Policy): bool => true",
     }
     let anonymous = Project::new(ROUTES);
     assert_eq!(anonymous.complete("config api { ge▏")["items"], json!([]));
+}
+
+#[test]
+fn assertions_complete_only_in_test_statements() {
+    let p = Project::new(LIB);
+    for (source, expected) in [
+        ("ass▏", json!(["assert()"])),
+        ("fn testOne() { ass▏ }", json!(["assert()"])),
+        ("fn testOne() { ass▏ert(true) }", json!(["assert"])),
+        ("// ass▏", json!([])),
+        ("echo 'ass▏'", json!([])),
+        ("config.ass▏", json!([])),
+    ] {
+        assert_eq!(
+            p.complete_in("unit.test.kscript", source)["items"],
+            expected,
+            "{source}"
+        );
+        assert_eq!(p.complete(source)["items"], json!([]), "{source}");
+    }
 }

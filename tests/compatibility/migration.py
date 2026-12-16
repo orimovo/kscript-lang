@@ -15,7 +15,7 @@ SCANNER = HERE.parents[1] / "tools" / "site_parity.py"
 
 def check_scanner(cli, project):
     """Check blockers, incomplete scans and a clean scan with the real compiler."""
-    script = project / "probe.kscript"
+    script = project / "probe.test.kscript"
     page = project / "page.html"
 
     def scan(code):
@@ -56,7 +56,7 @@ def fixture(cli, project, name, packages, expected):
             raise AssertionError((name, args[1:], result.returncode, result.stdout, result.stderr))
         return result
 
-    source = name + ".kscript"
+    source = name + ".test.kscript"
     (project / source).write_bytes((HERE / source).read_bytes())
     for package in packages:
         run(cli, "lib", "add", "kscript/" + package)
@@ -85,8 +85,8 @@ def fixture(cli, project, name, packages, expected):
             run(cli, "lock", probe)
             run(cli, "build", probe, "--out", binary, "--fast", "--locked")
             rejected = run(cli, probe, "--locked", code=3)
-            if (json.loads(rejected.stdout)["diagnostics"][0]["code"] != "KS_ASSERT"
-                    or not run(binary, code=3).stderr.startswith(b"KS_ASSERT")):
+            if (json.loads(rejected.stdout)["diagnostics"][0]["code"] != "KS_THROW"
+                    or not run(binary, code=3).stderr.startswith(b"KS_THROW")):
                 raise AssertionError(f"Review {label} route support")
         print("Router still rejects multi-segment captures and wildcard methods")
 
@@ -99,7 +99,7 @@ def main():
         check_scanner(cli, Path(temp).resolve())
     with tempfile.TemporaryDirectory() as temp:
         fixture(cli, Path(temp).resolve(), "outcoded",
-                ("http@rc", "query@rc", "router@rc", "web@rc", "middleware@rc"),
+                ("http@rc", "query@rc", "router@rc", "web@rc", "middleware@rc", "policy"),
                 b"answer accepted\n")
     with tempfile.TemporaryDirectory() as temp:
         fixture(cli, Path(temp).resolve(), "language_site", ("i18n", "html"),

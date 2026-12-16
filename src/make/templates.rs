@@ -207,7 +207,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
         "test",
         "tests/{{file}}.test.kscript",
         "Discoverable test with an assertion",
-        include_str!("stubs/test.kscript"),
+        include_str!("stubs/example.test.kscript"),
     ),
     (
         "type",

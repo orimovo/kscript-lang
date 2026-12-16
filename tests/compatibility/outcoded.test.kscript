@@ -1,5 +1,6 @@
 import "kscript/http" as http
 import "kscript/middleware" as gate
+import "kscript/policy" as policy
 import "kscript/router" as router
 import "kscript/web" as web
 
@@ -9,8 +10,11 @@ fn challenge(verified: bool, admitted: bool = true): gate.Pipeline {
         router.get("/input", "input"),
         router.post("/answer", "answer")
     ])
-    let members = gate.group(routes, [gate.signedIn(verified)])
-    return gate.pipeline([members], global: [gate.throttle(admitted)])
+    let middleware = gate {
+        use(gate.throttle(admitted))
+        use(gate.signedIn(verified))
+    }
+    return gate.pipeline([gate.group(routes, [middleware])])
 }
 
 fn request(path: string, method: http.Method = http.Method.POST, body: string = ""): http.Request {
@@ -38,7 +42,11 @@ fn submit(ctx: web.Context): web.Response {
 let path = "/challenge/7/answer"
 let attempt = request(path, body: "answer=-9007199254740993")
 let member = challenge(true)
-let allowed = member->dispatch(attempt)->through([gate.owner(true)])
+policy OwnsChallenge(failure: http.notFound) {
+    fn allowed(req: http.Request): bool => req.path == "/challenge/7/answer"
+}
+let matched = member->dispatch(attempt)
+let allowed = matched->through([OwnsChallenge->check(matched.request)])
 let result = submit(allowed)
 assert(result.status == http.ok and result.body == "answer accepted")
 assert(submit(member->dispatch(request(path, body: "answer=-9007199254740992"))).body == "try again")
@@ -51,7 +59,8 @@ let denied = guest->dispatch(attempt)
 assert(denied.status == http.forbidden and denied.params.length == 0)
 assert(denied->finish(result).body == "" and denied->finish(result).status == http.forbidden)
 assert(guest->dispatch(request("/challenge/7/input", http.Method.HEAD)).status == http.forbidden)
-let other = allowed->through([gate.owner(false)])
+let otherRequest = request("/challenge/8/answer")
+let other = member->dispatch(otherRequest)->through([OwnsChallenge->check(otherRequest)])
 assert(other->finish(result).status == http.notFound and other->finish(result).body == "")
 assert(challenge(true, false)->dispatch(attempt).status == http.tooManyRequests)
 assert(member->dispatch(request("/challenge/%2F/answer")).status == http.badRequest)

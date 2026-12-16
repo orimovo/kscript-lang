@@ -464,6 +464,7 @@ struct Parser<'a> {
     height: usize,
     clause: bool,
     condition: bool,
+    allow_assert: bool,
 }
 impl<'a> Parser<'a> {
     fn new(source: &'a str, start: usize, depth: usize) -> Result<Self> {
@@ -497,6 +498,7 @@ impl<'a> Parser<'a> {
             height: 0,
             clause: false,
             condition: false,
+            allow_assert: true,
         })
     }
     fn peek(&self) -> Token<'a> {
@@ -1522,6 +1524,7 @@ impl<'a> Parser<'a> {
                     let offset = cursor.pos;
                     let close = cursor.interpolation(self.depth + 1)?;
                     let mut p = Parser::new(&self.source[..close], offset, self.depth)?;
+                    p.allow_assert = self.allow_assert;
                     parts.push(p.expr(0)?);
                     self.height = self.height.max(p.height);
                     p.need("")?;
@@ -1913,6 +1916,11 @@ impl<'a> Parser<'a> {
                     if matches!(left.kind, E::Name(_)) && self.import_body() {
                         self.import_block(left, args)?
                     } else {
+                        // Local functions are expanded only on demand. Reject
+                        // assertions even inside a never-called function.
+                        if !self.allow_assert && matches!(&left.kind, E::Name(n) if n == "assert") {
+                            return Err(assertion_error(start, self.end()));
+                        }
                         E::Call(left, args)
                     }
                 }
@@ -1990,7 +1998,17 @@ pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)>
 }
 
 pub fn parse(source: &str) -> Result<Vec<Stmt>> {
-    Parser::new(source, 0, 0)?.statements(true)
+    parse_source(source, true)
+}
+
+pub(crate) fn assertion_error(start: usize, end: usize) -> Value {
+    json!({"code":"KS_TEST_ONLY","message":"assert() is only available in .test.kscript files. Use a refined type or throw a descriptive error.","start":start,"end":end})
+}
+
+pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>> {
+    let mut parser = Parser::new(source, 0, 0)?;
+    parser.allow_assert = allow_assert;
+    parser.statements(true)
 }
 
 /// Keep literal spelling and comments. Block and operator spacing comes from

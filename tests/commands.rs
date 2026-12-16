@@ -69,9 +69,9 @@ fn selection_is_explicit_and_does_not_clobber_local_packages() {
     for id in [
         "kscript/test@latest",
         "kscript/test@^0.1.0",
-        "kscript/test@0.1.0",
+        "kscript/test@0.1.1",
     ] {
-        assert_eq!(p.invoke(&["lib", "add", id], true)["version"], "0.1.0");
+        assert_eq!(p.invoke(&["lib", "add", id], true)["version"], "0.1.1");
     }
     assert_eq!(
         p.invoke(&["lib", "add", "kscript/test@beta"], false),
@@ -208,10 +208,7 @@ fn target_names_belong_to_the_library_while_execution_requires_an_explicit_grant
             format!("127.0.0.1:{port}:{port}")
         );
     }
-    assert_eq!(
-        p.invoke(&["deploy", "--env", "unknown"], false),
-        "KS_ASSERT"
-    );
+    assert_eq!(p.invoke(&["deploy", "--env", "unknown"], false), "KS_THROW");
     for args in [
         &["deploy", "--env", "../outside"][..],
         &["deploy", "--env", "staging", "--env", "production"],
@@ -413,7 +410,7 @@ fn package_contracts_share_a_namespace_and_are_locked_as_separate_sources() {
         "export enum Status { open, paid }\nexport const minimum: InvoiceId = 3",
     )
     .unwrap();
-    fs::write(p.0.join("main.kscript"),"import 'acme/invoices' as bills\nlet id: bills.InvoiceId = bills.minimum\nlet invoice: bills.Invoice = bills.open(id)\nassert(invoice.status == bills.Status.open)\necho invoice.id").unwrap();
+    fs::write(p.0.join("main.kscript"),"import 'acme/invoices' as bills\nlet id: bills.InvoiceId = bills.minimum\nlet invoice: bills.Invoice = bills.open(id)\nif invoice.status != bills.Status.open => throw InvoiceError 'Expected open invoice'\necho invoice.id").unwrap();
     p.invoke(&["lock", "main.kscript"], true);
     assert_eq!(
         p.invoke(&["run", "main.kscript", "--locked"], true)["output"],
@@ -562,15 +559,15 @@ fn write_planner(p: &Project, name: &str) {
             r#"
 export interface Environment {{ name: string }}
 export fn block(name: string, fail: bool = false): Environment {{
-    assert(not fail)
+    if fail => throw EnvironmentError "Invalid target"
     return {{name: name}}
 }}
 export fn validate(self: Environment, expected: string): Environment {{
-    assert(self.name == expected)
+    if self.name != expected => throw EnvironmentError "Unexpected environment"
     return self
 }}
 export fn deploy(name: string, target: Environment): map {{
-    assert(name == target.name)
+    if name != target.name => throw EnvironmentError "Target name mismatch"
     return {{program: "{name}", args: [name], input: "", required: []}}
 }}
 "#
@@ -613,7 +610,7 @@ fn command_blocks_route_across_project_files_without_running_siblings() {
         p.invoke(&["deploy", "--env", "staging", "--plan"], true)["program"],
         "machine"
     );
-    assert_eq!(p.invoke(&["deploy", "live"], false), "KS_ASSERT");
+    assert_eq!(p.invoke(&["deploy", "live"], false), "KS_THROW");
     assert_eq!(
         p.invoke(&["deploy", "staging", "--exec", "machine"], false),
         "KS_LOCK_MISSING"
@@ -830,18 +827,18 @@ assert(("a,a\n1,2"->convert(from: csv) catch => err.type) == "Csv")
 assert("a,b\n1,\"a,b\""->convert(from: csv)[0].b == "a,b")
 "#
     );
-    fs::write(p.0.join("main.kscript"), source).unwrap();
-    p.invoke(&["lock", "main.kscript"], true);
+    fs::write(p.0.join("main.test.kscript"), source).unwrap();
+    p.invoke(&["lock", "main.test.kscript"], true);
     let expected = "12\n[8080, 8443]\ntrue\napple\n[fruit, price]\n3\nInvalid literal\ndone";
     assert_eq!(
-        p.invoke(&["run", "main.kscript", "--locked"], true)["output"],
+        p.invoke(&["run", "main.test.kscript", "--locked"], true)["output"],
         expected
     );
     let exe = p.0.join(format!("convert{}", std::env::consts::EXE_SUFFIX));
     p.invoke(
         &[
             "build",
-            "main.kscript",
+            "main.test.kscript",
             "--out",
             exe.to_str().unwrap(),
             "--locked",

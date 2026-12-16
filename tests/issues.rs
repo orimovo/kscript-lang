@@ -31,6 +31,7 @@ impl App {
             "kscript.lock",
             "packages/issues/kscript.json",
             "packages/issues/src/index.kscript",
+            "packages/issues/src/policy.kscript",
         ] {
             fs::copy(Path::new("examples/issues").join(file), app.0.join(file)).unwrap();
         }
@@ -85,14 +86,16 @@ fn overlapping_issue_numbers_do_not_leak_views_or_suppress_another_teams_notific
 let privateTicket = issues.create(3, 1, @Ava, "Private title")
 let local = issues.create(4, 1, @Max, "  Local title  ")
 let previous = issues.pendingNotification(privateTicket, workerTeam: 3, delivered: [])
-assert(previous == "team/3/issues/1/created")
+echo previous
 echo issues.read(privateTicket, viewerTeam: 4) ?? "denied"
 echo issues.pendingNotification(privateTicket, workerTeam: 4, delivered: []) ?? "denied"
 echo issues.read(local, viewerTeam: 4)
 echo issues.pendingNotification(local, workerTeam: 4, delivered: [previous])
 "#,
     );
-    app.parity("denied\ndenied\n#1 Local title by @max\nteam/4/issues/1/created");
+    app.parity(
+        "team/3/issues/1/created\ndenied\ndenied\n#1 Local title by @max\nteam/4/issues/1/created",
+    );
 }
 
 #[test]

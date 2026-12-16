@@ -21,10 +21,10 @@ On the development CLI, replace positional booleans with the option names below.
 | Text `contains`, `startsWith`, `endsWith` and `replace` | `ignoreCase` |
 
 ```kscript
-assert("archive.tar.gz"->before(".", last) == "archive.tar")
-assert("xAxA"->indexOf("a", last, ignoreCase) == 3)
-assert("Hello"->startsWith("h", ignoreCase: true))
-assert([1, 2, 1]->indexOf(1, not last) == 0)
+echo "archive.tar.gz"->before(".", last) == "archive.tar"
+echo "xAxA"->indexOf("a", last, ignoreCase) == 3
+echo "Hello"->startsWith("h", ignoreCase: true)
+echo [1, 2, 1]->indexOf(1, not last) == 0
 ```
 
 Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
@@ -100,10 +100,10 @@ Where the compiler expects an enum, a bare word can name one of its members. The
 enum Process { site, script }
 fn mode(as: Process = site): Process => as
 let chosen: Process = script
-assert(mode(as: script) == chosen)
+echo mode(as: script) == chosen
 let site = chosen
-assert(mode(site) == Process.script)
-assert(mode() == Process.site)
+echo mode(site) == Process.script
+echo mode() == Process.site
 ```
 
 ### Acceptance examples
@@ -144,6 +144,21 @@ echo age("no") catch Validation => err.message
 ```
 
 The output is `done`, `21`, `done`, then `Invalid age`. Expression recovery uses `err` for the caught value and evaluates the fallback only on a match. Use `catch => fallback` for any catchable failure. The `??` operator handles null, so `value ?? throw Network "Missing response"` raises a failure only when the value is absent.
+
+### Test assertions
+
+Use `assert(condition)` only in a file ending in `.test.kscript`. A false condition stops that case with `KS_ASSERT`. The [runner](guide.md#add-a-test) continues with the other cases. A production file cannot import a test module or call the built-in, even inside an unused function or an unreachable branch. The compiler and language server report `KS_TEST_ONLY` at the call. A test importing a library does not change the library's status.
+
+Use a [refined type](native-types.md) for a value constraint. For a decision involving several inputs, return a result, use a policy or throw a descriptive error the caller can handle.
+
+```kscript
+type Seats with [int] { min: 1, max: 50 }
+
+fn reserve(count: Seats, available: int): int {
+    if count > available => throw SoldOut "There are too few seats left"
+    return available - count
+}
+```
 
 Host permission failures, limits and assertions remain fatal. A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block.
 
@@ -209,7 +224,7 @@ let badge = tag {
     visible: true
 }
 if badge.visible => echo badge.title
-assert(badge == tag.block(title: "Ready"))
+echo badge == tag.block(title: "Ready")
 ```
 
 The parser translates `tag { title: "Ready" }` to `tag.block(title: "Ready")`. The alias determines which direct import supplies the function. Renaming the alias changes the spelling of the block. The same rule lets [the providers library](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-providers) offer `environment { name: "stage", kind: "site", port: 9090 }` when imported as `environment`. Both `environment` and `block` remain ordinary identifiers.
@@ -234,7 +249,7 @@ let site = environment(name: "staging", kind: site) {
     run(entry: "web.kscript", port: 8081)
     check(path: "/up", every: 60)
 }
-assert(site.port == 8081 and site.health.every == 60)
+echo site.port == 8081 and site.health.every == 60
 ```
 
 For a selection block such as [routes](packages.md#text-routes), the library also exports three functions. Given a state type `S`, a handler value type `V` and a result type `R`, their signatures are `matches(self: S): bool`, `handle(self: S, value: V): R` and `finish(self: S): R`. These hook names and `block` are reserved for the protocol within this scope.

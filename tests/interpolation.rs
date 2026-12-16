@@ -25,7 +25,7 @@ fn parity(source: &str, expected: Result<&str, (&str, &str)>) {
     ));
     fs::create_dir(&path).unwrap();
     let dir = Fixture(path);
-    let script = dir.0.join("main.kscript");
+    let script = dir.0.join("main.test.kscript");
     let binary = dir.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
     fs::write(&script, source).unwrap();
     let cli = |command: &str, status: i32| {

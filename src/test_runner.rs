@@ -1,4 +1,4 @@
-//! Test discovery is a developer tool. Assertions are normal library exports.
+//! Test discovery is a developer tool. Discovery and the compiler use the same test suffix.
 use crate::{
     Result, compiler, modules,
     syntax::{E, Expr, S, Stmt},
@@ -35,7 +35,7 @@ fn discover(path: &Path, depth: usize, budget: &mut usize, files: &mut Vec<PathB
                 discover(&entry.path(), depth + 1, budget, files)?;
             }
         }
-    } else if meta.is_file() && path.to_str().is_some_and(|s| s.ends_with(".test.kscript")) {
+    } else if meta.is_file() && modules::is_test_source(path) {
         files.push(path.to_owned());
     }
     Ok(())

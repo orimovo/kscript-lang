@@ -97,7 +97,7 @@ The [original API extract](../examples/compatibility/framework/health/original/a
 let request = http.receive()
 let context = web.dispatch(routes, request)
 let reply = context->json('{"ok":true}')
-assert(http.respond(request, reply.status, reply.body, reply.contentType, reply.allow))
+if not http.respond(request, reply.status, reply.body, reply.contentType, reply.allow) => throw HttpWrite "Could not send response"
 ```
 
 The comparison checks the status, GET body, empty HEAD body, JSON content type, `X-Frame-Options: DENY` and `X-Content-Type-Options: nosniff`. It also checks 404 and 405. The extract omits the original application's other endpoints and configured API group. Its results cover neither CORS nor throttling, identity or storage.

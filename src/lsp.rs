@@ -130,6 +130,7 @@ fn range(source: &str, span: &Value) -> Value {
 }
 
 struct Document {
+    test_source: bool,
     version: i64,
     text: String,
     valid: bool,
@@ -138,8 +139,9 @@ struct Document {
 }
 
 impl Document {
-    fn new(version: i64, text: String) -> Self {
+    fn new(version: i64, text: String, test_source: bool) -> Self {
         Self {
+            test_source,
             version,
             text,
             valid: false,
@@ -149,7 +151,7 @@ impl Document {
     }
 
     fn check(&mut self) -> crate::Result<()> {
-        let module = modules::memory(&self.text)?;
+        let module = modules::memory_source(&self.text, self.test_source)?;
         if crate::host_call(&module) {
             frontend::parse(&self.text)?;
         } else {
@@ -177,12 +179,12 @@ impl Document {
             }
             text.replace_range(start..end, new);
         }
-        Some(Self::new(version, text))
+        Some(Self::new(version, text, self.test_source))
     }
 
     fn complete(&self, server: &Server, uri: &str, position: &Value) -> Option<Value> {
         let at = offset(&self.text, position)?;
-        let answer = editor::complete_with(&self.text, at, |tree| {
+        let answer = editor::complete_with(&self.text, at, self.test_source, |tree| {
             let graph = server.graph(uri, uri, &self.text, tree)?;
             compiler::signatures(&graph).ok()?;
             Some(graph)
@@ -271,7 +273,14 @@ impl Server {
             "textDocument/didOpen"
                 if self.documents.len() < 64 && !self.documents.contains_key(uri) =>
             {
-                Document::new(version, doc["text"].as_str()?.into())
+                Document::new(
+                    version,
+                    doc["text"].as_str()?.into(),
+                    uri.strip_prefix("file:").is_some_and(|file| {
+                        let path = file.split_once(['?', '#']).map_or(file, |(path, _)| path);
+                        modules::is_test_source(std::path::Path::new(path))
+                    }),
+                )
             }
             "textDocument/didChange" => self
                 .documents
@@ -283,7 +292,8 @@ impl Server {
             document.issue = e.clone();
             if e["code"] == "KS_SYNTAX"
                 && let Some(last) = analysis::prefix(&document.text).last()
-                && let Ok(module) = modules::memory(&document.text[..last.end])
+                && let Ok(module) =
+                    modules::memory_source(&document.text[..last.end], document.test_source)
             {
                 // Preserve types for earlier expressions while typing an
                 // unfinished call, without clearing the actual diagnostic.

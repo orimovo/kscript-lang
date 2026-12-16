@@ -5,5 +5,5 @@ for i in 0..100000 {
     if i % 2 == 0 => continue
     total += row.values[0]
 }
-assert(total == 2500000000)
+if total != 2500000000 => throw Benchmark "Unexpected total"
 echo total

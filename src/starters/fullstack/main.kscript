@@ -4,5 +4,5 @@ import "./routes/web.kscript" as routes
 fn main() {
     let request = http.receive()
     let response = routes.dispatch(request)
-    assert(http.respond(request, response.status, response.body, response.contentType, response.allow))
+    if not http.respond(request, response.status, response.body, response.contentType, response.allow) => throw Network "Failed to send response"
 }

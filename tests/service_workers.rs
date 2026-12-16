@@ -64,9 +64,9 @@ fn two_workers_share_one_listener_and_isolate_requests_on_both_backends() {
 import "kscript/http" as http
 import "kscript/io" as io
 let req = http.receive()
-if req.path == "/write" { assert(io.writeText("bad", "x")) }
-if req.path == "/fail" { assert(false) }
-assert(http.respond(req, req.status, io.readText("name.txt") + req.path + req.body))
+if req.path == "/write" { if not io.writeText("bad", "x") => throw Write "Write failed" }
+if req.path == "/fail" { throw Request "Deliberate failure" }
+if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.body) => throw Response "Send failed"
 "#,
     )
     .unwrap();
@@ -136,7 +136,7 @@ assert(http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
             address,
             "POST /first HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\na",
         );
-        for (path, code) in [("write", "KS_GRANT"), ("fail", "KS_ASSERT")] {
+        for (path, code) in [("write", "KS_GRANT"), ("fail", "KS_THROW")] {
             let _request = send(
                 address,
                 &format!("GET /{path} HTTP/1.1\r\nHost: local\r\n\r\n"),

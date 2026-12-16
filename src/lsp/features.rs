@@ -303,7 +303,7 @@ impl Analysis<'_> {
         if picked.len() > MAX_BYTES {
             return None;
         }
-        let mut doc = super::Document::new(self.doc.version, picked);
+        let mut doc = super::Document::new(self.doc.version, picked, self.doc.test_source);
         let _ = doc.check();
         let next = Analysis::new(&doc);
         let at = r.start + text.find(|c: char| c.is_alphabetic() || c == '_')?;

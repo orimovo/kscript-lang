@@ -91,7 +91,7 @@ fn serve_checks_locks_and_grants_before_listening() {
         .output()
         .unwrap();
     assert!(create.status.success(), "{create:?}");
-    // Exercise startup without accepting a connection, even on a failed assertion.
+    // Exercise startup without accepting a connection, even on a startup failure.
     let script = root.join("web.kscript");
     let source = fs::read_to_string(&script).unwrap();
     let imports = source
@@ -101,7 +101,7 @@ fn serve_checks_locks_and_grants_before_listening() {
         .join("\n");
     fs::write(
         &script,
-        format!("{imports}\necho io.readText(\"name.txt\")\nassert(false)"),
+        format!("{imports}\necho io.readText(\"name.txt\")\nthrow Startup 'Startup failed'"),
     )
     .unwrap();
     let denied = |flags: &[&str], code| {
@@ -122,7 +122,7 @@ fn serve_checks_locks_and_grants_before_listening() {
         );
     };
     denied(&["--locked"], "KS_GRANT");
-    denied(&["--read", "data", "--locked"], "KS_ASSERT");
+    denied(&["--read", "data", "--locked"], "KS_THROW");
     for flags in [
         &["--port", "65536"][..],
         &["--port", "0", "--listen", "127.0.0.1:0"],
@@ -145,7 +145,7 @@ fn serve_checks_locks_and_grants_before_listening() {
     fs::write(
         root.join("main.kscript"),
         r#"import "kscript/io" as io
-assert(io.writeText("unrelated", "x"))"#,
+if not io.writeText("unrelated", "x") => throw Write "Failed to write file""#,
     )
     .unwrap();
     denied(&["--write", "data"], "KS_SERVE");

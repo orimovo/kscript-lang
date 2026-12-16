@@ -2,9 +2,9 @@ import "kscript/http" as http
 
 let req = http.receive()
 if req.status != 200 {
-    assert(http.respond(req, req.status))
+    if not http.respond(req, req.status) => throw Network "Failed to send response"
 } else if req.method == http.Method.GET and req.path == "/health" {
-    assert(http.respond(req, 200, "ok"))
+    if not http.respond(req, 200, "ok") => throw Network "Failed to send response"
 } else {
-    assert(http.respond(req, 404))
+    if not http.respond(req, 404) => throw Network "Failed to send response"
 }

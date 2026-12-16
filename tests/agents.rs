@@ -73,7 +73,10 @@ mod developer {
                 "kscript.json",
                 r#"{"schemaVersion":1,"app":{"main":"start.kscript"}}"#,
             );
-            app.write("start.kscript", "fn main() { assert(false) }");
+            app.write(
+                "start.kscript",
+                "fn main() { throw Unexpected 'Entry executed' }",
+            );
             app
         }
         fn write(&self, file: &str, text: &str) {
@@ -205,7 +208,7 @@ mod developer {
         p.write("kscript.json", r#"{"schemaVersion":1,"app":{"main":"start.kscript"},"dependencies":{"sample/store":{"path":"vendor/store"}}}"#);
         p.write(
             "start.kscript",
-            "import './model.kscript' as model\nfn main() { assert(false) }",
+            "import './model.kscript' as model\nfn main() { throw Unexpected 'Entry executed' }",
         );
         p.write("model.kscript", "import 'sample/store' as store\nexport fn count(): int => store.total()\nfn hidden() => 4");
         p.write("vendor/store/kscript.json", r#"{"schemaVersion":1,"name":"sample/store","version":"1.0.0","kind":"library","exports":{".":"src/index.kscript"},"parts":["src/types.kscript"]}"#);

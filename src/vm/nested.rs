@@ -384,7 +384,7 @@ mod tests {
             let src = format!(
                 "type Identifier with [int] {{ min: 1\nmax: 40000\nnot: [78] }}\nvar sum = 0\nfor i in 0..200 {{ {body}\nfor j in 0..8 {{ let term = a\nassert(term != 150)\nsum += term + j }} }}\necho sum"
             );
-            let module = crate::modules::memory(&src).unwrap();
+            let module = crate::modules::memory_source(&src, true).unwrap();
             let program = crate::compiler::compile(&[module]).unwrap().program;
             let mut observed = String::new();
             let slow = program.run_to(&mut observed, Some(&mut |_, _, _, _| true));

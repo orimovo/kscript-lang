@@ -122,7 +122,7 @@ The application chooses what data enters a library. The [issue example](../examp
 
 ```kscript
 let ticket = issues.create(team: 7, id: 42, author: @Joan, title: "Fix export")
-assert(issues.read(ticket, viewerTeam: 9) == null)
+echo issues.read(ticket, viewerTeam: 9) == null
 ```
 
 `--audit` on the copy example emits a structured event with the operation, recursion flag, outcome and file count or failure code. It excludes paths. On `KS_CANCELLED` the host removes its newly created destination. Cleanup failure returns `KS_CLEANUP`. The [copy tests](../tests/copy.rs) check both backends and the [host test](../src/host.rs) interrupts a partially written file.

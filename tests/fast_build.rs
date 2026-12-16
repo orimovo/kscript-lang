@@ -29,7 +29,7 @@ impl Project {
         ));
         fs::create_dir(&dir).unwrap();
         let project = Self(dir);
-        project.write("main.kscript", source);
+        project.write("main.test.kscript", source);
         project
     }
 
@@ -42,7 +42,7 @@ impl Project {
         cmd.current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
             .env("PATH", "")
-            .args([action, "main.kscript"]);
+            .args([action, "main.test.kscript"]);
         cmd
     }
 
@@ -125,7 +125,7 @@ fn scalar_output_keeps_literal_values_and_reports_the_failing_echo() {
 
     // Both values fit individually. Their two newlines exceed the output budget.
     let line = format!("echo '{}'\n", "x".repeat(512 * 1024));
-    project.write("main.kscript", &line.repeat(2));
+    project.write("main.test.kscript", &line.repeat(2));
     let out = format!("too-long{EXE_SUFFIX}");
     project.invoke("build", &["--out", &out, "--fast", "--locked"], 0);
     project.verify(&out, Err("KS_RESOURCE_LIMIT (function 0, instruction 3)"));
@@ -180,14 +180,14 @@ echo cost.total(ship, row: {qty: 3, unit: "pc"})"#,
     assert!(!project.0.join(&second).exists());
     project.invoke("lock", &[], 0);
     project.write(
-        "main.kscript",
+        "main.test.kscript",
         "import './cost.kscript' as cost\necho cost.total(unknown: 1)",
     );
     let diagnostic = project.invoke("check", &["--locked"], 3);
     assert_eq!(request(&second)["diagnostics"][0], diagnostic);
     assert!(!project.0.join(&second).exists());
     project.write(
-        "main.kscript",
+        "main.test.kscript",
         r#"import './cost.kscript' as cost
 var n = 0
 for i in 1..6 {
@@ -202,7 +202,7 @@ echo n"#,
     project.verify(&second, Ok("33"));
 
     project.write(
-        "main.kscript",
+        "main.test.kscript",
         r#"import './cost.kscript' as cost
 echo "partial"
 let qty = 4
@@ -215,7 +215,7 @@ echo cost.total(ship, row: {qty: qty, unit: "pc"})"#,
     // Project files cannot substitute an archive for the built-in runtime.
     fs::write(project.0.join("libkscript_image.rlib"), b"damaged").unwrap();
     project.write(
-        "main.kscript",
+        "main.test.kscript",
         "import './cost.kscript' as cost\necho cost.total({qty: 3, unit: 'kg'})",
     );
     let repaired = format!("repaired{EXE_SUFFIX}");
@@ -305,7 +305,7 @@ fn default_developer_build_works_without_a_toolchain_or_the_sources() {
         let project = Project::new(&format!("let message = '{text}'\necho message"));
         let out = format!("standalone{EXE_SUFFIX}");
         project.invoke("build", &["--out", &out], 0);
-        fs::remove_file(project.0.join("main.kscript")).unwrap();
+        fs::remove_file(project.0.join("main.test.kscript")).unwrap();
         let run = Command::new(project.0.join(out))
             .env("PATH", "")
             .output()

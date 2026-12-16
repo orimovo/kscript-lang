@@ -18,7 +18,7 @@ export fn block(name: string, mode: Mode = editable, with: Trait = none, storage
 }
 
 export fn field(self: Schema, name: string, typeName: Kind): Schema {
-    assert(not self.columns->has(name))
+    if self.columns->has(name) => throw SchemaError "Duplicate column {name}"
     return {
         name: self.name,
         columns: self.columns->set(name, typeName),
@@ -35,8 +35,8 @@ export fn load(self: Schema, key: string, rows: map, cache: map): map {
     if cache->has(key) or not rows->has(key) { return cache }
     let row: map = rows[key]
     let primary = self->primaryKey()
-    assert(self.columns->has(primary))
-    assert(row[primary] == key)
+    if not self.columns->has(primary) => throw SchemaError "Unknown primary key {primary}"
+    if row->get(primary) != key => throw InvalidRow "Row does not match its key"
     self->onLazyLoad()
     return cache->set(key, row)
 }

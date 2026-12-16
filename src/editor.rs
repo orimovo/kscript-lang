@@ -872,12 +872,15 @@ fn shadowed(
 }
 
 pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Value> {
-    complete_with(s, pos, |tree| project(path, tree, dev))
+    complete_with(s, pos, modules::is_test_source(path), |tree| {
+        project(path, tree, dev)
+    })
 }
 
 pub(crate) fn complete_with(
     s: &str,
     pos: usize,
+    test_source: bool,
     project: impl Fn(&[Stmt]) -> Option<Vec<Module>>,
 ) -> crate::Result<Value> {
     let prefix = s.get(..pos).ok_or_else(crate::usage)?;
@@ -949,6 +952,19 @@ pub(crate) fn complete_with(
         for name in names {
             offer(&name, "");
         }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
+    if test_source
+        && !needle.is_empty()
+        && "assert".starts_with(needle)
+        && (tokens.is_empty()
+            || matches!(tokens.last(), Some(&";" | &"{"))
+            || prefix[..start]
+                .trim_end_matches([' ', '\t'])
+                .ends_with('\n')
+                && call_args(&tokens).is_none())
+    {
+        offer("assert", parens);
         return Ok(json!({"items":items,"start":start,"end":end}));
     }
     let mut label = None;

@@ -38,12 +38,12 @@ impl Script {
         ));
         fs::create_dir(&dir).unwrap();
         let script = Self(dir);
-        fs::write(script.0.join("main.kscript"), source).unwrap();
+        fs::write(script.0.join("main.test.kscript"), source).unwrap();
         script
     }
 
     fn invoke(&self, action: &str, args: &[&str], status: i32) -> Value {
-        let path = self.0.join("main.kscript");
+        let path = self.0.join("main.test.kscript");
         cli(&[&[action, path.to_str().unwrap()], args].concat(), status)
     }
 

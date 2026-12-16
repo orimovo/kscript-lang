@@ -24,7 +24,7 @@ impl Script {
         ));
         fs::create_dir(&dir).unwrap();
         let script = Script(dir);
-        script.write("main.kscript", source);
+        script.write("main.test.kscript", source);
         script
     }
 
@@ -35,7 +35,7 @@ impl Script {
     fn invoke(&self, action: &str, args: &[&str], status: i32) -> Value {
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .arg(action)
-            .arg(self.0.join("main.kscript"))
+            .arg(self.0.join("main.test.kscript"))
             .args(args)
             .output()
             .unwrap();
@@ -128,20 +128,20 @@ echo pair.length
 fn invalid_literals_point_to_the_value_in_utf8_bytes() {
     for literal in ["@ADMIN", r#"" @RoOt ""#, "@ab", "@abcdefghijklmnopqrstu"] {
         let script = Script::new(&format!("{USERNAME}// 🧭\nlet user: Username = {literal}"));
-        script.invalid_literal("main.kscript", literal);
+        script.invalid_literal("main.test.kscript", literal);
     }
     Script::new("type Login with [handle] { not: [@ADMIN] }\nlet name: Login = @admin")
-        .invalid_literal("main.kscript", "@admin");
+        .invalid_literal("main.test.kscript", "@admin");
     for literal in [r#""🦀""#, r#""a🦀b""#] {
         let script = Script::new(&format!(
             "type Pair with [string] {{ min: 2, max: 2 }}\nlet pair: Pair = {literal}"
         ));
-        script.invalid_literal("main.kscript", literal);
+        script.invalid_literal("main.test.kscript", literal);
     }
     Script::new("type CompanyId with [int] { min: 1 }\nlet id: CompanyId = 0")
-        .invalid_literal("main.kscript", "0");
+        .invalid_literal("main.test.kscript", "0");
     Script::new("type Seat with [int] { not: [8, 2, 7] }\nlet seat: Seat = 8")
-        .invalid_literal("main.kscript", "8");
+        .invalid_literal("main.test.kscript", "8");
 }
 
 #[test]
@@ -203,10 +203,13 @@ fn imported_calls_use_the_defining_modules_rules() {
         &LIBRARY.replace("id: CompanyId", "id: CompanyId = 101"),
     );
     script.parity(Ok("100\n101"));
-    script.write("main.kscript", &format!("{CALLER}echo billing.bill(9)"));
-    script.invalid_literal("main.kscript", "9");
     script.write(
-        "main.kscript",
+        "main.test.kscript",
+        &format!("{CALLER}echo billing.bill(9)"),
+    );
+    script.invalid_literal("main.test.kscript", "9");
+    script.write(
+        "main.test.kscript",
         r#"import "./billing.kscript" as billing
 let privateName: CompanyId = 100"#,
     );
@@ -468,7 +471,7 @@ fn constants_cannot_read_private_enums_and_unused_text_is_not_linked() {
         &format!("export const title = '{text}'\nexport const unused = 'skip me'"),
     );
     script.write(
-        "main.kscript",
+        "main.test.kscript",
         &format!(
             "import './lib.kscript' as lib\n{}",
             "echo lib.title\n".repeat(256)
@@ -481,7 +484,7 @@ fn constants_cannot_read_private_enums_and_unused_text_is_not_linked() {
 #[test]
 fn one_of_checks_literals_and_dynamic_values_on_both_backends() {
     Script::new("type Seat with [int] { oneOf: [1, 3] }\nlet seat: Seat = 2")
-        .invalid_literal("main.kscript", "2");
+        .invalid_literal("main.test.kscript", "2");
     Script::new("type User with [handle] { oneOf: [@ADMIN] }\nlet user: User = @admin\necho user")
         .parity(Ok("@admin"));
     let mode = r#"type Mode with [string] { oneOf: ["read", "write"] }

@@ -1,0 +1,5 @@
+// Both ticket views and notification workers supply a trusted team ID.
+export interface Policy { name: string }
+
+export fn block(name: string): Policy => {name: name}
+export fn requiredAllowed(self: Policy, team: int): bool => false

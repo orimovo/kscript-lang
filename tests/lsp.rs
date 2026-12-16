@@ -247,7 +247,7 @@ mod protocol {
             2,
             json!([
                 {"range":edit["range"],"text":edit["newText"]},
-                {"range":span(1,27,27),"text":"; assert(false)"}
+                {"range":span(1,27,27),"text":"; echo false"}
             ]),
         ));
         assert_eq!(
@@ -283,7 +283,7 @@ mod protocol {
             (
                 "untitled:third",
                 "echo 'no output'; assert(false)",
-                Value::Null,
+                json!("KS_TEST_ONLY"),
             ),
         ] {
             client.send(json!({"method":"textDocument/didOpen","params":{
@@ -602,6 +602,63 @@ mod protocol {
                 .starts_with("string->replace(")
         );
         c.finish();
+    }
+
+    #[test]
+    fn assertions_follow_the_file_across_edits_and_isolated_buffers() {
+        let Some(mut client) = Client::editor() else {
+            return;
+        };
+        let source = "echo '🧭'; assert(true)";
+        for (uri, test) in [
+            ("file:///tmp/check.test.kscript", true),
+            ("file:///tests/check.kscript", false),
+            ("untitled:check.test.kscript", false),
+            ("file:///tmp/main.kscript?name=.test.kscript", false),
+            ("file:///tmp/main.kscript#.test.kscript", false),
+            ("file:///tmp/math.test.kscript#case", true),
+            ("file:///tmp/a.test.kscript/entry.kscript", false),
+        ] {
+            let diagnostics = client.open(uri, source);
+            if test {
+                assert_eq!(diagnostics, json!([]));
+            } else {
+                assert_eq!(diagnostics[0]["code"], "KS_TEST_ONLY");
+                assert_eq!(diagnostics[0]["range"], span(0, 11, 23));
+            }
+            let items = client.request("textDocument/completion", point(uri, 0, 14));
+            let suggestion = items["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["label"] == "assert");
+            assert_eq!(suggestion.is_some(), test, "{uri}: {items}");
+            if let Some(item) = suggestion {
+                assert_eq!(item["textEdit"]["range"], span(0, 11, 17));
+                assert_eq!(item["detail"], "assert(condition: bool)");
+            }
+            let help = client.request("textDocument/signatureHelp", point(uri, 0, 18));
+            assert_eq!(!help.is_null(), test, "{uri}: {help}");
+            let hover = client.request("textDocument/hover", point(uri, 0, 13));
+            assert!(
+                hover.to_string().contains(".test.kscript"),
+                "{uri}: {hover}"
+            );
+            client.send(json!({"method":"textDocument/didChange","params":{
+                "textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":"let check = fn() { assert(false) }"}]
+            }}));
+            let edited = client.read();
+            assert_eq!(
+                edited["params"]["diagnostics"][0]["code"],
+                if test {
+                    Value::Null
+                } else {
+                    json!("KS_TEST_ONLY")
+                },
+                "{edited}"
+            );
+        }
+        client.finish();
     }
 
     #[test]

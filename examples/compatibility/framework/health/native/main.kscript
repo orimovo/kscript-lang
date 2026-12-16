@@ -9,4 +9,4 @@ let request = http.receive()
 let context = web.dispatch(routes, request)
 // The HTTP adapter sets X-Frame-Options and X-Content-Type-Options.
 let reply = context->json('{"ok":true}')
-assert(http.respond(request, reply.status, reply.body, reply.contentType, reply.allow))
+if not http.respond(request, reply.status, reply.body, reply.contentType, reply.allow) => throw Network "Failed to send response"

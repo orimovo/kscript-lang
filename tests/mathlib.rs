@@ -79,20 +79,25 @@ fn locked_example_matches_original_outputs_including_large_factorial_digits() {
 fn operands_truncate_towards_zero_and_safe_limits_are_inclusive() {
     let app = App::new();
     app.caller(
-        r#"assert(integers.gcd(-9007199254740991, 9007199254740990) == 1)
-assert(integers.gcd(0, -9007199254740991) == 9007199254740991)
-assert(integers.lcm(-9007199254740991, 1) == 9007199254740991)
-assert(integers.lcm(-0.9, 13) == 0)
-assert(integers.lcm(12.9, -18.4) == 36)
-assert(integers.lcm(0, 0) == 0)
-assert(integers.factorial(-0.9) == 1)
-assert(integers.factorial(1.8) == 1)
-assert(integers.factorial(20.9) == 2432902008176640000)
+        r#"echo integers.gcd(-9007199254740991, 9007199254740990)
+echo integers.gcd(0, -9007199254740991)
+echo integers.lcm(-9007199254740991, 1)
+echo integers.lcm(-0.9, 13)
+echo integers.lcm(12.9, -18.4)
+echo integers.lcm(0, 0)
+echo integers.factorial(-0.9)
+echo integers.factorial(1.8)
+echo integers.factorial(20.9)
 for n in 0..=20 {
-    assert(integers.factorial(n)->toString() == integers.factorialText(n))
+    echo integers.factorial(n)->toString() == integers.factorialText(n)
 }"#,
     );
-    app.invoke("run", &[], 0);
+    let output = app.invoke("run", &[], 0);
+    let expected = format!(
+        "1\n9007199254740991\n9007199254740991\n0\n36\n0\n1\n1\n2432902008176640000{}",
+        "\ntrue".repeat(21)
+    );
+    assert_eq!(output["result"]["output"], expected);
 }
 
 #[test]
@@ -109,7 +114,7 @@ fn argument_failures_reject_invalid_operands_even_when_the_other_is_zero() {
     ] {
         app.caller(&format!("echo integers.{call}"));
         let vm = app.invoke("run", &[], 3);
-        assert_eq!(vm["diagnostics"][0]["code"], "KS_ASSERT", "{call}: {vm}");
+        assert_eq!(vm["diagnostics"][0]["code"], "KS_THROW", "{call}: {vm}");
     }
 }
 
@@ -118,10 +123,10 @@ fn numeric_factorial_fails_before_overflow_on_both_backends() {
     let app = App::new();
     app.caller("echo integers.factorial(21)");
     let vm = app.invoke("run", &[], 3);
-    assert_eq!(vm["diagnostics"][0]["code"], "KS_ASSERT");
+    assert_eq!(vm["diagnostics"][0]["code"], "KS_THROW");
     let native = app.native();
     assert_eq!(native.status.code(), Some(3), "{native:?}");
-    assert!(native.stderr.starts_with(b"KS_ASSERT "));
+    assert!(native.stderr.starts_with(b"KS_THROW "));
     assert!(native.stdout.is_empty());
 }
 

@@ -24,7 +24,7 @@ The [original tests](https://github.com/orimovo/kscript/blob/6e7ff4127702ed66397
 
 - `gcd` and `lcm` return nonnegative, integer-valued floats. Each operand and the result must be within ±9,007,199,254,740,991. Both functions validate both operands even when one is zero.
 - `factorial` returns an exact signed 64-bit integer for 0 through 20. The original supports arbitrary-precision results through 170. Use `factorialText` for exact decimal digits from 0 through 170. Keep calculations that need larger numeric results on the original engine.
-- Invalid ranges and excessive LCM results produce `KS_ASSERT` in place of `Argument`. Invalid text arguments produce `KS_TYPE` in place of `Type`. All six original failures exit with code 3.
+- Invalid ranges and excessive LCM results throw `Argument` and report `KS_THROW` if uncaught. Invalid text arguments produce `KS_TYPE` in place of `Type`. All six original failures exit with code 3.
 
 ## Reproduce the expected output
 

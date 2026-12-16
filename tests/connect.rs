@@ -35,12 +35,12 @@ impl Project {
         command
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
-            .args([action, "main.kscript"]);
+            .args([action, "main.test.kscript"]);
         command
     }
 
     fn rejected(&self, source: &str, expected: &str) {
-        self.write("main.kscript", source);
+        self.write("main.test.kscript", source);
         let output = self.cli("check").output().unwrap();
         assert_eq!(output.status.code(), Some(3), "{output:?}");
         let body: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -92,8 +92,13 @@ fn locked_vm_and_native_enforce_framing_limits_and_grants() {
     };
 
     let project = Project::new();
+    project.rejected(
+        r#"import "kscript/redis" as redis
+echo redis.set("x", "v", ttlSeconds: -1)"#,
+        "KS_REFINEMENT",
+    );
     project.write(
-        "main.kscript",
+        "main.test.kscript",
         r#"import "kscript/net" as net
 import "kscript/redis" as redis
 import "kscript/io" as io
@@ -116,7 +121,10 @@ if mode == "ok" {
     assert(redis.increment("n") == -1)
     echo "ok"
 } else if mode == "line" { echo net.line("hello\nother") }
-else if mode == "ttl" { echo redis.set("x", "v", ttlSeconds: -1) }
+else if mode == "ttl" {
+    let ttl = -1
+    echo redis.set("x", "v", ttlSeconds: ttl)
+}
 else if mode == "delimiter" { echo net.exchange("", "é"->repeat(33)) }
 else if mode == "frame" { echo net.exchange("x", "\r\n") }
 else if mode == "raw" { echo net.exchange("x") }
@@ -234,8 +242,8 @@ else { echo redis.get("x") }
         &|| {},
     );
     run("raw", &[grant, grant].concat(), Some("KS_GRANT"), &|| {});
-    run("line", &grant, Some("KS_ASSERT"), &|| {});
-    run("ttl", &grant, Some("KS_ASSERT"), &|| {});
+    run("line", &grant, Some("KS_THROW"), &|| {});
+    run("ttl", &grant, Some("KS_REFINEMENT"), &|| {});
     run("delimiter", &grant, Some("KS_VALUE_LIMIT"), &|| {});
 
     let get = "*2\r\n$3\r\nGET\r\n$1\r\nx\r\n";
@@ -274,16 +282,16 @@ else { echo redis.get("x") }
     run("raw", &grant, Some("KS_VALUE_LIMIT"), &|| {
         accept("x", &vec![b'x'; (1 << 20) + 1]);
     });
-    run("get", &grant, Some("KS_ASSERT"), &|| {
+    run("get", &grant, Some("KS_THROW"), &|| {
         resp(get, "$1\r\né");
     });
-    run("get", &grant, Some("KS_ASSERT"), &|| {
+    run("get", &grant, Some("KS_THROW"), &|| {
         resp(get, "-ERR failure");
     });
-    run("get", &grant, Some("KS_ASSERT"), &|| {
+    run("get", &grant, Some("KS_THROW"), &|| {
         accept(&format!("{get}*1\r\n$4\r\nQUIT\r\n"), b"$-1\r\n");
     });
-    run("incr", &grant, Some("KS_ASSERT"), &|| {
+    run("incr", &grant, Some("KS_THROW"), &|| {
         resp(incr, ":1.0");
     });
 }

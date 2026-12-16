@@ -68,7 +68,7 @@ fn testAnnualPrice() {
 }
 ```
 
-Run `kscript test`. The test runner discovers files ending in `.test.kscript` and invokes zero-argument functions whose names start with `test` followed by an uppercase letter or underscore.
+Run `kscript test`. The [assertion rule](language.md#test-assertions) applies to the file containing the call. The test runner discovers files ending in `.test.kscript` and invokes zero-argument functions whose names start with `test` followed by an uppercase letter or underscore.
 
 ## Build for the current machine
 

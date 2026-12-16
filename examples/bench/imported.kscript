@@ -3,5 +3,5 @@ var total = 0
 for i in 0..100000 {
     total += math.square(i)
 }
-assert(total == 333328333350000)
+if total != 333328333350000 => throw Benchmark "Unexpected total"
 echo total

@@ -7,7 +7,7 @@ use std::{fs, process::Command};
 fn reductions_and_checked_remainder_match_vm() {
     let temp = std::env::temp_dir().join(format!("ks-native-text-{}", std::process::id()));
     fs::create_dir(&temp).unwrap();
-    let source = temp.join("case.kscript");
+    let source = temp.join("case.test.kscript");
     let cli = env!("CARGO_BIN_EXE_kscript");
     let nested = r#"type User with [handle] {
   min: 2

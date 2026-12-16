@@ -23,7 +23,7 @@ let key: hex = "0x00ff"
 let label: slug = "order-by-id"
 let port: port = 443
 let address: mac = "001a.2B3C.4d5e"
-assert(visitor in subnet)
+echo visitor in subnet
 echo release->bump("patch")
 echo key->toNumber()
 echo label.words->join(" ")
@@ -100,7 +100,7 @@ The first two commands expose the same normalised descriptors. The [tests](../te
 
 ```kscript
 let id: uuid = "3F2A8C1E9B7D4C2A8E1F0A9B8C7D6E5F"
-assert(id.version == 4)
+echo id.version == 4
 echo id->toString()
 ```
 

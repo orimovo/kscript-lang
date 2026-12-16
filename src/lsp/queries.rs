@@ -32,7 +32,7 @@ pub(super) fn documentation() -> Vec<Value> {
     let mut items = vec![entry(
         "assert",
         "assert(condition: bool)",
-        "Requires the condition to be true.",
+        "Available only in .test.kscript files. Fails the test with KS_ASSERT if the condition is false.",
     )];
     items[0]["parameters"] = json!(["condition: bool"]);
     for &name in TYPES {
@@ -197,6 +197,9 @@ impl Analysis<'_> {
             return Value::Null;
         };
         let name = self.qualified(&call, at);
+        if name == "assert" && !self.doc.test_source {
+            return Value::Null;
+        }
         let mut active = call.position;
         let mut signatures = Vec::new();
         if let Some(&id) = self.functions.get(&name) {
@@ -352,6 +355,16 @@ impl Analysis<'_> {
                 } else {
                     detail = rich_item(label, category, &key, "");
                 }
+            } else if name == "assert"
+                && self.doc.test_source
+                && let Some(d) = docs.iter().find(|d| d["name"] == name)
+            {
+                detail = rich_item(
+                    label,
+                    "function",
+                    d["signature"].as_str().unwrap(),
+                    d["description"].as_str().unwrap(),
+                );
             } else if let Some(p) = function.and_then(|f| {
                 f.parameters
                     .iter()
@@ -436,7 +449,7 @@ impl Analysis<'_> {
         if text.len() > MAX_BYTES {
             return None;
         }
-        let mut doc = Document::new(self.doc.version, text);
+        let mut doc = Document::new(self.doc.version, text, self.doc.test_source);
         if !project {
             doc.check().ok()?;
         }

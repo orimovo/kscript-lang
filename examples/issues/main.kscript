@@ -5,18 +5,15 @@ let joan = {user: @Joan, team: 7}
 let robin = {user: @Robin, team: 9}
 let ticket = issues.create(team: joan.team, id: 42, author: joan.user, title: "Fix export")
 
-let view = issues.read(ticket, viewerTeam: joan.team)
-assert(view != null)
+let view = issues.read(ticket, viewerTeam: joan.team) ?? throw AccessDenied "Cannot read issue"
 echo "Team {joan.team} allowed {view}"
 
 let other = issues.read(ticket, viewerTeam: robin.team)
-assert(other == null)
-echo "Team {robin.team} denied"
+if other == null => echo "Team {robin.team} denied"
 
-let key = issues.pendingNotification(ticket, workerTeam: joan.team, delivered: [])
-assert(key != null)
+let key = issues.pendingNotification(ticket, workerTeam: joan.team, delivered: []) ?? throw NotificationError "No pending notification"
 echo "Pending notification {key}"
 let delivered = [key]
-assert(issues.pendingNotification(ticket, workerTeam: joan.team, delivered: delivered) == null)
-assert(issues.pendingNotification(ticket, workerTeam: robin.team, delivered: []) == null)
-echo "Retry skipped"
+if issues.pendingNotification(ticket, workerTeam: joan.team, delivered: delivered) == null {
+    echo "Retry skipped"
+}

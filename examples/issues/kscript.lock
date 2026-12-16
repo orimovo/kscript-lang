@@ -12,13 +12,24 @@
       }
     },
     "packages/issues/src/index.kscript": {
+      "imports": {
+        "policy": "packages/issues/src/policy.kscript"
+      },
+      "manifest": {
+        "name": "acme/issues",
+        "sha256": "020e5407a6212c99bc25f1438a0432f248fbb9c734091302c18580357d966a86",
+        "version": "1.0.0"
+      },
+      "sha256": "b18ac5136fa19b51e583aeae97813f5b4f21f82ce8b79f5363a3503d2e90031b"
+    },
+    "packages/issues/src/policy.kscript": {
       "imports": {},
       "manifest": {
         "name": "acme/issues",
         "sha256": "020e5407a6212c99bc25f1438a0432f248fbb9c734091302c18580357d966a86",
         "version": "1.0.0"
       },
-      "sha256": "ab082b42aaad4186721c94a5d113adcc97abd0438c3de3cb3edbcb7c1357e48e"
+      "sha256": "416b72def6f3f891ba87a4a705d51311db81cc489c4c435a832700770f98b4bf"
     }
   },
   "schemaVersion": 1

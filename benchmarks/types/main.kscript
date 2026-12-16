@@ -20,7 +20,7 @@ for i in 0..10000 {
     let user: Username = raw
     for j in 0..10 {
         let name = user.name
-        assert(name == expected[index])
+        if name != expected[index] => throw Benchmark "Unexpected normalized name"
         total += company + name.length + j
     }
 }

@@ -1,0 +1,7 @@
+let address: email = " Jo@EXAMPLE.com "
+let words = "  Tea,  coffee and milk  "->squish()->words()
+let settings = { pageSize: 2, alerts: false }
+let updated = settings->merge({ pageSize: 3 })->set("owner", address.local)
+let pages = words->chunk(updated->get("pageSize", 10))
+assert(settings.pageSize == 2 and not settings->has("owner"))
+assert(pages->flatten() == words)

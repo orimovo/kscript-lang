@@ -35,7 +35,7 @@ impl Project {
             r#"import "./last.kscript" as zeta
 import "./long.kscript" as alpha
 import "./first.kscript" as beta
-assert(false)"#,
+throw Unexpected 'Entry executed'"#,
         );
         write("long.kscript", r#"import "./first.kscript" as first"#);
         for path in ["first.kscript", "last.kscript"] {
