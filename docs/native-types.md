@@ -120,13 +120,28 @@ Replace duplicated runtime and tooling rules with a versioned type descriptor mo
 
 ## Compatibility fixtures
 
+Every type in this table is implemented. `kscript describe` lists it under `types`.
+
 | Family | Required cases |
 | --- | --- |
-| email, handle, uuid, regex | Domain case, preserved local part, handle normalisation, malformed identifiers, regex flags and bounded execution |
-| password | Explicit reveal only, redacted logging, debugger previews, traces, serialisation and validation errors |
-| url, domain, ip, cidr, mac | Canonical round trips, IPv4 and IPv6, malformed ranges, equality and hashing |
-| filePath, slashPath, slug, semver, mime, hex, base64 | Platform separators, encoding failures and representation stability |
-| money, decimal, date, duration, color, country | Minor units, rounding, overflow, directed exchange rates, time boundaries and normalisation |
+| email, handle, uuid | Domain case, preserved local part, handle normalisation and malformed identifiers |
+| ip, cidr, mac | Canonical round trips, IPv4 and IPv6, malformed ranges, equality and hashing |
+| filePath, slug, semver, hex | Platform separators, encoding failures and representation stability |
+| money, duration, port | Minor units, rounding, overflow, directed exchange rates, time boundaries and normalisation |
+
+## Planned types
+
+None of these exists yet. A binding such as `let d: date = "2026-01-01"` fails with `KS_TYPE`. Keep them out of examples until `kscript describe` reports them. The [language tests](../tests/language.rs) check both rules.
+
+| Type | Required cases |
+| --- | --- |
+| `regex` | Flags and bounded execution |
+| `password` | Explicit reveal only, redacted logging, debugger previews, traces, serialisation and validation errors |
+| `url`, `domain` | Canonical round trips, equality and hashing |
+| `slashPath`, `mime`, `base64` | Platform separators, encoding failures and representation stability |
+| `decimal` | Rounding and overflow |
+| `date`, `datetime` | Time boundaries and normalisation |
+| `color`, `country` | Normalisation and packed representation |
 
 The following extended validator remains a design example.
 

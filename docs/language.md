@@ -53,6 +53,17 @@ A dot reads a property. An arrow calls a method. Retain shorthand callbacks such
 
 Use lower camelCase for bindings, constants, labels, enum values, methods and functions. Use PascalCase for declared types, enums and components. Preserve external spellings for JSON, environment keys, database columns and public protocols. Keep `.kscript` readable. Evaluate `.ks` as an additional extension after checking editor and OS conflicts.
 
+| Name | Rule | Diagnostic |
+| --- | --- | --- |
+| `type`, `class`, `enum` or `interface` name | Starts with a capital letter, since [`catch`](#exceptions) reads a capitalised word as a type | `KS_NAMING` error |
+| Type name with `_` | PascalCase | `KS_NAMING` warning |
+| `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
+| Import aliases, map keys, record and interface fields, named arguments and library block hooks | External spellings keep their form | None |
+
+`kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows errors today. Showing warnings there needs a [kscript-lsp](https://github.com/orimovo/kscript-libraries) release that reads them.
+
+A known [currency code](../src/syntax.rs) followed by a digit is a money literal, such as `GBP5`. A binding, function, constant, type or import alias with that spelling fails with `KS_DUPLICATE`. Other words of three capitals and a digit, such as `MAX1`, `UTF8`, `ISO8601` and `SHA1`, are ordinary names.
+
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Decide collection mutation separately. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
 ## Calls are a language feature
@@ -63,7 +74,7 @@ Preserve the [existing binder semantics](https://github.com/orimovo/kscript/blob
 fn copy(to: filePath, recursive?: bool, overwrite: bool = false)
 fn updateUser(add|remove: User)
 fn findUser(id: int | email: email | username: handle)
-fn schedule(task: Task, (at: datetime | after: duration)?)
+fn schedule(task: Task, (at: int | after: duration)?)
 fn send(to: email, (text: string | template: Template), now|later?: bool)
 ```
 
@@ -74,7 +85,7 @@ fn send(to: email, (text: string | template: Template), now|later?: bool)
 | `overwrite: bool = false` | Apply the default only when omitted. |
 | `add\|remove: User` | Exactly one named choice of the same type. |
 | `id: int \| email: email` | Exactly one named choice with different types. Parenthesise alongside other parameters. |
-| `at\|after?: date` or `(at: datetime \| after: duration)?` | Zero or one named choice. |
+| `at\|after?: duration` or `(at: int \| after: duration)?` | Zero or one named choice. |
 | `id: int\|uuid` | One parameter accepting a union of value types. |
 
 A group has no per-member defaults. Preserve the current rule that null or false counts as absent **within a group** and missing members are null in the body. Check dynamic cardinality at runtime. A native type's `oneOf` restricts values and is separate from these parameter groups.
@@ -114,7 +125,7 @@ echo mode() == Process.site
 
 ## Single-line bodies
 
-With `=>`, a function returns its expression or executes one statement such as `echo`. For `if`, `else`, `for` and `while`, the arrow introduces one statement. Write `return` explicitly when leaving a function from an `if`. Keep the arrow and the start of the body on the same line as the header. Use braces for multiple statements.
+With `=>`, a function returns its expression or executes one statement such as `echo`. A `catch => value` attached to a function, method or type follows the same rule and returns the value. In a `try` statement it is one statement. For `if`, `else`, `for` and `while`, the arrow introduces one statement. Write `return` explicitly when leaving a function from an `if`. Keep the arrow and the start of the body on the same line as the header. Use braces for multiple statements.
 
 ```kscript
 fn square(n: int): int => n * n
@@ -127,7 +138,7 @@ for n in 0..10 {
 
 ## Exceptions
 
-A `catch` can select a failure by type and bind it with `as`. Use `cause` to preserve the original failure when reporting a more specific one. A bare `throw` in a handler rethrows the caught failure. A `finally` block runs on the way out, including on `return`, `break` and `continue`.
+A `catch` can select a failure by type and bind it with `as`. A capitalised word filters by type, so `catch Custom { }` handles only `Custom`. A lowercase word binds every failure under that name, so `catch failure { }` handles all of them. `kscript check` reports `KS_CATCH` when a lowercase word matches a thrown or declared type apart from case, such as `catch custom` for `Custom`. `throw` always needs the capitalised type. Use `cause` to preserve the original failure when reporting a more specific one. A bare `throw` in a handler rethrows the caught failure. A `finally` block runs on the way out, including on `return`, `break` and `continue`.
 
 ```kscript
 fn age(text: string): int {
@@ -160,7 +171,36 @@ fn reserve(count: Seats, available: int): int {
 }
 ```
 
-Host permission failures, limits and assertions remain fatal. A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block.
+A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block.
+
+```kscript
+fn risky(): int { throw Custom "failed" }
+fn f() => risky()
+catch => 1
+echo f()
+```
+
+The output is `1`. The function-level handler returns its value.
+
+### Fatal failures
+
+Only two failures are catchable: a `throw` with text `type` and `message`, and `KS_TYPE` from a method call such as `"x"->toInt()`, caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+
+| Area | Fatal codes |
+| --- | --- |
+| Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
+| Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
+| Values | `KS_TYPE` outside a method call, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT` |
+| Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
+| Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
+| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
+
+**Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.
+
+### Local limits
+
+A function, method or script can hold 4,096 local slots live at once. Slots of a block's locals are reused when the block ends, so 4,097 `let` statements in separate blocks compile. 4,097 bindings live in one scope fail with `KS_LIMIT`. Parameters, loop counters and handler state count as live slots.
 
 ### Local functions and type-level handlers
 

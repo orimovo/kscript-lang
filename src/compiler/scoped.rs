@@ -409,7 +409,6 @@ impl Compiler<'_, '_> {
             function: None,
             scopes: vec![HashMap::new(), HashMap::new()],
             live: 0,
-            allocated: 0,
             body: Body {
                 slots: 0,
                 ops: vec![],

@@ -269,6 +269,18 @@ mod protocol {
     }
 
     #[test]
+    fn a_lowercase_type_name_is_an_editor_error() {
+        let mut client = Client::start();
+        client.initialize();
+        let diagnostics = client.open("untitled:types.kscript", "type user { name: string }");
+        let issue = &diagnostics[0];
+        assert_eq!(issue["code"], "KS_NAMING");
+        assert_eq!(issue["range"], span(0, 5, 9));
+        assert_eq!(issue["severity"], 1);
+        client.finish();
+    }
+
+    #[test]
     fn an_edit_past_the_line_end_applies_at_the_line_end() {
         let mut client = Client::start();
         client.initialize();

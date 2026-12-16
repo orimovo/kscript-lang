@@ -47,7 +47,15 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         "make" if value["files"].is_array() || value["templates"].is_array() => {
             crate::make::display(value)
         }
-        "check" => println!("Checked  {}   No errors", file()),
+        "check" => {
+            for warning in value["diagnostics"].as_array().into_iter().flatten() {
+                let text = |key: &str| warning[key].as_str().map(clean).unwrap_or_default();
+                let at = warning["start"].as_u64().unwrap_or_default();
+                println!("Warning  {}  {}", text("code"), text("message"));
+                println!("  {} (byte {at})", text("file"));
+            }
+            println!("Checked  {}   No errors", file())
+        }
         "build" => println!("Built  {}", field("executable")),
         "lock" => println!("Locked dependencies for {}", file()),
         "make" if value["name"].is_string() => println!(
