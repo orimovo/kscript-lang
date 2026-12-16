@@ -10,7 +10,7 @@ test "$GITHUB_REF" = refs/heads/main
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 if [[ -n ${CANDIDATE:-} ]]; then
     [[ $CANDIDATE =~ ^[0-9a-f]{40}$ ]]
-    [[ $BRANCH =~ ^release-candidates/kscript-$GITHUB_RUN_ID-[0-9]+$ ]]
+    [[ $BRANCH =~ ^release/kscript-$GITHUB_RUN_ID-[0-9]+$ ]]
     test "$(git show -s --format=%P "$CANDIDATE")" = "$GITHUB_SHA"
     test "$(gh api "$repo/git/ref/heads/$BRANCH" --jq .object.sha)" = "$CANDIDATE"
     # Reproduce the entire tree from main so only the six version pins can differ.

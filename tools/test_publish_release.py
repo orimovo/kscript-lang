@@ -17,7 +17,7 @@ echo "$*" >> "$RUNNER_TEMP/calls"
 case "$*" in
     "api repos/test/lang/git/ref/heads/main "*)
         if [[ $FAULT = early || ( $FAULT = stale && -f "$RUNNER_TEMP/upload" ) ]]; then echo changed; else echo "$GITHUB_SHA"; fi ;;
-    "api repos/test/lang/git/ref/heads/release-candidates/"*) echo "$CANDIDATE" ;;
+    "api repos/test/lang/git/ref/heads/release/"*) echo "$CANDIDATE" ;;
     "api repos/test/lang/git/refs -f ref=refs/tags/"*)
         [[ $FAULT != existing ]]
         echo "${*: -1}" > "$RUNNER_TEMP/tag" ;;
@@ -77,7 +77,7 @@ class PublishReleaseTests(unittest.TestCase):
     def publish(self, fault="", manual=False):
         self.env.update(FAULT=fault, CANDIDATE="", BRANCH="")
         if not manual:
-            branch = "release-candidates/kscript-41-1"
+            branch = "release/kscript-41-1"
             self.git("switch", "--quiet", "-c", branch)
             for path, value in fixture("1.9.9").items():
                 (self.root / path).write_text(value)
@@ -97,6 +97,9 @@ class PublishReleaseTests(unittest.TestCase):
         return calls
 
     def test_verified_candidate_promotes_once_and_removes_its_own_branch(self):
+        workflow = (TOOLS.parent / ".github/workflows/cut-release.yml").read_text()
+        # The organisation enforces a branch prefix. Exercise that same name below.
+        self.assertIn('branch="release/kscript-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"', workflow)
         calls = self.publish()
         self.assertIn("ref=refs/tags/v1.9.9 -f sha=" + self.env["CANDIDATE"], calls)
         self.assertLess(calls.index("release download"), calls.index("PATCH"))

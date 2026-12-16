@@ -89,7 +89,7 @@ jobs:
           git add -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Release v$VERSION"
-          branch="release-candidates/kscript-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          branch="release/kscript-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
             push origin "HEAD:refs/heads/$branch"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

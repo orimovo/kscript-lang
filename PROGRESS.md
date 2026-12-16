@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**16 December · branch rule.** The organisation rejected the initial temporary branch prefix before GitHub created any ref. Staging, verification and cleanup now use `release/kscript-RUN-ATTEMPT` under the existing branch policy. The publication tests check the prefix and exercise the same name in an isolated Git repository.
+
 **16 December · release diagnostics.** [The first minor cut](https://github.com/orimovo/kscript-lang/actions/runs/49793928696) stopped before staging when the profiling changes advanced main. The same guard now reports both commits at planning, staging, draft verification and promotion. Start a fresh workflow after reviewing the new commit. The [regression test](tools/test_publish_release.py) covers the message and verifies that no tag is created in this case.
 
 **16 December · PR profiles.** The [instruction comparison](docs/performance.md#pull-request-profiles) joins the required CI result. All four Linux comparisons between equivalent release builds passed within 0.14% of each other. A disposable build with two million extra loop iterations at CLI startup added about eight million instructions per process and failed all four comparisons, including a 15.00% increase on mixed interpolation. The change was confined to a temporary source copy. Six focused tests cover the threshold, malformed results and reporting. The [Cut release dry run](https://github.com/orimovo/kscript-lang/actions/runs/49793314328) passed and skipped staging and publication.
