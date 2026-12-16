@@ -1,0 +1,282 @@
+# Elegant library blocks
+
+[Plan](../README.md) · [Language](language.md#typed-blocks-from-libraries) · [Packages](packages.md) · [Security](security.md) · [Roadmap](roadmap.md)
+
+Design plan. Nothing here is implemented. It aims to make routes, environments, models and queries read as declaratively as the [original C# KScript](https://github.com/orimovo/kscript), while framework logic stays in [KScript libraries](https://github.com/orimovo/kscript-libraries) and the core stays small.
+
+**Status labels** follow [AGENTS.md](../AGENTS.md): **agreed** (already decided in a design chapter), **experiment** (proposed, reversible), **open** (needs a decision).
+
+## Finding in one line
+
+The block machinery already exists ([typed blocks](language.md#typed-blocks-from-libraries), [children](language.md#blocks-with-children), [contracts](language.md#library-defined-contracts)). Most chains come from **libraries not using it**, and from four missing pieces: richer handler results, typed handler parameters, function values, and types declared by a block.
+
+The C# version also chained queries (`Post->where(...)->get()`) and environments (`$setup->run()->provide()`). Its elegance came from **types**: model fields as column words, typed handler parameters, typed providers and flags. The proposals copy that, not the chains.
+
+## 1. Side by side
+
+Current native spellings come from `kscript-libraries` at `c69a243`. C# spellings come from the C# `docs/` and tests.
+
+| Pattern | C# KScript | Native today | Proposed native |
+| --- | --- | --- | --- |
+| Route | `Get(path: /people/{id}, to: @people.page, where: { id: int })` and `fn page(id: int)` | `router.get("/api/books/:id", Route.item)` in a `router.table`, an `enum Route` and `if ctx.name == Route.item` ladders | `get("/books/:id", show)` with `fn show(ctx: routes.Context, id: int): web.Response` |
+| Route result | `return $person` or `@view(...)`, any status | Routes block handlers return `string` only. JSON, HTML, status and cookies fall back to the router table | Handler returns `string` or `web.Response`, such as `ctx->json(...)` |
+| Group and guard | `Group(prefix: /admin, middleware: auth) { … }` | `gate.group([...], [gate.signedIn(identity->isSignedIn())])`, a precomputed `bool` | `group("/notes", use: signedIn) { … }` with `fn signedIn(ctx: routes.Context): bool` |
+| Middleware | `fn secure_headers(request, next)` and `Middleware(use: [...])` | Not expressible. The adapter hard-codes two headers | Out of scope for phase 1. Guards cover access. See F5 |
+| Not found | `@find($id) ?? @abort(404)` | `if found.row == null => return ctx->notFound()` | `Book->find(id) ?? throw NotFound "No book {id}"`. The routes `fail` hook maps it to 404 |
+| Validation | `fn store(json: NewPerson)`, where the record type validates | `ctx->validate([web.rule("title", maxLength: 128), web.rule("pages", web.Kind.positive)])` then `fields.pages` as `any` | `post("/books", create)` with `fn create(ctx: routes.Context, form: NewBook)` |
+| Model | `model Post(unique: [slug]) { title: string(max: 200) }` | `orm.model("books", {id: orm.Field.integer, ...})` next to a duplicate `interface Book` | `model Book(table: "books") { id: int, title: Title, pages: Pages }` gives the schema and the type |
+| Query | `Post->where(views: 3)->latest()->limit(10)->get()`, columns checked, SQL on hover | `sql.query("SELECT id, owner, title FROM books WHERE owner = $1 ORDER BY id DESC LIMIT 10", [owner])` | `Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()` with list verbs and checked column words |
+| Migration | `model Visit(auto_create)` and `$db->create_table(Note)` | `sql.migration(1, ["CREATE TABLE ..."], ["DROP TABLE books"])` | A `sql.migration v1 { … }` block whose `up` child takes a `sql` fence, or `createTable(Book)` |
+| Environment | `environment local(default) { fn build(setup: Setup) => $setup->run(as: site, reload)->provide([MySql]) }` | Same chain inside `fn build`, for example `setup->run(as: script, entry: "main.kscript")->provide([mailpit])` | `environment local(default) { run(as: site, port: 8080, reload) provide(mailpit) }` |
+| Provider | `MySql(version: '9.1')`, `Docker(image: ..., read_only)` and `type Redis extends Provider` | String constants plus side maps: `provide([mailpit], images: {mailpit: pin})` | `provide(mailpit(image: pin))`, where a provider is a typed value from an exported function |
+| Health check | `check(path: '/up', every: 30s)` | `check(path: "/up", every: 60)` in integer seconds | `check(path: "/up", every: 30s)` as a native duration |
+| Deploy | `->deploy(to: Server(host: @env('DEPLOY_HOST')))` | A separate `environment { name: "staging", image: ..., setup: providers {...} }` registration | Open. See F13 |
+| Config | `->config({ app: { debug: false } })` | `config(settings: {app: {debug: false}})` | No change. It is already declarative |
+| Templates | `<if>`, `<match>` and `<layout>` HTML tags | Fenced `html` plus `html.render` text slots | No change. AGENTS.md forbids an XML script dialect |
+
+## 2. Root causes
+
+Counts come from `grep` over the three largest examples: [fullstack](https://github.com/orimovo/kscript-libraries/blob/main/examples/fullstack/main.kscript), [notebook](https://github.com/orimovo/kscript-libraries/blob/main/examples/notebook/main.kscript) and [browser-auth](https://github.com/orimovo/kscript-libraries/blob/main/examples/browser-auth/main.kscript).
+
+| # | Gap | Effect | Evidence |
+| --- | --- | --- | --- |
+| R1 | A selection block has one handler value type `V`. `kscript/routes` sets it to `string` | Real apps drop the routes block for `router.table`, an enum and `if ctx.name ==` ladders | 31 router calls and 28 name-branch lines across the three examples |
+| R2 | Function values cannot be stored or passed (row 2 of [contradictions](contradictions.md), PR #4 open) | Guards are eager `bool`s, so identity is resolved before routing and middleware cannot wrap a handler | `gate.signedIn(identity->isSignedIn())` |
+| R3 | No binding from path parameters to typed handler parameters | `ctx.params["id"]` strings and `ctx->id()` helpers | `routes.Context.params: map` |
+| R4 | A block `field` contract takes a library enum for the type (`typeName: Kind`) | Models are maps of `orm.Field.*` and repeat the interface | [model example](../examples/blocks/model.kscript), `fullstack/books.kscript` |
+| R5 | No field words or named arguments typed by a declared record | Queries are raw SQL strings with positional `$1` | `sql.query(...)` |
+| R6 | A typed-boundary failure on `let x: T = value` is fatal (`KS_TYPE` outside a method call) | Validation is rebuilt as `web.rule` lists instead of using interfaces and refinements | [fatal failures](language.md#fatal-failures) |
+| R7 | `kscript/run` uses the [named builder](language.md#named-builders) contract (`fn build(setup)`), not children | The chain lives inside `build` although every step is already a `self: Setup` export | `kscript-run/src/index.kscript` |
+| R8 | Providers are string constants with side maps | No per-provider completion or checks | `provide([mailpit], images: {mailpit: pin})` |
+| R9 | Arrays and unions of user types are unsupported ([public types](language.md#public-library-types)) | `fn rules(): list` and `rows: list` lose completion and checks | `browser-auth` `rules()` |
+
+R7, R8 and the duration change are library-only. R1, R3, R4, R6 and R9 need compiler work. R2 is in flight. R5 is the largest and stays open.
+
+## 3. Proposed features
+
+Every feature reuses an existing contract hook or adds one hook name. A hook is an exported library function that the compiler binds by name. No route, environment or model word becomes a keyword.
+
+| ID | Feature | Status | Kind | Fixes |
+| --- | --- | --- | --- | --- |
+| F1 | `kscript/run` accepts children | experiment | library | R7 |
+| F2 | Typed provider values and duration intervals | experiment | library | R8 |
+| F3 | Handler result by static type (`handleText` / `handle`) | experiment | compiler hook | R1 |
+| F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
+| F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
+| F6 | Catchable typed boundary for input | experiment | compiler | R6 |
+| F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
+| F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
+| F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
+| F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
+| F11 | Query SQL on hover | open | editor | C# `QuerySql` |
+| F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
+| F13 | Deploy target inside the environment block | open | library + CLI | split registrations |
+| — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
+| — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
+
+### F1 · Children for `kscript/run`
+
+```kscript
+import "kscript/run" as environment
+
+environment local(default) {
+    run(as: site, port: 8080, reload)
+    provide(mailpit)
+    steps(before: [["record", "starting site"]])
+}
+
+environment test(extends: local) {
+    without(mailpit)
+    run(entry: "checks.kscript")
+}
+```
+
+| Aspect | Detail |
+| --- | --- |
+| Maps onto | [Blocks with children](language.md#blocks-with-children). `run`, `provide`, `without`, `env`, `check` and `steps` already take `self: Setup`. Change `block(name, parent)` to `block(name: string, default?: bool, extends: Setup? = null)` and drop `build` |
+| Editor | Child completion and signature help already come from `self` exports. `fn build` disappears from the snippets |
+| Security | Unchanged. Building a setup is pure. Discovery, `--plan`, the command lock and grants stay as in [named environments](packages.md#named-run-environments) |
+| Open point | Children evaluate every target eagerly. A named builder runs only the selected chain. Measure planning time and confirm that no host effect is possible |
+| Experiment | Add children to `kscript/run` beside `build` in one prerelease. Port [examples/run](../examples/run/environments.kscript) and [managed](../examples/run/managed/environments.kscript) |
+| Acceptance | `kscript run --plan`, `--env test --plan` and the command lock JSON are byte-identical before and after on the VM and standalone. A child naming an unknown parent fails as today |
+
+### F2 · Typed providers and durations
+
+```kscript
+environment mail(extends: local) {
+    provide(mailpit(image: pin))
+    provide(postgres(database: "shop"))
+    check(path: "/up", every: 30s)
+}
+```
+
+| Aspect | Detail |
+| --- | --- |
+| Maps onto | Exported functions that return a `Provider` interface. `provide(self: Setup, provider: Provider)`. The string constants stay one release as aliases |
+| Editor | Each provider gets its own signature help, such as `database:` for Postgres only. `every:` completes duration units |
+| Security | Unchanged. Image pins and required variable names flow into the same plan and lock. Secret values remain impossible to declare |
+| Experiment | Library prerelease. Compare the plans for all providers in `kscript-run/tests/plans.py` |
+| Acceptance | Identical plans. `every: 60` (no unit) fails with `KS_DURATION`. An unknown provider argument fails with `KS_ARGUMENT` at the call |
+
+### F3 · Handler results by static type
+
+```kscript
+routes {
+    get("/ping") { return "pong" }
+    get("/books/:id", show)
+}
+
+fn show(ctx: routes.Context, id: int): web.Response => ctx->json(books.find(id)->encode())
+```
+
+| Aspect | Detail |
+| --- | --- |
+| Grammar | No change. A new optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. The compiler picks the hook from each handler's static result type. The choice is one static branch per handler |
+| Maps onto | The existing [selection protocol](language.md#blocks-with-children): `matches`, `handle` and `finish`. `kscript/routes` sets `V = web.Response` |
+| Editor | Hover on a handler shows the hook it binds to. A mismatch reports `KS_TYPE` at the handler's result, as today |
+| Security | Unchanged. `handle` still owns the response write. Cookies flow through `web.Response`, never through raw headers |
+| Experiment | Compiler branch plus a `kscript/routes` prerelease. Port `notebook` from the router table to a routes block |
+| Acceptance | The `notebook` HTTP fixtures return the same statuses, bodies, content types and `Allow` headers on the VM and standalone. [Conciseness](conciseness.md) ratio does not rise. A handler returning `int` reports `KS_TYPE` |
+
+### F4 · Typed handler parameters
+
+```kscript
+fn show(ctx: routes.Context, id: int): web.Response { … }
+fn tagged(ctx: routes.Context, tag: slug, page: int = 1): web.Response { … }
+```
+
+| Aspect | Detail |
+| --- | --- |
+| Grammar | No change. A new optional hook `param(self: S, name: string): string?`. After `ctx`, each handler parameter is filled by `param(name)` and converted with the existing [native type](native-types.md) parsing |
+| Failure | A missing or invalid value calls a hook `reject(self: S, name: string): R`. Routes answers 404 for a path parameter and 422 for input. The handler never runs |
+| Editor | Completion offers parameter names that occur in the path literal. A handler parameter absent from every path that uses it warns (`KS_ROUTE_PARAM`, proposed) |
+| Security | Conversion uses the same checks and limits as typed boundaries. A refinement such as `slug` rejects traversal before the handler runs |
+| Experiment | Compiler branch. Route `fullstack` `/api/books/:id` through a routes block |
+| Acceptance | `/api/books/7` binds `7`. `/api/books/x` answers 404 without running the handler. `/api/books/99999999999999999999` answers 404 rather than `KS_OVERFLOW` |
+
+### F5 · Lazy guards
+
+```kscript
+fn signedIn(ctx: routes.Context): bool => auth.authenticate(ctx.request)->isSignedIn()
+
+routes {
+    get("/health") { return "ok" }
+    group("/notes", use: signedIn) {
+        get("/", read)
+        put("/", update)->use(owner)
+    }
+}
+```
+
+| Aspect | Detail |
+| --- | --- |
+| Status | Function values are **agreed** (contradiction row 2, implemented in PR #4, open). Passing them to `group` and `modifyUse` is the experiment |
+| Maps onto | `group(self: Scope, prefix: string, use: fn(Context): bool)` and `modifyUse`. A guard runs only for a matching route, so `/health` never opens the identity store |
+| Editor | Signature help shows the function type. Passing a `bool` reports `KS_ARGUMENT` with a quick fix that wraps it in `fn(ctx) =>` |
+| Security | PR #4 records a known limit: a generic library `apply(f)` fails to lock with `KS_GRANT` once the app creates a function value that uses a granted library. Guards calling `kscript/auth` hit this. Resolve it before the library ships, without widening grants |
+| Acceptance | A rejected guard answers its failure status and skips the handler. An unmatched path never calls the guard (count calls in a fixture). A guard calling an ungranted adapter fails at lock time |
+
+### F6 · Catchable typed boundary
+
+```kscript
+interface NewBook { title: Title, pages: Pages }
+
+fn create(ctx: routes.Context, form: NewBook): web.Response { … }
+let book: NewBook = ctx->fields() catch Type as err => return ctx->invalid(err)
+```
+
+| Aspect | Detail |
+| --- | --- |
+| Grammar | No change. A typed `let` with an attached `catch` makes the boundary failure catchable as `Type`. Without a `catch` it stays fatal, so existing programs behave as before |
+| Detail | `err` gains `path` (such as `pages`) and `expected`. Routes uses them for a 422 body |
+| Maps onto | The [typed boundary](language.md#public-library-types) checks that already run on the VM and standalone. F4 uses the same path for a record parameter such as `form: NewBook` |
+| Editor | Hover on `form` shows the interface. Field completion works on the typed value, unlike `input.values` |
+| Security | Same limits (depth 48, value limits). Extra fields are kept today. Decide whether input binding drops them (**open**) |
+| Acceptance | Valid input yields a typed value. A missing field, a refinement breach and a wrong type each produce `err.path`. Without `catch`, the same input still fails with fatal `KS_TYPE` |
+
+### F7 · Block-declared types
+
+```kscript
+import "kscript/orm" as model
+
+model Book(table: "books") {
+    id: int,
+    owner: string,
+    title: Title,
+    pages: Pages,
+    days: int = 0
+}
+
+fn encode(book: Book): string => json.encode(book)
+```
+
+| Aspect | Detail |
+| --- | --- |
+| Grammar | No change at the call site. The library opts in with `field(self: S, name: string, type: FieldType): S`, where `FieldType` is a compiler-supplied descriptor holding `name`, `nullable`, `refinement` and `default`. The named block then also declares an interface `Book` and an enum `Book.Field` |
+| Maps onto | The [library-defined contract](language.md#library-defined-contracts) `field` hook and named blocks. `Book.Field` reuses [contextual enum members](language.md#contextual-enum-members), so `id` and `title` become bare words wherever a `Book.Field` is expected |
+| Editor | `Book` appears in type completion, hover and go-to-definition, which points at the block |
+| Security | The descriptor is data. The library never sees source code or executes field types |
+| Experiment | Compiler branch with the local [model example](../examples/blocks/main.kscript), then `kscript/orm` |
+| Acceptance | `let b: Book = {...}` is checked. `Book.Field.title` exists. A field type that is not a type reports `KS_TYPE` at the field. A duplicate field still fails |
+
+### F8 · Field words and record-typed named arguments
+
+```kscript
+let recent = Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()
+Book->where(id: id)->update(days: plan)
+```
+
+| Aspect | Detail |
+| --- | --- |
+| Status | **Open.** It needs a type that depends on the receiver. For example, `where` accepts named arguments typed by the fields of the receiving model |
+| Candidate A | Light generics: `fn where(self: Query<M>, ...match: partial M): Query<M>` and `fn sortBy(self: Query<M>, column: M.Field, descending?: bool)` |
+| Candidate B | Per-model specialisation. The compiler instantiates the library's `self` functions for each declared model, with no user-visible generics |
+| Verbs | Reuse list verbs (`sortBy`, `take`, `skip`, `count`, `first`) so that queries read like [list pipelines](language.md#keep-the-distinction-between-data-and-operations). Prefer this over a `query { … }` block. A block would only rename the chain |
+| Security | Values are always bound parameters. Columns come from the declared model and are never text. Raw `sql.query` remains for reviewed statements |
+| Decide with | A prototype of A and B on `fullstack` comparing compiler size, diagnostics quality, completion and the [conciseness](conciseness.md) ratio |
+
+### F9 · `fail` hook
+
+| Aspect | Detail |
+| --- | --- |
+| Grammar | Optional hook `fail(self: S, err: Failure): R`. A catchable failure thrown by a handler goes to `fail` instead of stopping the program |
+| Routes | `NotFound` → 404, `Validation` → 422, `Forbidden` → 403. Anything else → 500 with no message body |
+| Security | The response body never echoes `err.message` by default. Fatal codes such as `KS_GRANT` stay fatal |
+| Acceptance | `?? throw NotFound` answers 404. An uncaught `KS_DIV_ZERO` still stops the worker, as [fatal failures](language.md#fatal-failures) require |
+
+### F10 to F13
+
+| ID | Sketch | Status and decision needed |
+| --- | --- | --- |
+| F10 | `sql.migration v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | Experiment, library only. Acceptance: `migrate`, `verify` and `rollback` results match the list form |
+| F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Open. The editor must not run library code. Either the library exports a declarative SQL template or the compiler owns a query IR. Decide after F8 |
+| F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
+| F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
+
+## 4. Delivery order
+
+| Phase | Roadmap milestone | Work | Depends on | Exit evidence |
+| --- | --- | --- | --- | --- |
+| A | 5 · Applications | F1, F2, F10 in libraries only | — | Identical plans and locks. Ported `examples/run` and deploy examples |
+| B | 1 · Language | F3, F4, F9 hooks and a `kscript/routes` major bump | — | `notebook`, `browser-auth` and `fullstack` on routes blocks with identical HTTP fixtures on the VM and standalone |
+| C | 1 · Language | F5 lazy guards, F6 catchable boundary | PR #4 merged, its `KS_GRANT` limit resolved | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
+| D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter |
+| E | 5 · Applications | F11, F12, F13 | D | Editor tests for hover and completion offline |
+
+Every compiler phase updates [language](language.md), its tests (`tests/typed_blocks.rs`, `tests/contracts.rs`), `kscript describe` and the LSP before the library release. Each phase needs a paired catalogue pin, as SCRATCHPAD requires.
+
+### Library migration
+
+| Package or example | Change | Phase |
+| --- | --- | --- |
+| `kscript-run`, `kscript-providers` | Children, `Provider` values, duration `every`. Keep `build` and string constants one release | A |
+| `kscript-docker` and other command providers | Accept `Setup` from the children form | A |
+| `kscript-sql` | Migration block. `statement` and `query` stay | A |
+| `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
+| `kscript-web` | `Response` builders stay. `rule` lists are deprecated after F6 | C |
+| `kscript-middleware` | `Guard` becomes `fn(Context): bool` plus a failure status. `pipeline` and `group` are deprecated | C |
+| `kscript-orm` | `model` block with `field(type: FieldType)`, then F8 query verbs | D |
+| `examples/fullstack`, `notebook`, `browser-auth` | Replace `router.table`, enum and `ctx.name` ladders with a routes block | B |
+| `examples/route-groups` | Lazy guards replace the eager `version` gate | C |
+
+Migrations are explicit per [delivery and migration](roadmap.md#application-migration). There is no backward-compatibility requirement, but each library keeps the old spelling for one prerelease so examples can move in separate PRs.

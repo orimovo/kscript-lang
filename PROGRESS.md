@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**16 December · elegant blocks design (proposal only).** The [elegant blocks chapter](docs/elegant-blocks.md) compares C# and native spellings for routes, environments, models and queries, lists nine root causes and proposes features F1–F13 with status labels and a phased order. Nothing is implemented. Run `python3 -B tools/check.py` for the doc checks.
+
 **16 December · language contradictions resolved (unreleased).** All 33 rows of the [contradictions chapter](docs/contradictions.md#resolution) take the first-listed proposal. Row 2 is partial and rows 22, 24 and 27 keep one open item each, as listed there. Run `cargo test --locked --no-fail-fast`, `cargo test --locked --features fmt --test formatter` and `python3 -B tools/check.py`.
 
 | Area | Verified change | Regression |
