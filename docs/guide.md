@@ -1,6 +1,6 @@
 # Write your first KScript application
 
-Build a small invoice calculator, check its inputs and package it as a standalone program. The example uses the developer CLI from [the 0.1.5 preview](https://github.com/orimovo/kscript-lang/releases/tag/v0.1.5) or a newer build. The [installation guide](install.md) covers Linux, macOS and Windows.
+Build a small invoice calculator, check its inputs and package it as a standalone program. The example uses the development CLI from main with support for single-line statements and contextual enum members. The [installation guide](install.md) covers Linux, macOS and Windows.
 
 ## Create a project
 
@@ -25,7 +25,7 @@ export enum Period { monthly, yearly }
 
 export fn total(price: money, seats: Seats, period: Period): money {
     let subtotal = price * seats
-    if period == Period.yearly { return subtotal * 12 }
+    if period == Period.yearly => return subtotal * 12
     return subtotal
 }
 ```
@@ -37,11 +37,11 @@ import "./pricing.kscript" as pricing
 
 let buyer: email = "Joan@Example.COM"
 let seats: pricing.Seats = 3
-let due = pricing.total(GBP12.50, seats: seats, period: pricing.Period.monthly)
+let due = pricing.total(GBP12.50, seats: seats, period: monthly)
 echo "{buyer.domain} owes {due}"
 ```
 
-The import is relative to this file. The alias `pricing` qualifies the type, function and enum member. The email value normalises its domain and the money value keeps the price in minor currency units.
+The import is relative to this file. The alias `pricing` qualifies the type and function. The parameter type supplies the enum for `monthly`. Use `pricing.Period.monthly` if a local binding already uses that name. The email value normalises its domain and the money value keeps the price in minor currency units.
 
 ## Check and run
 
@@ -63,7 +63,7 @@ Save this as `pricing.test.kscript` in the project root.
 import "./pricing.kscript" as pricing
 
 fn testAnnualPrice() {
-    let annual = pricing.total(GBP12.50, seats: 3, period: pricing.Period.yearly)
+    let annual = pricing.total(GBP12.50, seats: 3, period: yearly)
     assert(annual == GBP450.00)
 }
 ```

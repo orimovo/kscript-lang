@@ -314,3 +314,167 @@ fn signatures_and_caret_edits_follow_the_receiver_and_arity() {
         assert_eq!(error["code"], "KS_METHOD");
     }
 }
+
+#[test]
+fn words_keep_their_meaning_on_both_backends() {
+    parity(
+        r#"
+enum Process { site, script }
+fn mode(as: Process = site): Process => as
+let chosen: Process = script
+assert(mode() == Process.site)
+assert(mode(as: script) == chosen)
+assert(chosen == script)
+assert(match chosen { script => true, _ => false })
+assert("archive.tar.gz"->before(".", last) == "archive.tar")
+assert("archive.tar.gz"->after(".", last) == "gz")
+assert("a/b/c"->indexOf("/", last) == 3)
+assert("xAxA"->indexOf("a", last, ignoreCase) == 3)
+assert("aAA"->indexOf("a", last: true, ignoreCase: true) == 2)
+assert("Hello"->startsWith("h", ignoreCase))
+assert("Hello"->endsWith("O", ignoreCase))
+assert("Hello"->contains("E", ignoreCase))
+assert("Hello"->replace("L", "x", ignoreCase) == "Hexxo")
+assert([1,2,1]->indexOf(1, last) == 2)
+assert("a.b.c"->before(".", not last) == "a")
+let last = false
+assert("a.b.c"->before(".", last) == "a")
+let site = scriptName()
+fn scriptName(): Process => script
+assert(mode(site) == chosen)
+var total = 0
+for n in 0..10 {
+    if n == 6 => break
+    if n % 2 == 0 => continue
+    total += n
+}
+echo total
+"#,
+        "9",
+    );
+}
+
+#[test]
+fn exception_control_flow() {
+    parity(
+        r#"
+fn age(text: string): int {
+    try {
+        return text->toInt()
+    } catch Type as original {
+        throw Validation(message: "Invalid age", value: text, cause: original)
+    } finally {
+        echo "done"
+    }
+}
+try {
+    try { echo age("forty") } catch err when err.type == "Validation" {
+        echo err.message
+        throw
+    }
+} catch Validation as err {
+    echo err.value
+    echo err.cause.type
+}
+echo age("21") catch => "oops"
+echo age("no") catch Validation => err.message
+fn unsafeValue(): int => null ?? throw Network "oops"
+echo unsafeValue() catch => err.type
+throw if false {
+    type: "Network"
+    message: unsafeValue()
+}
+fn load() => throw Offline "unavailable"
+catch Network | Offline as e { return e.type }
+echo load()
+for i in 0..4 {
+    try {
+        if i == 2 => break
+        if i == 1 => continue
+        echo "body"
+    } finally { echo i }
+}
+"#,
+        "done\nInvalid age\nforty\nType\ndone\n21\ndone\nInvalid age\nNetwork\nOffline\nbody\n0\n1\n2",
+    );
+}
+
+#[test]
+fn class_catches_follow_method_catches() {
+    parity(
+        r#"
+fn fetch(mode: string) {
+    if mode == "offline" => throw Network "offline"
+    if mode == "missing" => throw NotFound "missing"
+    return "online"
+}
+type Reader {
+    fallback: string
+    fn read(mode: string) => fetch(mode)
+    catch NotFound { return "first" }
+    fn retry() => fetch("offline")
+    catch Network { throw }
+} catch Network | NotFound as err {
+    if this.fallback == "" => throw
+    return this.fallback + ": " + err.message
+}
+let reader = Reader(fallback: "cached")
+echo reader->read("ok")
+echo reader->read("missing")
+echo reader->read("offline")
+echo reader->retry()
+echo Reader("")->retry() catch => err.type
+"#,
+        "online\nfirst\ncached: offline\ncached: offline\nNetwork",
+    );
+}
+
+#[test]
+fn lambda_errors_and_match_arms_are_lazy() {
+    parity(
+        r#"
+let prefix = "bad "
+let press = fn(button) => match button {
+    "ok" => 12
+    _ => throw Validation "{prefix}{button}"
+}
+try {
+    echo press("ok")
+    echo press("key") catch Validation => throw
+} catch Validation as cause {
+    echo cause.message
+}
+echo 1 ?? throw Missing "not evaluated"
+"#,
+        "12\nbad key\n1",
+    );
+}
+
+#[test]
+fn wrong_flags_and_rethrows_fail_at_the_source() {
+    for (source, code) in [
+        ("echo 'x'->indexOf('x',last,not last)", "KS_DUPLICATE"),
+        ("echo 'x'->before('x',missing: true)", "KS_LABEL"),
+        (
+            "let last = true\necho 'x'->indexOf('x',last)",
+            "KS_ARGUMENT",
+        ),
+        ("throw", "KS_THROW"),
+    ] {
+        let result = Script::new(source).invoke("check", &[], 3);
+        assert_eq!(result["code"], code);
+        assert!(result["end"].as_u64().unwrap() > result["start"].as_u64().unwrap());
+    }
+}
+
+#[test]
+fn single_line_try_and_cleanup() {
+    parity(
+        r#"
+fn note(value: string) => echo value
+fn fail() => throw Network "gone"
+try => fail() catch Network => note(err.message) finally => note("done")
+"#,
+        "gone\ndone",
+    );
+}

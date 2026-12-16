@@ -21,7 +21,7 @@ export fn gcd(a: float, b: float): float => commonDivisor(magnitude(a), magnitud
 export fn lcm(a: float, b: float): float {
     let left = magnitude(a)
     let right = magnitude(b)
-    if left == 0 or right == 0 { return 0 }
+    if left == 0 or right == 0 => return 0
     let result = left / commonDivisor(left, right) * right
     assert(result <= 9007199254740991)
     return result

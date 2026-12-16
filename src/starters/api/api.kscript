@@ -5,9 +5,7 @@ import "../models/invoice.kscript" as invoices
 
 export interface Response { status: http.StatusCode, body: string, contentType: string, allow: string }
 
-export fn reply(status: http.StatusCode, body: string, contentType: string = "application/json"): Response {
-    return {status: status, body: body, contentType: contentType, allow: "GET, HEAD"}
-}
+export fn reply(status: http.StatusCode, body: string, contentType: string = "application/json"): Response => {status: status, body: body, contentType: contentType, allow: "GET, HEAD"}
 
 export fn dispatch(request: http.Request): Response {
     if request.status != http.ok { return reply(request.status, '{"error":"Invalid request"}') }

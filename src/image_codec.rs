@@ -20,7 +20,7 @@ macro_rules! instructions {
             29 AssertBool, 30 Advance(a:usize,b:usize,end:usize), 31 Jump(d:usize),
             32 BranchFalse(d:usize), 33 KeepTrue(d:usize), 34 KeepFalse(d:usize),
             35 KeepValue(d:usize), 36 Call(id:usize,layout:usize),
-            37 Group(layout:usize,required:bool), 38 Return, 39 Halt
+            37 Group(layout:usize,required:bool), 38 Return, 39 Halt, 41 Guard(dest:usize), 42 Unguard, 43 Raise
         }
     };
 }

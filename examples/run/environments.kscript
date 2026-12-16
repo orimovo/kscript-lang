@@ -1,0 +1,9 @@
+import "kscript/run" as environment
+
+environment local(default) {
+    fn build(setup: Setup) => setup->run(as: script, entry: "main.kscript")->provide([Mailpit])
+}
+
+environment test(extends: local) {
+    fn build(setup: Setup) => setup->without([Mailpit])->run(entry: "checks.kscript")
+}

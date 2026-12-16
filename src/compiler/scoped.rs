@@ -174,7 +174,9 @@ impl Compiler<'_, '_> {
             exits: vec![],
         }));
         let loops = std::mem::take(&mut self.loops);
+        let regions = std::mem::take(&mut self.regions);
         self.block(stmts)?;
+        self.regions = regions;
         self.loops = loops;
         let handler = std::mem::replace(&mut self.handler, outer).unwrap();
         for i in handler.exits {
@@ -188,9 +190,99 @@ impl Compiler<'_, '_> {
         let expected = self.handler.as_ref().unwrap().result.clone();
         let actual = self.expr_for(value, &expected)?;
         self.cast(&actual, &expected, Some(value))?;
+        self.finish_exit(Exit::Return)
+    }
+    pub(super) fn handler_exit(&mut self) {
         self.clear_from(self.handler.as_ref().unwrap().first_local);
         let i = self.emit(Op::Jump(0));
         self.handler.as_mut().unwrap().exits.push(i);
+    }
+}
+
+// A local function captures lexical slots, never the call site's names.
+// The declaration and each invocation share the compiler's expansion budget.
+pub(super) struct Lambda {
+    function: Function,
+    bindings: HashMap<String, Binding>,
+    size: usize,
+}
+
+impl Compiler<'_, '_> {
+    pub(super) fn lambda(&mut self, name: &str, f: &Function, size: usize) -> Result<()> {
+        if f.params
+            .iter()
+            .any(|p| p.default.is_some() || p.group.is_some() || p.optional)
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                "Expected required local parameters",
+            ));
+        }
+        let count = self.scopes.iter().map(HashMap::len).sum::<usize>();
+        self.lambda_work += size + count * 64;
+        if self.lambda_work > 1_048_576 {
+            return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
+        }
+        let bindings = self
+            .scopes
+            .iter()
+            .flat_map(|s| s.iter().map(|(k, v)| (k.clone(), v.clone())))
+            .collect();
+        let slot = self.declare(name, "#lambda".into(), false)?;
+        self.lambdas.insert(
+            slot,
+            std::rc::Rc::new(Lambda {
+                function: f.clone(),
+                bindings,
+                size,
+            }),
+        );
         Ok(())
+    }
+
+    pub(super) fn lambda_call(&mut self, slot: usize, args: &[Arg]) -> Result<String> {
+        let lambda = self.lambdas[&slot].clone();
+        let f = &lambda.function;
+        if args.len() != f.params.len() || args.iter().any(|a| a.label.is_some()) {
+            return Err(err(
+                "KS_ARGUMENT",
+                self.at,
+                "Expected positional local arguments",
+            ));
+        }
+        self.lambda_work += lambda.size + lambda.bindings.len() * 64;
+        if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
+            return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
+        }
+        let first = self.live;
+        let mut kinds = vec![];
+        for (arg, param) in args.iter().zip(&f.params) {
+            let expected = self.cx.checked_type(self.module, &param.ty, self.at)?;
+            let actual = self.expr_for(&arg.value, &expected)?;
+            self.cast(&actual, &expected, Some(&arg.value))?;
+            kinds.push(if expected == "any" { actual } else { expected });
+        }
+        let saved = std::mem::replace(
+            &mut self.scopes,
+            vec![lambda.bindings.clone(), HashMap::new()],
+        );
+        for (param, kind) in f.params.iter().zip(kinds).rev() {
+            let local = self.declare(&param.name, kind, false)?;
+            self.emit(Op::Store(local));
+        }
+        let ty =
+            self.cx
+                .checked_type(self.module, f.result.as_deref().unwrap_or("any"), self.at)?;
+        self.lambda_depth += 1;
+        let caught = std::mem::take(&mut self.caught);
+        self.handler_body(&f.body, ty.clone())?;
+        self.caught = caught;
+        self.lambda_depth -= 1;
+        self.pop_scope();
+        self.scopes = saved;
+        self.clear_from(first);
+        self.live = first;
+        Ok(ty)
     }
 }

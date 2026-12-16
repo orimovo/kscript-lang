@@ -10,7 +10,7 @@ pub(super) struct Target {
     graph: usize,
     owner: usize,
     statement: Option<usize>,
-    provider: String,
+    pub(super) provider: String,
 }
 
 pub(super) struct Registry<'a> {
@@ -166,10 +166,19 @@ impl<'a> Registry<'a> {
             let mut blocks = false;
             for (index, stmt) in entry.stmts.iter().enumerate() {
                 match &stmt.kind {
-                    S::Import { .. } | S::Type(_) | S::Constant { .. } | S::Fn(_) => continue,
-                    S::Expr(expr) => {
-                        let (alias, name) = registration(expr)
-                            .ok_or_else(|| at(target_error(), &path, Some(stmt)))?;
+                    S::Import { .. } | S::Type(_) | S::Constant { .. } => continue,
+                    S::Fn(f) if f.builder.is_none() => continue,
+                    S::Expr(_) | S::Fn(_) => {
+                        let (alias, name) = match &stmt.kind {
+                            S::Expr(expr) => registration(expr),
+                            S::Fn(f) => f
+                                .builder
+                                .as_ref()
+                                .map(|b| (b.alias.as_str(), b.name.as_str())),
+                            _ => None,
+                        }
+                        .filter(|(_, n)| n.len() <= 128 && identifier_part(n))
+                        .ok_or_else(|| at(target_error(), &path, Some(stmt)))?;
                         let owner = *entry.imports.get(alias).ok_or_else(|| {
                             error("KS_IMPORT", "Import the target provider directly")
                         })?;
@@ -241,14 +250,60 @@ impl<'a> Registry<'a> {
         if result.legacy.is_some() && !result.targets.is_empty() {
             return Err(conflict());
         }
+        let mut defaults = 0;
+        for (name, t) in &result.targets {
+            if let Some((_, b)) = result.builder(t) {
+                if name == "none" {
+                    return Err(target_error());
+                }
+                defaults += usize::from(b.default);
+                result.chain(name, t)?;
+            }
+        }
+        if defaults > 1 {
+            return Err(conflict());
+        }
         Ok(result)
+    }
+
+    fn builder(&self, t: &Target) -> Option<(&str, &crate::syntax::Builder)> {
+        let S::Fn(f) = &self.graphs[t.graph][0].stmts[t.statement?].kind else {
+            return None;
+        };
+        Some((&f.name, f.builder.as_ref()?))
+    }
+
+    fn chain<'b>(&'b self, name: &'b str, t: &'b Target) -> Result<Vec<(&'b str, &'b Target)>> {
+        let mut chain = vec![(name, t)];
+        let mut current = t;
+        while let Some(parent) = self.builder(current).and_then(|(_, b)| b.parent.as_deref()) {
+            if chain.len() >= 16 || chain.iter().any(|(n, _)| *n == parent) {
+                return Err(error(
+                    "KS_ENV_CYCLE",
+                    "Circular or excessively deep environment inheritance",
+                ));
+            }
+            current = self
+                .targets
+                .get(parent)
+                .filter(|p| p.provider == t.provider && self.builder(p).is_some())
+                .ok_or_else(target_error)?;
+            chain.push((parent, current));
+        }
+        Ok(chain)
     }
 
     pub(super) fn list(&self, command: &str) -> Value {
         let entries = self.targets.iter().map(|(name,t)| {
             let path = &self.graphs[t.graph][0].path;
             let file = path.strip_prefix(&self.app.root).expect("validated command path");
-            json!({"name": name, "provider": t.provider, "file": file.to_string_lossy().replace('\\', "/")})
+            let mut entry=json!({"name": name, "provider": t.provider, "file": file.to_string_lossy().replace('\\', "/")})
+            ;
+            if let Some((_,b))=self.builder(t) {
+                entry["default"]=json!(b.default);
+                entry["extends"]=json!(b.parent);
+            }
+            entry
         }).collect::<Vec<_>>();
         json!({"command":command,"targets":entries,"selector":self.legacy.as_ref().map(|t|&t.provider)})
     }
@@ -280,6 +335,13 @@ impl<'a> Registry<'a> {
                 })?,
             ));
         }
+        if let Some((name, t)) = self
+            .targets
+            .iter()
+            .find(|(_, t)| self.builder(t).is_some_and(|(_, b)| b.default))
+        {
+            return Ok((name, t));
+        }
         if self.targets.len() != 1 {
             return Err(error(
                 "KS_COMMAND_AMBIGUOUS",
@@ -290,9 +352,62 @@ impl<'a> Registry<'a> {
         Ok((name, t))
     }
 
-    pub(super) fn compile(&self, target: &Target) -> Result<Program> {
+    pub(super) fn evaluate(&self, name: &str, target: &Target, deploy: bool) -> Result<Value> {
+        let plan = || self.evaluate_chain(name, target, deploy);
+        #[cfg(feature = "host")]
+        let plan = || crate::system::with_plan_deadline(plan);
+        plan()
+    }
+
+    #[cfg(feature = "host")]
+    pub(super) fn dotenv_target(&self) -> Result<Option<String>> {
+        let mut matched = Vec::new();
+        for (name, t) in &self.targets {
+            if let Some((_, b)) = self.builder(t)
+                && lock_exists(&self.app.root.join(format!(".env.{name}")))?
+            {
+                matched.push((name, b.default));
+            }
+        }
+        match matched.as_slice() {
+            [] => Ok(None),
+            [(name, _)] => Ok(Some((*name).clone())),
+            _ => matched
+                .into_iter()
+                .find(|(_, default)| *default)
+                .map(|(name, _)| Some(name.clone()))
+                .ok_or_else(conflict),
+        }
+    }
+
+    fn evaluate_chain(&self, name: &str, target: &Target, deploy: bool) -> Result<Value> {
+        let mut state = stdio::from_json(json!({})).map_err(|_| target_error())?;
+        for (selector, t) in self.chain(name, target)?.into_iter().rev() {
+            let program = self.compile(t, deploy && selector == name)?;
+            let mut locals = vec![Val::Null; program.bodies[0].slots];
+            locals[0] = Val::Str(selector.to_owned().into());
+            if self.builder(t).is_some() {
+                locals[1] = state;
+            }
+            let plan = || program.call_export(locals);
+
+            state = plan().map_err(|code| {
+                error(&code, "The project or library rejected this command input")
+            })?;
+        }
+        stdio::to_json(&state).map_err(|code| error(&code, "Invalid plan"))
+    }
+
+    fn compile(&self, target: &Target, deploy: bool) -> Result<Program> {
         let graph = &self.graphs[target.graph];
         let spec = &self.specs[&target.provider];
+        if let Some((name, _)) = self.builder(target) {
+            let handler = spec["handler"].as_str().ok_or_else(manifest_error)?;
+            return compiler::compile_builder(graph, target.owner, name, deploy.then_some(handler));
+        }
+        if !deploy {
+            return Err(target_error());
+        }
         let expr = target
             .statement
             .and_then(|i| match &graph[0].stmts[i].kind {
@@ -311,7 +426,7 @@ impl<'a> Registry<'a> {
     pub(super) fn verify(&self, command: &str, write: bool, required: bool) -> Result<()> {
         if write {
             for t in self.targets.values().chain(self.legacy.iter()) {
-                self.compile(t)?;
+                self.compile(t, true)?;
             }
         }
         if self.legacy.is_some() {

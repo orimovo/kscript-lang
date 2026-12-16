@@ -1,5 +1,5 @@
 import "kscript/routes" as routes
 
 routes {
-    get(path: "/{{file}}") { return "Hello {{Name}}" }
+    get(path: "/{{file}}") => "Hello {{Name}}"
 }

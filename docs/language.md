@@ -12,7 +12,22 @@ Use `n->divFloor(divisor)` for exact integer division rounded towards negative i
 
 Use `value->containsOnly(allowed)` to check that every Unicode scalar in a string belongs to a set of allowed characters. It is case sensitive. Empty text passes, so a required digit sequence needs `value != "" and value->containsOnly("0123456789")`.
 
-Port named helper flags explicitly. For example `'archive.tar.gz'->before('.', last)` becomes `'archive.tar.gz'->before('.', true)`. Function choice groups and named arguments still use the normal binder. Method callbacks, variadic push beyond two arguments and general named method flags remain open. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
+On the development CLI, replace positional booleans with the option names below. For example, `"a/b/c"->indexOf("/", false, true)` becomes `"a/b/c"->indexOf("/", last)`. Existing positional calls still work.
+
+| Receiver and method | Options |
+| --- | --- |
+| Text `before`, `after` and list `indexOf` | `last` |
+| Text `indexOf` | `ignoreCase`, `last` |
+| Text `contains`, `startsWith`, `endsWith` and `replace` | `ignoreCase` |
+
+```kscript
+assert("archive.tar.gz"->before(".", last) == "archive.tar")
+assert("xAxA"->indexOf("a", last, ignoreCase) == 3)
+assert("Hello"->startsWith("h", ignoreCase: true))
+assert([1, 2, 1]->indexOf(1, not last) == 0)
+```
+
+Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
 
 ## Keep the distinction between data and operations
 
@@ -77,15 +92,100 @@ The desired shorthand `folder->copy(to: /dir, recursive)` needs a grammar test a
 
 **Boolean flags and local variables.** If an in-scope variable has the same name as the boolean parameter at its positional slot, the call reads the variable. For example, `authorize(permitted)` passes false when the local value is false. After a named argument, in a choice group or at a different position, spell out a colliding name as `recursive: recursive` or `recursive: true`. Ambiguous shorthand produces `KS_ARGUMENT`. Unshadowed flags retain their usual shorthand.
 
+### Contextual enum members
+
+Where the compiler expects an enum, a bare word can name one of its members. The development CLI accepts this in typed bindings, parameter defaults, arguments and typed returns. An existing binding wins. Keep the qualified member when the type is unknown or the name is in use.
+
+```kscript
+enum Process { site, script }
+fn mode(as: Process = site): Process => as
+let chosen: Process = script
+assert(mode(as: script) == chosen)
+let site = chosen
+assert(mode(site) == Process.script)
+assert(mode() == Process.site)
+```
+
 ### Acceptance examples
 
 - Reject `findUser()`, two choices, positional group members, duplicate labels, unknown flags and incompatible values. Highlight the offending token and offer remaining valid choices.
 - Accept omitted optional groups, explicit false and dynamic flags. Test missing, null and false independently.
 - After `schedule(task, at: when, ▏)`, hide both alternatives. Test caret positions before and after commas, replacement spans, inserted text, hover, signature help and no suggestions inside comments or strings.
 
+## Single-line bodies
+
+With `=>`, a function returns its expression or executes one statement such as `echo`. For `if`, `else`, `for` and `while`, the arrow introduces one statement. Write `return` explicitly when leaving a function from an `if`. Keep the arrow and the start of the body on the same line as the header. Use braces for multiple statements.
+
+```kscript
+fn square(n: int): int => n * n
+for n in 0..10 {
+    if n == 6 => break
+    if n % 2 == 0 => continue
+    echo square(n)
+}
+```
+
+## Exceptions
+
+A `catch` can select a failure by type and bind it with `as`. Use `cause` to preserve the original failure when reporting a more specific one. A bare `throw` in a handler rethrows the caught failure. A `finally` block runs on the way out, including on `return`, `break` and `continue`.
+
+```kscript
+fn age(text: string): int {
+    try {
+        return text->toInt()
+    } catch Type as original {
+        throw Validation(message: "Invalid age", value: text, cause: original)
+    } finally {
+        echo "done"
+    }
+}
+echo age("21")
+echo age("no") catch Validation => err.message
+```
+
+The output is `done`, `21`, `done`, then `Invalid age`. Expression recovery uses `err` for the caught value and evaluates the fallback only on a match. Use `catch => fallback` for any catchable failure. The `??` operator handles null, so `value ?? throw Network "Missing response"` raises a failure only when the value is absent.
+
+Host permission failures, limits and assertions remain fatal. A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block.
+
+### Local functions and type-level handlers
+
+A local `fn` expression can use an enclosing binding. Only the chosen `match` arm runs. Here `press("ok")` returns 12 and the second call recovers the message `Unknown key`.
+
+```kscript
+let prefix = "Unknown "
+let press = fn(button) => match button {
+    "ok" => 12
+    _ => throw Validation "{prefix}{button}"
+}
+echo press("ok")
+echo press("key") catch Validation => err.message
+```
+
+Attach a `catch` directly to a function or method for a local recovery rule. A handler after the closing brace of a type runs for failures its methods leave unhandled or rethrow. It can access the receiver through `this`.
+
+```kscript
+fn fetch(key: string) {
+    if key == "" => throw NotFound "missing key"
+    throw Network "offline"
+}
+type Reader {
+    fallback: string
+    fn read(key: string) => fetch(key)
+    catch NotFound { return "missing" }
+} catch Network as err {
+    if this.fallback == "" => throw
+    return this.fallback + ": " + err.message
+}
+let reader = Reader(fallback: "cached")
+echo reader->read("")
+echo reader->read("news")
+```
+
+The method returns `missing` for the empty key. The type handler returns `cached: offline` for the network failure. With an empty fallback it rethrows the failure to the caller.
+
 ## Other proposals to prototype
 
-Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Prototype typed failures with `T!`, propagation and `catch`. Reserve `??` for absence so failures cannot disappear into a default. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
+Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Evaluate static failure annotations such as `T!` separately. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
 
 ## Typed blocks from libraries
 
@@ -108,7 +208,7 @@ let badge = tag {
     title: "Ready",
     visible: true
 }
-if badge.visible { echo badge.title }
+if badge.visible => echo badge.title
 assert(badge == tag.block(title: "Ready"))
 ```
 
@@ -130,7 +230,7 @@ For example, after adding `kscript/providers`, use this setup in a development s
 ```kscript
 import "kscript/providers" as environment
 
-let site = environment(name: "staging", kind: environment.Process.site) {
+let site = environment(name: "staging", kind: site) {
     run(entry: "web.kscript", port: 8081)
     check(path: "/up", every: 60)
 }
@@ -140,6 +240,34 @@ assert(site.port == 8081 and site.health.every == 60)
 For a selection block such as [routes](packages.md#text-routes), the library also exports three functions. Given a state type `S`, a handler value type `V` and a result type `R`, their signatures are `matches(self: S): bool`, `handle(self: S, value: V): R` and `finish(self: S): R`. These hook names and `block` are reserved for the protocol within this scope.
 
 The compiler calls each child in order and tests its returned state with `matches`. On the first match it executes that handler body and passes its return value to `handle`. A handler's `return` leaves only that handler. Later children and their arguments are skipped. If no child matches, `finish` receives the last state. Handlers can use enclosing locals. The compiler emits direct calls and branches for both backends. See [the scoped call tests](../tests/typed_blocks.rs).
+
+### Named builders
+
+In a [named environment](packages.md#named-run-environments), the imported alias precedes the name, for example `environment local(default)`. The library exports `block(name: string, parent: map)` returning a public interface. The private `build` function takes that interface and returns the updated setup. The compiler can infer its return type from the contract. Inside the builder, `Setup` and exported constants such as `Mailpit` come from the imported library. A child receives its parent's finished setup. Only the selected target supplies the final command result.
+
+## Reading text blocks
+
+Install `kscript/csv` and `kscript/convert` with `kscript lib add`. The fence label describes the text. Calling `convert` parses it using the format you select. This [runnable example](../examples/convert/main.kscript) reads settings, prices and an order.
+
+````kscript
+import "kscript/convert" as formats
+
+let settings = ```yaml
+theme: dark
+size: 12
+```
+echo settings->convert(from: yaml).size
+
+let prices = ```csv
+fruit,price
+apple,3
+plum,5
+```
+echo prices->convert(from: csv)[0].fruit
+echo prices->convert(from: csv, not header)[0]
+````
+
+The output is `12`, `apple` and `[fruit, price]`. CSV uses a header by default. YAML reads a flat map of scalar settings. Use JSON for nested structures. Inputs are bounded to 8,192 characters. A malformed JSON value can be handled with `catch Json as err`. A fence remains literal even when it contains braces or quotes.
 
 ## Package-defined docblocks
 
@@ -163,7 +291,7 @@ A library can export a typed constant, a refinement, a string-backed enum or a s
 import "kscript/http" as http
 
 fn status(request: http.Request): http.StatusCode {
-    if request.method == http.Method.GET { return http.ok }
+    if request.method == http.Method.GET => return http.ok
     return http.methodNotAllowed
 }
 ```

@@ -1,13 +1,7 @@
 export interface {{Name}} { id: int, name: string }
 
-export fn save(records: map, item: {{Name}}): map {
-    return records->set(item.id->toString(), item)
-}
+export fn save(records: map, item: {{Name}}): map => records->set(item.id->toString(), item)
 
-export fn find(records: map, id: int): {{Name}}? {
-    return records->get(id->toString(), null)
-}
+export fn find(records: map, id: int): {{Name}}? => records->get(id->toString(), null)
 
-export fn remove(records: map, id: int): map {
-    return records->remove(id->toString())
-}
+export fn remove(records: map, id: int): map => records->remove(id->toString())

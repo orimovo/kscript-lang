@@ -1201,6 +1201,15 @@ impl<'a> Graph<'a> {
 }
 
 #[cfg(feature = "host")]
+pub(crate) fn selected_pin(root: &Path, name: &str) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    let Some(dep) = app.dependencies.get(name) else {
+        return Ok(false);
+    };
+    Ok(dep.pin.is_some() && dep.path.is_some() && dep.labels.is_disjoint(&app.selection(false)?))
+}
+
+#[cfg(feature = "host")]
 pub(crate) fn app_main(root: &Path) -> Result<Option<PathBuf>> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     Ok((!app.entry.as_os_str().is_empty()).then_some(app.entry))

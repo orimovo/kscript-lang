@@ -211,7 +211,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let mut blocks = BTreeSet::from([0]);
         for (i, op) in body.ops.iter().enumerate() {
             match *op {
-                Op::BranchFalse(d)
+                Op::Guard(d)
+                | Op::BranchFalse(d)
                 | Op::Jump(d)
                 | Op::KeepTrue(d)
                 | Op::KeepFalse(d)
@@ -222,7 +223,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }
                 _ => {}
             }
-            if matches!(op, Op::Return | Op::Halt | Op::Jump(_)) && i + 1 < body.ops.len() {
+            if matches!(op, Op::Raise | Op::Return | Op::Halt | Op::Jump(_))
+                && i + 1 < body.ops.len()
+            {
                 blocks.insert(i + 1);
             }
         }
@@ -250,6 +253,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             if !periodic.is_empty() {
                 source.push_str("let mut cycles=cycle::Cycle::default();\n");
             }
+        }
+        let guarded = body.ops.iter().any(|op| matches!(op, Op::Guard(_)));
+        if guarded {
+            source.push_str("let mut guards:Vec<(usize,usize)>=Vec::new(); loop { let result=(||->Result<(),String>{");
         }
         source.push_str("loop { match block {\n");
         let mut terminates = true;
@@ -280,7 +287,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     source.push_str(&batch);
                 }
             }
-            terminates = matches!(op, Op::Return | Op::Jump(_) | Op::Halt);
+            terminates = matches!(op, Op::Raise | Op::Return | Op::Jump(_) | Op::Halt);
             if let Some((code, end)) =
                 operands.attempt(|o| scalar_assignment(program, id, pc, &blocks, o))
             {
@@ -310,7 +317,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 );
             }
         }
-        source.push_str("}\n_=>return Err(\"KS_BRANCH\".into())}}}\n");
+        source.push_str("}\n_=>return Err(\"KS_BRANCH\".into())}}");
+        if guarded {
+            source.push_str("})(); if let Some(value)=s.thrown.take(){if let Some((height,dest))=guards.pop(){s.stack.truncate(height);s.stack.push(value);block=dest;continue} s.thrown=Some(value);}return result;}");
+        }
+        source.push_str("}\n");
     }
     writeln!(
         source,
@@ -656,7 +667,10 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         Index => "{let i=s.pop()?;s.pop()?.index(&i)?}".into(),
         #[cfg(feature = "host")]
         Host(k) => format!("system::call({}, &mut s.stack)?", string(k)),
-        Method(k, n) => format!("runtime::method(&mut s.stack,{}, {n})?", string(k)),
+        Method(k, n) => format!(
+            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown=Some(runtime::type_error())}}}})?",
+            string(k)
+        ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         Refine(k, nullable, choice) => {
             format!(
@@ -704,9 +718,15 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                 ),
                 AssertBool => "boolean(s.top()?)?;".into(),
                 Call(id, layout) => format!(
-                    "{{let next=s.enter({}, &{:?})?;f{id}(s,next)?;s.leave(next);}}",
+                    "{{let next=s.enter({}, &{:?})?;let result=f{id}(s,next);s.leave(next);result?;}}",
                     p.bodies[id].slots, p.slots[layout]
                 ),
+                Guard(d) => format!("guards.push((s.stack.len(),{d}));"),
+                Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
+                Raise => {
+                    "s.thrown=Some(runtime::exception(s.pop()?)?);return Err(\"KS_THROW\".into());"
+                        .into()
+                }
                 Return | Halt => "return Ok(());".into(),
                 _ => unreachable!(),
             };

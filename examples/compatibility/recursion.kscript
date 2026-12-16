@@ -7,12 +7,12 @@ fn totalBranch(branch: map) {
 }
 
 fn evenCount(n: int) {
-  if n == 0 { return true }
+  if n == 0 => return true
   return oddCount(n - 1)
 }
 
 fn oddCount(n: int) {
-  if n == 0 { return false }
+  if n == 0 => return false
   return evenCount(n - 1)
 }
 

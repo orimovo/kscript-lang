@@ -93,6 +93,8 @@ kscript deploy --list
 kscript deploy --env staging --plan
 ```
 
+For a [named environment](packages.md#named-run-environments), add `kscript/run` with `kscript lib add kscript/run` before generating the file. With both packages pinned, the built-in template creates `environment staging` with a typed `build` function. Inspect its runtime with `kscript run --env staging --plan` and the Compose command with `kscript deploy --env staging --plan`. Installing Docker alone keeps the direct registration. Names containing hyphens also use a direct registration because they cannot be identifiers.
+
 Review `environments/staging.kscript` and replace its placeholder image digest before deployment. The generated block registers the name `staging`. Run `kscript deploy --lock` after reviewing the inputs. Refresh any application locks affected by the manifest change.
 
 ## Customise a template

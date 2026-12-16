@@ -1,0 +1,27 @@
+import "kscript/convert" as formats
+
+let settings = ```yaml
+theme: dark
+size: 12
+```
+echo settings->convert(from: yaml).size
+
+let prices = ```csv
+fruit,price
+apple,3
+plum,5
+```
+echo prices->convert(from: csv)[0].fruit
+echo prices->convert(from: csv, not header)[0]
+
+let order = ```json
+{"fruit":"apple","count":3}
+```
+echo order->convert(from: json).count
+try {
+    echo "not json"->convert(from: json)
+} catch err when err.type == "Json" {
+    echo err.message
+} finally {
+    echo "done"
+}

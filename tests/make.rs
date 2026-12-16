@@ -69,7 +69,7 @@ fn every_template_can_be_generated_and_checked() {
         if matches!(kind, "route" | "env") {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(if kind == "route" {
-                r#"get(path: "/blog-post")"#
+                r#"get(path: "/blog-post") => "Hello BlogPost""#
             } else {
                 r#"name: "blog-post""#
             }));

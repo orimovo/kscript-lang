@@ -49,7 +49,7 @@ Each pair must satisfy `10 × native ≤ 11 × original`. Compare integers befor
 | operators | 139 | 139 | 100.0% |
 | recursion | 463 | 435 | 94.0% |
 | settings | 357 | 349 | 97.8% |
-| text | 300 | 305 | 101.7% |
+| text | 300 | 299 | 99.7% |
 | tour | 288 | 288 | 100.0% |
 | versions | 306 | 302 | 98.7% |
 | whole-sum | 52 | 51 | 98.1% |
@@ -116,7 +116,7 @@ Above 20! the package multiplies decimal digits and returns text. The original r
 
 ## Remaining migration work
 
-The pinned inventory contains 579 sample scripts. Only 15 supplied extracts, leaving 564 without a comparison. The language checkout had 23 unpaired native script files including benchmarks and application helpers. The library checkout has a separate inventory in the full report. An unmatched file never counts as a pass.
+The pinned inventory contains 579 sample scripts. Only 15 supplied extracts, leaving 564 without a comparison. The language checkout had 26 unpaired native script files including benchmarks and application helpers. The library checkout has a separate inventory in the full report. An unmatched file never counts as a pass.
 
 - The [Markdown pair](../examples/compatibility/framework/markdown/native/main.kscript) matched escaped raw markup, bold text and an HTTPS link. Compare rejected links and unsupported constructs before moving a complete renderer.
 - The [issue policy](../examples/issues/main.kscript) and [shop](../examples/shop/main.kscript) need equivalent application fixtures with the same inputs, permission denials and outputs. Pair their local helper files with the callers.

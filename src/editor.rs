@@ -29,7 +29,15 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
         [.., "let" | "var" | "const", _, ":", _, "."] | [.., "let" | "var" | "const", _, ":"] => {
             "_ = null"
         }
-        [.., ")", "->"] => "_",
+        [.., "fn", "build", "(", _, ":"] => {
+            let mut filled = source[..at].to_owned();
+            filled.push_str("_) {} }");
+            return syntax::parse(&filled).ok();
+        }
+        [.., ")", "->"] => {
+            return recover(&source[..at], tokens, "_()")
+                .or_else(|| recover(&source[..at], tokens, "_"));
+        }
         [.., "->"] => "_()",
         _ => "_",
     };
@@ -73,7 +81,7 @@ enum Site<'a> {
     Kind(&'a str, Option<&'a Refinement>),
     Fields(&'a [(String, String)]),
     Annotation,
-    Call(&'a E),
+    Call(&'a E, Scope<'a>),
 }
 
 // A scoped call can occur anywhere an expression can. Follow the parsed
@@ -95,7 +103,15 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
             .or(Some(&e.kind)),
         E::List(items) | E::Interpolate(items) => items.iter().find_map(visit),
         E::Map(items) => items.iter().find_map(|(_, item)| visit(item)),
-        E::Unary(_, item) | E::Property(item, ..) => visit(item),
+        E::Throw(Some(item)) | E::Unary(_, item) | E::Property(item, ..) => visit(item),
+        E::Catch(left, _, right) => visit(left).or_else(|| visit(right)),
+        E::Match(input, cases, fallback) => visit(input)
+            .or_else(|| {
+                cases
+                    .iter()
+                    .find_map(|(a, b)| visit(a).or_else(|| visit(b)))
+            })
+            .or_else(|| visit(fallback)),
         E::Binary(left, _, right) | E::Index(left, right) => visit(left).or_else(|| visit(right)),
         E::Ternary(test, yes, no) => visit(test).or_else(|| visit(yes)).or_else(|| visit(no)),
         _ => None,
@@ -157,6 +173,8 @@ fn completion_site<'a>(
     // outer names. An initializer sees the previous binding, if any.
     let mut bindings = Scope::new();
     let mut block = decls;
+    let mut chain = Vec::new();
+    let mut member = member;
     loop {
         let (before, rest) = block.split_at(block.partition_point(|s| s.end <= at));
         for stmt in before {
@@ -207,6 +225,19 @@ fn completion_site<'a>(
                 return Some(Site::Annotation);
             }
             S::Fn(_) | S::Type(_) | S::Constant { .. } | S::Import { .. } => return None,
+            S::Try(body, _, _) if contains(body) => body,
+            S::Try(_, _, cleanup) if contains(cleanup) => cleanup,
+            S::Try(_, catches, _) => {
+                let catch = catches.iter().find(|c| contains(&c.body))?;
+                bindings.insert(&catch.name, Binding::Typed("#exception", false));
+                &catch.body
+            }
+            S::Lambda(_, f) if contains(&f.body) => {
+                for p in &f.params {
+                    bindings.insert(&p.name, Binding::Typed(&p.ty, false));
+                }
+                &f.body
+            }
             S::If(_, yes, _) if contains(yes) => yes,
             S::If(_, _, no) if contains(no) => no,
             S::While(_, body) if contains(body) => body,
@@ -238,7 +269,19 @@ fn completion_site<'a>(
                 {
                     handler
                 } else if member.is_none() {
-                    return call.map(Site::Call);
+                    return call.map(|e| Site::Call(e, bindings));
+                } else if member == Some((")", "->")) {
+                    let E::Method(receiver, ..) = call? else {
+                        return None;
+                    };
+                    let mut value = &receiver.kind;
+                    while let E::Method(base, name, _) = value {
+                        chain.push(name.as_str());
+                        value = &base.kind;
+                    }
+                    let E::Name(name) = value else { return None };
+                    member = Some((name, "->"));
+                    break;
                 } else {
                     break;
                 }
@@ -256,7 +299,7 @@ fn completion_site<'a>(
         return (!matches!(value.kind, E::Name(_)))
             .then(|| Site::Kind(literal_type(&value.kind, &fence), None));
     };
-    let (ty, nullable, owner) = match binding {
+    let (mut ty, nullable, mut owner) = match binding {
         Binding::Typed(ty, nullable) => (ty, nullable, 0),
         Binding::Block(target, handles) => {
             let E::Name(alias) = target else { return None };
@@ -283,6 +326,17 @@ fn completion_site<'a>(
             (f.result.as_deref()?, false, owner)
         }
     };
+    for name in chain.into_iter().rev() {
+        let graph = graph?;
+        let rule = declaration(decls, Some(graph), owner, compiler::receiver(ty))?;
+        let Extension::Export(_, module, method) =
+            extensions(graph, "map", Some(rule)).remove(name)?
+        else {
+            return None;
+        };
+        ty = method.result.as_deref()?;
+        owner = module;
+    }
     if op == "." && (nullable || ty.ends_with('?')) {
         return None;
     }
@@ -291,7 +345,14 @@ fn completion_site<'a>(
     }
     let kind = compiler::receiver(ty);
     let Some(rule) = declaration(decls, graph, owner, kind) else {
-        return Some(Site::Kind(kind, None));
+        return Some(Site::Kind(
+            if kind == "#exception" && op == "->" {
+                "map"
+            } else {
+                kind
+            },
+            None,
+        ));
     };
     Some(match rule.base.as_str() {
         "interface" if op != "->" => Site::Fields(&rule.members),
@@ -368,7 +429,7 @@ enum BlockSite<'a> {
 }
 
 fn block_site(tree: &[Stmt], start: usize, body: bool) -> Option<(&str, BlockSite<'_>)> {
-    let Site::Call(call) = completion_site(tree, start, None, None)? else {
+    let Site::Call(call, _) = completion_site(tree, start, None, None)? else {
         return None;
     };
     match call {
@@ -408,6 +469,34 @@ fn block_site(tree: &[Stmt], start: usize, body: bool) -> Option<(&str, BlockSit
     }
 }
 
+fn builder_at(tree: &[Stmt], at: usize) -> Option<&syntax::Builder> {
+    tree.iter().find_map(|s| match &s.kind {
+        S::Fn(f) if (s.start..s.end).contains(&at) => f.builder.as_ref(),
+        _ => None,
+    })
+}
+
+fn shadowed(
+    tree: &[Stmt],
+    at: usize,
+    modules: Option<&[Module]>,
+    scope: &Scope<'_>,
+    name: &str,
+) -> bool {
+    let constant = |stmts: &[Stmt]| {
+        stmts
+            .iter()
+            .any(|s| matches!(&s.kind,S::Constant{name:n,..} if n==name))
+    };
+    scope.contains_key(name)
+        || constant(tree)
+        || modules.is_some_and(|g| {
+            builder_at(tree, at)
+                .and_then(|b| g[0].imports.get(&b.alias))
+                .is_some_and(|&owner| constant(&g[owner].stmts))
+        })
+}
+
 pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Value> {
     complete_with(s, pos, |tree| project(path, tree, dev))
 }
@@ -441,37 +530,94 @@ pub(crate) fn complete_with(
             }
         }
     };
+    // Only offer exception clauses after a complete body at this depth.
+    if !needle.is_empty() {
+        let mut keywords: &[&str] = &[];
+        if matches!(
+            tokens.as_slice(),
+            [.., "catch", _] | [.., "catch", "(", _, ")"]
+        ) {
+            keywords = &["when"];
+        } else if tokens.last() == Some(&"}")
+            && let Some((open, _)) = call_args(&tokens[..tokens.len() - 1])
+        {
+            let previous = &tokens[..open];
+            if previous.last() == Some(&"try")
+                || previous
+                    .iter()
+                    .rev()
+                    .take_while(|t| !matches!(**t, "{" | "}" | ";"))
+                    .any(|t| *t == "catch")
+            {
+                keywords = &["catch", "finally"];
+            }
+        }
+        if keywords.is_empty()
+            && (tokens.is_empty()
+                || tokens.last() == Some(&";")
+                || prefix[..start]
+                    .trim_end_matches([' ', '\t'])
+                    .ends_with('\n')
+                    && call_args(&tokens).is_none())
+        {
+            keywords = &["try", "throw"];
+        }
+        if keywords.iter().any(|word| word.starts_with(needle)) {
+            for keyword in keywords {
+                offer(keyword, "")
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
+    }
     let parens = if after.starts_with('(') { "" } else { "()" };
+    let mut label = None;
     if matches!(tokens.as_slice(), [.., ":"] | [.., ")", "->"]) {
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
         };
-        if !matches!(
+        if matches!(
             completion_site(&tree, start, None, None),
             Some(Site::Annotation)
         ) {
+            let dotted = after.starts_with('.');
+            if !dotted {
+                for stmt in &tree {
+                    if let S::Type(d) = &stmt.kind {
+                        offer(&d.name, "");
+                    }
+                }
+            }
+            if let Some(graph) = project(&tree) {
+                if let Some(builder) = builder_at(&tree, start)
+                    && let Some(&owner) = graph[0].imports.get(&builder.alias)
+                    && let Some(ty) = functions(&graph[owner].stmts, true)
+                        .find(|f| f.name == "block")
+                        .and_then(|f| f.result.as_deref())
+                    && declaration(&tree, Some(&graph), owner, ty)
+                        .is_some_and(|d| d.base == "interface")
+                {
+                    offer(ty, "");
+                }
+                for (alias, &owner) in &graph[0].imports {
+                    if graph[owner]
+                        .stmts
+                        .iter()
+                        .any(|s| matches!(&s.kind, S::Type(d) if d.export))
+                    {
+                        offer(alias, if dotted { "" } else { "." });
+                    }
+                }
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
+        if let [.., "(" | "," | "{", name, ":"] = tokens.as_slice() {
+            label = Some(*name);
+            tokens.truncate(tokens.len() - 2);
+        } else if tokens.last() == Some(&":") {
             return Ok(empty);
         }
-        let dotted = after.starts_with('.');
-        if !dotted {
-            for stmt in &tree {
-                if let S::Type(d) = &stmt.kind {
-                    offer(&d.name, "");
-                }
-            }
-        }
-        if let Some(graph) = project(&tree) {
-            for (alias, &owner) in &graph[0].imports {
-                if graph[owner]
-                    .stmts
-                    .iter()
-                    .any(|s| matches!(&s.kind, S::Type(d) if d.export))
-                {
-                    offer(alias, if dotted { "" } else { "." });
-                }
-            }
-        }
-    } else if let [.., receiver, op @ ("." | "?." | "->")] = tokens.as_slice() {
+    }
+    if let [.., receiver, op @ ("." | "?." | "->")] = tokens.as_slice() {
         let Some(tree) = member_tree(s, start, &tokens) else {
             return Ok(empty);
         };
@@ -501,10 +647,23 @@ pub(crate) fn complete_with(
                         offer(n, parens)
                     }
                 }
+                if let Some(rule) = rule {
+                    let prefix = format!("#{}.", rule.name);
+                    for f in functions(&tree, false) {
+                        if let Some(name) = f.name.strip_prefix(&prefix) {
+                            offer(name, parens)
+                        }
+                    }
+                }
                 for (name, method) in methods {
                     if matches!(method, Extension::Export(..)) {
                         offer(name, parens)
                     }
+                }
+            }
+            Some(Site::Kind("#exception", _)) => {
+                for field in ["type", "message", "value", "cause", "code"] {
+                    offer(field, "")
                 }
             }
             Some(Site::Kind(kind, _)) => {
@@ -550,7 +709,29 @@ pub(crate) fn complete_with(
         if negated {
             tokens.pop();
         }
-        let sibling = matches!(tokens.last(), Some(&")" | &"}" | &";"));
+        let sibling = matches!(tokens.last(), Some(&")" | &"}" | &";"))
+            || !matches!(tokens.last(), Some(&"{" | &"(" | &","))
+                && prefix[..start]
+                    .trim_end_matches([' ', '\t'])
+                    .ends_with('\n');
+        if matches!(tokens.last(), Some(&"[" | &"," | &"=>" | &"return" | &"="))
+            && (tokens.last() != Some(&",") || call_args(&tokens).is_none())
+            && let Some(tree) = member_tree(s, start, &tokens)
+            && let Some(builder) = builder_at(&tree, start)
+            && let Some(g) = project(&tree)
+            && let Some(&owner) = g[0].imports.get(&builder.alias)
+        {
+            if let Some(Site::Call(_, scope)) = completion_site(&tree, start, None, None) {
+                for stmt in &g[owner].stmts {
+                    if let S::Constant { name, .. } = &stmt.kind
+                        && !shadowed(&tree, start, None, &scope, name)
+                    {
+                        offer(name, "")
+                    }
+                }
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
         if !sibling && !matches!(tokens.last(), Some(&"(" | &"{" | &",")) {
             return Ok(empty);
         }
@@ -562,7 +743,8 @@ pub(crate) fn complete_with(
             return Ok(empty);
         }
         let target = &tokens[..at];
-        let graph;
+        let mut graph = Vec::new();
+        let mut param_owner = 0;
         let mut members = None;
         let params = match target {
             [.., "." | "?." | "->", _] if block => return Ok(empty),
@@ -571,20 +753,56 @@ pub(crate) fn complete_with(
                 let Some(tree) = member_tree(s, start, &tokens) else {
                     return Ok(empty);
                 };
-                let Some(g) = project(&tree) else {
-                    return Ok(empty);
-                };
-                graph = g;
+                graph = project(&tree).unwrap_or_default();
+                let modules = (!graph.is_empty()).then_some(graph.as_slice());
                 let Some(Site::Kind(kind, rule)) =
-                    completion_site(&tree, start, Some((receiver, "->")), Some(&graph))
+                    completion_site(&tree, start, Some((receiver, "->")), modules)
                 else {
                     return Ok(empty);
                 };
-                let Some(Extension::Export(_, _, fun)) =
-                    extensions(&graph, kind, rule).remove(*name)
-                else {
+                let method = modules.and_then(|g| extensions(g, kind, rule).remove(*name));
+                if method.is_none()
+                    && label.is_none()
+                    && let Some((offset, flags)) = compiler::method_flags(kind, name)
+                {
+                    let Some(Site::Call(E::Method(_, actual, _), scope)) =
+                        completion_site(&tree, start, None, modules)
+                    else {
+                        return Ok(empty);
+                    };
+                    if actual != name
+                        || args.len() < offset
+                        || args.len() >= offset + flags.len()
+                        || args[..offset]
+                            .iter()
+                            .any(|arg| matches!(**arg, [_, ":", ..]))
+                    {
+                        return Ok(empty);
+                    }
+                    let bound = |n: &str| shadowed(&tree, start, modules, &scope, n);
+                    let mut used = Vec::new();
+                    for (i, arg) in args.iter().skip(offset).enumerate() {
+                        let slot = match *arg {
+                            [name, ":", ..] => *name,
+                            [n] | ["not", n] if flags.contains(n) && !bound(n) => *n,
+                            _ => flags[i],
+                        };
+                        if !flags.contains(&slot) || used.contains(&slot) {
+                            return Ok(empty);
+                        }
+                        used.push(slot);
+                    }
+                    for flag in flags {
+                        if !used.contains(flag) && (!bound(flag) || after.starts_with(':')) {
+                            offer(flag, "")
+                        }
+                    }
+                    return Ok(json!({"items":items,"start":start,"end":end}));
+                }
+                let Some(Extension::Export(_, owner, fun)) = method else {
                     return Ok(empty);
                 };
+                param_owner = owner;
                 Some(&fun.params[1..])
             }
             [.., "->" | "?." | "fn", _] => return Ok(empty),
@@ -598,6 +816,7 @@ pub(crate) fn complete_with(
                 let Some(&owner) = graph[0].imports.get(*alias) else {
                     return Ok(empty);
                 };
+                param_owner = owner;
                 functions(&graph[owner].stmts, true)
                     .find(|f| f.name == *name)
                     .map(|f| f.params.as_slice())
@@ -630,6 +849,7 @@ pub(crate) fn complete_with(
                     let Some(&owner) = graph[0].imports.get(alias) else {
                         return Ok(empty);
                     };
+                    param_owner = owner;
                     let library = &graph[owner].stmts;
                     let Some(init) = functions(library, true).find(|f| f.name == "block") else {
                         return Ok(empty);
@@ -691,18 +911,55 @@ pub(crate) fn complete_with(
             return Ok(empty);
         };
         let mut used = Vec::new();
+        let mut named = false;
         for (i, arg) in args.iter().enumerate() {
             let explicit = match *arg {
                 [name, ":", ..] | ["not", name] => Some(*name),
                 [flag] if params.iter().any(|p| p.name == *flag && p.ty == "bool") => Some(*flag),
                 _ => None,
             };
+            named |= explicit.is_some();
             if let Some(p) = explicit
                 .and_then(|n| params.iter().find(|p| p.name == n))
                 .or_else(|| params.get(i))
             {
                 used.push(p)
             }
+        }
+        let expected = if let Some(label) = label {
+            params.iter().find(|p| p.name == label)
+        } else if !named && !negated && !block && !after.starts_with(':') {
+            params.get(args.len()).filter(|p| p.group.is_none())
+        } else {
+            None
+        };
+        if let Some(p) = expected
+            && !used
+                .iter()
+                .any(|u| u.name == p.name || p.group.is_some() && p.group == u.group)
+            && let Some(tree) = member_tree(s, start, &tokens)
+            && let Some(Site::Call(_, scope)) = completion_site(&tree, start, None, None)
+        {
+            let local_graph = if graph.is_empty() && p.ty.contains('.') {
+                project(&tree)
+            } else {
+                None
+            };
+            let modules = local_graph
+                .as_deref()
+                .or_else(|| (!graph.is_empty()).then_some(graph.as_slice()));
+            if let Some(d) = declaration(&tree, modules, param_owner, p.ty.trim_end_matches('?'))
+                .filter(|d| d.base == "enum")
+            {
+                for (word, _) in &d.members {
+                    if !shadowed(&tree, start, modules, &scope, word) {
+                        offer(word, "")
+                    }
+                }
+            }
+        }
+        if label.is_some() {
+            return Ok(json!({"items":items,"start":start,"end":end}));
         }
         for param in params {
             if used

@@ -2,6 +2,4 @@
 // Choose a public failure such as http.forbidden or http.notFound.
 export interface {{Name}}Guard { allowed: bool, failure: int }
 
-export fn check{{Name}}(permitted: bool, failure: int): {{Name}}Guard {
-    return {allowed: permitted, failure: failure}
-}
+export fn check{{Name}}(permitted: bool, failure: int): {{Name}}Guard => {allowed: permitted, failure: failure}

@@ -6,7 +6,7 @@ fn main() {
     let request = http.receive()
     if request.status == http.ok and request.path === "/ping" {
         routes(request: request) {
-            get(path: "/ping") { return "pong" }
+            get(path: "/ping") => "pong"
         }
     } else {
         let response = invoices.dispatch(request)

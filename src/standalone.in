@@ -2,6 +2,7 @@ use values::Val;
 use runtime::{LIMIT,boolean};
 
 struct State {
+    thrown: Option<Val>,
     rules: Vec<refinement::Rule>,
     locals: Vec<Val>,
     stack: Vec<Val>,
@@ -75,6 +76,7 @@ type Execution = Result<String, (String, (usize, usize))>;
 
 fn execute(slots: usize) -> Execution {
     let mut state = State {
+        thrown: None,
         rules: rules(), locals: vec![Val::Null; slots], stack: Vec::with_capacity(32),
         output: String::new(), depth: 0, remaining: runtime::STEPS, location: (0, 0)
     };

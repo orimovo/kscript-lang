@@ -607,6 +607,15 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    let mut named = false;
+    #[cfg(not(all(feature = "host", feature = "ide")))]
+    let named = false;
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let Some(result) = modules::commands::launch(&mut args, &mut named)? {
+        terminal::result(&args, &result, human);
+        return Ok(ExitCode::SUCCESS);
+    }
     #[cfg(feature = "host")]
     entry::expand(&mut args)?;
     if help::show(&args, json_mode)? {
@@ -640,7 +649,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(any(feature = "testing", feature = "host"))]
     let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");
-    let environment = environment(&mut args)?;
+    let environment = if named {
+        "prod"
+    } else {
+        environment(&mut args)?
+    };
     #[cfg(feature = "host")]
     if let [name, rest @ ..] = args.as_slice()
         && matches!(name.as_str(), "make" | "agents")

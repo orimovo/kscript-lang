@@ -1,5 +1,3 @@
 export interface {{Name}} { subject: string, body: string }
 
-export fn render(recipient: string, count: int): {{Name}} {
-    return {subject: "{{Name}} update", body: "Hello {recipient},\n\nYou have {count} unread messages."}
-}
+export fn render(recipient: string, count: int): {{Name}} => {subject: "{{Name}} update", body: "Hello {recipient},\n\nYou have {count} unread messages."}

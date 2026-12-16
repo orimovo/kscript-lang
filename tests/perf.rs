@@ -129,7 +129,7 @@ echo chosen
     let source = generated["source"].as_str().unwrap();
     assert!(source.contains("s.tick_at(1,2,"));
     assert!(source.contains("s.tick_at(2,4,"));
-    assert!(source.contains("f3(s,next)?"));
+    assert!(source.contains("let result=f3(s,next);s.leave(next);result?"));
     assert_eq!(script.invoke("run", 0)["output"], "4\n6\n16\n7");
     assert_eq!(script.native(0).stdout, b"4\n6\n16\n7\n");
 }
@@ -174,7 +174,7 @@ fn scalar_limits() {
     fn probe(remaining: usize, stack: usize, depth: usize, locals: usize)
         -> (Result<(), String>, (usize, usize)) {
         let mut state = State {
-            rules: rules(), locals: vec![Val::Null; locals], stack: vec![Val::Null; stack],
+            thrown: None, rules: rules(), locals: vec![Val::Null; locals], stack: vec![Val::Null; stack],
             output: String::new(), depth, remaining, location: (0, 0)
         };
         let outcome = f0(&mut state, 0);

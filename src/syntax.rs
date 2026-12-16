@@ -10,7 +10,17 @@ pub struct Stmt {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Catch {
+    pub kind: Option<String>,
+    pub name: String,
+    pub filter: Option<Expr>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum S {
+    Lambda(String, Box<Function>),
+    Try(Vec<Stmt>, Vec<Catch>, Vec<Stmt>),
     Bind {
         mode: String,
         name: String,
@@ -56,7 +66,16 @@ pub struct Refinement {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Builder {
+    pub alias: String,
+    pub name: String,
+    pub default: bool,
+    pub parent: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Function {
+    pub builder: Option<Builder>,
     pub name: String,
     pub export: bool,
     pub params: Vec<Param>,
@@ -85,6 +104,9 @@ pub struct Expr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum E {
+    Match(Box<Expr>, Vec<(Expr, Expr)>, Box<Expr>),
+    Throw(Option<Box<Expr>>),
+    Catch(Box<Expr>, Option<String>, Box<Expr>),
     Null,
     Bool(bool),
     Int(i64),
@@ -344,6 +366,7 @@ struct Parser<'a> {
     at: usize,
     depth: usize,
     height: usize,
+    clause: bool,
     condition: bool,
 }
 impl<'a> Parser<'a> {
@@ -376,6 +399,7 @@ impl<'a> Parser<'a> {
             at: 0,
             depth,
             height: 0,
+            clause: false,
             condition: false,
         })
     }
@@ -453,12 +477,151 @@ impl<'a> Parser<'a> {
         let mut result = vec![];
         while !self.text().is_empty() && (top || self.text() != "}") {
             self.tokens[self.at].statement = true;
-            result.push(self.statement(top)?);
+            if top && matches!(self.text(), "class" | "type") && self.ahead(2) == "{" {
+                self.class(&mut result)?;
+            } else {
+                result.push(self.statement(top)?);
+            }
             if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
                 return Err(self.peek().error("Expected a newline or ;"));
             }
         }
         Ok(result)
+    }
+    // Lower data classes to a typed record constructor and private methods.
+    // Method-level handlers are inside the common class handlers.
+    fn class(&mut self, output: &mut Vec<Stmt>) -> Result<()> {
+        let start = self.bump().start;
+        let name = self.name()?;
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let mut fields = vec![];
+        let mut params = vec![];
+        let mut values = vec![];
+        let mut methods = vec![];
+        while self.text() != "}" {
+            self.tokens[self.at].statement = true;
+            let token = self.peek();
+            if self.text() == "fn" {
+                let mut method = self.function()?;
+                method.name = format!("#{name}.{}", method.name);
+                method.params.insert(
+                    0,
+                    Param {
+                        name: "this".into(),
+                        ty: name.clone(),
+                        optional: false,
+                        default: None,
+                        group: None,
+                        start: token.start,
+                        end: token.end,
+                    },
+                );
+                methods.push((token.start, self.end(), method));
+            } else {
+                let field = self.name()?;
+                self.need(":")?;
+                let ty = self.ty()?;
+                params.push(Param {
+                    name: field.clone(),
+                    ty: ty.clone(),
+                    optional: false,
+                    default: None,
+                    group: None,
+                    start: token.start,
+                    end: token.end,
+                });
+                fields.push((field.clone(), ty));
+                values.push((
+                    field.clone(),
+                    Expr {
+                        start: token.start,
+                        end: token.end,
+                        kind: E::Name(field),
+                    },
+                ));
+            }
+            if fields.len() + methods.len() > 128 || name.len() > 128 {
+                return Err(token.error("Class exceeds member or name limit"));
+            }
+            if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
+                return Err(self.peek().error("Expected member separator"));
+            }
+        }
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        let end = self.end();
+        if fields.is_empty() {
+            fields.push(("#class".into(), "string".into()));
+            values.push((
+                "#class".into(),
+                Expr {
+                    start,
+                    end,
+                    kind: E::Str(name.clone()),
+                },
+            ));
+        }
+        output.push(Stmt {
+            start,
+            end,
+            kind: S::Type(Refinement {
+                export: false,
+                members: fields,
+                name: name.clone(),
+                base: "interface".into(),
+                min: None,
+                max: None,
+                forbidden: vec![],
+            }),
+        });
+        let body = vec![Stmt {
+            start,
+            end,
+            kind: S::Return(Some(Expr {
+                start,
+                end,
+                kind: E::Map(values),
+            })),
+        }];
+        output.push(Stmt {
+            start,
+            end,
+            kind: S::Fn(Function {
+                builder: None,
+                name: name.clone(),
+                export: false,
+                params,
+                result: Some(name),
+                body,
+            }),
+        });
+        let handlers = if self.text() == "catch" {
+            let S::Try(_, catches, cleanup) = self.handlers(vec![])? else {
+                unreachable!()
+            };
+            if (self.end() - end).saturating_mul(methods.len()) > 65536 {
+                return Err(self.peek().error("Shared catches exceed limit"));
+            }
+            Some((catches, cleanup))
+        } else {
+            None
+        };
+        for (start, end, mut method) in methods {
+            if let Some((catches, cleanup)) = &handlers {
+                method.body = vec![Stmt {
+                    start,
+                    end,
+                    kind: S::Try(method.body, catches.clone(), cleanup.clone()),
+                }];
+            }
+            output.push(Stmt {
+                start,
+                end,
+                kind: S::Fn(method),
+            });
+        }
+        Ok(())
     }
     fn block(&mut self) -> Result<Vec<Stmt>> {
         self.tokens[self.at].block = true;
@@ -468,6 +631,34 @@ impl<'a> Parser<'a> {
         self.need("}")?;
         Ok(body)
     }
+    fn inline_arrow(&mut self) -> Result<bool> {
+        if self.text() != "=>" {
+            return Ok(false);
+        }
+        if self.peek().newline {
+            return Err(self.peek().error("Expected => on the same line"));
+        }
+        self.bump();
+        if self.peek().newline {
+            return Err(self.peek().error("Expected a body on the same line as =>"));
+        }
+        Ok(true)
+    }
+    fn returned_expression(&mut self) -> Result<Vec<Stmt>> {
+        let expr = self.expr(0)?;
+        Ok(vec![Stmt {
+            start: expr.start,
+            end: expr.end,
+            kind: S::Return(Some(expr)),
+        }])
+    }
+    fn control_body(&mut self) -> Result<Vec<Stmt>> {
+        if self.inline_arrow()? {
+            Ok(vec![self.statement(false)?])
+        } else {
+            self.block()
+        }
+    }
     // A brace after a condition or iterable belongs to the statement,
     // even when its first statement is an ordinary function call.
     fn condition(&mut self) -> Result<Expr> {
@@ -476,10 +667,123 @@ impl<'a> Parser<'a> {
         self.condition = outer;
         result
     }
+    fn try_body(&mut self) -> Result<S> {
+        let body = self.clause_body()?;
+        self.handlers(body)
+    }
+    fn clause_body(&mut self) -> Result<Vec<Stmt>> {
+        let arrow = self.text() == "=>";
+        let previous = std::mem::replace(&mut self.clause, arrow);
+        let body = self.control_body();
+        self.clause = previous;
+        body
+    }
+    fn handlers(&mut self, body: Vec<Stmt>) -> Result<S> {
+        let mut catches = vec![];
+        while self.take("catch") {
+            let mut kind = None;
+            let mut name = "err".to_owned();
+            if self.peek().word() && self.text() != "when" {
+                let mut word = self.name()?;
+                while self.take("|") {
+                    word.push('|');
+                    word.push_str(&self.name()?);
+                }
+                if self.take("as") {
+                    kind = Some(word);
+                    name = self.name()?;
+                } else if word.starts_with(char::is_uppercase) {
+                    kind = Some(word);
+                } else {
+                    name = word;
+                }
+            }
+            let filter = self.take("when").then(|| self.condition()).transpose()?;
+            catches.push(Catch {
+                kind,
+                name,
+                filter,
+                body: self.clause_body()?,
+            });
+        }
+        let cleanup = if self.take("finally") {
+            self.control_body()?
+        } else if catches.is_empty() {
+            return Err(self.peek().error("Expected catch or finally"));
+        } else {
+            vec![]
+        };
+        Ok(S::Try(body, catches, cleanup))
+    }
+    fn thrown(&mut self) -> Result<E> {
+        let start = self.bump().start;
+        self.error_value(start)
+    }
+    fn error_value(&mut self, start: usize) -> Result<E> {
+        if self.peek().newline && self.text() != "{"
+            || matches!(
+                self.text(),
+                "" | "}" | ";" | ")" | "," | "else" | "finally" | "catch"
+            )
+        {
+            return Ok(E::Throw(None));
+        }
+        let mut fields = vec![];
+        if self.take("{") {
+            while self.text() != "}" {
+                let key = self.name()?;
+                self.need(":")?;
+                fields.push((key, self.expr(0)?));
+                if !self.take(",") && !self.peek().newline {
+                    break;
+                }
+            }
+            self.need("}")?;
+        } else if self.peek().word() && self.text().starts_with(char::is_uppercase) {
+            let t = self.bump();
+            fields.push((
+                "type".into(),
+                Expr {
+                    start: t.start,
+                    end: t.end,
+                    kind: E::Str(t.text.into()),
+                },
+            ));
+            if self.text() == "(" {
+                for arg in self.args(false)? {
+                    fields.push((
+                        arg.label
+                            .ok_or_else(|| t.error("Expected named error fields"))?,
+                        arg.value,
+                    ));
+                }
+            } else {
+                fields.push(("message".into(), self.expr(1)?));
+            }
+        } else {
+            return Ok(E::Throw(Some(Box::new(self.expr(1)?))));
+        }
+        for key in ["type", "message"] {
+            if !fields.iter().any(|(name, _)| name == key) {
+                return Err(self.peek().error("Expected type and message"));
+            }
+        }
+        Ok(E::Throw(Some(Box::new(Expr {
+            start,
+            end: self.end(),
+            kind: E::Map(fields),
+        }))))
+    }
     fn statement(&mut self, top: bool) -> Result<Stmt> {
         self.enter()?;
         let start = self.peek().start;
         let kind = match self.text() {
+            "let" if self.ahead(2) == "=" && self.ahead(3) == "fn" && self.ahead(4) == "(" => {
+                self.bump();
+                let name = self.name()?;
+                self.need("=")?;
+                S::Lambda(name, Box::new(self.function()?))
+            }
             "let" | "var" | "const" => {
                 let mode = self.bump().text.into();
                 let name = self.name()?;
@@ -492,15 +796,40 @@ impl<'a> Parser<'a> {
                     value: self.expr(0)?,
                 }
             }
+            "try" => {
+                self.bump();
+                self.try_body()?
+            }
+            "throw" if self.ahead(1) == "if" => {
+                self.bump();
+                self.bump();
+                let cond = self.condition()?;
+                if self.text() != "{" {
+                    return Err(self.peek().error("Expected error fields"));
+                }
+                let kind = self.error_value(start)?;
+                let end = self.end();
+                let value = Expr { kind, start, end };
+                S::If(
+                    cond,
+                    vec![Stmt {
+                        kind: S::Expr(value),
+                        start,
+                        end,
+                    }],
+                    vec![],
+                )
+            }
+            "throw" => S::Expr(self.expr(0)?),
             "if" => {
                 self.bump();
                 let test = self.condition()?;
-                let yes = self.block()?;
+                let yes = self.control_body()?;
                 let no = if self.take("else") {
                     if self.text() == "if" {
                         vec![self.statement(false)?]
                     } else {
-                        self.block()?
+                        self.control_body()?
                     }
                 } else {
                     vec![]
@@ -509,13 +838,13 @@ impl<'a> Parser<'a> {
             }
             "while" => {
                 self.bump();
-                S::While(self.condition()?, self.block()?)
+                S::While(self.condition()?, self.control_body()?)
             }
             "for" => {
                 self.bump();
                 let name = self.name()?;
                 self.need("in")?;
-                S::For(name, self.condition()?, self.block()?)
+                S::For(name, self.condition()?, self.control_body()?)
             }
             "break" => {
                 self.bump();
@@ -594,6 +923,15 @@ impl<'a> Parser<'a> {
                     op: self.bump().text.into(),
                     value: self.expr(0)?,
                 }
+            }
+            _ if top
+                && self.peek().word()
+                && self.tokens.get(self.at + 1).is_some_and(|t| {
+                    t.word() && !t.newline && !matches!(t.text, "in" | "and" | "or")
+                })
+                && matches!(self.ahead(2), "(" | "{" | "extends") =>
+            {
+                S::Fn(self.named_builder()?)
             }
             _ => S::Expr(self.expr(0)?),
         };
@@ -753,10 +1091,77 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].right = true;
         self.bump();
     }
+    // A named block owns one private callback. Its internal name cannot
+    // collide with a source identifier, even with several blocks per file.
+    fn named_builder(&mut self) -> Result<Function> {
+        let alias = self.name()?;
+        let name = self.name()?;
+        let mut default = false;
+        let mut parent = None;
+        if self.text() == "(" {
+            self.tokens[self.at].left = true;
+            self.bump();
+            while self.text() != ")" {
+                if !default && self.take("default") {
+                    default = true;
+                } else if parent.is_none() && self.take("extends") {
+                    self.need(":")?;
+                    parent = Some(self.name()?);
+                } else {
+                    return Err(self.peek().error("Expected default or extends: name once"));
+                }
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.need(")")?;
+        }
+        if parent.is_none() && self.take("extends") {
+            parent = Some(self.name()?);
+        }
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let start = self.peek();
+        self.tokens[self.at].statement = true;
+        let mut f = self.function()?;
+        if f.export || f.name != "build" || f.params.len() != 1 {
+            return Err(start.error("Expected fn build(value: Type)"));
+        }
+        let param = &mut f.params[0];
+        if param.optional || param.default.is_some() || param.group.is_some() {
+            return Err(start.error("A builder requires one typed parameter"));
+        }
+        fn qualify(alias: &str, ty: &str) -> String {
+            if ty.contains('.') {
+                ty.to_owned()
+            } else {
+                format!("{alias}.{ty}")
+            }
+        }
+        param.ty = qualify(&alias, &param.ty);
+        f.result = Some(
+            f.result
+                .as_deref()
+                .map_or_else(|| param.ty.clone(), |t| qualify(&alias, t)),
+        );
+        self.take(";");
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        f.name = format!("#{alias}:{name}");
+        f.builder = Some(Builder {
+            alias,
+            name,
+            default,
+            parent,
+        });
+        Ok(f)
+    }
+
     fn function(&mut self) -> Result<Function> {
         let export = self.take("export");
         self.need("fn")?;
-        let name = self.name()?;
+        let lambda = self.text() == "(" && self.at >= 4 && self.tokens[self.at - 2].text == "=";
+        let name = if lambda { String::new() } else { self.name()? };
         self.tokens[self.at].left = true;
         self.need("(")?;
         let mut params = vec![];
@@ -780,8 +1185,12 @@ impl<'a> Parser<'a> {
                     self.tokens[self.at - 1].left = true;
                     optional = true
                 }
-                self.need(":")?;
-                let ty = self.ty()?;
+                let ty = if lambda && self.text() != ":" {
+                    "any".into()
+                } else {
+                    self.need(":")?;
+                    self.ty()?
+                };
                 if names.len().saturating_mul(ty.len()) > 1024 * 1024 {
                     return Err(self.peek().error("Expanded choice type exceeds 1 MiB"));
                 }
@@ -840,16 +1249,30 @@ impl<'a> Parser<'a> {
             self.result_type()?
         };
         let body = if self.take("=>") {
-            let expr = self.expr(0)?;
-            vec![Stmt {
-                start: expr.start,
-                end: expr.end,
-                kind: S::Return(Some(expr)),
-            }]
+            if matches!(
+                self.text(),
+                "echo" | "return" | "if" | "while" | "for" | "try"
+            ) || (self.text() == "throw" && self.ahead(1) == "if")
+            {
+                vec![self.statement(false)?]
+            } else {
+                self.returned_expression()?
+            }
         } else {
             self.block()?
         };
+        let body = if matches!(self.text(), "catch" | "finally") {
+            let start = body.first().map_or(self.end(), |s| s.start);
+            vec![Stmt {
+                start,
+                kind: self.handlers(body)?,
+                end: self.end(),
+            }]
+        } else {
+            body
+        };
         Ok(Function {
+            builder: None,
             name,
             export,
             params,
@@ -925,6 +1348,29 @@ impl<'a> Parser<'a> {
     fn atom(&mut self) -> Result<E> {
         let t = self.peek();
         match t.text {
+            "match" if !matches!(self.ahead(1), "(" | "." | "->" | "=" | "") => {
+                self.bump();
+                let input = self.condition()?;
+                self.tokens[self.at].block = true;
+                self.need("{")?;
+                let mut cases = vec![];
+                while self.text() != "_" {
+                    self.tokens[self.at].statement = true;
+                    let pattern = self.expr(0)?;
+                    self.need("=>")?;
+                    cases.push((pattern, self.expr(0)?));
+                    self.take(",");
+                }
+                self.tokens[self.at].statement = true;
+                self.bump();
+                self.need("=>")?;
+                let fallback = self.expr(0)?;
+                self.take(",");
+                self.tokens[self.at].block = true;
+                self.need("}")?;
+                Ok(E::Match(Box::new(input), cases, Box::new(fallback)))
+            }
+            "throw" => self.thrown(),
             "null" => {
                 self.bump();
                 Ok(E::Null)
@@ -1066,7 +1512,11 @@ impl<'a> Parser<'a> {
             let start = self.peek().start;
             let name = self.name()?;
             let args = self.args(false)?;
-            let body = (self.text() == "{").then(|| self.block()).transpose()?;
+            let body = if self.inline_arrow()? {
+                Some(self.returned_expression()?)
+            } else {
+                (self.text() == "{").then(|| self.block()).transpose()?
+            };
             children.push(Child {
                 name,
                 args,
@@ -1147,6 +1597,13 @@ impl<'a> Parser<'a> {
         loop {
             let op = self.text();
             let prec = match op {
+                "catch"
+                    if !self.clause
+                        && !self.peek().newline
+                        && (self.ahead(1) == "=>" || self.ahead(2) == "=>") =>
+                {
+                    0
+                }
                 "?" => 1,
                 "??" => 2,
                 "or" | "||" => 3,
@@ -1170,6 +1627,16 @@ impl<'a> Parser<'a> {
             }
             let left = Box::new(node);
             let kind = match op {
+                "catch" => {
+                    self.bump();
+                    let ty = if self.text() == "=>" {
+                        None
+                    } else {
+                        Some(self.name()?)
+                    };
+                    self.need("=>")?;
+                    E::Catch(left, ty, Box::new(self.expr(0)?))
+                }
                 "(" => {
                     let args = self.args(false)?;
                     if matches!(left.kind, E::Name(_)) && self.import_body() {
@@ -1333,6 +1800,70 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrow_values_and_statements_keep_their_spans_and_boundaries() {
+        let source = concat!(
+            "fn twice(n: int) => n * 2\n",
+            "routes {\n",
+            "    get(\"/ping\") => \"pong\"\n",
+            "    get(\"/other\") {\n",
+            "        while true {\n",
+            "            if n == 6 => break\n",
+            "            n += 1\n",
+            "        }\n",
+            "        return \"other\"\n",
+            "    }\n",
+            "}\n",
+            "for i in items => echo i\n",
+            "while ready() => continue\n",
+            "if ok => echo 1 else => echo 2"
+        );
+        let statements = parse(source).unwrap();
+        assert_eq!(format(source).unwrap(), source);
+        let S::Fn(f) = &statements[0].kind else {
+            panic!()
+        };
+        assert!(matches!(f.body[0].kind, S::Return(Some(_))));
+        let S::Expr(Expr {
+            kind: E::Scope(_, _, children),
+            ..
+        }) = &statements[1].kind
+        else {
+            panic!()
+        };
+        let ping = &children[0].body.as_ref().unwrap()[0];
+        assert!(matches!(ping.kind, S::Return(Some(_))));
+        assert_eq!(&source[ping.start..ping.end], "\"pong\"");
+        let S::While(_, body) = &children[1].body.as_ref().unwrap()[0].kind else {
+            panic!()
+        };
+        assert_eq!(body.len(), 2);
+        let S::If(_, yes, _) = &body[0].kind else {
+            panic!()
+        };
+        assert!(matches!(yes[0].kind, S::Break));
+        assert_eq!(&source[yes[0].start..yes[0].end], "break");
+        assert_eq!(format("fn f()\n=>\n1").unwrap(), "fn f() => 1");
+    }
+
+    #[test]
+    fn malformed_arrows_do_not_consume_the_next_statement() {
+        for (source, token) in [
+            ("routes { get() => }", "}"),
+            ("routes { get() => // missing\nget() {} }", "get"),
+            ("routes { get()\n=> 1 }", "=>"),
+            ("if ok =>", ""),
+            ("if ok => /*\n*/ echo 1", "echo"),
+            ("while true\n=> break", "=>"),
+            ("for i in items => fn f() {}", "fn"),
+            ("if ok => echo 1 echo 2", "echo"),
+        ] {
+            let err = parse(source).unwrap_err();
+            assert_eq!(err["start"], source.rfind(token).unwrap(), "{source}");
+            assert_eq!(format(source).unwrap_err(), err);
+        }
+    }
 
     #[test]
     fn imported_blocks_format_as_fields_without_consuming_statement_bodies() {

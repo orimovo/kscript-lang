@@ -429,6 +429,50 @@ mod protocol {
     }
 
     #[test]
+    fn builder_parameters_and_contextual_enum_uses_have_local_definitions() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:builders";
+        let source = "import './setup.kscript' as config\nconfig local { fn build(s: Setup) => s }\nconfig next(extends: local) { fn build(s: Setup) => s }\necho s";
+        c.open(uri, source);
+        for (line, source) in source.lines().enumerate().skip(1).take(2) {
+            let line = line as u32;
+            let at = source.rfind("s }").unwrap() as u32;
+            let start = source.find("s: Setup").unwrap() as u32;
+            assert_eq!(
+                c.request("textDocument/definition", point(uri, line, at))["range"],
+                span(line, start, start + 1)
+            );
+        }
+        assert_eq!(
+            c.request("textDocument/definition", point(uri, 3, 5)),
+            Value::Null
+        );
+        assert_eq!(
+            c.request("textDocument/definition", point(uri, 2, 23))["range"],
+            span(1, 7, 12)
+        );
+        let uri = "untitled:mode";
+        assert_eq!(
+            c.open(
+                uri,
+                "enum Mode { site, worker }\nfn run(as: Mode) => as\nrun(as: site)"
+            ),
+            json!([])
+        );
+        assert_eq!(
+            c.request("textDocument/definition", point(uri, 2, 10))["range"],
+            span(0, 12, 16)
+        );
+        assert_eq!(
+            c.request("textDocument/completion", point(uri, 2, 10))["items"][0]["textEdit"],
+            json!({"range":span(2,8,12),"newText":"site"})
+        );
+        c.finish();
+    }
+
+    #[test]
     fn a_shadowed_permission_flag_refers_to_its_local_binding() {
         let Some(mut c) = Client::editor() else {
             return;

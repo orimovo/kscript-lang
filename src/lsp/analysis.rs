@@ -63,6 +63,7 @@ pub(super) struct Analysis<'a> {
     utf16_prefix: Vec<usize>,
     scopes: Vec<Scope>,
     constants: Scope,
+    builder: Option<Rc<str>>,
     parent: Option<usize>,
 }
 
@@ -138,6 +139,7 @@ impl<'a> Analysis<'a> {
             members: HashMap::new(),
             scopes: vec![Scope::new()],
             constants: Scope::new(),
+            builder: None,
             parent: None,
         };
         let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
@@ -174,7 +176,7 @@ impl<'a> Analysis<'a> {
         let owner = self
             .symbols
             .iter()
-            .position(|s| s.kind == "function" && s.span.contains(&at));
+            .position(|s| matches!(s.kind, "function" | "builder") && s.span.contains(&at));
         self.symbols.iter().enumerate().rev().filter(move |(_, s)| {
             s.kind == "function"
                 || (s.kind == "constant" && s.exported)
@@ -241,6 +243,11 @@ impl<'a> Analysis<'a> {
         for s in tree {
             let span = s.start..s.end;
             let (name, kind, ty) = match &s.kind {
+                S::Fn(f) if f.builder.is_some() => (
+                    &f.builder.as_ref().unwrap().name,
+                    "builder",
+                    f.result.as_deref().unwrap_or("any"),
+                ),
                 S::Fn(f) => (&f.name, "function", f.result.as_deref().unwrap_or("any")),
                 S::Constant { name, ty, value } => (
                     name,
@@ -284,16 +291,20 @@ impl<'a> Analysis<'a> {
                 continue;
             };
             let selection = s.start + offset..s.start + offset + name.len();
-            let end = syntax::editor_tokens(&self.source[selection.end..s.end])
+            let header = match &s.kind {
+                S::Fn(f) if f.builder.is_some() => f.params[0].end,
+                _ => selection.end,
+            };
+            let end = syntax::editor_tokens(&self.source[header..s.end])
                 .find(|(_, t)| matches!(*t, "{" | "=>"))
-                .map_or(s.end, |(i, _)| i + selection.end);
+                .map_or(s.end, |(i, _)| i + header);
             let signature = self.source[s.start..end].trim_end().to_owned();
             let id = self.declare(span, selection, kind, ty, signature);
             if let S::Fn(f) = &s.kind {
                 self.symbols[id].exported = f.export;
                 self.symbols[id].scope_child =
                     block.is_some_and(|block| compiler::scope_child(block, f));
-                self.functions.insert(name.clone(), id);
+                self.functions.insert(f.name.clone(), id);
                 self.parent = Some(id);
                 for p in &f.params {
                     let mut ty = p.ty.clone();
@@ -365,6 +376,14 @@ impl<'a> Analysis<'a> {
                         call: false,
                         scoped: false,
                     });
+                } else if let Some(alias) = &self.builder {
+                    self.external.push(External {
+                        span,
+                        name: token,
+                        alias: Some(alias.clone()),
+                        call: false,
+                        scoped: false,
+                    });
                 } else if let Some(&id) = self.types.get(token) {
                     self.record(span, id, false);
                 } else if TYPES.contains(&token) {
@@ -410,7 +429,31 @@ impl<'a> Analysis<'a> {
                     if self.symbols[id].span != span {
                         continue;
                     }
-                    self.annotations(s.start, s.start + self.symbols[id].signature.len());
+                    let header = if let Some(builder) = &f.builder {
+                        self.builder = Some(builder.alias.as_str().into());
+                        self.external.push(External {
+                            span: s.start..s.start + builder.alias.len(),
+                            name: "block",
+                            alias: self.builder.clone(),
+                            call: true,
+                            scoped: false,
+                        });
+                        if let Some(parent) = &builder.parent
+                            && let Some(&target) =
+                                self.functions.get(&format!("#{}:{parent}", builder.alias))
+                            && let Some(at) = name_span(
+                                self.source,
+                                self.symbols[id].selection.end..f.params[0].start,
+                                parent,
+                            )
+                        {
+                            self.record(at, target, false);
+                        }
+                        f.params[0].end
+                    } else {
+                        s.start
+                    };
+                    self.annotations(header, s.start + self.symbols[id].signature.len());
                     let params = self.symbols[id]
                         .parameters
                         .iter()
@@ -426,6 +469,7 @@ impl<'a> Analysis<'a> {
                     }
                     self.statements(&f.body, s.end);
                     self.parent = None;
+                    self.builder = None;
                     self.scopes = outside;
                 }
                 S::Constant { value, .. } => {
@@ -493,6 +537,75 @@ impl<'a> Analysis<'a> {
                     self.block(body, s.end);
                     self.scopes.pop();
                 }
+                S::Lambda(name, f) => {
+                    self.scopes.push(Scope::new());
+                    for param in &f.params {
+                        let selection = param.start..param.end;
+                        let id = self.declare(
+                            selection.clone(),
+                            selection,
+                            "parameter",
+                            &param.ty,
+                            format!("{}: {}", param.name, param.ty),
+                        );
+                        self.symbols[id].visible = param.end..s.end;
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .insert(param.name.clone(), id);
+                    }
+                    self.statements(&f.body, s.end);
+                    self.scopes.pop();
+                    if let Some(selection) = name_span(self.source, span.clone(), name) {
+                        let id = self.declare(
+                            span,
+                            selection,
+                            "function",
+                            f.result.as_deref().unwrap_or("any"),
+                            format!("let {name} = fn"),
+                        );
+                        self.symbols[id].visible = s.end..end + 1;
+                        self.scopes.last_mut().unwrap().insert(name.clone(), id);
+                    }
+                }
+                S::Try(body, catches, cleanup) => {
+                    let mut previous = body.last().map_or(s.start, |s| s.end);
+                    self.block(body, previous);
+                    for catch in catches {
+                        self.scopes.push(Scope::new());
+                        let first = catch
+                            .filter
+                            .as_ref()
+                            .map(|e| e.start)
+                            .or_else(|| catch.body.first().map(|s| s.start))
+                            .unwrap_or(previous);
+                        let last = catch.body.last().map_or(first, |s| s.end);
+                        if previous <= first
+                            && let Some(selection) =
+                                name_span(self.source, previous..first, &catch.name)
+                        {
+                            let id = self.declare(
+                                selection.clone(),
+                                selection,
+                                "variable",
+                                "map",
+                                format!("catch {}", catch.name),
+                            );
+                            self.symbols[id].visible = first..last;
+                            self.scopes
+                                .last_mut()
+                                .unwrap()
+                                .insert(catch.name.clone(), id);
+                        }
+                        if let Some(filter) = &catch.filter {
+                            self.expr(filter);
+                        }
+                        self.statements(&catch.body, last);
+                        self.scopes.pop();
+                        previous = last;
+                    }
+                    self.block(cleanup, s.end);
+                }
                 S::If(test, yes, no) => {
                     self.expr(test);
                     self.block(yes, yes.last().map_or(s.end, |s| s.end));
@@ -529,8 +642,14 @@ impl<'a> Analysis<'a> {
                 arg.label.as_ref() == Some(&p.name)
                     || arg.label.is_none()
                         && possible_flag == Some(&p.name)
-                        && p.ty == "bool"
+                        && p.ty.trim_end_matches('?') == "bool"
                         && self.lookup(&p.name).is_none()
+            });
+            let expected = named.or_else(|| {
+                params
+                    .get(position)
+                    .copied()
+                    .filter(|_| arg.label.is_none())
             });
             if let Some(id) = named {
                 if let Some(span) =
@@ -549,6 +668,17 @@ impl<'a> Analysis<'a> {
                     self.hints
                         .push((arg.start, format!("{name}:"), "parameter"));
                 }
+            }
+            if let Some(id) = expected
+                && let E::Name(word) = &arg.value.kind
+                && self.lookup(word).is_none()
+                && let Some(&ty) = self.types.get(self.symbols[id].ty.trim_end_matches('?'))
+                && self.symbols[ty].kind == "enum"
+                && let Some(&member) = self.members.get(&ty).and_then(|m| m.get(word))
+                && let Some(span) = name_span(self.source, arg.value.start..arg.value.end, word)
+            {
+                self.record(span, member, false);
+                return;
             }
         }
         self.expr(&arg.value);
@@ -596,7 +726,7 @@ impl<'a> Analysis<'a> {
                         self.external.push(External {
                             name: &self.source[at.clone()],
                             span: at,
-                            alias: None,
+                            alias: self.builder.clone(),
                             call: false,
                             scoped: false,
                         });
@@ -613,7 +743,19 @@ impl<'a> Analysis<'a> {
                     self.expr(item);
                 }
             }
-            E::Unary(_, item) => {
+            E::Match(input, cases, fallback) => {
+                self.expr(input);
+                for (key, arm) in cases {
+                    self.expr(key);
+                    self.expr(arm);
+                }
+                self.expr(fallback);
+            }
+            E::Catch(input, _, fallback) => {
+                self.expr(input);
+                self.expr(fallback);
+            }
+            E::Throw(Some(item)) | E::Unary(_, item) => {
                 self.expr(item);
             }
             E::Binary(left, _, right) | E::Index(left, right) => {
@@ -691,7 +833,20 @@ impl<'a> Analysis<'a> {
                     compiler::receiver(&base)
                 };
                 if let Some(at) = name_span(self.source, receiver.end..e.end, name) {
-                    if !method
+                    if method
+                        && let Some(alias) = &self.builder
+                        && base
+                            .split_once('.')
+                            .is_some_and(|(owner, _)| owner == alias.as_ref())
+                    {
+                        self.external.push(External {
+                            name: &self.source[at.clone()],
+                            span: at,
+                            alias: Some(alias.clone()),
+                            call: true,
+                            scoped: true,
+                        });
+                    } else if !method
                         && let Some(&id) = self
                             .types
                             .get(kind)

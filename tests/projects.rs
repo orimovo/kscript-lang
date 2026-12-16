@@ -72,6 +72,10 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
         let readme = fs::read_to_string(root.join("README.md")).unwrap();
         assert!(readme.contains("kscript test") && readme.contains("--locked"));
         if matches!(kind, "api" | "fullstack") {
+            if root.join("libraries/kscript-routes").exists() {
+                let main = fs::read_to_string(root.join(entry)).unwrap();
+                assert!(main.contains(r#"get(path: "/ping") => "pong""#));
+            }
             let named = root
                 .join("libraries/kscript-http/src/status.kscript")
                 .is_file();
@@ -132,8 +136,12 @@ impl Drop for Server {
 fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
     cmd.current_dir(root)
         .env_remove("KSCRIPT_CATALOG")
-        .env_remove("KSCRIPT_ENV")
-        .args(["--serve", "--listen", "127.0.0.1:0"]);
+        .env_remove("KSCRIPT_ENV");
+    if kind == "named" {
+        cmd.args(["--port", "0"]);
+    } else {
+        cmd.args(["--serve", "--listen", "127.0.0.1:0"]);
+    }
     if kind == "web" {
         cmd.args(["--read", "data"]);
     }
@@ -318,4 +326,67 @@ fn generated_blocks_serve_and_register_without_implicit_permissions() {
     run(&["lock", entry], None);
     run(&["run", entry, "--locked"], Some("KS_GRANT"));
     exercise_server(&root, "route", Command::new(CLI).args(["run", entry]), true);
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn named_environment_preserves_the_docker_plan_and_requires_a_grant() {
+    let temp = Directory::new("named");
+    let mut plans = Vec::new();
+    for named in [false, true] {
+        let root = temp.0.join(if named { "named" } else { "docker" });
+        invoke(Command::new(CLI).args(["new", "--api"]).arg(&root), None);
+        let run =
+            |args: &[&str], error| invoke(Command::new(CLI).current_dir(&root).args(args), error);
+        run(&["lib", "add", "kscript/docker"], None);
+        if named {
+            run(&["lib", "add", "kscript/run"], None);
+        }
+        let manifest = fs::read(root.join("kscript.json")).unwrap();
+        run(&["make", "env", "Staging"], None);
+        assert_eq!(fs::read(root.join("kscript.json")).unwrap(), manifest);
+        let source = fs::read_to_string(root.join("environments/staging.kscript")).unwrap();
+        assert_eq!(source.contains("environment staging {"), named);
+        plans.push(run(&["deploy", "--env", "staging", "--plan"], None));
+        if named {
+            let preview = run(&["run", "--env", "staging", "--plan"], None);
+            assert_eq!(preview["runtime"], "docker");
+            assert_eq!(preview["kind"], "site");
+            assert_eq!(preview["port"], 8080);
+            run(&["run", "--env", "staging"], Some("KS_LOCK_MISSING"));
+            run(&["deploy", "--lock"], None);
+            run(&["run", "--env", "staging"], Some("KS_GRANT"));
+            let fallback = run(&["make", "env", "BlogPost,If", "--dry-run"], None);
+            for name in ["blog-post", "if"] {
+                let file = format!("environments/{name}.kscript");
+                assert!(
+                    fallback["preview"][file]
+                        .as_str()
+                        .unwrap()
+                        .contains(&format!("name: \"{name}\""))
+                );
+            }
+        }
+    }
+    assert_eq!(plans[0], plans[1]);
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn a_locked_default_site_serves_the_api_on_loopback() {
+    let temp = Directory::new("default-site");
+    let root = temp.0.join("api");
+    invoke(Command::new(CLI).args(["new", "--api"]).arg(&root), None);
+    let run = |args: &[&str]| invoke(Command::new(CLI).current_dir(&root).args(args), None);
+    run(&["lib", "add", "kscript/run"]);
+    fs::write(
+        root.join("environments.kscript"),
+        r#"import "kscript/run" as environment
+environment local(default) { fn build(setup: Setup) => setup->run(as: site, port: 8080) }
+"#,
+    )
+    .unwrap();
+    run(&["deploy", "--lock"]);
+    run(&["lock", "main.kscript"]);
+    exercise_server(&root, "named", Command::new(CLI).arg("run"), true);
 }

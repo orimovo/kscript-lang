@@ -104,6 +104,29 @@ mod enabled {
     }
 
     #[test]
+    fn named_and_arrow_bodies_keep_statement_boundaries() {
+        let project = Project::new();
+        let source = "config local(default){fn build(s:Setup)=>s->run(as:site,port:80)};routes{get('/')=>'one';get('/two'){return 'two'}};while true{if false=>continue;break};echo 'abc'->indexOf('x',not last)";
+        let expected = "config local(default) {
+    fn build(s: Setup) => s->run(as: site, port: 80)
+}
+routes {
+    get('/') => 'one'
+    get('/two') {
+        return 'two'
+    }
+}
+while true {
+    if false => continue
+    break
+}
+echo 'abc'->indexOf('x', not last)";
+        let result = project.compare(source, 0);
+        assert_eq!(result["result"]["formatted"], expected);
+        assert_eq!(project.compare(expected, 0), result);
+    }
+
+    #[test]
     fn missing_sibling_never_falls_back_to_path_or_project_executables() {
         let project = Project::new();
         let bin = project.0.join("bin");

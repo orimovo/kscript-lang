@@ -190,7 +190,7 @@ impl Server {
         // labels and extension dispatch require more than qualified references.
         let project = self.workspace.files.contains_key(uri);
         (project || a.doc.valid)
-            && !matches!(s.kind, "property" | "enumMember")
+            && !matches!(s.kind, "property" | "enumMember" | "builder")
             && !(project
                 && ((s.kind == "parameter" && s.parent.is_some_and(|p| a.symbols[p].exported))
                     || (s.kind == "function"

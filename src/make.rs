@@ -121,7 +121,8 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
         let template = format!("_templates/{kind}.kscript");
         parents(root, &template, false)?;
         let path = root.join(&template);
-        let body = if exists(&path)? {
+        let custom = exists(&path)?;
+        let body = if custom {
             let meta = modules::regular(&path)?;
             if !meta.is_file() || meta.len() > 65536 {
                 return Err(invalid());
@@ -130,6 +131,7 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
         } else {
             source.to_owned()
         };
+        let named = kind == "env" && !custom && modules::selected_pin(root, "kscript/run")?;
         for input in input.split(',') {
             if files.len() >= 32 {
                 return Err(invalid());
@@ -139,7 +141,16 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
                 return Err(invalid());
             }
             let path = pattern.replace("{{file}}", &file);
-            let rendered = body
+            // Keep the Docker form for slugs that cannot be builder identifiers.
+            let template = if named
+                && !file.contains('-')
+                && crate::syntax::parse(&format!("let {file} = 0")).is_ok()
+            {
+                include_str!("make/stubs/named-env.kscript")
+            } else {
+                &body
+            };
+            let rendered = template
                 .replace("{{Name}}", &title)
                 .replace("{{name}}", &camel)
                 .replace("{{file}}", &file);

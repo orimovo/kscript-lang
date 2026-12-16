@@ -1,4 +1,2 @@
 // Pass the verified identity's subject and the owner read from storage.
-export fn permits(subject: string?, owner: string): bool {
-    return subject != null and not owner->isBlank() and subject === owner
-}
+export fn permits(subject: string?, owner: string): bool => subject != null and not owner->isBlank() and subject === owner

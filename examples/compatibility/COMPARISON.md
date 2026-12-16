@@ -2,7 +2,7 @@
 
 21/21 application pairs within 110%. 0 over budget.
 
-Measured application source snapshot (SHA-256) `1b0b8751e47315fdffd4d2a277edaa7eb763329989e57802093039ca00e4543f`.
+Measured application source snapshot (SHA-256) `e668a938d17c70416e3091dc32094dbf9eb130b1646a8cf7dd96db2059f24fb9`.
 
 C# means KScript for the original runtime at `6e7ff4127702ed66397373fea0394cd889768e38`. The comparisons use selected extracts, including their imports and local helpers. The count excludes comments and whitespace outside literal text. An exact 110% passes. Source lines excluding blank and comment lines are context only. This scan executes no code.
 
@@ -20,7 +20,7 @@ C# means KScript for the original runtime at `6e7ff4127702ed66397373fea0394cd889
 | operators | 139 | 139 | 100.0% | 9 → 9 | pass |
 | recursion | 463 | 435 | 94.0% | 22 → 22 | pass |
 | settings | 357 | 349 | 97.8% | 13 → 13 | pass |
-| text | 300 | 305 | 101.7% | 8 → 8 | pass |
+| text | 300 | 299 | 99.7% | 8 → 8 | pass |
 | tour | 288 | 288 | 100.0% | 17 → 17 | pass |
 | versions | 306 | 302 | 98.7% | 10 → 10 | pass |
 | whole-sum | 52 | 51 | 98.1% | 5 → 5 | pass |
@@ -48,7 +48,7 @@ Reusable libraries are separate from the application budget. Both integer-math c
 
 15 of 579 pinned sample scripts supply extracts. 564 supply none. Extracts do not establish whole-application equivalence. No framework implementation, dependency manifest, generated lock, benchmark outside examples or external app is scored.
 
-### Native example files without a paired case (23)
+### Native example files without a paired case (26)
 
 - `examples/bench/aliases.kscript`
 - `examples/bench/blocks/main.kscript`
@@ -70,6 +70,9 @@ Reusable libraries are separate from the application budget. Both integer-math c
 - `examples/language.kscript`
 - `examples/loop.kscript`
 - `examples/refinements.kscript`
+- `examples/run/checks.kscript`
+- `examples/run/environments.kscript`
+- `examples/run/main.kscript`
 - `examples/shop/main.kscript`
 - `examples/shop/packages/pricing/src/index.kscript`
 - `examples/starter/main.kscript`
@@ -84,7 +87,7 @@ Reusable libraries are separate from the application budget. Both integer-math c
 | `examples/calendar/main.kscript` | 657 | 17 |
 | `examples/codecs/main.kscript` | 682 | 23 |
 | `examples/counter-model/src/index.kscript` | 2551 | 54 |
-| `examples/deploy/environments.kscript` | 465 | 18 |
+| `examples/deploy/environments.kscript` | 447 | 18 |
 | `examples/fullstack/books.kscript` | 416 | 10 |
 | `examples/fullstack/card/src/index.kscript` | 195 | 6 |
 | `examples/fullstack/compact/src/index.kscript` | 187 | 6 |
@@ -100,7 +103,7 @@ Reusable libraries are separate from the application budget. Both integer-math c
 | `examples/notebook/note.kscript` | 271 | 7 |
 | `examples/notebook/rollback.kscript` | 195 | 7 |
 | `examples/notebook/schema.kscript` | 137 | 7 |
-| `examples/providers/plans.kscript` | 860 | 23 |
+| `examples/providers/plans.kscript` | 840 | 23 |
 
 ## Matched source files
 
@@ -286,8 +289,8 @@ echo $visits->join(',')
 ```kscript
 var kept = []
 for n in 0..10 {
-  if n == 6 { break }
-  if n % 2 == 0 { continue }
+  if n == 6 => break
+  if n % 2 == 0 => continue
   kept = kept->push(n)
 }
 echo kept->join(',')
@@ -496,12 +499,12 @@ fn totalBranch(branch: map) {
 }
 
 fn evenCount(n: int) {
-  if n == 0 { return true }
+  if n == 0 => return true
   return oddCount(n - 1)
 }
 
 fn oddCount(n: int) {
-  if n == 0 { return false }
+  if n == 0 => return false
   return evenCount(n - 1)
 }
 
@@ -579,10 +582,10 @@ echo 'Hello, world! A well-known phrase.'->words()->join('|')
 ```kscript
 echo 'joan@example.com'->before('@')
 echo 'joan@example.com'->after('@')
-echo 'archive.tar.gz'->before('.', true)
-echo 'archive.tar.gz'->after('.', true)
+echo 'archive.tar.gz'->before('.', last)
+echo 'archive.tar.gz'->after('.', last)
 echo 'no match'->after('#')
-echo 'a/b/c'->indexOf('/', false, true)
+echo 'a/b/c'->indexOf('/', last)
 echo '  too   many    spaces '->squish()
 echo 'Hello, world! A well-known phrase.'->words()->join('|')
 ```

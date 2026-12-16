@@ -7,6 +7,8 @@ use std::{env, io::Write, process::Command};
 #[path = "project_command.rs"]
 mod project;
 pub(crate) use project::dispatch;
+#[cfg(feature = "host")]
+pub(crate) use project::launch;
 
 const IDE: &str = "kscript/ide";
 use crate::catalogue::Catalogue;

@@ -181,6 +181,23 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
     Ok(true)
 }
 
+pub fn exception(value: Val) -> Result<Val, String> {
+    if !matches!(value, Val::Map(_))
+        || !matches!(value.field("type")?, Val::Str(_))
+        || !matches!(value.field("message")?, Val::Str(_))
+    {
+        return Err("KS_THROW".into());
+    }
+    Ok(value)
+}
+
+pub fn type_error() -> Val {
+    Val::Map(Shared::new(BTreeMap::from([
+        ("type".into(), Val::Str("Type".into())),
+        ("message".into(), Val::Str("Invalid value type".into())),
+    ])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

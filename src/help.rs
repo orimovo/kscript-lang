@@ -165,6 +165,8 @@ Route files use kscript/routes with explicit listener delegation and a lock.
 Use the generated .routes.kscript file as an entry or copy the GET into a routes block.
 Environment files register a Docker plan with kscript/docker 0.2+.
 Run kscript lib add kscript/docker before generating an environment.
+With kscript/run installed, a name like Staging generates a named environment.
+Hyphenated and reserved names keep the Docker block.
 Review the image digest and inspect kscript deploy --env staging --plan.
 Generators never install dependencies or grant permissions."#
         }

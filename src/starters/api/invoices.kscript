@@ -14,6 +14,4 @@ export fn seatCount(raw: string): invoices.Seats? {
 }
 
 // Only typed integers and a formatted money value enter the JSON document.
-export fn json(invoice: invoices.Invoice): string {
-    return '{"id":' + invoice.id->toString() + ',"seats":' + invoice.seats->toString() + ',"total":"' + invoice.total->toString() + '"}'
-}
+export fn json(invoice: invoices.Invoice): string => '{"id":' + invoice.id->toString() + ',"seats":' + invoice.seats->toString() + ',"total":"' + invoice.total->toString() + '"}'

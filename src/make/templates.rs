@@ -50,7 +50,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "env",
         "environments/{{file}}.kscript",
-        "Docker environment for kscript/docker 0.2+",
+        "Docker environment with optional kscript/run",
         include_str!("stubs/env.kscript"),
     ),
     (

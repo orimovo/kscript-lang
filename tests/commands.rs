@@ -748,3 +748,103 @@ export fn finish(self: Environment): Environment => self
         json!(["test"])
     );
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn run_environment_selection_is_locked_and_isolated() {
+    let p = Project::new("named-env");
+    p.invoke(&["lib", "add", "kscript/run"], true);
+    fs::write(p.0.join("main.kscript"), "echo 'main'").unwrap();
+    fs::write(p.0.join("child.kscript"), "echo 'child'").unwrap();
+    let file = p.0.join("environments.kscript");
+    let source = r#"import "kscript/run" as environment
+environment local(default) { fn build(setup: Setup) => setup->run(as: site, port: 8080)->provide([MySql]) }
+environment test(extends: local) { fn build(setup: Setup) => setup->without([MySql])->run(as: script, entry: "child.kscript") }"#;
+    fs::write(&file, source).unwrap();
+    let plan = p.invoke(&["run", "--plan"], true);
+    assert_eq!(plan["providers"], json!(["mysql"]));
+    assert_eq!(plan["port"], 8080);
+    assert_eq!(
+        p.invoke(&["run", "--env", "test"], false),
+        "KS_LOCK_MISSING"
+    );
+    p.invoke(&["deploy", "--lock"], true);
+    assert_eq!(p.invoke(&["run", "--env", "test"], true)["output"], "child");
+    assert_eq!(
+        p.invoke(&["main.kscript", "--env", "test"], true)["output"],
+        "main"
+    );
+    assert_eq!(
+        p.invoke(&["run", "--env", "test", "--env", "dev"], false),
+        "KS_USAGE"
+    );
+    fs::write(p.0.join(".env.test"), "").unwrap();
+    assert_eq!(p.invoke(&[], true)["output"], "child");
+    fs::remove_file(p.0.join(".env.test")).unwrap();
+    fs::rename(&file, p.0.join("old.kscript")).unwrap();
+    assert_eq!(p.invoke(&["run"], false), "KS_INPUT");
+    fs::rename(p.0.join("old.kscript"), &file).unwrap();
+    let tampered = Project::new("malformed-setup");
+    tampered.invoke(&["lib", "add", "kscript/run"], true);
+    fs::write(
+        tampered.0.join("environments.kscript"),
+        source.replace("provide([MySql])", "set('name','other')"),
+    )
+    .unwrap();
+    assert_eq!(tampered.invoke(&["run", "--plan"], false), "KS_ENVIRONMENT");
+    for (edit, code) in [
+        ("", "KS_COMMAND_AMBIGUOUS"),
+        ("(extends: test)", "KS_ENV_CYCLE"),
+        ("(extends: unknown)", "KS_COMMAND_TARGET"),
+    ] {
+        fs::write(&file, source.replace("(default)", edit)).unwrap();
+        assert_eq!(p.invoke(&["run", "--plan"], false), code);
+    }
+    fs::write(&file, source.replace("8080", "8081")).unwrap();
+    assert_eq!(p.invoke(&["run", "--env", "test"], false), "KS_LOCK_DRIFT");
+}
+
+#[test]
+fn fenced_conversion_on_pinned_libraries() {
+    let p = Project::new("convert-fences");
+    p.invoke(&["lib", "add", "kscript/csv"], true);
+    p.invoke(&["lib", "add", "kscript/convert"], true);
+    let source = concat!(
+        include_str!("../examples/convert/main.kscript"),
+        r#"
+assert('{"ok":[-3,4.5,true,false,null]}'->convert(from: json).ok[1] == 4.5)
+assert('"\uD83C\uDF4E"'->convert(from: json) == "🍎")
+assert('"\u00E9"'->convert(from: json) == "é")
+assert('"\n\t"'->convert(from: json) == "\n\t")
+for invalid in ["", "01", "[1,]", '{"a":1,"a":0}', "1e", '"\uDEAD"', "null x", '"\z"', '"missing'] {
+    let text: string = invalid
+    let result = text->convert(from: json) catch => err.type
+    assert(result == "Json")
+}
+assert(("bad"->convert(from: yaml) catch => err.type) == "Yaml")
+assert(("a,a\n1,2"->convert(from: csv) catch => err.type) == "Csv")
+assert("a,b\n1,\"a,b\""->convert(from: csv)[0].b == "a,b")
+"#
+    );
+    fs::write(p.0.join("main.kscript"), source).unwrap();
+    p.invoke(&["lock", "main.kscript"], true);
+    let expected = "12\napple\n[fruit, price]\n3\nInvalid literal\ndone";
+    assert_eq!(
+        p.invoke(&["run", "main.kscript", "--locked"], true)["output"],
+        expected
+    );
+    let exe = p.0.join(format!("convert{}", std::env::consts::EXE_SUFFIX));
+    p.invoke(
+        &[
+            "build",
+            "main.kscript",
+            "--out",
+            exe.to_str().unwrap(),
+            "--locked",
+        ],
+        true,
+    );
+    let output = Command::new(exe).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), expected);
+}

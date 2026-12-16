@@ -1,3 +1,1 @@
-export fn {{name}}Key(value: string): string {
-    return value->lower()->words()->join("-")
-}
+export fn {{name}}Key(value: string): string => value->lower()->words()->join("-")

@@ -52,6 +52,9 @@ pub enum Op {
     KeepValue(usize),
     Call(usize, usize),
     Group(usize, bool),
+    Guard(usize),
+    Unguard,
+    Raise,
     Return,
     Halt,
 }
@@ -193,7 +196,8 @@ impl Program {
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
-        let mut frames = Vec::new();
+        let mut frames: Vec<Frame> = Vec::new();
+        let mut guards: Vec<(usize, usize, usize)> = Vec::new();
         let mut stack: Vec<Val> = Vec::with_capacity(32);
         macro_rules! pop {
             () => {
@@ -226,6 +230,22 @@ impl Program {
                     );
                 }
             };
+        }
+        macro_rules! raise {
+            ($value:expr,$code:expr) => {{
+                let exception = $value;
+                let Some((depth, height, dest)) = guards.pop() else {
+                    return Err($code.into());
+                };
+                while frames.len() > depth {
+                    locals.truncate(f.base);
+                    *f = frames.pop().unwrap();
+                }
+                ops = &self.bodies[f.body].ops;
+                f.pc = dest;
+                stack.truncate(height);
+                exception
+            }};
         }
         while remaining > 0 {
             remaining -= 1;
@@ -296,7 +316,19 @@ impl Program {
                 }
                 #[cfg(feature = "host")]
                 Host(k) => crate::system::call(&strings[k], &mut stack)?,
-                Method(k, n) => runtime::method(&mut stack, &strings[k], n)?,
+                Guard(dest) => {
+                    guards.push((frames.len(), stack.len(), dest));
+                    continue;
+                }
+                Unguard => {
+                    guards.pop().ok_or("KS_STACK")?;
+                    continue;
+                }
+                Raise => raise!(runtime::exception(pop!())?, "KS_THROW"),
+                Method(k, n) => match runtime::method(&mut stack, &strings[k], n) {
+                    Err(code) if code == "KS_TYPE" => raise!(runtime::type_error(), "KS_TYPE"),
+                    other => other?,
+                },
                 Unary(k) => pop!().unary(&strings[k])?,
                 AddInt | SubInt | MulInt => {
                     let (Val::Int(rhs), Val::Int(lhs)) = (pop!(), pop!()) else {

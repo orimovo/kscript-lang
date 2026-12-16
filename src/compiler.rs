@@ -10,7 +10,14 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
+mod arguments;
+pub(crate) use arguments::method_flags;
+mod builders;
+#[cfg(feature = "ide")]
+pub(crate) use builders::compile_builder;
+mod exceptions;
 mod scoped;
+use exceptions::Exit;
 pub(crate) use scoped::scope_child;
 fn err(code: &str, span: Span, message: &str) -> Value {
     json!({"code":code,"message":message,"start":span.0,"end":span.1})
@@ -602,6 +609,15 @@ impl<'a> Context<'a> {
                         } else {
                             Ok(value)
                         }
+                    } else if let E::Name(member) = &default.kind
+                        && rule_id(&expected).is_some_and(|id| {
+                            self.program.rules[id]
+                                .variants
+                                .binary_search(member)
+                                .is_ok()
+                        })
+                    {
+                        Ok(Val::Str(member.as_str().into()))
                     } else if let E::Property(_, member, _) = &default.kind
                         && self.enum_member(owner, default)?.is_some()
                     {
@@ -717,18 +733,44 @@ pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
     Ok(compiled.program)
 }
 
-/// Call handler(selector, project_export(selector)) in one checked graph.
-/// The option value travels through a VM slot, never through source text.
 #[cfg(feature = "ide")]
-pub(crate) fn compile_command(
-    modules: &[Module],
-    owner: usize,
-    export: &str,
-    handler: &str,
-    block: Option<&Expr>,
-) -> Result<Program> {
-    if modules[0].stmts.iter().any(|s| {
-        if block.is_some() && matches!(s.kind, S::Expr(_)) {
+impl<'a> Compiler<'a, '_> {
+    fn command_export(
+        &self,
+        module: usize,
+        name: &str,
+        arity: usize,
+    ) -> Result<(usize, &'a Function)> {
+        let id = *self.cx.names[module].get(name).ok_or_else(|| {
+            err(
+                "KS_CALL",
+                self.at,
+                &format!("Missing command export {name}"),
+            )
+        })?;
+        let f = self.cx.functions[id - 1].1;
+        if !f.export
+            || f.result.is_none()
+            || f.params.len() != arity
+            || ty(&f.params[0].ty) != "string"
+            || f.params
+                .iter()
+                .any(|p| p.default.is_some() || p.optional || p.group.is_some())
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                "Expected a public typed command export with a string selector",
+            ));
+        }
+        Ok((id, f))
+    }
+}
+
+#[cfg(feature = "ide")]
+fn command_input(module: &Module, allow_blocks: bool) -> Result<()> {
+    if module.stmts.iter().any(|s| {
+        if allow_blocks && matches!(s.kind, S::Expr(_)) {
             // The registry verified every top-level expression is a direct
             // provider block. Only the selected one is compiled below.
             return false;
@@ -744,6 +786,20 @@ pub(crate) fn compile_command(
             "A command input may contain only imports, types and functions",
         ));
     }
+    Ok(())
+}
+
+/// Call handler(selector, project_export(selector)) in one checked graph.
+/// The option value travels through a VM slot, never through source text.
+#[cfg(feature = "ide")]
+pub(crate) fn compile_command(
+    modules: &[Module],
+    owner: usize,
+    export: &str,
+    handler: &str,
+    block: Option<&Expr>,
+) -> Result<Program> {
+    command_input(&modules[0], block.is_some())?;
     let compiled = compile_with_root(
         modules,
         #[cfg(feature = "debug")]
@@ -751,32 +807,11 @@ pub(crate) fn compile_command(
         #[cfg(feature = "lsp")]
         None,
         |c| {
-            let function = |module: usize, name: &str, arity: usize| {
-                let id = *c.cx.names[module].get(name).ok_or_else(|| {
-                    err("KS_CALL", c.at, &format!("Missing command export {name}"))
-                })?;
-                let f = c.cx.functions[id - 1].1;
-                if !f.export
-                    || f.result.is_none()
-                    || f.params.len() != arity
-                    || ty(&f.params[0].ty) != "string"
-                    || f.params
-                        .iter()
-                        .any(|p| p.default.is_some() || p.optional || p.group.is_some())
-                {
-                    return Err(err(
-                        "KS_SIGNATURE",
-                        c.at,
-                        "Expected a public typed command export with a string selector",
-                    ));
-                }
-                Ok((id, f))
-            };
             let config = block
                 .is_none()
-                .then(|| function(0, export, 1))
+                .then(|| c.command_export(0, export, 1))
                 .transpose()?;
-            let (command, g) = function(owner, handler, 2)?;
+            let (command, g) = c.command_export(owner, handler, 2)?;
             let expected = c.cx.resolve(owner, &g.params[1].ty);
             let slot = c.slot()?;
             c.emit(Op::Load(slot));
@@ -796,6 +831,11 @@ pub(crate) fn compile_command(
             Ok(())
         },
     )?;
+    command_program(compiled)
+}
+
+#[cfg(feature = "ide")]
+fn command_program(compiled: Compiled) -> Result<Program> {
     for op in compiled.program.bodies.iter().flat_map(|body| &body.ops) {
         match op {
             Op::Echo => {
@@ -903,6 +943,11 @@ fn compile_with_root(
                 slots: 0,
                 ops: vec![],
             },
+            lambdas: HashMap::new(),
+            lambda_work: 0,
+            lambda_depth: 0,
+            regions: vec![],
+            caught: vec![],
             loops: vec![],
             handler: None,
             at: (0, 0),
@@ -941,6 +986,11 @@ struct Compiler<'a, 'b> {
     live: usize,
     allocated: usize,
     body: Body,
+    lambdas: HashMap<usize, std::rc::Rc<scoped::Lambda>>,
+    lambda_work: usize,
+    lambda_depth: usize,
+    regions: Vec<exceptions::Region>,
+    caught: Vec<usize>,
     loops: Vec<Loop>,
     handler: Option<Box<scoped::Handler>>,
     at: Span,
@@ -991,6 +1041,9 @@ impl Compiler<'_, '_> {
     }
 
     fn build_function(&mut self, f: &Function) -> Result<()> {
+        if let Some(builder) = &f.builder {
+            self.builder_block(f, &builder.alias)?;
+        }
         let mut groups = BTreeMap::new();
         for (i, p) in f.params.iter().enumerate() {
             self.at = (p.start, p.end);
@@ -1049,7 +1102,8 @@ impl Compiler<'_, '_> {
     fn patch(&mut self, i: usize) {
         let dest = self.body.ops.len();
         match &mut self.body.ops[i] {
-            Op::Jump(d)
+            Op::Guard(d)
+            | Op::Jump(d)
             | Op::BranchFalse(d)
             | Op::KeepTrue(d)
             | Op::KeepFalse(d)
@@ -1279,6 +1333,7 @@ impl Compiler<'_, '_> {
                         ));
                     }
                 }
+                S::Lambda(name, f) => self.lambda(name, f, stmt.end - stmt.start)?,
                 S::Bind {
                     mode,
                     name,
@@ -1337,7 +1392,7 @@ impl Compiler<'_, '_> {
                     if let Some(t) = expected {
                         self.cast(&actual, &t, v.as_ref())?
                     }
-                    self.emit(Op::Return);
+                    self.finish_exit(Exit::Return)?;
                 }
                 S::Echo(e) => {
                     self.expr(e)?;
@@ -1365,20 +1420,9 @@ impl Compiler<'_, '_> {
                     self.loop_end(begin, Some(end), None)?;
                 }
                 S::For(name, e, stmts) => self.for_loop(name, e, stmts)?,
-                S::Break | S::Continue => {
-                    let active = self
-                        .loops
-                        .last()
-                        .ok_or_else(|| err("KS_LOOP", self.at, "Expected an enclosing loop"))?;
-                    self.clear_from(active.first_local);
-                    let mark = self.emit(Op::Jump(0));
-                    let l = self.loops.last_mut().unwrap();
-                    if matches!(stmt.kind, S::Break) {
-                        l.breaks.push(mark)
-                    } else {
-                        l.continues.push(mark)
-                    }
-                }
+                S::Break => self.finish_exit(Exit::Break)?,
+                S::Continue => self.finish_exit(Exit::Continue)?,
+                S::Try(body, catches, cleanup) => self.protected(body, catches, cleanup)?,
             }
         }
         Ok(())
@@ -1511,6 +1555,9 @@ impl Compiler<'_, '_> {
     // Check map literals in source order, while their field expressions
     // still have types and spans. Only nonliteral maps need a whole-map check.
     fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
+        if let Some(kind) = self.contextual(e, expected) {
+            return Ok(kind);
+        }
         if let E::Map(items) = &e.kind
             && let Some(id) = rule_id(expected)
             && self.cx.program.rules[id].base == "map"
@@ -1568,7 +1615,13 @@ impl Compiler<'_, '_> {
         self.cx.enum_member(self.module, e)
     }
     fn inline_constant(&self, e: &Expr) -> Option<usize> {
-        let entry = self.cx.exported_constant(self.module, e)?;
+        let entry = self
+            .cx
+            .exported_constant(self.module, e)
+            .or_else(|| match &e.kind {
+                E::Name(n) => self.builder_constant(n),
+                _ => None,
+            })?;
         if let E::Name(name) = &e.kind
             && self.scopes.iter().any(|s| s.contains_key(name))
         {
@@ -1675,8 +1728,50 @@ impl Compiler<'_, '_> {
             return Ok(val.ty().into());
         }
         let kind = match &e.kind {
+            E::Match(input, cases, fallback) => {
+                let subject = self.expr(input)?;
+                let slot = self.slot()?;
+                self.emit(Op::Store(slot));
+                let equal = self.key("==");
+                let mut done = vec![];
+                for (pattern, expr) in cases {
+                    self.emit(Op::Load(slot));
+                    self.expr_for(pattern, &subject)?;
+                    self.emit(Op::Binary(equal));
+                    let next = self.emit(Op::BranchFalse(0));
+                    self.expr(expr)?;
+                    done.push(self.emit(Op::Jump(0)));
+                    self.patch(next);
+                }
+                self.expr(fallback)?;
+                for i in done {
+                    self.patch(i)
+                }
+                self.clear_from(slot);
+                self.live = slot;
+                "any"
+            }
+            E::Throw(value) => {
+                if let Some(value) = value {
+                    self.expr(value)?;
+                } else {
+                    let slot = *self
+                        .caught
+                        .last()
+                        .ok_or_else(|| err("KS_THROW", self.at, "Bare throw requires a catch"))?;
+                    self.emit(Op::Load(slot));
+                }
+                self.emit(Op::Raise);
+                "any"
+            }
+            E::Catch(input, kind, fallback) => {
+                return self.recover(input, kind.as_deref(), fallback);
+            }
             E::Name(name) => {
                 let b = self.find(name)?;
+                if b.kind == "#lambda" {
+                    return Err(err("KS_CALL", self.at, "Call the local function here"));
+                }
                 self.emit(Op::Load(b.slot));
                 return Ok(b.kind);
             }
@@ -1739,7 +1834,13 @@ impl Compiler<'_, '_> {
             }
             E::Binary(a, op, b) => {
                 let l = self.expr(a)?;
-                let r = self.expr(b)?;
+                let r = if matches!(op.as_str(), "==" | "!=" | "===" | "!==")
+                    && let Some(t) = self.contextual(b, &l)
+                {
+                    t
+                } else {
+                    self.expr(b)?
+                };
                 return self.binary(&l, op, &r);
             }
             E::Ternary(cond, a, b) => {
@@ -1822,6 +1923,15 @@ impl Compiler<'_, '_> {
             E::Method(v, name, args) => {
                 let t = self.expr(v)?;
                 let base = self.cx.underlying(&t);
+                if let Some(id) = rule_id(&t) {
+                    let decl = self.cx.declarations[id];
+                    if self.cx.type_ids[self.module].get(decl.name.as_str()) == Some(&id)
+                        && let Some(&method) = self.cx.names[self.module]
+                            .get(format!("#{}.{name}", decl.name).as_str())
+                    {
+                        return self.bind_call(self.module, method, args, Some((&t, v)));
+                    }
+                }
                 let imports = self.cx.modules[self.module].imports.iter();
                 let candidates = imports.filter_map(|(alias, &owner)| {
                     let id = *self.cx.names[owner].get(name.as_str())?;
@@ -1845,19 +1955,13 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
-                if args.iter().any(|a| a.label.is_some()) {
-                    return Err(err(
-                        "KS_LABEL",
-                        self.at,
-                        "This method takes positional values",
-                    ));
-                }
+                let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {
                     "any"
                 } else {
                     crate::domain::methods()
                         .find(|(recv, n, count, _)| {
-                            accepts_receiver(recv, &base) && n == name && *count == args.len()
+                            accepts_receiver(recv, &base) && n == name && *count == arity
                         })
                         .ok_or_else(|| {
                             err(
@@ -1868,11 +1972,8 @@ impl Compiler<'_, '_> {
                         })?
                         .3
                 };
-                for a in args {
-                    self.expr(&a.value)?;
-                }
                 let k = self.key(name);
-                self.emit(Op::Method(k, args.len()));
+                self.emit(Op::Method(k, arity));
                 kind
             }
             E::Call(target, args) => return self.call(target, args),
@@ -1912,6 +2013,12 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
+        if let E::Name(n) = &target.kind
+            && let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(n))
+            && b.kind == "#lambda"
+        {
+            return self.lambda_call(b.slot, args);
+        }
         let (owner, name) = match &target.kind {
             #[cfg(feature = "host")]
             E::Name(n)
@@ -2143,7 +2250,7 @@ impl Compiler<'_, '_> {
                     continue;
                 }
                 let member;
-                let d = if let E::Property(_, name, _) = &d.kind {
+                let d = if let E::Property(_, name, _) | E::Name(name) = &d.kind {
                     member = Expr {
                         kind: E::Str(name.clone()),
                         start: d.start,
@@ -2170,7 +2277,13 @@ impl Compiler<'_, '_> {
 }
 fn returns(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| match &s.kind {
-        S::Return(_) => true,
+        S::Return(_)
+        | S::Expr(Expr {
+            kind: E::Throw(_), ..
+        }) => true,
+        S::Try(body, catches, cleanup) => {
+            returns(cleanup) || (returns(body) && catches.iter().all(|c| returns(&c.body)))
+        }
         S::If(_, a, b) => returns(a) && returns(b),
         _ => false,
     })

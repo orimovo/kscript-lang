@@ -145,6 +145,8 @@ fn handler_scopes_preserve_outer_bindings_and_hide_sibling_locals() {
         ("config { get(pa▏", json!(["path: "])),
         ("config { get('/') { return 'ok' }\n▏", json!(["get()"])),
         ("config { get('/') { ge▏", json!([])),
+        ("config { get('/') => 'one'\nge▏", json!(["get()"])),
+        ("let a = @Joan\nconfig { get('/') => a.na▏", json!(["name"])),
         (
             "config { get('/') { let a = @Joan; return a.na▏",
             json!(["name"]),
@@ -251,4 +253,102 @@ fn scoped_navigation_resolves_only_eligible_exports() {
     );
     assert_eq!(replies[&5]["result"], Value::Null);
     assert!(replies[&5].get("error").is_none(), "{}", replies[&5]);
+}
+
+const BUILDER: &str = "export interface Setup { title: string }
+export enum Mode { site, worker }
+export enum Format { csv, json }
+export const MySql = 'mysql'
+export fn block(name: string, parent: map): Setup => {title: name}
+export fn run(self: Setup, as: Mode, port: int): Setup => self
+export fn provide(self: Setup, services: list): Setup => self
+export fn convert(self: string, from: Format, header: bool = false): string => self";
+
+#[test]
+fn word_completion() {
+    let p = Project::new(BUILDER);
+    for (source, expected) in [
+        ("'a'->indexOf('x', ▏", json!(["ignoreCase", "last"])),
+        ("'a'->indexOf('x', not l▏", json!(["last"])),
+        ("'a'->indexOf('x', last: true, ▏", json!(["ignoreCase"])),
+        ("'a'->indexOf('x', false, ▏", json!(["last"])),
+        ("'a'->indexOf(l▏", json!([])),
+        ("'a'->replace('x', i▏", json!([])),
+        ("'a'->contains('x', ignoreCase: i▏", json!([])),
+        ("let last = false\n'a'->indexOf('x', l▏", json!([])),
+        ("let text = ''\ntext->convert(from: c▏", json!(["csv"])),
+        ("''->convert(c▏", json!(["csv"])),
+        ("''->convert(from: csv, not h▏", json!(["header"])),
+        ("''->convert(from: csv, c▏", json!([])),
+        ("''->convert(from: [c▏", json!([])),
+        ("''->convert(from: {x: c▏", json!([])),
+        ("''->convert(header: c▏", json!([])),
+        ("let csv = ''\n''->convert(from: c▏", json!([])),
+        (
+            "enum File { csv, json }\nfn read(as: File) => as\nread(as: j▏",
+            json!(["json"]),
+        ),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
+}
+
+#[test]
+fn named_builder_completion_is_scoped() {
+    let p = Project::new(BUILDER);
+    for (source, expected) in [
+        (
+            "config local(default) { fn build(item: Se▏",
+            json!(["Setup"]),
+        ),
+        (
+            "config local { fn build(item: Setup) => item->ru▏",
+            json!(["run()"]),
+        ),
+        (
+            "config local { fn build(item: Setup) => item->run(as: si▏",
+            json!(["site"]),
+        ),
+        (
+            "config local { fn build(item: Setup) => item->run(as: site, port: 80)->pr▏",
+            json!(["provide()"]),
+        ),
+        (
+            "config local { fn build(item: Setup) => item->provide([My▏",
+            json!(["MySql"]),
+        ),
+        (
+            "config local { fn build(item: Setup) => item }\nitem->ru▏",
+            json!([]),
+        ),
+        (
+            "config local { fn build(item: Setup) => item }\necho [My▏",
+            json!([]),
+        ),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
+}
+
+#[test]
+fn exception_words_respect_clause_and_literal_boundaries() {
+    let p = Project::new(BUILDER);
+    for (source, expected) in [
+        (
+            "try {} catch Validation as issue { echo issue.me▏ }",
+            json!(["message"]),
+        ),
+        ("try {} catch issue {}\necho issue.me▏", json!([])),
+        ("tr▏", json!(["try"])),
+        ("th▏", json!(["throw"])),
+        ("try {} ca▏", json!(["catch"])),
+        ("try {} catch err wh▏", json!(["when"])),
+        ("try {} catch err {} fi▏", json!(["finally"])),
+        ("echo 'th▏", json!([])),
+        ("// tr▏", json!([])),
+        ("echo ```text\nth▏\n```", json!([])),
+        ("config.convert(th▏", json!([])),
+    ] {
+        assert_eq!(p.complete(source)["items"], expected, "{source}");
+    }
 }

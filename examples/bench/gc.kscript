@@ -2,7 +2,7 @@ var total = 0
 for i in 0..100000 {
     let pair = [i, i + 1]
     let row = {values: pair}
-    if i % 2 == 0 { continue }
+    if i % 2 == 0 => continue
     total += row.values[0]
 }
 assert(total == 2500000000)

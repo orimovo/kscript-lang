@@ -275,6 +275,38 @@ A name collision requires a qualified call such as `math.doubled(21)`. There is 
 
 ## Environment and deployment commands
 
+### Named run environments
+
+Use a development CLI with host support and a matching catalogue. Copy [main.kscript](../examples/run/main.kscript), [checks.kscript](../examples/run/checks.kscript) and [environments.kscript](../examples/run/environments.kscript) to a fresh directory. Start there with `KSCRIPT_ENV` unset. The two scripts print their names. This is [environments.kscript](../examples/run/environments.kscript).
+
+```kscript
+import "kscript/run" as environment
+
+environment local(default) {
+    fn build(setup: Setup) => setup->run(as: script, entry: "main.kscript")->provide([Mailpit])
+}
+
+environment test(extends: local) {
+    fn build(setup: Setup) => setup->without([Mailpit])->run(entry: "checks.kscript")
+}
+```
+
+```sh
+kscript lib add kscript/run
+kscript run --list
+kscript run --plan
+kscript run --env test --plan
+kscript deploy --lock
+kscript
+kscript run --env test
+```
+
+The first plan selects `local` and lists `mailpit`. The child inherits the setup, removes the provider and selects `checks.kscript`. Neither plan starts a service. Review the declarations and dependencies before creating the shared command lock. The last two commands print `Local application` and `Test application` respectively. A changed declaration requires a new review and `kscript deploy --lock`. Use the separate application lock to pin script imports.
+
+An explicit `--env` selects the target ahead of `KSCRIPT_ENV`. Otherwise the CLI checks `KSCRIPT_ENV` in the project’s `.env`, then matching `.env.NAME` files. Use `--env none` to bypass setup. An ambient `KSCRIPT_ENV=prod` disables developer selection. The host checks required variable presence without passing file contents to the script or spawning services. Steps and reload settings are plan data only. Use an explicit deployment grant for container destinations. With multiple targets, mark one `default` or select a name. Unknown parents and inheritance cycles fail discovery or planning. Explicit script paths take precedence over the configured entry. To run a site, use `setup->run(as: site, port: 8080)` with a web entry point. See [kscript/run](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-run) for settings and required variables.
+
+### Direct Docker registrations
+
 Use a development CLI and matching catalogue with command discovery. Save [this example](../examples/deploy/environments.kscript) as `environments.kscript` in the project root. The example image digest is a placeholder.
 
 ```kscript

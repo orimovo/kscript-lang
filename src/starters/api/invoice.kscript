@@ -1,6 +1,4 @@
 export type Seats with [int] { min: 1, max: 1000 }
 export interface Invoice { id: int, seats: Seats, total: money }
 
-export fn quote(seats: Seats): Invoice {
-    return {id: 1, seats: seats, total: GBP12.50 * seats}
-}
+export fn quote(seats: Seats): Invoice => {id: 1, seats: seats, total: GBP12.50 * seats}
