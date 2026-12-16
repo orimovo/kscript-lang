@@ -1,0 +1,55 @@
+import "kscript/http" as http
+import "kscript/middleware" as gate
+import "kscript/web" as web
+
+// Synthetic policy decisions stand in for an identity and ownership lookup.
+fn challenge(verified: bool, admitted: bool = true): gate.Pipeline {
+    return gate.pipeline([
+        gate.group([
+            web.route(http.Method.GET, "/challenge/:id/input", "input"),
+            web.route(http.Method.POST, "/challenge/:id/answer", "answer")
+        ], [gate.signedIn(verified)])
+    ], global: [gate.throttle(admitted)])
+}
+
+fn request(path: string, method: http.Method = http.Method.POST, body: string = ""): http.Request {
+    return {
+        status: http.ok, method: method, path: path, query: "answer=1",
+        headers: {"content-type": "application/x-www-form-urlencoded"}, body: body
+    }
+}
+
+fn submit(ctx: web.Context): web.Response {
+    if not ctx->isReady() { return ctx->error(ctx.status) }
+    if ctx.name != "answer" or ctx->id() != 7 { return ctx->notFound() }
+    let fields = ctx->validate([web.rule("answer", maxLength: 64)])
+    if not fields.ok { return ctx->error(fields.status) }
+    // A synthetic signed decimal outside the exact double precision range.
+    let answer: string = fields.values["answer"]
+    if answer != "-9007199254740993" { return ctx->text("try again") }
+    return ctx->text("answer accepted")
+}
+
+let path = "/challenge/7/answer"
+let attempt = request(path, body: "answer=-9007199254740993")
+let member = challenge(true)
+let allowed = member->dispatch(attempt)->through([gate.owner(true)])
+let result = submit(allowed)
+assert(result.status == http.ok and result.body == "answer accepted")
+assert(submit(member->dispatch(request(path, body: "answer=-9007199254740992"))).body == "try again")
+assert(submit(member->dispatch(request(path, body: "answer=1&answer=2"))).status == http.badRequest)
+assert(submit(member->dispatch(request(path))).status == http.unprocessableContent)
+assert(submit(member->dispatch(request("/challenge/07/answer"))).status == http.notFound)
+
+let guest = challenge(false)
+let denied = guest->dispatch(attempt)
+assert(denied.status == http.forbidden and denied.params.length == 0)
+assert(denied->finish(result).body == "" and denied->finish(result).status == http.forbidden)
+assert(guest->dispatch(request("/challenge/7/input", http.Method.HEAD)).status == http.forbidden)
+let other = allowed->through([gate.owner(false)])
+assert(other->finish(result).status == http.notFound and other->finish(result).body == "")
+assert(challenge(true, false)->dispatch(attempt).status == http.tooManyRequests)
+assert(member->dispatch(request("/challenge/%2F/answer")).status == http.badRequest)
+let wrongMethod = member->dispatch(request(path, http.Method.GET))
+assert(wrongMethod.status == http.methodNotAllowed and wrongMethod.allow == "POST")
+echo result.body

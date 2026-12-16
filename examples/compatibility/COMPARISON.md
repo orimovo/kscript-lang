@@ -80,10 +80,10 @@ Reusable libraries are separate from the application budget. Both integer-math c
 | `examples/browser-auth/deliver.kscript` | 844 | 18 |
 | `examples/browser-auth/forms.kscript` | 2377 | 65 |
 | `examples/browser-auth/main.kscript` | 3819 | 94 |
-| `examples/calendar/main.kscript` | 366 | 8 |
-| `examples/codecs/main.kscript` | 462 | 13 |
+| `examples/calendar/main.kscript` | 657 | 17 |
+| `examples/codecs/main.kscript` | 682 | 23 |
 | `examples/counter-model/src/index.kscript` | 2551 | 54 |
-| `examples/deploy/environments.kscript` | 445 | 9 |
+| `examples/deploy/environments.kscript` | 879 | 26 |
 | `examples/fullstack/books.kscript` | 416 | 10 |
 | `examples/fullstack/card/src/index.kscript` | 195 | 6 |
 | `examples/fullstack/compact/src/index.kscript` | 187 | 6 |
@@ -91,15 +91,15 @@ Reusable libraries are separate from the application budget. Both integer-math c
 | `examples/fullstack/migrate.kscript` | 364 | 6 |
 | `examples/fullstack/page.kscript` | 3585 | 92 |
 | `examples/fullstack/worker.kscript` | 472 | 15 |
-| `examples/latex/main.kscript` | 241 | 12 |
-| `examples/localized/_components/page.kscript` | 355 | 10 |
-| `examples/localized/main.kscript` | 963 | 22 |
-| `examples/notebook/main.kscript` | 3678 | 97 |
+| `examples/latex/main.kscript` | 384 | 17 |
+| `examples/localized/_components/page.kscript` | 328 | 9 |
+| `examples/localized/main.kscript` | 981 | 25 |
+| `examples/notebook/main.kscript` | 3702 | 97 |
 | `examples/notebook/migrate.kscript` | 164 | 6 |
 | `examples/notebook/note.kscript` | 271 | 7 |
 | `examples/notebook/rollback.kscript` | 195 | 7 |
 | `examples/notebook/schema.kscript` | 137 | 7 |
-| `examples/providers/plans.kscript` | 736 | 23 |
+| `examples/providers/plans.kscript` | 829 | 25 |
 
 ## Matched source files
 

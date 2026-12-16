@@ -189,6 +189,7 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [Linux performance report](docs/performance-2026-12-15.md) | Where did 0.1.3 lead Go and PHP and which gaps remain? |
 | [Example length audit](docs/conciseness.md) | How much application code does each example require compared with the original KScript? |
 | [Delivery and migration](docs/roadmap.md) | What gets built first and when can an existing project switch? |
+| [Site migration checks](docs/migration-acceptance.md) | Which checks must pass before Outcoded and the documentation site can move? |
 
 ## Decision record
 

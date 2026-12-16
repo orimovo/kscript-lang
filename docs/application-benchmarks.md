@@ -76,6 +76,27 @@ python3 -B benchmarks/application/run.py --verify "$out/report-a.json" "$out/rep
 
 The runner creates temporary projects, locks their imports and builds the standalone servers before timing. It uses loopback HTTP/1.1 with a fresh connection per request and no TLS. After preflight and 32 warmups per route, each series rotates engine, route and concurrency order over four starts and three batches of 128 requests per combination. This gives 1,536 checked timings per cell per run. Throughput divides total requests by summed batch wall time, including client validation. Individual latencies run from connect through EOF, excluding response validation. The reports contain the raw timings, per-start rates and nearest-rank tail latencies.
 
+## Integrated compiler repeat
+
+[Repeat A](../benchmarks/application/report-integrated-a.json) and [repeat B](../benchmarks/application/report-integrated-b.json) with the compiler at `f3aecfe` (CLI digest `c460c79815be`, catalogue `5456eb6e3cd0`) checked a further 135,168 responses using the same protocol. The Linux machine was still shared. One-minute load averages ranged from 8.57 to 9.01. The table gives verified requests per second in each run.
+
+| Route | Clients | Standalone before | Standalone after | VM before | VM after | Go | PHP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Health | 1 | 6,831 / 7,645 | 6,343 / 6,986 | 6,515 / 7,437 | 6,284 / 7,119 | 4,854 / 5,635 | 3,307 / 3,492 |
+| JSON | 1 | 6,260 / 6,940 | 5,997 / 6,198 | 6,153 / 6,783 | 5,857 / 5,997 | 4,941 / 5,337 | 3,132 / 3,498 |
+| HTML | 1 | 5,589 / 5,795 | 4,989 / 5,661 | 5,327 / 5,753 | 4,819 / 5,061 | 4,718 / 5,322 | 3,055 / 3,164 |
+| Health | 8 | 18,668 / 17,834 | 19,323 / 18,676 | 18,604 / 19,454 | 17,140 / 18,085 | 17,987 / 21,233 | 4,825 / 4,752 |
+| JSON | 8 | 13,562 / 15,291 | 14,275 / 13,801 | 13,736 / 13,802 | 13,867 / 13,612 | 17,060 / 20,987 | 4,662 / 5,113 |
+| HTML | 8 | 11,459 / 10,951 | 10,717 / 10,918 | 10,631 / 10,796 | 9,599 / 10,703 | 16,900 / 19,041 | 4,461 / 4,859 |
+
+The standalone app led Go and PHP on every single-client route in both runs. At eight clients Go led on HTML and JSON, and the health lead changed hands. On concurrent HTML the standalone app used 3,664 / 3,660 KiB median RSS against 14,584 / 14,370 KiB for Go. The integrated VM's one-client JSON throughput was 4.8% and 11.6% below baseline. That is a smaller gap than the first pair of runs, with the same direction. Retain the stronger response headers and compare per-request work under controlled CPU load before attributing the difference.
+
+Verify the repeats as a pair. The verifier checks the matching binary and catalogue digests across both files.
+
+```sh
+python3 -B benchmarks/application/run.py --verify benchmarks/application/report-integrated-a.json benchmarks/application/report-integrated-b.json
+```
+
 ## Open comparisons
 
 Measure the complete issue tracker with real persistence, authenticated access, writes, jobs and upstream calls on disposable data. Include framework peers such as Laravel, Node and a released KScript build, per-request allocation profiles, TLS, connection reuse and long-running load at a common p99 limit. The [database rendering proposal](../SUGGESTIONS.md#3-render-simple-rows-directly-into-escaped-output) still needs cursor, cancellation and error-path tests. These measurements exercise a read-only in-memory report and leave those checks open.

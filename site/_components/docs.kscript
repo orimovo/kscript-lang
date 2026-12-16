@@ -47,6 +47,12 @@ fn pager(pages: string[], active: int): string {
 }
 
 export fn render(pages: string[], active: int, edition: string, assets: string, body: string, headings: string): string {
+    // Executable sources belong to the layout. Only the numeric release
+    // directory may vary, never the filename or origin.
+    assert(edition == "Preview" or edition->containsOnly("0123456789."))
+    let expected = edition == "Preview" ? "/assets/" : "/docs/{edition}/assets/"
+    assert(assets == expected)
+    let searchScript = '<script src="' + expected + 'docs.js"></script>'
     let page = pages[active]->split("\t")
     let layout = ```html
 <!doctype html>
@@ -87,18 +93,18 @@ export fn render(pages: string[], active: int, edition: string, assets: string, 
     </main>
     <aside class="toc" aria-label="On this page">{{>contents}}</aside>
   </div>
-  <script src="{{@js}}"></script>
+  {{>searchScript}}
 </body>
 </html>
 ```
     let values = {
         title: page[3], edition: edition, source: page[4], canonical: "https://kscript.orimovo.co.uk" + page[0],
         icon: assets + "favicon.svg", css: assets + "docs.css", theme: assets + "docs-theme.css",
-        native: assets + "native.css", js: assets + "docs.js"
+        native: assets + "native.css"
     }
     let components = {
         language: language.render(page[0]), sidebar: sidebar(pages, active), body: body,
-        pager: pager(pages, active), contents: contents(headings)
+        pager: pager(pages, active), contents: contents(headings), searchScript: searchScript
     }
     return html.compose(layout, values, components)
 }

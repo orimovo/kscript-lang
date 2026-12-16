@@ -65,6 +65,7 @@ class InstallSmoke(unittest.TestCase):
 
     def verify(self, prod):
         self.assertEqual(self.invoke(self.cli, "--version"), f"kscript {dist.VERSION}")
+        self.assertIn("kscript update", self.invoke(self.cli, "help", "update"))
         self.assertEqual({p.name for p in self.bin.iterdir()},
                          {*dist.binaries(prod), ".kscript-install"})
         with ZipFile(DIST / dist.archive_name(prod)) as bundle:
@@ -95,7 +96,7 @@ class InstallSmoke(unittest.TestCase):
         editor = self.bin / dist.VSIX
         self.assertEqual(sha256(editor.read_bytes()).hexdigest(), catalogue["ideSha256"])
         files = catalogue["files"]
-        for name in ("auth", "service", "client", "web", "live", "queue", "openapi", "sql", "ide"):
+        for name in ("auth", "service", "client", "web", "middleware", "live", "queue", "openapi", "sql", "ide"):
             manifest = json.loads(files[f"kscript-{name}/kscript.json"])
             self.assertEqual(manifest["name"], f"kscript/{name}")
             self.assertIn(f"kscript-{name}/src/index.kscript", files)

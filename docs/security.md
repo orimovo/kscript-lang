@@ -163,6 +163,15 @@ Run `kscript serve` in a generated full-stack or API project. It serves plain HT
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address. A handler receives a UTF-8 HTTP/1.1 request with bounded headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. Concurrency can multiply total memory and simultaneously exercise the same grants. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
+### Application and distribution checks
+
+The [preview libraries](https://github.com/orimovo/kscript-libraries/tree/e57a134) add several checks above the host. Applications must choose and configure these packages.
+
+* The HTTP adapter sends generic server failures and suppresses cookies on those failures. HTML templates reject slots in executable contexts. Treat layout markup and inserted component fragments as trusted code. Bind user input to text or an allowed attribute.
+* [Route middleware](https://github.com/orimovo/kscript-libraries/tree/e57a134/libraries/kscript-middleware) checks a verified identity. Use the same subject in the database predicate. A rejected context has no route name or parameters. Return on denial before accessing private records or performing mutations. Guard arguments evaluate eagerly.
+* The [identity provider](https://github.com/orimovo/kscript-libraries/blob/e57a134/services/README.md#limit-password-attempts) limits password attempts by address. The default allows five in a rolling 60 seconds. The database reserves attempts before password verification. This limits account attempts across worker processes. Apply connection and source limits separately at ingress.
+* Stable catalogue publication requires a verified [signature](https://github.com/orimovo/kscript-libraries/tree/e57a134/registry). A preview can be unsigned when no signing settings are present. The default installer checks compatibility and digests. Operators who require publisher authentication and rollback protection must verify the signed index with a separately trusted key before using the files.
+
 ### HTTPS and certificate failures
 
 The public endpoint and the outbound client have separate trust decisions.

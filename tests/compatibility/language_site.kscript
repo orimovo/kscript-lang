@@ -1,0 +1,28 @@
+import "kscript/html" as html
+import "kscript/i18n" as i18n
+
+let locales = ["en", "es", "zh-CN", "fr", "de", "pt-BR", "it", "ja", "ru", "ko"]
+for code in locales {
+    let expected = code == "en" ? "/download" : "/{code}/download"
+    let path = i18n.localePath("/download", code, locales)
+    assert(path == expected)
+    assert(i18n.pageLanguage(expected, locales) == code)
+    assert(i18n.languageRedirect(expected, locales, asked: code) == null)
+}
+
+assert(i18n.languageRedirect("/download", locales, asked: "fr", cookie: "de") == "/fr/download?lang=fr")
+assert(i18n.languageRedirect("/fr/download", locales, asked: "en") == "/download?lang=en")
+assert(i18n.languageRedirect("/fr/download", locales, cookie: "de") == null)
+assert(i18n.languageRedirect("/download", locales, cookie: "pt") == "/pt-BR/download")
+assert(i18n.languageRedirect("/download", locales, asked: "xx", cookie: "de") == null)
+for path in ["/fr//other", "/fr/../other", "/fr/de/download", "/fr/%2Fother"] {
+    assert(i18n.languageRedirect(path, locales, asked: "en") == null)
+    assert(i18n.localePath(path, "en", locales) == null)
+}
+
+let messages = {en: {hello: 'Hello {name}'}, fr: {hello: 'Bonjour {name}'}}
+assert(i18n.translate(messages, "hello", "ja", values: {name: "Ada"}) == "Hello Ada")
+let greeting = i18n.translate(messages, "hello", "fr", values: {name: "<Ada> & Co"})
+let link = i18n.localePath("/download#linux", "fr", locales)
+assert(link == "/fr/download#linux")
+echo html.compose('<a href="{{@url}}">{{greeting}}</a>', {url: link, greeting: greeting}, {})
