@@ -8,6 +8,7 @@ use std::{
 
 mod analysis;
 mod features;
+mod navigation;
 mod queries;
 mod workspace;
 pub(crate) use workspace::Workspace;
@@ -380,6 +381,7 @@ impl Server {
             | "textDocument/documentLink"
             | "textDocument/codeLens"
             | "textDocument/codeAction"
+            | "kscript/workspaceFiles"
             | "workspace/symbol"
             | "workspace/willRenameFiles"
             | "kscript/blocks"
@@ -405,6 +407,10 @@ impl Server {
                     Some(data) => {
                         let operation = if method == "textDocument/completion" {
                             "editorCompletion"
+                        } else if method == "textDocument/rename" {
+                            // The 0.2 protocol has a shared WorkspaceEdit shape
+                            // for import changes and a single-file rename helper.
+                            "workspace/willRenameFiles"
                         } else {
                             method
                         };

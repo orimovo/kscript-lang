@@ -34,6 +34,14 @@ pub(super) struct Usage {
     pub write: bool,
 }
 
+// Unbound names can denote a declaration in a contract part. Qualified
+// names need a checked import edge. Keep the AST spans for interpolation.
+pub(super) struct External {
+    pub span: Span,
+    pub alias: Option<String>,
+    pub call: bool,
+}
+
 pub(super) struct Analysis<'a> {
     pub doc: &'a Document,
     pub source: &'a str,
@@ -45,6 +53,7 @@ pub(super) struct Analysis<'a> {
     pub members: HashMap<usize, Scope>,
     pub hints: Vec<(usize, String, &'static str)>,
     pub imports: Vec<(Span, String, String)>,
+    pub external: Vec<External>,
     pub builtin: HashMap<usize, (Span, String)>,
     pub blocks: Vec<(Span, String)>,
     lines: Vec<usize>,
@@ -118,6 +127,7 @@ impl<'a> Analysis<'a> {
             uses: vec![],
             hints: vec![],
             imports: vec![],
+            external: vec![],
             blocks: vec![],
             builtin: HashMap::new(),
             functions: Scope::new(),
@@ -329,19 +339,33 @@ impl<'a> Analysis<'a> {
 
     fn annotations(&mut self, start: usize, end: usize) {
         let mut annotation = false;
-        for (offset, token) in syntax::editor_tokens(&self.source[start..end]) {
-            if comment(token) {
-                continue;
-            }
+        let mut tokens = syntax::editor_tokens(&self.source[start..end])
+            .filter(|(_, t)| !comment(t))
+            .peekable();
+        while let Some((offset, token)) = tokens.next() {
             if annotation {
                 let span = start + offset..start + offset + token.len();
-                if let Some(&id) = self.types.get(token) {
+                if tokens.next_if(|(_, t)| *t == ".").is_some()
+                    && let Some((i, member)) = tokens.next()
+                {
+                    self.external.push(External {
+                        span: start + i..start + i + member.len(),
+                        alias: Some(token.into()),
+                        call: false,
+                    });
+                } else if let Some(&id) = self.types.get(token) {
                     self.record(span, id, false);
                 } else if TYPES.contains(&token) {
                     self.builtin.insert(span.start, (span, token.into()));
+                } else {
+                    self.external.push(External {
+                        span,
+                        alias: None,
+                        call: false,
+                    });
                 }
             }
-            annotation = matches!(token, ":" | "->");
+            annotation = matches!(token, ":" | "->" | "|");
         }
     }
 
@@ -390,7 +414,10 @@ impl<'a> Analysis<'a> {
                     self.parent = None;
                     self.scopes = outside;
                 }
-                S::Constant { .. } => self.annotations(s.start, s.end),
+                S::Constant { value, .. } => {
+                    self.annotations(s.start, value.start);
+                    self.expr(value);
+                }
                 S::Type(t) if t.base == "interface" => self.annotations(s.start, s.end),
                 S::Bind {
                     mode,
@@ -513,16 +540,39 @@ impl<'a> Analysis<'a> {
         self.expr(&arg.value);
     }
 
+    fn qualified_member(&mut self, e: &Expr, call: bool) -> bool {
+        if let E::Property(receiver, name, false) = &e.kind
+            && let E::Name(alias) = &receiver.kind
+            && self.lookup(alias).is_none()
+            && !self.types.contains_key(alias)
+            && let Some(span) = name_span(self.source, receiver.end..e.end, name)
+        {
+            self.external.push(External {
+                span,
+                alias: Some(alias.clone()),
+                call,
+            });
+            return true;
+        }
+        false
+    }
+
     fn expr(&mut self, e: &Expr) -> String {
         let span = e.start..e.end;
         let mut ty = "any".to_owned();
         match &e.kind {
             E::Name(name) => {
-                if let Some(id) = self.lookup(name).or_else(|| self.types.get(name).copied())
-                    && let Some(at) = name_span(self.source, span, name)
-                {
-                    self.record(at, id, false);
-                    ty = self.symbols[id].ty.clone();
+                if let Some(at) = name_span(self.source, span, name) {
+                    if let Some(id) = self.lookup(name).or_else(|| self.types.get(name).copied()) {
+                        self.record(at, id, false);
+                        ty = self.symbols[id].ty.clone();
+                    } else {
+                        self.external.push(External {
+                            span: at,
+                            alias: None,
+                            call: false,
+                        });
+                    }
                 }
             }
             E::List(items) | E::Interpolate(items) => {
@@ -559,7 +609,7 @@ impl<'a> Analysis<'a> {
                             self.builtin.insert(at.start, (at, name.clone()));
                         }
                     }
-                } else {
+                } else if !self.qualified_member(target, true) {
                     self.expr(target);
                 }
                 for (i, arg) in args.iter().enumerate() {
@@ -567,6 +617,7 @@ impl<'a> Analysis<'a> {
                 }
             }
             E::Property(receiver, name, _) | E::Method(receiver, name, _) => {
+                self.qualified_member(e, false);
                 let base = self.expr(receiver);
                 let method = matches!(e.kind, E::Method(..));
                 let kind = if let E::Name(n) = &receiver.kind

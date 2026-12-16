@@ -379,7 +379,7 @@ impl Analysis<'_> {
         data
     }
 
-    pub fn rename(&self, uri: &str, id: usize, name: &str) -> Option<Value> {
+    pub fn edits(&self, spans: &[Span], name: &str, project: bool) -> Option<(String, Value)> {
         // Reject syntax injection, duplicate declarations, and subtle capture in
         // either direction by rebinding the proposed source and comparing IDs.
         if name.is_empty()
@@ -392,21 +392,23 @@ impl Analysis<'_> {
         let mut text = String::new();
         let mut edits = Vec::new();
         let mut start = 0;
-        for u in self.uses.iter().filter(|u| u.id == id) {
-            if edits.len() >= 1024 || u.span.start < start {
+        for span in spans {
+            if edits.len() >= 1024 || span.start < start {
                 return None;
             }
-            text.push_str(&self.source[start..u.span.start]);
+            text.push_str(&self.source[start..span.start]);
             text.push_str(name);
-            start = u.span.end;
-            edits.push(json!({"range":self.range(&u.span),"newText":name}));
+            start = span.end;
+            edits.push(json!({"range":self.range(span),"newText":name}));
         }
         text.push_str(&self.source[start..]);
         if text.len() > MAX_BYTES {
             return None;
         }
         let mut doc = Document::new(self.doc.version, text);
-        doc.check().ok()?;
+        if !project {
+            doc.check().ok()?;
+        }
         let after = Analysis::new(&doc);
         if self.symbols.len() != after.symbols.len()
             || !self
@@ -417,7 +419,7 @@ impl Analysis<'_> {
         {
             return None;
         }
-        Some(json!({"uri":uri,"edits":edits}))
+        Some((doc.text, Value::Array(edits)))
     }
 
     pub fn symbol(&self, s: &Symbol) -> Value {
@@ -492,8 +494,6 @@ impl Analysis<'_> {
             );
         };
         let s = &self.symbols[u.id];
-        // Structural map keys and enum values can also occur as data.
-        let renameable = self.doc.valid && !matches!(s.kind, "property" | "enumMember");
         let location = |span: &Span| json!({"uri":uri,"range":self.range(span)});
         Some(match method {
             "textDocument/hover" => {
@@ -504,12 +504,6 @@ impl Analysis<'_> {
                 .types
                 .get(s.ty.trim_end_matches('?'))
                 .map_or(Value::Null, |&id| location(&self.symbols[id].selection)),
-            "textDocument/prepareRename" if renameable => {
-                json!({"range":self.range(&u.span),"placeholder":s.name})
-            }
-            "textDocument/rename" if renameable => {
-                self.rename(uri, u.id, params["newName"].as_str()?)?
-            }
             "textDocument/references" | "textDocument/documentHighlight" => {
                 let highlights = method == "textDocument/documentHighlight";
                 let include = highlights || params["context"]["includeDeclaration"] != false;

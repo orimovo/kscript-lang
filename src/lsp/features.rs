@@ -9,14 +9,14 @@ use crate::syntax;
 use crate::values::{MAX_BYTES, TYPES};
 use serde_json::{Value, json};
 
-fn local_file(uri: &str) -> Option<(&str, &str)> {
+pub(super) fn local_file(uri: &str) -> Option<(&str, &str)> {
     if !uri.starts_with("file:///") || uri.contains(['?', '#', '\\']) {
         return None;
     }
     uri.rsplit_once('/')
 }
 
-fn script_path(path: &str) -> bool {
+pub(super) fn script_path(path: &str) -> bool {
     path.ends_with(".kscript")
         && path.split('/').all(|part| {
             !part.is_empty()
@@ -171,10 +171,16 @@ impl Analysis<'_> {
         Some(json!(output))
     }
 
-    fn links(&self, uri: &str) -> Value {
+    fn links(&self, server: &Server, uri: &str) -> Value {
         let mut links = vec![];
         if let Some((base, _)) = local_file(uri) {
-            for (span, path, _) in self.imports.iter().take(64) {
+            for (span, path, alias) in self.imports.iter().take(64) {
+                if server.workspace.selected() {
+                    if let Some(target) = server.workspace.imported(uri, alias, path) {
+                        links.push(json!({"range":self.range(span),"target":target}));
+                    }
+                    continue;
+                }
                 if let Some(path) = path.strip_prefix("./")
                     && script_path(path)
                 {
@@ -314,184 +320,9 @@ impl Analysis<'_> {
     }
 }
 
-impl Analysis<'_> {
-    // Avoid rescanning the whole import list for each alias in a document
-    // containing incomplete or duplicate declarations.
-    fn unique_imports(&self) -> std::collections::HashMap<&str, Option<&str>> {
-        let mut aliases = std::collections::HashMap::new();
-        for (_, path, alias) in &self.imports {
-            aliases
-                .entry(alias.as_str())
-                .and_modify(|path| *path = None)
-                .or_insert(Some(path.as_str()));
-        }
-        aliases
-    }
-
-    // Resolve only an unshadowed, directly qualified member. The lexer keeps
-    // comments and quoted text out of both definition and reference queries.
-    fn member(&self, index: usize) -> Option<(&str, bool)> {
-        let mut prior = self.tokens[..index]
-            .iter()
-            .rev()
-            .filter(|(_, t)| !comment(t));
-        if prior.next()?.1 != "." {
-            return None;
-        }
-        let &(start, alias) = prior.next()?;
-        if matches!(prior.next().map(|(_, t)| *t), Some("." | "?." | "->"))
-            || self
-                .uses
-                .binary_search_by_key(&start, |u| u.span.start)
-                .is_ok()
-        {
-            return None;
-        }
-        let call = self.tokens[index + 1..]
-            .iter()
-            .find(|(_, t)| !comment(t))
-            .is_some_and(|(_, t)| *t == "(");
-        Some((alias, call))
-    }
-}
-
 impl Server {
-    fn imported_uri(&self, uri: &str, path: &str, alias: &str) -> Option<String> {
-        if let Some(target) = self.workspace.imported(uri, alias, path) {
-            return Some(target.into());
-        }
-        // Outside a checked graph only an already open sibling can match.
-        let (directory, _) = local_file(uri)?;
-        let file = path.strip_prefix("./")?;
-        if file.contains('/') || !script_path(file) {
-            return None;
-        }
-        let target = format!("{directory}/{file}");
-        (target != uri && self.documents.contains_key(&target)).then_some(target)
-    }
-
-    fn exported<'a>(
-        &'a self,
-        target: &'a str,
-        name: &str,
-        call: bool,
-    ) -> Option<(&'a str, Analysis<'a>, usize)> {
-        let parts = self
-            .workspace
-            .files
-            .get(target)
-            .into_iter()
-            .flat_map(|m| m.parts.iter().map(String::as_str));
-        for uri in std::iter::once(target).chain(parts.filter(|_| !call)) {
-            let analysis = Analysis::new(self.snapshot(uri)?);
-            if let Some(id) = analysis
-                .symbols
-                .iter()
-                .position(|s| s.exported && s.name == name && (s.kind == "function") == call)
-            {
-                return Some((uri, analysis, id));
-            }
-        }
-        None
-    }
-
-    fn references(&self, uri: &str, source: &Analysis<'_>, id: usize, params: &Value) -> Value {
-        let symbol = &source.symbols[id];
-        let include = params["context"]["includeDeclaration"] != false;
-        let mut results = vec![];
-        let mut budget = MAX_BYTES / 2;
-        let mut add = |uri: &str, range: Value| {
-            budget = budget.checked_sub(uri.len() + 256)?;
-            results.push(json!({"uri":uri,"range":range}));
-            Some(())
-        };
-        for u in &source.uses {
-            if u.id == id
-                && (include || u.span != symbol.selection)
-                && add(uri, source.range(&u.span)).is_none()
-            {
-                return json!(results);
-            }
-        }
-        if symbol.exported {
-            for (other, doc) in self.snapshots() {
-                if other == uri || !doc.text.contains(&symbol.name) {
-                    continue;
-                }
-                let a = Analysis::new(doc);
-                let aliases: std::collections::HashSet<_> = a
-                    .unique_imports()
-                    .into_iter()
-                    .filter_map(|(alias, path)| {
-                        let target = self.imported_uri(other, path?, alias)?;
-                        (target == uri
-                            || self
-                                .workspace
-                                .files
-                                .get(&target)
-                                .is_some_and(|f| f.parts.iter().any(|p| p == uri)))
-                        .then_some(alias)
-                    })
-                    .collect();
-                if aliases.is_empty() {
-                    continue;
-                }
-                for (i, &(start, name)) in a.tokens.iter().enumerate() {
-                    if name == symbol.name
-                        && let Some((alias, call)) = a.member(i)
-                        && aliases.contains(alias)
-                        && call == (symbol.kind == "function")
-                        && add(other, a.range(&(start..start + name.len()))).is_none()
-                    {
-                        return json!(results);
-                    }
-                }
-            }
-        }
-        json!(results)
-    }
-
-    fn imported_definition(
-        &self,
-        uri: &str,
-        source: &Analysis<'_>,
-        at: usize,
-        method: &str,
-        params: &Value,
-    ) -> Option<Value> {
-        let index = source
-            .tokens
-            .partition_point(|(i, _)| *i <= at)
-            .checked_sub(1)?;
-        let (start, name) = source.tokens[index];
-        if at > start + name.len() {
-            return None;
-        }
-        let (alias, call) = source.member(index)?;
-        let path = source.unique_imports().get(alias).copied().flatten()?;
-        let target = self.imported_uri(uri, path, alias)?;
-        let (mut file, analysis, id) = self.exported(&target, name, call)?;
-        let public = &analysis.symbols[id];
-        if method == "textDocument/hover" {
-            return Some(json!({"range":source.range(&(start..start+name.len())),
-                "text":format!("{}\n\n{}",public.signature,public.docs).trim_end()}));
-        }
-        if method == "textDocument/references" {
-            return Some(self.references(file, &analysis, id, params));
-        }
-        let range = if method == "textDocument/typeDefinition" && call {
-            let (part, types, ty) =
-                self.exported(&target, public.ty.trim_end_matches('?'), false)?;
-            file = part;
-            types.range(&types.symbols[ty].selection)
-        } else {
-            analysis.range(&public.selection)
-        };
-        Some(json!({"uri":file,"range":range}))
-    }
-
-    // Suggest edits only to open buffers. Do not turn the client's URIs into
-    // filesystem paths or substitute directory traversals into source text.
+    // Preserve the original import directory and quote style. Only replace
+    // a simple filename, using checked edges for a selected project.
     fn renamed_files(&self, params: &Value) -> Option<Value> {
         let files = params["files"].as_array()?;
         if files.len() > 64 {
@@ -509,28 +340,54 @@ impl Server {
                 && script_path(new_name)
                 && new_name.len() <= 255
             {
-                renames.insert((dir, old_name), new_name);
+                if self.workspace.selected() {
+                    let Some(file) = self.workspace.files.get(old) else {
+                        continue;
+                    };
+                    file.current(self.documents.contains_key(old))?;
+                }
+                if renames.insert((dir, old_name), new_name).is_some() {
+                    return None;
+                }
             }
+        }
+        if self.workspace.selected() && !renames.is_empty() {
+            self.workspace.check_policy()?;
         }
         let mut changes = serde_json::Map::new();
         let mut budget = MAX_BYTES / 2;
-        for (uri, doc) in &self.documents {
+        for (uri, doc) in self.snapshots() {
             let Some((dir, _)) = local_file(uri) else {
                 continue;
             };
             let analysis = Analysis::new(doc);
             let mut edits = vec![];
-            for (span, path, _) in &analysis.imports {
-                if let Some(name) = path.strip_prefix("./")
-                    && let Some(new_name) = renames.get(&(dir, name))
+            for (span, path, alias) in &analysis.imports {
+                let (directory, name) = if self.workspace.selected() {
+                    let Some(target) = self.workspace.imported(uri, alias, path) else {
+                        continue;
+                    };
+                    local_file(target)?
+                } else {
+                    let Some(name) = path.strip_prefix("./") else {
+                        continue;
+                    };
+                    (dir, name)
+                };
+                if let Some(new_name) = renames.get(&(directory, name))
+                    && let Some(prefix) = path.strip_suffix(name)
+                    && (prefix.starts_with("./") || prefix.starts_with("../"))
+                    && prefix.ends_with('/')
+                    && &analysis.source[span.clone()] == path
                 {
-                    budget = budget.checked_sub(256 + new_name.len())?;
-                    edits.push(
-                        json!({"range":analysis.range(span),"newText":format!("./{new_name}")}),
-                    );
+                    budget = budget.checked_sub(256 + prefix.len() + new_name.len())?;
+                    edits.push(json!({"range":analysis.range(span),"newText":format!("{prefix}{new_name}")}));
                 }
             }
             if !edits.is_empty() {
+                if let Some(file) = self.workspace.files.get(uri) {
+                    file.current(self.documents.contains_key(uri))?;
+                }
                 budget = budget.checked_sub(uri.len())?;
                 changes.insert(uri.clone(), Value::Array(edits));
             }
@@ -565,6 +422,17 @@ impl Server {
     pub(super) fn query(&self, method: &str, params: &Value) -> Option<Value> {
         match method {
             "workspace/willRenameFiles" => return self.renamed_files(params),
+            "kscript/workspaceFiles" => {
+                return Some(Value::Object(
+                    self.workspace
+                        .files
+                        .iter()
+                        .map(|(uri, file)| {
+                            (uri.clone(), json!(crate::modules::digest(&file.doc.text)))
+                        })
+                        .collect(),
+                ));
+            }
             "workspace/symbol" => return Some(self.workspace(params["query"].as_str()?)),
             "kscript/docs" => {
                 return Some(
@@ -611,6 +479,9 @@ impl Server {
             | "textDocument/definition"
             | "textDocument/typeDefinition"
             | "textDocument/references"
+            | "textDocument/rename"
+            | "textDocument/prepareRename"
+            | "textDocument/documentLink"
             | "textDocument/documentSymbol" => self.snapshot(uri)?,
             _ => self.documents.get(uri)?,
         };
@@ -626,7 +497,7 @@ impl Server {
             }
             "textDocument/foldingRange" => a.folding(),
             "textDocument/semanticTokens/full" => a.semantic(&self.legend)?,
-            "textDocument/documentLink" => a.links(uri),
+            "textDocument/documentLink" => a.links(self, uri),
             "textDocument/codeLens" => json!({"uri":uri,"lenses":a.lenses(uri)}),
             "textDocument/codeAction" => a.actions(uri, params)?,
             "textDocument/documentSymbol" => a.outline(),
@@ -673,19 +544,15 @@ impl Server {
             "textDocument/definition"
             | "textDocument/typeDefinition"
             | "textDocument/hover"
-            | "textDocument/references" => {
-                let at = offset(a.source, &params["position"])?;
-                if let Some(result) = self.imported_definition(uri, &a, at, method, params) {
-                    result
-                } else if method == "textDocument/references"
-                    && let Some(u) = a.selected(at)
-                    && a.symbols[u.id].exported
-                {
-                    self.references(uri, &a, u.id, params)
-                } else {
-                    a.at(method, uri, params, at, &self.docs)?
-                }
-            }
+            | "textDocument/references"
+            | "textDocument/prepareRename"
+            | "textDocument/rename" => self.navigate(
+                uri,
+                &a,
+                offset(a.source, &params["position"])?,
+                method,
+                params,
+            )?,
             _ => a.at(
                 method,
                 uri,

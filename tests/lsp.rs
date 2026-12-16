@@ -792,6 +792,17 @@ mod protocol {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
+            fs::hard_link(parent.join("outside.kscript"), root.join("alias.kscript")).unwrap();
+            fs::hard_link(
+                parent.join("outside.kscript"),
+                root.join("lib/alias.kscript"),
+            )
+            .unwrap();
+            fs::write(
+                root.join("alias-import.kscript"),
+                "import './lib/alias.kscript' as o\necho o.secret()",
+            )
+            .unwrap();
             symlink(parent.join("outside.kscript"), root.join("link.kscript")).unwrap();
             symlink(&parent, root.join("linked")).unwrap();
             fs::write(
@@ -956,6 +967,39 @@ mod protocol {
                 .unwrap()
                 .contains(&json!({"uri":source,"range":span(1,18,23)}))
         );
+        let prepared = c.request("textDocument/prepareRename", p.clone());
+        assert_eq!(
+            prepared,
+            json!({"placeholder":"price","range":span(1,18,23)})
+        );
+        let mut change = p.clone();
+        change["newName"] = json!("quote");
+        let edits = c.request("textDocument/rename", change.clone());
+        let other = format!("{base}/other.kscript");
+        assert_eq!(
+            edits["changes"],
+            json!({
+                (source.clone()):[{"range":span(1,18,23),"newText":"quote"}],
+                (lib.clone()):[{"range":span(1,10,15),"newText":"quote"}],
+                (other):[{"range":span(1,7,12),"newText":"quote"}]
+            })
+        );
+        let mut from_declaration = point(&lib, 1, 12);
+        from_declaration["newName"] = json!("quote");
+        assert_eq!(c.request("textDocument/rename", from_declaration), edits);
+        change["newName"] = json!("hidden");
+        c.send(json!({"method":"textDocument/rename","params":change,"id":101}));
+        assert_eq!(c.read()["error"]["code"], -32803);
+        let contract = point(&lib, 1, 28);
+        assert_eq!(
+            c.request("textDocument/definition", contract.clone()),
+            json!({"uri":part,"range":span(0,21,26)})
+        );
+        let mut rename_contract = contract.clone();
+        rename_contract["newName"] = json!("Amount");
+        let types = c.request("textDocument/rename", rename_contract);
+        assert_eq!(types["changes"][&part].as_array().unwrap().len(), 2);
+        assert_eq!(types["changes"][&lib].as_array().unwrap().len(), 1);
         let errors = c.open(
             &part,
             "export type Count with [int] { min: 0 }\nexport const limit: Count = -1",
@@ -980,6 +1024,148 @@ mod protocol {
         c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":lib}}}));
         c.read();
         assert_eq!(c.request("textDocument/definition", p), location);
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn workspace_edits_follow_checked_aliases_and_refuse_stale_or_partial_changes() {
+        use std::fs;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-project-{}", std::process::id()));
+        fs::create_dir_all(root.join("parts")).unwrap();
+        let path = root
+            .to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/")
+            .replace(' ', "%20");
+        let base = format!("file:///{}", path.trim_start_matches('/'));
+        let entry = format!("{base}/main.kscript");
+        let target = format!("{base}/parts/item.kscript");
+        let second = format!("{base}/second.kscript");
+        let main = "import './parts/item.kscript' as m\necho m.price()";
+        let other = "import './parts/item.kscript' as other\necho \"🧭{other.price()}\" // other.price()\necho 'other.price()'";
+        let lib = "export fn price(): int => 25\nfn collision(): int => 0";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        fs::write(root.join("second.kscript"), other).unwrap();
+        fs::write(root.join("parts/item.kscript"), lib).unwrap();
+        fs::write(
+            root.join("parts/unused.kscript"),
+            "export fn price(): int => 7",
+        )
+        .unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            c.finish();
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        let files = c.request("kscript/workspaceFiles", json!({}));
+        assert_eq!(files.as_object().unwrap().len(), 3, "{files}");
+        assert_eq!(files[&target].as_str().unwrap().len(), 64);
+        assert_eq!(
+            c.request("textDocument/definition", point(&entry, 0, 10))["uri"],
+            target
+        );
+        assert_eq!(
+            c.request("textDocument/documentLink", point(&entry, 0, 0))[0]["target"],
+            target
+        );
+        assert_eq!(
+            c.request("textDocument/definition", point(&second, 1, 17))["uri"],
+            target
+        );
+        let mut call = point(&entry, 1, 9);
+        call["context"] = json!({"includeDeclaration":false});
+        let refs = c.request("textDocument/references", call.clone());
+        assert_eq!(refs.as_array().unwrap().len(), 2, "{refs}");
+        call["newName"] = json!("total");
+        let edits = c.request("textDocument/rename", call.clone());
+        assert_eq!(
+            edits["changes"][&second],
+            json!([{"range":span(1,15,20),"newText":"total"}])
+        );
+        let rename = c.request(
+            "workspace/willRenameFiles",
+            json!({"files":[{"oldUri":target,"newUri":format!("{base}/parts/new.kscript")}]}),
+        );
+        assert_eq!(rename["changes"].as_object().unwrap().len(), 2);
+        assert_eq!(
+            rename["changes"][&second][0]["newText"],
+            "./parts/new.kscript"
+        );
+        let forbidden = format!("{base}/parts/unused.kscript");
+        assert_eq!(c.open(&forbidden, "export fn price(): int => 7"), json!([]));
+        assert_eq!(
+            c.request("workspace/symbol", json!({"query":"price"}))
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            c.open(&entry, &main.replace("item", "unused"))[0]["code"],
+            "KS_IMPORT"
+        );
+        assert_eq!(
+            c.request("textDocument/definition", call.clone()),
+            Value::Null
+        );
+        assert_eq!(
+            c.request("textDocument/documentLink", call.clone()),
+            json!([])
+        );
+        let mut from = point(&target, 0, 11);
+        from["newName"] = json!("total");
+        let denied = |c: &mut Client| {
+            c.send(json!({"id":2,"method":"textDocument/rename","params":from}));
+            let response = c.read();
+            assert_eq!(response["error"]["code"], -32803);
+            assert!(response.get("result").is_none());
+        };
+        denied(&mut c);
+        c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":entry}}}));
+        c.read();
+        assert_eq!(c.open(&entry, &format!("// unsaved\n{main}")), json!([]));
+        let applied = c.request("textDocument/rename", from.clone());
+        assert_eq!(applied["changes"][&entry][0]["range"], span(2, 7, 12));
+        assert_eq!(fs::read_to_string(root.join("main.kscript")).unwrap(), main);
+        #[cfg(unix)]
+        {
+            // A second name appears after indexing. The bytes and hashes still
+            // match, but both edits must be refused in their entirety.
+            let alias = root.join("parts/late-alias.kscript");
+            fs::hard_link(root.join("second.kscript"), &alias).unwrap();
+            denied(&mut c);
+            c.send(
+                json!({"id":3,"method":"workspace/willRenameFiles","params":{
+                    "files":[{"oldUri":target,"newUri":format!("{base}/parts/new.kscript")}]
+                }}),
+            );
+            let response = c.read();
+            assert!(response.get("result").is_none());
+            assert_eq!(response["error"]["code"], -32602);
+            fs::remove_file(alias).unwrap();
+            assert_eq!(c.request("textDocument/rename", from.clone()), applied);
+        }
+        for control in ["kscript.dev.lock", "kscript.libs.lock", "kscript.json"] {
+            let path = root.join(control);
+            fs::write(&path, "{}").unwrap();
+            denied(&mut c);
+            fs::remove_file(path).unwrap();
+        }
+        fs::write(root.join("second.kscript"), other.replace("🧭", "🌀")).unwrap();
+        denied(&mut c);
+        #[cfg(unix)]
+        {
+            fs::remove_file(root.join("second.kscript")).unwrap();
+            std::os::unix::fs::symlink(root.join("main.kscript"), root.join("second.kscript"))
+                .unwrap();
+            denied(&mut c);
+        }
         c.finish();
         fs::remove_dir_all(root).unwrap();
     }

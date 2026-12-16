@@ -154,6 +154,8 @@ Visit [localhost on port 8080](http://127.0.0.1:8080). The [web starter](docs/pa
 
 Open a `.kscript` file in a trusted VS Code workspace. Use **F12** for a definition, **F2** to rename a symbol, **Ctrl+F5** to run and **F5** to debug. The [extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes an offline reference, signature help and a Testing view for `*.test.kscript` files.
 
+With the matching preview CLI and extension 0.4.1, run **KScript: Select Project for Navigation** to include closed files in one trusted folder. Use **Shift+F12** to inspect references before renaming. Choose **Open files only** to end [project indexing](docs/llm.md#connect-an-ide).
+
 For [FlowIDE desktop](docs/install.md#flowide-desktop), import the KScript VSIX from the library release. Type `f` inside a function to try the loop snippets. Use **KScript: Add Import** to choose a module or library.
 
 Use `kscript ide install` to reinstall a registered extension. Other editors can start [the language server](docs/llm.md#connect-an-ide) with `kscript lsp --env dev`. The server analyses open buffers. Use **Check File** for a full project check.

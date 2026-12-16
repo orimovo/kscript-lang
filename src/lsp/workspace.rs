@@ -8,22 +8,104 @@ use crate::{
     values::MAX_BYTES,
 };
 use serde_json::json;
-use std::{collections::HashMap, fmt::Write, fs, path::Path};
+use std::{
+    collections::HashMap,
+    fmt::Write,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 #[derive(Default)]
 pub(crate) struct Workspace {
     pub(super) files: HashMap<String, Snapshot>,
     roots: HashMap<String, Vec<Module>>,
     pub(super) omit_fmt: bool,
+    root: Option<PathBuf>,
+    policy: Option<[String; 3]>,
 }
 
 pub(super) struct Snapshot {
     pub doc: Document,
+    path: PathBuf,
+    pub owner: String,
     entry: String,
-    is_part: bool,
     // Keep both strings so an edited alias cannot redirect a checked edge.
     imports: HashMap<String, (String, String)>,
     pub parts: Vec<String>,
+}
+
+fn directory(path: &Path) -> Option<()> {
+    for dir in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        if !modules::regular(dir).ok()?.is_dir() {
+            return None;
+        }
+    }
+    Some(())
+}
+
+// An edit to a multiply linked inode could also change a file outside the
+// selected project. Directory link counts have different semantics.
+fn single_file(path: &Path) -> Option<fs::Metadata> {
+    let meta = modules::regular(path).ok()?;
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+        return None;
+    }
+    meta.is_file().then_some(meta)
+}
+
+// Preserve missing files as well as their contents. Changes to the project
+// manifest, selection or development lock require a fresh resolver snapshot.
+fn policy(root: &Path) -> Option<[String; 3]> {
+    let digest = |name: &str, limit: u64| {
+        let path = root.join(name);
+        if path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Some(String::new());
+        }
+        let meta = single_file(&path)?;
+        if meta.len() > limit {
+            return None;
+        }
+        let mut text = String::new();
+        fs::File::open(path)
+            .ok()?
+            .take(limit + 1)
+            .read_to_string(&mut text)
+            .ok()?;
+        (text.len() as u64 <= limit).then(|| modules::digest(&text))
+    };
+    Some([
+        digest("kscript.json", 65536)?,
+        digest("kscript.libs.lock", 65536)?,
+        digest("kscript.dev.lock", 4 * 1024 * 1024)?,
+    ])
+}
+
+// Only an explicit refactor can recheck disk state. Never resolve a client URI,
+// follow an edited import, or read a new file while handling a notification.
+impl Snapshot {
+    pub(super) fn current(&self, open: bool) -> Option<()> {
+        directory(self.path.parent()?)?;
+        let meta = single_file(&self.path)?;
+        if open {
+            return Some(());
+        }
+        let size = self.doc.text.len() as u64;
+        if meta.len() != size {
+            return None;
+        }
+        let mut text = String::new();
+        fs::File::open(&self.path)
+            .ok()?
+            .take(size + 1)
+            .read_to_string(&mut text)
+            .ok()?;
+        (text == self.doc.text).then_some(())
+    }
 }
 
 fn file_uri(path: &Path) -> Option<String> {
@@ -67,12 +149,9 @@ impl Workspace {
         }
         // Walk slices of the original path. Rebuilding a verbatim Windows
         // path component by component can lose the drive's root separator.
-        for ancestor in dir.ancestors().collect::<Vec<_>>().into_iter().rev() {
-            if !modules::regular(ancestor)?.is_dir() {
-                return Err(invalid());
-            }
-        }
+        directory(&dir).ok_or_else(invalid)?;
         let root = dir.canonicalize().map_err(|_| invalid())?;
+        workspace.policy = Some(policy(&root).ok_or_else(invalid)?);
         modules::check_tool(&root, "kscript/lsp", "KS_LSP_OMITTED")?;
         workspace.omit_fmt = modules::check_fmt(&root).is_err();
         let mut entries = vec![];
@@ -93,10 +172,19 @@ impl Workspace {
         entries.sort();
         let mut budget = 4 * MAX_BYTES;
         for path in entries.into_iter().take(64) {
+            if single_file(&path).is_none() {
+                continue;
+            }
             let Ok(graph) = modules::load(&path, true) else {
                 continue;
             };
-            if modules::lock(&graph, false, false).is_err() {
+            // Reject the complete graph, including imports and contract parts,
+            // before publishing any names, paths or hashes from it.
+            if graph.iter().any(|m| {
+                single_file(&m.path).is_none()
+                    || m.parts.iter().any(|(part, _)| single_file(part).is_none())
+            }) || modules::lock(&graph, false, false).is_err()
+            {
                 continue;
             }
             let size: usize = graph
@@ -112,7 +200,18 @@ impl Workspace {
                 workspace.insert(graph);
             }
         }
+        workspace.root = Some(root);
         Ok(workspace)
+    }
+
+    pub(super) fn selected(&self) -> bool {
+        self.root.is_some()
+    }
+
+    pub(super) fn check_policy(&self) -> Option<()> {
+        let root = self.root.as_ref()?;
+        directory(root)?;
+        (policy(root)? == *self.policy.as_ref()?).then_some(())
     }
 
     fn insert(&mut self, mut graph: Vec<Module>) -> Option<()> {
@@ -138,7 +237,8 @@ impl Workspace {
                     Snapshot {
                         doc: Document::new(0, text),
                         entry: uris[0].clone(),
-                        is_part: true,
+                        path,
+                        owner: uri.clone(),
                         imports: HashMap::new(),
                         parts: vec![],
                     },
@@ -149,7 +249,8 @@ impl Workspace {
                 Snapshot {
                     doc: Document::new(0, std::mem::take(&mut module.source)),
                     entry: uris[0].clone(),
-                    is_part: false,
+                    path: module.path.clone(),
+                    owner: uri.clone(),
                     imports,
                     parts,
                 },
@@ -177,6 +278,9 @@ impl Server {
         let mut files: Vec<_> = self
             .documents
             .iter()
+            .filter(|(key, _)| {
+                !self.workspace.selected() || self.workspace.files.contains_key(*key)
+            })
             .chain(
                 self.workspace
                     .files
@@ -195,7 +299,7 @@ impl Server {
         };
         let tree = syntax::parse(&doc.text)?;
         if !self.workspace.roots.contains_key(uri) {
-            if file.is_part
+            if file.owner != uri
                 && let Some(stmt) = tree
                     .iter()
                     .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
@@ -207,7 +311,11 @@ impl Server {
             let Some(graph) = self.graph(&file.entry, uri, &doc.text, &tree) else {
                 // The rest of an incomplete workspace can contain types
                 // this declaration depends on.
-                return if file.is_part { Ok(()) } else { doc.check() };
+                return if file.owner != uri {
+                    Ok(())
+                } else {
+                    doc.check()
+                };
             };
             // Keep the original module identities and authority. In particular
             // a dependency never becomes the entry just because it was opened.
@@ -236,7 +344,7 @@ impl Server {
                 error
             }
         })?;
-        // Refactor previews still rebind a single file.
+        // Single-file refactors have no project context.
         doc.valid = graph.len() == 1;
         Ok(())
     }
@@ -250,23 +358,68 @@ impl Server {
         source: &str,
         tree: &[Stmt],
     ) -> Option<Vec<Module>> {
+        self.rebuild(
+            entry,
+            Some((uri, source, tree)),
+            &HashMap::new(),
+            &mut (4 * MAX_BYTES),
+        )
+    }
+
+    // The same module can participate in multiple entry graphs. Reject the
+    // whole change if one importer has drifted, fails to bind, or exceeds the
+    // aggregate source budget. An open overlay takes precedence over disk.
+    pub(super) fn validate_rename(&self, uri: &str, edits: &HashMap<String, String>) -> Option<()> {
+        self.workspace.check_policy()?;
+        let owner = &self.workspace.files.get(uri)?.owner;
+        let (mut before, mut after) = (4 * MAX_BYTES, 4 * MAX_BYTES);
+        let mut checked = false;
+        for (entry, graph) in &self.workspace.roots {
+            if !graph
+                .iter()
+                .any(|m| self.workspace.files[owner].path == m.path)
+            {
+                continue;
+            }
+            for module in graph {
+                let key = file_uri(&module.path)?;
+                let file = self.workspace.files.get(&key)?;
+                for path in std::iter::once(&key).chain(&file.parts) {
+                    self.workspace
+                        .files
+                        .get(path)?
+                        .current(self.documents.contains_key(path))?;
+                }
+            }
+            compiler::compile(&self.rebuild(entry, None, &HashMap::new(), &mut before)?).ok()?;
+            compiler::compile(&self.rebuild(entry, None, edits, &mut after)?).ok()?;
+            checked = true;
+        }
+        checked.then_some(())
+    }
+
+    fn rebuild(
+        &self,
+        entry: &str,
+        active: Option<(&str, &str, &[Stmt])>,
+        edits: &HashMap<String, String>,
+        budget: &mut usize,
+    ) -> Option<Vec<Module>> {
         let mut graph = self.workspace.roots.get(entry)?.clone();
-        let mut budget = 4 * MAX_BYTES;
+        let read = |uri: &str| {
+            if let Some((_, source, tree)) = active.filter(|(key, ..)| *key == uri) {
+                return Some((source, tree.to_vec()));
+            }
+            let text = edits.get(uri).unwrap_or(&self.snapshot(uri)?.text);
+            Some((text.as_str(), syntax::parse(text).ok()?))
+        };
         for (i, module) in graph.iter_mut().enumerate() {
             let key = file_uri(&module.path)?;
             let file = self.workspace.files.get(&key)?;
-            let text = if key == uri {
-                source
-            } else {
-                &self.snapshot(&key)?.text
-            };
-            budget = budget.checked_sub(text.len())?;
+            let (text, tree) = read(&key)?;
+            *budget = budget.checked_sub(text.len())?;
             module.source = text.into();
-            module.stmts = if key == uri {
-                tree.to_vec()
-            } else {
-                syntax::parse(text).ok()?
-            };
+            module.stmts = tree;
             let mut remaining = module.imports.clone();
             for stmt in &module.stmts {
                 match &stmt.kind {
@@ -283,13 +436,8 @@ impl Server {
                 return None;
             }
             for (index, part) in file.parts.iter().enumerate() {
-                let text = if part == uri {
-                    source
-                } else {
-                    &self.snapshot(part)?.text
-                };
-                budget = budget.checked_sub(text.len())?;
-                let types = syntax::parse(text).ok()?;
+                let (text, types) = read(part)?;
+                *budget = budget.checked_sub(text.len())?;
                 if !types
                     .iter()
                     .all(|stmt| matches!(stmt.kind, S::Type(_) | S::Constant { .. }))

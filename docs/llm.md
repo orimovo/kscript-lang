@@ -40,7 +40,7 @@ The [kscript/lsp library](https://github.com/orimovo/kscript-libraries/blob/0b9f
 
 With 0.2.0, editors can request hover, signatures, detailed completions, definitions, type definitions, references, highlights, local rename, outline, folding, hints, semantic tokens, quick fixes, formatting, links, code lenses and offline docs. See [transcript tests](../tests/lsp.rs). Formatting respects the formatter selection. By default the server only analyses open buffers. Open sibling files can supply exported definitions and same-directory file renames can update relative imports in open buffers.
 
-To include closed files, grant a trusted application directory when starting the process.
+In VS Code, the 0.4.1 preview extension and matching preview CLI support **KScript: Select Project for Navigation**. Pick one local folder in a trusted workspace. The choice lasts for this session. Choose **Open files only** to drop the index. Other LSP clients can grant a trusted application directory when starting the process.
 
 ```sh
 kscript lsp --workspace ./shop --env dev
@@ -50,7 +50,9 @@ The [workspace index](../src/lsp/workspace.rs) takes one read-only snapshot. It 
 
 Workspace symbol search, hover, definitions and direct references use these snapshots. Type definitions point to the original contract file. Entry diagnostics and completions use the checked graph while the same imports remain in place. An open document with the same file URI takes precedence until closed. Restart the server after changing dependencies or files on disk. Run `kscript check FILE --env dev` for a fresh project check.
 
-Full parity with the C# server remains open. There is no background watcher, workspace-wide symbol rename, field rename or execution of documentation examples. Diagnostics report the first error. Semantic highlighting returns at most 2,000 tokens. Legacy XML scripts are outside the language design.
+Use **F12** for definitions, **Shift+F12** for references and **F2** for a checked rename. The [navigation implementation](../src/lsp/navigation.rs) follows resolved imports and checks the proposed changes together. A stale closed file, changed import or incomplete edit can prevent a rename. Refresh the snapshot before retrying. A rename is limited to 1,024 occurrences in indexed sources. It cannot find consumers outside the selected project.
+
+Full parity with the C# server remains open. Field names, enum members, exported parameter labels and extension dispatch have no project rename. There is no background watcher or execution of documentation examples. Diagnostics report the first error. Semantic highlighting returns at most 2,000 tokens. Legacy XML scripts are outside the language design.
 
 ### Inspect a paused VM
 
