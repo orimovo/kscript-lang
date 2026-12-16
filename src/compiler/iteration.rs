@@ -269,7 +269,7 @@ impl Compiler<'_, '_> {
         })
     }
 
-    // `items->map(f)`, `->filter(f)` and `->sortBy(f, descending?)` expand
+    // `items->map(f)`, `->filter(f)`, `->count(f)` and `->sortBy(f, descending?)` expand
     // the callback once, inside a loop over the receiver on the stack.
     pub(super) fn callback_method(&mut self, t: &str, name: &str, args: &[Arg]) -> Result<String> {
         let most = if name == "sortBy" { 2 } else { 1 };
@@ -297,7 +297,9 @@ impl Compiler<'_, '_> {
         let underlying = self.cx.underlying(t).into_owned();
         let base = underlying.trim_end_matches('?');
         let element = base.strip_suffix("[]").unwrap_or("any").to_owned();
-        let result = if name != "map" && base.ends_with("[]") {
+        let result = if name == "count" {
+            "int".to_owned()
+        } else if name != "map" && base.ends_with("[]") {
             base.to_owned()
         } else {
             "list".to_owned()
@@ -324,7 +326,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Index);
         self.emit(Op::Store(item));
         let mut skip = None;
-        if name == "filter" {
+        if name == "filter" || name == "count" {
             self.emit(Op::Load(item));
             let kind = self.apply(&callback, &element)?;
             self.boolean(&kind, &args[0].value)?;
@@ -354,6 +356,10 @@ impl Compiler<'_, '_> {
             self.emit(Op::Method(sort, 2));
         } else {
             self.emit(Op::Load(out));
+            if name == "count" {
+                // Count the kept items rather than returning them.
+                self.emit(Op::Field(length, false));
+            }
         }
         self.clear_from(start);
         self.live = start;

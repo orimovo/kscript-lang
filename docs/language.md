@@ -37,7 +37,7 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | --- | --- |
 | Numbers compare by value, inside lists and maps too. `===` also compares types | `[1] == [1.0]` and `[1, 2]->contains(1.0)` are true |
 | A float always prints a decimal point. `floor`, `ceil` and `round` return `int` | `6 / 2` prints `3.0`. `7.5->floor()` is the `int` 7 |
-| `.length` is the size of text, a list or a map. There is no `->length()` or zero-argument `->count()` | `{a: 1}.length` is 1 |
+| `.length` is the size of text, a list or a map. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
 | `in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
 | `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
 | A missing map key fails with `KS_KEY` for `m.b` and `m["b"]`. `m->get("b")` returns null | A list position out of range stays `KS_INDEX` |

@@ -158,6 +158,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("list", "product", 0, "any"),
     ("list", "average", 0, "float?"),
     ("list", "filter", 1, "list"),
+    ("list", "count", 1, "int"),
     ("list", "map", 1, "list"),
     ("list", "sortBy", 1, "list"),
     ("list", "sortBy", 2, "list"),

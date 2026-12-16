@@ -2060,7 +2060,7 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
-                if matches!(name.as_str(), "map" | "filter" | "sortBy")
+                if matches!(name.as_str(), "map" | "filter" | "count" | "sortBy")
                     && matches!(receiver(&base), "list" | "any")
                 {
                     return self.callback_method(&t, name, args);

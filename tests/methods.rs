@@ -575,8 +575,8 @@ echo "{back}"
 #[test]
 fn length_is_the_only_size_spelling() {
     parity(
-        "echo [1, 2].length\necho {a: 1}.length\necho 'ab'.length",
-        "2\n1\n2",
+        "echo [1, 2].length\necho {a: 1}.length\necho 'ab'.length\necho [1, 2, 3]->count(fn(x) => x > 1)",
+        "2\n1\n2\n2",
     );
     for source in [
         "echo [1, 2]->length()",
