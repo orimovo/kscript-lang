@@ -1,0 +1,10 @@
+export fn render(): string {
+    return ```markdown
+# {{Name}}
+
+## Getting started
+
+1. Open the dashboard.
+2. Select **{{Name}}**.
+```
+}

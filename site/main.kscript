@@ -1,0 +1,19 @@
+import "kscript/io" as io
+import "./_components/docs.kscript" as docs
+import "./_components/home.kscript" as home
+
+let edition = io.readText("edition.txt")
+let pages = io.readText("pages.tsv")->split("\n")
+let assets = io.readText("assets.txt")
+
+for i in 0..pages.length {
+    let body = io.readText("{i}.html")
+    let headings = io.readText("{i}.tsv")
+    let document = docs.render(pages, i, edition, assets, body, headings)
+    assert(io.writeText("{i}.html", document))
+}
+
+if edition == "Preview" {
+    assert(io.writeText("index.html", home.render()))
+    assert(io.writeText("404.html", home.missing()))
+}

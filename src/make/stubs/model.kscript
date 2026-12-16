@@ -1,0 +1,8 @@
+export interface {{Name}} { id: int, name: string }
+
+export fn model(): map {
+    let table = "{{file}}"->replace("-", "_")
+    return {table: table, key: "id", fields: {id: "integer", name: "text"}, nullable: []}
+}
+
+export fn label(self: {{Name}}): string => "{self.name} (#{self.id})"

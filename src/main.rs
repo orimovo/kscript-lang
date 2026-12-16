@@ -11,6 +11,8 @@ mod editor;
 mod email;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 mod embedded;
+#[cfg(feature = "host")]
+mod entry;
 mod frontend;
 mod gc;
 mod help;
@@ -21,6 +23,8 @@ mod image;
 mod image_codec;
 #[cfg(feature = "lsp")]
 mod lsp;
+#[cfg(feature = "host")]
+mod make;
 mod modules;
 mod native;
 #[cfg(feature = "host")]
@@ -29,6 +33,8 @@ mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
 mod service;
+#[cfg(feature = "host")]
+mod starters;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 mod stdio;
 mod syntax;
@@ -37,6 +43,7 @@ mod system;
 mod terminal;
 #[cfg(feature = "testing")]
 mod test_runner;
+mod update;
 mod values;
 mod version;
 mod vm;
@@ -54,6 +61,7 @@ static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRU
 
 const COMMANDS: &[&str] = &[
     "help",
+    "update",
     "context",
     "describe",
     "mcp",
@@ -72,9 +80,12 @@ const COMMANDS: &[&str] = &[
     "lock",
     "lib",
     "new",
+    #[cfg(feature = "host")]
+    "make",
     "bytecode",
 ];
 type Result<T> = std::result::Result<T, Value>;
+#[cold]
 fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
 }
@@ -136,11 +147,12 @@ fn command(args: &[String], environment: &str, plain: bool) -> Result<Value> {
     }
     #[cfg(feature = "host")]
     if action == "new"
-        && file == "--web"
         && let [directory] = extra
+        && let Some(kind @ ("app" | "web" | "api" | "fullstack")) = file.strip_prefix("--")
     {
-        return web_starter::create(Path::new(directory));
+        return starters::create(kind, Path::new(directory));
     }
+    #[cfg(not(feature = "host"))]
     if action == "new"
         && file == "--app"
         && let [directory] = extra
@@ -549,8 +561,19 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    #[cfg(feature = "host")]
+    entry::expand(&mut args)?;
     if help::show(&args, json_mode)? {
         return Ok(ExitCode::SUCCESS);
+    }
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "update"
+    {
+        return if rest.is_empty() {
+            update::run(human)
+        } else {
+            Err(usage())
+        };
     }
     let script = args
         .first()
@@ -571,7 +594,22 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(feature = "testing")]
     let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");
+    #[cfg(feature = "host")]
+    let make_prod = args.first().is_some_and(|s| s == "make")
+        && (env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|s| s == "--env"));
     let environment = environment(&mut args)?;
+    #[cfg(feature = "host")]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "make"
+    {
+        if make_prod && environment == "prod" {
+            return Err(
+                json!({"code":"KS_TOOL_ENVIRONMENT","message":"Use a development environment for make."}),
+            );
+        }
+        terminal::result(&args, &make::run(rest)?, human);
+        return Ok(ExitCode::SUCCESS);
+    }
     if let [action, file, options @ ..] = args.as_slice()
         && action == "build"
     {
@@ -623,14 +661,16 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Err(json!({"code":"KS_TEST_ENVIRONMENT"}));
         }
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
-        return test_runner::run(
-            human,
-            match args.as_slice() {
-                [_] => Path::new("."),
-                [_, path] => Path::new(path),
-                _ => return Err(usage()),
-            },
-        );
+        let (path, filter) = match args.as_slice() {
+            [_] => (".", None),
+            [_, path] if path != "--filter" => (path.as_str(), None),
+            [_, flag, name] if flag == "--filter" && !name.is_empty() => (".", Some(name.as_str())),
+            [_, path, flag, name] if flag == "--filter" && !name.is_empty() => {
+                (path.as_str(), Some(name.as_str()))
+            }
+            _ => return Err(usage()),
+        };
+        return test_runner::run(human, Path::new(path), filter);
     }
     if args.first().is_some_and(|s| s == "fmt") {
         let [_, file] = args.as_slice() else {

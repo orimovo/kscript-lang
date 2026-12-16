@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from zipfile import ZipFile
 
@@ -112,7 +113,7 @@ class InstallSmoke(unittest.TestCase):
         self.assertEqual(self.invoke(demo / binary, cwd=demo), "Hello joan")
         (demo / "invoice.test.kscript").write_text(test, encoding="utf-8")
         result = json.loads(self.invoke(self.cli, "test", cwd=demo))["result"]
-        self.assertEqual((result["passed"], result["failed"]), (1, 0))
+        self.assertEqual((result["passed"], result["failed"]), (2, 0))
 
     def test_refuse_unmanaged(self):
         self.bin.mkdir(parents=True)
@@ -158,7 +159,7 @@ fn main() {
         error = self.invoke(self.cli, "ide", "install", ok=False)
         self.assertEqual(json.loads(error)["diagnostics"][0]["code"], "KS_IDE_INTEGRITY")
 
-    def bootstrap(self, *args, ok=True, error=None, default_root=False):
+    def bootstrap(self, *args, ok=True, error=None, default_root=False, update=None):
         # Mock only the transfer. Record the release URL and requested bound
         # while exercising the real checksum, option and promotion paths.
         requests = self.home / "requests"
@@ -183,6 +184,19 @@ function Get-KScriptAsset($Name, $Limit) {
                      "--libraries-tag": "-LibrariesTag"}
             command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                        "-File", script, "-Root", self.root, *(flags.get(a, a) for a in args)]
+            if update:
+                command = ["powershell.exe", "-NoProfile", "-NonInteractive",
+                           "-Command", "& {\n" + text + "\n} -Update"]
+                self.env.update(KSCRIPT_UPDATE_CLI=str(self.cli),
+                                KSCRIPT_UPDATE_VERSION=update[0], KSCRIPT_UPDATE_FORMAT="json",
+                                KSCRIPT_UPDATE_CPU=update[2], KSCRIPT_UPDATE_PROFILE=update[3])
+        elif update:
+            text = (REPO / "src/update.sh").read_text()
+            text = text[:text.index("    curl -q")] + """
+    echo "$3 $2" >> "$root/../requests"
+    cp "$root/../lang/${3##*/}" "$1"
+""" + text[text.index('    [ "$(wc -c'):]
+            command = ["/bin/sh", "-es", "--", self.cli, *update, "json"]
         else:
             text = (REPO / "install.sh").read_text()
             text = text[:text.index("        if command -v curl")] + """
@@ -206,6 +220,56 @@ function Get-KScriptAsset($Name, $Limit) {
         manifest = folder / "SHA256SUMS"
         manifest.write_bytes("".join(lines).encode())
         return manifest
+
+    def test_managed_update(self):
+        marker = self.bin / ".kscript-install"
+        for prod in (True, False):
+            asset = self.asset(prod)
+            self.invoke(asset, "--root", self.root)
+            manifest = self.release("lang", asset)
+            pin = manifest.parent / "install.sh"
+            pin.write_text(f"    version={dist.VERSION}\nexit 77\n")
+            target = asset.stem.split("-")[2:]
+            self.env["KSCRIPT_HOME"] = str(self.home / "elsewhere")
+            for current in (dist.VERSION, "9999.0.0"):
+                marker.write_bytes(f"{current}\n".encode())
+                self.assertEqual(len(self.bootstrap(update=(current, *target))), 1)
+                self.assertEqual(json.loads(self.last.stdout)["result"]["version"], current)
+
+            old = ("0.0.1", *target)
+            marker.write_bytes(b"0.0.1\n")
+            release_pin = pin.read_bytes()
+            pin.write_bytes(release_pin + b"    version=99.0.0\n")
+            self.assertEqual(len(self.bootstrap(update=old, ok=False)), 1)
+            pin.write_bytes(release_pin)
+            checksums = manifest.read_bytes()
+            manifest.write_bytes(checksums * 2)
+            self.assertEqual(len(self.bootstrap(update=old, ok=False, error="SHA256SUMS")), 2)
+            manifest.write_bytes(checksums)
+            payload = manifest.parent / asset.name
+            payload.write_bytes(b"not an installer")
+            self.bootstrap(update=old, ok=False, error="SHA-256 mismatch")
+            self.assertEqual(marker.read_bytes(), b"0.0.1\n")
+            self.verify(prod)
+            self.release("lang", asset)
+            # Keep the previous CLI image live throughout promotion. Windows
+            # must move it aside and delete it only once its process exits.
+            with subprocess.Popen([self.cli, "build", "example.kscript", "--session"],
+                                  cwd=self.home, env=self.env, stdin=subprocess.PIPE) as running:
+                self.env["KSCRIPT_UPDATE_PID"] = str(running.pid)
+                self.assertIsNone(running.poll())
+                requests = self.bootstrap(update=old)
+                self.assertIsNone(running.poll())
+                self.assertIn(f"/v{dist.VERSION}/{asset.name} ", requests[-1])
+                self.assertEqual(json.loads(self.last.stdout)["result"]["version"], dist.VERSION)
+                self.assertEqual(marker.read_bytes(), f"{dist.VERSION}\n".encode())
+            for _ in range(100):
+                if not (self.root / ".kscript-setup").exists():
+                    break
+                time.sleep(0.1)
+            self.assertFalse((self.root / ".kscript-setup").exists())
+            self.assertFalse((self.home / "elsewhere").exists())
+            self.verify(prod)
 
     @unittest.skipIf(os.name == "nt", "POSIX startup files")
     def test_zsh_developer_bootstrap_persists_once_without_sourcing(self):
@@ -347,7 +411,7 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
         def expected(channel):
             return [f"{base}/{channel}/{name} {limit}" for name, limit in
                     (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 4194304),
-                     ("kscript-ide.vsix", 65536))]
+                     ("kscript-ide.vsix", 131072))]
 
         self.assertEqual(self.bootstrap()[2:], expected("latest/download"))
         self.verify(False)

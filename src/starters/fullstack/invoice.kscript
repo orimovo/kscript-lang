@@ -1,0 +1,33 @@
+import "kscript/html" as html
+import "../models/invoice.kscript" as invoices
+
+export fn render(invoice: invoices.Invoice): string {
+    let summary = ```html
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Invoice preview</title>
+</head>
+<body>
+<main>
+  <h1>Invoice #{id}</h1>
+  <p>Seats selected: {seats}</p>
+  <p>Total: <strong>{total}</strong></p>
+```
+    let page = html.render(summary, {
+        id: invoice.id->toString(), seats: invoice.seats->toString(), total: invoice.total->toString()
+    })
+    let form = ```html
+  <form action="/" method="get">
+    <label for="seats">Seats</label>
+    <input id="seats" name="seats" type="number" min="1" max="1000" required>
+    <button type="submit">Recalculate</button>
+    <button formaction="/api/invoices/1" type="submit">View JSON</button>
+  </form>
+</main>
+</body>
+</html>
+```
+    return page + form
+}

@@ -43,6 +43,8 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         "run" if value["output"].is_string() && value["gc"].is_null() => {
             println!("{}", value["output"].as_str().unwrap())
         }
+        #[cfg(feature = "host")]
+        "make" => crate::make::display(value),
         "check" => println!("Checked  {}   No errors", file()),
         "build" => println!("Built  {}", field("executable")),
         "lock" => println!("Locked dependencies for {}", file()),

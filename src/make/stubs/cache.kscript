@@ -1,0 +1,5 @@
+export interface {{Name}} { value: string, expiresAt: int }
+
+export fn read(entry: {{Name}}, now: int): string? {
+    return now < entry.expiresAt ? entry.value : null
+}

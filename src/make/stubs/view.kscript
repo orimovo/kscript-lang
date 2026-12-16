@@ -1,0 +1,8 @@
+export fn render(items: string[]): string {
+    var rows = []
+    for item in items {
+        let text = item->replace("&", "&amp;")->replace("<", "&lt;")->replace(">", "&gt;")
+        rows = rows->push("<li>{text}</li>")
+    }
+    return "<h1>{{Name}}</h1><ul>" + rows->join("") + "</ul>"
+}

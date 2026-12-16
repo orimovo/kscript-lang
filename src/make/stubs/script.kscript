@@ -1,0 +1,3 @@
+let price = GBP12.50
+let quantity = 3
+echo "{{Name}} total: {price * quantity}"

@@ -1,0 +1,234 @@
+// Developer-only, offline generators. A project may override source text,
+// never the destination pattern or the set of operations.
+mod templates;
+use crate::{Result, modules, terminal};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+};
+use templates::TEMPLATES;
+
+fn invalid() -> Value {
+    json!({"code":"KS_MAKE","message":"Use 'kscript make --list' or 'kscript help make'."})
+}
+
+fn conflict() -> Value {
+    json!({"code":"KS_CREATE","message":"Refusing an existing, linked or inaccessible path. Check the template and output directories."})
+}
+
+fn exists(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(conflict()),
+    }
+}
+
+fn project() -> Result<PathBuf> {
+    let here = env::current_dir().map_err(|_| conflict())?;
+    for dir in here.ancestors() {
+        if modules::has_manifest(dir)? {
+            if modules::regular(&dir.join("kscript.json"))?.is_file() {
+                dir.to_str().ok_or_else(conflict)?;
+                modules::app_main(dir)?;
+                return Ok(dir.to_owned());
+            }
+            return Err(conflict());
+        }
+    }
+    Err(json!({"code":"KS_PROJECT","message":"Run make inside a project with a kscript.json."}))
+}
+
+fn names(input: &str) -> Result<(String, String, String)> {
+    if input.len() > 64
+        || !input.starts_with(|ch: char| ch.is_ascii_alphabetic())
+        || !input.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return Err(invalid());
+    }
+    let mut title = input.to_owned();
+    title[..1].make_ascii_uppercase();
+    if title.len() >= 4
+        && title.as_bytes()[..3].iter().all(u8::is_ascii_uppercase)
+        && title.as_bytes()[3].is_ascii_digit()
+    {
+        return Err(
+            json!({"code":"KS_MAKE","message":"The name begins with a money literal. Use a name like Api2User."}),
+        );
+    }
+    let mut camel = input.to_owned();
+    camel[..1].make_ascii_lowercase();
+    let mut file = String::new();
+    let bytes = input.as_bytes();
+    for (i, &ch) in bytes.iter().enumerate() {
+        if i > 0
+            && ch.is_ascii_uppercase()
+            && (bytes[i - 1].is_ascii_lowercase()
+                || bytes[i - 1].is_ascii_digit()
+                || bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase))
+        {
+            file.push('-');
+        }
+        file.push(ch.to_ascii_lowercase().into());
+    }
+    if matches!(file.as_str(), "con" | "prn" | "aux" | "nul")
+        || (file.len() == 4
+            && (file.starts_with("com") || file.starts_with("lpt"))
+            && file.as_bytes()[3].is_ascii_digit())
+    {
+        return Err(invalid());
+    }
+    Ok((title, camel, file))
+}
+
+// Validate every directory in order, even on a dry run. The same tree-stability
+// assumption applies here as in the local module loader.
+fn parents(root: &Path, name: &str, create: bool) -> Result<()> {
+    let mut path = root.to_owned();
+    for part in Path::new(name).parent().ok_or_else(invalid)?.iter() {
+        path.push(part);
+        if !exists(&path)? {
+            if !create {
+                break;
+            }
+            fs::create_dir(&path).map_err(|_| conflict())?;
+        }
+        if !modules::regular(&path)?.is_dir() {
+            return Err(conflict());
+        }
+    }
+    Ok(())
+}
+
+fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String, String>> {
+    let mut files = BTreeMap::new();
+    if kind == "templates" {
+        for &(key, _, _, source) in TEMPLATES {
+            if args.is_empty() || args.iter().any(|a| a == key) {
+                files.insert(format!("_templates/{key}.kscript"), source.to_owned());
+            }
+        }
+        if !args.is_empty() && files.len() != args.len() {
+            return Err(invalid());
+        }
+    } else {
+        let [input] = args else { return Err(invalid()) };
+        let &(_, pattern, _, source) =
+            TEMPLATES.iter().find(|t| t.0 == kind).ok_or_else(invalid)?;
+        let template = format!("_templates/{kind}.kscript");
+        parents(root, &template, false)?;
+        let path = root.join(&template);
+        let body = if exists(&path)? {
+            let meta = modules::regular(&path)?;
+            if !meta.is_file() || meta.len() > 65536 {
+                return Err(invalid());
+            }
+            fs::read_to_string(path).map_err(|_| conflict())?
+        } else {
+            source.to_owned()
+        };
+        for input in input.split(',') {
+            if files.len() >= 32 {
+                return Err(invalid());
+            }
+            let (title, camel, file) = names(input)?;
+            let path = pattern.replace("{{file}}", &file);
+            let rendered = body
+                .replace("{{Name}}", &title)
+                .replace("{{name}}", &camel)
+                .replace("{{file}}", &file);
+            if files.insert(path, rendered).is_some() {
+                return Err(invalid());
+            }
+        }
+    }
+    for name in files.keys() {
+        parents(root, name, false)?;
+        if exists(&root.join(name))? {
+            return Err(conflict());
+        }
+    }
+    Ok(files)
+}
+
+fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
+    let mut created = Vec::new();
+    for (name, source) in files {
+        let path = root.join(name);
+        let result = parents(root, name, true).and_then(|()| {
+            let mut file = fs::File::create_new(&path).map_err(|_| conflict())?;
+            created.push(path);
+            file.write_all(source.as_bytes()).map_err(|_| conflict())
+        });
+        if let Err(error) = result {
+            for path in created {
+                let _ = fs::remove_file(path);
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn run(args: &[String]) -> Result<Value> {
+    if args.is_empty() || args == ["--list"] {
+        let templates:Vec<_>=TEMPLATES.iter().map(|(key,path,description,_)|json!({"type":key,"path":path,"description":description})).collect();
+        return Ok(json!({"templates":templates}));
+    }
+    let dry = args.last().is_some_and(|s| s == "--dry-run");
+    let [kind, rest @ ..] = &args[..args.len() - usize::from(dry)] else {
+        return Err(invalid());
+    };
+    if kind == "project" && !dry {
+        let (dir, profile) = match rest {
+            [dir] => (dir, "app"),
+            [dir, flag] => (dir, flag.strip_prefix("--").ok_or_else(invalid)?),
+            _ => return Err(invalid()),
+        };
+        return crate::starters::create(profile, Path::new(dir));
+    }
+    let root = project()?;
+    let files = generate(&root, kind, rest)?;
+    if !dry {
+        write(&root, &files)?;
+    }
+    let mut result =
+        json!({"directory":root,"files":files.keys().collect::<Vec<_>>(),"dryRun":dry});
+    if dry {
+        result["preview"] = json!(files);
+    }
+    Ok(result)
+}
+
+pub(crate) fn display(result: &Value) {
+    if result["entry"].is_string() {
+        return terminal::result(&["new".into()], result, true);
+    }
+    if result["templates"].is_array() {
+        println!(
+            "KScript Make\n\n  kscript make TYPE NAME [--dry-run]\n  kscript make project DIR [--app|--web|--api|--fullstack]\n"
+        );
+        for &(key, path, description, _) in TEMPLATES {
+            println!(
+                "  {key:<13} {description:<48} {}",
+                path.replace("{{file}}", "…")
+            );
+        }
+        return;
+    }
+    if let Some(files) = result["files"].as_array() {
+        for path in files.iter().filter_map(Value::as_str) {
+            if let Some(source) = result["preview"][path].as_str() {
+                println!("Would create  {path}");
+                for line in source.lines() {
+                    println!("  {}", terminal::clean(line));
+                }
+            } else {
+                println!("Created  {path}");
+            }
+        }
+    }
+}

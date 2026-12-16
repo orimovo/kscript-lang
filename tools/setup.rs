@@ -4,6 +4,9 @@
 
 #[path = "setup/path.rs"]
 mod path;
+#[allow(dead_code)]
+#[path = "../src/version.rs"]
+mod version;
 
 use std::{
     env, fs,
@@ -221,6 +224,30 @@ fn replace(bin: &Path, stage: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn replace_running(bin: &Path, stage: &Path) -> Result<()> {
+    // Windows allows renaming a mapped image but won't unlink it until
+    // the updater exits. Keep it outside both directories being swapped.
+    let cli = bin.join(CLI);
+    let running = stage.with_file_name("running.exe");
+    fs::rename(&cli, &running)?;
+    if let Err(error) = replace(bin, stage) {
+        // If rollback failed too, keep the original image with the backup.
+        let backup = stage.with_file_name("previous").join(CLI);
+        let restore = if bin.is_dir() && !cli.try_exists()? {
+            &cli
+        } else {
+            &backup
+        };
+        fs::rename(&running, restore)
+            .map_err(|e| format!("{error}. Restore {} manually ({e}).", running.display()))?;
+        return Err(error);
+    }
+    // The Windows bootstrap finishes cleanup for a still-running CLI.
+    let _ = fs::remove_file(running);
+    Ok(())
+}
+
 fn install_ide(root: &Path) -> Result<()> {
     let cli = root.join("bin").join(CLI);
     for args in [&["lib", "add", "kscript/ide"][..], &["ide", "install"]] {
@@ -260,7 +287,7 @@ fn install_ide(root: &Path) -> Result<()> {
 
 #[cfg(test)]
 fn install(root: &Path, developer: bool) -> Result<()> {
-    install_with(root, developer, None, false)
+    install_with(root, developer, None, false, None)
 }
 
 #[cfg(not(production))]
@@ -278,23 +305,47 @@ fn install_with(
     developer: bool,
     assets: Option<(PathBuf, PathBuf)>,
     modify_path: bool,
+    upgrade_from: Option<&str>,
 ) -> Result<()> {
     if PRODUCTION && assets.is_some() {
         return Err("Production setup cannot install libraries".into());
     }
     let bin = root.join("bin");
     check_destination(&bin)?;
-    fs::create_dir_all(root)?;
+    if upgrade_from.is_none() {
+        fs::create_dir_all(root)?;
+    }
     let work = Work::create(root)?;
+    // Check again under the install lock. An older updater must never
+    // replace a newer install or change profiles after a concurrent setup.
+    if let Some(old) = upgrade_from {
+        let marker = bin.join(MARKER);
+        let expected = format!("{old}\n");
+        if !check_destination(&bin)?
+            || !bin.join(CLI).is_file()
+            || [CATALOG, EXTENSION, FORMATTER]
+                .iter()
+                .any(|name| bin.join(name).is_file() == PRODUCTION)
+            || marker.metadata()?.len() != expected.len() as u64
+            || fs::read_to_string(marker)? != expected
+            || !version::Version::parse(VERSION)?
+                .compare(&version::Version::parse(old)?)
+                .is_gt()
+        {
+            return Err("Expected an older managed installation of the same profile".into());
+        }
+    }
     let stage = work.0.join("bin");
     fs::create_dir(&stage)?;
     executable(&stage.join(CLI), include_bytes!(env!("KSCRIPT_CLI")))?;
     #[cfg(not(production))]
     executable(&stage.join(FORMATTER), include_bytes!(env!("KSCRIPT_FMT")))?;
     #[cfg(not(production))]
+    let assets = assets.or_else(|| upgrade_from.map(|_| (bin.join(CATALOG), bin.join(EXTENSION))));
+    #[cfg(not(production))]
     if let Some((catalog, editor)) = assets {
         copy_asset(&catalog, &stage.join(CATALOG), 4 * 1024 * 1024)?;
-        copy_asset(&editor, &stage.join(EXTENSION), 65536)?;
+        copy_asset(&editor, &stage.join(EXTENSION), 131072)?;
     } else {
         fs::write(
             stage.join(CATALOG),
@@ -307,6 +358,13 @@ fn install_with(
     }
     verify(&stage)?;
     fs::write(stage.join(MARKER), format!("{VERSION}\n"))?;
+    #[cfg(windows)]
+    if upgrade_from.is_some() {
+        replace_running(&bin, &stage)?;
+    } else {
+        replace(&bin, &stage)?;
+    }
+    #[cfg(not(windows))]
     replace(&bin, &stage)?;
     let profile = if PRODUCTION {
         "production"
@@ -333,6 +391,7 @@ fn run() -> Result<()> {
     let mut editor = None;
     let mut developer = false;
     let mut modify_path = true;
+    let mut upgrade_from = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--root") if root.is_none() => {
@@ -350,6 +409,16 @@ fn run() -> Result<()> {
             }
             Some("--production") if PRODUCTION => {}
             Some("--no-modify-path") => modify_path = false,
+            Some("--upgrade-from") if upgrade_from.is_none() => {
+                let old = args.next().ok_or("Missing previous version")?;
+                let profile = if PRODUCTION { "prod" } else { "dev" };
+                if args.next().as_deref() != Some(VERSION.as_ref())
+                    || args.next().as_deref() != Some(profile.as_ref())
+                {
+                    return Err("Unexpected installer version or profile".into());
+                }
+                upgrade_from = Some(old.into_string().map_err(|_| "Invalid previous version")?);
+            }
             Some("--production") => {
                 return Err("--production requires the production installer".into());
             }
@@ -379,6 +448,11 @@ fn run() -> Result<()> {
     if developer && env::var("KSCRIPT_ENV").as_deref() == Ok("prod") {
         return Err("--developer is unavailable with KSCRIPT_ENV=prod".into());
     }
+    if upgrade_from.is_some()
+        && (root.is_none() || developer || catalog.is_some() || editor.is_some())
+    {
+        return Err("An in-place upgrade requires only a managed root".into());
+    }
     let modify_path = modify_path && root.is_none();
     let root = root.unwrap_or_else(|| PathBuf::from("~/.kscript"));
     let root = match root.strip_prefix("~") {
@@ -393,7 +467,13 @@ fn run() -> Result<()> {
         (None, None) => None,
         _ => return Err("Catalogue and editor must be provided together".into()),
     };
-    install_with(&std::path::absolute(root)?, developer, assets, modify_path)
+    install_with(
+        &std::path::absolute(root)?,
+        developer,
+        assets,
+        modify_path,
+        upgrade_from.as_deref(),
+    )
 }
 
 fn main() -> ExitCode {
@@ -452,6 +532,48 @@ mod tests {
         assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
         assert_eq!(bin.join(CATALOG).exists(), !PRODUCTION);
+        assert!(!root.0.join(".kscript-setup").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn upgrade_requires_the_matching_older_installation() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        let upgrade = |old| install_with(&root.0, false, None, false, Some(old));
+        assert!(upgrade("0.0.1").is_err());
+        assert!(!bin.exists());
+        install(&root.0, false)?;
+        let marker = bin.join(MARKER);
+        fs::write(bin.join(CLI), "old")?;
+        assert!(upgrade(VERSION).is_err());
+        assert!(upgrade("0.0.1").is_err());
+        fs::write(&marker, "9999.0.0\n")?;
+        assert!(upgrade("9999.0.0").is_err());
+        fs::write(&marker, "0.0.1\n")?;
+        if PRODUCTION {
+            fs::write(bin.join(FORMATTER), "wrong profile")?;
+            assert!(upgrade("0.0.1").is_err());
+            fs::remove_file(bin.join(FORMATTER))?;
+        } else {
+            fs::remove_file(bin.join(FORMATTER))?;
+            assert!(upgrade("0.0.1").is_err());
+            fs::write(bin.join(FORMATTER), "old")?;
+            let catalogue = bin.join(CATALOG);
+            let mut bytes = fs::read(&catalogue)?;
+            fs::write(&catalogue, "corrupt")?;
+            assert!(upgrade("0.0.1").is_err());
+            bytes.push(b' ');
+            fs::write(catalogue, bytes)?;
+        }
+        fs::write(bin.join("unmanaged"), "keep")?;
+        assert!(upgrade("0.0.1").is_err());
+        fs::remove_file(bin.join("unmanaged"))?;
+        assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
+        let catalogue = fs::read(bin.join(CATALOG)).ok();
+        upgrade("0.0.1")?;
+        assert_eq!(fs::read_to_string(marker)?, format!("{VERSION}\n"));
+        assert_eq!(catalogue, fs::read(bin.join(CATALOG)).ok());
         assert!(!root.0.join(".kscript-setup").exists());
         Ok(())
     }

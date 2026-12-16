@@ -1,0 +1,7 @@
+export fn render(items: string[]): string {
+    var lines = ["{{Name}}", ""]
+    for i in 0..items.length {
+        lines = lines->push("{i + 1}. {items[i]}")
+    }
+    return lines->join("\n")
+}

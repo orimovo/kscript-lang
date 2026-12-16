@@ -1,0 +1,73 @@
+# Start a project and generate code
+
+These examples use the native developer CLI on the main branch. Preview 0.1.5 supports the original application and web starters. The additional starters, automatic entry function and generators require a newer build.
+
+## Choose a project
+
+Choose a new directory. The CLI uses the local library catalogue and needs no network connection.
+
+| Command | What you get |
+| --- | --- |
+| `kscript new --app invoice` | A command-line application with a typed user, a greeting and a test |
+| `kscript new --web site` | An HTTP listener with a page, reusable components and a data file |
+| `kscript new --api billing` | An invoice API with a health endpoint and request validation |
+| `kscript new --fullstack accounts` | An invoice service with server-rendered HTML and JSON routes |
+| `kscript new --lib acme/pricing pricing` | A library with its own manifest and exported function |
+
+For example, try the full-stack project in a terminal.
+
+```sh
+kscript new --fullstack accounts
+cd accounts
+kscript check --locked
+kscript test
+kscript run --serve --listen 127.0.0.1:8080 --locked
+```
+
+Open [the page](http://127.0.0.1:8080/) or [the invoice API](http://127.0.0.1:8080/api/invoices/1?seats=3). The CLI listens only on the address you granted. Review the generated README for routes and permissions before exposing a service.
+
+## Set the application entry
+
+An application can combine top-level statements with one zero-argument `fn main()`. The top-level statements run first. The runtime calls the root function once. Leave out the function for a short script.
+
+```kscript
+fn main() {
+    let user: handle = "@Joan"
+    echo "Hello {user.name}"
+}
+```
+
+Save this file as `start.kscript` next to the following `kscript.json`.
+
+```json
+{
+  "schemaVersion": 1,
+  "app": { "main": "start.kscript" },
+  "dependencies": {}
+}
+```
+
+An explicit filename takes precedence. With the developer CLI, `kscript`, `kscript run`, `kscript check`, `kscript lock` and `kscript build --out app` can use the nearest project's entry. Supply a directory with `kscript run ./invoice` to use that directory. A configured entry must be a sibling script. A missing or invalid configured file is an error. Without a setting the CLI looks for `main.kscript`, `index.kscript` and `web.kscript` in that order.
+
+Use `kscript --help` for help without starting a program. Use a trusted directory when invoking `kscript` without arguments. The minimal production CLI requires an explicit file. Imported functions named `main` do not start another application.
+
+## Generate a file
+
+From the root of a project run the following commands. The list includes each type's purpose and destination pattern.
+
+```sh
+kscript make --list
+kscript make component InvoiceCard --dry-run
+kscript make component InvoiceCard
+kscript make model Invoice,Customer
+kscript make test Invoice
+kscript test
+```
+
+Open `_components/invoice-card.kscript` and import the component in a page as needed. Generated files have no effect on registered routes, permissions or dependencies until you connect them to your application. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker.
+
+## Customise a template
+
+Run `kscript make templates component` to copy the built-in component into `_templates/component.kscript`. Edit it, review the changes and try `kscript make component AccountCard --dry-run`. The three substitutions are `{{Name}}` for `AccountCard`, `{{name}}` for `accountCard` and `{{file}}` for `account-card`. Templates can change source text. The CLI decides the output path and does not execute templates or overwrite files.
+
+Use `kscript make --list --json` to build an editor picker from the installed CLI. In the IDE extension, **KScript: Make** uses that list and opens the resulting file. See [editor setup](install.md#flowide-desktop).

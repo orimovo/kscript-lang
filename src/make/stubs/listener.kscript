@@ -1,0 +1,7 @@
+export interface {{Name}}Event { kind: string, recordId: int }
+
+export fn handle(counts: map, event: {{Name}}Event): map {
+    if event.kind != "{{file}}" { return counts }
+    let key = event.recordId->toString()
+    return counts->set(key, counts->get(key, 0) + 1)
+}

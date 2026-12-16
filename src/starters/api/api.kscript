@@ -1,0 +1,26 @@
+import "kscript/http" as http
+import "kscript/router" as router
+import "../controllers/invoices.kscript" as controller
+import "../models/invoice.kscript" as invoices
+
+export interface Response { status: http.StatusCode, body: string, contentType: string, allow: string }
+
+export fn reply(status: http.StatusCode, body: string, contentType: string = "application/json"): Response {
+    return {status: status, body: body, contentType: contentType, allow: "GET, HEAD"}
+}
+
+export fn dispatch(request: http.Request): Response {
+    if request.status != http.ok { return reply(request.status, '{"error":"Invalid request"}') }
+    let routes = router.table([
+        router.route(http.Method.GET, "/health", "health"),
+        router.route(http.Method.GET, "/api/invoices/:id", "invoice")
+    ])
+    let method = request.method == http.Method.HEAD ? http.Method.GET : request.method
+    let route = router.match(routes, method, request.path)
+    if route.status != http.ok { return reply(route.status, '{"error":"Route unavailable"}') }
+    if route.name == "health" { return reply(http.ok, '{"ok":true}') }
+    if route.params.id != "1" { return reply(http.notFound, '{"error":"Invoice not found"}') }
+    let seats = controller.seatCount(request.query) ?? 0
+    if seats == 0 { return reply(http.unprocessableContent, '{"error":"Use seats from 1 to 1000"}') }
+    return reply(http.ok, controller.json(invoices.quote(seats)))
+}

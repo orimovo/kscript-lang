@@ -1,0 +1,126 @@
+import "./window.kscript" as window
+import "kscript/html" as html
+
+fn invoice(): string {
+    let source = ```html
+<span class="hl-kw">let</span> contact: <span class="hl-type">email</span> = <span class="hl-str">"Joan@Example.COM"</span>
+<span class="hl-kw">let</span> seats = <span class="hl-num">3</span>
+
+<span class="hl-kw">fn</span> <span class="hl-fn">total</span>(quantity: <span class="hl-type">int</span>): money {
+    <span class="hl-kw">return</span> <span class="hl-num">GBP12.50</span> * quantity
+}
+
+<span class="hl-fn">echo</span> <span class="hl-str">"{contact.domain} owes {total(seats)}"</span>
+```
+    return window.render("invoice.kscript", source->trim())
+}
+
+fn company(): string {
+    let source = ```html
+<span class="hl-kw">type</span> CompanyId <span class="hl-kw">with</span> [<span class="hl-type">int</span>] {
+    min: <span class="hl-num">1</span>
+}
+
+<span class="hl-kw">fn</span> <span class="hl-fn">label</span>(company: CompanyId, owner: <span class="hl-type">handle</span>): <span class="hl-type">string</span> {
+    <span class="hl-kw">return</span> <span class="hl-str">"{owner.name} at company {company}"</span>
+}
+
+<span class="hl-fn">echo</span> <span class="hl-fn">label</span>(company: <span class="hl-num">42</span>, owner: @Joan)
+```
+    return window.render("company.kscript", source->trim())
+}
+
+fn home(): string {
+    let source = ```html
+<span class="hl-kw">import</span> <span class="hl-str">"kscript/html"</span> <span class="hl-kw">as</span> html
+
+export <span class="hl-kw">fn</span> <span class="hl-fn">render</span>(name: <span class="hl-type">string</span>): <span class="hl-type">string</span> {
+    <span class="hl-kw">let</span> card = '&lt;article class=<span class="hl-str">"hello-card"</span>&gt;'
+    <span class="hl-kw">let</span> title = '&lt;h1&gt;Hello, {name}!&lt;/h1&gt;'
+    <span class="hl-kw">return</span> card + html.<span class="hl-fn">render</span>(title, {name: name}) + <span class="hl-str">"&lt;/article&gt;"</span>
+}
+```
+    return window.render("home.kscript", source->trim())
+}
+
+fn notes(): string {
+    let source = ```html
+<span class="hl-kw">import</span> <span class="hl-str">"kscript/desktop"</span> <span class="hl-kw">as</span> desktop
+
+<span class="hl-kw">let</span> answer = desktop.<span class="hl-fn">confirm</span>(<span class="hl-str">"Notes"</span>, <span class="hl-str">"Save this draft?"</span>)
+<span class="hl-kw">if</span> answer == desktop.Answer.accepted {
+    <span class="hl-fn">echo</span> <span class="hl-str">"Save requested"</span>
+}
+```
+    return window.render("notes.kscript", source->trim())
+}
+
+export fn render(): string {
+    let page = ```html
+<section class="band show show-scripts" id="scripts">
+  <div class="wrap show-grid">
+    <div class="show-copy" style="--x: 0px; --y: 0px; --w: auto">
+      <p class="kicker">Scripts</p>
+      <h2>Scripts that read like what they do</h2>
+      <p class="show-body">Write a function to calculate a total. The currency stays with the price, and the email address exposes its domain.</p>
+      <a class="arrow-link" href="/docs/language/">The language <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="show-media show-lift" style="--x: 0px; --y: 0px; --w: 663px">
+      {{>invoice}}
+      <span class="show-art" style="--left: 72%; --top: 76%; --size: 42%; --fade: 0.85; --spread: 12%">
+        <img src="/assets/art/scripts.webp" alt="" width="640" height="640" loading="lazy">
+      </span>
+    </div>
+  </div>
+</section>
+<section class="band show show-flip show-data" id="data">
+  <div class="wrap show-grid">
+    <div class="show-copy" style="--x: 101px; --y: 9px; --w: auto">
+      <p class="kicker">Data</p>
+      <h2>Say what the data looks like, once</h2>
+      <p class="show-body">Declare a type once and reuse it in function signatures. A CompanyId must be a positive integer wherever it appears.</p>
+      <a class="arrow-link" href="/docs/native-types/">Types and validation <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="show-media show-lift" style="--x: 157px; --y: -5px; --w: 558px">
+      {{>company}}
+      <span class="show-art" style="--left: -40%; --top: 8%; --size: 44%; --fade: 0.85; --spread: 40%">
+        <img src="/assets/art/data.webp" alt="" width="640" height="640" loading="lazy">
+      </span>
+    </div>
+  </div>
+</section>
+<section class="band show  show-web" id="web">
+  <div class="wrap show-grid">
+    <div class="show-copy" style="--x: 6px; --y: -14px; --w: 533px">
+      <p class="kicker">Web pages</p>
+      <h2>Pages that escape your data</h2>
+      <p class="show-body">Use the HTML library to render typed components. It escapes values before inserting them into text slots. This website is built with KScript too.</p>
+      <a class="arrow-link" href="/docs/packages/#web-starter">Web pages <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="show-media show-lift" style="--x: -24px; --y: -17px; --w: 618px">
+      {{>home}}
+      <span class="show-art" style="--left: 77%; --top: -34%; --size: 44%; --fade: 0.85; --spread: 40%">
+        <img src="/assets/art/web.webp" alt="" width="640" height="640" loading="lazy">
+      </span>
+    </div>
+  </div>
+</section>
+<section class="band show show-flip show-desktop" id="desktop">
+  <div class="wrap show-grid">
+    <div class="show-copy" style="--x: 108px; --y: 5px; --w: auto">
+      <p class="kicker">Desktop apps</p>
+      <h2>Native dialogs, still just KScript</h2>
+      <p class="show-body">The optional desktop library asks for confirmation on a local Linux display. Only an explicit choice saves the draft.</p>
+      <a class="arrow-link" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop">Desktop dialogs <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="show-media" style="--x: 184px; --y: 20px; --w: 583px">
+      {{>notes}}
+      <span class="show-art" style="--left: -36%; --top: -60%; --size: 43%; --fade: 0.9; --spread: 12%">
+        <img src="/assets/art/desktop.webp" alt="" width="640" height="640" loading="lazy">
+      </span>
+    </div>
+  </div>
+</section>
+```
+    return html.compose(page, {}, {invoice: invoice(), company: company(), home: home(), notes: notes()})
+}

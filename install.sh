@@ -102,7 +102,7 @@ install_kscript() (
         if [ -n "$tag" ]; then base="$libraries/download/$tag"; fi
         download SHA256SUMS 65536
         verified kscript-libraries-v1.json 4194304
-        verified kscript-ide.vsix 65536
+        verified kscript-ide.vsix 131072
         set -- --catalog "$temp/kscript-libraries-v1.json" --editor "$temp/kscript-ide.vsix"
         if [ -n "$developer" ]; then set -- "$@" --developer; fi
     fi

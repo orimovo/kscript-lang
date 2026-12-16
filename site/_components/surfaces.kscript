@@ -1,0 +1,194 @@
+export fn render(): string {
+    return ```html
+<section class="band surfaces" id="components">
+  <div class="wrap">
+    <div class="surfaces-head">
+      <div class="show-copy">
+        <p class="kicker">Components</p>
+        <h2>One recipe. Every screen.</h2>
+        <p class="show-body">Explore how to present a recipe in a browser, a desktop dialog, a terminal and a document. These examples illustrate different output formats.</p>
+        <a class="arrow-link" href="/docs/packages/#web-starter">Components <span aria-hidden="true">→</span></a>
+      </div>
+      <span class="surfaces-art">
+        <img src="/assets/art/components.webp" alt="" width="640" height="640" loading="lazy">
+      </span>
+    </div>
+    <div><div class="morph m-web" style="--typed: 4126ms">
+  <div class="morph-grid">
+    <div class="morph-list" style="--hmax: 8">
+      <div class="morph-top">
+        <button type="button" class="tab tab-play">
+<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" rx="1"></rect><rect x="9.5" y="2" width="3.5" height="12" rx="1"></rect></svg>          <span>Pause</span>
+        </button>
+      </div>
+      <div role="tablist" aria-label="Where the card draws">
+<div class="item item-web">
+          <button type="button" role="tab" class="item-head" aria-selected="true">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="item-name">Web page</span>
+            <span class="item-file">recipe-card.kscript</span>
+            <code class="item-sig"><span class="hl-kw">fn</span> <span class="hl-kw">web</span>(title: <span class="hl-type">string</span>): <span class="hl-type">string</span> {</code>
+          </button>
+          <div class="item-fold">
+            <div class="item-window">
+              <div class="ide-code">
+                <pre class="ide-gutter" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span></pre>
+                <pre><code><span class="hl-kw">fn</span> <span class="hl-kw">web</span>(title: <span class="hl-type">string</span>): <span class="hl-type">string</span> {
+    <span class="hl-kw">let</span> heading = <span class="hl-str">"&lt;h3&gt;"</span> + html.<span class="hl-kw">escape</span>(title) + <span class="hl-str">"&lt;/h3&gt;"</span>
+    <span class="hl-kw">return</span> <span class="hl-str">"&lt;article&gt;"</span> + heading + <span class="hl-str">"&lt;/article&gt;"</span>
+}</code></pre>
+              </div>
+              <div class="ide-status">
+                <span>KScript</span>
+                <span>Ln 15</span>
+                <span>UTF-8</span>
+              </div>
+            </div>
+          </div>
+        </div><div class="item item-app">
+          <button type="button" role="tab" class="item-head" aria-selected="false">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="item-name">Desktop app</span>
+            <span class="item-file">recipe-card.kscript</span>
+            <code class="item-sig"><span class="hl-kw">fn</span> <span class="hl-kw">app</span>(title: <span class="hl-type">string</span>): desktop.Answer {</code>
+          </button>
+          <div class="item-fold">
+            <div class="item-window">
+              <div class="ide-code">
+                <pre class="ide-gutter" aria-hidden="true"><span>1</span><span>2</span><span>3</span></pre>
+                <pre><code><span class="hl-kw">fn</span> <span class="hl-kw">app</span>(title: <span class="hl-type">string</span>): desktop.Answer {
+    <span class="hl-kw">return</span> desktop.<span class="hl-kw">alert</span>(<span class="hl-str">"Recipes"</span>, title)
+}</code></pre>
+              </div>
+              <div class="ide-status">
+                <span>KScript</span>
+                <span>Ln 23</span>
+                <span>UTF-8</span>
+              </div>
+            </div>
+          </div>
+        </div><div class="item item-term">
+          <button type="button" role="tab" class="item-head" aria-selected="false">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="item-name">Terminal</span>
+            <span class="item-file">recipe-card.kscript</span>
+            <code class="item-sig"><span class="hl-kw">fn</span> <span class="hl-kw">terminal</span>(title: <span class="hl-type">string</span>, serves: <span class="hl-type">int</span>): <span class="hl-type">string</span> {</code>
+          </button>
+          <div class="item-fold">
+            <div class="item-window">
+              <div class="ide-code">
+                <pre class="ide-gutter" aria-hidden="true"><span>1</span><span>2</span><span>3</span></pre>
+                <pre><code><span class="hl-kw">fn</span> <span class="hl-kw">terminal</span>(title: <span class="hl-type">string</span>, serves: <span class="hl-type">int</span>): <span class="hl-type">string</span> {
+    <span class="hl-kw">return</span> <span class="hl-str">"{title}, serves {serves}"</span>
+}</code></pre>
+              </div>
+              <div class="ide-status">
+                <span>KScript</span>
+                <span>Ln 30</span>
+                <span>UTF-8</span>
+              </div>
+            </div>
+          </div>
+        </div><div class="item item-doc">
+          <button type="button" role="tab" class="item-head" aria-selected="false">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="item-name">Document</span>
+            <span class="item-file">recipe-card.kscript</span>
+            <code class="item-sig"><span class="hl-kw">fn</span> <span class="hl-kw">document</span>(title: <span class="hl-type">string</span>): <span class="hl-type">string</span> {</code>
+          </button>
+          <div class="item-fold">
+            <div class="item-window">
+              <div class="ide-code">
+                <pre class="ide-gutter" aria-hidden="true"><span>1</span><span>2</span><span>3</span></pre>
+                <pre><code><span class="hl-kw">fn</span> <span class="hl-kw">document</span>(title: <span class="hl-type">string</span>): <span class="hl-type">string</span> {
+    <span class="hl-kw">return</span> <span class="hl-str">"# "</span> + title + <span class="hl-str">"\n\nServes 4"</span>
+}</code></pre>
+              </div>
+              <div class="ide-status">
+                <span>KScript</span>
+                <span>Ln 38</span>
+                <span>UTF-8</span>
+              </div>
+            </div>
+          </div>
+        </div>      </div>
+    </div>
+    <div class="morph-side">
+      <div class="morph-stage" aria-hidden="true">
+        <div class="frame">
+          <div class="face face-web">
+            <span class="pill">Breakfast</span>
+            <h3>Pancakes</h3>
+            <p>Serves 4</p>
+            <span class="face-btn">Method</span>
+            <ol>
+<li>Whisk flour, eggs and milk</li><li>Rest the batter for 10 minutes</li><li>Fry in a hot buttered pan</li>            </ol>
+          </div>
+          <div class="face face-app">
+            <div class="face-bar"><i></i><i></i><i></i><span>Recipes</span></div>
+            <div class="face-body">
+              <strong>Pancakes</strong>
+              <span class="face-btn">Method</span>
+<p>Whisk flour, eggs and milk</p><p>Rest the batter for 10 minutes</p><p>Fry in a hot buttered pan</p>            </div>
+          </div>
+          <div class="face face-term">
+            <p><b>$</b> kscript print.kscript</p>
+            <p>Pancakes, serves 4</p>
+<p class="step">- Whisk flour, eggs and milk</p><p class="step">- Rest the batter for 10 minutes</p><p class="step">- Fry in a hot buttered pan</p>          </div>
+          <div class="face face-doc">
+            <small>Recipes</small>
+            <h3>1  Pancakes</h3>
+            <p>Serves 4</p>
+<p>Whisk flour, eggs and milk</p><p>Rest the batter for 10 minutes</p><p>Fry in a hot buttered pan</p>            <small class="page-no">1</small>
+          </div>
+        </div>
+      </div>
+      <div class="run">
+<div class="call call-web" style="--typed: 4126ms">
+          <div class="run-bar">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="run-file">main.kscript</span>
+            <span class="run-btn" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 2.6v10.8a1 1 0 0 0 1.5.86l9-5.4a1 1 0 0 0 0-1.72l-9-5.4A1 1 0 0 0 4 2.6z"></path></svg>Run</span>
+          </div>
+          <div class="run-editor">
+              <code class="ln" style="--chars: 20; --split: 5; --mid: 12; --s1: 5; --s2: 7; --s3: 8; --at: 250ms; --resume: 980ms; --back: 2350ms; --end: 3050ms"><span class="hl-fn">echo</span> <span class="hl-kw">web</span>(<span class="hl-str">"Pancakes"</span>)</code>
+            <svg class="pointer" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 1.6L9.6 19z"></path></svg>
+          </div>
+        </div><div class="call call-app" style="--typed: 4646ms">
+          <div class="run-bar">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="run-file">main.kscript</span>
+            <span class="run-btn" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 2.6v10.8a1 1 0 0 0 1.5.86l9-5.4a1 1 0 0 0 0-1.72l-9-5.4A1 1 0 0 0 4 2.6z"></path></svg>Run</span>
+          </div>
+          <div class="run-editor">
+              <code class="ln" style="--chars: 20; --split: 5; --mid: 12; --s1: 5; --s2: 7; --s3: 8; --at: 250ms; --resume: 980ms; --back: 2350ms; --end: 3050ms"><span class="hl-fn">echo</span> <span class="hl-kw">app</span>(<span class="hl-str">"Pancakes"</span>)</code>
+            <svg class="pointer" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 1.6L9.6 19z"></path></svg>
+          </div>
+        </div><div class="call call-term" style="--typed: 3892ms">
+          <div class="run-bar">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="run-file">main.kscript</span>
+            <span class="run-btn" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 2.6v10.8a1 1 0 0 0 1.5.86l9-5.4a1 1 0 0 0 0-1.72l-9-5.4A1 1 0 0 0 4 2.6z"></path></svg>Run</span>
+          </div>
+          <div class="run-editor">
+              <code class="ln" style="--chars: 28; --split: 5; --mid: 12; --s1: 5; --s2: 7; --s3: 16; --at: 250ms; --resume: 980ms; --back: 2350ms; --end: 3050ms"><span class="hl-fn">echo</span> <span class="hl-kw">terminal</span>(<span class="hl-str">"Pancakes"</span>, <span class="hl-num">4</span>)</code>
+            <svg class="pointer" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 1.6L9.6 19z"></path></svg>
+          </div>
+        </div><div class="call call-doc" style="--typed: 4854ms">
+          <div class="run-bar">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="run-file">main.kscript</span>
+            <span class="run-btn" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 2.6v10.8a1 1 0 0 0 1.5.86l9-5.4a1 1 0 0 0 0-1.72l-9-5.4A1 1 0 0 0 4 2.6z"></path></svg>Run</span>
+          </div>
+          <div class="run-editor">
+              <code class="ln" style="--chars: 25; --split: 5; --mid: 12; --s1: 5; --s2: 7; --s3: 13; --at: 250ms; --resume: 980ms; --back: 2350ms; --end: 3050ms"><span class="hl-fn">echo</span> <span class="hl-kw">document</span>(<span class="hl-str">"Pancakes"</span>)</code>
+            <svg class="pointer" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 1.6L9.6 19z"></path></svg>
+          </div>
+        </div>      </div>
+    </div>
+  </div>
+</div></div>
+  </div>
+</section>
+```
+}

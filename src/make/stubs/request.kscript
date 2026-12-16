@@ -1,0 +1,7 @@
+export interface {{Name}} { name: string }
+
+export fn parse(raw: string): {{Name}}? {
+    let name = raw->trim()
+    if name == "" or name.length > 80 { return null }
+    return {name: name}
+}

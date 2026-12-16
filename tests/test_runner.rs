@@ -38,3 +38,32 @@ fn discovers_sorted_suites_isolates_cases_and_rejects_empty_discovery() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn exact_test_filter_does_not_run_siblings_or_pass_an_unknown_name() {
+    let root = std::env::temp_dir().join(format!("ks-test-filter-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("file.test.kscript"),
+        "fn testOne() { echo 1 }\nfn testOneMore() { assert(false) }",
+    )
+    .unwrap();
+    for (filter, expected) in [("testOne", 0), ("testOneMore", 1), ("testMissing", 1)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&root)
+            .env_remove("KSCRIPT_ENV")
+            .args(["test", "file.test.kscript", "--filter", filter, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(expected));
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let cases = result["result"]["cases"].as_array().unwrap();
+        if filter == "testMissing" {
+            assert!(cases.is_empty());
+        } else {
+            assert_eq!(cases.len(), 1);
+            assert_eq!(cases[0]["name"], filter);
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}

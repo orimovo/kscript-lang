@@ -41,7 +41,11 @@ fn discover(path: &Path, depth: usize, budget: &mut usize, files: &mut Vec<PathB
     Ok(())
 }
 
-fn suite(file: &Path, mut report: impl FnMut(&str, Result<String>)) -> Result<()> {
+fn suite(
+    file: &Path,
+    filter: Option<&str>,
+    mut report: impl FnMut(&str, Result<String>),
+) -> Result<()> {
     let mut graph = modules::load(file, true)?;
     modules::lock(&graph, false, false)?;
     let mut cases = Vec::new();
@@ -70,9 +74,14 @@ fn suite(file: &Path, mut report: impl FnMut(&str, Result<String>)) -> Result<()
         }) {
             return Err(json!({"code":"KS_TEST_EMPTY"}));
         }
-        report("script", run(&graph));
+        if filter.is_none_or(|name| name == "script") {
+            report("script", run(&graph));
+        }
     }
     for (name, start, end) in cases {
+        if filter.is_some_and(|selected| selected != name) {
+            continue;
+        }
         let target = Expr {
             kind: E::Name(name.clone()),
             start,
@@ -94,7 +103,11 @@ fn suite(file: &Path, mut report: impl FnMut(&str, Result<String>)) -> Result<()
     Ok(())
 }
 
-pub(crate) fn run(human: bool, path: &Path) -> Result<std::process::ExitCode> {
+pub(crate) fn run(
+    human: bool,
+    path: &Path,
+    filter: Option<&str>,
+) -> Result<std::process::ExitCode> {
     let mut files = Vec::new();
     discover(path, 0, &mut 100_000, &mut files)?;
     files.sort();
@@ -150,12 +163,24 @@ pub(crate) fn run(human: bool, path: &Path) -> Result<std::process::ExitCode> {
                 broken = true;
             }
         };
-        if let Err(e) = suite(&file, &mut report) {
+        if let Err(e) = suite(&file, filter, &mut report) {
             report("suite", Err(e));
         }
         if broken {
             return Err(json!({"code":"KS_OUTPUT"}));
         }
+    }
+    if passed == 0 && failed == 0 {
+        if human {
+            writeln!(out, "No tests matched the filter.").map_err(io)?;
+        } else {
+            writeln!(
+                out,
+                "],\"passed\":0,\"failed\":0,\"error\":\"KS_TEST_EMPTY\"}}}}"
+            )
+            .map_err(io)?;
+        }
+        return Ok(std::process::ExitCode::FAILURE);
     }
     if human {
         writeln!(out, "\n{passed} passed, {failed} failed").map_err(io)?;

@@ -1,0 +1,7 @@
+export const ok = 200
+export const forbidden = 403
+
+export fn check{{Name}}(status: int, permitted: bool): int {
+    if status != ok { return status }
+    return permitted ? ok : forbidden
+}

@@ -4,7 +4,7 @@
 
 The [POSIX bootstrap](../install.sh) and [Windows bootstrap](../install.ps1) select a prebuilt native installer for your operating system, CPU and profile. The [installer](../tools/setup.rs) contains its executables. It can run offline with an empty PATH. It needs no external language runtime or build tools. The [publisher](../tools/dist.py) builds the installers in CI.
 
-## Install or update
+## Install the CLI
 
 Choose a [prebuilt release](https://github.com/orimovo/kscript-lang/releases) for Linux, macOS or Windows on x64 or ARM64. The commands below detect the platform, verify the native installer and install KScript with its VS Code extension. VS Code must already be installed. No Python, npm, Git or Rust is needed to install or run scripts.
 
@@ -28,7 +28,43 @@ The commands execute a downloaded script. Review it before use. Replace `main` w
 
 The POSIX bootstrap can also run from a local file with curl or wget and a system SHA-256 tool. Windows uses PowerShell and system libraries. For a machine without these utilities, download and verify the appropriate `kscript-setup-OS-CPU-PROFILE` file on a trusted machine, transfer it and run it directly. Windows files end in `.exe`. On Unix mark the file executable using `chmod +x`. The Linux x64 production CLI and its native installer use static musl. The developer CLI and Linux ARM64 packages use glibc. The OS and CPU must match.
 
-The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override it. Default installs persist the bin directory in the zsh, Bash, sh or fish startup configuration or in the Windows user PATH. Open a new terminal. A child process cannot update an existing POSIX shell, so use the printed activation command for that shell. Custom roots and `--no-modify-path` or `-NoModifyPath` skip persistent edits. Repeat to update. The installer verifies the staged version and profile before replacing its managed bin directory. It preserves unrelated configuration, rejects linked or unmanaged bin directories and restores the prior installation on a failed promotion. Stop busy executables before upgrading on Windows.
+The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override it. Default installs persist the bin directory in the zsh, Bash, sh or fish startup configuration or in the Windows user PATH. Open a new terminal. A child process cannot update an existing POSIX shell, so use the printed activation command for that shell. Custom roots and `--no-modify-path` or `-NoModifyPath` skip persistent edits. The installer verifies the staged version and profile before replacing its managed bin directory. It preserves unrelated configuration, rejects linked or unmanaged bin directories and restores the prior installation on a failed promotion. Stop busy executables before upgrading on Windows.
+
+## FlowIDE desktop
+
+Use the installer above without `--developer` or `-Developer`. The default developer profile includes the language server. The extra flag installs the extension in VS Code.
+
+1. In FlowIDE, open **Extensions**. If the bundled KScript pack is active, disable it so only one extension handles KScript files.
+2. Choose **+ → From a file** and select `kscript-ide.vsix` from [the library releases](https://github.com/orimovo/kscript-libraries/releases). You can also use the copy in `~/.kscript/bin/` from a matching developer installation. On macOS press **Cmd+Shift+G** in the file chooser to enter that directory.
+3. Run `kscript new --app demo` in a terminal, open the **demo** folder, then edit `main.kscript`. Use **KScript: Check File**, hover over a symbol, or run `kscript main.kscript` in the project terminal.
+
+The extension uses the executable under `~/.kscript/bin` by default. For a custom installation set `kscript.server.path` to the absolute executable path. Use extension 0.3.0 for native snippets, **Add Import**, **Make** and the expanded reference pane. Use 0.2.1 or later for the Check File and Format fixes. See [the first application guide](guide.md) for a project with multiple files and tests.
+
+## Update KScript
+
+Run `kscript update` from a managed installation. Use `kscript --version` to confirm the installed version. **Preview 0.1.5 does not yet have the update command.** To move from that version, rerun the online installer with your original profile and root after the next release.
+
+On Linux the updater uses curl and sha256sum. On macOS it uses curl and shasum. Windows uses Windows PowerShell. The updater reads the release version selected by the online installer and checks the downloaded native setup against that release’s SHA-256 manifest. It keeps the install location and profile. It skips downgrades and leaves project dependencies and locks alone. Updating a CLI does not update extensions already installed in an editor. To change profiles or select another library catalogue, rerun the installer with the desired options.
+
+## Uninstall KScript
+
+Close running KScript processes and editors first. Review the [shell script](../uninstall.sh) or [PowerShell script](../uninstall.ps1) before running it.
+
+**Linux and macOS**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/uninstall.sh | sh
+```
+
+**Windows PowerShell**
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/uninstall.ps1)))
+```
+
+For a custom installation run the downloaded script with `sh uninstall.sh --root /absolute/path` or `.\uninstall.ps1 -Root 'D:\Tools\KScript'`. Supply the installation root containing `bin`. Custom roots skip PATH changes. With the default root, use `--no-modify-path` or `-NoModifyPath` to keep PATH settings.
+
+The scripts remove managed binaries and bundled assets and clean the default installer’s persistent PATH entries. They preserve projects, user files and extensions installed in editors. Remove those extensions from the editor if desired. Open a new terminal to pick up PATH changes.
 
 ## Try the calendar, CSV and query libraries
 

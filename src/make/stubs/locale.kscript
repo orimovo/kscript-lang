@@ -1,0 +1,4 @@
+export fn messages(): map {
+    let labels = {welcome: 'Welcome, {name}!', save: "Save", cancel: "Cancel"}
+    return {}->set("{{file}}", labels)
+}

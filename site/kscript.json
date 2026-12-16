@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "dependencies": {
+    "kscript/html": {"path": "kscript-html"},
+    "kscript/io": {"path": "kscript-io"}
+  }
+}

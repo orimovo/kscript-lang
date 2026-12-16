@@ -56,7 +56,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked
-      - run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test service_workers --test cli
+      - run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test service_workers --test cli
       - run: cargo test --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json
@@ -70,6 +70,10 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install prebuilt archives without build tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
+      - name: Run the first application guide without build tools
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/guide.py target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Verify managed uninstall and user file preservation
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/uninstall.py --dist dist
 
   performance:
     strategy:

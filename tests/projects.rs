@@ -1,0 +1,269 @@
+#![cfg(feature = "host")]
+
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpStream},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+const CLI: &str = env!("CARGO_BIN_EXE_kscript");
+
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new(name: &str) -> Self {
+        let path = env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-projects-{name}-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn invoke(cmd: &mut Command, error: Option<&str>) -> Value {
+    let output = cmd.env_remove("KSCRIPT_ENV").output().unwrap();
+    let mut result: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{cmd:?}: {output:?}"));
+    if let Some(code) = error {
+        assert_eq!(output.status.code(), Some(3), "{cmd:?}: {output:?}");
+        assert_eq!(result["diagnostics"][0]["code"], code, "{cmd:?}: {result}");
+    } else {
+        assert!(output.status.success(), "{cmd:?}: {result}");
+    }
+    result["result"].take()
+}
+
+#[test]
+fn developers_can_check_test_build_and_run_every_starter_offline() {
+    let temp = Directory::new("offline");
+    for (kind, entry, cases, dependency) in [
+        ("app", "main.kscript", 1, "models/user.kscript"),
+        ("web", "web.kscript", 1, "_components/home.kscript"),
+        (
+            "api",
+            "main.kscript",
+            3,
+            "libraries/kscript-router/src/index.kscript",
+        ),
+        (
+            "fullstack",
+            "main.kscript",
+            4,
+            "_components/invoice.kscript",
+        ),
+    ] {
+        let root = temp.0.join(format!("{kind} sample"));
+        let mut create = Command::new(CLI);
+        create.args(["new", &format!("--{kind}")]).arg(&root);
+        assert_eq!(invoke(&mut create, None)["entry"], entry);
+        let readme = fs::read_to_string(root.join("README.md")).unwrap();
+        assert!(readme.contains("kscript test") && readme.contains("--locked"));
+        if matches!(kind, "api" | "fullstack") {
+            let named = root
+                .join("libraries/kscript-http/src/status.kscript")
+                .is_file();
+            let routes = fs::read_to_string(root.join("routes/api.kscript")).unwrap();
+            let owner = if named { "http" } else { "statusCodes" };
+            assert!(routes.contains(&format!("request.status != {owner}.ok")));
+            assert!(routes.contains(&format!("reply({owner}.unprocessableContent,")));
+            assert_eq!(root.join("constants/status.kscript").exists(), !named);
+        }
+        let run = |args: &[&str], error| {
+            invoke(
+                Command::new(CLI)
+                    .current_dir(&root)
+                    .env_remove("KSCRIPT_CATALOG")
+                    .args(args),
+                error,
+            )
+        };
+        run(&["check", "--locked"], None);
+        let lock = fs::read(root.join("kscript.lock")).unwrap();
+        run(&["lock", entry], None);
+        assert_eq!(fs::read(root.join("kscript.lock")).unwrap(), lock);
+        if cfg!(feature = "testing") {
+            let report = run(&["test"], None);
+            assert_eq!(report["passed"], cases);
+            assert_eq!(report["failed"], 0);
+        }
+        let exe = format!("sample{}", env::consts::EXE_SUFFIX);
+        run(&["build", entry, "--out", &exe, "--locked"], None);
+        if kind == "app" {
+            assert_eq!(run(&["run", "--locked"], None)["output"], "Hello joan");
+            let output = Command::new(root.join(&exe)).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, b"Hello joan\n");
+        } else {
+            run(&["run", entry, "--locked"], Some("KS_GRANT"));
+            exercise_server(&root, kind, Command::new(CLI).args(["run", entry]), true);
+            exercise_server(&root, kind, &mut Command::new(root.join(exe)), false);
+        }
+
+        let path = root.join(dependency);
+        let edited = fs::read_to_string(&path).unwrap() + "\n// Local edit\n";
+        fs::write(&path, &edited).unwrap();
+        run(&["check", entry, "--locked"], Some("KS_LOCK_DRIFT"));
+        invoke(&mut create, Some("KS_CREATE"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+    }
+}
+
+struct Server(Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        self.0.wait().unwrap();
+    }
+}
+
+fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
+    cmd.current_dir(root)
+        .env_remove("KSCRIPT_CATALOG")
+        .env_remove("KSCRIPT_ENV")
+        .args(["--serve", "--listen", "127.0.0.1:0"]);
+    if kind == "web" {
+        cmd.args(["--read", "data"]);
+    }
+    if vm {
+        cmd.arg("--locked");
+    }
+    let mut child = Server(
+        cmd.stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stderr = child.0.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for message in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if tx.send(message).is_err() {
+                break;
+            }
+        }
+    });
+    let ready = rx
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|error| {
+            let _ = child.0.kill();
+            let mut output = String::new();
+            child
+                .0
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut output)
+                .unwrap();
+            panic!("{cmd:?} did not start a listener ({error}): {output}");
+        });
+    let address: SocketAddr = ready
+        .strip_prefix("LISTENING ")
+        .expect(&ready)
+        .parse()
+        .unwrap();
+    assert!(address.ip().is_loopback());
+    let request = |target: &str, status: u16| {
+        let timeout = Duration::from_secs(5);
+        let mut stream = TcpStream::connect_timeout(&address, timeout).unwrap();
+        stream.set_read_timeout(Some(timeout)).unwrap();
+        stream.set_write_timeout(Some(timeout)).unwrap();
+        write!(stream, "{target} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        let (headers, body) = text.split_once("\r\n\r\n").expect(&text);
+        assert!(
+            headers.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{target}: {text}"
+        );
+        if status == 405 {
+            assert!(headers.contains("Allow: GET, HEAD"), "{text}");
+        }
+        if target.starts_with("HEAD ") {
+            assert!(body.is_empty(), "{text}");
+        }
+        (headers.to_owned(), body.to_owned())
+    };
+    request("HEAD /health", 200);
+    request("GET /unknown", 404);
+    request("POST /health", 405);
+    request("GET /health%GG", 400);
+    if kind == "web" {
+        let (headers, body) = request("GET /", 200);
+        assert!(headers.contains("Content-Type: text/html"));
+        assert!(body.contains("Hello, KScript!"));
+    } else {
+        let (headers, body) = request("GET /api/invoices/1?seats=4", 200);
+        assert!(headers.contains("Content-Type: application/json"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({"id":1,"seats":4,"total":"GBP 50.00"})
+        );
+        request("GET /api/invoices/2", 404);
+        let (_, upper) = request("GET /api/invoices/1?seats=1000", 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&upper).unwrap()["total"],
+            "GBP 12500.00"
+        );
+        request("GET /api/invoices/1?seats=0", 422);
+        request("GET /api/invoices/1?seats=1&seats=2", 422);
+        if kind == "fullstack" {
+            let (headers, body) = request("GET /?seats=4", 200);
+            assert!(headers.contains("Content-Type: text/html"));
+            assert!(body.contains("GBP 50.00") && body.contains("View JSON"));
+            request("GET /?seats=1001", 422);
+        } else {
+            request("GET /", 404);
+        }
+    }
+}
+
+#[test]
+fn invalid_catalogue_paths_fail_before_creating_a_project() {
+    let temp = Directory::new("catalogue");
+    let root = temp.0.join("unsafe");
+    let catalogue = temp.0.join("catalogue.json");
+    let package = json!({"name":"kscript/http","kind":"library","exports":{".":"src/index.kscript"},"parts":["src/../../../outside.kscript"]});
+    let data = json!({"schemaVersion":1,"files":{"kscript-http/kscript.json":package.to_string(),"kscript-http/src/index.kscript":"echo 1"}});
+    fs::write(&catalogue, data.to_string()).unwrap();
+    let mut cmd = Command::new(CLI);
+    cmd.env("KSCRIPT_CATALOG", &catalogue)
+        .args(["new", "--api"])
+        .arg(&root);
+    invoke(&mut cmd, Some("KS_MANIFEST"));
+    assert!(!root.exists());
+    assert!(!temp.0.join("outside.kscript").exists());
+}
+
+#[test]
+fn invalid_source_keeps_target_available_for_retry() {
+    let temp = Directory::new("retry");
+    let root = temp.0.join("fixture");
+    let Some(source) = std::env::var_os("KSCRIPT_CATALOG") else {
+        return;
+    };
+    let mut data: Value = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+    data["files"]["kscript-router/src/index.kscript"] = json!("fn broken(");
+    let invalid = temp.0.join("broken.json");
+    fs::write(&invalid, data.to_string()).unwrap();
+    let mut cmd = Command::new(CLI);
+    cmd.args(["new", "--api"])
+        .arg(&root)
+        .env("KSCRIPT_CATALOG", &invalid);
+    assert!(!cmd.output().unwrap().status.success());
+    assert!(!root.exists());
+    let mut retry = Command::new(CLI);
+    invoke(retry.args(["new", "--api"]).arg(&root), None);
+}

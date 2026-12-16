@@ -1,0 +1,4 @@
+// Supply these rows to the application's database seeding code.
+export fn rows(): list {
+    return [{id: 1, name: "{{Name}} A"}, {id: 2, name: "{{Name}} B"}]
+}

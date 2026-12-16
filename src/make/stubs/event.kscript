@@ -1,0 +1,5 @@
+export interface {{Name}} { kind: string, recordId: int }
+
+export fn create(id: int): {{Name}} {
+    return {kind: "{{file}}", recordId: id}
+}

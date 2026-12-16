@@ -1,0 +1,21 @@
+import "kscript/http" as http
+import "./models/invoice.kscript" as invoices
+import "./routes/api.kscript" as api
+
+fn testExactTotal() {
+    assert(invoices.quote(3).total == GBP37.50)
+}
+
+fn testInvoiceRoute() {
+    let request = {status: http.ok, method: http.Method.GET, path: "/api/invoices/1", query: "seats=2", headers: {}, body: ""}
+    let response = api.dispatch(request)
+    assert(response.status == http.ok)
+    assert(response.body == '{"id":1,"seats":2,"total":"GBP 25.00"}')
+}
+
+fn testInvalidSeatCounts() {
+    for query in ["seats=0", "seats=1001", "seats=two", "seats=2&seats=3"] {
+        let request = {status: http.ok, method: http.Method.GET, path: "/api/invoices/1", query: query, headers: {}, body: ""}
+        assert(api.dispatch(request).status == http.unprocessableContent)
+    }
+}

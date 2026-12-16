@@ -1,0 +1,5 @@
+export interface {{Name}} { pageSize: int, showTotals: bool }
+
+export fn defaults(): {{Name}} {
+    return {pageSize: 25, showTotals: true}
+}

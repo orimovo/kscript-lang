@@ -1,0 +1,5 @@
+export interface {{Name}} { code: string, field: string, message: string }
+
+export fn missing(field: string): {{Name}} {
+    return {code: "{{file}}", field: field, message: "Enter a value for {field}."}
+}

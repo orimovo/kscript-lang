@@ -1,0 +1,21 @@
+/* Flowcharts also work with a keyboard or screen reader. */
+.flow { margin-block: 1.5rem; border: 1px solid var(--border); border-radius: .8rem; font-size: .9rem }
+.flow dl, .flow dd { margin: 0 }
+.flow dl div { display: grid; grid-template-columns: 42% 1fr; border-bottom: 1px solid var(--border); padding: .7rem 1rem; gap: .3rem 1rem }
+.flow dt { color: var(--fg); font-weight: 600 }
+.flow dd { grid-column: 2 }
+.flow b, .flow summary { color: var(--accent) }
+.flow details { padding: .65rem 1rem }
+.flow .code { margin-bottom: .35rem }
+@media (max-width: 550px) {
+  .flow dl div { display: block }
+  .flow dd { padding-left: .5rem }
+}
+
+.doc td.right, .doc th.right { text-align: right; font-variant-numeric: tabular-nums }
+.doc td.center, .doc th.center { text-align: center }
+.doc { overflow-wrap: anywhere }
+.version { text-decoration: none }
+/* Keep the illustrations inside the viewport at intermediate widths. */
+body > main#main { overflow-x: clip }
+.fmt-tabs button:disabled { cursor: default }

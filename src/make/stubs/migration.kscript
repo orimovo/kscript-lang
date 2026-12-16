@@ -1,0 +1,9 @@
+export interface {{Name}}Migration { version: int, up: string[], down: string[] }
+
+// Add the result to the ordered list passed to sql.migrate.
+export fn migration(version: int): {{Name}}Migration {
+    let table = "{{file}}"->replace("-", "_")
+    let create = "CREATE TABLE \"{table}\" (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"
+    let drop = "DROP TABLE \"{table}\""
+    return {version: version, up: [create], down: [drop]}
+}

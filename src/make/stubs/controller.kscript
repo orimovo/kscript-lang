@@ -1,0 +1,11 @@
+export const ok = 200
+export const notFound = 404
+
+export interface {{Name}}Context { status: int, name: string, allow: string }
+export interface {{Name}}Response { status: int, body: string, contentType: string, allow: string }
+
+export fn index(ctx: {{Name}}Context): {{Name}}Response {
+    let status = ctx.status == ok and ctx.name != "{{name}}" ? notFound : ctx.status
+    let body = status == ok ? "Welcome to {{Name}}" : ""
+    return {status: status, body: body, contentType: "text/plain", allow: ctx.allow}
+}

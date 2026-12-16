@@ -1,0 +1,6 @@
+export interface {{Name}}Route { method: string, path: string, name: string }
+
+// Pass this entry to router.table alongside the other routes.
+export fn route(): {{Name}}Route {
+    return {method: "GET", path: "/{{file}}", name: "{{name}}"}
+}

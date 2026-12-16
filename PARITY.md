@@ -4,6 +4,17 @@ This is an internal migration inventory dated 16 December 2026. The [C# referenc
 
 **Equivalent** covers a specific outcome. **Partial** means some behaviour needs migration. **Missing** means no matching workflow was identified in these trees. **Intentional** records a design decision. This is a static source and test inventory. A listed regression is a place to verify a claim. This review did not run the full C# corpus, applications, builds or platforms. Follow the [roadmap](docs/roadmap.md) and [package boundaries](docs/packages.md). Keep one native language and move application features into optional libraries.
 
+## Changes since the inventory
+
+The comparisons below are pinned to their original commits. Use this table for the current disposition. A working-tree check is distinct from a published release.
+
+| Area | Native verification | Still open |
+| --- | --- | --- |
+| Entry point | [Discovery](tests/discovery.rs), [compiler checks](tests/entry.rs) and debugger coverage for the root function, top-level setup, imports and denied repeats | CLI arguments, exit values and configurable entry function |
+| Generation | [37 checked templates](tests/make.rs), dry runs, batch generation, project overrides and [four working starters](tests/projects.rs) | Interactive CLI wizard, project-wide template packs and automatic route registration |
+| Tooling | [Test filter](tests/test_runner.rs), [CLI updates and uninstall](docs/install.md) and [first app](docs/guide.md) | Earlier preview releases do not include every command |
+| Publishing | [Static documentation from native components](site/README.md), locked graph, tested rendering, original theme and local search | Translation coverage and production cutover |
+
 ## Entry and application lifecycle
 
 The highest priority gap is that a file named `main.kscript` and a function named `main` are independent decisions. The [starter](examples/starter/main.kscript) writes a file. At the baseline [dispatch](src/main.rs) requires an explicit script for execution and [compilation](src/compiler.rs) executes root statements. A declaration alone does no work. A Rust launcher named `main` does not supply this KScript behaviour.

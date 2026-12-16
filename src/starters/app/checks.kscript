@@ -1,0 +1,6 @@
+import "./models/user.kscript" as users
+
+fn testGreetingUsesNormalisedName() {
+    assert(users.greet("@Joan") == "Hello joan")
+    assert(users.greet("@ALex") == "Hello alex")
+}

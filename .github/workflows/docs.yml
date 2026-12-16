@@ -1,0 +1,48 @@
+name: Documentation
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      KSCRIPT_CLI: ${{ github.workspace }}/target/debug/kscript
+      KSCRIPT_LIBRARIES: ${{ github.workspace }}/target/docs-libraries/libraries
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: orimovo/kscript-libraries
+          ref: ff0377b2883edd0345b3da2dc5838637a0aec92e
+          path: target/docs-libraries
+          persist-credentials: false
+      - run: cargo build --locked --features host --bin kscript
+      - name: Install pinned Markdown renderer
+        run: |
+          python3 -m venv target/docs-venv
+          target/docs-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r site/requirements.txt
+      - name: Test and build static web root
+        run: |
+          target/docs-venv/bin/python -B tools/test_docs_site.py
+          node --check site/assets/site.js
+          node --check site/assets/docs.js
+          target/docs-venv/bin/python -B tools/docs_site.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: kscript-site-${{ github.sha }}
+          path: target/site/
+          if-no-files-found: error

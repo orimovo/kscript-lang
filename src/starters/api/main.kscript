@@ -1,0 +1,8 @@
+import "kscript/http" as http
+import "./routes/api.kscript" as routes
+
+fn main() {
+    let request = http.receive()
+    let response = routes.dispatch(request)
+    assert(http.respond(request, response.status, response.body, response.contentType, response.allow))
+}

@@ -1,0 +1,104 @@
+import "./language.kscript" as language
+import "kscript/html" as html
+
+// Each row holds a chapter URL, group, short label, title and source URL.
+fn sidebar(pages: string[], active: int): string {
+    var group = ""
+    var links = ""
+    for i in 0..pages.length {
+        let row = pages[i]->split("\t")
+        if row[1] != group {
+            if group != "" { links += "</ul></details>" }
+            group = row[1]
+            links += html.compose('<details class="nav-section" open><summary>{{name}}</summary><ul>', {name: group}, {})
+        }
+        let link = i == active
+            ? '<li><a href="{{@url}}" aria-current="page">{{label}}</a></li>'
+            : '<li><a href="{{@url}}">{{label}}</a></li>'
+        links += html.compose(link, {url: row[0], label: row[2]}, {})
+    }
+    return links + "</ul></details>"
+}
+
+fn contents(headings: string): string {
+    if headings == "" { return "" }
+    var list = '<div class="toc-title">On this page</div><ul>'
+    for item in headings->split("\n") {
+        let row = item->split("\t")
+        let link = '<li class="{{@level}}"><a href="{{@url}}">{{label}}</a></li>'
+        list += html.compose(link, {level: row[0], url: row[1], label: row[2]}, {})
+    }
+    return list + "</ul>"
+}
+
+fn pager(pages: string[], active: int): string {
+    var result = ""
+    if active > 0 {
+        let previous = pages[active - 1]->split("\t")
+        let link = '<a class="prev" href="{{@url}}"><span>Previous</span>{{label}}</a>'
+        result += html.compose(link, {url: previous[0], label: previous[3]}, {})
+    }
+    if active + 1 < pages.length {
+        let next = pages[active + 1]->split("\t")
+        let link = '<a class="next" href="{{@url}}"><span>Next</span>{{label}}</a>'
+        result += html.compose(link, {url: next[0], label: next[3]}, {})
+    }
+    return result
+}
+
+export fn render(pages: string[], active: int, edition: string, assets: string, body: string, headings: string): string {
+    let page = pages[active]->split("\t")
+    let layout = ```html
+<!doctype html>
+<html lang="en" data-format="kscript">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'none'">
+  <title>{{title}} · KScript docs</title>
+  <link rel="canonical" href="{{@canonical}}">
+  <link rel="icon" href="{{@icon}}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{@css}}">
+  <link rel="stylesheet" href="{{@theme}}">
+  <link rel="stylesheet" href="{{@native}}">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="top">
+    <button type="button" class="icon menu-toggle" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <a class="brand" href="/"><img src="{{@icon}}" alt="" width="24" height="24"><span>KScript</span> <span class="brand-docs">docs</span></a>
+    <a class="version" href="/docs/" aria-label="Latest documentation">{{edition}}</a>
+    <div class="search" role="search">
+      <input type="search" id="search" placeholder="Search" aria-label="Search the docs" autocomplete="off" spellcheck="false">
+      <kbd class="search-key">/</kbd>
+      <div class="results" id="search-results" role="listbox" hidden></div>
+    </div>
+    <div class="fmt-switch fmt-tabs"><button type="button" data-format="kscript" aria-pressed="true" disabled>.kscript</button></div>
+    {{>language}}
+  </header>
+  <div class="layout">
+    <nav class="sidebar" aria-label="Docs">{{>sidebar}}</nav>
+    <main class="content" id="content">
+      <article class="doc">{{>body}}</article>
+      <nav class="pager" aria-label="Previous and next">{{>pager}}</nav>
+      <p class="edit"><a href="{{@source}}">View this page on GitHub</a></p>
+    </main>
+    <aside class="toc" aria-label="On this page">{{>contents}}</aside>
+  </div>
+  <script src="{{@js}}"></script>
+</body>
+</html>
+```
+    let values = {
+        title: page[3], edition: edition, source: page[4], canonical: "https://kscript.orimovo.co.uk" + page[0],
+        icon: assets + "favicon.svg", css: assets + "docs.css", theme: assets + "docs-theme.css",
+        native: assets + "native.css", js: assets + "docs.js"
+    }
+    let components = {
+        language: language.render(page[0]), sidebar: sidebar(pages, active), body: body,
+        pager: pager(pages, active), contents: contents(headings)
+    }
+    return html.compose(layout, values, components)
+}

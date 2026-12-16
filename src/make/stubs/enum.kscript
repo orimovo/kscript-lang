@@ -1,0 +1,3 @@
+export enum {{Name}} { draft, published, archived }
+
+export fn isVisible(self: {{Name}}): bool => self == {{Name}}.published

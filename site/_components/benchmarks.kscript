@@ -1,0 +1,105 @@
+export fn render(): string {
+    return ```html
+<section class="band bench" id="benchmarks" data-bench>
+  <div class="wrap">
+    <div class="bench-head">
+      <div class="section-head">
+        <p class="kicker">Benchmarks</p>
+        <h2>HTTP performance on Linux</h2>
+        <p>Requests per second for a short response on loopback, with a fresh connection for each request.</p>
+      </div>
+      <span class="surfaces-art bench-art">
+        <img src="/assets/art/benchmarks.webp" alt="" width="640" height="640" loading="lazy">
+      </span>
+    </div>
+    <div class="bench-grid">
+      <article class="bench-card glass">
+        <h3>/health</h3>
+        <p class="bench-what">1 worker · 1 client</p>
+        <ol class="bench-rows">
+          <li class="bench-row is-ks" style="--w: 98.13%; --i: 0">
+            <span class="bench-name">KScript app</span>
+            <span class="bench-num" data-count="5082">5,082<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row is-ks" style="--w: 100.00%; --i: 1">
+            <span class="bench-name">KScript VM</span>
+            <span class="bench-num" data-count="5179">5,179<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row" style="--w: 69.82%; --i: 2">
+            <span class="bench-name">Go</span>
+            <span class="bench-num" data-count="3616">3,616<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row" style="--w: 85.52%; --i: 3">
+            <span class="bench-name">PHP CLI</span>
+            <span class="bench-num" data-count="4429">4,429<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+        </ol>
+      </article>
+      <article class="bench-card glass">
+        <h3>/health</h3>
+        <p class="bench-what">1 worker · 8 clients</p>
+        <ol class="bench-rows">
+          <li class="bench-row is-ks" style="--w: 71.62%; --i: 0">
+            <span class="bench-name">KScript app</span>
+            <span class="bench-num" data-count="14638">14,638<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row is-ks" style="--w: 76.91%; --i: 1">
+            <span class="bench-name">KScript VM</span>
+            <span class="bench-num" data-count="15718">15,718<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row" style="--w: 100.00%; --i: 2">
+            <span class="bench-name">Go</span>
+            <span class="bench-num" data-count="20438">20,438<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row" style="--w: 50.08%; --i: 3">
+            <span class="bench-name">PHP CLI</span>
+            <span class="bench-num" data-count="10235">10,235<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+        </ol>
+      </article>
+      <article class="bench-card glass">
+        <h3>/health</h3>
+        <p class="bench-what">4 workers · 8 clients</p>
+        <ol class="bench-rows">
+          <li class="bench-row is-ks" style="--w: 94.60%; --i: 0">
+            <span class="bench-name">KScript app</span>
+            <span class="bench-num" data-count="25834">25,834<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row is-ks" style="--w: 100.00%; --i: 1">
+            <span class="bench-name">KScript VM</span>
+            <span class="bench-num" data-count="27310">27,310<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row" style="--w: 73.93%; --i: 2">
+            <span class="bench-name">Go</span>
+            <span class="bench-num" data-count="20191">20,191<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+          <li class="bench-row" style="--w: 40.86%; --i: 3">
+            <span class="bench-name">PHP CLI</span>
+            <span class="bench-num" data-count="11160">11,160<small>/s</small></span>
+            <span class="bench-track" aria-hidden="true"><span class="bench-bar"></span></span>
+          </li>
+        </ol>
+      </article>
+    </div>
+    <p class="bench-note">16 December 2026 · KScript development build 7860ba3, Go 1.27.5 and PHP 8.5.4 on one AMD EPYC 9354 machine. Worker counts apply to KScript. Go uses its own scheduler. PHP uses the single-process CLI server. The route has no database, TLS or identity checks.</p>
+    <a class="arrow-link" href="/docs/performance-2026-12-16/#http">How we measured <span aria-hidden="true">→</span></a>
+    <article class="bench-script-home glass">
+      <h3>Script benchmarks</h3>
+      <p>Compare build time, memory and execution for seven small standalone programs.</p>
+      <a class="arrow-link" href="/docs/performance-2026-12-16/#builds-and-execution">See script results <span aria-hidden="true">→</span></a>
+    </article>
+  </div>
+</section>
+```
+}

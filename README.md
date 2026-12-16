@@ -42,7 +42,7 @@ echo "{contact.domain} owes {price * seats}"
 
 Save this as `invoice.kscript` and run `kscript invoice.kscript`. It prints `example.com owes GBP 37.50`.
 
-> **Preview** · This repository is the new implementation of [KScript](https://github.com/orimovo/kscript). Existing C# projects need migration. Use trusted projects and review the [current limitations](docs/status.md) before deployment.
+> **Preview** · Use trusted projects and review the [current limitations](docs/status.md) before deployment.
 
 ## Install KScript
 
@@ -60,7 +60,27 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer
 ```
 
-Open a new terminal or use the activation command printed by the installer. Repeat the install to update. Omit the developer flag to skip VS Code. Use `--production` or `-Production` for the smaller runtime CLI. See [installation options](docs/install.md) for custom roots, PATH, offline installs and library versions.
+Open a new terminal or use the activation command printed by the installer. For [FlowIDE](docs/install.md#flowide-desktop) or CLI-only development, omit the developer flag. Use `--production` or `-Production` for the smaller runtime CLI. See [installation options](docs/install.md) for custom roots, PATH, offline installs and library versions.
+
+### Update
+
+Run `kscript update` to update your managed CLI in place. Preview 0.1.5 predates this command. Rerun the installer with the same options to move to the first release that includes it. See [update details](docs/install.md#update-kscript).
+
+### Uninstall
+
+Close editors and KScript processes, then run the script for your platform. It preserves projects and editor extensions. See [custom roots and PATH options](docs/install.md#uninstall-kscript).
+
+**Linux and macOS**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/uninstall.sh | sh
+```
+
+**Windows PowerShell**
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/uninstall.ps1)))
+```
 
 ## Quick start
 
@@ -133,17 +153,22 @@ Visit [localhost on port 8080](http://127.0.0.1:8080). The [web starter](docs/pa
 
 Open a `.kscript` file in a trusted VS Code workspace. Use **F12** for a definition, **F2** to rename a symbol, **Ctrl+F5** to run and **F5** to debug. The [extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ide) includes an offline reference, signature help and a Testing view for `*.test.kscript` files.
 
+For [FlowIDE desktop](docs/install.md#flowide-desktop), import the KScript VSIX from the library release. Type `f` inside a function to try the loop snippets. Use **KScript: Add Import** to choose a module or library.
+
 Use `kscript ide install` to reinstall a registered extension. Other editors can start [the language server](docs/llm.md#connect-an-ide) with `kscript lsp --env dev`. The server analyses open buffers. Use **Check File** for a full project check.
 
 ## Contributing
 
-Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRESS.md), [shared findings](SCRATCHPAD.md) and [suggestion tracker](SUGGESTIONS.md#implementation-status). The design chapters below distinguish working features from proposals.
+Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRESS.md), [shared findings](SCRATCHPAD.md), [feature inventory](PARITY.md) and [suggestion tracker](SUGGESTIONS.md#implementation-status). The design chapters below distinguish working features from proposals.
 
 ## Read the plan
 
 | Document | Question it answers |
 | --- | --- |
-| [Installation](docs/install.md) | How do I install or update KScript? |
+| [Installation](docs/install.md) | How do I install, update or uninstall KScript? |
+| [First application](docs/guide.md) | How do I write, test and ship a program with multiple files? |
+| [Projects and generators](docs/scaffolding.md) | How do I set a main function, scaffold an API or generate a component? |
+| [Documentation site](site/README.md) | How do I build and publish the documentation? |
 | [Language and calls](docs/language.md) | What stays familiar and which changes break existing scripts? |
 | [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
 | [Compiler and platforms](docs/compiler.md) | How will scripts and native executables share semantics? |
@@ -165,9 +190,9 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | Preserve | Native types and refinements, meaningful literals, property access with `.`, operations with `->`, optional arguments, named alternatives and bare flags. |
 | Design baseline | Use camelCase for new APIs. Remove mandatory variable and function sigils while retaining handle literals. Require migration tooling and ambiguity tests before freezing the grammar. |
 | Required from the first change | Fast checks, reproducible builds, secure package boundaries and a regression test for every confirmed defect. |
-| Prototype first | Rust frontend, typed intermediate representation, bytecode VM and LLVM backend. Measure against the C# implementation before committing to replacement. |
+| Prototype first | Rust frontend, typed intermediate representation, bytecode VM and LLVM backend. Measure compilation, startup and runtime performance independently. |
 | Package boundary | Keep framework and developer tooling optional. Ship production builds without the formatter executable or MCP implementation. A project can narrow tool availability through labels. |
 | Runtime prototype | [Reference counting](docs/compiler.md#automatic-memory-reclamation) for immutable lists and maps, lexical cleanup and optional GC telemetry on both execution paths. |
 | Open | Cycle collection for mutable graphs, unquoted paths, error propagation, platform minimums, extension isolation technology. |
 
-Start with [milestone 0](docs/roadmap.md). Keep the existing implementation available throughout migration. For each decision that changes observable behaviour, record the old behaviour, new rule, example, migration and test in the relevant chapter.
+Start with [milestone 0](docs/roadmap.md). For each decision that changes observable behaviour, record the old behaviour, new rule, example, migration and test in the relevant chapter.

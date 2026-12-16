@@ -1,0 +1,10 @@
+export fn queueName(): slug => "{{file}}"
+
+export fn handle(payload: string): string {
+    return payload->squish()->lower()
+}
+
+export fn retrySeconds(attempt: int): int {
+    if attempt <= 1 { return 10 }
+    return attempt == 2 ? 60 : 300
+}

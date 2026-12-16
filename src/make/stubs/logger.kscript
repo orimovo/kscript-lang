@@ -1,0 +1,6 @@
+export enum {{Name}}Level { info, warning, error }
+
+export fn format(level: {{Name}}Level, message: string): string {
+    let line = message->replace("\r", " ")->replace("\n", " ")
+    return "[{{file}}] {level} {line}"
+}

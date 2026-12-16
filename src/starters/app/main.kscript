@@ -1,0 +1,6 @@
+import "./models/user.kscript" as users
+
+fn main() {
+    let user: handle = "@Joan"
+    echo users.greet(user)
+}

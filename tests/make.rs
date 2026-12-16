@@ -1,0 +1,161 @@
+#![cfg(feature = "host")]
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+struct Work(PathBuf);
+impl Work {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "ks-make-{}-{:?}-{:?}",
+            std::process::id(),
+            std::thread::current().id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::write(
+            root.join("kscript.json"),
+            r#"{"schemaVersion":1,"dependencies":{}}"#,
+        )
+        .unwrap();
+        Self(root)
+    }
+    fn call(&self, dir: &Path, args: &[&str], success: bool) -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(dir)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.success(), success, "{args:?} {data}");
+        data["result"].clone()
+    }
+    fn make(&self, args: &[&str], success: bool) -> Value {
+        self.call(&self.0, &[&["make"][..], args].concat(), success)
+    }
+}
+impl Drop for Work {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+#[test]
+fn every_template_can_be_generated_and_checked() {
+    let project = Work::new();
+    let list = project.make(&["--list"], true);
+    let templates = list["templates"].as_array().unwrap();
+    assert_eq!(templates.len(), 37);
+    for spec in templates {
+        let kind = spec["type"].as_str().unwrap();
+        let result = project.make(&[kind, "BlogPost"], true);
+        let file = result["files"][0].as_str().unwrap();
+        assert_eq!(
+            file,
+            spec["path"]
+                .as_str()
+                .unwrap()
+                .replace("{{file}}", "blog-post")
+        );
+        project.call(&project.0, &["check", file], true);
+    }
+}
+#[test]
+fn custom_source_never_controls_paths_or_runs_at_generation() {
+    let project = Work::new();
+    project.make(&["templates", "component"], true);
+    let template = project.0.join("_templates/component.kscript");
+    fs::write(&template, "// {{Name}} {{name}} {{file}}\nassert(false)").unwrap();
+    let args = ["component", "InvoiceCard", "--dry-run"];
+    let preview = project.make(&args, true);
+    let path = "_components/invoice-card.kscript";
+    assert_eq!(
+        preview["preview"][path],
+        "// InvoiceCard invoiceCard invoice-card\nassert(false)"
+    );
+    assert!(!project.0.join("_components").exists());
+    project.call(
+        template.parent().unwrap(),
+        &["make", "component", "InvoiceCard"],
+        true,
+    );
+    project.make(&["component", "Another,InvoiceCard"], false);
+    assert!(!project.0.join("_components/another.kscript").exists());
+    assert_eq!(
+        fs::read_to_string(project.0.join(path)).unwrap(),
+        preview["preview"][path]
+    );
+    for name in [
+        "",
+        "Bad/Path",
+        "../escape",
+        "1Bad",
+        "bad\nname",
+        "A,a",
+        "CON",
+        "lpt1",
+    ] {
+        project.make(&["model", name], false);
+    }
+    project.make(&["model", "Invoice", "--env", "prod"], false);
+    project.make(&["unknown", "Invoice"], false);
+    project.make(&["model", "Customer,Invoice"], true);
+    assert!(project.0.join("models/invoice.kscript").exists());
+    assert!(project.0.join("models/customer.kscript").exists());
+}
+#[test]
+#[cfg(unix)]
+fn refuses_symlinked_templates_and_destinations() {
+    use std::os::unix::fs::symlink;
+    let project = Work::new();
+    let other = Work::new();
+    symlink(&other.0, project.0.join("database")).unwrap();
+    project.make(&["migration", "One"], false);
+    assert!(!other.0.join("migrations").exists());
+    symlink(&other.0, project.0.join("_templates")).unwrap();
+    project.make(&["templates"], false);
+    project.make(&["model", "Invoice"], false);
+    assert!(!project.0.join("models").exists());
+}
+
+#[test]
+fn reject_options_currency_prefixes_and_broken_projects_before_writing() {
+    let project = Work::new();
+    for name in ["API2", "iOS7", "API2User"] {
+        project.make(&["model", name], false);
+    }
+    project.make(&["project", "--api"], false);
+    project.call(&project.0, &["new", "--web", "--help"], false);
+    assert!(!project.0.join("--api").exists());
+    assert!(!project.0.join("--help").exists());
+    fs::write(project.0.join("kscript.json"), "{").unwrap();
+    project.make(&["script", "New"], false);
+    assert!(!project.0.join("scripts").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn refuse_linked_directories_and_non_text_roots_before_writes() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    let project = Work::new();
+    let other = Work::new();
+    fs::write(other.0.join("main.kscript"), "echo 1").unwrap();
+    symlink(&other.0, project.0.join("alias")).unwrap();
+    project.call(&project.0, &["check", "alias/"], false);
+    project.call(&project.0, &["new", "--app", "alias/demo"], false);
+    assert!(!other.0.join("demo").exists());
+    let path = project
+        .0
+        .join(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
+    fs::create_dir(&path).unwrap();
+    fs::copy(project.0.join("kscript.json"), path.join("kscript.json")).unwrap();
+    project.call(&path, &["make", "script", "Atomic"], false);
+    assert!(!path.join("scripts").exists());
+}

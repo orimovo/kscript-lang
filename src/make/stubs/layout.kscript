@@ -1,0 +1,4 @@
+export fn render(content: string): string {
+    let text = content->replace("&", "&amp;")->replace("<", "&lt;")->replace(">", "&gt;")
+    return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{{Name}}</title></head><body><main>{text}</main></body></html>"
+}

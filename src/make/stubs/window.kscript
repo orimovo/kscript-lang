@@ -1,0 +1,5 @@
+export enum {{Name}}Action { increment, reset }
+
+export fn update(count: int, action: {{Name}}Action): int {
+    return action == {{Name}}Action.reset ? 0 : count + 1
+}

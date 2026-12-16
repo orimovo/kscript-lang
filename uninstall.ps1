@@ -1,0 +1,101 @@
+[CmdletBinding(PositionalBinding = $false)]
+param([ValidateNotNullOrEmpty()] [string] $Root, [switch] $NoModifyPath)
+
+$ErrorActionPreference = 'Stop'
+
+function Get-KScriptAttributes([string] $File) {
+    try { $attributes = [IO.File]::GetAttributes($File) }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing linked path $File"
+    }
+    return $attributes
+}
+
+function Test-KScriptDirectory([IO.DirectoryInfo] $Directory) {
+    if ($Directory.Parent -and !(Test-KScriptDirectory $Directory.Parent)) { return $false }
+    $attributes = Get-KScriptAttributes $Directory.FullName
+    if ($null -eq $attributes) { return $false }
+    if (!($attributes -band [IO.FileAttributes]::Directory)) {
+        throw "Invalid directory $Directory"
+    }
+    return $true
+}
+
+# Setup writes a literal directory. Leave quoted or expandable user entries
+# alone, preserve empty fields and keep the existing registry value type.
+function Remove-KScriptPath([string] $Value, [string] $Bin) {
+    $parts = $Value.Split(';')
+    $keep = foreach ($part in $parts) {
+        if (![string]::Equals($part, $Bin, [StringComparison]::OrdinalIgnoreCase)) { $part }
+    }
+    return ($keep -join ';')
+}
+
+function Remove-KScriptUserPath($Key, [string] $Bin) {
+    $raw = $Key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($null -eq $raw) { return }
+    $kind = $Key.GetValueKind('Path')
+    if ($kind -notin 'String', 'ExpandString') { throw 'Unexpected user Path type' }
+    $value = Remove-KScriptPath $raw $Bin
+    if ($value -cne $raw) { $Key.SetValue('Path', $value, $kind) }
+}
+
+$custom = $PSBoundParameters.ContainsKey('Root')
+if (!$custom -or $Root -match '^~[\\/]') {
+    if (![IO.Path]::IsPathRooted($env:USERPROFILE)) { throw 'Cannot find home directory. Use -Root DIR.' }
+    $folder = if ($custom) { $Root.Substring(2) } else { '.kscript' }
+    $Root = [IO.Path]::Combine($env:USERPROFILE, $folder)
+}
+if ([string]::IsNullOrWhiteSpace($Root) -or $Root -eq '~' -or
+    $Root -match '[\x00-\x1f]|(^|[\\/])\.\.([\\/]|$)') {
+    throw 'Unsafe install root'
+}
+if (![IO.Path]::IsPathRooted($Root)) { $Root = [IO.Path]::Combine($PWD.ProviderPath, $Root) }
+# Only local drive paths on Windows. Reject device paths, streams and aliases
+# that Win32 would silently shorten to a different directory.
+if ([IO.Path]::DirectorySeparatorChar -eq '\' -and
+    ($Root -notmatch '^[a-z]:[\\/][^:]*$' -or $Root -match '( |[^\\/]\.)([\\/]|$)')) {
+    throw 'Expected a local install directory'
+}
+$directory = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath($Root))
+$Root = $directory.FullName.TrimEnd('\', '/')
+if (!$directory.Parent -or $Root -eq ([string]$env:USERPROFILE).TrimEnd('\', '/')) { throw 'Unsafe install root' }
+if (!(Test-KScriptDirectory $directory)) { Write-Output 'KScript is already absent.'; return }
+
+# Share the native setup lock. CreateNew fails if setup left a directory or
+# another remover holds the file. Never clean a previous installation backup.
+$lock = [IO.FileStream]::new([IO.Path]::Combine($Root, '.kscript-setup'),
+    [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None,
+    4096, [IO.FileOptions]::DeleteOnClose)
+try {
+    $bin = [IO.Path]::Combine($Root, 'bin')
+    if (!(Test-KScriptDirectory $bin)) { Write-Output 'KScript is already absent.'; return }
+    $marker = [IO.Path]::Combine($bin, '.kscript-install')
+    $files = foreach ($name in 'kscript.exe', 'kscript-fmt.exe', 'kscript-libraries-v1.json', 'kscript-ide.vsix') {
+        [IO.Path]::Combine($bin, $name)
+    }
+    foreach ($file in @($marker) + $files) {
+        $attributes = Get-KScriptAttributes $file
+        if ($null -eq $attributes) { continue }
+        if ($attributes -band [IO.FileAttributes]::Directory) { throw "Invalid file $file" }
+        if (![IO.File]::Exists($marker)) { throw "Refusing unmanaged files in $bin" }
+    }
+    if (![IO.File]::Exists($marker)) { Write-Output 'KScript is already absent.'; return }
+    if ([IO.FileInfo]::new($marker).Length -gt 64 -or
+        [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($marker)) -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?\n\z') {
+        throw "Invalid install marker $marker"
+    }
+    # Leave the marker available for a retry if Windows has a busy executable.
+    foreach ($file in $files) { [IO.File]::Delete($file) }
+    if (!$custom -and !$NoModifyPath -and !$bin.Contains(';')) {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        if ($key) {
+            try { Remove-KScriptUserPath $key $bin } finally { $key.Dispose() }
+        }
+        $env:Path = Remove-KScriptPath $env:Path $bin
+    }
+    [IO.File]::Delete($marker)
+    if (![IO.Directory]::GetFileSystemEntries($bin).Length) { [IO.Directory]::Delete($bin) }
+    Write-Output "Removed KScript from $bin."
+} finally { $lock.Dispose() }

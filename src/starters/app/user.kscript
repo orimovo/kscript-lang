@@ -1,0 +1,1 @@
+export fn greet(user: handle): string => "Hello {user.name}"

@@ -76,7 +76,7 @@ impl Catalogue {
         let path = env::current_exe()
             .map_err(|_| failure())?
             .with_file_name("kscript-ide.vsix");
-        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 65536) {
+        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 131072) {
             return Err(failure());
         }
         let bytes = fs::read(path).map_err(|_| failure())?;

@@ -216,7 +216,7 @@ pub(crate) fn regular(path: &Path) -> Result<fs::Metadata> {
     Ok(meta)
 }
 
-fn has_manifest(dir: &Path) -> Result<bool> {
+pub(crate) fn has_manifest(dir: &Path) -> Result<bool> {
     match dir.join(MANIFEST).symlink_metadata() {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
@@ -449,6 +449,13 @@ fn member_count(text: &str) -> usize {
     count
 }
 
+// A script selected by a manifest must share its directory, package and lock.
+fn script_name(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .filter(|s| local_path(s) && !s.contains('/') && s.ends_with(".kscript"))
+}
+
 fn command_spec(value: &Value) -> bool {
     let function = |v: &Value| {
         v.as_str().is_some_and(|s| {
@@ -459,9 +466,7 @@ fn command_spec(value: &Value) -> bool {
         || (value.as_object().is_some_and(|m| m.len() == 4)
             && function(&value["handler"])
             && function(&value["export"])
-            && value["file"]
-                .as_str()
-                .is_some_and(|s| local_path(s) && !s.contains('/') && s.ends_with(".kscript"))
+            && script_name(&value["file"]).is_some()
             && value["option"]
                 .as_str()
                 .and_then(|s| s.strip_prefix("--"))
@@ -557,6 +562,7 @@ impl Package {
                         | "name"
                         | "version"
                         | "kind"
+                        | "app"
                         | "exports"
                         | "parts"
                         | "dependencies"
@@ -570,6 +576,15 @@ impl Package {
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());
+        }
+        if let Some(app) = fields.get("app") {
+            if expected.is_some() || app.as_object().is_none_or(|m| m.len() != 1) {
+                return Err(manifest_error());
+            }
+            let main = script_name(&app["main"]).ok_or_else(manifest_error)?;
+            if cfg!(feature = "host") && self.entry.as_os_str().is_empty() {
+                self.entry = self.root.join(main);
+            }
         }
         self.has_commands = fields.contains_key("commands");
         if let Some(entries) = fields.get("commands") {
@@ -1118,6 +1133,12 @@ impl<'a> Graph<'a> {
     }
 }
 
+#[cfg(feature = "host")]
+pub(crate) fn app_main(root: &Path) -> Result<Option<PathBuf>> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok((!app.entry.as_os_str().is_empty()).then_some(app.entry))
+}
+
 pub fn load(path: &Path, dev: bool) -> Result<Vec<Module>> {
     load_with(path, None, dev)
 }
@@ -1462,6 +1483,47 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(feature = "mcp", feature = "lsp"))]
+    fn embedded_handlers_do_not_run_an_application_entry() {
+        let handler = crate::embedded::Handler::compile(
+            "fn main() { assert(false) }\nexport fn tool(): int => 42",
+            "tool",
+        )
+        .unwrap();
+        assert_eq!(handler.call(vec![]), Ok(crate::values::Val::Int(42)));
+    }
+
+    #[test]
+    fn application_main_must_be_a_single_sibling_script() {
+        let project = Project::new();
+        project.write(
+            MANIFEST,
+            r#"{"schemaVersion":1,"app":{"main":"report.kscript"}}"#,
+        );
+        // A missing configured entry does not replace an explicit script.
+        project.parse("echo 1").unwrap();
+        #[cfg(feature = "host")]
+        assert_eq!(
+            app_main(&project.0).unwrap(),
+            Some(project.0.join("report.kscript"))
+        );
+        for value in [
+            r#"null"#,
+            r#"{}"#,
+            r#"{"main":false}"#,
+            r#"{"main":"../escape.kscript"}"#,
+            r#"{"main":"other/main.kscript"}"#,
+            r#"{"main":"C:\\root.kscript"}"#,
+            r#"{"main":"main.xml"}"#,
+            r#"{"main":"a.kscript","main":"b.kscript"}"#,
+            r#"{"main":"a.kscript","other":true}"#,
+        ] {
+            project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,"app":{value}}}"#));
+            project.denied("echo 1", "KS_MANIFEST");
+        }
+    }
+
+    #[test]
     fn validates_manifests_without_running_hooks() {
         let project = Project::new();
         project.denied(IMPORT, "KS_IMPORT");
@@ -1478,6 +1540,10 @@ mod tests {
         project.write(MANIFEST, APP);
         project.write(INDEX, "fn foo() {}");
         for (library, expected) in [
+            (
+                LIB.replace("1,", r#"1,"app":{"main":"x.kscript"},"#),
+                "KS_MANIFEST",
+            ),
             (LIB.replace("acme/math", "other/lib"), "KS_PACKAGE_ID"),
             (LIB.replace("1.0.0", "latest"), "KS_MANIFEST"),
             (LIB.replace("\".\"", "\"private\""), "KS_MANIFEST"),

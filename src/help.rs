@@ -12,6 +12,9 @@ Start a project
   cd demo
   kscript main.kscript
 
+Installation
+  update      Update this managed CLI in place
+
 Development
   new         Create an application or a library
   run         Run a file with explicit permissions
@@ -52,6 +55,9 @@ Try 'kscript help build' or 'kscript lib --help'.
 fn topic(name: &str) -> Result<&'static str> {
     Ok(match name {
         "help" => "kscript help [COMMAND]\n  kscript COMMAND --help",
+        "update" => {
+            "kscript update\n\nVerify and install the latest prebuilt release in the same directory and profile."
+        }
         "run" => {
             r#"kscript run FILE [--gc-stats] [--locked]
   kscript FILE.kscript
@@ -111,9 +117,31 @@ Setup
 
 Set KSCRIPT_CODE to the absolute VS Code launcher path if needed."#
         }
+        #[cfg(feature = "host")]
+        "make" => {
+            r#"kscript make [--list]
+  kscript make TYPE NAME[,NAME...] [--dry-run]
+  kscript make templates [TYPE...] [--dry-run]
+  kscript make project DIR [--app|--web|--api|--fullstack]
+
+Examples
+  kscript make component InvoiceCard --dry-run
+  kscript make model Invoice,Customer
+  kscript make test Invoice"#
+        }
+        #[cfg(feature = "host")]
+        "new" => {
+            "kscript new --app DIR | --web DIR | --api DIR | --fullstack DIR\n  kscript new --lib NAME DIR\n\nChoose a new directory. See kscript help make to add files."
+        }
+        #[cfg(not(feature = "host"))]
         "new" => {
             "kscript new --app DIR\n  kscript new --lib NAME DIR\n  kscript new --web DIR    (developer CLI)\n\nChoose a new directory."
         }
+        #[cfg(feature = "testing")]
+        "test" => {
+            "kscript test [FILE|DIR] [--filter NAME] [--env dev|local|ci]\n\nRun every test, or select a function by its exact name."
+        }
+        #[cfg(not(feature = "testing"))]
         "test" => {
             "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
         }
@@ -166,6 +194,11 @@ pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
         [a, ..] if a == "help" => return Err(crate::usage()),
         _ => return Ok(false),
     };
+    print_help(name, json_mode)
+}
+
+#[cold]
+fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     let version = env!("CARGO_PKG_VERSION");
     let mut text = match name {
         None => format!("KScript {version}\n{OVERVIEW}"),
@@ -174,6 +207,12 @@ pub fn show(args: &[String], json_mode: bool) -> Result<bool> {
             topic(name)?
         ),
     };
+    #[cfg(feature = "host")]
+    if name.is_none() {
+        text.push_str(
+            "  make        Generate files or list project templates with kscript make --list\n",
+        );
+    }
     if name.is_none() && !cfg!(feature = "ide") {
         text.push_str("Developer tools require the developer installation.\n");
     }

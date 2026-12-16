@@ -1,0 +1,205 @@
+import "./window.kscript" as window
+import "kscript/html" as html
+import "./language.kscript" as language
+import "./showcase.kscript" as showcase
+import "./surfaces.kscript" as surfaces
+import "./benchmarks.kscript" as benchmarks
+import "./features.kscript" as features
+
+fn layout(content: string, missing: bool = false): string {
+    let template = ```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>KScript: one readable language for scripts, sites and desktop apps</title>
+    <meta name="description" content="KScript is a typed scripting language for command-line tools, web services and standalone applications.">
+    {{>identity}}
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/assets/art/k-touch.png">
+    <link rel="preload" href="/assets/fonts/nunito-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/assets/site.css">
+    <link rel="stylesheet" href="/assets/native.css">
+    <link rel="stylesheet" href="/assets/badge/made-with-kscript.css">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#070E24" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#F1F3FC" media="(prefers-color-scheme: light)">
+    <meta property="og:title" content="KScript: one readable language for scripts, sites and desktop apps">
+    <meta property="og:description" content="KScript is a typed scripting language for command-line tools, web services and standalone applications.">
+    <meta property="og:url" content="https://kscript.orimovo.co.uk/">
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="en_GB">
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="sky" aria-hidden="true"></div>
+    <header class="site-header">
+      <a href="/" class="lockup" aria-label="KScript home">
+        <span class="ks-logo glass-logo gl-small" style="--s: 36" aria-hidden="true">
+          <span class="gl-plane gl-frost"></span>
+          <img class="gl-layer" src="/assets/art/k-small-tile.webp" alt="">
+          <span class="gl-plane"><span class="ks-sel"></span></span>
+          <img class="gl-layer ks-bs" src="/assets/art/k-small-bs.webp" alt="">
+          <img class="gl-layer ks-gt" src="/assets/art/k-small-chev.webp" alt="">
+          <img class="gl-layer ks-chev" src="/assets/art/k-small-chev.webp" alt="">
+          <span class="gl-plane"><span class="ks-sq"></span><img class="ks-cur" src="/assets/art/k-caret.webp" alt=""></span>
+        </span>
+        <span class="lockup-name">KScript</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="/docs/" class="nav-wide">Docs</a>
+        <a href="/docs/install/" class="nav-wide">Download</a>
+        <a href="https://github.com/orimovo/kscript-lang/releases" class="nav-wide">Releases</a>
+        <a href="https://github.com/orimovo/kscript-lang" class="gh nav-wide" aria-label="KScript on GitHub">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.81 1.19 1.83 1.19 3.09 0 4.41-2.7 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"></path></svg>
+          <span>GitHub</span>
+        </a>
+        {{>language}}
+        <a href="/#install" class="btn btn-primary btn-sm">Install</a>
+        <details class="nav-menu">
+          <summary aria-label="Menu">
+            <span class="nav-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+          </summary>
+          <div class="nav-panel glass">
+            <a href="/docs/">Docs</a>
+            <a href="/docs/install/">Download</a>
+            <a href="https://github.com/orimovo/kscript-lang/releases">Releases</a>
+            <a href="https://github.com/orimovo/kscript-lang">GitHub</a>
+          </div>
+        </details>
+      </nav>
+    </header>
+    <main id="main">{{>content}}</main>
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <div class="footer-brand">
+          <a href="/" class="lockup" aria-label="KScript home">
+            <span class="ks-logo glass-logo gl-small" style="--s: 30" aria-hidden="true">
+              <span class="gl-plane gl-frost"></span>
+              <img class="gl-layer" src="/assets/art/k-small-tile.webp" alt="">
+              <span class="gl-plane"><span class="ks-sel"></span></span>
+              <img class="gl-layer ks-bs" src="/assets/art/k-small-bs.webp" alt="">
+              <img class="gl-layer ks-gt" src="/assets/art/k-small-chev.webp" alt="">
+              <img class="gl-layer ks-chev" src="/assets/art/k-small-chev.webp" alt="">
+              <span class="gl-plane"><span class="ks-sq"></span><img class="ks-cur" src="/assets/art/k-caret.webp" alt=""></span>
+            </span>
+            <span>KScript</span>
+          </a>
+          <p>One readable language for scripts, sites and desktop apps.</p>
+        </div>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="/docs/guide/">Getting started</a>
+          <a href="/docs/">Docs</a>
+          <a href="/docs/install/">Download</a>
+          <a href="https://github.com/orimovo/kscript-lang/releases">Releases</a>
+          <a href="/docs/performance/">Benchmarks</a>
+          <a href="https://github.com/orimovo/kscript-lang">GitHub</a>
+        </nav>
+        <div class="footer-badges">
+          <a class="orimovo" href="https://orimovo.co.uk/open-source/"><img src="/assets/orimovo.png" alt="" width="16" height="16">Part of Orimovo</a>
+          <a class="ks-made ks-made-adapts" href="https://github.com/orimovo/kscript-lang/tree/main/site"><span class="ks-mark" aria-hidden="true"><i class="ks-bs"></i><i class="ks-gt"></i><i class="ks-chev"></i><i class="ks-p"><i class="ks-sel"></i><i class="ks-sq"></i><i class="ks-cur"></i></i></span>Made with KScript</a>
+        </div>
+      </div>
+    </footer>
+    <script src="/assets/site.js" defer></script>
+
+</body>
+</html>
+```
+    let identity = missing
+        ? '<meta name="robots" content="noindex">'
+        : '<link rel="canonical" href="https://kscript.orimovo.co.uk/">'
+    return html.compose(template, {}, {language: language.render("/"), identity: identity, content: content})
+}
+
+fn hello(): string {
+    let source = ```html
+<span class="hl-kw">let</span> name: <span class="hl-type">handle</span> = @Joan
+<span class="hl-kw">let</span> price = <span class="hl-num">GBP12.50</span>
+<span class="hl-kw">let</span> seats = <span class="hl-num">3</span>
+<span class="hl-fn">echo</span> <span class="hl-str">"{name.name} owes {price * seats}"</span>
+```
+    return window.render("hello.kscript", source->trim(), "joan owes GBP 37.50")
+}
+
+export fn render(): string {
+    let page = ```html
+<section class="hero band">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <h1>One readable language for scripts, sites and <span class="glow">desktop apps</span>.</h1>
+      <p class="lede">KScript runs scripts and web services on Windows, macOS and Linux. Build a standalone app or use the desktop library for Linux dialogs.</p>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="#install">Install KScript</a>
+        <a class="btn btn-ghost" href="/docs/guide/">Take the 10-minute tour</a>
+      </div>
+    </div>
+    <div class="hero-art ks-logo-host">
+      <div class="hero-logo"><span class="ks-logo glass-logo gl-hero" data-autoplay="" aria-hidden="true">
+  <span class="gl-plane gl-frost"></span>
+  <img class="gl-layer" src="/assets/art/k-hero-tile.webp" alt="">
+  <span class="gl-plane"><span class="ks-sel"></span></span>
+  <img class="gl-layer ks-bs" src="/assets/art/k-hero-bs.webp" alt="">
+  <img class="gl-layer ks-gt" src="/assets/art/k-hero-chev.webp" alt="">
+  <img class="gl-layer ks-chev" src="/assets/art/k-hero-chev.webp" alt="">
+  <span class="gl-plane"><span class="ks-sq"></span><img class="ks-cur" src="/assets/art/k-caret.webp" alt=""></span>
+</span></div>
+      {{>hello}}
+      <div class="hero-badge"><a class="eyebrow" href="https://github.com/orimovo/kscript-lang/releases"><span class="dot"></span>Native preview</a></div>
+    </div>
+  </div>
+</section>
+
+<section class="band install" id="install">
+  <div class="wrap install-card glass">
+    <div class="install-copy">
+      <h2>Install</h2>
+      <p class="muted">One native program, <code>kscript</code>, on your PATH. Nothing else to install first.</p>
+    </div>
+    <div>
+      <div><div class="install-cmds">
+        <div class="tabs" role="tablist" aria-label="Your computer">
+          <button role="tab" type="button" aria-selected="true">macOS and Linux</button>
+          <button role="tab" type="button" aria-selected="false">Windows</button>
+        </div>
+        <div role="tabpanel">
+          <div class="copy-line">
+            <code><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.sh | sh -s -- --developer</code>
+            <button type="button" class="copy-btn" data-copy="curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.sh | sh -s -- --developer" data-copied="Copied" data-select="Select it" aria-label="Copy the command">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="3"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>
+              <span class="copy-label">Copy</span>
+            </button>
+          </div>
+        </div>
+      </div></div>
+      <p class="install-next">Then run <code>kscript ide install</code> for your editor, or <code>kscript new --app my-app</code> to start. <a href="/docs/install/">More ways to install</a></p>
+    </div>
+  </div>
+</section>
+{{>showcase}}
+{{>surfaces}}
+{{>benchmarks}}
+{{>features}}
+```
+    return layout(html.compose(page, {}, {
+        hello: hello(), showcase: showcase.render(), surfaces: surfaces.render(),
+        benchmarks: benchmarks.render(), features: features.render()
+    }))
+}
+
+export fn missing(): string {
+    let page = ```html
+<section class="band">
+  <div class="wrap">
+    <h1>Page not found</h1>
+    <div class="btn-row">
+      <a class="btn btn-primary" href="/docs/">Browse the docs</a>
+      <a class="btn btn-ghost" href="/docs/guide/">Getting started</a>
+    </div>
+  </div>
+</section>
+```
+    return layout(page, true)
+}

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param([switch] $Developer, [switch] $Production, [ValidateNotNullOrEmpty()] [string] $Root, [string] $LibrariesTag,
-      [switch] $NoModifyPath)
+      [switch] $NoModifyPath, [switch] $Update)
 
 $ErrorActionPreference = 'Stop'
 if ($Developer -and $Production) { throw 'Select either -Developer or -Production.' }
@@ -20,6 +20,26 @@ $cpu = switch ($arch) {
     default { throw "Unsupported Windows architecture $arch" }
 }
 $profileName = if ($Production) { 'prod' } else { 'dev' }
+if ($Update) {
+    # The installed CLI embeds this code and supplies its own executable
+    # location. Never choose an update target from the current project.
+    $cli = $env:KSCRIPT_UPDATE_CLI
+    $bin = [IO.Path]::GetDirectoryName($cli)
+    $Root = [IO.Path]::GetDirectoryName($bin)
+    $marker = [IO.FileInfo]::new([IO.Path]::Combine($bin, '.kscript-install'))
+    $current = $env:KSCRIPT_UPDATE_VERSION
+    $cpu = $env:KSCRIPT_UPDATE_CPU
+    $profileName = $env:KSCRIPT_UPDATE_PROFILE
+    if ($PSBoundParameters.Count -ne 1 -or $cli -notmatch '^(?:[A-Za-z]:\\|\\\\).+\\bin\\kscript\.exe\z' -or
+        $cpu -cnotin 'x64','arm64' -or $profileName -cnotin 'prod','dev' -or
+        -not $marker.Exists -or $marker.Length -ne ($current.Length + 1) -or
+        ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ([IO.File]::GetAttributes($bin) -band [IO.FileAttributes]::ReparsePoint) -or
+        ([IO.File]::GetAttributes($cli) -band [IO.FileAttributes]::ReparsePoint) -or
+        [IO.File]::ReadAllText($marker.FullName) -cne ($current + [char]10)) {
+        throw 'Expected a managed KScript installation.'
+    }
+}
 $asset = "kscript-setup-windows-$cpu-$profileName.exe"
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $temp
@@ -74,10 +94,81 @@ function Get-VerifiedAsset([string] $Name, [int] $Limit) {
     }
 }
 
+function Get-ReleaseOrder([string] $VersionText) {
+    if ($VersionText -cnotmatch '\A([0-9]+\.[0-9]+\.[0-9]+)(?:-(alpha|beta|rc)\.([0-9]+))?\z') {
+        throw 'Invalid KScript release version.'
+    }
+    $main = [version]$Matches[1]
+    $channel = if ($Matches[2]) { $Matches[2] } else { 'stable' }
+    $number = [long]$Matches[3]
+    return @($main,$channel,$number)
+}
+
+function Complete-KScriptUpdate([string] $Installed) {
+    if ($env:KSCRIPT_UPDATE_FORMAT -eq 'json') {
+        '{"schemaVersion":1,"result":{"version":"' + $Installed + '"}}'
+    } else {
+        "KScript $Installed is current"
+    }
+}
+
+function Remove-RunningImage {
+    $work = [IO.Path]::Combine($Root, '.kscript-setup')
+    $busy = [IO.Path]::Combine($work, 'running.exe')
+    if (-not [IO.File]::Exists($busy)) { return }
+    # Setup has already verified and promoted the replacement. The Windows
+    # loader holds the previous image until the calling CLI exits.
+    $cleanup = @'
 try {
+    $caller = [Diagnostics.Process]::GetProcessById([int]$env:KSCRIPT_UPDATE_PID)
+    if (-not $caller.WaitForExit(30000)) { exit 1 }
+} catch [ArgumentException] {}
+[IO.File]::Delete($env:KSCRIPT_UPDATE_BUSY)
+[IO.Directory]::Delete([IO.Path]::GetDirectoryName($env:KSCRIPT_UPDATE_BUSY))
+'@
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = [IO.Path]::Combine($PSHOME, 'powershell.exe')
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.EnvironmentVariables['KSCRIPT_UPDATE_BUSY'] = $busy
+    $info.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' +
+        [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cleanup))
+    [Diagnostics.Process]::Start($info).Dispose()
+}
+
+try {
+    if ($Update) {
+        # Preview releases do not appear at releases/latest. Extract only
+        # the release assignment as data, never run the downloaded file.
+        $base = 'https://raw.githubusercontent.com/orimovo/kscript-lang/main'
+        Get-KScriptAsset 'install.sh' 65536
+        $lines = @(Get-Content -LiteralPath (Join-Path $temp 'install.sh') |
+            Where-Object { $_ -cmatch '^ *version=' })
+        if ($lines.Count -ne 1) { throw 'Expected one KScript release pin.' }
+        $version = $lines[0].Split('=', 2)[1]
+        $old = Get-ReleaseOrder $current
+        $new = Get-ReleaseOrder $version
+        $i = 0
+        while ($i -lt 3 -and $old[$i] -eq $new[$i]) { $i++ }
+        if ($i -eq 3 -or $old[$i] -gt $new[$i]) {
+            Complete-KScriptUpdate $current
+            return
+        }
+        $base = "https://github.com/orimovo/kscript-lang/releases/download/v$version"
+    }
     Get-KScriptAsset SHA256SUMS 65536
     Get-VerifiedAsset $asset 33554432
     $exe = Join-Path $temp $asset
+    if ($Update) {
+        & $exe --root $Root --no-modify-path --upgrade-from $current $version $profileName | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "KScript installer exited with $LASTEXITCODE" }
+        Remove-RunningImage
+        Complete-KScriptUpdate $version
+        return
+    }
     $options = @()
     if ($Root) { $options += @('--root', $Root) }
     if ($NoModifyPath) { $options += '--no-modify-path' }
@@ -89,7 +180,7 @@ try {
         Remove-Item -LiteralPath (Join-Path $temp 'SHA256SUMS')
         Get-KScriptAsset SHA256SUMS 65536
         Get-VerifiedAsset kscript-libraries-v1.json 4194304
-        Get-VerifiedAsset kscript-ide.vsix 65536
+        Get-VerifiedAsset kscript-ide.vsix 131072
         $options += @('--catalog', (Join-Path $temp 'kscript-libraries-v1.json'),
                       '--editor', (Join-Path $temp 'kscript-ide.vsix'))
         if ($Developer) { $options += '--developer' }

@@ -1,0 +1,21 @@
+import "kscript/html" as html
+
+// Only highlighted, author-owned code fragments belong in the source slot.
+export fn render(filename: string, source: string, output: string = ""): string {
+    let template = ```html
+<figure class="{{@style}}">
+  <figcaption class="window-bar">
+    <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="window-title">{{filename}}</span>
+  </figcaption>
+  <div class="window-code">
+    <pre><code>{{>source}}</code></pre>
+  </div>
+  {{>console}}
+</figure>
+```
+    let style = output == "" ? "window" : "window hero-window"
+    let line = '<div class="window-out"><pre><span>{{output}}</span></pre></div>'
+    let console = output == "" ? "" : html.compose(line, {output: output}, {})
+    return html.compose(template, {style: style, filename: filename}, {source: source, console: console})
+}

@@ -1,0 +1,7 @@
+export const taskName: string = "{{file}}"
+
+// Both timestamps are in seconds.
+export fn due(now: int, lastRun: int?): bool {
+    if lastRun == null { return true }
+    return now - (lastRun ?? now) >= 3600
+}

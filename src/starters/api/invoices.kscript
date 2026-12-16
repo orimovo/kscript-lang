@@ -1,0 +1,19 @@
+import "kscript/query" as query
+import "../models/invoice.kscript" as invoices
+
+export fn seatCount(raw: string): invoices.Seats? {
+    if raw == "" { return 3 }
+    let params = query.decode(raw)
+    if params.error != null or params.pairs.length != 1 { return null }
+    let pair = params.pairs[0]
+    let text = pair[1]
+    if pair[0] != "seats" or text == "" or text.length > 4 { return null }
+    if text->startsWith("0") or not text->containsOnly("0123456789") { return null }
+    let seats = text->toInt()
+    return seats <= 1000 ? seats : null
+}
+
+// Only typed integers and a formatted money value enter the JSON document.
+export fn json(invoice: invoices.Invoice): string {
+    return '{"id":' + invoice.id->toString() + ',"seats":' + invoice.seats->toString() + ',"total":"' + invoice.total->toString() + '"}'
+}

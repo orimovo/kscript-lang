@@ -197,6 +197,24 @@ mod protocol {
     }
 
     #[test]
+    fn automatic_main_has_a_caller_location_even_without_top_level_statements() {
+        let mut client = Client::start("fn main() {\n    echo 'once'\n}\n");
+        client.launch(false);
+        client.request(
+            "setBreakpoints",
+            json!({"source":{"path":client.file},"breakpoints":[{"line":2}]}),
+        );
+        client.request("configurationDone", json!({}));
+        let frames = client.stack("breakpoint");
+        assert_eq!(frames[0]["name"], "main");
+        assert_eq!(frames[0]["line"], 2);
+        assert_eq!(frames[1]["line"], 1);
+        client.request("continue", json!({"threadId":1}));
+        assert_eq!(client.event("output")["output"], "once\n");
+        client.exit(0);
+    }
+
+    #[test]
     fn break_in_function_inspect_both_frames_and_step_to_completion() {
         let mut client = Client::start(
             "fn inc(n: int): int {\r\n    let x = n + 1\r\n    return x\r\n}\r\nlet start = 4\r\nlet answer = inc(start)\r\necho answer\r\n",

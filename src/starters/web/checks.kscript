@@ -1,0 +1,7 @@
+import "./_components/home.kscript" as home
+
+fn testHomeEscapesNames() {
+    let page = home.render("Jo & <friends>")
+    assert(page->contains("Hello, Jo &amp; &lt;friends&gt;!"))
+    assert(not page->contains("<friends>"))
+}

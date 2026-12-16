@@ -1,0 +1,4 @@
+export fn render(count: int): string {
+    if count == 0 { return "<p>No {{Name}} items yet.</p>" }
+    return "<p>{{Name}} items: <strong>{count}</strong></p>"
+}

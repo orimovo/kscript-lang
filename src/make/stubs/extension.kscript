@@ -1,0 +1,4 @@
+// Import this module to call value->as{{Name}}Key().
+export fn as{{Name}}Key(self: string): string {
+    return "{{file}}:" + self->trim()->lower()
+}

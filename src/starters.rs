@@ -1,0 +1,169 @@
+//! Developer starters use the installed catalogue only. Never search the
+//! destination for templates, run hooks or invoke a shell during creation.
+use crate::{Result, catalogue::Catalogue, compiler, modules};
+use serde_json::{Value, json};
+use std::{borrow::Cow, fs, io::Write, path::Path};
+
+type Files<'a> = Vec<(String, Cow<'a, str>)>;
+
+macro_rules! template {
+    ($name:literal, $file:literal) => {
+        (
+            $name.into(),
+            Cow::Borrowed(include_str!(concat!("starters/", $file))),
+        )
+    };
+}
+
+pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
+    if root.as_os_str().is_empty() || root.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        return Err(crate::usage());
+    }
+    crate::entry::directory(root.parent().ok_or_else(crate::usage)?)?;
+    if kind == "web" {
+        return crate::web_starter::create(root);
+    }
+    let mut manifest: Value =
+        serde_json::from_str(include_str!("../examples/starter/kscript.json")).unwrap();
+    manifest["app"] = json!({"main":"main.kscript"});
+    let mut files = Files::new();
+    let catalogue;
+    match kind {
+        "app" => files.extend([
+            template!("main.kscript", "app/main.kscript"),
+            template!("models/user.kscript", "app/user.kscript"),
+            template!("user.test.kscript", "app/checks.kscript"),
+            template!("README.md", "app/README.md"),
+        ]),
+        "api" | "fullstack" => {
+            catalogue = Catalogue::load()?;
+            let mut packages = vec!["http", "router", "query"];
+            files.extend([
+                template!("models/invoice.kscript", "api/invoice.kscript"),
+                template!("controllers/invoices.kscript", "api/invoices.kscript"),
+                template!("routes/api.kscript", "api/api.kscript"),
+                template!("invoice.test.kscript", "api/checks.kscript"),
+            ]);
+            if kind == "fullstack" {
+                packages.push("html");
+                files.extend([
+                    template!("main.kscript", "fullstack/main.kscript"),
+                    template!("routes/web.kscript", "fullstack/web.kscript"),
+                    template!("_components/invoice.kscript", "fullstack/invoice.kscript"),
+                    template!("web.test.kscript", "fullstack/checks.kscript"),
+                    template!("README.md", "fullstack/README.md"),
+                ]);
+            } else {
+                files.extend([
+                    template!("main.kscript", "api/main.kscript"),
+                    template!("README.md", "api/README.md"),
+                ]);
+            }
+            for name in packages {
+                let path = format!("libraries/kscript-{name}");
+                library(&catalogue, name, &path, &mut files)?;
+                manifest["dependencies"][format!("kscript/{name}")] = json!({"path":path});
+            }
+            if !files
+                .iter()
+                .any(|(path, _)| path == "libraries/kscript-http/src/status.kscript")
+            {
+                legacy_statuses(&mut files);
+            }
+        }
+        _ => return Err(crate::usage()),
+    }
+    let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
+    files.push(("kscript.json".into(), manifest.into()));
+    write(root, files, "main.kscript")
+}
+
+// Only adapt our own application templates. Leave installed package bytes
+// intact so their reviewed hashes and the resulting lock still match.
+fn legacy_statuses(files: &mut Files<'_>) {
+    for (path, template) in files.iter_mut() {
+        if !path.starts_with("routes/") && !path.ends_with(".test.kscript") {
+            continue;
+        }
+        let base = if path.starts_with("routes/") {
+            ".."
+        } else {
+            "."
+        };
+        let mut text =
+            format!("import \"{base}/constants/status.kscript\" as statusCodes\n{template}");
+        for name in ["ok", "notFound", "methodNotAllowed", "unprocessableContent"] {
+            text = text.replace(&format!("http.{name}"), &format!("statusCodes.{name}"));
+        }
+        *template = text.into();
+    }
+    files.push(template!("constants/status.kscript", "api/status.kscript"));
+}
+
+// Package names and destinations are fixed by the starter. Only the
+// resolver's validated src/*.kscript contract names may come from data.
+pub(crate) fn library<'a>(
+    catalogue: &'a Catalogue,
+    name: &str,
+    destination: &str,
+    files: &mut Files<'a>,
+) -> Result<()> {
+    let invalid = || json!({"code":"KS_CATALOG","message":"Invalid starter manifest"});
+    let package = format!("kscript-{name}");
+    let raw = catalogue.file(&format!("{package}/kscript.json"))?;
+    let manifest: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if manifest["name"] != format!("kscript/{name}")
+        || manifest["kind"] != "library"
+        || manifest["exports"]["."] != "src/index.kscript"
+    {
+        return Err(invalid());
+    }
+    files.push((format!("{destination}/kscript.json"), raw.into()));
+    for part in std::iter::once("src/index.kscript").chain(modules::part_names(&manifest)?) {
+        let text = catalogue.file(&format!("{package}/{part}"))?;
+        files.push((format!("{destination}/{part}"), text.into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value> {
+    let fail = |_| json!({"code":"KS_CREATE","message":"Use a fresh application directory."});
+    fs::create_dir(root).map_err(fail)?;
+    let mut created = Vec::new();
+    let mut dirs = Vec::new();
+    let result = (|| {
+        for (name, data) in files {
+            let path = root.join(&name);
+            let mut dir = root.to_path_buf();
+            for part in Path::new(&name).parent().unwrap() {
+                dir.push(part);
+                match fs::create_dir(&dir) {
+                    Ok(()) => dirs.push(dir.clone()),
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::AlreadyExists
+                            && modules::regular(&dir)?.is_dir() => {}
+                    Err(e) => return Err(fail(e)),
+                }
+            }
+            let mut file = fs::File::create_new(&path).map_err(fail)?;
+            created.push(path);
+            file.write_all(data.as_bytes()).map_err(fail)?;
+        }
+        let graph = modules::load(&root.join(entry), false)?;
+        compiler::compile(&graph)?;
+        let web = entry == "web.kscript";
+        modules::lock(&graph, !web, web)?;
+        Ok(json!({"directory":root,"entry":entry}))
+    })();
+    if result.is_err() {
+        // Never remove unknown entries or a pre-existing directory.
+        for path in created {
+            let _ = fs::remove_file(path);
+        }
+        for dir in dirs.into_iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
+        let _ = fs::remove_dir(root);
+    }
+    result
+}

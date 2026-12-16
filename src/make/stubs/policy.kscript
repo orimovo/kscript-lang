@@ -1,0 +1,4 @@
+// Use the authenticated subject and the owner stored on the record.
+export fn canUpdate{{Name}}(subject: string?, owner: string): bool {
+    return owner != "" and subject != null and subject == owner
+}

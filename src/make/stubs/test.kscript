@@ -1,0 +1,4 @@
+fn test{{Name}}() {
+    let price = GBP12.50
+    assert(price * 3 == GBP37.50)
+}

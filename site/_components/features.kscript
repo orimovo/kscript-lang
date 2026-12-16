@@ -1,0 +1,137 @@
+import "./window.kscript" as window
+import "kscript/html" as html
+
+fn invoiceTest(): string {
+    let source = ```html
+<span class="hl-kw">fn</span> <span class="hl-kw">testInvoice</span>() {
+    <span class="hl-kw">let</span> price = <span class="hl-num">GBP12.50</span>
+    <span class="hl-kw">let</span> seats = <span class="hl-num">3</span>
+    <span class="hl-fn">assert</span>(price * seats == <span class="hl-num">GBP37.50</span>)
+}
+```
+    return window.render("tests/invoice.test.kscript", source->trim())
+}
+
+export fn render(): string {
+    let page = ```html
+<section class="band why">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>Why KScript</h2>
+    </div>
+    <div class="why-grid">
+      <article class="why-card glass">
+        <span class="why-num">01</span>
+        <h3>Learn it once</h3>
+        <p>Scripts and standalone programs share the same language. Use a function from a script in a web application.</p>
+      </article>
+      <article class="why-card glass">
+        <span class="why-num">02</span>
+        <h3>Mistakes show before it runs</h3>
+        <p>Check names, argument types, imports and syntax before running your program.</p>
+      </article>
+      <article class="why-card glass">
+        <span class="why-num">03</span>
+        <h3>An editor that knows your code</h3>
+        <p>Completion knows the type of every value, including what your own functions return. Errors show as you type.</p>
+      </article>
+      <article class="why-card glass">
+        <span class="why-num">04</span>
+        <h3>Build for your platform</h3>
+        <p>Run KScript on Windows, macOS and Linux. Build an executable for the operating system and processor you use.</p>
+      </article>
+      <article class="why-card glass">
+        <span class="why-num">05</span>
+        <h3>No build step</h3>
+        <p>No node_modules, no virtual environment and no bundler. Save the file and run it.</p>
+      </article>
+      <article class="why-card glass">
+        <span class="why-num">06</span>
+        <h3>Batteries included</h3>
+        <p>Import packages for files, HTTP, databases, sign-in, queues and documents as your application needs them.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="band packages">
+  <div class="wrap">
+    <div class="section-head">
+      <h2>Import what you use</h2>
+      <p>The core language is always there. Everything else is a package a script imports, and a terminal script never loads the web server.</p>
+    </div>
+    <ul class="pkg-grid">
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-http"><code>kscript/http</code><span>HTTP requests and responses</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-web"><code>kscript/web</code><span>Request handling and routing</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-html"><code>kscript/html</code><span>HTML components and escaped text</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-io"><code>kscript/io</code><span>File reads and writes</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-auth"><code>kscript/auth</code><span>Accounts and sessions</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-orm"><code>kscript/orm</code><span>Models and database records</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-sql"><code>kscript/sql</code><span>Queries and migrations</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-queue"><code>kscript/queue</code><span>Background jobs</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-crypto"><code>kscript/crypto</code><span>Cryptographic operations</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop"><code>kscript/desktop</code><span>Linux alerts and confirmations</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-csv"><code>kscript/csv</code><span>CSV files</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar"><code>kscript/calendar</code><span>Dates and calendars</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-client"><code>kscript/client</code><span>Outbound HTTP requests</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-test"><code>kscript/test</code><span>Application testing</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-i18n"><code>kscript/i18n</code><span>Localised messages</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-latex"><code>kscript/latex</code><span>Typeset documents</span></a></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band tools">
+  <div class="wrap tools-grid">
+    <div>
+      <div class="section-head">
+        <h2>Tools for every step</h2>
+        <p>Use the developer CLI to create, check, test and build your application. Tests are KScript too.</p>
+      </div>
+      <div class="show-media">
+        {{>invoiceTest}}
+        <span class="show-art" style="--left: 76%; --top: 86%; --size: 28%; --fade: 0.85; --spread: 12%">
+          <img src="/assets/art/tests.webp" alt="" width="640" height="640" loading="lazy">
+        </span>
+      </div>
+    </div>
+    <figure class="window terminal">
+      <figcaption class="window-bar">
+        <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="window-title">Terminal</span>
+      </figcaption>
+      <dl class="cmds">
+          <div><dt><code><span aria-hidden="true">$ </span>kscript new --app my-app</code></dt><dd>Start a project</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript new --web site</code></dt><dd>Create a web app</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript test</code></dt><dd>Run the tests</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript check main.kscript</code></dt><dd>Check for mistakes</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript fmt main.kscript</code></dt><dd>Format a script</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript build main.kscript --out demo</code></dt><dd>Build an executable</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript ide install</code></dt><dd>Install the editor extension</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript help</code></dt><dd>Explore the commands</dd></div>
+        </dl>
+    </figure>
+  </div>
+</section>
+
+<section class="band cta">
+  <div class="wrap cta-card glass">
+    <span class="ks-logo glass-logo gl-large" style="--s: 64" aria-hidden="true">
+      <span class="gl-plane gl-frost"></span>
+      <img class="gl-layer" src="/assets/art/k-large-tile.webp" alt="">
+      <span class="gl-plane"><span class="ks-sel"></span></span>
+      <img class="gl-layer ks-bs" src="/assets/art/k-large-bs.webp" alt="">
+      <img class="gl-layer ks-gt" src="/assets/art/k-large-chev.webp" alt="">
+      <img class="gl-layer ks-chev" src="/assets/art/k-large-chev.webp" alt="">
+      <span class="gl-plane"><span class="ks-sq"></span><img class="ks-cur" src="/assets/art/k-caret.webp" alt=""></span>
+    </span>
+    <h2>Write your first script in ten minutes</h2>
+    <div class="btn-row">
+      <a class="btn btn-primary" href="/docs/guide/">Getting started</a>
+      <a class="btn btn-ghost" href="https://github.com/orimovo/kscript-lang">KScript on GitHub</a>
+    </div>
+  </div>
+</section>
+```
+    return html.compose(page, {}, {invoiceTest: invoiceTest()})
+}

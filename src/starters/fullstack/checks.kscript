@@ -1,0 +1,10 @@
+import "kscript/http" as http
+import "./routes/web.kscript" as web
+
+fn testPageUsesSelectedSeats() {
+    let request = {status: http.ok, method: http.Method.GET, path: "/", query: "seats=4", headers: {}, body: ""}
+    let response = web.dispatch(request)
+    assert(response.status == http.ok)
+    assert(response.contentType == "text/html")
+    assert(response.body->contains("GBP 50.00"))
+}

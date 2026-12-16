@@ -1,0 +1,14 @@
+export fn render(): string {
+    return ```html
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{Name}}</title>
+</head>
+<body>
+  <main><h1>{{Name}}</h1></main>
+</body>
+</html>
+```
+}

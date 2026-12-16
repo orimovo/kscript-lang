@@ -221,6 +221,7 @@ struct Constant {
 
 struct Context<'a> {
     modules: &'a [Module],
+    entry: Option<usize>,
     blocks: Vec<Blocks<'a>>,
     functions: Vec<(usize, &'a Function)>,
     names: Vec<HashMap<&'a str, usize>>,
@@ -331,6 +332,7 @@ impl<'a> Context<'a> {
     fn new(modules: &'a [Module], first: usize) -> Result<Self> {
         let mut cx = Self {
             modules,
+            entry: None,
             functions: vec![],
             blocks: vec![],
             names: vec![],
@@ -634,7 +636,7 @@ pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> R
         #[cfg(feature = "debug")]
         None,
         Some(types),
-        |c| c.build(&modules[0].stmts),
+        |c| c.script(&modules[0]),
     )
     .map(|_| ())
 }
@@ -646,13 +648,13 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
         None,
         #[cfg(feature = "lsp")]
         None,
-        |c| c.build(&modules[0].stmts),
+        |c| c.script(&modules[0]),
     )
 }
 
 #[cfg(feature = "debug")]
 pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
-    compile_with_root(modules, Some(info), None, |c| c.build(&modules[0].stmts))
+    compile_with_root(modules, Some(info), None, |c| c.script(&modules[0]))
 }
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
@@ -847,11 +849,11 @@ fn compile_with_root(
     }
     let mut sources = vec![];
     for id in 0..=cx.functions.len() {
-        let (m, function, stmts) = if id == 0 {
-            (0, None, modules[0].stmts.as_slice())
+        let (m, function) = if id == 0 {
+            (0, None)
         } else {
             let (m, f) = cx.functions[id - 1];
-            (m, Some(f), f.body.as_slice())
+            (m, Some(f))
         };
         let mut c = Compiler {
             #[cfg(feature = "lsp")]
@@ -879,10 +881,10 @@ fn compile_with_root(
             spans: vec![],
             function,
         };
-        if id == 0 {
-            root(&mut c)
+        if let Some(f) = function {
+            c.build_function(f)
         } else {
-            c.build(stmts)
+            root(&mut c)
         }
         .map_err(|e| in_module(&modules[m], e))?;
         #[cfg(feature = "debug")]
@@ -921,47 +923,78 @@ impl Compiler<'_, '_> {
         &self.cx.blocks[self.module]
     }
 
-    fn build(&mut self, stmts: &[Stmt]) -> Result<()> {
-        if let Some(f) = self.function {
-            let mut groups = BTreeMap::new();
-            for (i, p) in f.params.iter().enumerate() {
-                self.at = (p.start, p.end);
-                if let Some(g) = p.group {
-                    let entry = groups.entry(g).or_insert((vec![], true));
-                    entry.0.push(i);
-                    entry.1 &= !p.optional;
-                }
-                let mut kind = self.cx.resolve(self.module, &p.ty);
-                if (p.group.is_some() || p.optional && p.default.is_none()) && !kind.ends_with('?')
-                {
-                    kind.push('?')
-                }
-                self.declare(&p.name, kind, false)?;
-            }
-            for (_, (members, required)) in groups {
-                let i = self.layout(members);
-                self.emit(Op::Group(i, required));
-            }
-        }
-        self.statements(stmts)?;
-        if let Some(f) = self.function {
-            if let Some(t) = &f.result
-                && t != "any"
-                && t != "null"
-                && !t.ends_with('?')
-                && !returns(stmts)
-            {
+    // Only a script root gets an implicit call. Embedded exports and command
+    // handlers supply their own root frames, and test files run selected cases.
+    fn script(&mut self, root: &Module) -> Result<()> {
+        let path = root.path.as_os_str().as_encoded_bytes();
+        if let Some(&id) = self.cx.names[0].get("main")
+            && !path.ends_with(b".test.kscript")
+        {
+            if let Some(p) = self.cx.functions[id - 1].1.params.first() {
                 return Err(err(
-                    "KS_RETURN",
-                    self.at,
-                    "Function must return a value on every path",
+                    "KS_SIGNATURE",
+                    (p.start, p.end),
+                    "Expected fn main() with no parameters",
                 ));
             }
-            self.emit(Op::Null);
-            self.emit(Op::Return);
-        } else {
-            self.emit(Op::Halt);
+            self.cx.entry = Some(id);
         }
+        self.statements(&root.stmts)?;
+        if let Some(id) = self.cx.entry {
+            let stmt = root
+                .stmts
+                .iter()
+                .find(|s| matches!(&s.kind, S::Fn(f) if f.name == "main"))
+                .unwrap();
+            self.at = (stmt.start, stmt.end);
+            // A suspended main() needs a caller location even when the script
+            // has no other executable statements.
+            #[cfg(feature = "debug")]
+            if let Some(info) = &mut self.debug {
+                info.statements.push((self.body.ops.len(), stmt.start));
+            }
+            let layout = self.layout(vec![]);
+            self.emit(Op::Call(id, layout));
+            self.emit(Op::Pop);
+        }
+        self.emit(Op::Halt);
+        Ok(())
+    }
+
+    fn build_function(&mut self, f: &Function) -> Result<()> {
+        let mut groups = BTreeMap::new();
+        for (i, p) in f.params.iter().enumerate() {
+            self.at = (p.start, p.end);
+            if let Some(g) = p.group {
+                let entry = groups.entry(g).or_insert((vec![], true));
+                entry.0.push(i);
+                entry.1 &= !p.optional;
+            }
+            let mut kind = self.cx.resolve(self.module, &p.ty);
+            if (p.group.is_some() || p.optional && p.default.is_none()) && !kind.ends_with('?') {
+                kind.push('?')
+            }
+            self.declare(&p.name, kind, false)?;
+        }
+        for (_, (members, required)) in groups {
+            let i = self.layout(members);
+            self.emit(Op::Group(i, required));
+        }
+        self.statements(&f.body)?;
+        if let Some(t) = &f.result
+            && t != "any"
+            && t != "null"
+            && !t.ends_with('?')
+            && !returns(&f.body)
+        {
+            return Err(err(
+                "KS_RETURN",
+                self.at,
+                "Function must return a value on every path",
+            ));
+        }
+        self.emit(Op::Null);
+        self.emit(Op::Return);
         Ok(())
     }
     fn layout(&mut self, slots: Vec<usize>) -> usize {
@@ -1813,6 +1846,13 @@ impl Compiler<'_, '_> {
         Ok(kind.into())
     }
     fn check_access(&self, owner: usize, id: usize, at: Span) -> Result<()> {
+        if self.cx.entry == Some(id) {
+            return Err(err(
+                "KS_ENTRY_CALL",
+                at,
+                "Remove this call. main() runs automatically.",
+            ));
+        }
         let f = self.cx.functions[id - 1].1;
         #[cfg(feature = "host")]
         if self.module != 0 && owner != self.module {

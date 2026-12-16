@@ -1,5 +1,9 @@
 # KScript shared scratch pad
 
+**16 December · generator and distribution review.** Review reproduced linked paths, malformed projects, ambiguous currency names, flag-like directories, a non-UTF-8 root and partially written starter failures. Regressions live in `tests/make.rs` and `tests/projects.rs`. The root function and DAP regression cases are in `tests/entry.rs` and `tests/debug.rs`. The developer-only VSIX size cap is 128 KiB for the two editor views and original art. Production does not install the VSIX.
+
+**16 December · recovery and templates.** `tests/installer/uninstall.py` checks alpha, beta and RC markers. `tools/test_docs_site.py` simulates failed promotion and rollback, leaving the old site recoverable. The locked site uses kscript/html 0.2.1. Its multi-attribute test rejects a text placeholder after an attribute inside the same tag. Native Windows registry and macOS verification belong to hosted CI.
+
 **16 December · declaration review closed.** Reproduce with `cargo test --locked --features host,debug,ide,mcp,fast-build --test refinements --test commands --test lsp`. The compiler records statement origins for contract files. Editor overlays refresh hashes and spans before validation. The independent review prompted negative tests for private enums, interpolation, annotation completion, repeated strings, duplicate credentials and component dispatch. The HTTP adapter requires both reviewed part hashes. Keep the release compiler and library catalogue paired. The IDE 0.2.1 VSIX passed FlowIDE desktop host checks on Linux with CLI 0.1.5 and catalogue 15.1, without a graphical session.
 
 This file is the handoff between contributors working in different checkouts. Read [progress](PROGRESS.md) for milestone decisions and [suggestions](SUGGESTIONS.md#implementation-status) for performance proposals. The [design](README.md#decision-record) remains authoritative.

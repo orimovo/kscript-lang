@@ -1,0 +1,2 @@
+export const {{name}}Label: string = "{{Name}}"
+export const {{name}}Limit: int = 100

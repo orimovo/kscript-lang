@@ -1,0 +1,6 @@
+export interface {{Name}} { title: string, count: int }
+
+export fn render(props: {{Name}}): string {
+    let title = props.title->replace("&", "&amp;")->replace("<", "&lt;")->replace(">", "&gt;")
+    return "<article class=\"{{file}}\"><h2>{title}</h2><p>{props.count} items</p></article>"
+}
