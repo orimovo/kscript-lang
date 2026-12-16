@@ -46,7 +46,13 @@ fn installed_command_preserves_plain_output_and_uses_its_own_global_root() {
 #[cfg(feature = "host")]
 #[test]
 fn web_starter_is_offline_locked_and_refuses_replacement() {
-    let root = env::temp_dir().join(format!("ks-web-starter-{}", std::process::id()));
+    // macOS may expose its private temporary directory through /var.
+    // Resolve the test harness root while keeping the starter's refusal
+    // of linked destination directories intact.
+    let root = env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ks-web-starter-{}", std::process::id()));
     let cli = env!("CARGO_BIN_EXE_kscript");
     let create = || {
         Command::new(cli)
@@ -55,7 +61,8 @@ fn web_starter_is_offline_locked_and_refuses_replacement() {
             .output()
             .unwrap()
     };
-    assert!(create().status.success());
+    let created = create();
+    assert!(created.status.success(), "{created:?}");
     let app = root.join("web.kscript");
     let check = Command::new(cli)
         .arg("check")
