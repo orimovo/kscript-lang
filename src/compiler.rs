@@ -262,7 +262,7 @@ struct Context<'a> {
     constant_values: Vec<Constant>,
     program: Program,
     deferred: Vec<DeferredBody>,
-    closures: HashMap<closures::Key, closures::Compiled>,
+    closures: Vec<closures::Compiled>,
     strings: HashMap<std::rc::Rc<str>, usize>,
 }
 
@@ -378,7 +378,7 @@ impl<'a> Context<'a> {
             program: Program::default(),
             strings: HashMap::new(),
             deferred: vec![],
-            closures: HashMap::new(),
+            closures: vec![],
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.

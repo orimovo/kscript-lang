@@ -435,25 +435,7 @@ impl Compiler<'_, '_> {
         }
         // Assign stable frame slots in lexical order. Only values read by
         // generated code are retained beyond construction.
-        let visible: BTreeMap<_, _> = self.scopes.iter().flatten().collect();
-        let mut captures = vec![];
-        for (name, binding) in visible {
-            if child.scopes[1].contains_key(name) {
-                continue;
-            }
-            let slot = child.slot()?;
-            child.scopes[0].insert(
-                name.clone(),
-                Binding {
-                    slot,
-                    mutable: false,
-                    #[cfg(feature = "debug")]
-                    start_pc: 0,
-                    ..binding.clone()
-                },
-            );
-            captures.push((binding.slot, slot));
-        }
+        let captures = child.capture_scope(self.scopes.iter().flatten().collect(), false)?;
         child.at = self.at;
         let void = value.is_none();
         child.handler_body(&method.body, value.unwrap_or_default())?;
@@ -466,22 +448,14 @@ impl Compiler<'_, '_> {
             captures
                 .into_iter()
                 .filter(|(_, slot)| used.contains(slot))
-                .flat_map(|(source, dest)| [source, dest])
+                .flat_map(|(source, dest)| [source.slot, dest])
                 .collect(),
         );
         child.pop_scope();
         child.scopes[0].retain(|_, b| used.contains(&b.slot));
         child.pop_scope();
         self.lambda_work = child.lambda_work;
-        let body = child.cx.functions.len() + 1 + child.cx.deferred.len();
-        child.cx.deferred.push(DeferredBody {
-            module: self.module,
-            body: child.body,
-            spans: child.spans,
-            #[cfg(feature = "debug")]
-            debug: child.debug.map(std::mem::take),
-        });
-        Ok(Op::Attach(id, body, layout))
+        Ok(Op::Attach(id, child.defer(), layout))
     }
 
     fn block_child(&mut self, c: &mut Contract, child: &Child) -> Result<()> {

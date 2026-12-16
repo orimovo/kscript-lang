@@ -44,11 +44,15 @@ impl Compiler<'_, '_> {
             Some((owner, id)) => Key::Declared(self.module, owner, id),
             None => Key::Local(self.module, Rc::as_ptr(lambda) as usize),
         };
-        if !self.cx.closures.contains_key(&key) {
-            let compiled = self.closure_body(lambda, declared, arity)?;
-            self.cx.closures.insert(key, compiled);
-        }
-        let compiled = &self.cx.closures[&key];
+        let index = match self.cx.closures.iter().position(|c| c.key == key) {
+            Some(i) => i,
+            None => {
+                let compiled = self.closure_body(lambda, key, declared, arity)?;
+                self.cx.closures.push(compiled);
+                self.cx.closures.len() - 1
+            }
+        };
+        let compiled = &self.cx.closures[index];
         let (body, captures) = (compiled.body, compiled.captures.clone());
         // Copy each capture the body reads. A local function needs a value
         // first, built in a temporary slot.
@@ -79,6 +83,7 @@ impl Compiler<'_, '_> {
     fn closure_body(
         &mut self,
         lambda: &Rc<Lambda>,
+        key: Key,
         declared: Option<(usize, usize, &Function)>,
         arity: usize,
     ) -> Result<Compiled> {
@@ -132,27 +137,8 @@ impl Compiler<'_, '_> {
                 child.declare(&param.name, kind.clone(), false)?;
                 child.check_parameter(i, &kind)?;
             }
-            // Assign capture slots in lexical order. A captured local
-            // function becomes a function value of its own.
-            let visible: BTreeMap<_, _> = lambda.bindings.iter().collect();
-            for (name, binding) in visible {
-                if child.scopes[1].contains_key(name) {
-                    continue;
-                }
-                let slot = child.slot()?;
-                let mut copy = binding.clone();
-                copy.slot = slot;
-                copy.mutable = false;
-                if copy.kind == "#lambda" {
-                    copy.kind = FUNCTION.into();
-                }
-                #[cfg(feature = "debug")]
-                {
-                    copy.start_pc = 0;
-                }
-                child.scopes[0].insert(name.clone(), copy);
-                captures.push((binding.clone(), slot));
-            }
+            // A captured local function becomes a function value of its own.
+            captures = child.capture_scope(lambda.bindings.iter().collect(), true)?;
             let result = child.cx.checked_type(
                 self.module,
                 f.result.as_deref().unwrap_or("any"),
@@ -165,20 +151,57 @@ impl Compiler<'_, '_> {
         child.pop_scope();
         child.pop_scope();
         self.lambda_work = child.lambda_work;
-        let body = child.cx.functions.len() + 1 + child.cx.deferred.len();
-        child.cx.deferred.push(DeferredBody {
-            module: self.module,
-            body: child.body,
-            spans: child.spans,
-            #[cfg(feature = "debug")]
-            debug: child.debug.map(std::mem::take),
-        });
+        let body = child.defer();
         captures.retain(|(_, dest)| used.contains(dest));
         Ok(Compiled {
+            key,
             _lambda: lambda.clone(),
             body,
             captures,
         })
+    }
+
+    // Give each visible binding a slot of this child frame, in lexical order.
+    // Return the outer bindings with their new slots.
+    pub(super) fn capture_scope(
+        &mut self,
+        visible: Vec<(&String, &Binding)>,
+        functions: bool,
+    ) -> Result<Vec<(Binding, usize)>> {
+        let visible: BTreeMap<_, _> = visible.into_iter().collect();
+        let mut captures = vec![];
+        for (name, binding) in visible {
+            if self.scopes[1].contains_key(name) {
+                continue;
+            }
+            let slot = self.slot()?;
+            let mut copy = binding.clone();
+            copy.slot = slot;
+            copy.mutable = false;
+            if functions && copy.kind == "#lambda" {
+                copy.kind = FUNCTION.into();
+            }
+            #[cfg(feature = "debug")]
+            {
+                copy.start_pc = 0;
+            }
+            self.scopes[0].insert(name.clone(), copy);
+            captures.push((binding.clone(), slot));
+        }
+        Ok(captures)
+    }
+
+    // Store a finished child body after the program's functions.
+    pub(super) fn defer(self) -> usize {
+        let body = self.cx.functions.len() + 1 + self.cx.deferred.len();
+        self.cx.deferred.push(DeferredBody {
+            module: self.module,
+            body: self.body,
+            spans: self.spans,
+            #[cfg(feature = "debug")]
+            debug: self.debug.map(std::mem::take),
+        });
+        body
     }
 
     // Check an argument of a function value against its declared type.
@@ -255,13 +278,14 @@ impl Compiler<'_, '_> {
 
 // A compiled function value body. Holding the lambda keeps its address,
 // and so its key, from being reused while the cache entry exists.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Key {
     Declared(usize, usize, usize),
     Local(usize, usize),
 }
 
 pub(super) struct Compiled {
+    key: Key,
     _lambda: Rc<Lambda>,
     body: usize,
     captures: Vec<(Binding, usize)>,
