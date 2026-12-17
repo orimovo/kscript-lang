@@ -2231,6 +2231,7 @@ impl Lambda {
         Self {
             function: Function {
                 builder: None,
+                generic: None,
                 name: String::new(),
                 export: false,
                 params: vec![],
