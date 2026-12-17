@@ -434,7 +434,24 @@ fn command(
             let mut found = naming::warnings(&modules);
             #[cfg(feature = "lsp")]
             found.extend(doc::warnings(&modules));
-            Ok(json!({"diagnostics":found}))
+            // F23: the files folders and the bootstrap block loaded.
+            let loaded: Vec<_> = modules[0]
+                .imports
+                .iter()
+                .filter_map(|(a, &m)| {
+                    let folder = a
+                        .strip_prefix("#folder:")
+                        .or_else(|| a.strip_prefix("#listed:"))?
+                        .split(':')
+                        .next()?;
+                    Some(json!({"folder":folder,"file":modules[m].path}))
+                })
+                .collect();
+            let mut result = json!({"diagnostics":found});
+            if !loaded.is_empty() {
+                result["loaded"] = json!(loaded);
+            }
+            Ok(result)
         }
         "explain" | "describe" => {
             #[allow(unused_mut)]
