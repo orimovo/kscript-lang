@@ -689,18 +689,20 @@ routes {
 | Rule | Behaviour |
 | --- | --- |
 | Where | A top-level `app { … }` block in the entry, without arguments and only once. `app` is not a keyword: an import named `app` keeps its meaning |
-| Listing | Literal, project-relative `.kscript` paths. They resolve like `./` imports: no `..` above the project, no absolute path, no link, no missing file, no file listed twice (`KS_IMPORT_PATH`, `KS_DUPLICATE_IMPORT`, `KS_APP`). No globbing |
+| Listing | Literal, project-relative `.kscript` paths. They resolve like `./` imports: no `..` above the project, no absolute path, no link, no missing file, no test module, no file listed twice (`KS_IMPORT_PATH`, `KS_TEST_ONLY`, `KS_DUPLICATE_IMPORT`, `KS_APP`). No globbing |
 | Route files | Imports, functions, types and exactly one `routes { … }` block without arguments. Every file uses the same routes library. Importing a route file elsewhere stays `KS_MODULE_BODY` |
 | Joining | One program block, in listed order. `prefix:` and guard labels (`use:`) wrap the file in a `group`. Guard functions resolve in the entry, routes and handlers in their own file. They compose with F5 guards and F16 policies |
-| Guard bypass | A file whose literal routes fall under another file's guarded prefix is `KS_APP`, since the first match would skip the guard |
+| Guard bypass | **Open.** A guard applies to its file's routes, as Laravel middleware does. A file whose literal routes fall under another file's guarded prefix is `KS_APP`, but the review showed the check is best-effort: `prefix: "/"`, `:param` segments, labelled or computed paths still answer under the prefix. Decide between per-file semantics without the check, or a prefix guard enforced at run time |
 | Names | F12 names are program-wide and include the file's prefix. A duplicate across files is `KS_DUPLICATE`. `routes.url(name)` works in every file |
-| Grants | The entry and its listed files are the application, so a route file may call a library the manifest delegates (`listen`, `service`). Their own imports stay libraries and are still checked |
+| Grants | The entry and its listed `routes` files are the application, so a route file may call a library the manifest delegates (`listen`, `service`). Their imports and `policies` files stay libraries and are still checked |
 | Entry | `kscript`, `run`, `serve`, `check`, `lock` and `build` without a file use `kscript.json` `app.main`, then `app.kscript`, `main.kscript`, `index.kscript`, `web.kscript`. Deploy keeps its entry from the environment |
 | `policies`, `environments` | `policies(file)` loads a declarations-only module into the program and lock. `environments(file)` must name `environments.kscript` or a file in `environments/`, which `kscript run` already discovers, so the listing cannot redirect it |
 | Lock | The lock lists every file as a hidden import of the entry (`#app0`, `#app1`, …) |
 | Editor | Completion offers `routes()`, `policies()` and `environments()` in the block, and route names from every file. Definition and document links follow each path |
 
-**Security review.** See the F17 entry in [SCRATCHPAD.md](../SCRATCHPAD.md) until it closes.
+**Security review (independent, executed).** Fixed with regressions: a listed `.test.kscript` file ran in production (now `KS_TEST_ONLY`); an `app` block nested in a function reused the top-level listing by position (now `KS_APP`); a `policies` file gained application grants (now `routes` only). Open: the guard-bypass check above, and a case-variant spelling of one file loads it twice on case-insensitive file systems, as imports already do. Checked sound: path escapes, links, empty, unicode and long names, 300 listings (`KS_MODULE_LIMIT`), malformed routes files and app blocks, `environments` redirection, lock drift. Not run: Linux, Windows, a live LSP session, `--workers` above 1.
+
+**Size.** Production CLI 2,088,904 → 2,105,224 bytes (+16,320), 5,224 over the 2,100,000 budget. The starter is host-only and adds nothing. Not raised: pending a decision.
 
 **Evidence.** [`tests/app_bootstrap.rs`](../tests/app_bootstrap.rs): VM and standalone parity, guard denial, no-file entry, lock coverage, every invalid listing with its span, bypass in both orders, duplicate names, two blocks, links, editor completion, grants for listed files but not their imports. [`tests/lsp.rs`](../tests/lsp.rs) `app_listed_paths_navigate_to_their_files`. Manually served with the catalog/106.1 libraries: `/ping` 200, guarded `/api/…` 403 without the token and 200 with it, unprefixed path 404.
 
