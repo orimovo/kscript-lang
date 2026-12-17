@@ -28,6 +28,35 @@ Install the [development toolchain](packages.md#install-and-select-tools) and ru
 
 `kscript complete FILE OFFSET` accepts a UTF-8 byte offset. [Completion tests](../tests/completion.rs) exercise unfinished blocks, parameters, local shadowing, missing receivers, comments, strings and replacement of the full identifier under the caret.
 
+## Read the docs offline
+
+The developer CLI serves the guide, a reference for every installed library and a reference for the language and CLI. Production builds have no `docs` command.
+
+```sh
+kscript docs                  # http://127.0.0.1:4180/, or --port N
+kscript docs --export out/    # static copy in a new or empty directory
+kscript docs --export out/ --config docs.json   # site options and extra files
+kscript docs --quickstart     # compact guide and installed libraries on stdout
+kscript docs --print language # one chapter as Markdown
+kscript docs --reference      # commands, flags, errors, settings and language as JSON
+kscript describe kscript/html --json
+```
+
+Generated pages come from the code, so they cannot drift. Hand-written chapters are checked against it.
+
+| Content | Source |
+| --- | --- |
+| Libraries | `describe` over the installed catalogue |
+| Built-in types, methods and calls | the compiler's registries |
+| Error codes and `KSCRIPT_*` variables | string literals in the Rust source, found by `build.rs` |
+| Commands and flags | `COMMANDS` and the help text |
+| `kscript.json` fields | the manifest validator |
+| Guide chapters | `docs/*.md` and `README.md`, embedded in the CLI |
+
+[Drift tests](../tests/docs_drift.rs) fail when a chapter names a `KS_` code, a command or a flag that no longer exists, when a table above differs from the source, or when a ` ```kscript ` example stops passing `kscript check`. Mark an example `kscript error` if it must fail. Mark one `kscript fragment` only when it illustrates a design; the number of fragments may only fall.
+
+`kscript describe kscript/NAME` compiles one catalogue library and lists its exported functions, types and constants with doc comments, fenced examples, a reserved `deprecated` field and the grants (`read`, `write`, `connect`, `exec`, `service`, `listen`) its code can reach. Constant values and default expressions are omitted. The [kscript/docs library](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-docs) renders the pages. The CLI fixes routes, content types and a strict content security policy, accepts only its own `Host` header and bounds requests and output. [Tests](../tests/docs.rs) check each library page against `describe`.
+
 ## Connect an IDE
 
 Configure a standard LSP client to launch the developer CLI with the following process settings. The exact configuration keys depend on the editor.
@@ -67,7 +96,7 @@ Proposed CLI contract, also available as read-only MCP queries and editor action
 | Command | Minimum useful answer |
 | --- | --- |
 | `kscript context --json` | Toolchain, dialect, project root, entry points, build and test commands, package lock digest, available query schemas |
-| `kscript docs --quickstart` | A compact syntax guide, one runnable app, common mistakes when coming from PHP or Go and links to local examples |
+| `kscript docs --quickstart` | Implemented. A compact syntax guide, one runnable app, common mistakes when coming from PHP or Go, links to examples and the installed libraries |
 | `kscript describe folder.copy --json` | Qualified symbol, receiver, parameters, flags, alternatives, effects, errors, return type and tested snippets |
 | `kscript inspect src/main.kscript --at 8:12 --json` | Inferred type, definitions, references, valid completions and replacement spans for incomplete code |
 | `kscript explain KS_GROUP_CONFLICT --json` | Rule, minimal failing example, corrected alternatives and migration note |

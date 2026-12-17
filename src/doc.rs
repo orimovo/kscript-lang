@@ -26,7 +26,6 @@ pub(crate) struct Entry {
     pub export: bool,
     /// Start of the declaration, after its attributes.
     pub start: usize,
-    pub end: usize,
     /// Doc lines with the offset of each line's text.
     pub lines: Vec<(usize, String)>,
     pub attrs: Vec<Attr>,
@@ -273,7 +272,6 @@ fn members(source: &str, stmt: &Stmt) -> Vec<Entry> {
                     kind: "member",
                     export: true,
                     start: stmt.start + at,
-                    end: stmt.start + at + text.len(),
                     lines: std::mem::take(&mut lines),
                     attrs: std::mem::take(&mut attrs),
                     ..Entry::default()
@@ -294,8 +292,14 @@ pub(crate) fn entries(source: &str, stmts: &[Stmt]) -> Vec<Entry> {
     let mut result = Vec::new();
     let mut from = 0;
     for stmt in stmts {
-        let end = stmt.end.min(source.len());
-        let start = stmt.start.min(source.len());
+        let (start, end) = (stmt.start, stmt.end);
+        if end > source.len()
+            || start > end
+            || !source.is_char_boundary(start)
+            || !source.is_char_boundary(end)
+        {
+            continue;
+        }
         if let Some((name, kind, export)) = declared(stmt)
             && from <= start
         {
@@ -314,7 +318,6 @@ pub(crate) fn entries(source: &str, stmts: &[Stmt]) -> Vec<Entry> {
                 kind,
                 export,
                 start,
-                end,
                 lines,
                 attrs,
                 members,
@@ -420,11 +423,22 @@ fn metadata_of(entry: &Entry) -> Value {
     item
 }
 
+/// Documentation for the declaration that starts at `at`, in the shape
+/// `kscript describe` and the docs command share.
+#[cfg(feature = "docs")]
+pub(crate) fn metadata(source: &str, at: usize) -> Option<Value> {
+    let stmts = syntax::parse_source(source, true).ok()?;
+    let entry = entries(source, &stmts)
+        .into_iter()
+        .find(|e| e.start == at)?;
+    Some(metadata_of(&entry))
+}
+
 /// Per-module documentation for `kscript describe FILE`.
 pub(crate) fn describe(graph: &[Module]) -> Value {
     let mut result = Vec::new();
     for (index, module) in graph.iter().enumerate() {
-        for entry in entries(&module.source, &module.stmts) {
+        for entry in entries(&module.source, module.own_statements()) {
             if !entry.export && entry.attrs.is_empty() && entry.lines.is_empty() {
                 continue;
             }
@@ -439,16 +453,26 @@ pub(crate) fn describe(graph: &[Module]) -> Value {
     json!(result)
 }
 
-/// Markdown for editor hover: deprecation, prose, then the first example.
-pub(crate) fn hover(source: &str, at: usize) -> Option<String> {
-    let stmts = syntax::parse_source(source, true).ok()?;
-    let all = entries(source, &stmts);
-    let entry = all.iter().find_map(|e| {
+/// Every declaration of `source`, parsed once per document.
+pub(crate) fn index(source: &str) -> Vec<Entry> {
+    syntax::parse_source(source, true)
+        .map(|stmts| entries(source, &stmts))
+        .unwrap_or_default()
+}
+
+fn find(all: &[Entry], at: usize) -> Option<&Entry> {
+    all.iter().find_map(|e| {
         e.members
             .iter()
-            .find(|m| m.start <= at && at < m.end)
-            .or((e.start <= at && at < e.end).then_some(e))
-    })?;
+            .find(|m| m.start == at)
+            .or((e.start == at).then_some(e))
+    })
+}
+
+/// Markdown for editor hover: deprecation, prose, then the first example.
+/// Only a declaration that starts at `at` has docs, never a local inside it.
+pub(crate) fn hover_in(all: &[Entry], at: usize) -> Option<String> {
+    let entry = find(all, at)?;
     let doc = parts(entry);
     let mut text = String::new();
     if let Some(a) = attr(entry, "deprecated") {
@@ -472,6 +496,11 @@ pub(crate) fn hover(source: &str, at: usize) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+#[cfg(test)]
+pub(crate) fn hover(source: &str, at: usize) -> Option<String> {
+    hover_in(&index(source), at)
+}
+
 fn attr_example(entry: &Entry) -> Option<&str> {
     entry
         .attrs
@@ -480,17 +509,18 @@ fn attr_example(entry: &Entry) -> Option<&str> {
         .and_then(|a| a.body.as_deref())
 }
 
-/// The documentation of one declaration for a signature help parameter.
-pub(crate) fn parameter_doc(source: &str, at: usize, name: &str) -> Option<String> {
-    let stmts = syntax::parse_source(source, true).ok()?;
-    let entry = entries(source, &stmts)
-        .into_iter()
-        .find(|e| e.start <= at && at < e.end)?;
-    parts(&entry)
+/// The documentation of one parameter, for signature help.
+pub(crate) fn parameter_doc_in(all: &[Entry], at: usize, name: &str) -> Option<String> {
+    parts(find(all, at)?)
         .parameters
         .into_iter()
         .find(|(n, _)| n == name)
         .map(|(_, doc)| doc)
+}
+
+#[cfg(test)]
+pub(crate) fn parameter_doc(source: &str, at: usize, name: &str) -> Option<String> {
+    parameter_doc_in(&index(source), at, name)
 }
 
 fn error(code: &str, message: &str, start: usize, end: usize) -> Value {
@@ -536,7 +566,7 @@ fn resolves_in(name: &str, tail: &[&str], module: &Module) -> bool {
 /// names and links that name nothing.
 pub(crate) fn errors(module: &Module, graph: &[Module]) -> Vec<Value> {
     let mut found = Vec::new();
-    for entry in entries(&module.source, &module.stmts) {
+    for entry in entries(&module.source, module.own_statements()) {
         check_entry(&entry, false, module, graph, &mut found);
         for member in &entry.members {
             check_entry(member, true, module, graph, &mut found);
@@ -669,7 +699,7 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
     let mut flagged: BTreeMap<(usize, String), (&'static str, Option<String>, bool)> =
         BTreeMap::new();
     for (index, module) in graph.iter().enumerate() {
-        for e in entries(&module.source, &module.stmts) {
+        for e in entries(&module.source, module.own_statements()) {
             let method = e.params.first().is_some_and(|p| p == "self");
             if let Some(a) = attr(&e, "deprecated") {
                 let target = a.args.first().map(|x| x.1.clone());
@@ -732,7 +762,7 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
             _ => {}
         }
     });
-    for e in entries(&entry.source, &entry.stmts) {
+    for e in entries(&entry.source, entry.own_statements()) {
         let Some(a) = attr(&e, "throws") else {
             continue;
         };
@@ -774,10 +804,8 @@ pub(crate) struct Example {
     pub start: usize,
 }
 
-pub(crate) fn examples(source: &str) -> Vec<Example> {
-    let Ok(stmts) = syntax::parse_source(source, true) else {
-        return vec![];
-    };
+pub(crate) fn examples(source: &str) -> crate::Result<Vec<Example>> {
+    let stmts = syntax::parse_source(source, true)?;
     let mut result = Vec::new();
     for e in entries(source, &stmts) {
         for a in e.attrs.iter().filter(|a| a.name == "example") {
@@ -789,7 +817,7 @@ pub(crate) fn examples(source: &str) -> Vec<Example> {
             });
         }
     }
-    result
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -816,6 +844,29 @@ mod tests {
     }
 
     #[test]
+    fn locals_never_inherit_docs_and_large_files_stay_linear() {
+        let at = SOURCE.find("route: string").unwrap();
+        assert!(
+            hover(SOURCE, at).is_none(),
+            "a parameter is not the function"
+        );
+        let big: String = (0..3000)
+            .map(|i| format!("/// doc {i}\nexport fn f{i}(): int => 1\n"))
+            .collect();
+        let started = std::time::Instant::now();
+        let all = index(&big);
+        for entry in &all {
+            assert!(hover_in(&all, entry.start).is_some());
+        }
+        assert!(started.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn a_broken_file_reports_its_parse_error_for_examples() {
+        assert!(examples("@example { echo (\n}\nexport fn f(): int => 1\n").is_err());
+    }
+
+    #[test]
     fn plain_comment_runs_still_document_older_exports() {
         let source = "// Old style.\nexport fn f(): int => 1\n";
         let stmts = syntax::parse_source(source, false).unwrap();
@@ -826,7 +877,7 @@ mod tests {
     #[test]
     fn examples_keep_their_titles_and_dedent_the_body() {
         let source = "@example(\"a\") {\n    let x = 1\n    echo x\n}\nexport fn f(): int => 1\n";
-        let found = examples(source);
+        let found = examples(source).unwrap();
         assert_eq!(found[0].title.as_deref(), Some("a"));
         assert_eq!(found[0].body, "let x = 1\necho x");
     }

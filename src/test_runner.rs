@@ -45,7 +45,7 @@ fn discover(path: &Path, depth: usize, budget: &mut usize, files: &mut Vec<PathB
 }
 
 fn has_examples(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|m| m.len() <= 4 * 1024 * 1024)
+    fs::metadata(path).is_ok_and(|m| m.len() <= 1024 * 1024)
         && fs::read_to_string(path).is_ok_and(|text| text.contains("@example"))
 }
 
@@ -81,7 +81,7 @@ fn examples(
         "import \"./{}\" as {alias}\n",
         file.file_name().unwrap_or_default().to_string_lossy()
     );
-    for example in crate::doc::examples(&source) {
+    for example in crate::doc::examples(&source)? {
         let name = match &example.title {
             Some(title) => format!("example:{}:{title}", example.name),
             None => format!("example:{}", example.name),

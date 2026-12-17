@@ -12,6 +12,8 @@ mod navigation;
 mod queries;
 mod sql;
 mod workspace;
+#[cfg(feature = "docs")]
+pub(crate) use analysis::doc_comment;
 pub(crate) use workspace::Workspace;
 
 const HEADER_BYTES: u64 = 8192;

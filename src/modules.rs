@@ -59,6 +59,14 @@ fn test_spelling(path: &Path) -> bool {
 }
 
 impl Module {
+    /// The entry file's own statements, without contract parts, whose
+    /// offsets point into other files.
+    #[cfg(any(feature = "lsp", feature = "testing"))]
+    pub(crate) fn own_statements(&self) -> &[Stmt] {
+        let end = self.part_starts.first().map_or(self.stmts.len(), |p| p.0);
+        &self.stmts[..end.min(self.stmts.len())]
+    }
+
     pub(crate) fn statement_file(&self, index: usize) -> &Path {
         self.part_starts
             .iter()
@@ -271,6 +279,137 @@ pub(crate) fn embedded(source: &str) -> Result<Module> {
 }
 
 use crate::diagnostic as error;
+
+/// Build a package graph from installed catalogue text, without a project,
+/// file paths or grants. Imports resolve only to declared `kscript/*`
+/// dependencies. `analysis` delegates the reviewed adapters' service and
+/// listen interfaces so their callers compile for inspection. Never run an
+/// analysis program.
+#[cfg(feature = "docs")]
+pub(crate) fn catalogue_graph(
+    catalogue: &crate::catalogue::Catalogue,
+    name: &str,
+    analysis: bool,
+) -> Result<Vec<Module>> {
+    let mut modules = Vec::new();
+    let mut seen = BTreeMap::new();
+    // Host primitives never compile in a root module, so an analysis graph
+    // places the library at index 1 beneath an empty importer.
+    if analysis {
+        let mut root = memory("")?;
+        root.imports.insert("library".into(), 1);
+        modules.push(root);
+    }
+    catalogue_visit(catalogue, name, analysis, 0, &mut modules, &mut seen)?;
+    Ok(modules)
+}
+
+#[cfg(feature = "docs")]
+fn catalogue_visit(
+    catalogue: &crate::catalogue::Catalogue,
+    name: &str,
+    analysis: bool,
+    depth: usize,
+    modules: &mut Vec<Module>,
+    seen: &mut BTreeMap<String, Option<usize>>,
+) -> Result<usize> {
+    if let Some(id) = seen.get(name) {
+        return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
+    }
+    if depth > 32 || modules.len() >= 256 {
+        return Err(error(
+            "KS_MODULE_LIMIT",
+            "Too many modules or imports too deeply nested",
+        ));
+    }
+    let (raw, source) = catalogue.package(name)?;
+    let mut manifest: Value = serde_json::from_str(raw).map_err(|_| manifest_error())?;
+    let folder = format!("kscript-{}", &name["kscript/".len()..]);
+    let path = PathBuf::from(format!("{folder}/src/index.kscript"));
+    let mut stmts = syntax::parse_source(source, false).map_err(|e| at(e, &path, None))?;
+    let mut part_starts = Vec::new();
+    #[cfg(feature = "lsp")]
+    let mut part_texts = Vec::new();
+    let names = part_names(&manifest)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if !names.is_empty() {
+        let mut hashes = BTreeMap::new();
+        for part in names {
+            let file = PathBuf::from(format!("{folder}/{part}"));
+            let text = catalogue.file(&format!("{folder}/{part}"))?;
+            let declarations = syntax::parse_source(text, false).map_err(|e| at(e, &file, None))?;
+            if let Some(stmt) = declarations
+                .iter()
+                .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
+            {
+                return Err(at(
+                    error(
+                        "KS_MODULE_BODY",
+                        "Contract files may only declare types, interfaces, enums and constants",
+                    ),
+                    &file,
+                    Some(stmt),
+                ));
+            }
+            hashes.insert(part["src/".len()..].to_owned(), digest(text));
+            part_starts.push((stmts.len(), file.clone()));
+            #[cfg(feature = "lsp")]
+            part_texts.push((file, text.to_owned()));
+            stmts.extend(declarations);
+        }
+        manifest["parts"] = json!(hashes);
+    }
+    let dependencies = manifest["dependencies"]
+        .as_object()
+        .map(|o| o.keys().cloned().collect::<BTreeSet<_>>())
+        .unwrap_or_default();
+    let id = modules.len();
+    seen.insert(name.to_owned(), None);
+    modules.push(Module {
+        path: path.clone(),
+        #[cfg(feature = "lsp")]
+        parts: part_texts,
+        manifest: Some(Rc::new(manifest)),
+        dev: false,
+        source: source.to_owned(),
+        imports: BTreeMap::new(),
+        listed: Vec::new(),
+        stmts: Vec::new(),
+        part_starts,
+        #[cfg(feature = "host")]
+        service_access: analysis,
+        #[cfg(feature = "host")]
+        listen_access: analysis,
+        #[cfg(feature = "host")]
+        grants: Grants::default(),
+    });
+    let mut imports = BTreeMap::new();
+    for stmt in &stmts {
+        if let S::Import { path: spec, alias } = &stmt.kind {
+            let here = |e| at(e, &path, Some(stmt));
+            if imports.contains_key(alias) {
+                return Err(here(error(
+                    "KS_DUPLICATE_IMPORT",
+                    "Repeated import or module alias",
+                )));
+            }
+            if !dependencies.contains(spec) {
+                return Err(here(error(
+                    "KS_IMPORT",
+                    "Catalogue packages import only declared catalogue dependencies",
+                )));
+            }
+            let target = catalogue_visit(catalogue, spec, analysis, depth + 1, modules, seen)?;
+            imports.insert(alias.clone(), target);
+        }
+    }
+    modules[id].imports = imports;
+    modules[id].stmts = stmts;
+    seen.insert(name.to_owned(), Some(id));
+    Ok(id)
+}
 
 fn at(diagnostic: Value, path: &Path, stmt: Option<&Stmt>) -> Value {
     at_span(diagnostic, path, stmt.map(|s| (s.start, s.end)))
@@ -2352,7 +2491,7 @@ mod tests {
         assert_eq!(embedded(source).unwrap_err()["code"], "KS_TEST_ONLY");
         let mut overlay = memory("").unwrap();
         overlay.stmts = syntax::parse(source).unwrap();
-        let error = crate::compiler::compile_export(&overlay, "tool")
+        let error = crate::compiler::compile_export(std::slice::from_ref(&overlay), "tool")
             .err()
             .unwrap();
         assert_eq!(error["code"], "KS_TEST_ONLY");

@@ -8,7 +8,7 @@ Aim to prevent specific failures in ordinary projects. A stronger default is a t
 
 Consider [a checkout application](../examples/shop/main.kscript) that uses a pricing library. The library needs an amount and a quantity. It has no reason to receive the customer's email address, the database or the machine's credentials.
 
-```kscript
+```kscript fragment
 import "acme/pricing" as pricing
 
 let contact: email = "Joan@Example.COM"
@@ -82,7 +82,7 @@ flowchart LR
 
 The checker rejects the first program at the literal. The second passes static analysis and fails during the conversion at runtime. Neither diagnostic needs to print the input.
 
-```kscript
+```kscript fragment
 let address: email = "bad"
 echo address.domain
 ```
@@ -120,7 +120,7 @@ Both general backends check integer addition, subtraction and multiplication, va
 
 The application chooses what data enters a library. The [issue example](../examples/issues/main.kscript) relies on its host to authenticate team membership. The library returns a view only when the caller's team matches. A caller that already holds the raw ticket can still see it. Keep the raw record on the trusted side of a future HTTP handler.
 
-```kscript
+```kscript fragment
 let ticket = issues.create(team: 7, id: 42, author: @Joan, title: "Fix export")
 echo issues.read(ticket, viewerTeam: 9) == null
 ```

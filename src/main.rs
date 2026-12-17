@@ -12,6 +12,10 @@ mod connect;
 mod debug;
 #[cfg(any(feature = "lsp", feature = "testing"))]
 mod doc;
+#[cfg(feature = "docs")]
+mod docs;
+#[cfg(feature = "docs")]
+mod docs_guide;
 mod domain;
 mod editor;
 mod email;
@@ -71,6 +75,8 @@ const COMMANDS: &[&str] = &[
     "update",
     "context",
     "describe",
+    #[cfg(feature = "docs")]
+    "docs",
     "mcp",
     "lsp",
     "debug",
@@ -853,6 +859,23 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             ));
         }
         return formatter(file, json_mode);
+    }
+    #[cfg(feature = "docs")]
+    if let [name, rest @ ..] = args.as_slice() {
+        if name == "docs" {
+            if environment == "prod" && !implicit {
+                return Err(failure("KS_TOOL_ENVIRONMENT"));
+            }
+            return docs::run(rest, json_mode, human);
+        }
+        if let [library] = rest
+            && name == "describe"
+            && library.starts_with("kscript/")
+        {
+            let value = docs::describe(&catalogue::Catalogue::load()?, library)?;
+            terminal::result(&args, &value, human);
+            return Ok(ExitCode::SUCCESS);
+        }
     }
     if args.first().is_some_and(|s| s == "debug") {
         if args.len() != 1 {

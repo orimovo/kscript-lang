@@ -245,3 +245,14 @@ fn control_characters_in_docs_are_dropped() {
     let docs = out["result"]["docs"][0]["docs"].as_str().unwrap();
     assert!(!docs.contains('\u{1b}'));
 }
+
+#[cfg(feature = "testing")]
+#[test]
+fn an_example_file_that_does_not_parse_fails_the_suite() {
+    let dir = Dir::new(&[(
+        "broken.kscript",
+        "@example {\n    echo (\n}\nexport fn f(): int => 1\n",
+    )]);
+    let out = dir.run(&["test"], "broken.kscript");
+    assert_eq!(out["result"]["failed"], 1, "{out}");
+}

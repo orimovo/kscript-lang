@@ -113,6 +113,7 @@ pub(super) struct Analysis<'a> {
     contracts: HashMap<String, Rc<Contract<'a>>>,
     pub doc: &'a Document,
     pub source: &'a str,
+    pub docs: Vec<crate::doc::Entry>,
     pub tokens: Vec<(usize, &'a str)>,
     pub symbols: Vec<Symbol>,
     pub uses: Vec<Usage>,
@@ -133,7 +134,7 @@ pub(super) struct Analysis<'a> {
     parent: Option<usize>,
 }
 
-fn docs(source: &str, at: usize) -> String {
+pub(crate) fn doc_comment(source: &str, at: usize) -> String {
     let prefix = &source[..at];
     let mut lines: Vec<_> = prefix
         .lines()
@@ -196,6 +197,7 @@ impl<'a> Analysis<'a> {
             utf16_prefix,
             doc,
             source,
+            docs: crate::doc::index(source),
             lines: starts(source).collect(),
             tokens: syntax::editor_tokens(source).collect(),
             symbols: vec![],
@@ -307,8 +309,8 @@ impl<'a> Analysis<'a> {
             docs: if kind == "parameter" {
                 String::new()
             } else {
-                crate::doc::hover(self.source, span.start)
-                    .unwrap_or_else(|| docs(self.source, span.start))
+                crate::doc::hover_in(&self.docs, span.start)
+                    .unwrap_or_else(|| doc_comment(self.source, span.start))
             },
             visible: span.clone(),
             parent: self.parent,
