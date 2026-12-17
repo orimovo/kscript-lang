@@ -212,3 +212,83 @@ fn examples_in_a_library_never_write_beside_the_source() {
     assert_eq!(out["result"]["passed"], 1, "{out}");
     assert_eq!(fs::read_dir(&src).unwrap().count(), before);
 }
+
+fn only(out: &Value) -> &Value {
+    &out["result"]["cases"][0]["diagnostic"]
+}
+
+#[test]
+fn a_relative_import_cannot_reach_loose_files_in_the_project() {
+    let project = project(
+        "@example {\n    import \"../../app/helper.kscript\" as helper\n    assert(helper.five() == 5)\n}",
+    );
+    fs::create_dir_all(project.0.join("app")).unwrap();
+    fs::write(
+        project.0.join("app/helper.kscript"),
+        "export fn five(): int => 5\n",
+    )
+    .unwrap();
+    let out = project.examples("lib");
+    assert_eq!(out["result"]["failed"], 1, "{out}");
+    assert!(
+        only(&out)["code"]
+            .as_str()
+            .unwrap()
+            .starts_with("KS_IMPORT"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_project_that_lists_a_different_copy_of_the_package_is_not_its_environment() {
+    let project = project("@example {\n    assert(lib.two() == 2)\n}");
+    fs::create_dir_all(project.0.join("copy/src")).unwrap();
+    fs::copy(
+        project.0.join("lib/kscript.json"),
+        project.0.join("copy/kscript.json"),
+    )
+    .unwrap();
+    fs::copy(
+        project.0.join("lib/src/index.kscript"),
+        project.0.join("copy/src/index.kscript"),
+    )
+    .unwrap();
+    fs::write(
+        project.0.join("kscript.json"),
+        r#"{"schemaVersion":1,"dependencies":{"acme/base":{"path":"base"},"acme/lib":{"path":"copy"}}}"#,
+    )
+    .unwrap();
+    let out = project.examples("lib");
+    assert_eq!(out["result"]["failed"], 1, "{out}");
+    assert_eq!(only(&out)["code"], "KS_IMPORT", "{out}");
+}
+
+#[test]
+fn a_library_manifest_above_a_package_is_not_a_project() {
+    let project = project("@example {\n    assert(lib.two() == 2)\n}");
+    fs::write(project.0.join("kscript.json"), library("acme/root", "")).unwrap();
+    let out = project.examples("lib");
+    assert_eq!(out["result"]["failed"], 1, "{out}");
+    assert_eq!(only(&out)["code"], "KS_IMPORT", "{out}");
+}
+
+#[test]
+fn a_package_declaring_too_many_dependencies_is_refused() {
+    let many: Vec<String> = (0..70)
+        .map(|n| format!(r#""acme/d{n}":{{"shared":true}}"#))
+        .collect();
+    let project = Project::new(
+        ENVIRONMENT,
+        &[
+            ("base", library("acme/base", ""), BASE),
+            (
+                "lib",
+                library("acme/lib", &many.join(",")),
+                &lib("@example {\n    assert(lib.two() == 2)\n}"),
+            ),
+        ],
+    );
+    let out = project.examples("lib");
+    assert_eq!(out["result"]["failed"], 1, "{out}");
+    assert_eq!(only(&out)["code"], "KS_MODULE_LIMIT", "{out}");
+}

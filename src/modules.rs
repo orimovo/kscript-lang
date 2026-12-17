@@ -1709,13 +1709,27 @@ pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
     let root = dir.canonicalize().map_err(|_| input())?;
     let entry = root.join(".example.test.kscript");
     let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
-    let app = Rc::new(match example_environment(&root, &entry)? {
-        Some(app) => app,
-        None => Package::load(root, None, entry)?,
-    });
-    let mut graph = Graph::new(&app, app.selection(false)?, true, Some(stmts));
+    let (app, omit, owner) = match example_environment(&root, &entry)? {
+        Some((app, omit, owner)) => (Rc::new(app), omit, Some(owner)),
+        None => {
+            let app = Rc::new(Package::load(root, None, entry)?);
+            let omit = app.selection(false)?;
+            (app, omit, None)
+        }
+    };
+    let mut graph = Graph::new(&app, omit, true, Some(stmts));
     graph.text = Some(source.to_owned());
     graph.visit(&app, app.entry.clone(), 0)?;
+    // The project root is only where dependencies are found. Relative
+    // imports stay inside the package under test or a dependency package.
+    if let Some(owner) = owner {
+        let inside = |path: &Path| {
+            path.starts_with(&owner) || graph.packages.values().any(|p| path.starts_with(&p.root))
+        };
+        if !graph.modules.iter().all(|m| inside(&m.path)) {
+            return Err(denied());
+        }
+    }
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
 }
@@ -1751,13 +1765,18 @@ fn example_owner(dir: &Path) -> Result<Option<(PathBuf, Value, PathBuf)>> {
     else {
         return Ok(None);
     };
+    // A library cannot be the environment of another.
+    let text = read(&project.join(MANIFEST), &mut (64 * 1024))?;
+    if serde_json::from_str::<Value>(&text).is_ok_and(|m| m["kind"] == "library") {
+        return Ok(None);
+    }
     Ok(Some((owner.to_owned(), manifest, project.to_owned())))
 }
 
 #[cfg(feature = "testing")]
-fn example_environment(dir: &Path, entry: &Path) -> Result<Option<Package>> {
+fn example_environment(dir: &Path, entry: &Path) -> Result<Option<(Package, Labels, PathBuf)>> {
     const LIMIT: usize = 64;
-    let Some((_, manifest, project)) = example_owner(dir)? else {
+    let Some((owner, manifest, project)) = example_owner(dir)? else {
         return Ok(None);
     };
     let declared = |value: &Value| -> Vec<String> {
@@ -1767,8 +1786,23 @@ fn example_environment(dir: &Path, entry: &Path) -> Result<Option<Package>> {
             .unwrap_or_default()
     };
     let mut allowed: BTreeSet<String> = declared(&manifest).into_iter().collect();
-    allowed.extend(manifest["name"].as_str().map(str::to_owned));
+    if allowed.len() >= LIMIT {
+        return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
+    }
+    let own = manifest["name"].as_str().map(str::to_owned);
+    allowed.extend(own.clone());
     let mut app = Package::load(project, None, entry.to_owned())?;
+    // The project must list this very package. Otherwise it is not the
+    // environment of this package.
+    let listed = own
+        .as_deref()
+        .and_then(|id| app.dependencies.get(id))
+        .and_then(|d| d.path.as_deref())
+        .and_then(|path| resolve_path(&app, &app.root, path, true).ok());
+    if listed.as_deref() != Some(owner.as_path()) {
+        return Ok(None);
+    }
+    let omit = app.selection(false)?;
     let mut work: Vec<String> = allowed.iter().cloned().collect();
     while let Some(id) = work.pop() {
         let Some(path) = app.dependencies.get(&id).and_then(|d| d.path.as_deref()) else {
@@ -1786,7 +1820,7 @@ fn example_environment(dir: &Path, entry: &Path) -> Result<Option<Package>> {
         }
     }
     app.dependencies.retain(|id, _| allowed.contains(id));
-    Ok(Some(app))
+    Ok(Some((app, omit, owner)))
 }
 
 /// The name a consumer imports `file` by, when it is the main export of a
