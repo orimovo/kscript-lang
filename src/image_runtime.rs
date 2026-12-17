@@ -97,6 +97,11 @@ impl Input {
                 fold: u8::try_from(r.usize()?)
                     .ok()
                     .filter(|f| f & 6 != 6 && *f < 8)?,
+                pattern: if r.bool()? {
+                    Some(Box::new(refinement::Pat::new(r.text()?).ok()?))
+                } else {
+                    None
+                },
                 numbers: r.list(Self::i64)?,
                 text: r.list(|r| Some(r.text()?.to_owned()))?,
                 variants: r.list(|r| Some(r.text()?.to_owned()))?,
