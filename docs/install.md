@@ -4,8 +4,6 @@
 
 The [POSIX bootstrap](../install.sh) and [Windows bootstrap](../install.ps1) select a prebuilt native installer for your operating system, CPU and profile. The [installer](../tools/setup.rs) contains its executables. It can run offline with an empty PATH. It needs no external language runtime or build tools. The [publisher](../tools/dist.py) builds the installers in CI.
 
-The project creation examples below require the main-branch CLI. Published 0.2.0 builds predate `make app` and `make lib`.
-
 ## Install the CLI
 
 Choose a [prebuilt release](https://github.com/orimovo/kscript-lang/releases) for Linux, macOS or Windows on x64 or ARM64. The commands below detect the platform, verify the native installer and install KScript with its VS Code extension. VS Code must already be installed. No Python, npm, Git or Rust is needed to install or run scripts.
@@ -26,26 +24,22 @@ Omit `--developer` or `-Developer` to skip editor setup. Both developer options 
 
 Run `kscript help` for examples and `kscript help lib` to inspect package options. Interactive output is formatted for the terminal. Use `--json` as the final argument for tooling. Protocol traffic and build sessions keep their own framing.
 
-The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `v0.2.0` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
+The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `vX.Y.Z` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
 
 The POSIX bootstrap can also run from a local file with curl or wget and a system SHA-256 tool. Windows uses PowerShell and system libraries. For a machine without these utilities, download and verify the appropriate `kscript-setup-OS-CPU-PROFILE` file on a trusted machine, transfer it and run it directly. Windows files end in `.exe`. On Unix mark the file executable using `chmod +x`. The Linux x64 production CLI and its native installer use static musl. The developer CLI and Linux ARM64 packages use glibc. The OS and CPU must match.
 
 The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override it. Default installs persist the bin directory in the zsh, Bash, sh or fish startup configuration or in the Windows user PATH. Open a new terminal. A child process cannot update an existing POSIX shell, so use the printed activation command for that shell. Custom roots and `--no-modify-path` or `-NoModifyPath` skip persistent edits. The installer verifies the staged version and profile before replacing its managed bin directory. It preserves unrelated configuration, rejects linked or unmanaged bin directories and restores the prior installation on a failed promotion. Stop busy executables before upgrading on Windows.
 
-## Install the preview toolkit
+## Pin a release and library catalogue
 
-Use these commands to install [KScript 0.2.0](https://github.com/orimovo/kscript-lang/releases/tag/v0.2.0) with the same [library catalogue](https://github.com/orimovo/kscript-libraries/releases/tag/catalog%2F25.1) that ships in its developer archive. This selects all 43 packages, including prerelease packages, and IDE 0.4.1. The ordinary online command uses the stable catalogue. At release time that was catalogue 15.1 with IDE 0.2.0.
-
-**Linux and macOS**
+The default commands install the latest stable libraries. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/v0.2.0/install.sh | sh -s -- --developer --libraries-tag catalog/25.1
+curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/vX.Y.Z/install.sh | sh -s -- --developer --libraries-tag catalog/N.M
 ```
 
-**Windows PowerShell**
-
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/v0.2.0/install.ps1))) -Developer -LibrariesTag catalog/25.1
+& ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/vX.Y.Z/install.ps1))) -Developer -LibrariesTag catalog/N.M
 ```
 
 Omit the developer flag to skip VS Code setup. The CLI still installs the catalogue and extension file for [FlowIDE](#flowide-desktop).
@@ -76,7 +70,7 @@ The extension uses the executable under `~/.kscript/bin` by default. For a custo
 
 ## Update KScript
 
-Run `kscript update` for either managed profile. The updater detects a developer installation automatically. Use `kscript --version` to confirm the installed version. **Preview 0.1.5 predates the update command.** To move from 0.1.5 to 0.2.0 or later, rerun the online installer once with your original profile and root. Use `kscript ide install` to refresh the VS Code extension separately.
+Run `kscript update` for either managed profile. The updater detects a developer installation automatically. Use `kscript --version` to confirm the installed version. A release without the command needs the online installer rerun once with your original profile and root. Use `kscript ide install` to refresh the VS Code extension separately.
 
 On Linux the updater uses curl and sha256sum. On macOS it uses curl and shasum. Windows uses Windows PowerShell. The updater reads the release version selected by the online installer and checks the downloaded native setup against that release’s SHA-256 manifest. It keeps the install location and profile. It skips downgrades and leaves project dependencies and locks alone. Updating a CLI does not update extensions already installed in an editor. To change profiles or select another library catalogue, rerun the installer with the desired options.
 

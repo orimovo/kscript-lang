@@ -1,6 +1,6 @@
 # Start a project and generate code
 
-These examples use the native developer CLI on the main branch. Preview 0.1.5 supports the original application and web starters. The additional starters, automatic entry function and generators require a newer build.
+These examples use the developer CLI. A project's entry is `main` in `kscript.json`, else `main.kscript`.
 
 ## Choose a project
 
