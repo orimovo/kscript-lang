@@ -803,3 +803,20 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 **Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). Rule data would add about 1,920.
 
 **Errors.** A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key stays 409. The storage service reports the constraint kind and column only, never SQL text.
+
+## F20 records, composition, generics and typed ORM results
+
+**Decision, 17 December (user): implement all.** One record keyword (`interface`), `with [A, B]` composition, generics, `is`, derived types and ORM results typed by model. Design note: `f20-design.md` in the shared notes. This change is phase 1.
+
+| Piece | Status |
+| --- | --- |
+| `interface` with fields, optional fields, defaults, methods, constructor and shared `catch` | ✅ phase 1a. `type Name { }` and `class Name { }` are `KS_RENAMED` |
+| `interface X with [A, B]` composition across modules, method dispatch, completion | ✅ phase 1b. `this` has the declaring interface's type (see below) |
+| `model User(…) with [Authable]` (trait fields become columns through `field()`) | ❌ phase 1c, not started |
+| Generics, `list<T>`, `is`, derived types (`with [User] { omit }`), typed ORM verbs | ❌ later phases |
+
+**Deviation from the design note.** Composed methods are called where they are declared instead of copied into the composing type. Their bodies then compile in their own module with their own imports, and no code crosses a module boundary. The cost is that `this` inside a trait method is the trait type, so `this->set(…)` does not return the composing type. Copying would need type-checking bodies against a type the trait module cannot name.
+
+**Contract files.** A contract file may declare only types. The generated constructor (returns its parameters, literal defaults) is accepted. Methods are code and stay `KS_MODULE_BODY`.
+
+**Size.** Production musl CLI (`--release --no-default-features`): base `9d9c8da` 2,093,768. Phase 1a +1,824 bytes. Phase 1b measured below in PROGRESS.md. Main moved to 2,101,128 with F21a, which is already over the 2,100,000 budget before F20.
