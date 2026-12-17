@@ -103,6 +103,11 @@ struct Contract<'a> {
     // Lazy guards of the enclosing groups, outermost first. Each holds the
     // guard hook and the application expression the hook never receives.
     guards: Vec<(usize, Arg, Vec<Arg>)>,
+    // Models a leaf's guards bind, as (parameter, record, slot). The first
+    // guard binds, later guards and the handler reuse that record.
+    shared: Vec<(String, String, usize)>,
+    // One past the highest shared slot, cleared where the exits land.
+    top: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -254,6 +259,8 @@ impl Compiler<'_, '_> {
             selection: None,
             exits: vec![],
             guards: vec![],
+            shared: vec![],
+            top: 0,
         };
         let mut declared = HashSet::new();
         let mut methods = HashSet::new();
@@ -342,6 +349,7 @@ impl Compiler<'_, '_> {
             for i in contract.exits {
                 self.patch(i)
             }
+            self.live = self.live.max(contract.top);
             self.clear_from(s.slot);
             self.live = s.slot;
             return Ok(self.cx.resolve(
@@ -699,6 +707,26 @@ impl Compiler<'_, '_> {
                 "Lazy guards require a selection block",
             ));
         }
+        if selection {
+            self.selection_hooks(c, member)?;
+        }
+        // F16: one shared slot per model the guards bind, null until bound.
+        let base = self.live;
+        let mut checks: Vec<Expr> = c.guards.iter().map(|(_, a, _)| a.value.clone()).collect();
+        for m in &child.modifiers {
+            self.at = (m.start, m.start + m.name.len());
+            if self.is_guard(c, &m.name)
+                && let Some(check) = m.args.first()
+            {
+                checks.push(check.value.clone());
+            }
+        }
+        for (name, record) in self.guard_models(&checks) {
+            let slot = self.slot()?;
+            c.shared.push((name, record, slot));
+        }
+        c.top = c.top.max(self.live);
+        self.clear_from(base);
         for (hook, arg, rest) in c.guards.clone() {
             self.lazy_guard(c, hook, &arg.value, &rest)?;
         }
@@ -744,6 +772,55 @@ impl Compiler<'_, '_> {
                 "This block requires a handler body",
             ));
         }
+        let s = c.selection.unwrap();
+        self.emit(Op::Store(s.slot));
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Call(s.test, s.one));
+        let next = self.emit(Op::BranchFalse(0));
+        self.emit(Op::Load(s.slot));
+        let value = self
+            .cx
+            .resolve(c.owner, &self.cx.functions[s.hit - 1].1.params[1].ty);
+        let first = self.live;
+        let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
+        let open = s.text.is_some();
+        let hook = if let Some(target) = reference {
+            self.handler_reference(c, target, &value, s)?
+        } else {
+            self.handler_hook(child.body.as_ref().unwrap(), value, open)?
+        };
+        self.at = member;
+        if guard.is_some() {
+            self.emit(Op::Unguard);
+        }
+        let id = match (hook, s.text) {
+            (Hook::Text, Some(text)) => text,
+            _ => s.hit,
+        };
+        self.emit(Op::Call(id, s.two));
+        c.exits.push(self.emit(Op::Jump(0)));
+        // The guard restores the stack to [self] and pushes the failure.
+        // Fatal codes never reach it, as for catch.
+        if let (Some(guard), Some(fail)) = (guard, s.fail) {
+            self.patch(guard);
+            if first < self.body.slots {
+                self.emit(Op::Clear(first, self.body.slots));
+            }
+            self.emit(Op::Call(fail, s.two));
+            c.exits.push(self.emit(Op::Jump(0)));
+        }
+        self.patch(next);
+        self.clear_from(base);
+        self.live = base;
+        c.shared.clear();
+        self.emit(Op::Load(s.slot));
+        Ok(())
+    }
+
+    /// Check the selection hooks once per block and reserve its state slot,
+    /// before any guard so the guards' shared slots sit above it.
+    fn selection_hooks(&mut self, c: &mut Contract, member: (usize, usize)) -> Result<()> {
+        self.at = member;
         if c.selection.is_none() {
             let test = self.fixed_hook(c, "matches", 1)?;
             let hit = self.fixed_hook(c, "handle", 2)?;
@@ -795,46 +872,33 @@ impl Compiler<'_, '_> {
                 two: self.layout(vec![0, 1]),
             });
         }
-        let s = c.selection.unwrap();
-        self.emit(Op::Store(s.slot));
-        self.emit(Op::Load(s.slot));
-        self.emit(Op::Call(s.test, s.one));
-        let next = self.emit(Op::BranchFalse(0));
-        self.emit(Op::Load(s.slot));
-        let value = self
-            .cx
-            .resolve(c.owner, &self.cx.functions[s.hit - 1].1.params[1].ty);
-        let first = self.live;
-        let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
-        let open = s.text.is_some();
-        let hook = if let Some(target) = reference {
-            self.handler_reference(c, target, &value, s)?
-        } else {
-            self.handler_hook(child.body.as_ref().unwrap(), value, open)?
-        };
-        self.at = member;
-        if guard.is_some() {
-            self.emit(Op::Unguard);
-        }
-        let id = match (hook, s.text) {
-            (Hook::Text, Some(text)) => text,
-            _ => s.hit,
-        };
-        self.emit(Op::Call(id, s.two));
-        c.exits.push(self.emit(Op::Jump(0)));
-        // The guard restores the stack to [self] and pushes the failure.
-        // Fatal codes never reach it, as for catch.
-        if let (Some(guard), Some(fail)) = (guard, s.fail) {
-            self.patch(guard);
-            if first < self.body.slots {
-                self.emit(Op::Clear(first, self.body.slots));
-            }
-            self.emit(Op::Call(fail, s.two));
-            c.exits.push(self.emit(Op::Jump(0)));
-        }
-        self.patch(next);
-        self.emit(Op::Load(s.slot));
         Ok(())
+    }
+
+    /// The model parameters of the declared guard functions, by name. A name
+    /// bound to two different models is never shared.
+    fn guard_models(&self, checks: &[Expr]) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = vec![];
+        let mut clash = vec![];
+        for check in checks {
+            let Some((owner, id)) = self.declared_function(check) else {
+                continue;
+            };
+            for p in self.cx.functions[id - 1].1.params.iter().skip(1) {
+                let ty = self.cx.resolve(owner, &p.ty);
+                let base = ty.trim_end_matches('?');
+                if rule_id(base).and_then(|id| self.record_model(id)).is_none() {
+                    continue;
+                }
+                match out.iter().find(|(n, _)| n == &p.name) {
+                    Some((_, r)) if r != base => clash.push(p.name.clone()),
+                    Some(_) => {}
+                    None => out.push((p.name.clone(), base.to_string())),
+                }
+            }
+        }
+        out.retain(|(n, _)| !clash.contains(n));
+        out
     }
 
     fn is_guard(&self, c: &Contract, name: &str) -> bool {
@@ -1116,6 +1180,18 @@ impl Compiler<'_, '_> {
                 Some((module, _)) => Some(self.model_binder(module, base, target)?),
                 None => None,
             };
+            // A record an earlier guard bound for this leaf answers again,
+            // so guards and handler act on one record and bind runs once.
+            let shared = model.as_ref().and_then(|_| {
+                c.shared
+                    .iter()
+                    .find(|(n, r, _)| n == &p.name && r == base)
+                    .map(|s| s.2)
+            });
+            let reuse = shared.map(|sh| {
+                self.emit(Op::Load(sh));
+                self.emit(Op::KeepValue(0))
+            });
             let nullable = p.optional && p.default.is_none() || ty.ends_with('?');
             let hidden = format!("#{}", p.name);
             let slot = self.declare(
@@ -1168,7 +1244,14 @@ impl Compiler<'_, '_> {
             c.exits.push(self.emit(Op::Jump(0)));
             self.patch(valid);
             self.patch(stored);
+            if let Some(reuse) = reuse {
+                self.patch(reuse);
+            }
             self.emit(Op::Store(slot));
+            if let Some(sh) = shared {
+                self.emit(Op::Load(slot));
+                self.emit(Op::Store(sh));
+            }
             args.push(Arg {
                 label: Some(p.name.clone()),
                 start: target.start,
