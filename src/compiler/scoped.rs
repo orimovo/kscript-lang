@@ -35,9 +35,11 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
             child.name.as_str(),
             "block" | "matches" | "finish" | "handle" | "context" | "field" | "fail"
         )
-        && !["leave", "modify", "optional", "required", "matches"]
-            .iter()
-            .any(|prefix| scope_member(&child.name, prefix).is_some())
+        && ![
+            "leave", "modify", "guard", "optional", "required", "matches",
+        ]
+        .iter()
+        .any(|prefix| scope_member(&child.name, prefix).is_some())
 }
 
 pub(crate) fn scope_hook(block: &Function, child: &Function) -> bool {
@@ -89,6 +91,9 @@ struct Contract<'a> {
     state: String,
     selection: Option<Selection>,
     exits: Vec<usize>,
+    // Lazy guards of the enclosing groups, outermost first. Each holds the
+    // guard hook and the application expression the hook never receives.
+    guards: Vec<(usize, Arg)>,
 }
 
 #[derive(Clone, Copy)]
@@ -210,6 +215,7 @@ impl Compiler<'_, '_> {
             state,
             selection: None,
             exits: vec![],
+            guards: vec![],
         };
         let mut declared = HashSet::new();
         let mut methods = HashSet::new();
@@ -473,7 +479,33 @@ impl Compiler<'_, '_> {
         let leave = hook_name("leave", &child.name, member)?;
         let group = self.exported(c.owner, &leave);
         let selection = self.exported(c.owner, "matches");
+        // A group label naming a guard hook, such as `use:`, is a lazy guard
+        // for every leaf inside. The group hook itself never sees it.
+        let mut lazy = vec![];
+        let filtered: Vec<Arg>;
         let mut args = child.args.as_slice();
+        if group {
+            let params = &self.cx.functions[id - 1].1.params;
+            let mut kept = vec![];
+            for arg in args {
+                let hook = match &arg.label {
+                    Some(label) if !params.iter().any(|p| &p.name == label) => {
+                        let name = hook_name("guard", label, (arg.start, arg.end))?;
+                        self.exported(c.owner, &name).then_some(name)
+                    }
+                    _ => None,
+                };
+                match hook {
+                    Some(name) => {
+                        self.at = (arg.start, arg.end);
+                        lazy.push((self.guard_hook(c, &name)?, arg.clone()));
+                    }
+                    None => kept.push(arg.clone()),
+                }
+            }
+            filtered = kept;
+            args = &filtered;
+        }
         let mut reference = None;
         if selection
             && !group
@@ -495,6 +527,8 @@ impl Compiler<'_, '_> {
                 ));
             }
             let end = self.fixed_hook(c, &leave, 1)?;
+            let depth = c.guards.len();
+            c.guards.extend(lazy);
             if !scope_hook(c.block, self.cx.functions[end - 1].1) {
                 return Err(err(
                     "KS_SIGNATURE",
@@ -520,12 +554,40 @@ impl Compiler<'_, '_> {
             } else {
                 return Err(err("KS_SIGNATURE", member, "Group requires children"));
             }
+            c.guards.truncate(depth);
             self.at = member;
             self.bind_call(c.owner, end, &[], Some((&c.state, c.alias)))?;
             return Ok(());
         }
+        if !c.guards.is_empty() || child.modifiers.iter().any(|m| self.is_guard(c, &m.name)) {
+            if !selection {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    member,
+                    "Lazy guards require a selection block",
+                ));
+            }
+        }
+        for (hook, arg) in c.guards.clone() {
+            self.lazy_guard(c, hook, &arg.value, &[])?;
+        }
         for m in &child.modifiers {
             self.at = (m.start, m.start + m.name.len());
+            if self.is_guard(c, &m.name) {
+                let hook = self.guard_hook(c, &hook_name("guard", &m.name, self.at)?)?;
+                let Some((check, rest)) = m.args.split_first() else {
+                    return Err(err("KS_MISSING", self.at, "Expected a guard function"));
+                };
+                if check.label.is_some() {
+                    return Err(err(
+                        "KS_LABEL",
+                        (check.start, check.end),
+                        "Pass the guard function first",
+                    ));
+                }
+                self.lazy_guard(c, hook, &check.value, rest)?;
+                continue;
+            }
             let id =
                 self.scoped_export(c.owner, &hook_name("modify", &m.name, self.at)?, self.at)?;
             if !scope_hook(c.block, self.cx.functions[id - 1].1) {
@@ -624,6 +686,95 @@ impl Compiler<'_, '_> {
         }
         self.patch(next);
         self.emit(Op::Load(s.slot));
+        Ok(())
+    }
+
+    fn is_guard(&self, c: &Contract, name: &str) -> bool {
+        hook_name("guard", name, self.at).is_ok_and(|hook| self.exported(c.owner, &hook))
+    }
+
+    // A guard hook takes the scope, the guard's `bool` decision and any
+    // eager options such as a failure status.
+    fn guard_hook(&self, c: &Contract, name: &str) -> Result<usize> {
+        let id = self.scoped_export(c.owner, name, self.at)?;
+        let f = self.cx.functions[id - 1].1;
+        let modify = format!("modify{}", &name["guard".len()..]);
+        if !scope_hook(c.block, f)
+            || f.params.get(1).is_none_or(|p| {
+                p.ty != "bool" || p.optional || p.group.is_some() || p.default.is_some()
+            })
+            || self.exported(c.owner, &modify)
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                &format!("Invalid guard hook {name}"),
+            ));
+        }
+        Ok(id)
+    }
+
+    // Call the guard in the application, only once `matches` holds. The
+    // library receives the decision, never the function, so it needs no
+    // delegation that the guard uses. An earlier rejection skips later guards.
+    fn lazy_guard(&mut self, c: &Contract, hook: usize, check: &Expr, rest: &[Arg]) -> Result<()> {
+        let test = self.fixed_hook(c, "matches", 1)?;
+        let context = self.fixed_hook(c, "context", 1)?;
+        if self.cx.functions[test - 1].1.result.as_deref() != Some("bool") {
+            return Err(err("KS_SIGNATURE", self.at, "Expected matches(self): bool"));
+        }
+        let ty = self.cx.resolve(
+            c.owner,
+            self.cx.functions[context - 1].1.result.as_deref().unwrap(),
+        );
+        let one = self.layout(vec![0]);
+        let first = self.live;
+        self.scopes.push(HashMap::new());
+        let state = self.declare("#scope", c.state.clone(), true)?;
+        self.emit(Op::Store(state));
+        self.emit(Op::Load(state));
+        self.emit(Op::Call(test, one));
+        let skip = self.emit(Op::BranchFalse(0));
+        self.emit(Op::Load(state));
+        self.emit(Op::Call(context, one));
+        let ctx = self.declare("#context", ty, false)?;
+        self.emit(Op::Store(ctx));
+        let at = span(check);
+        let name = |n: &str| Arg {
+            label: None,
+            start: at.0,
+            end: at.1,
+            value: Expr {
+                kind: E::Name(n.into()),
+                start: at.0,
+                end: at.1,
+            },
+        };
+        self.at = at;
+        let actual = self.call(check, &[name("#context")]).map_err(|e| {
+            if e["code"] == "KS_CALL" {
+                err(
+                    "KS_ARGUMENT",
+                    at,
+                    "Expected a guard function such as fn(ctx) => …",
+                )
+            } else {
+                e
+            }
+        })?;
+        self.cast(&actual, "bool", None)?;
+        let allowed = self.declare("#allowed", "bool".into(), false)?;
+        self.emit(Op::Store(allowed));
+        self.emit(Op::Load(state));
+        let mut args = vec![name("#allowed")];
+        args.extend(rest.iter().cloned());
+        self.bind_call(c.owner, hook, &args, Some((&c.state, c.alias)))?;
+        self.emit(Op::Store(state));
+        self.patch(skip);
+        self.emit(Op::Load(state));
+        self.pop_scope();
+        self.clear_from(first);
+        self.live = first;
         Ok(())
     }
 

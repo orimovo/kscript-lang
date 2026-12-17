@@ -89,6 +89,8 @@ impl<'a> Contract<'a> {
                 result.groups.insert(name);
             } else if let Some(name) = compiler::scope_member(export, "modify") {
                 result.modifiers.insert(name, export);
+            } else if let Some(name) = compiler::scope_member(export, "guard") {
+                result.modifiers.insert(name, export);
             }
         }
         Some(result)
