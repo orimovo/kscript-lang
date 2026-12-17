@@ -95,53 +95,49 @@ fn runtime_source(source: &str) -> &str {
     }
 }
 
-// Inverse of `pack` in build.rs.
-fn unpack(mut packed: &[u8], capacity: usize) -> String {
-    let mut source = Vec::with_capacity(capacity);
-    while let Some((&byte, rest)) = packed.split_first() {
-        packed = rest;
-        if byte == 0xff {
-            let start = source.len() - usize::from(u16::from_le_bytes([rest[1], rest[2]]));
-            source.extend_from_within(start..start + usize::from(rest[0]));
-            packed = &rest[3..];
-        } else {
-            source.push(byte);
-        }
-    }
-    String::from_utf8(source).expect("compiler-owned runtime source")
-}
-
-fn values_source() -> String {
-    unpack(
-        include_bytes!(concat!(env!("OUT_DIR"), "/values.pack")),
-        include_str!("values.rs").len(),
-    )
+// Inverse of `pack` in build.rs: `values`, then the six other runtime sources.
+fn packed_sources() -> Vec<String> {
+    let bytes =
+        crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")));
+    String::from_utf8(bytes)
+        .expect("compiler-owned runtime source")
+        .split('\0')
+        .map(str::to_owned)
+        .collect()
 }
 
 #[test]
-fn standalone_values_source_is_byte_exact() {
-    assert_eq!(values_source(), include_str!("values.rs"));
+fn standalone_runtime_sources_match_the_stripped_files() {
+    let packed = packed_sources();
+    for (packed, file) in packed.iter().zip([
+        include_str!("values.rs"),
+        include_str!("domain.rs"),
+        include_str!("version.rs"),
+        include_str!("email.rs"),
+        include_str!("gc.rs"),
+        include_str!("refinement.rs"),
+        include_str!("runtime.rs"),
+    ]) {
+        assert_eq!(*packed, crate::pack_codec::strip(file));
+    }
+    assert_eq!(packed.len(), 7);
 }
 
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
         "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
     );
-    let values = values_source();
-    let packed = unpack(
-        include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")),
-        1 << 16,
-    );
-    let [domain, version, email, gc, refinement, runtime] =
-        <[&str; 6]>::try_from(packed.split('\0').collect::<Vec<_>>())
-            .expect("six packed runtime sources");
+    let packed = packed_sources();
+    let [values, domain, version, email, gc, refinement, runtime] =
+        <[&str; 7]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+            .expect("seven packed runtime sources");
     for (name, code) in [
         ("domain", domain),
         ("version", version),
         ("email", email),
         ("gc", gc),
         ("refinement", refinement),
-        ("values", runtime_source(&values)),
+        ("values", runtime_source(values)),
         ("runtime", runtime),
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
