@@ -1332,6 +1332,9 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
 /// `environment local(default) { run(as: site) }`. Rewrite it to the
 /// equivalent private builder, `fn build(state: S) => state->run(as: site)`,
 /// so discovery, inheritance and planning stay unchanged.
+/// A step argument `to: alias(...)`, where the directly imported alias exports
+/// `destination(setup: ...)`, receives the state so far:
+/// `let #to0 = state->run(...); return #to0->deploy(to: alias.destination(setup: #to0, ...))`.
 fn link_builders(graph: &mut [Module]) -> Result<()> {
     let Some((entry, libraries)) = graph.split_first_mut() else {
         return Ok(());
@@ -1399,7 +1402,18 @@ fn listed_builder(
     };
     let (default, parent) = builder_header(&args[1..])?;
     let state = "#state";
-    let chain = builder_steps(children, state, value.start, value.end)?;
+    let hook = |alias: &str| {
+        imports
+            .get(alias)
+            .and_then(|&owner| libraries.get(owner.checked_sub(1)?))
+            .is_some_and(destination_hook)
+    };
+    let (mut body, chain) = builder_steps(children, state, value.start, value.end, &hook)?;
+    body.push(Stmt {
+        start: value.start,
+        end: value.end,
+        kind: S::Return(Some(chain)),
+    });
     let ty = if result.contains('.') {
         result.to_owned()
     } else {
@@ -1424,12 +1438,18 @@ fn listed_builder(
             end: target.end,
         }],
         result: Some(ty),
-        body: vec![Stmt {
-            start: value.start,
-            end: value.end,
-            kind: S::Return(Some(chain)),
-        }],
+        body,
     }))
+}
+
+/// A library that renders a deployment from a setup exports
+/// `destination(setup: S, ...)` with a required first parameter `setup`.
+fn destination_hook(module: &Module) -> bool {
+    module.stmts.iter().any(|stmt| {
+        matches!(&stmt.kind, S::Fn(f) if f.export
+            && f.name == "destination"
+            && f.params.first().is_some_and(|p| p.name == "setup" && p.default.is_none() && !p.optional))
+    })
 }
 
 /// Accept `default` and `extends: name`, each at most once.
@@ -1457,13 +1477,17 @@ fn builder_header(args: &[syntax::Arg]) -> Result<(bool, Option<String>)> {
 }
 
 /// Chain plain call steps onto the state: `state->a(...)->b(...)`.
+/// Before a step with `to: alias(...)` for a destination alias, bind the chain
+/// so far and pass it to `alias.destination(setup: ...)`.
 fn builder_steps(
     children: &[syntax::Child],
     state: &str,
     start: usize,
     end: usize,
-) -> Result<syntax::Expr> {
-    use syntax::{E, Expr};
+    hook: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<Stmt>, syntax::Expr)> {
+    use syntax::{Arg, E, Expr};
+    let mut lets = vec![];
     if children.len() > syntax::LIMIT {
         return Err(syntax::diagnostic_at(
             "KS_SYNTAX",
@@ -1491,19 +1515,70 @@ fn builder_steps(
                 child.end,
             ));
         }
-        let call = E::Method(
-            Box::new(chain),
-            child.name.clone(),
-            child.args.clone(),
-            child.start,
-        );
+        let mut args = child.args.clone();
+        for arg in &mut args {
+            let E::Call(callee, inner) = &arg.value.kind else {
+                continue;
+            };
+            let E::Name(alias) = &callee.kind else {
+                continue;
+            };
+            if arg.label.as_deref() != Some("to") || !hook(alias) {
+                continue;
+            }
+            let (callee, inner) = (callee.clone(), inner.clone());
+            // Discovery reads the alias back from this name: `#to0:docker`.
+            let bound = format!("#to{}:{alias}", lets.len());
+            let (from, to) = (arg.value.start, arg.value.end);
+            lets.push(Stmt {
+                start: child.start,
+                end: child.end,
+                kind: S::Bind {
+                    mode: "let".into(),
+                    name: bound.clone(),
+                    ty: None,
+                    value: chain,
+                },
+            });
+            chain = Expr {
+                kind: E::Name(bound.clone()),
+                start: child.start,
+                end: child.start,
+            };
+            let mut call = vec![Arg {
+                label: Some("setup".into()),
+                value: Expr {
+                    kind: E::Name(bound),
+                    start: from,
+                    end: from,
+                },
+                start: from,
+                end: from,
+            }];
+            call.extend(inner);
+            let (from_callee, to_callee) = (callee.start, callee.end);
+            let hook = E::Property(callee, "destination".into(), false, from_callee);
+            arg.value = Expr {
+                kind: E::Call(
+                    Box::new(Expr {
+                        kind: hook,
+                        start: from_callee,
+                        end: to_callee,
+                    }),
+                    call,
+                ),
+                start: from,
+                end: to,
+            };
+        }
+        let call = E::Method(Box::new(chain), child.name.clone(), args, child.start);
         chain = Expr {
             kind: call,
             start: child.start,
             end: child.end,
         };
     }
-    Ok(chain)
+    Ok((lets, chain))
 }
 
 pub(crate) fn digest(data: &str) -> String {
