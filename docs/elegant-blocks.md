@@ -74,6 +74,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F14 | Live component block (`live(...) { on("increment") { … } }`) | experiment, prototyped (option A) | library | Livewire lifecycle glue |
 | F15 | Route-model binding (`fn show(ctx, book: Book)`) | experiment, prototyped (option A) | compiler hook + library | `find(id) ?? throw NotFound` in every handler |
 | F16 | Abilities as functions, `->can(ability)` and `authorize` | experiment, prototyped (option A) | compiler + library | Gates and policies |
+| F17 | `app { routes(…) }` bootstrap across route files | experiment, prototyped (option A) | compiler + loader + editor | `bootstrap/app.php`, `routes/*.php` |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
 
@@ -657,6 +658,53 @@ fn remove(ctx: routes.Context, book: Book): web.Response {
 **Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): 2,044,648 → 2,055,048 bytes (+10,400), 44,952 under the 2,100,000 budget. The libraries add no compiler code.
 
 **Evidence.** kscript-lang: [`tests/model_binding.rs`](../tests/model_binding.rs) (VM and standalone parity, a malformed record, missing hook, wrong hook, unreachable model, guard with a list parameter, guard reject reads its state). kscript-libraries: `kscript-routes/tests/plans.py` `can` fixture (HTTP 200/403/404, no message in a 403, invalid `->can` and `authorize` cases), `tests/live-block.test.kscript` (GET, actions, typed input, stale 409, bad token, cross-site, undeclared field, authorize 403, missing handler), `tests/storage-model.test.kscript` (`bind` on SQLite with hostile keys).
+
+### F17 · App bootstrap across route files
+
+**Prototyped (experiment). Option A chosen by the user on 17 December.** Spelling:
+
+```kscript
+// app.kscript
+fn apiAuth(ctx: routes.Context): bool => …
+
+app {
+    routes("routes/web.kscript")
+    routes("routes/api.kscript", prefix: "/api", use: apiAuth)
+    policies("app/policies.kscript")
+}
+```
+
+```kscript
+// routes/api.kscript
+import "kscript/routes" as routes
+
+fn invoice(ctx: routes.Context): string => …
+
+routes {
+    get("/invoices/:id", invoice)->name(invoice)
+}
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| Where | A top-level `app { … }` block in the entry, without arguments and only once. `app` is not a keyword: an import named `app` keeps its meaning |
+| Listing | Literal, project-relative `.kscript` paths. They resolve like `./` imports: no `..` above the project, no absolute path, no link, no missing file, no test module, no file listed twice (`KS_IMPORT_PATH`, `KS_TEST_ONLY`, `KS_DUPLICATE_IMPORT`, `KS_APP`). No globbing |
+| Route files | Imports, functions, types and exactly one `routes { … }` block without arguments. Every file uses the same routes library. Importing a route file elsewhere stays `KS_MODULE_BODY` |
+| Joining | The loader rewrites the block into one program `routes` block, in listed order, and moves each file's `routes { … }` children into it. Every file becomes `group(prefix, guards…) { … }`. Guard functions resolve in the entry, routes and handlers in their own file. They compose with F5 guards and F16 policies |
+| Guard scope | **Decided 17 December (user): per file.** `use:` and `prefix:` cover only the routes in their own file, like a Laravel middleware group. A guard is never a promise about a URL prefix: another file can answer under it, so protect those routes in their own file. The static bypass check was dropped because it could not be made sound (`prefix: "/"`, `:param` segments and computed paths slip through). Regression: `route_files_join_one_program_block_on_both_backends` denies every route in the guarded file and none in the others |
+| Names | F12 names are program-wide and include the file's prefix. A duplicate across files is `KS_DUPLICATE`. `routes.url(name)` works in every file |
+| Grants | The entry and its listed `routes` files are the application, so a route file may call a library the manifest delegates (`listen`, `service`). Their imports and `policies` files stay libraries and are still checked |
+| Entry | `kscript`, `run`, `serve`, `check`, `lock` and `build` without a file use `kscript.json` `app.main`, then `app.kscript`, `main.kscript`, `index.kscript`, `web.kscript`. Deploy keeps its entry from the environment |
+| `policies` | `policies(file)` loads a declarations-only module into the program and lock. `environments(file)` was dropped: `kscript run` already discovers `environments.kscript`, so listing it added a path check and nothing else |
+| Builds | Part of the `host` builds, which can serve. The production CLI (`--no-default-features`) has no `app` block because it has no `serve`, `deploy` or `--serve` command (checked 17 December): it cannot serve source at all, so production runs a standalone program built by a `host` CLI. `tests/app_bootstrap.rs` and the starter test in `tests/projects.rs` build `app.kscript` with `build` and `deploy --lock` and serve the result. `app` is an unknown block library (`KS_IMPORT`) in the production CLI. CI runs `tests/app_bootstrap.rs` in the `host` matrix and `tests/app_omitted.rs` in the default one |
+| Lock | The lock lists every file as a hidden import of the entry (`#app0`, `#app1`, …) |
+| Editor | Completion offers `routes()` and `policies()` in the block, and route names from every file (with the file's prefix). Definition and document links follow each path |
+
+**Security review (independent, executed).** Fixed with regressions: a listed `.test.kscript` file ran in production (now `KS_TEST_ONLY`); an `app` block nested in a function reused the top-level listing by position (the loader now rewrites only the top-level block, so a nested one is an unknown block library); a `policies` file gained application grants (now `routes` only). Second review of the loader rewrite (executed): a policies file could import a listed routes file and borrow its application rights (now `KS_APP`: only the entry and other routes files import a listed routes file), and extra arguments on `policies(...)` were dropped silently (now `KS_APP`). Held: path containment, symlinks, `.test.kscript`, hidden aliases, per-file guard scope and name resolution. Regression: `a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards`. Closed by decision: the guard-bypass check (per-file scope above). Open: a case-variant spelling of one file loads it twice on case-insensitive file systems, as imports already do. Checked sound: path escapes, links, empty, unicode and long names, 300 listings (`KS_MODULE_LIMIT`), malformed routes files and app blocks, `environments` redirection, lock drift. Not run: Linux, Windows, a live LSP session, `--workers` above 1.
+
+**Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`) 2,088,904 → 2,091,016 bytes (+2,112), 8,984 under the 2,100,000 budget. The loader rewrite and the grants, starter and index changes sit behind `host`. Before gating, the same code measured 2,102,248 (+13,344) after the cuts below. The budget was not raised. Reductions tried: one shared error message, no `environments(...)`, no bypass check, a lookup instead of a prefix map, one test-module check shared with imports, one `group` shape for every file. Moving instead of cloning added 3.9 KB. `panic = "abort"` would save 172 KB (1,929,576 bytes) but changes worker panic isolation, so it was measured only.
+
+**Evidence.** [`tests/app_bootstrap.rs`](../tests/app_bootstrap.rs): VM and standalone parity, guard denial, no-file entry, lock coverage, every invalid listing with its span, bypass in both orders, duplicate names, two blocks, links, editor completion, grants for listed files but not their imports. [`tests/lsp.rs`](../tests/lsp.rs) `app_listed_paths_navigate_to_their_files`. Manually served with the catalog/106.1 libraries: `/ping` 200, guarded `/api/…` 403 without the token and 200 with it, unprefixed path 404.
 
 ## 5. Delivery order
 
