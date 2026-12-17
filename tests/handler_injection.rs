@@ -245,3 +245,17 @@ fn unsuppliable_and_old_parameters_are_compile_errors_with_spans() {
         p.reject(&good, "KS_SIGNATURE", "show");
     }
 }
+
+#[test]
+fn a_block_that_is_not_a_route_does_not_read_its_first_string_as_a_path() {
+    // `on("rename", rename)` names an action, not a path: its scalar
+    // parameter still reads through the library's `param` hook.
+    let p = Project::new("action-name");
+    p.put(
+        "main.test.kscript",
+        "import './routes.kscript' as routes\nfn rename(label: string): string => \"renamed \" + label\n\
+         fn serve(): string {\n    return routes(\"rename\", \"\", null, {label: \"x\"}) {\n        get(\"rename\", rename)\n    }\n}\necho serve()\n",
+    );
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+}

@@ -331,7 +331,7 @@ fn fetch(key: string) {
     if key == "" => throw NotFound "missing key"
     throw Network "offline"
 }
-type Reader {
+interface Reader {
     fallback: string
     fn read(key: string) => fetch(key)
     catch NotFound { return "missing" }
@@ -358,6 +358,48 @@ echo describe(9)
 ```
 
 A declared function can read a top-level `const` whose value is a scalar literal, as `limit` shows. Other top-level bindings stay private to the script body.
+
+## Records: fields, defaults, methods and composition
+
+`interface` is the one record keyword. It declares fields, optional fields (`note?: string`), defaults (`wheels: int = 4`) and methods. `this` is the receiver. The compiler also declares a constructor named like the type. The old spellings `type Name { … }` and `class Name { … }` report `KS_RENAMED` with the replacement `interface`. `type` now means only rules on one value (`type Pages with [int] { min: 1 }`). Records stay structural, so a literal that has the fields passes as the type and gains its methods.
+
+```kscript
+interface Vehicle {
+    name: string
+    wheels: int = 4
+    note?: string
+    fn describe(): string => "{this.name} on {this.wheels}"
+}
+let van = Vehicle(name: "van")
+let literal: Vehicle = {name: "cart", wheels: 1}
+echo van->describe()
+echo literal->describe()
+```
+
+An exported record with methods or defaults also exports its constructor. A plain exported data shape exports only its type. Every `catch` level works in a record: a handler after the closing brace, a handler after a method, and `catch` on a function, block, expression, lambda or typed boundary.
+
+### Composition with `with [A, B]`
+
+`interface User with [Authable] { name: string }` composes the interfaces in the list, the same `with [...]` as `type X with [string]`. Each must be an exported interface in a direct import, or a local one. The composing type gets their fields, so a literal needs them (`KS_FIELD` when missing). It also gets their methods: `user->verify(pw)` calls the method declared by `Authable`. Everything is resolved while compiling, so no method appears at run time unless the declaration names its interface.
+
+```kscript
+interface Authable {
+    passwordHash: string
+    fn verify(pw: string): bool => this.passwordHash == pw
+}
+interface User with [Authable] {
+    name: string
+}
+let user: User = {name: "ann", passwordHash: "x"}
+echo user->verify("x")
+```
+
+| Rule | Detail |
+| --- | --- |
+| Conflicts | A field in two interfaces with different types, or a method in two interfaces the type does not define itself, is `KS_DUPLICATE` at the declaration. An own method wins |
+| `this` | Inside a composed method, `this` has the declaring interface's type and its names resolve in that module. A `User` passes where `Authable` is expected |
+| Constructor | A composed type has none yet. Build it from a typed literal |
+| Limits | At most 8 names in a list and 32 interfaces after nesting. A cycle is `KS_TYPE` |
 
 ## Other proposals to prototype
 
