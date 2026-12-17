@@ -29,6 +29,16 @@ pub(super) struct Symbol {
     pub parameters: Vec<usize>,
 }
 
+/// A call resolved to a library export, kept for query SQL on hover. The
+/// receiver points at the previous link of an arrow chain by its span.
+pub(super) struct Link {
+    pub name: Span,
+    pub receiver: Option<(usize, usize)>,
+    pub alias: Rc<str>,
+    pub export: String,
+    pub args: Vec<super::sql::Arg>,
+}
+
 pub(super) struct Usage {
     pub span: Span,
     pub id: usize,
@@ -112,6 +122,7 @@ pub(super) struct Analysis<'a> {
     pub external: Vec<External<'a>>,
     pub builtin: HashMap<usize, (Span, String)>,
     pub blocks: Vec<(Span, String)>,
+    pub links: HashMap<(usize, usize), Link>,
     lines: Vec<usize>,
     utf16_prefix: Vec<usize>,
     scopes: Vec<Scope>,
@@ -191,6 +202,7 @@ impl<'a> Analysis<'a> {
             imports: vec![],
             external: vec![],
             blocks: vec![],
+            links: HashMap::new(),
             builtin: HashMap::new(),
             functions: Scope::new(),
             types: Scope::new(),
@@ -884,6 +896,36 @@ impl<'a> Analysis<'a> {
         }
     }
 
+    fn link(
+        &mut self,
+        e: &Expr,
+        name: Span,
+        receiver: Option<(usize, usize)>,
+        alias: &str,
+        export: &str,
+        args: &[Arg],
+    ) {
+        if args.len() > 32 {
+            return;
+        }
+        let bound = |n: &str| self.lookup(n).is_some() || self.functions.contains_key(n);
+        let args = args
+            .iter()
+            .map(|a| super::sql::Arg {
+                label: a.label.clone(),
+                shape: super::sql::shape(&a.value, &bound),
+            })
+            .collect();
+        let link = Link {
+            name,
+            receiver,
+            alias: alias.into(),
+            export: export.into(),
+            args,
+        };
+        self.links.insert((e.start, e.end), link);
+    }
+
     fn expr(&mut self, e: &Expr) -> String {
         let span = e.start..e.end;
         let mut ty = "any".to_owned();
@@ -975,6 +1017,11 @@ impl<'a> Analysis<'a> {
                     }
                 } else if !self.qualified_member(target, true) {
                     self.expr(target);
+                } else if let E::Property(receiver, export, false, _) = &target.kind
+                    && let E::Name(alias) = &receiver.kind
+                    && let Some(name) = name_span(self.source, receiver.end..target.end, export)
+                {
+                    self.link(e, name, None, alias, export, args);
                 }
                 for (i, arg) in args.iter().enumerate() {
                     self.argument(function, i, arg);
@@ -1002,6 +1049,10 @@ impl<'a> Analysis<'a> {
                                 self.record(at, id, false);
                             }
                         } else {
+                            if let E::Method(_, _, args, _) = &e.kind {
+                                let receiver = Some((receiver.start, receiver.end));
+                                self.link(e, at.clone(), receiver, alias, export, args);
+                            }
                             self.external.push(External {
                                 span: at,
                                 name: export,

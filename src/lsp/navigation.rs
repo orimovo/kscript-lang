@@ -214,6 +214,82 @@ impl Server {
                 }))
     }
 
+    /// F11: the SQL shape of the library query chain whose verb is at `at`,
+    /// from each verb's `<verb>Sql` string constant. Reads declarations only.
+    fn query_sql(&self, uri: &str, a: &Analysis<'_>, at: usize) -> Option<Vec<String>> {
+        let mut link = a
+            .links
+            .values()
+            .find(|l| l.name.start <= at && at <= l.name.end)?;
+        let mut chain = vec![link];
+        while let Some(key) = link.receiver {
+            let Some(next) = a.links.get(&key) else { break };
+            if chain.len() == super::sql::MAX_LINKS {
+                return None;
+            }
+            chain.push(next);
+            link = next;
+        }
+        let imports = a.unique_imports();
+        let mut clauses = super::sql::Clauses::default();
+        // Analyse each library module once per hover, not once per link.
+        let mut libraries: std::collections::HashMap<String, Vec<Analysis<'_>>> =
+            std::collections::HashMap::new();
+        for link in chain.iter().rev() {
+            let path = imports.get(link.alias.as_ref()).copied().flatten()?;
+            let owner = self.imported_uri(uri, path, &link.alias)?;
+            if !libraries.contains_key(&owner) {
+                let parts = self
+                    .workspace
+                    .files
+                    .get(&owner)
+                    .into_iter()
+                    .flat_map(|m| m.parts.iter().map(String::as_str));
+                let analyses = std::iter::once(owner.as_str())
+                    .chain(parts)
+                    .filter_map(|part| self.snapshot(part).map(Analysis::new))
+                    .collect();
+                libraries.insert(owner.clone(), analyses);
+            }
+            let analyses = &libraries[&owner];
+            // A name declared more than once is ambiguous and gives no SQL.
+            let find = |name: &str, function: bool| {
+                let mut found = analyses.iter().flat_map(|an| {
+                    an.symbols.iter().enumerate().filter_map(move |(id, sym)| {
+                        (sym.name == name && sym.exported && (sym.kind == "function") == function)
+                            .then_some((an, id))
+                    })
+                });
+                let first = found.next()?;
+                found.next().is_none().then_some(first)
+            };
+            let constant = format!("{}Sql", link.export);
+            let Some((library, id)) = find(&constant, false) else {
+                continue;
+            };
+            let declared = &library.symbols[id];
+            if declared.kind != "constant" {
+                continue;
+            }
+            let Some(template) = super::sql::template(&library.source[declared.span.clone()])
+            else {
+                continue;
+            };
+            let params: Vec<String> = find(&link.export, true)
+                .map(|(f, id)| {
+                    f.symbols[id]
+                        .parameters
+                        .iter()
+                        .map(|&p| f.symbols[p].name.clone())
+                        .filter(|n| n != "self")
+                        .collect()
+                })
+                .unwrap_or_default();
+            clauses.apply(&template, &params, &link.args);
+        }
+        clauses.lines()
+    }
+
     pub(super) fn navigate(
         &self,
         uri: &str,
@@ -268,7 +344,14 @@ impl Server {
         Some(match method {
             "textDocument/definition" => json!({"uri":file,"range":source.range(&s.selection)}),
             "textDocument/hover" => {
-                json!({"range":a.range(span),"text":format!("{}\n\n{}",s.signature,s.docs).trim_end()})
+                let mut text = format!("{}\n\n{}", s.signature, s.docs)
+                    .trim_end()
+                    .to_owned();
+                if let Some(lines) = self.query_sql(uri, a, at) {
+                    text.push_str("\n\nSQL (? are bound values):\n");
+                    text.push_str(&lines.join("\n"));
+                }
+                json!({"range":a.range(span),"text":text})
             }
             "textDocument/references" => self.references(file, source, id, params),
             "textDocument/prepareRename" | "textDocument/rename"
