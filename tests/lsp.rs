@@ -1,9 +1,16 @@
+mod support;
 use serde_json::Value;
 use std::process::Command;
 
+fn lsp_catalogue() -> std::path::PathBuf {
+    support::catalogue_for(support::Catalogue::new().add(support::stand_in::lsp()))
+}
+
 fn cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
-    command.env_remove("KSCRIPT_ENV");
+    command
+        .env_remove("KSCRIPT_ENV")
+        .env("KSCRIPT_CATALOG", lsp_catalogue());
     command
 }
 
@@ -151,7 +158,7 @@ mod protocol {
             let catalog = if sibling.is_file() {
                 sibling
             } else {
-                std::env::var_os("KSCRIPT_CATALOG").unwrap().into()
+                lsp_catalogue()
             };
             let data: Value = serde_json::from_slice(&std::fs::read(catalog).unwrap()).unwrap();
             let package: Value =

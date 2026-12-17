@@ -2,15 +2,24 @@
 mod support;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
-struct Project(PathBuf);
+struct Project(PathBuf, Option<PathBuf>);
 impl Project {
     fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("ks-{}-{}", name, std::process::id()));
         fs::create_dir(&root).unwrap();
-        Self(root)
+        Self(root, None)
+    }
+    /// Runs this project against `offline`, or the release when one is named.
+    fn offline(mut self, offline: support::Catalogue) -> Self {
+        self.1 = Some(support::catalogue_for(offline));
+        self
     }
     fn invoke(&self, args: &[&str], ok: bool) -> Value {
-        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        if let Some(catalogue) = &self.1 {
+            command.env("KSCRIPT_CATALOG", catalogue);
+        }
+        let output = command
             .env_remove("KSCRIPT_ENV")
             .env("KSCRIPT_HOME", self.0.join("home"))
             .env("KSCRIPT_CODE", self.0.join("missing"))
@@ -34,7 +43,7 @@ impl Drop for Project {
 }
 #[test]
 fn explicit_add_never_runs_the_editor_or_package_hooks() {
-    let p = Project::new("cmd");
+    let p = Project::new("cmd").offline(support::Catalogue::new().add(support::stand_in::ide()));
     assert_eq!(p.invoke(&["ide", "install"], false), "KS_IDE_DEPENDENCY");
     p.invoke(&["lib", "add", "kscript/ide"], true);
     assert_eq!(p.invoke(&["ide", "install"], false), "KS_EDITOR_MISSING");
@@ -99,7 +108,7 @@ fn selection_is_explicit_and_does_not_clobber_local_packages() {
 
 #[test]
 fn installed_libraries_pin_both_files_and_reject_unreviewed_edits() {
-    let p = Project::new("integrity");
+    let p = Project::new("integrity").offline(support::Catalogue::new());
     for channel in ["rc", "alpha", "preview", "beta"] {
         let spec = format!("kscript/graph@{channel}");
         assert_eq!(
@@ -131,7 +140,12 @@ fn installed_libraries_pin_both_files_and_reject_unreviewed_edits() {
 
 #[test]
 fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
-    let p = Project::new("services");
+    let p = Project::new("services").offline(
+        support::Catalogue::new()
+            .add(support::stand_in::lsp())
+            .add(support::stand_in::debug())
+            .add(support::stand_in::mcp()),
+    );
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
     assert!(matches!(
         lsp["version"].as_str(),

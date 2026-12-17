@@ -45,6 +45,10 @@ impl Project {
         command
             .current_dir(&self.0)
             .env("KSCRIPT_HOME", self.0.join("empty-home"))
+            .env(
+                "KSCRIPT_CATALOG",
+                support::catalogue_for(support::Catalogue::new().add(support::stand_in::mcp())),
+            )
             .env_remove("KSCRIPT_ENV")
             .args(args);
         command
