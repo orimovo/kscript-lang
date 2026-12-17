@@ -123,12 +123,21 @@ fn authority_requires_a_lock_and_an_explicit_runtime_resource() {
     let result = invoke(&["--read", "private"]);
     assert!(result.status.success(), "{result:?}");
     assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "hello");
+    // The developer's own manifest edit: --locked refuses it, a plain run
+    // refreshes the lock and keeps the run flags in charge of the resource.
     a.grant(json!(["read", "write"]));
     a.cli(
-        &["run", "main.kscript", "--read", "private"],
+        &["run", "main.kscript", "--read", "private", "--locked"],
         "KS_LOCK_DRIFT",
     );
+    a.cli(&["run", "main.kscript", "--read", "private"], "");
+    a.cli(&["run", "main.kscript", "--write", "private"], "KS_GRANT");
     a.grant(json!(["read"]));
+    a.cli(
+        &["run", "main.kscript", "--read", "private", "--locked"],
+        "KS_LOCK_DRIFT",
+    );
+    a.cli(&["run", "main.kscript", "--read", "private"], "");
     a.put(
         "reader/index.kscript",
         "export fn load(): string => hostRead('../sample')",

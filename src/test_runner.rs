@@ -123,7 +123,7 @@ fn suite(
         return examples(file, filter, report);
     }
     let mut graph = modules::load(file, true)?;
-    modules::lock(&graph, false, false)?;
+    modules::lock_auto(&graph, false)?;
     let mut cases = Vec::new();
     for stmt in &graph[0].stmts {
         if let S::Fn(f) = &stmt.kind
