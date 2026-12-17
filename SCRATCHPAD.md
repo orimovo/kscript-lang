@@ -236,3 +236,17 @@ Keep the published GNU/Linux installers. The [static build experiment](benchmark
 The security review caught a false local binding being compiled as a true flag. The [language](tests/language.rs) and [LSP](tests/lsp.rs) regressions cover the binding and rename, and the HTTP suite exercises a denied private route on the VM and standalone. The [service](src/service.rs) test covers a stalled provider and fresh channel without replay. Authenticated notebook tests now replace and restore the identity store while retaining application data. Keep the compiler and library CI pins paired when changing reviewed contract digests. Signing requires an independently pinned tool.
 
 **17 December · F11 query SQL on hover.** Decision A (library templates, `export const <verb>Sql: string = 'WHERE {match}'`) is prototyped in the [LSP](src/lsp/sql.rs). ⚠️ Under `lsp` only, the compiler now records `->verb` calls resolved to an imported `self` export, so hover and definition reach them. F8 owner: `{match}` reads named arguments that are not declared parameters, so `...match: Self` needs no change here. `.field` shorthand already prints as a word. Open: `kscript/orm` templates after F8, table from the F7 model. Owner: F11.
+## 17 December · Library example environment security review (#47)
+
+Independent reviewer, executed hostile projects plus static reading. No host access or out-of-project read found (grants, listen and service flags all failed `KS_GRANT` at runtime; nothing written).
+
+| Sev | Finding | Result |
+| --- | --- | --- |
+| med | Relative import from an example could reach loose `.kscript` files anywhere in the project | ✅ Every loaded module must sit in the package or a loaded dependency. Test `a_relative_import_cannot_reach_loose_files_in_the_project` |
+| low-med | A distant ancestor manifest silently supplied dependencies | ✅ The project must list this very package at its own path, else no environment. A library manifest above is not a project |
+| low | A project listing another copy of the package tested the wrong code | ✅ Same check. Test for the copy |
+| low | Malformed or nested manifests | ✅ Nested library falls back. A malformed project manifest still fails the run (closed) |
+| low | Unrelated pin made every example fail `KS_LOCK` | ✅ Selection is read before the dependency filter |
+| low | 64-dependency cap skipped the declared set | ✅ Checked first. Test |
+| info | Skipping the lock leaves dependency bytes unhashed in this mode | ⚠️ Open and documented. Same as any unlocked graph. Optional: check the project's own lock |
+| info | Missing cases: symlinked or absolute dependency path, id mismatch | Covered by the reviewer's executed runs (denied: `KS_IMPORT_PATH`, `KS_PACKAGE_ID`). No regression test of ours yet |
