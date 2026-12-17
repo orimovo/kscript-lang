@@ -875,7 +875,10 @@ impl Compiler<'_, '_> {
             .cloned()
             .chain([literal_path(args)])
             .collect::<Option<Vec<_>>>()
-            .map(|p| p.concat());
+            .map(|p| p.concat())
+            // Only a path starts with `/`: a live block's `on("rename")` names
+            // an action, which no `:segment` could supply.
+            .filter(|p| p.starts_with('/'));
         c.keyed = keyed.then(|| {
             let mut parts = c.paths.clone();
             parts.push(literal_path(args));

@@ -29,6 +29,7 @@ export fn block(url: string, token: string, body: map?, values: map): State {
 }
 export fn get(self: State, path: string): State => {path: path, url: self.url, token: self.token, body: self.body, values: self.values, denied: self.denied}
 export fn post(self: State, path: string): State => get(self, path)
+export fn on(self: State, name: string): State => get(self, name)
 export fn matches(self: State): bool => self.path == self.url and self.denied == 0
 export fn request(self: State): http.Request => {path: self.path, token: self.token}
 export fn input(self: State): map? => self.body
@@ -62,6 +63,7 @@ fn show(id: int): Book => {id: id, title: "t"}
 fn all(): list => [{id: 1, title: "a"}]
 fn go(): routes.Redirect => {location: "/books/7"}
 fn text(): string => "plain"
+fn rename(label: string): string => "renamed " + label
 fn owns(user: auth.User): bool => user.name == "ann"
 fn edit(user: auth.User, id: int): string => "edit " + id->toString() + " by " + user.name
 fn serve(url: string, token: string, body: map?, values: map): string {
@@ -75,6 +77,7 @@ fn serve(url: string, token: string, body: map?, values: map): string {
         get("/all", all)
         get("/go", go)
         get("/text", text)
+        on("rename", rename)
         post("/edit/:id", edit)->can(owns)
     }
 }
@@ -100,11 +103,12 @@ echo serve("/go", "", null, {})
 echo serve("/text", "", null, {})
 echo serve("/edit/:id", "ann", null, {id: "3"})
 echo serve("/edit/:id", "bob", null, {id: "3"})
-echo serve("/edit/:id", "", null, {id: "3"})"#;
+echo serve("/edit/:id", "", null, {id: "3"})
+echo serve("rename", "", null, {label: "x"})"#;
 
 const EXPECTED: &str = "path /raw\nuser ann\n401 user\nmaybe -\nmaybe bob\nann Go 3\n422 pages\n422 pages\nann Go 4\n422 pages\n\
 reject body\n401 user\npage 1\npage 4\nreject page\njson\nreject id\n\
-json\n303 /books/7\nplain\nedit 3 by ann\ndenied 403\n401 user";
+json\n303 /books/7\nplain\nedit 3 by ann\ndenied 403\n401 user\nrenamed x";
 
 struct Project(PathBuf);
 
