@@ -1,6 +1,6 @@
 //! F5 lazy guards: a block lowers `use:` and `->use(f)` to an application
 //! call that runs only for the selected route. The library receives the
-//! decision, never the function. See docs/elegant-blocks.md#f5--lazy-guards.
+//! decision, never the function. See docs/language.md#library-block-features.
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
