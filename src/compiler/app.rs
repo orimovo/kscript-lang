@@ -13,110 +13,85 @@ impl Compiler<'_, '_> {
     pub(super) fn app_block(&mut self, alias: &Expr, children: &[Child]) -> Result<String> {
         let entry = self.module;
         let at = span(alias);
-        let mut library: Option<(usize, &Expr)> = None;
+        // Only the top-level block the loader registered: one nested in a
+        // function would reuse its listing by position.
+        let top = self.cx.modules[entry].stmts.iter().any(|s| {
+            matches!(&s.kind, S::Expr(Expr { kind: E::Scope(t, ..), .. }) if t.start == alias.start)
+        });
+        if !top {
+            return Err(err(
+                "KS_APP",
+                at,
+                "Declare app { … } at the top level of the entry",
+            ));
+        }
+        let mut library = None;
         let mut joined = vec![];
-        // Guarded prefixes, so a later file cannot answer under them.
-        let mut guarded: Vec<(String, usize)> = vec![];
-        let mut files = vec![];
+        // (module, children, prefix, guarded, listing span)
+        let mut files: Vec<(usize, &[Child], &str, bool, Span)> = vec![];
         for (i, child) in children.iter().enumerate() {
             if child.name != "routes" {
                 continue;
             }
-            let Some(&module) = self.cx.modules[entry].imports.get(&format!("#app{i}")) else {
-                return Err(err("KS_APP", at, "Declare app { … } at the top level of the entry"));
-            };
-            let found = self.cx.modules[module].stmts.iter().find_map(|s| match &s.kind {
-                S::Expr(e) => match &e.kind {
-                    E::Scope(target, args, kids) => Some((target, args, kids)),
+            let here = (child.start, child.end);
+            let invalid = |m| err("KS_APP", here, m);
+            let module = self.cx.modules[entry].imports[&format!("#app{i}")];
+            let block = self.cx.modules[module]
+                .stmts
+                .iter()
+                .find_map(|s| match &s.kind {
+                    S::Expr(Expr {
+                        kind: E::Scope(target, args, kids),
+                        ..
+                    }) if args.is_empty() => {
+                        let E::Name(n) = &target.kind else {
+                            return None;
+                        };
+                        Some((target, *self.cx.modules[module].imports.get(n)?, kids))
+                    }
                     _ => None,
-                },
-                _ => None,
-            });
-            let fail = |m| Err(err("KS_APP", (child.start, child.end), m));
-            let Some((target, args, kids)) = found else {
-                return fail("A routes file needs one routes { … } block");
+                });
+            let Some((target, lib, kids)) = block.filter(|b| library.is_none_or(|(l, _)| l == b.1))
+            else {
+                return Err(invalid(
+                    "A routes file needs one routes { … } block without arguments, from one routes library",
+                ));
             };
-            let lib = match &target.kind {
-                E::Name(n) => self.cx.modules[module].imports.get(n).copied(),
-                _ => None,
-            };
-            match (lib, library) {
-                (None, _) => return fail("A routes file needs one routes { … } block"),
-                (Some(_), _) if !args.is_empty() => return fail("Configure routes in the app block"),
-                (Some(l), Some((m, _))) if l != m => return fail("Every routes file must use one routes library"),
-                (Some(l), None) => library = Some((l, target)),
-                _ => {}
-            }
-            let mut prefix = None;
-            let mut options = vec![];
+            library.get_or_insert((lib, target));
+            let mut prefix = "";
+            let mut group = vec![];
             for arg in &child.args[1..] {
                 match (arg.label.as_deref(), &arg.value.kind) {
-                    (Some("prefix"), E::Str(p)) if p.starts_with('/') && prefix.is_none() => {
-                        prefix = Some(p.clone())
+                    (Some("prefix"), E::Str(p)) if p.starts_with('/') && prefix.is_empty() => {
+                        prefix = p
                     }
-                    (Some("prefix"), _) => return fail("Expected prefix: a literal path"),
-                    (Some(_), _) => options.push(arg.clone()),
-                    (None, _) => return fail("Expected prefix: or a guard label"),
+                    (Some(l), _) if l != "prefix" => group.push(arg.clone()),
+                    _ => return Err(invalid("Expected prefix: \"/path\" or guard labels")),
                 }
             }
-            if !options.is_empty() {
-                guarded.push((prefix.clone().unwrap_or_default(), files.len()));
-            }
-            files.push((module, kids, prefix.clone(), (child.start, child.end)));
-            let scope = |kids: Vec<Child>, module: usize| Child {
-                name: MODULE.into(),
-                args: vec![Arg {
-                    label: None,
-                    start: child.start,
-                    end: child.end,
-                    value: Expr { kind: E::Int(module as i64), start: child.start, end: child.end },
-                }],
-                children: Some(kids),
-                modifiers: vec![],
-                property: None,
-                method: None,
-                body: None,
-                start: child.start,
-                end: child.end,
-            };
-            let inner = scope(kids.clone(), module);
-            joined.push(if prefix.is_none() && options.is_empty() {
-                inner
-            } else {
-                let mut args = vec![Arg {
-                    label: None,
-                    start: child.start,
-                    end: child.end,
-                    value: Expr {
-                        kind: E::Str(prefix.unwrap_or_default()),
-                        start: child.start,
-                        end: child.end,
-                    },
-                }];
-                args.extend(options);
+            files.push((module, kids, prefix, !group.is_empty(), here));
+            let mut inner = scoped(module, kids.clone(), here);
+            if !prefix.is_empty() || !group.is_empty() {
                 // The group's options are entry expressions.
-                let group = Child {
+                group.insert(0, scoped(0, vec![], here).args[0].clone());
+                group[0].value.kind = E::Str(prefix.into());
+                inner = Child {
                     name: "group".into(),
-                    args,
-                    children: Some(vec![inner]),
-                    ..scope(vec![], entry)
+                    args: group,
+                    ..scoped(entry, vec![inner], here)
                 };
-                scope(vec![group], entry)
-            });
+                inner = scoped(entry, vec![inner], here);
+            }
+            joined.push(inner);
         }
         // The first matching route wins, so an unguarded literal route in
         // another file under a guarded prefix would skip that guard.
-        for (prefix, owner) in &guarded {
-            for (i, (_, kids, base, listed)) in files.iter().enumerate() {
-                if i == *owner {
-                    continue;
-                }
-                let mut paths = vec![];
-                literal_routes(kids, base.clone().unwrap_or_default(), &mut paths);
-                if paths.iter().any(|(p, _)| under(p, prefix)) {
+        for &(owner, _, prefix, guarded, _) in &files {
+            for &(module, kids, base, _, listed) in &files {
+                if guarded && module != owner && answers(kids, base, prefix.trim_end_matches('/')) {
                     return Err(err(
                         "KS_APP",
-                        *listed,
+                        listed,
                         "This routes file answers under another file's guarded prefix",
                     ));
                 }
@@ -127,8 +102,7 @@ impl Compiler<'_, '_> {
             return Ok("null".into());
         };
         // The routes library alias belongs to the first routes file.
-        let first = files[0].0;
-        self.module = first;
+        self.module = files[0].0;
         let result = self.scoped_call(target, &[], &joined);
         self.module = entry;
         self.at = at;
@@ -136,22 +110,51 @@ impl Compiler<'_, '_> {
     }
 }
 
-/// Literal leaf paths under `base`, through literal groups only.
-fn literal_routes<'a>(kids: &'a [Child], base: String, out: &mut Vec<(String, &'a Child)>) {
-    for child in kids {
-        let path = match child.args.first().map(|a| (&a.label, &a.value.kind)) {
-            Some((None, E::Str(p))) => format!("{base}{p}"),
-            _ => continue,
-        };
-        match &child.children {
-            Some(nested) => literal_routes(nested, path, out),
-            None => out.push((path, child)),
-        }
+/// A child whose children compile in `module`.
+fn scoped(module: usize, children: Vec<Child>, (start, end): Span) -> Child {
+    Child {
+        name: MODULE.into(),
+        args: vec![Arg {
+            label: None,
+            start,
+            end,
+            value: Expr {
+                kind: E::Int(module as i64),
+                start,
+                end,
+            },
+        }],
+        children: Some(children),
+        modifiers: vec![],
+        property: None,
+        method: None,
+        body: None,
+        start,
+        end,
     }
 }
 
-/// Whether `path` is `prefix` or below it, segment by segment.
-fn under(path: &str, prefix: &str) -> bool {
-    let p = prefix.trim_end_matches('/');
-    p.is_empty() || path == p || path.starts_with(&format!("{p}/"))
+/// Whether a literal leaf path under `base`, through literal groups only,
+/// is `prefix` or below it.
+fn answers(kids: &[Child], base: &str, prefix: &str) -> bool {
+    kids.iter().any(|child| {
+        let Some(E::Str(p)) = child
+            .args
+            .first()
+            .filter(|a| a.label.is_none())
+            .map(|a| &a.value.kind)
+        else {
+            return false;
+        };
+        let path = base.to_owned() + p;
+        match &child.children {
+            Some(nested) => answers(nested, &path, prefix),
+            None => {
+                prefix.is_empty()
+                    || path
+                        .strip_prefix(prefix)
+                        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+            }
+        }
+    })
 }

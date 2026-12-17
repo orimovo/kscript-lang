@@ -15,6 +15,15 @@ use std::{
 
 const CLI: &str = env!("CARGO_BIN_EXE_kscript");
 
+/// Block-route catalogues generate `app.kscript`; earlier ones `main.kscript`.
+fn entry_of(root: &Path) -> &'static str {
+    if root.join("app.kscript").is_file() {
+        "app.kscript"
+    } else {
+        "main.kscript"
+    }
+}
+
 struct Directory(PathBuf);
 
 impl Directory {
@@ -51,21 +60,23 @@ fn invoke(cmd: &mut Command, error: Option<&str>) -> Value {
 fn developers_can_check_test_build_and_run_every_starter_offline() {
     support::needs_released_catalogue!();
     let temp = Directory::new("offline");
+    let blocks = support::catalogue()
+        .is_some_and(|(_, data)| data["files"].get("kscript-routes/kscript.json").is_some());
+    let served = if blocks {
+        "app.kscript"
+    } else {
+        "main.kscript"
+    };
     for (kind, entry, cases, dependency) in [
         ("app", "main.kscript", 1, "models/user.kscript"),
         ("web", "web.kscript", 1, "_components/home.kscript"),
         (
             "api",
-            "main.kscript",
+            served,
             3,
             "libraries/kscript-router/src/index.kscript",
         ),
-        (
-            "fullstack",
-            "main.kscript",
-            4,
-            "_components/invoice.kscript",
-        ),
+        ("fullstack", served, 4, "_components/invoice.kscript"),
     ] {
         let root = temp.0.join(format!("{kind} sample"));
         let mut create = Command::new(CLI);
@@ -78,17 +89,31 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
         assert!(readme.contains("kscript test") && readme.contains("--locked"));
         if matches!(kind, "api" | "fullstack") {
             if root.join("libraries/kscript-routes").exists() {
-                let main = fs::read_to_string(root.join(entry)).unwrap();
-                assert!(main.contains(r#"get(path: "/ping") => "pong""#));
+                // The entry lists route files; each holds one `routes` block.
+                let app = fs::read_to_string(root.join(entry)).unwrap();
+                assert!(app.contains("app {") && !root.join("main.kscript").exists());
+                for file in ["routes/site.kscript", "routes/api.kscript"] {
+                    assert!(app.contains(file), "{file}");
+                    let routes = fs::read_to_string(root.join(file)).unwrap();
+                    assert!(routes.contains("routes {"), "{file}");
+                }
+                assert_eq!(app.contains("routes/web.kscript"), kind == "fullstack");
+                let config: Value =
+                    serde_json::from_slice(&fs::read(root.join("kscript.json")).unwrap()).unwrap();
+                assert_eq!(config["app"]["main"], entry);
             }
             let named = root
                 .join("libraries/kscript-http/src/status.kscript")
                 .is_file();
             let routes = fs::read_to_string(root.join("routes/api.kscript")).unwrap();
-            let owner = if named { "http" } else { "statusCodes" };
-            assert!(routes.contains(&format!("request.status != {owner}.ok")));
-            assert!(routes.contains(&format!("reply({owner}.unprocessableContent,")));
-            assert_eq!(root.join("constants/status.kscript").exists(), !named);
+            if root.join("libraries/kscript-routes").exists() {
+                assert!(routes.contains("unprocessableContent"));
+            } else {
+                let owner = if named { "http" } else { "statusCodes" };
+                assert!(routes.contains(&format!("request.status != {owner}.ok")));
+                assert!(routes.contains(&format!("reply({owner}.unprocessableContent,")));
+                assert_eq!(root.join("constants/status.kscript").exists(), !named);
+            }
         }
         let run = |args: &[&str], error| {
             invoke(
@@ -402,7 +427,7 @@ environment local(default) { fn build(setup: Setup) => setup->run(as: site, port
     )
     .unwrap();
     run(&["deploy", "--lock"]);
-    run(&["lock", "main.kscript"]);
+    run(&["lock", entry_of(&root)]);
     exercise_server(&root, "named", Command::new(CLI).arg("run"), true);
 }
 
@@ -536,7 +561,7 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
     let step = root.join("record");
     executable(&step, "echo \"$1\" >>trace");
     run(&["deploy", "--lock"]);
-    run(&["lock", "main.kscript"]);
+    run(&["lock", entry_of(&root)]);
     assert_eq!(
         run(&["run", "--env", "mail", "--plan"])["services"],
         json!(["mailpit"])
@@ -571,12 +596,22 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
         client.read_to_string(&mut response).unwrap();
         response
     };
-    let entry = root.join("main.kscript");
+    // Block routes keep `/ping` in a listed file, which the lock covers: only
+    // the entry is editable without relocking.
+    let entry = root.join(entry_of(&root));
+    let site = root.join("routes/site.kscript");
     let src = fs::read_to_string(&entry).unwrap();
     assert!(get().contains("pong"));
     fs::write(&entry, "fn broken(").unwrap();
     assert!(get().contains("pong"));
-    fs::write(&entry, src.replace("pong", "fresh")).unwrap();
+    if site.is_file() {
+        fs::write(&entry, &src).unwrap();
+        let routes = fs::read_to_string(&site).unwrap();
+        fs::write(&site, routes.replace("pong", "fresh")).unwrap();
+        run(&["lock", entry_of(&root)]);
+    } else {
+        fs::write(&entry, src.replace("pong", "fresh")).unwrap();
+    }
     assert!(get().contains("fresh"));
     assert!(
         Command::new("kill")

@@ -25,7 +25,7 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
     }
     let mut manifest: Value =
         serde_json::from_str(include_str!("../examples/starter/kscript.json")).unwrap();
-    manifest["app"] = json!({"main":"main.kscript"});
+    let mut entry = "main.kscript";
     let mut files = Files::new();
     let catalogue;
     match kind {
@@ -38,44 +38,70 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
         "api" | "fullstack" => {
             catalogue = Catalogue::load()?;
             let mut packages = vec!["http", "router", "query"];
+            // Earlier catalogues only include the table-based router.
+            let blocks = catalogue.file("kscript-routes/kscript.json").is_ok();
             files.extend([
                 template!("models/invoice.kscript", "api/invoice.kscript"),
                 template!("controllers/invoices.kscript", "api/invoices.kscript"),
-                template!("routes/api.kscript", "api/api.kscript"),
-                template!("invoice.test.kscript", "api/checks.test.kscript"),
             ]);
             if kind == "fullstack" {
                 packages.push("html");
-                files.extend([
-                    template!("routes/web.kscript", "fullstack/web.kscript"),
-                    template!("_components/invoice.kscript", "fullstack/invoice.kscript"),
-                    template!("web.test.kscript", "fullstack/checks.test.kscript"),
-                ]);
+                files.push(template!(
+                    "_components/invoice.kscript",
+                    "fullstack/invoice.kscript"
+                ));
             }
             let mut readme = if kind == "api" {
                 include_str!("starters/api/README.md").to_owned()
             } else {
                 include_str!("starters/fullstack/README.md").to_owned()
             };
-            // Earlier catalogues only include the table-based router.
-            let blocks = catalogue.file("kscript-routes/kscript.json").is_ok();
             if blocks {
                 packages.extend(["web", "middleware", "routes"]);
                 if catalogue.file("kscript-policy/kscript.json").is_ok() {
                     packages.push("policy");
                 }
-                let module = if kind == "api" { "api" } else { "web" };
-                files.push((
-                    "main.kscript".into(),
-                    include_str!("starters/api/blocks.kscript")
-                        .replace("{{module}}", module)
-                        .into(),
-                ));
+                entry = "app.kscript";
+                let web = if kind == "fullstack" {
+                    "    routes(\"routes/web.kscript\")\n"
+                } else {
+                    ""
+                };
+                files.extend([
+                    (
+                        "app.kscript".into(),
+                        include_str!("starters/api/app.kscript")
+                            .replace("{{web}}", web)
+                            .into(),
+                    ),
+                    template!("routes/site.kscript", "api/blocks_site.kscript"),
+                    template!("routes/api.kscript", "api/blocks_api.kscript"),
+                ]);
+                if kind == "fullstack" {
+                    files.extend([
+                        template!("routes/web.kscript", "fullstack/blocks_web.kscript"),
+                        template!("web.test.kscript", "fullstack/blocks.test.kscript"),
+                    ]);
+                }
+                files.push(template!("invoice.test.kscript", "api/blocks.test.kscript"));
+                readme = readme.replace("main.kscript", "app.kscript");
                 readme.push_str(include_str!("starters/api/blocks.md"));
-            } else if kind == "api" {
-                files.push(template!("main.kscript", "api/main.kscript"));
             } else {
-                files.push(template!("main.kscript", "fullstack/main.kscript"));
+                files.extend([
+                    template!("routes/api.kscript", "api/api.kscript"),
+                    template!("invoice.test.kscript", "api/checks.test.kscript"),
+                ]);
+                if kind == "fullstack" {
+                    files.extend([
+                        template!("routes/web.kscript", "fullstack/web.kscript"),
+                        template!("web.test.kscript", "fullstack/checks.test.kscript"),
+                    ]);
+                }
+                if kind == "api" {
+                    files.push(template!("main.kscript", "api/main.kscript"));
+                } else {
+                    files.push(template!("main.kscript", "fullstack/main.kscript"));
+                }
             }
             files.push(("README.md".into(), readme.into()));
             for name in packages {
@@ -95,9 +121,10 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
         }
         _ => return Err(crate::usage()),
     }
+    manifest["app"] = json!({"main":entry});
     let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     files.push(("kscript.json".into(), manifest.into()));
-    write(root, files, "main.kscript")
+    write(root, files, entry)
 }
 
 // Only adapt our own application templates. Leave installed package bytes

@@ -1453,11 +1453,14 @@ pub(crate) fn complete_with(
                     });
                     if alias == "app"
                         && top
-                        && !tree.iter().any(|s| matches!(&s.kind, S::Import { alias, .. } if alias == "app"))
+                        && !tree
+                            .iter()
+                            .any(|s| matches!(&s.kind, S::Import { alias, .. } if alias == "app"))
                     {
                         // The caret placeholder may parse as a field list.
                         if matches!(site, BlockSite::Members(_) | BlockSite::Fields)
-                            && (!sibling || s[..start].trim_end_matches([' ', '\t']).ends_with('\n'))
+                            && (!sibling
+                                || s[..start].trim_end_matches([' ', '\t']).ends_with('\n'))
                         {
                             app_children = true;
                             Some(&[][..])
@@ -1465,67 +1468,71 @@ pub(crate) fn complete_with(
                             return Ok(empty);
                         }
                     } else {
-                    let Some(g) = project(tree) else {
-                        return Ok(empty);
-                    };
-                    graph = g;
-                    let Some(&owner) = graph[0].imports.get(alias) else {
-                        return Ok(empty);
-                    };
-                    param_owner = owner;
-                    let library = &graph[owner].stmts;
-                    let Some(init) = functions(library, true).find(|f| f.name == "block") else {
-                        return Ok(empty);
-                    };
-                    let scoped = init
-                        .result
-                        .as_deref()
-                        .filter(|ty| !ty.ends_with('?'))
-                        .and_then(|ty| compiler::declaration(&graph, owner, ty))
-                        .is_some_and(|d| d.export && d.base == "interface");
-                    match site {
-                        BlockSite::Header => Some(init.params.as_slice()),
-                        BlockSite::Child(child) => functions(library, true)
-                            .find(|f| scoped && f.name == child && compiler::scope_child(init, f))
-                            .map(|f| &f.params[1..]),
-                        BlockSite::Members(children) => {
-                            if !scoped
-                                || children.iter().any(|c| c.start < start && start < c.end)
-                                || sibling
-                                    && *tokens.last().unwrap() != ";"
-                                    && !children
-                                        .iter()
-                                        .rev()
-                                        .find(|c| c.end <= start)
-                                        .is_some_and(|c| s[c.end..start].contains('\n'))
-                            {
-                                return Ok(empty);
-                            }
-                            members = Some((library, init));
-                            Some(&[][..])
-                        }
-                        BlockSite::Fields => {
-                            if sibling {
-                                return Ok(empty);
-                            }
-                            if *name == ")" {
-                                let Some((open, mut header)) = call_args(&target[..at - 1]) else {
-                                    return Ok(empty);
-                                };
-                                if open == 0 || target[open - 1] != alias {
+                        let Some(g) = project(tree) else {
+                            return Ok(empty);
+                        };
+                        graph = g;
+                        let Some(&owner) = graph[0].imports.get(alias) else {
+                            return Ok(empty);
+                        };
+                        param_owner = owner;
+                        let library = &graph[owner].stmts;
+                        let Some(init) = functions(library, true).find(|f| f.name == "block")
+                        else {
+                            return Ok(empty);
+                        };
+                        let scoped = init
+                            .result
+                            .as_deref()
+                            .filter(|ty| !ty.ends_with('?'))
+                            .and_then(|ty| compiler::declaration(&graph, owner, ty))
+                            .is_some_and(|d| d.export && d.base == "interface");
+                        match site {
+                            BlockSite::Header => Some(init.params.as_slice()),
+                            BlockSite::Child(child) => functions(library, true)
+                                .find(|f| {
+                                    scoped && f.name == child && compiler::scope_child(init, f)
+                                })
+                                .map(|f| &f.params[1..]),
+                            BlockSite::Members(children) => {
+                                if !scoped
+                                    || children.iter().any(|c| c.start < start && start < c.end)
+                                    || sibling
+                                        && *tokens.last().unwrap() != ";"
+                                        && !children
+                                            .iter()
+                                            .rev()
+                                            .find(|c| c.end <= start)
+                                            .is_some_and(|c| s[c.end..start].contains('\n'))
+                                {
                                     return Ok(empty);
                                 }
-                                header.append(&mut args);
-                                args = header;
-                            } else if *name != alias {
-                                return Ok(empty);
-                            }
-                            if scoped && tokens.len() == at + 1 && !after.starts_with(':') {
                                 members = Some((library, init));
+                                Some(&[][..])
                             }
-                            Some(init.params.as_slice())
+                            BlockSite::Fields => {
+                                if sibling {
+                                    return Ok(empty);
+                                }
+                                if *name == ")" {
+                                    let Some((open, mut header)) = call_args(&target[..at - 1])
+                                    else {
+                                        return Ok(empty);
+                                    };
+                                    if open == 0 || target[open - 1] != alias {
+                                        return Ok(empty);
+                                    }
+                                    header.append(&mut args);
+                                    args = header;
+                                } else if *name != alias {
+                                    return Ok(empty);
+                                }
+                                if scoped && tokens.len() == at + 1 && !after.starts_with(':') {
+                                    members = Some((library, init));
+                                }
+                                Some(init.params.as_slice())
+                            }
                         }
-                    }
                     }
                 }
             }

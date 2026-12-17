@@ -219,10 +219,7 @@ impl Compiler<'_, '_> {
         let E::Name(name) = &alias.kind else {
             unreachable!()
         };
-        if name == "app"
-            && self.module == 0
-            && !self.cx.modules[0].imports.contains_key("app")
-        {
+        if name == "app" && self.module == 0 && !self.cx.modules[0].imports.contains_key("app") {
             return self.app_block(alias, children);
         }
         let owner = *self.cx.modules[self.module]
@@ -701,7 +698,8 @@ impl Compiler<'_, '_> {
             }
             let end = self.fixed_hook(c, &leave, 1)?;
             let depth = c.guards.len();
-            c.guard_modules.extend(std::iter::repeat_n(self.module, lazy.len()));
+            c.guard_modules
+                .extend(std::iter::repeat_n(self.module, lazy.len()));
             c.guards.extend(lazy);
             c.paths.push(literal_path(args));
             if !scope_hook(c.block, self.cx.functions[end - 1].1) {
@@ -750,21 +748,19 @@ impl Compiler<'_, '_> {
         }
         // F16: one shared slot per model the guards bind, null until bound.
         let base = self.live;
-        let mut checks: Vec<(Expr, usize)> = c
-            .guards
-            .iter()
-            .zip(&c.guard_modules)
-            .map(|((_, a, _), &m)| (a.value.clone(), m))
-            .collect();
+        let mut checks: Vec<Expr> = c.guards.iter().map(|(_, a, _)| a.value.clone()).collect();
+        // The module each check resolves in (F17: group guards in the entry).
+        let mut modules = c.guard_modules.clone();
         for m in &child.modifiers {
             self.at = (m.start, m.start + m.name.len());
             if self.is_guard(c, &m.name)
                 && let Some(check) = m.args.first()
             {
-                checks.push((check.value.clone(), self.module));
+                checks.push(check.value.clone());
+                modules.push(self.module);
             }
         }
-        let keyed = checks.iter().any(|(check, m)| {
+        let keyed = checks.iter().zip(&modules).any(|(check, m)| {
             self.declared_in(*m, check)
                 .is_some_and(|(_, id)| self.cx.functions[id - 1].1.params.len() > 1)
         });
@@ -776,7 +772,7 @@ impl Compiler<'_, '_> {
                 .collect::<Option<Vec<_>>>()
                 .map(|p| p.concat())
         });
-        for (name, record) in self.guard_models(&checks) {
+        for (name, record) in self.guard_models(&checks, &modules) {
             let slot = self.slot()?;
             c.shared.push((name, record, slot));
         }
@@ -819,7 +815,7 @@ impl Compiler<'_, '_> {
         // After the guards compile, so a type error wins: a required guard parameter the literal path cannot fill would
         // reject every request.
         if let Some(Some(path)) = &c.keyed {
-            for (check, m) in &checks {
+            for (check, m) in checks.iter().zip(&modules) {
                 let Some((_, id)) = self.declared_in(*m, check) else {
                     continue;
                 };
@@ -955,10 +951,10 @@ impl Compiler<'_, '_> {
 
     /// The model parameters of the declared guard functions, by name. A name
     /// bound to two different models is never shared.
-    fn guard_models(&self, checks: &[(Expr, usize)]) -> Vec<(String, String)> {
+    fn guard_models(&self, checks: &[Expr], modules: &[usize]) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = vec![];
         let mut clash = vec![];
-        for (check, module) in checks {
+        for (check, module) in checks.iter().zip(modules) {
             let Some((owner, id)) = self.declared_in(*module, check) else {
                 continue;
             };
@@ -1920,8 +1916,18 @@ const FUNCTIONS: usize = usize::MAX;
 
 #[cfg(feature = "host")]
 impl Context<'_> {
+    /// The application: the entry and the files its `app` block lists
+    /// (F17), never their imports. Libraries are checked against grants.
+    fn application(&self, module: usize) -> bool {
+        module == 0
+            || self.modules[0]
+                .imports
+                .iter()
+                .any(|(alias, &m)| m == module && alias.starts_with("#app"))
+    }
+
     pub(super) fn check_grants(&self, caller: usize, owner: usize, at: Span) -> Result<()> {
-        if caller != 0 && owner != caller {
+        if !self.application(caller) && owner != caller {
             let target = &self.modules[owner];
             let caller = &self.modules[caller];
             if !caller.grants.covers(target.grants)
@@ -1967,10 +1973,10 @@ impl Context<'_> {
                     }
                     // Any function value can reach any `Apply`.
                     Op::Closure(id, _, _) => implementations.entry(FUNCTIONS).or_default().push(id),
-                    Op::Invoke(signature, _, _) if module != 0 => {
+                    Op::Invoke(signature, _, _) if !self.application(module) => {
                         invocations.entry((module, signature)).or_insert(at);
                     }
-                    Op::Apply(_) if module != 0 => {
+                    Op::Apply(_) if !self.application(module) => {
                         invocations.entry((module, FUNCTIONS)).or_insert(at);
                     }
                     _ => {}
@@ -1996,7 +2002,7 @@ impl Context<'_> {
                 // Non-root libraries have already checked their callees
                 // against their own grants. The application has no such
                 // restriction, so inspect its calls on the invoker's behalf.
-                if owner == 0 {
+                if self.application(owner) {
                     for op in &body.ops {
                         match *op {
                             Op::Call(target, _) => pending.push(target),

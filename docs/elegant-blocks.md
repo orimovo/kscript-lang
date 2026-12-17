@@ -74,6 +74,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F14 | Live component block (`live(...) { on("increment") { … } }`) | experiment, prototyped (option A) | library | Livewire lifecycle glue |
 | F15 | Route-model binding (`fn show(ctx, book: Book)`) | experiment, prototyped (option A) | compiler hook + library | `find(id) ?? throw NotFound` in every handler |
 | F16 | Abilities as functions, `->can(ability)` and `authorize` | experiment, prototyped (option A) | compiler + library | Gates and policies |
+| F17 | `app { routes(…) }` bootstrap across route files | experiment, prototyped (option A) | compiler + loader + editor | `bootstrap/app.php`, `routes/*.php` |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
 
@@ -657,6 +658,51 @@ fn remove(ctx: routes.Context, book: Book): web.Response {
 **Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): 2,044,648 → 2,055,048 bytes (+10,400), 44,952 under the 2,100,000 budget. The libraries add no compiler code.
 
 **Evidence.** kscript-lang: [`tests/model_binding.rs`](../tests/model_binding.rs) (VM and standalone parity, a malformed record, missing hook, wrong hook, unreachable model, guard with a list parameter, guard reject reads its state). kscript-libraries: `kscript-routes/tests/plans.py` `can` fixture (HTTP 200/403/404, no message in a 403, invalid `->can` and `authorize` cases), `tests/live-block.test.kscript` (GET, actions, typed input, stale 409, bad token, cross-site, undeclared field, authorize 403, missing handler), `tests/storage-model.test.kscript` (`bind` on SQLite with hostile keys).
+
+### F17 · App bootstrap across route files
+
+**Prototyped (experiment). Option A chosen by the user on 17 December.** Spelling:
+
+```kscript
+// app.kscript
+fn apiAuth(ctx: routes.Context): bool => …
+
+app {
+    routes("routes/web.kscript")
+    routes("routes/api.kscript", prefix: "/api", use: apiAuth)
+    policies("app/policies.kscript")
+    environments("environments.kscript")
+}
+```
+
+```kscript
+// routes/api.kscript
+import "kscript/routes" as routes
+
+fn invoice(ctx: routes.Context): string => …
+
+routes {
+    get("/invoices/:id", invoice)->name(invoice)
+}
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| Where | A top-level `app { … }` block in the entry, without arguments and only once. `app` is not a keyword: an import named `app` keeps its meaning |
+| Listing | Literal, project-relative `.kscript` paths. They resolve like `./` imports: no `..` above the project, no absolute path, no link, no missing file, no file listed twice (`KS_IMPORT_PATH`, `KS_DUPLICATE_IMPORT`, `KS_APP`). No globbing |
+| Route files | Imports, functions, types and exactly one `routes { … }` block without arguments. Every file uses the same routes library. Importing a route file elsewhere stays `KS_MODULE_BODY` |
+| Joining | One program block, in listed order. `prefix:` and guard labels (`use:`) wrap the file in a `group`. Guard functions resolve in the entry, routes and handlers in their own file. They compose with F5 guards and F16 policies |
+| Guard bypass | A file whose literal routes fall under another file's guarded prefix is `KS_APP`, since the first match would skip the guard |
+| Names | F12 names are program-wide and include the file's prefix. A duplicate across files is `KS_DUPLICATE`. `routes.url(name)` works in every file |
+| Grants | The entry and its listed files are the application, so a route file may call a library the manifest delegates (`listen`, `service`). Their own imports stay libraries and are still checked |
+| Entry | `kscript`, `run`, `serve`, `check`, `lock` and `build` without a file use `kscript.json` `app.main`, then `app.kscript`, `main.kscript`, `index.kscript`, `web.kscript`. Deploy keeps its entry from the environment |
+| `policies`, `environments` | `policies(file)` loads a declarations-only module into the program and lock. `environments(file)` must name `environments.kscript` or a file in `environments/`, which `kscript run` already discovers, so the listing cannot redirect it |
+| Lock | The lock lists every file as a hidden import of the entry (`#app0`, `#app1`, …) |
+| Editor | Completion offers `routes()`, `policies()` and `environments()` in the block, and route names from every file. Definition and document links follow each path |
+
+**Security review.** See the F17 entry in [SCRATCHPAD.md](../SCRATCHPAD.md) until it closes.
+
+**Evidence.** [`tests/app_bootstrap.rs`](../tests/app_bootstrap.rs): VM and standalone parity, guard denial, no-file entry, lock coverage, every invalid listing with its span, bypass in both orders, duplicate names, two blocks, links, editor completion, grants for listed files but not their imports. [`tests/lsp.rs`](../tests/lsp.rs) `app_listed_paths_navigate_to_their_files`. Manually served with the catalog/106.1 libraries: `/ping` 200, guarded `/api/…` 403 without the token and 200 with it, unprefixed path 404.
 
 ## 5. Delivery order
 

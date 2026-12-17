@@ -1697,8 +1697,16 @@ echo plain";
         let base = format!("file:///{}", path.trim_start_matches('/'));
         let entry = format!("{base}/app.kscript");
         let target = format!("{base}/routes/web.kscript");
-        fs::write(root.join("app.kscript"), "app {\n    policies(\"routes/web.kscript\")\n}\n").unwrap();
-        fs::write(root.join("routes/web.kscript"), "export fn home(): int => 1\n").unwrap();
+        fs::write(
+            root.join("app.kscript"),
+            "app {\n    policies(\"routes/web.kscript\")\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("routes/web.kscript"),
+            "export fn home(): int => 1\n",
+        )
+        .unwrap();
         let mut c = Client::launch_with(&mut cli(), Some(&root));
         if c.initialize()["workspaceSymbolProvider"] != true {
             c.finish();

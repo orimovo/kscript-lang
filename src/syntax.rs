@@ -286,29 +286,41 @@ type Result<T> = std::result::Result<T, Value>;
 
 pub(crate) const LIMIT: usize = 48;
 
-/// One shared constructor for diagnostics with a source span keeps each
-/// failure site to a call instead of an inlined JSON object.
-#[cold]
-#[inline(never)]
-/// F17: each child of a top-level `app { … }` block with its span and
-/// literal path, in order. The loader checks the listing itself.
-pub(crate) fn app_listing(stmt: &Stmt) -> Option<Vec<(std::ops::Range<usize>, String)>> {
+/// F17: each child of a top-level `app { … }` block with its span, literal
+/// path and hidden import alias. The loader checks the listing itself.
+pub(crate) fn app_listing(stmt: &Stmt) -> Option<Vec<(std::ops::Range<usize>, String, String)>> {
     let S::Expr(e) = &stmt.kind else { return None };
-    let E::Scope(target, _, children) = &e.kind else { return None };
+    let E::Scope(target, _, children) = &e.kind else {
+        return None;
+    };
     if !matches!(&target.kind, E::Name(n) if n == "app") {
         return None;
     }
     Some(
         children
             .iter()
-            .map(|c| match c.args.first().map(|a| &a.value.kind) {
-                Some(E::Str(s)) => (c.start..c.end, s.clone()),
-                _ => (c.start..c.end, String::new()),
+            .enumerate()
+            .map(|(i, c)| {
+                let path = match c.args.first().map(|a| &a.value.kind) {
+                    Some(E::Str(s)) => s.clone(),
+                    _ => String::new(),
+                };
+                (c.start..c.end, path, app_alias(&c.name, i))
             })
             .collect(),
     )
 }
 
+/// The hidden import alias of the `i`th `app` child: routes files are the
+/// application (`#app`), policies files are ordinary modules (`#use`).
+pub(crate) fn app_alias(child: &str, i: usize) -> String {
+    format!("#{}{i}", if child == "routes" { "app" } else { "use" })
+}
+
+/// One shared constructor for diagnostics with a source span keeps each
+/// failure site to a call instead of an inlined JSON object.
+#[cold]
+#[inline(never)]
 pub(crate) fn diagnostic_at(code: &str, message: &str, start: usize, end: usize) -> Value {
     json!({"code":code,"message":message,"start":start,"end":end})
 }

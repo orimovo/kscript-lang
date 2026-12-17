@@ -228,8 +228,7 @@ impl Workspace {
                     imports.insert(alias, (path, target));
                 } else if let Some(listed) = crate::syntax::app_listing(&stmt) {
                     // F17: the files an entry's app block lists.
-                    for (i, (_, spec)) in listed.into_iter().enumerate() {
-                        let alias = format!("#app{i}");
+                    for (_, spec, alias) in listed {
                         if let Some(&id) = module.imports.get(&alias) {
                             imports.insert(alias, (spec, uris[id].clone()));
                         }

@@ -1,0 +1,18 @@
+import "./controllers/invoices.kscript" as controller
+import "./models/invoice.kscript" as invoices
+
+fn testExactTotal() {
+    assert(invoices.quote(3).total == GBP37.50)
+}
+
+fn testInvoiceJson() {
+    let seats = controller.seatCount("seats=2") ?? 0
+    assert(seats == 2)
+    assert(controller.json(invoices.quote(seats)) == '{"id":1,"seats":2,"total":"GBP25.00"}')
+}
+
+fn testInvalidSeatCounts() {
+    for query in ["seats=0", "seats=1001", "seats=two", "seats=2&seats=3"] {
+        assert(controller.seatCount(query) == null)
+    }
+}

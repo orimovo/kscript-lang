@@ -1,0 +1,6 @@
+import "./_components/invoice.kscript" as card
+import "./models/invoice.kscript" as invoices
+
+fn testPageUsesSelectedSeats() {
+    assert(card.render(invoices.quote(4))->contains("GBP50.00"))
+}

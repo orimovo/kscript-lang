@@ -94,33 +94,39 @@ fn collect(
     Ok(())
 }
 
-/// F17: the `prefix:` an entry's `app` block gives each routes file, so
-/// `routes.url` includes it. The loader registered the files as `#appN`.
-fn app_prefixes(graph: &[Module]) -> std::collections::BTreeMap<usize, String> {
-    let mut out = std::collections::BTreeMap::new();
-    let Some(entry) = graph.first() else { return out };
-    for stmt in &entry.stmts {
-        let S::Expr(Expr { kind: E::Scope(target, _, children), .. }) = &stmt.kind else {
-            continue;
+/// F17: the `prefix:` the entry's `app` block gives the routes file
+/// `module`, so `routes.url` includes it. The loader registered the files as
+/// `#appN`, N being the child's position.
+fn app_prefix(graph: &[Module], module: usize) -> Option<&str> {
+    let entry = graph.first()?;
+    let (alias, _) = entry
+        .imports
+        .iter()
+        .find(|(a, m)| **m == module && a.starts_with("#app"))?;
+    let i: usize = alias[4..].parse().ok()?;
+    entry.stmts.iter().find_map(|stmt| {
+        let S::Expr(Expr {
+            kind: E::Scope(target, _, children),
+            ..
+        }) = &stmt.kind
+        else {
+            return None;
         };
-        if !matches!(&target.kind, E::Name(n) if n == "app") || entry.imports.contains_key("app") {
-            continue;
+        if !matches!(&target.kind, E::Name(n) if n == "app") {
+            return None;
         }
-        for (i, child) in children.iter().enumerate() {
-            let prefix = child.args.iter().find_map(|a| match (&a.label, &a.value.kind) {
-                (Some(l), E::Str(p)) if l == "prefix" => Some(p.clone()),
+        children
+            .get(i)?
+            .args
+            .iter()
+            .find_map(|a| match (&a.label, &a.value.kind) {
+                (Some(l), E::Str(p)) if l == "prefix" => Some(p.as_str()),
                 _ => None,
-            });
-            if let (Some(p), Some(&m)) = (prefix, entry.imports.get(&format!("#app{i}"))) {
-                out.insert(m, p);
-            }
-        }
-    }
-    out
+            })
+    })
 }
 
 pub(super) fn link(graph: &mut [Module]) -> Result<()> {
-    let prefixes = app_prefixes(graph);
     for lib in 0..graph.len() {
         let Some(name) = contract(&graph[lib]).map(str::to_owned) else {
             continue;
@@ -135,7 +141,10 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
             .collect();
         let mut out = vec![];
         for (id, module) in graph.iter().enumerate() {
-            let base: Vec<Option<String>> = prefixes.get(&id).cloned().map(Some).into_iter().collect();
+            let base: Vec<Option<String>> = app_prefix(graph, id)
+                .map(|p| Some(p.to_owned()))
+                .into_iter()
+                .collect();
             for (i, stmt) in module.stmts.iter().enumerate() {
                 let mut failure = None;
                 visit(std::slice::from_ref(stmt), &mut |item| {

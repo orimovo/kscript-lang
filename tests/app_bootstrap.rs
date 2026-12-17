@@ -83,7 +83,10 @@ impl Project {
     }
 
     fn want(&self, path: &str) {
-        self.put("want.kscript", &format!("export fn want(): string => \"{path}\"\n"));
+        self.put(
+            "want.kscript",
+            &format!("export fn want(): string => \"{path}\"\n"),
+        );
     }
 
     fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
@@ -110,7 +113,10 @@ impl Project {
         assert_eq!(status, Some(3), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], code, "{data}");
-        assert!(d["file"].as_str().unwrap().ends_with("app.kscript"), "{data}");
+        assert!(
+            d["file"].as_str().unwrap().ends_with("app.kscript"),
+            "{data}"
+        );
         let start = source.rfind(offending).unwrap();
         assert_eq!(d["start"], start, "{data}");
         assert_eq!(d["end"], start + offending.len(), "{data}");
@@ -134,25 +140,42 @@ fn route_files_join_one_program_block_on_both_backends() {
         ("/nope", "miss"),
     ] {
         p.want(path);
-        assert_eq!(p.output(&["run", "app.kscript"]), format!("{expected}\n{names}"), "{path}");
+        assert_eq!(
+            p.output(&["run", "app.kscript"]),
+            format!("{expected}\n{names}"),
+            "{path}"
+        );
     }
     // The file's group guard comes from the entry and denies its routes.
-    p.put("app.kscript", &APP.replace("ctx->endsWith(\"books\")", "false"));
+    p.put(
+        "app.kscript",
+        &APP.replace("ctx->endsWith(\"books\")", "false"),
+    );
     p.want("/api/books");
-    assert_eq!(p.output(&["run", "app.kscript"]), format!("denied 403\n{names}"));
+    assert_eq!(
+        p.output(&["run", "app.kscript"]),
+        format!("denied 403\n{names}")
+    );
     // With no file argument, `app.kscript` is the entry.
     assert_eq!(p.output(&["run"]), format!("denied 403\n{names}"));
     let exe = format!("server{}", std::env::consts::EXE_SUFFIX);
     let (code, data) = p.run(&["build", "app.kscript", "--out", &exe]);
     assert_eq!(code, Some(0), "{data}");
-    let out = Command::new(p.0.join(&exe)).current_dir(&p.0).output().unwrap();
+    let out = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, format!("denied 403\n{names}\n").as_bytes());
     // The lock covers every listed file.
     let (code, data) = p.run(&["lock", "app.kscript"]);
     assert_eq!(code, Some(0), "{data}");
     let lock = fs::read_to_string(p.0.join("kscript.lock")).unwrap();
-    for file in ["routes/web.kscript", "routes/api.kscript", "app/policies.kscript"] {
+    for file in [
+        "routes/web.kscript",
+        "routes/api.kscript",
+        "app/policies.kscript",
+    ] {
         assert!(lock.contains(file), "{file}: {lock}");
     }
 }
@@ -174,11 +197,17 @@ fn app_listings_are_checked() {
         p.reject(&app(&format!("    {listing}")), "KS_IMPORT_PATH", &listing);
     }
     p.reject(
-        &format!("let file = \"routes/web.kscript\"\n{}", app("    routes(file)")),
+        &format!(
+            "let file = \"routes/web.kscript\"\n{}",
+            app("    routes(file)")
+        ),
         "KS_APP",
         "routes(file)",
     );
-    for listing in ["models(\"routes/web.kscript\")", "environments(\"routes/web.kscript\")"] {
+    for listing in [
+        "models(\"routes/web.kscript\")",
+        "environments(\"routes/web.kscript\")",
+    ] {
         p.reject(&app(&format!("    {listing}")), "KS_APP", listing);
     }
     p.reject(
@@ -187,7 +216,10 @@ fn app_listings_are_checked() {
         &format!("app {{\n{web}\n}}"),
     );
     p.reject(
-        &format!("fn f() {{\n    {}}}\n", app(web).replace("fn apiAuth(ctx: string): bool => false\n", "")),
+        &format!(
+            "fn f() {{\n    {}}}\n",
+            app(web).replace("fn apiAuth(ctx: string): bool => false\n", "")
+        ),
         "KS_APP",
         "app",
     );
@@ -209,9 +241,23 @@ fn app_listings_are_checked() {
     };
     assert_eq!(data["diagnostics"][0]["code"], "KS_DUPLICATE", "{data}");
     // A routes file is not an ordinary module: importing it is refused.
-    p.put("app.kscript", "import \"./routes/web.kscript\" as web\necho 1\n");
+    p.put(
+        "app.kscript",
+        "import \"./routes/web.kscript\" as web\necho 1\n",
+    );
     let (_, data) = p.run(&["check", "app.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_MODULE_BODY", "{data}");
+    // Test modules stay out of applications, as for imports.
+    p.put("routes/web.test.kscript", WEB);
+    let listing = "routes(\"routes/web.test.kscript\")";
+    p.reject(&app(&format!("    {listing}")), "KS_TEST_ONLY", listing);
+    // A nested block never reuses the top-level listing by position.
+    p.put(
+        "app.kscript",
+        &format!("{}fn later(): bool {{\n    return app {{\n        routes(\"none.kscript\")\n    }}\n}}\n", app(web)),
+    );
+    let (_, data) = p.run(&["check", "app.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_APP", "{data}");
     // One block per routes file.
     p.put("routes/two.kscript", &format!("{WEB}routes {{\n}}\n"));
     p.put("app.kscript", &app("    routes(\"routes/two.kscript\")"));
@@ -239,9 +285,74 @@ fn the_editor_completes_app_children_and_every_files_route_names() {
         serde_json::json!(["routes()", "policies()", "environments()"])
     );
     // Not inside a function, where an app block is an error.
-    assert_eq!(complete("fn f() {\n    app {\n        "), serde_json::json!([]));
-    let names = complete(&APP.replace("echo routes.url(apiBooks) + \" \" + routes.url(home)\n", "echo routes.url("));
+    assert_eq!(
+        complete("fn f() {\n    app {\n        "),
+        serde_json::json!([])
+    );
+    let names = complete(&APP.replace(
+        "echo routes.url(apiBooks) + \" \" + routes.url(home)\n",
+        "echo routes.url(",
+    ));
     for name in ["home", "apiBooks"] {
-        assert!(names.as_array().unwrap().iter().any(|n| n == name), "{name}: {names}");
+        assert!(
+            names.as_array().unwrap().iter().any(|n| n == name),
+            "{name}: {names}"
+        );
     }
+}
+
+// A listed routes file is application code, like the entry, and may call a
+// delegated library. Its own imports stay libraries and are still checked.
+#[cfg(feature = "host")]
+#[test]
+fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
+    let p = Project::new("grants");
+    let net = p.0.join("net");
+    fs::create_dir_all(net.join("src")).unwrap();
+    fs::write(
+        net.join("kscript.json"),
+        r#"{"schemaVersion":1,"kind":"library","name":"acme/net","version":"1.0.0","exports":{".":"src/index.kscript"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        net.join("src/index.kscript"),
+        "export fn ping(): string => \"net\"\n",
+    )
+    .unwrap();
+    p.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/net":{"path":"net","service":true}}}"#,
+    );
+    p.put(
+        "routes/web.kscript",
+        &WEB.replace(
+            "import \"../lib.kscript\" as routes\n",
+            "import \"../lib.kscript\" as routes\nimport \"acme/net\" as net\n",
+        )
+        .replace("\"home \" + ctx", "net.ping() + \" \" + ctx"),
+    );
+    let app = "app {\n    routes(\"routes/web.kscript\")\n}\n";
+    p.put("app.kscript", app);
+    assert_eq!(p.output(&["run", "app.kscript"]), "net /");
+    p.put(
+        "routes/helper.kscript",
+        "import \"acme/net\" as net\nexport fn name(): string => net.ping()\n",
+    );
+    p.put(
+        "routes/web.kscript",
+        &WEB.replace(
+            "import \"../lib.kscript\" as routes\n",
+            "import \"../lib.kscript\" as routes\nimport \"./helper.kscript\" as helper\n",
+        )
+        .replace("\"home \" + ctx", "helper.name() + \" \" + ctx"),
+    );
+    let (_, data) = p.run(&["check", "app.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
+    // Listing the helper as a policies file does not make it application code.
+    p.put(
+        "app.kscript",
+        "app {\n    routes(\"routes/web.kscript\")\n    policies(\"routes/helper.kscript\")\n}\n",
+    );
+    let (_, data) = p.run(&["check", "app.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
 }

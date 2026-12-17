@@ -1365,25 +1365,46 @@ impl<'a> Graph<'a> {
             };
             let spec = match child.args.first().map(|a| (&a.label, &a.value.kind)) {
                 Some((None, E::Str(s))) if child.children.is_none() && child.body.is_none() => s,
-                _ => return Err(here(error("KS_APP", "Expected a literal project file path"))),
+                _ => {
+                    return Err(here(error(
+                        "KS_APP",
+                        "Expected a literal project file path",
+                    )));
+                }
             };
-            let relative = if spec.starts_with("./") { spec.clone() } else { format!("./{spec}") };
+            let relative = if spec.starts_with("./") {
+                spec.clone()
+            } else {
+                format!("./{spec}")
+            };
             match child.name.as_str() {
                 "routes" | "policies" => {
                     self.part = child.name == "routes";
                     let target = self.import(package, path, &relative, 1);
                     self.part = false;
                     let target = target.map_err(here)?;
+                    // As for imports: only tests may use test modules.
+                    let resolved = &self.modules[target].path;
+                    if !is_test_source(path)
+                        && (test_spelling(resolved)
+                            || resolved.canonicalize().is_ok_and(|p| test_spelling(&p)))
+                    {
+                        return Err(here(error(
+                            "KS_TEST_ONLY",
+                            "Only .test.kscript files can import test modules",
+                        )));
+                    }
                     if !targets.insert(target) {
                         return Err(here(error("KS_DUPLICATE_IMPORT", "A file is listed twice")));
                     }
-                    imports.insert(format!("#app{i}"), target);
+                    imports.insert(syntax::app_alias(&child.name, i), target);
                 }
                 // Environments stay with `kscript run`; the app names the
                 // file it already discovers, so the listing cannot redirect it.
                 "environments" => {
-                    let file = resolve_path(package, path.parent().ok_or_else(denied)?, &relative, false)
-                        .map_err(here)?;
+                    let file =
+                        resolve_path(package, path.parent().ok_or_else(denied)?, &relative, false)
+                            .map_err(here)?;
                     let root = &self.app.root;
                     let known = file == root.join("environments.kscript")
                         || file.parent() == Some(&root.join("environments"));
@@ -1394,7 +1415,12 @@ impl<'a> Graph<'a> {
                         )));
                     }
                 }
-                _ => return Err(here(error("KS_APP", "Expected routes, policies or environments"))),
+                _ => {
+                    return Err(here(error(
+                        "KS_APP",
+                        "Expected routes, policies or environments",
+                    )));
+                }
             }
         }
         Ok(())
