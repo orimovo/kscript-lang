@@ -254,6 +254,8 @@ The output is `done`, `21`, `done`, then `Invalid age`. Expression recovery uses
 A function declares type variables after its name. A bound after `:` limits the type and lets the body use its fields.
 
 ```kscript
+interface Named { name: string }
+
 fn first<T>(items: list<T>): T? => items[0]
 fn title<T: Named>(item: T): string => item.name
 ```
