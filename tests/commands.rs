@@ -599,6 +599,134 @@ export fn deploy(name: string, target: Environment): map {{
     .unwrap();
 }
 
+#[cfg(feature = "host")]
+#[test]
+fn named_values_expand_only_at_execution_for_granted_names_and_never_reach_output() {
+    let p = Project::new("named-values");
+    write_planner(&p, "namedcmd");
+    let planner = p.0.join("namedcmd/src/index.kscript");
+    let text = fs::read_to_string(&planner).unwrap().replace(
+        r#"args: [name], input: "", required: []"#,
+        r#"args: ['--host', '${env:APP_HOST}', '--key', '${file:APP_KEY}'], input: '{"host":"${env:APP_HOST}"}', values: ['APP_HOST', 'APP_KEY'], required: []"#,
+    );
+    fs::write(&planner, text).unwrap();
+    p.invoke(&["lib", "add", "./namedcmd"], true);
+    fs::write(
+        p.0.join("environments.kscript"),
+        "import 'acme/namedcmd' as environment\nenvironment { name: 'live' }",
+    )
+    .unwrap();
+    let root = p.0.canonicalize().unwrap();
+    fs::create_dir(root.join("bin")).unwrap();
+    let exe = root
+        .join("bin")
+        .join(format!("namedcmd{}", std::env::consts::EXE_SUFFIX));
+    let src = root.join("fixture.rs");
+    fs::write(
+        &src,
+        r#"
+fn main() {
+    use std::{env, fs, io::Read};
+    let args: Vec<String> = env::args().skip(1).collect();
+    assert_eq!(args[0], "--host");
+    assert_eq!(args[1], "stage.example.org");
+    let key = fs::read_to_string(&args[3]).unwrap();
+    assert_eq!(key, "line one\nline two\n");
+    // The values are not in the environment.
+    assert!(env::var_os("APP_HOST").is_none() && env::var_os("APP_KEY").is_none());
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input).unwrap();
+    fs::write("received.json", input).unwrap();
+    fs::write("key-path.txt", &args[3]).unwrap();
+}
+"#,
+    )
+    .unwrap();
+    let built = Command::new("rustc")
+        .arg(src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    // A plan holds the markers and no value.
+    let plan = p.invoke(&["deploy", "--env", "live", "--plan"], true);
+    assert_eq!(plan["args"][1], "${env:APP_HOST}");
+    assert_eq!(plan["passEnv"], json!(["APP_HOST", "APP_KEY"]));
+    p.invoke(&["deploy", "--lock"], true);
+    let run = |extra: &[&str], vars: &[(&str, &str)]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        cmd.current_dir(&root)
+            .env("KSCRIPT_HOME", root.join("home"))
+            .env("KSCRIPT_ENV", "ci")
+            .env_remove("APP_HOST")
+            .env_remove("APP_KEY")
+            .args(["deploy", "--env", "live", "--exec", exe.to_str().unwrap()])
+            .args(extra);
+        for (k, v) in vars {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(!text.contains("stage.example.org") && !text.contains("line one"));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let both = [
+        ("APP_HOST", "stage.example.org"),
+        ("APP_KEY", "line one\nline two"),
+    ];
+    let code = |v: &Value| {
+        v["diagnostics"][0]["code"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
+    };
+    // No grant, a partial grant, a grant for a name the plan does not use.
+    assert_eq!(code(&run(&[], &both)), "KS_GRANT");
+    assert_eq!(code(&run(&["--pass-env", "APP_HOST"], &both)), "KS_GRANT");
+    assert_eq!(
+        code(&run(
+            &[
+                "--pass-env",
+                "APP_HOST",
+                "--pass-env",
+                "APP_KEY",
+                "--pass-env",
+                "EXTRA"
+            ],
+            &both
+        )),
+        "KS_GRANT"
+    );
+    assert!(!root.join("bin/received.json").exists());
+    // A missing value fails closed before the program starts.
+    let grants = ["--pass-env", "APP_HOST", "--pass-env", "APP_KEY"];
+    assert_eq!(code(&run(&grants, &both[..1])), "KS_ENV_MISSING");
+    assert!(!root.join("bin/received.json").exists());
+    // An option-looking host is refused.
+    assert_eq!(
+        code(&run(
+            &grants,
+            &[("APP_HOST", "-oProxyCommand=x"), ("APP_KEY", "k")]
+        )),
+        "KS_GRANT"
+    );
+    assert_eq!(run(&grants, &both)["result"]["code"], 0);
+    let received: Value =
+        serde_json::from_str(&fs::read_to_string(root.join("bin/received.json")).unwrap()).unwrap();
+    assert_eq!(received["host"], "stage.example.org");
+    // The key file is gone once the command ends.
+    assert!(
+        !std::path::Path::new(
+            fs::read_to_string(root.join("bin/key-path.txt"))
+                .unwrap()
+                .trim()
+        )
+        .exists()
+    );
+}
+
 #[test]
 fn command_blocks_route_across_project_files_without_running_siblings() {
     let p = Project::new("command-registrations");

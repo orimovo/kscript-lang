@@ -121,6 +121,9 @@ struct Contract<'a> {
     keyed: Option<Option<String>>,
     // The leaf's full literal path, `None` when any part is not literal.
     leaf: Option<String>,
+    // The record the block declares through its name, which a method hook's
+    // `Self` parameter stands for.
+    record: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -290,6 +293,10 @@ impl Compiler<'_, '_> {
             paths: vec![],
             keyed: None,
             leaf: None,
+            record: args
+                .first()
+                .and_then(|arg| arg.implicit_name())
+                .map(str::to_owned),
         };
         let mut declared = HashSet::new();
         let mut methods = HashSet::new();
@@ -724,7 +731,19 @@ impl Compiler<'_, '_> {
         for (param, expected) in method.params.iter().zip(&f.params[1..]) {
             let at = (param.start, param.end);
             let kind = child.cx.checked_type(self.module, &param.ty, at)?;
-            if kind != child.cx.resolve(c.owner, &expected.ty) {
+            // `Self` in a hook stands for the record the block declares.
+            let want = match (expected.ty.as_str(), &c.record) {
+                ("Self", Some(record)) => {
+                    // Only a declared record, never a builtin type of the same name.
+                    let resolved = child.cx.resolve(self.module, record);
+                    if rule_id(&resolved).is_none() {
+                        return Err(err("KS_SIGNATURE", at, "Incorrect method parameter type"));
+                    }
+                    resolved
+                }
+                _ => child.cx.resolve(c.owner, &expected.ty),
+            };
+            if kind != want {
                 return Err(err("KS_SIGNATURE", at, "Incorrect method parameter type"));
             }
             child.at = at;
@@ -2113,10 +2132,12 @@ impl Compiler<'_, '_> {
                 "Expected bind(self, key: string): Self? on the model library",
             ));
         }
-        // Inside the library `Self` is plain data. Check the record shape at
-        // this boundary, as a typed binding would.
-        let id = rule_id(record).unwrap();
-        let pc = self.emit(Op::Refine(id, true, false));
+        // Inside the library `Self` is plain data. Check the record at this
+        // boundary. A record that fails its declaration reads as null, so the
+        // reject hook answers like any other unusable input and the block
+        // keeps running.
+        let key = self.key(record);
+        let pc = self.emit(Op::Parse(key));
         self.spans[pc] = at;
         Ok(())
     }
@@ -2210,6 +2231,7 @@ impl Lambda {
         Self {
             function: Function {
                 builder: None,
+                generic: None,
                 name: String::new(),
                 export: false,
                 params: vec![],

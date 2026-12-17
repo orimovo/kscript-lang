@@ -138,7 +138,7 @@ Embedding the chapters replaces the catalogue `assets` field and `tools/docs_gui
 | Library pages | An exported page signature differs from `describe` (`library_pages_match_describe`, mandatory once the catalogue includes `kscript/docs`) |
 | Links | The site builder finds a broken relative link or fragment |
 
-Design records (`roadmap`, `contradictions`, `elegant-blocks`, `docs-parity`, `performance-*`) and sections headed Planned, Removed or Retired are exempt from the prose-name check. They describe what does not exist yet or no longer exists.
+Design records (`roadmap`, `docs-parity`) and sections headed Planned, Removed or Retired are exempt from the prose-name check. They describe what does not exist yet or no longer exists.
 
 ### Pipeline (`docs.yml`)
 

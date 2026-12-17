@@ -1,6 +1,6 @@
 # Write your first KScript application
 
-Build a small invoice calculator, check its inputs and package it as a standalone program. The example uses the development CLI from main with support for single-line statements and contextual enum members. The [installation guide](install.md) covers Linux, macOS and Windows.
+Build a small invoice calculator, check its inputs and package it as a standalone program. The [installation guide](install.md) covers Linux, macOS and Windows.
 
 ## Create a project
 
@@ -83,3 +83,4 @@ On Windows use `--out invoice.exe` and run `.\invoice.exe`. The executable inclu
 
 - [Create a web application](packages.md#web-starter) with a local-only listener and a file read grant.
 - [Explore named and optional arguments](language.md#calls-are-a-language-feature) or [define a native type](native-types.md).
+- Split a project with `bootstrap {}` and handlers that declare only what they use: [bootstrap](language.md#bootstrap-and-project-folders) and [handlers by kind](language.md#handlers-by-kind).

@@ -6,7 +6,7 @@ Prevent known failures from reaching users and make new failures cheap to diagno
 
 ## Active checks
 
-Run `python3 -B tools/conciseness.py --check --report target/conciseness-ci.md` to reproduce the [application length check](conciseness.md). The quick job fails when any paired native application exceeds 110% of its original source length. Download the `example-comparison` artifact for the two sources and the excess count. Additions to the library inventory and unpaired applications need separate review.
+Run `python3 -B tools/conciseness.py --check --report target/conciseness-ci.md` to reproduce the [application length check](status.md#migration-size-check). The quick job fails when any paired native application exceeds 110% of its original source length. Download the `example-comparison` artifact for the two sources and the excess count. Additions to the library inventory and unpaired applications need separate review.
 
 The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests and merge groups. Its `required` job checks the results of quick checks, Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). Failed, skipped and cancelled dependencies cannot produce a successful aggregate. Repository rules must separately require this status before merge. A check on a direct push reports a failure after the push.
 
@@ -27,6 +27,28 @@ For deployments use isolated build directories. Select with `kscript lib get --o
 | [Compatibility](../.github/workflows/compatibility.yml), nightly, on demand and before a release | Pinned, newest `catalog/*` and libraries main | Opens or updates one issue on failure. Opens a PR that raises `catalogue.json` when it passes |
 
 Mark a test that runs real library code with `support::needs_released_catalogue!()`. Never pin a kscript-libraries commit or action. `tools/check.py` refuses one.
+
+## Translate the docs
+
+`python3 -B tools/docs_translate.py --pieces FILE --locales site/locales` fills in the docs translations that are missing, in the release job after the docs are generated and before `docs/<version>` is published. It reads the pieces the docs build found, keys each by the SHA-256 of its language, kind and English text (the key the existing `locales/<lang>/<group>.json` files use), and sends only the pieces with no translation, each English text once.
+
+| Control | Rule |
+| --- | --- |
+| Model | One pinned constant, `gpt-6-luna` (OpenAI's cheapest current text model on 17 December 2026). No fallback to a larger model |
+| Cost | OpenAI Batch API (half price), many pieces per request, an identical system prompt on every request for prompt caching, reasoning off, `store: false` |
+| Dry run | The plan (counts, estimated tokens and dollars) is printed first. Over `--max-items` or `--max-usd` it stops with a `cap` diagnostic before anything is sent. `--dry-run` stops after the plan |
+| Retries | A rejected or missing piece is resubmitted once, in one later batch, and never again. Rerunning waits for a batch already paid for and never resubmits an exhausted piece |
+| Validation | Placeholders (tags and code) must match the source exactly. Empty, echoed English, the wrong script or an extra tag is rejected and never written. Accepted pieces are written atomically to `locales/<lang>/<group>.json` |
+| No key | Without `OPENAI_API_KEY` it prints the missing counts (`--report FILE` lists every key), exits 0 and the pages fall back to English |
+| Where it runs | Only from the release workflow on a release or tag push to main, never on `pull_request`, `pull_request_target` or fork code, with a minimal `permissions:` block. The org-level `OPENAI_API_KEY` is not visible to forks; without it the step skips cleanly |
+| Output safety | Every `<` must be a placeholder, numbered tags must nest as in the source, `text` pieces refuse quotes, backslashes, control characters and script URLs, and output over 4x the source plus 200 characters is refused. Redirects and environment proxies are off, so the key goes only to `api.openai.com`. Uploaded batch files are deleted after reading |
+| Privacy | Only docs text, with markup and code replaced by placeholders, is sent. The key goes only to `api.openai.com` and is never printed. Counts only in logs. Model output is data and goes only to the locale JSON |
+
+Failed keys: a piece the model answers badly on both tries goes in `<locales>/denylist.json` (for this model and prompt only) and is never paid for again until the model or the prompt changes. Run `python3 -B tools/docs_pieces.py pieces DOCS --output pieces.json` first to list the pieces, and `docs_pieces.py apply DOCS --locales DIR --langs fr,de --output OUT` afterwards to write `OUT/<lang>/` with English where a piece has no translation, plus a report of the missing keys.
+
+In `docs.yml` the `translate` job runs only for a release tag `vX.Y.Z` on this repository whose commit is on main, never for a pull request, merge group, fork or branch push, with `contents: read` and `actions: read` only. `OPENAI_API_KEY` is given to one step. The job downloads the site job's artifact, restores the earlier translations (`site/locales` in the repository, then the `kscript-docs-locales` artifact of the latest trusted release run, which carries any unfinished batch. A run is trusted only if it is a `push` of `docs.yml` in this repository on a `vX.Y.Z` branch name that is also a tag at that very commit, and the commit is on main), translates what is missing, and uploads `kscript-docs-locales` and `kscript-docs-i18n-<tag>` (the English docs with a language menu, plus `<lang>/` for each language that is at least half translated, for `docs/` and `docs/X.Y.Z/`). The step summary lists the missing counts per language and warns for each. Nothing is deployed.
+
+`python3 -B tools/test_docs_translate.py` and `tools/test_docs_pieces.py` cover the plan, dedupe, the cap, partial results, retries and validation with a fake provider. The real API is never called in tests.
 
 ## Cut a release
 

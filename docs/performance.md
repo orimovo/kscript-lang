@@ -2,11 +2,80 @@
 
 [Plan](../README.md) · [Compiler](compiler.md) · [LLM evaluations](llm.md)
 
-See the [16 December Linux comparison](performance-2026-12-16.md) for the latest compiler, paired regressions and HTTP results.
+This chapter owns the measurement method, the blocking budgets and the latest results. Each result names the revision it measured. Older reports are listed under [history](#history).
 
-The Linux x64 production CLI and standalone apps built with `--target x86_64-unknown-linux-musl` use static linking. Reproduce the production checks, two process series, memory measurements and two edited-build series with `sh benchmarks/build/musl.sh`. Install the Rust target with `rustup target add x86_64-unknown-linux-musl` on the benchmark machine. See [build sessions](compiler.md#native-build-sessions) for cache limits.
+The Linux x64 production CLI and standalone apps built with `--target x86_64-unknown-linux-musl` use static linking. Reproduce the production checks, two process series, memory measurements and two edited-build series with `sh benchmarks/build/musl.sh`. Install the Rust target with `rustup target add x86_64-unknown-linux-musl`. See [build sessions](compiler.md#native-build-sessions) for cache limits.
 
-The [0.1.5 report](performance-0.1.5.md) measures the developer CLI's default standalone builds, structural edits and the resulting applications against Go and the previous KScript backend. The [0.1.4 results](performance-0.1.4.md) cover native builds and the earlier VM experiment. Read the [0.1.3 measurements](performance-2026-12-15.md) for the two dedicated host series, hosted check, checked RAM and size measurements, build experiments and HTTP test.
+## Latest results
+
+We tested [7860ba3](https://github.com/orimovo/kscript-lang/commit/7860ba394f4ebdc10a39a88648538184e8a56596) on an AMD EPYC 9354 Linux x64 machine with Go 1.27.5, PHP 8.5.4 CLI and Rust 1.91.1. This development build still reports 0.1.5. The [raw samples](../evidence/2026-12-16/results.json) identify executables by SHA-256.
+
+#### Builds and execution
+
+The [seven-workload comparison](../benchmarks/build/compare.py) produced the expected output for each program and each edit. KScript led Go in all 63 median and 49 p95 comparisons in this run. These are small standalone workloads. Both toolchains and the filesystem were warm. KScript packaged checked operations with its prebuilt runtime. Go used its usual standard library cache and stripped output. First builds used a fresh directory and compiler process. For structural edits KScript kept a compiler session open while Go ran a new build command. Each edit added a branch and changed the expected result.
+
+| Range of medians across the seven workloads | KScript | Go |
+| --- | ---: | ---: |
+| First build, five builds | 2.86–3.45 ms | 154–186 ms |
+| Structural edit, five edits | 0.78–1.15 ms | 151–226 ms |
+| Execution, 30 launches | 0.85–1.52 ms | 2.86–5.15 ms |
+| Peak RSS, separate 30 launches | 412–644 KiB | 1,980–2,268 KiB |
+| Stripped application | 507,936–863,680 bytes | 1,515,680–1,548,448 bytes |
+
+#### Comparison with the 0.1.5 release
+
+[Direct paired runs](../benchmarks/build/paired.py) alternated the candidate and published developer CLI in the same directory with identical inputs. Over 20 first builds per workload the candidate took 0.13–0.44 ms longer at the median, a 4.8–17.6% regression. Over 100 launches per workload the median execution difference ranged from 20 microseconds faster to 36 microseconds slower. Peak RSS moved by −18 to +24 KiB. Six programs grew by 3,008 bytes and the scalar startup program shrank by 4,096 bytes. A separate, sequential comparison was more sensitive to host load. The paired result is the better estimate of the change. First-build cost remains open.
+
+The developer CLI on this host grew from 8,324,128 to 10,446,960 bytes. It now also carries templates for host-enabled GNU applications. Locally the static minimal production CLI measured 1,975,000 bytes against a 2,000,000-byte budget. Neither the registry nor the services executable is linked into this CLI.
+
+### HTTP
+
+The [loopback probe](../benchmarks/http/load.py) opens a fresh HTTP/1.1 connection to `/health` per request. Each cell represents 8,192 validated responses across four trials. All recorded batches passed. The PHP comparison uses its single-process CLI server. Go uses its own scheduler. KScript runs with either one or four workers. Rates include connection handling, request parsing and response headers. This route uses no database, identity provider, TLS or reverse proxy. Do not extrapolate it to a Laravel application or production network.
+
+| KScript workers | Clients | KScript standalone | KScript VM | Go | PHP CLI |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 5,082 | 5,179 | 3,616 | 4,429 |
+| 1 | 8 | 14,638 | 15,718 | 20,438 | 10,235 |
+| 4 | 1 | 4,558 | 4,639 | 3,937 | 4,556 |
+| 4 | 8 | 25,834 | 27,310 | 20,191 | 11,160 |
+
+With four workers and eight clients, standalone p95 latency was 509 µs versus 720 µs for Go and 899 µs for PHP. Median sampled RSS was 3,908 KiB versus 14,448 and 19,860 KiB. With four workers and one client, PHP had the lower p95 at 277 µs versus 308 µs for standalone. The two-request-per-second difference in that row is too small to treat as a lead.
+
+Earlier trials of the explicitly static musl runtime slowed down as worker counts grew. GNU builds handled concurrent requests better on this machine. Allocator contention is a hypothesis. Some exploratory load-client runs timed out, so their partial results were discarded. Both final one- and four-worker runs completed. GNU host applications require a compatible glibc environment. For static deployment select `--target x86_64-unknown-linux-musl` and measure that binary under the intended load.
+
+### One-worker recheck
+
+The [follow-up data](https://github.com/orimovo/kscript-lang/tree/624c124/evidence/2026-12-16/http) cover 262,144 verified responses. Each row used eight concurrent clients, four rotating trials and fresh loopback connections. Each file also includes a one-client run. Go used its default HTTP server throughout. The worker setting applies to KScript. The Go process could use all available cores.
+
+| Machine | KScript workers | Standalone requests/s | VM requests/s | Go requests/s | PHP CLI requests/s | Standalone / Go p95 (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| EPYC 9354 A | 1 | 18,867 | 18,643 | 17,851 | 10,477 | 818 / 981 |
+| EPYC 9354 B | 1 | 19,593 | 20,179 | 17,579 | 10,574 | 612 / 1,002 |
+| i9-11950H | 1 | 29,267 | 31,009 | 38,762 | 11,556 | 381 / 300 |
+| i9-11950H | 4 | 53,344 | 53,312 | 38,358 | 11,488 | 176 / 306 |
+
+Both KScript modes led on throughput and p95 in the two EPYC runs. Go had lower median latency there, 321 and 332 µs against standalone's 346 and 349 µs. The one-worker comparison reversed on the i9. The EPYC host had substantial variability. During development some closely spaced probes timed out. We spaced the final pairs to allow older connections to drain. These short HTTP/1.1 probes cover a health check. They do not measure HTTPS, keep-alive, database workloads or sustained capacity.
+
+The [stream host](../src/system.rs) can coalesce single-frame writes on Linux and flush on write shutdown. The optional socket dependency is used in the developer VM and Linux host templates. The source-emitted Rust path remains independent. The HTTP library parses a content length once and defers constructing error results. Five pure templates remained byte-identical. The GNU web executable grew by 20,600 bytes to 1,230,512 bytes. Its median sampled RSS was 3,534 and 3,530 KiB on EPYC, against 14,408 and 14,144 KiB for Go.
+
+The measured development snapshot used CLI `28f4925f`, catalogue `09e77a2d`, HTTP source `202c0894` and web executable `a901ddfc`. The same web executable and lock ran on both systems. Later editor and live component checks changed the development kit. The [offline verifier](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-16/verify.py) checks complete hashes, inputs and calculated results.
+
+### Reproduce
+
+The [raw samples](../evidence/2026-12-16/results.json) identify executables by SHA-256. The offline verifier is in git at [624c124](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-16/verify.py). To repeat on Linux x64, place the developer executable in `$CLI`, the published 0.1.4 production executable in `$BASE`, the 0.1.5 developer executable in `$PREVIOUS` and the matching preview catalogue in `$CATALOG`. Use absolute paths.
+
+```sh
+python3 -B benchmarks/build/compare.py --kscript "$CLI" --baseline "$BASE" --fast --target x86_64-unknown-linux-musl --builds 5 --samples 30 > results.json
+python3 -B benchmarks/build/paired.py "$CLI" "$PREVIOUS" > pairs.json
+folder=$(mktemp -d)
+cp benchmarks/http/* "$folder/"
+cp "$CLI" "$folder/kscript"
+cp "$CATALOG" "$folder/kscript-libraries-v1.json"
+cd "$folder"
+python3 -B bench.py --build
+python3 -B load.py --workers 4 --output load-4.json
+python3 -B load.py --workers 1 --output load-1.json
+```
 
 ## Typed route dispatch
 
@@ -41,7 +110,7 @@ cargo build --locked --release --no-default-features --bin kscript --target-dir 
 python3 -B tools/pr_profile.py --base "$BASE/target/base-build/release/kscript" --candidate target/candidate-build/release/kscript --out target/pr-profile
 ```
 
-Instruction counts measure CPU work on these four paths. They cannot establish wall time, latency under contention, I/O cost or memory consumption. Keep the [absolute budgets](../benchmarks/budgets.json), standalone measurements and [application benchmarks](application-benchmarks.md) alongside this comparison.
+Instruction counts measure CPU work on these four paths. They cannot establish wall time, latency under contention, I/O cost or memory consumption. Keep the [absolute budgets](../benchmarks/budgets.json), standalone measurements and [application benchmarks](../benchmarks/application/run.py) alongside this comparison.
 
 ## Nightly performance requests
 
@@ -57,7 +126,7 @@ The benchmark agent uses `php -n` for all seven workloads so optional PHP extens
 
 Open `target/competition/competition.md` for the work list and `competition.json` for the data. In CI use the job summary or download the `competition-<commit>` artifact. A slower median creates a request with the workload, backend, peer, size of gap and investigation target. Repeat small or noisy differences before optimisation. Close a request after two independent 30-round runs on the same host meet or beat the peer while preserving outputs and release budgets. Each report describes that run. It does not send messages, open GitHub issues or automatically close older requests. The fixed release budgets remain blocking.
 
-At `36b6585`, the local run verified 660 timed outputs and 22 preflights. It generated 11 requests in 20 comparisons. The [hosted workflow](https://github.com/orimovo/kscript-lang/actions/runs/49595085336) provides a separate set of timings. Compare results from the same host.
+Compare results from the same host.
 
 ### Check for gaps beyond process medians
 
@@ -87,10 +156,6 @@ Failed speculation discards tentative updates and leaves the original operation 
 
 The typed example creates 10,000 checked IDs and usernames and reuses them 100,000 times. Storing short handles inline reduced VM allocation and reallocation requests from 30,017 to 17 and requested bytes from 216,931 to 1,931 on Linux x64. These figures cover VM execution after compilation. The [blocking budgets](../benchmarks/budgets.json) now allow 32 requests and 4,096 bytes. Handles up to 22 bytes including the leading `@` fit inline. Longer handles share immutable storage.
 
-### Build experiment on the performance host
-
-At `6aa1d08`, five edited builds of the typed example on Linux x64 took a median 2,532.59 ms in KScript and 253.02 ms in Go. The [runtime reuse experiment](../benchmarks/build/README.md#reuse-the-generated-runtime) took 673.96 ms with the shared modules compiled once before timing. Emitting application source took 3.53 ms including process startup and JSON. These results point to the cost of compiling and linking the Rust output. The syntax and the default build remain unchanged.
-
 ## Serial HTTP health check
 
 The [Linux benchmark](../benchmarks/http/bench.py) exercises a locked `kscript/http` handler, the standalone build of the same handler, Go net/http and the PHP CLI server. Each service gets four starts with 250 warmups and 2,000 timed requests per start. Order rotates. Every request opens a fresh loopback connection and must return HTTP 200, the expected headers and exactly `ok`. Use a new directory with a verified developer CLI and catalogue. Go, PHP, Python and Rust are required on the benchmark machine.
@@ -104,127 +169,10 @@ python3 -B bench.py --build
 python3 -B bench.py
 ```
 
-On the shared Linux x64 host, the old socket polling loop slept for a millisecond when the request had yet to arrive. Both KScript medians were about 1,206 µs. Waiting on the socket with the remaining request budget produced the following results. RSS is the median sampled resident size of the server process, including its shared pages.
-
-| Backend | Median µs | p95 µs | RSS KiB |
-| --- | ---: | ---: | ---: |
-| KScript standalone | 120 | 226 | 3,654 |
-| KScript VM | 121 | 237 | 5,052 |
-| Go 1.27.5 | 112 | 218 | 12,764 |
-| PHP 8.4.22 CLI with `-n` | 127 | 215 | 15,834 |
-
-The [measurements](../evidence/2026-12-15/http.json) cover 8,000 verified requests per engine in each run. This measures one client, one small response and no TLS. It leaves concurrency, database calls and real application routes unmeasured.
 
 ## Concurrent HTTP health check
 
 After the build above, run `python3 -B load.py --workers 4` in the same directory with a worker-enabled CLI. Omit the flag to repeat the default single-worker measurement. The [driver](../benchmarks/http/load.py) uses a separate [Go client](../benchmarks/http/client.go) with a new loopback connection per request. Both the one-client control and eight-client test rotate all four engines over four starts, four batches and 512 requests each. The trial stops on an incorrect response or a timeout. Go uses its default scheduler, PHP uses one CLI worker and the KScript worker count includes the calling thread. Compare median and tail latencies, verified throughput and sampled server RSS from `load.json`. This fixture exercises two bytes of body data, no TLS and no database.
-
-## Earlier comparison with Go and system PHP
-
-On 15 December 2026 the [measured revision](https://github.com/orimovo/kscript-lang/commit/3bfb5c00f874822558773367bd5f4cb55548aca8) generated checked integer temporaries for bounded arithmetic assignments and short calls. It also shared immutable strings over 22 bytes. These results precede the subsequent tool and package changes. Medians cover 30 fresh processes with checked results on a shared Linux x86-64 i9-11950H, Rust 1.91.1, Python 3.14.4 and a warm filesystem. VM measurements include loading, compilation and JSON.
-
-| Milliseconds per process | KScript native | KScript VM | Go 1.27.5 | PHP 8.4.22 |
-| --- | ---: | ---: | ---: | ---: |
-| Print zero | 1.05 | 1.46 | 1.84 | 50.45 |
-| 100,000 square calls | 2.71 | 14.45 | 1.95 | 52.83 |
-| 1,000,000 square calls | 16.63 | 131.26 | 2.55 | 76.42 |
-| 10,000 validated ID and handle pairs used ten times | 36.63 | 40.29 | 4.31 | 59.19 |
-
-The million-call native run took 6.5× Go's time. The 100,000-call test still exceeds the 1.2× target. See the [integer results](../evidence/2026-12-15/scalar-squares.json) and [typed results](../evidence/2026-12-15/scalar-types.json). These scripts establish no server throughput or production readiness claim.
-
-### What changed RAM and time
-
-The [alias case](../examples/bench/aliases.kscript) keeps a 512 KiB string alive through 48 nested calls. Across ten alternating pairs measured separately with GNU time, median peak VM RSS fell from 29,568 to 5,268 KiB. Native RSS fell from 28,590 to 4,274 KiB. The other fixtures showed little RSS change. The release VM requested 2,106,072 bytes on this case, down from 27,795,972. On the validated type loop, requests fell from 350,025 to 30,017 and bytes from 3,367,015 to 216,931. These include reallocations.
-
-Compared with `7fafa49`, the median of 30 paired changes was as follows. Negative values mean less time. Each VM observation is a warm median of nine runs. Standalone observations include launching the executable. The shared host varied in load, so use paired changes for this experiment and the separate process results above for peer comparisons.
-
-| Workload | Warm VM | Standalone |
-| --- | ---: | ---: |
-| Shared payload | −86.2% | −78.6% |
-| Imported arithmetic | +2.6% | −67.6% |
-| Validated types | +1.3% | −7.5% |
-| Simple interpolation | −1.6% | +6.2% |
-| Mixed interpolation | +1.4% | −0.7% |
-
-The [first trial](../evidence/2026-12-15/first-text-pairs.json) at `067ffb5` regressed simple native interpolation by 32.8%. Copying complete UTF-8 fragments directly into a 128-byte join buffer and specialising the writer reduced that regression. The remaining 6.2% is an open cost. Keep the [paired samples](../evidence/2026-12-15/scalar-text-pairs.json), all allocation limits and exact error checks when improving the emitter. The timing samples include all changes between the revisions.
-
-Build `7fafa49` and `3bfb5c0` separately as described in [the paired protocol](#bounded-interpolation). Set `BEFORE` and `AFTER` to their checkout paths. Run the comparison from the newer checkout. Linux requires GNU time installed at `/usr/bin/time`.
-
-```sh
-python3 -B benchmarks/compare.py "$BEFORE/target/release/kscript" "$AFTER/target/release/kscript" \
-  --case aliases --case imported --case types --case interpolate --case mixed --rss \
-  --meters "$BEFORE/target/meter/release/kscript" "$AFTER/target/meter/release/kscript"
-python3 -B benchmarks/peers/run.py --kscript "$AFTER/target/release/kscript"
-python3 -B benchmarks/types/run.py --kscript "$AFTER/target/release/kscript"
-python3 -B evidence/2026-12-15/check_scalar.py
-```
-
-### Tooling and server footprint
-
-The [toolchain comparison](../evidence/2026-12-15/tool-profiles.json) at [4ddac12](https://github.com/orimovo/kscript-lang/commit/4ddac1251494e65ed9b3b06f3570990a36b8d8ad) measured the validated-type workload on the same Linux host. The developer build links MCP and dispatches a sibling formatter. The production build saves **774,088 installed bytes (31.0%)**. Of that, 40,312 bytes come from the smaller CLI and 733,776 from leaving out the formatter.
-
-| Release build | CLI bytes | Formatter bytes | Total tool bytes | VM peak RSS | Standalone peak RSS |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Production | 1,723,816 | 0 | 1,723,816 | 3,872 KiB | 3,054 KiB |
-| Developer | 1,764,128 | 733,776 | 2,497,904 | 3,930 KiB | 3,052 KiB |
-
-Both CLIs built the same 4,084,536-byte standalone executable, verified by SHA-256. Peak RSS is the median of 20 fresh processes per cell, alternating profile order with GNU time. The small differences give no evidence of a substantial runtime memory saving. A deployment shipping only this executable saves zero bytes by changing toolchains. Server performance remains unmeasured.
-
-```sh
-cargo build --locked --release --no-default-features
-cargo build --locked --release --features mcp,fmt --target-dir target/developer --bins
-python3 -B benchmarks/tools.py target/release/kscript target/developer/release/kscript
-```
-
-For the HTTP milestone, run identical routes against the same data and concurrency. Measure cold-start time, idle and peak RSS, allocations per request, requests per second, p50/p95/p99 latency and errors. Test the packaged application separately from a long-lived VM. Report executable and image bytes independently from resident pages. A smaller download does not predict faster requests.
-
-## Previous comparison before scalar lowering
-
-On 15 December 2026 at `f0e50ed`, the fastest startup in this sample was KScript native. Go led both integer workloads and the typed workload. KScript's 1.2× Go target for integer execution remains open. These are medians of **30 full process launches per case**, in milliseconds, on a shared Linux x86-64 Intel i9-11950H. The filesystem was warm. Each executable printed a checked result. VM timings include loading, compilation and JSON output. PHP CLI uses its default configuration.
-
-| Workload | KScript native | KScript VM | Go 1.27.5 | PHP 8.4.22 |
-| --- | ---: | ---: | ---: | ---: |
-| Print zero | 1.00 | 1.47 | 1.81 | 50.91 |
-| 100,000 square calls | 11.91 | 14.36 | 1.87 | 53.38 |
-| 1,000,000 square calls | 108.31 | 130.03 | 2.62 | 76.83 |
-| 10,000 validated ID and handle pairs, ten uses each | 39.18 | 38.81 | 4.26 | 59.08 |
-
-The typed native result was about 9.2× Go's time and the million-call result was 41.3×. All 540 timed outputs and 18 preflights passed. This says little about servers that run for hours. API throughput, browser performance and memory under concurrent load still need separate measurements. Different machine load between experiments makes comparisons across runs unreliable.
-
-### What changed execution time
-
-The [Go fixture](../benchmarks/types/main.go) uses integer operations and string slicing. The [KScript emitter](../src/native.rs) generates Rust functions, but many operations still pass tagged values through a stack. Loading a string can copy its contents. A direct local field read used to copy the entire receiver, and an index operation allocated its error even when it succeeded.
-
-Between `f23a2bc` and `f0e50ed`, `LocalField` started borrowing the receiver and indexing began constructing errors only on failure. The two original step charges and the temporary stack capacity check remain in both backends. On the same typed fixture the VM made 340,018 allocations instead of 650,018, plus 10,007 reallocations in both builds. Allocated bytes fell from 6,297,015 to 3,367,015. The [30 alternating pairs](../evidence/2026-12-15/field-pairs.json) measured median paired reductions of 11.5% for warm VM execution and 11.4% for standalone execution. This measures both changes together. The CI allocation limits now exclude the earlier result.
-
-The experiment proposed at this baseline was to keep checked integers in scalar locals across straight-line operations and inline small calls when the compiler can prove that argument binding, overflow behaviour, diagnostics and budgets stay equivalent. Measure the same square workloads, including invalid and overflow inputs, before enabling a new lowering.
-
-### Where build time goes
-
-The [build probe](../benchmarks/build/README.md) used the `f23a2bc` compiler and five matched edits with warm caches. Median build time was **243 ms in Go** and **1,903 ms in KScript**. Immediate no-edit rebuilds took 226 ms and 1,949 ms respectively. The KScript frontend emitted the Rust source in 2.22 ms including CLI startup and JSON. Compiling and linking that output separately with Rust 1.91.1 took 1,974 ms and reproduced the executable byte for byte for every edit. These are separate measurements.
-
-The default one-shot command recompiles the generated functions together with runtime support on every native build. Dropping Rust optimisation to level zero cut the median build to 667 ms and increased process time from 52 to 278 ms. The default is unchanged. The [session probe](../benchmarks/build/session.py) measures opt-in reuse of a previously compiled application image. The nightly report stores first, edited and structurally changed builds in `session.json`. Cached artifacts need a trusted origin and a key covering source, target, toolchain, options and runtime ABI.
-
-### Reproduce the comparison
-
-Use Python 3.10 or newer, Go, PHP and the pinned Rust toolchain. The saved runs used Python 3.14.4. Build the two revisions separately as in [the paired protocol](#bounded-interpolation) with `BEFORE` pointing to `f23a2bc` and `AFTER` to `f0e50ed`. From the current repository run the following.
-
-```sh
-python3 -B "$BEFORE/benchmarks/build/run.py" --kscript "$BEFORE/target/release/kscript"
-python3 -B benchmarks/compare.py "$BEFORE/target/release/kscript" "$AFTER/target/release/kscript" \
-    --case types --meters "$BEFORE/target/meter/release/kscript" "$AFTER/target/meter/release/kscript"
-python3 -B benchmarks/types/run.py --kscript "$AFTER/target/release/kscript"
-python3 -B benchmarks/peers/run.py --kscript "$AFTER/target/release/kscript"
-python3 -B evidence/2026-12-15/check_competition.py
-```
-
-The last command checks binary identities and recomputes medians and p95 from the [build trials](../evidence/2026-12-15/build-probe.json), [typed processes](../evidence/2026-12-15/optimized-types.json), [startup and integer processes](../evidence/2026-12-15/optimized-squares.json) and the paired observations above. All timed samples are retained. Earlier experiments follow for context.
-
-## Text extraction after the first benchmark request
-
-The [fixture](../examples/bench/text.kscript) makes 200,000 method calls and checks every field. The VM and standalone emitter now borrow arguments from the operand stack. Both use a compile-time index of the same checked method signatures. On Linux x64 VM allocation calls including reallocations fell from 200,013 at `36b6585` to 13 at `1abd03e`. Allocated bytes fell from 6,401,520 to 1,520. CI limits this example to 25 calls and 2,300 bytes.
-
-A local 30-process trial took 68.908 ms on the VM and 63.282 ms standalone, compared with 76.866 and 71.437 ms before the change. PHP took 70.275 ms and Go 4.020 ms in the second trial. The second run used a working checkout with optional tools under development, disabled in the measured binary. Repeat on a clean revision before closing requests. This measures a small process, including startup. It does not predict web request performance.
 
 ## Active Linux x64 budgets
 
@@ -234,81 +182,11 @@ A local 30-process trial took 68.908 ms on the VM and 63.282 ms standalone, comp
 | --- | --- |
 | Warm VM | One warmup and nine timed runs after compilation. Median ceilings in ms are 26 inline, 35 local, 35 imported, 55 interpolation, 18 mixed, 220 for the collection stress loop and 115 for validated types and 14 for shared text. |
 | Package overhead | Imported median divided by local median must be at most 1.30. Both execute 100,000 function calls with the same answer. This excludes module loading. |
-| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation, 115 ms for validated types and 18 ms for shared text. Each stripped file must fit in 1,100,000 bytes. The production CLI must fit in 2,100,000 bytes. The ceiling rose from 2,000,000 on 17 December to make room for the [elegant blocks](elegant-blocks.md) compiler features F3 to F8: main was at 1,989,448 bytes, and F7 plus F8 measured 2,013,832. The user approved the raise. Review it before the next release. |
+| Standalone | Compile once. Warm up once, then time nine fresh processes including startup, stdout and exit. Median ceilings are 10 ms for the tiny loop, 32 ms for imported squares, 48 ms for interpolation, 115 ms for validated types and 18 ms for shared text. Each stripped file must fit in 1,100,000 bytes. The production CLI must fit in 2,100,000 bytes. The ceiling rose from 2,000,000 on 17 December to make room for the elegant blocks compiler features F3 to F8: main was at 1,989,448 bytes, and F7 plus F8 measured 2,013,832. The user approved the raise. Review it before the next release. |
 | Peak RAM | GNU time reports peak RSS for three fresh processes on both the alias and typed fixtures. Every run must fit in 12,288 KiB for the CLI or 10,240 KiB for native output. Check results on each launch. |
 | VM heap | A separate build enables `stats_alloc` for one execution after compilation. Count allocations plus reallocations, and bytes requested including positive growth. Check each fixture against its own limits, including the shop. These totals measure allocation traffic. They do not measure peak live memory. |
 
 Timing uses the normal release build with counters disabled. Confirm a first missed median with another round and use a third to break a tie. Two misses fail the metric. Never retry incorrect output, missing samples, allocation or file-size failures. CI ceilings allow for shared runners. Use the tighter investigation threshold below for controlled runs. Record evidence, owner and review date for any proposed relaxation. Peer performance is reported separately.
-
-## Bounded interpolation
-
-On 15 December 2026 we compared `c6265a59d8c505a2022e8b44905e043500348abf` with `1d3d6d0bdc98ddb79fb535d11acf6d0159d0079c`. The [simple fixture](../examples/bench/interpolate.kscript) formats 100,000 lines. The [mixed fixture](../examples/bench/mixed.kscript) formats 10,000 lines with integer, handle, email, duration, money, list and Unicode output. Only the final line is printed. No HTML escaping is performed.
-
-| Workload | Median ms before → after | p95 ms before → after | Median paired elapsed change |
-| --- | ---: | ---: | ---: |
-| Simple VM | 45.01 → 23.24 | 46.78 → 24.11 | −48.2% |
-| Simple native | 37.30 → 18.90 | 39.34 → 20.68 | −49.3% |
-| Mixed VM | 12.94 → 7.15 | 19.71 → 8.96 | −45.0% |
-| Mixed native | 13.33 → 7.15 | 15.42 → 11.80 | −46.3% |
-
-Simple VM allocation calls fell from 1,300,006 to 400,006 and allocated bytes from 12,601,224 to 5,601,224. Mixed VM calls fell from 350,025 to 100,022 and bytes from 3,181,792 to 1,301,735. The [original isolated trial](../SUGGESTIONS.md#original-isolated-experiment) optimised fewer kinds of values and used different initial capacity. The timings cover the changes together.
-
-Run the following from the current repository, with two clean source directories containing the revisions above. Set `BEFORE` and `AFTER` to their absolute paths. The [comparison script](../benchmarks/compare.py) alternates order over 30 pairs. Each VM observation is a median of nine after warmup. Native observations include process launch through exit. Builds are excluded. Heap counters come from separate instrumented executions.
-
-```sh
-for dir in "$BEFORE" "$AFTER"; do
-    (cd "$dir" && cargo build --release --locked &&
-        cargo build --release --locked --features stats_alloc --target-dir target/meter)
-done
-python3 -B benchmarks/compare.py "$BEFORE/target/release/kscript" "$AFTER/target/release/kscript" \
-    --meters "$BEFORE/target/meter/release/kscript" "$AFTER/target/meter/release/kscript"
-python3 -B evidence/2026-12-15/check_release.py
-```
-
-See [raw pairs and heap counts](../evidence/2026-12-15/formatter-pairs.json). The analysis script checks the saved medians and nearest-rank p95 against the observations. All measured outputs matched. No pairs were excluded.
-
-## Reusing validated types
-
-At [82d6acf](https://github.com/orimovo/kscript-lang/commit/82d6acf6b9ff3b8a3346878a67b18e11d5bd7a99), the [matched benchmark](../benchmarks/types/README.md) checks 10,000 company ID and handle pairs, consumes each ten times and verifies each normalised name. All six preflights and 180 timed runs printed the expected checksum of 501475000. The KScript control moves the conversions into the inner loop. The difference includes normalisation, binding and cleanup work.
-
-| Engine | Median process ms | p95 process ms | One build with existing caches, ms |
-| --- | ---: | ---: | ---: |
-| Go 1.27.5 | 7.75 | 11.77 | 245 |
-| PHP 8.4.22 CLI | 106.42 | 126.78 | Included in process |
-| KScript VM, reuse | 64.90 | 77.18 | Included in process |
-| KScript VM, repeated conversion | 97.04 | 119.50 | Included in process |
-| KScript native, reuse | 66.41 | 77.92 | 2,144 |
-| KScript native, repeated conversion | 97.55 | 120.11 | 2,284 |
-
-For each backend, compare reuse with repeated conversion within each of 30 rotating rounds, then take the median percentage change. Reuse reduced elapsed time by **37.0% in the VM and 38.5% in the native executable**. Go finished fastest and built faster on this run. PHP CLI startup is included. These results cover a single process workload on a shared Linux x86-64 i9-11950H with Rust 1.91.1 and Python 3.14.4. Machine load varied. The build observations have one sample each. They cannot establish a compilation advantage or predict sustained API and UI latency.
-
-Run `python3 -B benchmarks/types/run.py` after a locked release build with Go, PHP and Rust on PATH. The runner checks the positions of the validation instructions before measuring. Recompute the [saved observations](../evidence/2026-12-15/refinement-peers.json) with `python3 -B evidence/2026-12-15/check_release.py`. No timed runs were excluded from this comparison. Measure incremental and clean builds separately before setting a compiler throughput target. Future API and UI tests should check identical input sizes, validation errors, authorisation, throughput, tail latency and retained memory.
-
-## Process comparison
-
-The [peer runner](../benchmarks/peers/run.py) times 30 fresh processes per case with a warm filesystem cache. Each case gets one preflight. It rotates workloads and engines, checks every result and excludes builds. The VM includes loading, compilation and JSON output. Go and native KScript run prebuilt executables. PHP uses the installed CLI defaults. Startup prints zero. The other two cases call a square function in a loop, verify the sum and print it.
-
-| Median / p95 ms | Startup | 100,000 calls | 1,000,000 calls |
-| --- | ---: | ---: | ---: |
-| Go 1.27.5 | 1.64 / 2.04 | 1.81 / 2.11 | 2.65 / 2.98 |
-| PHP 8.4.22 | 50.84 / 53.85 | 53.52 / 64.87 | 77.46 / 90.51 |
-| KScript VM | 1.40 / 1.54 | 14.03 / 18.72 | 127.04 / 133.65 |
-| KScript native | 1.00 / 1.24 | 11.82 / 13.05 | 107.94 / 116.67 |
-
-Both comparisons used Linux x86-64, Intel i9-11950H, Python 3.14.4, Rust 1.91.1, release builds with overflow checks, one process at a time on a shared development machine. The peer run used the same uninstrumented KScript binary as the formatter candidate. All 12 preflights and 360 timed outputs passed. An earlier exploratory peer run used the allocation counter build and is excluded from the release comparison. Check the [release samples and versions](../evidence/2026-12-15/release-peers.json) with `python3 -B evidence/2026-12-15/check_release.py`. Reproduce with `python3 -B benchmarks/peers/run.py --kscript "$AFTER/target/release/kscript"` with Go, PHP and rustc on PATH.
-
-KScript had the lowest median startup here. Go led both square workloads. Both KScript modes trailed PHP at one million calls. The next experiment is to reduce stack traffic in checked integer loops and function calls. Power state and peak RSS were unmeasured. Other hosts, operating systems and web workloads need separate trials.
-
-## Preliminary local observation on the original C# engine
-
-Linux x86-64, existing [benchmark runner](https://github.com/orimovo/kscript/tree/master/benchmarks), best of three end-to-end processes including startup. The local .NET Release build reported 0.1.0 and was not tied to a verified release. The installed 0.48.0 CLI rejected three examples from the newer checkout. Go was unavailable. These observations motivate a reproducible baseline and cannot establish competitive rankings.
-
-| Workload | Local KScript | PHP 8.4.22 CLI | Node.js |
-| --- | ---: | ---: | ---: |
-| Hello | 296 ms | 51 ms | 35 ms |
-| Fibonacci | 839 ms | 120 ms | 45 ms |
-| Integer loop | 446 ms | 184 ms | 151 ms |
-| Maps | 968 ms | 135 ms | 185 ms |
 
 ## Measurement plan
 
@@ -392,3 +270,17 @@ For a single printed `hello` line on Linux x64, Rust 1.91.1 and Go 1.27.5 produc
 | Go | 2,342,201 | 1,511,584 |
 
 The unstripped comparison used KScript at `f9a24cb` and default `go build`. For the stripped comparison use `kscript build hello.kscript --out hello` and `go build -ldflags="-s -w" -o go-hello hello.go` with a single `fmt.Println("hello")`. Rust now strips symbols on standalone and release builds. This removes debugging information. Development CLI builds keep symbols. KScript standalone emission contains runtime code and the checked program. Editor commands, LSP, MCP and the formatter are absent. This measures file size for a tiny application only.
+
+## History
+
+Earlier reports are retired. Each is available at its git revision.
+
+| Report | Measured revision | Headline | Source |
+| --- | --- | --- | --- |
+| 0.1.3, 15 December | [3cf85a8](https://github.com/orimovo/kscript-lang/commit/3cf85a8802ff7190010fe4a3849eec66fc3d73b1) | Faster process medians than Go and PHP on seven workloads, two EPYC series | [report](https://github.com/orimovo/kscript-lang/blob/624c124/docs/performance-2026-12-15.md) |
+| 0.1.4, 15 December | [aad6c7d](https://github.com/orimovo/kscript-lang/commit/aad6c7d00af6ed37a616110928408bbeadd95200) | Led Go in all 14 process comparisons; native builds | [report](https://github.com/orimovo/kscript-lang/blob/624c124/docs/performance-0.1.4.md) |
+| 0.1.5, 16 December | v0.1.5 | Prebuilt-runtime builds: milliseconds instead of seconds | [report](https://github.com/orimovo/kscript-lang/blob/624c124/docs/performance-0.1.5.md) |
+| HTTP issue report, 16 December | pre-integration | Go led eight-client HTML throughput; KScript used the least RAM. Reports in [benchmarks/application](../benchmarks/application/run.py) | [report](https://github.com/orimovo/kscript-lang/blob/624c124/docs/application-benchmarks.md) |
+| Interpolation, validated types, peers, 15 December | `c6265a5`…`82d6acf` | Interpolation about 45–49% faster; type reuse about 37% faster | [performance.md at 624c124](https://github.com/orimovo/kscript-lang/blob/624c124/docs/performance.md) |
+
+Open comparisons: the complete issue tracker with real persistence, authenticated access, writes and jobs on disposable data; framework peers; TLS and keep-alive; sustained load at a common p99 limit.

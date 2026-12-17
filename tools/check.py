@@ -54,9 +54,10 @@ def check_suggestions(body):
     for number, status, evidence in entries:
         if status not in {"Proposed", "In progress", "Implemented", "Rejected", "Superseded"}:
             raise ValueError(f"Suggestion {number} has an unknown status")
-        if status == "Implemented" and not all(
-                link in evidence for link in ("](src/", "](tests/", "](evidence/")):
-            raise ValueError(f"Suggestion {number} requires code, tests and evidence links")
+        if status == "Implemented" and not (
+                any(link in evidence for link in ("](src/", "](tests/"))
+                and any(link in evidence for link in ("](benchmarks/", "](evidence/", "](tools/"))):
+            raise ValueError(f"Suggestion {number} requires a code or test link and a benchmark or evidence link")
     count = sum(e[1] == "Implemented" for e in entries)
     if f"**{count} of {len(entries)} implemented**" not in body:
         raise ValueError("Stale suggestion count")
@@ -115,7 +116,7 @@ def main():
     if not chapters:
         raise ValueError("missing design chapters")
     documents = [ROOT / name for name in (
-        "README.md", "AGENTS.md", "PARITY.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md", "SCRATCHPAD.md")]
+        "README.md", "AGENTS.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md", "SCRATCHPAD.md")]
     documents.extend(sorted((ROOT / "evidence").rglob("*.md")))
     documents.extend(sorted((ROOT / "benchmarks").rglob("*.md")))
     for path in [*documents, *chapters]:

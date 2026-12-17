@@ -118,6 +118,7 @@ class NativeRendering(unittest.TestCase):
         self.assertIn(b'Content-Security-Policy', files["/docs/guide/"])
         self.assertIn(b"../assets/docs-theme.css", files["/docs/guide/"])
         self.assertIn("/docs/assets/docs-theme.css", files)
+        self.assertIn("/docs/assets/docs-menu.js", files)
         # Search entries point at pages and anchors that exist.
         sections = json.loads(files["/docs/assets/search.json"])
         self.assertTrue(sections)

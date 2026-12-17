@@ -2,6 +2,9 @@
 //! Only explicit CLI grants can send that plan to a child process.
 use super::*;
 use crate::{compiler, values::Val};
+#[cfg(any(feature = "host", test))]
+#[path = "command_env.rs"]
+mod command_env;
 #[path = "command_registry.rs"]
 mod registry;
 
@@ -51,7 +54,19 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     }
     let (selector, target) = registry.select(opts.selector, option)?;
     registry.verify(command, false, opts.executable.is_some())?;
-    let result = registry.evaluate(selector, target, true)?;
+    let mut result = registry.evaluate(selector, target, true)?;
+    #[cfg(feature = "host")]
+    if let Some(names) = command_env::names(&result).filter(|n| !n.is_empty()) {
+        let mut all: BTreeSet<String> = names.into_keys().collect();
+        all.extend(
+            result["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned)),
+        );
+        result["passEnv"] = json!(all);
+    }
     if let Some(executable) = opts.executable {
         return execute(executable, &opts.pass, &result).map(Some);
     }
@@ -159,6 +174,7 @@ fn execute(executable: &str, pass: &BTreeSet<&str>, request: &Value) -> Result<V
     }
     let required = request["required"].as_array().ok_or_else(grant)?;
     let mut variables = BTreeMap::new();
+    let mut granted = BTreeSet::new();
     for key in required {
         let key = key
             .as_str()
@@ -177,12 +193,40 @@ fn execute(executable: &str, pass: &BTreeSet<&str>, request: &Value) -> Result<V
             )
         })?;
         variables.insert(key, value);
+        granted.insert(key);
     }
-    if variables.len() != pass.len() || required.len() != pass.len() {
+    if variables.len() != required.len() {
         return Err(grant());
     }
-    let input = request["input"].as_str().ok_or_else(grant)?.to_owned();
-    let args = stdio::from_json(request["args"].clone()).map_err(|_| grant())?;
+    // Named values in the plan: each needs its own grant and is never put in
+    // the child's environment.
+    let used = command_env::names(request).ok_or_else(grant)?;
+    // The plan declares every name it uses, so a review of the plan shows the
+    // whole grant. A name is either a value in the plan or a child variable.
+    if !command_env::declares(request) {
+        return Err(error(
+            "KS_GRANT",
+            "The plan must list the named values it uses in values",
+        ));
+    }
+    for name in used.keys() {
+        if granted.contains(name.as_str()) || !pass.contains(name.as_str()) {
+            return Err(error(
+                "KS_GRANT",
+                &format!("Grant {name} with --pass-env, and not as both a variable and a value"),
+            ));
+        }
+        granted.insert(name.as_str());
+    }
+    if &granted != pass {
+        return Err(grant());
+    }
+    let (args, input, _files) =
+        command_env::expand(request, |name| env::var_os(name)).map_err(|code| match code {
+            "KS_ENV_MISSING" => error(code, "A granted variable is missing or empty"),
+            _ => grant(),
+        })?;
+    let args = stdio::from_json(json!(args)).map_err(|_| grant())?;
     let result = process::invoke(
         &path,
         &args,
