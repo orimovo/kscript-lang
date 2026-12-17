@@ -6,11 +6,16 @@ fn invoice(): string {
 <span class="hl-kw">let</span> contact: <span class="hl-type">email</span> = <span class="hl-str">"Joan@Example.COM"</span>
 <span class="hl-kw">let</span> seats = <span class="hl-num">3</span>
 
-<span class="hl-kw">fn</span> <span class="hl-fn">total</span>(quantity: <span class="hl-type">int</span>): money {
+<span class="hl-kw">fn</span> <span class="hl-fn">total</span>(quantity: <span class="hl-type">int</span>): <span class="hl-type">money</span> {
     <span class="hl-kw">return</span> <span class="hl-num">GBP12.50</span> * quantity
 }
 
+<span class="hl-kw">let</span> totals = [<span class="hl-num">1</span>, <span class="hl-num">2</span>, seats]-&gt;<span class="hl-fn">map</span>(<span class="hl-kw">fn</span>(quantity) =&gt; <span class="hl-fn">total</span>(quantity))
+<span class="hl-kw">let</span> large = totals-&gt;<span class="hl-fn">filter</span>(<span class="hl-kw">fn</span>(amount) =&gt; amount &gt; <span class="hl-num">GBP20</span>)
+
 <span class="hl-fn">echo</span> <span class="hl-str">"{contact.domain} owes {total(seats)}"</span>
+<span class="hl-fn">echo</span> <span class="hl-str">"{large.length} of {totals.length} totals are large"</span>
+<span class="hl-fn">echo</span> totals-&gt;<span class="hl-fn">join</span>(<span class="hl-str">", "</span>)
 ```
     return window.render("invoice.kscript", source->trim())
 }
@@ -26,6 +31,8 @@ fn company(): string {
 }
 
 <span class="hl-fn">echo</span> <span class="hl-fn">label</span>(company: <span class="hl-num">42</span>, owner: @Joan)
+<span class="hl-fn">echo</span> <span class="hl-fn">label</span>(company: <span class="hl-num">7</span>, owner: @Ada)
+<span class="hl-fn">echo</span> <span class="hl-fn">label</span>(company: <span class="hl-num">1</span>, owner: @Grace)
 ```
     return window.render("company.kscript", source->trim())
 }
@@ -34,10 +41,18 @@ fn home(): string {
     let source = ```html
 <span class="hl-kw">import</span> <span class="hl-str">"kscript/html"</span> <span class="hl-kw">as</span> html
 
-export <span class="hl-kw">fn</span> <span class="hl-fn">render</span>(name: <span class="hl-type">string</span>): <span class="hl-type">string</span> {
-    <span class="hl-kw">let</span> card = '&lt;article class=<span class="hl-str">"hello-card"</span>&gt;'
-    <span class="hl-kw">let</span> title = '&lt;h1&gt;Hello, {name}!&lt;/h1&gt;'
-    <span class="hl-kw">return</span> card + html.<span class="hl-fn">render</span>(title, {name: name}) + <span class="hl-str">"&lt;/article&gt;"</span>
+<span class="hl-kw">fn</span> <span class="hl-fn">item</span>(name: <span class="hl-type">string</span>): <span class="hl-type">string</span> {
+    <span class="hl-kw">return</span> html.<span class="hl-fn">render</span>(<span class="hl-str">'&lt;li&gt;{name}&lt;/li&gt;'</span>, {name: name})
+}
+
+<span class="hl-kw">export</span> <span class="hl-kw">fn</span> <span class="hl-fn">render</span>(name: <span class="hl-type">string</span>, items: <span class="hl-type">list</span>&lt;<span class="hl-type">string</span>&gt;): <span class="hl-type">string</span> {
+    <span class="hl-kw">var</span> rows = <span class="hl-str">""</span>
+    <span class="hl-kw">for</span> entry <span class="hl-kw">in</span> items {
+        rows += <span class="hl-fn">item</span>(entry)
+    }
+    <span class="hl-kw">let</span> card = <span class="hl-str">'&lt;article class="hello-card"&gt;'</span>
+    <span class="hl-kw">let</span> title = <span class="hl-str">'&lt;h1&gt;Hello, {name}!&lt;/h1&gt;'</span>
+    <span class="hl-kw">return</span> card + html.<span class="hl-fn">render</span>(title, {name: name}) + <span class="hl-str">"&lt;ul&gt;"</span> + rows + <span class="hl-str">"&lt;/ul&gt;&lt;/article&gt;"</span>
 }
 ```
     return window.render("home.kscript", source->trim())
@@ -62,7 +77,7 @@ export fn render(): string {
     <div class="show-copy" style="--x: 0px; --y: 0px; --w: auto">
       <p class="kicker">Scripts</p>
       <h2>Scripts that read like what they do</h2>
-      <p class="show-body">Write a function to calculate a total. The currency stays with the price, and the email address exposes its domain.</p>
+      <p class="show-body">Real values with methods on every one, lambdas, and try and catch. This one calculates an invoice total: the currency stays with the price, and the email address exposes its domain.</p>
       <a class="arrow-link" href="/docs/language/">The language <span aria-hidden="true">→</span></a>
     </div>
     <div class="show-media show-lift" style="--x: 0px; --y: 0px; --w: 663px">
@@ -94,7 +109,7 @@ export fn render(): string {
     <div class="show-copy" style="--x: 6px; --y: -14px; --w: 533px">
       <p class="kicker">Web pages</p>
       <h2>Pages that escape your data</h2>
-      <p class="show-body">Use the HTML library to render typed components. It escapes values before inserting them into text slots. This website is built with KScript too.</p>
+      <p class="show-body">Use the HTML library to render typed components. It escapes values before inserting them into text slots. This website is a KScript site too.</p>
       <a class="arrow-link" href="/docs/packages/#web-starter">Web pages <span aria-hidden="true">→</span></a>
     </div>
     <div class="show-media show-lift" style="--x: -24px; --y: -17px; --w: 618px">
@@ -110,7 +125,7 @@ export fn render(): string {
     <div class="show-copy" style="--x: 108px; --y: 5px; --w: auto">
       <p class="kicker">Desktop apps</p>
       <h2>Native dialogs, still just KScript</h2>
-      <p class="show-body">The optional desktop library asks for confirmation on a local Linux display. Only an explicit choice saves the draft.</p>
+      <p class="show-body">The optional desktop library asks for confirmation on a local Linux display. Only an explicit choice saves the draft. <code>kscript build</code> turns it into a program that runs without kscript.</p>
       <a class="arrow-link" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop">Desktop dialogs <span aria-hidden="true">→</span></a>
     </div>
     <div class="show-media" style="--x: 184px; --y: 20px; --w: 583px">

@@ -23,12 +23,12 @@ export fn render(): string {
       <article class="why-card glass">
         <span class="why-num">01</span>
         <h3>Learn it once</h3>
-        <p>Scripts and standalone programs share the same language. Use a function from a script in a web application.</p>
+        <p>Scripts, pages and programs share one language, so a function you write for a script works in a page unchanged.</p>
       </article>
       <article class="why-card glass">
         <span class="why-num">02</span>
         <h3>Mistakes show before it runs</h3>
-        <p>Check names, argument types, imports and syntax before running your program.</p>
+        <p>Unknown names, wrong argument types, missing imports and syntax errors are reported before the first line runs, with what to write instead.</p>
       </article>
       <article class="why-card glass">
         <span class="why-num">03</span>
@@ -37,8 +37,8 @@ export fn render(): string {
       </article>
       <article class="why-card glass">
         <span class="why-num">04</span>
-        <h3>Build for your platform</h3>
-        <p>Run KScript on Windows, macOS and Linux. Build an executable for the operating system and processor you use.</p>
+        <h3>One binary, every OS</h3>
+        <p>A native program with nothing else to install, which starts in milliseconds. Scripts behave the same on Windows, macOS and Linux.</p>
       </article>
       <article class="why-card glass">
         <span class="why-num">05</span>
@@ -48,7 +48,7 @@ export fn render(): string {
       <article class="why-card glass">
         <span class="why-num">06</span>
         <h3>Batteries included</h3>
-        <p>Import packages for files, HTTP, databases, sign-in, queues and documents as your application needs them.</p>
+        <p>Files, HTTP, databases, sign-in, mail, queues and documents come as packages, loaded only when a script imports them.</p>
       </article>
     </div>
   </div>
@@ -61,22 +61,22 @@ export fn render(): string {
       <p>The core language is always there. Everything else is a package a script imports, and a terminal script never loads the web server.</p>
     </div>
     <ul class="pkg-grid">
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-http"><code>kscript/http</code><span>HTTP requests and responses</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-web"><code>kscript/web</code><span>Request handling and routing</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-html"><code>kscript/html</code><span>HTML components and escaped text</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-io"><code>kscript/io</code><span>File reads and writes</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-auth"><code>kscript/auth</code><span>Accounts and sessions</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-orm"><code>kscript/orm</code><span>Models and database records</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-sql"><code>kscript/sql</code><span>Queries and migrations</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-queue"><code>kscript/queue</code><span>Background jobs</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-crypto"><code>kscript/crypto</code><span>Cryptographic operations</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop"><code>kscript/desktop</code><span>Linux alerts and confirmations</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-csv"><code>kscript/csv</code><span>CSV files</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar"><code>kscript/calendar</code><span>Dates and calendars</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-client"><code>kscript/client</code><span>Outbound HTTP requests</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-test"><code>kscript/test</code><span>Application testing</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-i18n"><code>kscript/i18n</code><span>Localised messages</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-latex"><code>kscript/latex</code><span>Typeset documents</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-http"><code>kscript/http</code><span>HTTP requests and responses, starting from one plain-text route</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-web"><code>kscript/web</code><span>Request handling and routing, with the entry point owning the listener</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-html"><code>kscript/html</code><span>HTML components in normal files, with escaped text and typed values</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-io"><code>kscript/io</code><span>File reads and writes, with each directory granted explicitly</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-auth"><code>kscript/auth</code><span>Accounts and sessions with browser cookies or opaque bearer tokens</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-orm"><code>kscript/orm</code><span>Models with a trusted table, a field map and a primary key</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-sql"><code>kscript/sql</code><span>Queries and migrations on SQLite and PostgreSQL, with prepared statements</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-queue"><code>kscript/queue</code><span>Background jobs kept in a database separate from the application's</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-crypto"><code>kscript/crypto</code><span>Cryptographic operations through the trusted provider</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop"><code>kscript/desktop</code><span>Alerts and confirmations on a local Linux display</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-csv"><code>kscript/csv</code><span>Small rectangular CSV tables, read and written in memory</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar"><code>kscript/calendar</code><span>Civil dates, deadlines and fixed UTC offsets, with no host permissions</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-client"><code>kscript/client</code><span>Outbound HTTP requests through the provider</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-test"><code>kscript/test</code><span>Application tests in .test.kscript files, run by kscript test</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-i18n"><code>kscript/i18n</code><span>Page language, local links and translated messages</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-latex"><code>kscript/latex</code><span>Check the structure of small LaTeX fragments</span></a></li>
     </ul>
   </div>
 </section>
@@ -85,8 +85,8 @@ export fn render(): string {
   <div class="wrap tools-grid">
     <div>
       <div class="section-head">
-        <h2>Tools for every step</h2>
-        <p>Use the developer CLI to create, check, test and build your application. Tests are KScript too.</p>
+        <h2>Everything else is built in</h2>
+        <p>Generators, a test runner, a checker, a formatter, a server and a compiler all come with the developer <code>kscript</code>. Tests are KScript too.</p>
       </div>
       <div class="show-media">
         {{>invoiceTest}}
@@ -101,14 +101,14 @@ export fn render(): string {
         <span class="window-title">Terminal</span>
       </figcaption>
       <dl class="cmds">
-          <div><dt><code><span aria-hidden="true">$ </span>kscript make app my-app</code></dt><dd>Start a project</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript make app site --web</code></dt><dd>Create a web app</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript make app my-app</code></dt><dd>A project with a main script and tests</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript serve</code></dt><dd>Run your site on your computer</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript test</code></dt><dd>Run the tests</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript check main.kscript</code></dt><dd>Check for mistakes</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript fmt main.kscript</code></dt><dd>Format a script</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript build main.kscript --out demo</code></dt><dd>Build an executable</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript ide install</code></dt><dd>Install the editor extension</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript help</code></dt><dd>Explore the commands</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript check main.kscript</code></dt><dd>Report problems in a script and its imports, for CI</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript fmt main.kscript</code></dt><dd>Tidy a script</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript build main.kscript --out demo</code></dt><dd>A program for your platform that runs without kscript</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript ide install</code></dt><dd>Add the extension to VS Code</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript docs</code></dt><dd>These docs, offline, with examples you can run</dd></div>
         </dl>
     </figure>
   </div>
