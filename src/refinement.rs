@@ -220,19 +220,22 @@ fn fault(
 }
 
 /// A bounded full-match regex subset (ASCII pattern, linear time, no
-/// backtracking). Literals, `.`, `[...]`, `[^...]`, `\d \w \s`, groups, `|`,
-/// `* + ?` and `{m,n}`. Limits: 256 pattern bytes, 512 instructions,
-/// repeat counts up to 100, nesting 16, input 64K bytes.
+/// backtracking): literals, `.`, `[...]`, `[^...]`, `\d \w \s`, escaped
+/// punctuation, groups, `|`, `* + ?` and `{m,n}`. `^` and `$` are rejected.
+/// Limits: 256 pattern bytes, 512 instructions, repeats up to 100, nesting 16,
+/// input 64K bytes. A class is a 128-bit set plus one flag for non-ASCII.
 pub mod pattern {
     type R<T> = Result<T, ()>;
     const MAX: usize = 512;
-    /// Longer input fails the rule, which bounds work to 64K chars x 512 steps.
+    /// Longer input fails the rule, which bounds work to 64K bytes x 512 steps.
     const MAX_INPUT: usize = 1 << 16;
+    // A class: bits for ASCII, and one flag for every non-ASCII character.
+    type Set = (u128, bool);
 
     #[derive(Clone, Debug)]
     pub struct Prog {
         ops: Vec<(u8, u16, u16)>,
-        set: Vec<(u8, u8)>,
+        sets: Vec<Set>,
     }
 
     struct P<'a> {
@@ -241,9 +244,23 @@ pub mod pattern {
         g: Prog,
     }
 
+    fn only(c: u8) -> Set {
+        (1 << c, false)
+    }
+
+    fn span(set: &mut Set, lo: u8, hi: u8) {
+        for c in lo..=hi {
+            set.0 |= 1 << c;
+        }
+    }
+
     impl P<'_> {
         fn peek(&self) -> u8 {
             self.s.get(self.i).copied().unwrap_or(0)
+        }
+        fn next(&mut self) -> u8 {
+            self.i += 1;
+            self.s.get(self.i - 1).copied().unwrap_or(0)
         }
         fn emit(&mut self, op: u8, a: usize, b: usize) -> R<usize> {
             if self.g.ops.len() >= MAX {
@@ -251,6 +268,10 @@ pub mod pattern {
             }
             self.g.ops.push((op, a as u16, b as u16));
             Ok(self.g.ops.len() - 1)
+        }
+        fn class(&mut self, set: Set) -> R<()> {
+            self.g.sets.push(set);
+            self.emit(0, self.g.sets.len() - 1, 0).map(drop)
         }
         fn alt(&mut self, depth: u8) -> R<()> {
             if depth > 16 {
@@ -261,7 +282,12 @@ pub mod pattern {
             if self.peek() == b'|' {
                 self.i += 1;
                 self.g.ops.insert(start, (2, 0, 0));
-                shift(&mut self.g.ops[start + 1..], start, 1);
+                for op in &mut self.g.ops[start + 1..] {
+                    if op.0 == 2 || op.0 == 3 {
+                        op.1 += 1;
+                        op.2 += (op.0 == 2) as u16;
+                    }
+                }
                 let jmp = self.emit(3, 0, 0)?;
                 self.g.ops[start] = (2, start as u16 + 1, jmp as u16 + 1);
                 self.alt(depth)?;
@@ -277,45 +303,40 @@ pub mod pattern {
             }
             Ok(())
         }
-        fn class(&mut self, c: u8) -> R<bool> {
-            let set: &[(u8, u8)] = match c {
+        // An escape adds a class to `set`, or is a literal punctuation byte.
+        fn escape(&mut self, set: &mut Set) -> R<Option<u8>> {
+            let ranges: &[(u8, u8)] = match self.next() {
                 b'd' => &[(b'0', b'9')],
                 b'w' => &[(b'0', b'9'), (b'A', b'Z'), (b'_', b'_'), (b'a', b'z')],
                 b's' => &[(b' ', b' '), (9, 13)],
-                c if c.is_ascii_punctuation() => return Ok(false),
+                c if c.is_ascii_punctuation() => return Ok(Some(c)),
                 _ => return Err(()),
             };
-            self.g.set.extend_from_slice(set);
-            Ok(true)
+            ranges.iter().for_each(|&(lo, hi)| span(set, lo, hi));
+            Ok(None)
         }
         fn atom(&mut self, depth: u8) -> R<()> {
-            let c = self.peek();
-            self.i += 1;
-            let first = self.g.set.len();
-            match c {
+            let mut set: Set = (0, false);
+            match self.next() {
                 b'(' => {
                     self.alt(depth + 1)?;
-                    if self.peek() != b')' {
-                        return Err(());
-                    }
-                    self.i += 1;
-                    return Ok(());
+                    return if self.next() == b')' { Ok(()) } else { Err(()) };
                 }
-                b'.' => self.g.set.push((0, 255)),
+                b'.' => set = (!0, true),
                 b'[' => {
                     let neg = self.peek() == b'^';
                     self.i += neg as usize;
-                    while self.peek() != b']' || self.g.set.len() == first {
-                        let c = self.peek();
-                        self.i += 1;
+                    let mut first = true;
+                    while self.peek() != b']' || first {
+                        first = false;
+                        let mut c = self.next();
                         if c == 0 {
                             return Err(());
                         }
                         if c == b'\\' {
-                            let e = self.peek();
-                            self.i += 1;
-                            if self.class(e)? {
-                                continue;
+                            match self.escape(&mut set)? {
+                                Some(e) => c = e,
+                                None => continue,
                             }
                         }
                         let mut hi = c;
@@ -328,24 +349,22 @@ pub mod pattern {
                         if hi < c {
                             return Err(());
                         }
-                        self.g.set.push((c, hi));
+                        span(&mut set, c, hi);
                     }
                     self.i += 1;
-                    self.emit(1 + 4 * !neg as u8, first, self.g.set.len() - first)?;
-                    return Ok(());
+                    if neg {
+                        set = (!set.0, true);
+                    }
                 }
                 b'\\' => {
-                    let e = self.peek();
-                    self.i += 1;
-                    if !self.class(e)? {
-                        self.g.set.push((e, e));
+                    if let Some(c) = self.escape(&mut set)? {
+                        set = only(c);
                     }
                 }
-                0 | b'*' | b'+' | b'?' | b'{' => return Err(()),
-                c => self.g.set.push((c, c)),
+                0 | b'*' | b'+' | b'?' | b'{' | b'^' | b'$' => return Err(()),
+                c => set = only(c),
             }
-            self.emit(5, first, self.g.set.len() - first)?;
-            Ok(())
+            self.class(set)
         }
         fn number(&mut self) -> R<usize> {
             let start = self.i;
@@ -366,15 +385,16 @@ pub mod pattern {
                 b'{' => {
                     self.i += 1;
                     let min = self.number()?;
-                    let max = if self.peek() == b',' {
-                        self.i += 1;
-                        if self.peek() == b'}' {
-                            None
-                        } else {
-                            Some(self.number()?)
+                    let max = match self.peek() {
+                        b',' => {
+                            self.i += 1;
+                            if self.peek() == b'}' {
+                                None
+                            } else {
+                                Some(self.number()?)
+                            }
                         }
-                    } else {
-                        Some(min)
+                        _ => Some(min),
                     };
                     if self.peek() != b'}' || max.is_some_and(|m| m < min) {
                         return Err(());
@@ -385,53 +405,34 @@ pub mod pattern {
             };
             self.i += 1;
             let atom: Vec<_> = self.g.ops.drain(start..).collect();
-            let n = atom.len();
             let put = |g: &mut Prog| -> R<()> {
                 let at = g.ops.len();
-                if at + n >= MAX {
+                if at + atom.len() >= MAX {
                     return Err(());
                 }
-                g.ops.extend(atom.iter().map(|&(op, a, b)| {
-                    if op == 2 || op == 3 {
-                        (op, a + (at - start) as u16, b + (at - start) as u16)
-                    } else {
-                        (op, a, b)
-                    }
+                g.ops.extend(atom.iter().map(|&(op, a, b)| match op {
+                    2 => (op, a + (at - start) as u16, b + (at - start) as u16),
+                    3 => (op, a + (at - start) as u16, b),
+                    _ => (op, a, b),
                 }));
                 Ok(())
             };
             for _ in 0..min {
                 put(&mut self.g)?;
             }
-            match max {
-                None => {
-                    let top = self.emit(2, 0, 0)?;
-                    put(&mut self.g)?;
+            let mut tops = vec![];
+            for _ in min..max.unwrap_or(min + 1) {
+                tops.push(self.emit(2, 0, 0)?);
+                put(&mut self.g)?;
+                if max.is_none() {
+                    let top = tops[0];
                     self.emit(3, top, 0)?;
-                    self.g.ops[top] = (2, top as u16 + 1, self.g.ops.len() as u16);
                 }
-                Some(max) => {
-                    for _ in min..max {
-                        let top = self.emit(2, 0, 0)?;
-                        put(&mut self.g)?;
-                        self.g.ops[top] = (2, top as u16 + 1, self.g.ops.len() as u16);
-                    }
-                }
+            }
+            for top in tops {
+                self.g.ops[top] = (2, top as u16 + 1, self.g.ops.len() as u16);
             }
             Ok(())
-        }
-    }
-
-    fn shift(ops: &mut [(u8, u16, u16)], from: usize, by: u16) {
-        for op in ops {
-            if op.0 == 2 || op.0 == 3 {
-                if op.1 as usize >= from {
-                    op.1 += by
-                }
-                if op.2 as usize >= from {
-                    op.2 += by
-                }
-            }
         }
     }
 
@@ -445,7 +446,7 @@ pub mod pattern {
             i: 0,
             g: Prog {
                 ops: vec![],
-                set: vec![],
+                sets: vec![],
             },
         };
         p.alt(0)?;
@@ -457,8 +458,8 @@ pub mod pattern {
     }
 
     impl Prog {
-        fn add(&self, list: &mut Vec<usize>, seen: &mut [bool], pc: usize) {
-            let mut stack = vec![pc];
+        fn add(&self, list: &mut Vec<usize>, seen: &mut [bool], stack: &mut Vec<usize>, pc: usize) {
+            stack.push(pc);
             while let Some(pc) = stack.pop() {
                 if std::mem::replace(&mut seen[pc], true) {
                     continue;
@@ -470,29 +471,27 @@ pub mod pattern {
                 }
             }
         }
-        #[inline(never)]
         pub fn is_match(&self, text: &str) -> bool {
             if text.len() > MAX_INPUT {
                 return false;
             }
-            let n = self.ops.len();
-            let (mut cur, mut next) = (vec![], vec![]);
-            let mut seen = vec![false; n];
-            self.add(&mut cur, &mut seen, 0);
+            let (mut cur, mut next, mut stack) = (vec![], vec![], vec![]);
+            let mut seen = vec![false; self.ops.len()];
+            self.add(&mut cur, &mut seen, &mut stack, 0);
             for c in text.chars() {
                 seen.fill(false);
                 next.clear();
                 for &pc in &cur {
-                    let (op, a, b) = self.ops[pc];
-                    let hit = op != 4 && {
-                        let c = if c.is_ascii() { c as u8 } else { 128 };
-                        let any = self.set[a as usize..(a + b) as usize]
-                            .iter()
-                            .any(|&(lo, hi)| lo <= c && c <= hi);
-                        any == (op == 5)
-                    };
-                    if hit {
-                        self.add(&mut next, &mut seen, pc + 1);
+                    let (op, a, _) = self.ops[pc];
+                    if op == 0 {
+                        let (bits, other) = self.sets[a as usize];
+                        if if c.is_ascii() {
+                            bits >> c as u32 & 1 == 1
+                        } else {
+                            other
+                        } {
+                            self.add(&mut next, &mut seen, &mut stack, pc + 1);
+                        }
                     }
                 }
                 std::mem::swap(&mut cur, &mut next);

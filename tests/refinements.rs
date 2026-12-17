@@ -644,6 +644,18 @@ fn bad_patterns_are_compile_errors_at_the_literal() {
 }
 
 #[test]
+fn escaped_punctuation_in_classes_is_literal_and_anchors_are_rejected() {
+    let deny = "type Safe with [string] { pattern: '[^\\./]+' }\nfn safe(v: string): Safe => v\n";
+    Script::new(&format!("{deny}echo safe(\"a\\\\b\")")).parity(Ok("a\\b"));
+    Script::new(&format!("{deny}echo safe(\"a.b\")")).parity(Err("KS_REFINEMENT"));
+    Script::new(&format!("{deny}echo safe(\"a/b\")")).parity(Err("KS_REFINEMENT"));
+    for bad in ["'^a'", "'a$'"] {
+        Script::new(&format!("type A with [string] {{ pattern: {bad} }}"))
+            .invalid_literal("main.test.kscript", bad);
+    }
+}
+
+#[test]
 fn pattern_matching_stays_linear_on_hostile_input() {
     let hostile = "type H with [string] { pattern: \"(a|aa)*(a*)*b\" }\nfn h(v: string): H => v\n";
     let long = "a".repeat(60000);
