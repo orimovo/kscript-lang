@@ -88,6 +88,8 @@ pub struct Fault {
     pub code: String,
     pub body: usize,
     pub pc: usize,
+    /// Each caller's body and the instruction after its call, innermost last.
+    pub callers: Vec<(usize, usize)>,
 }
 #[derive(Default)]
 pub(crate) struct Frame {
@@ -166,11 +168,13 @@ impl Program {
         #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
     ) -> Result<(), Fault> {
         let mut here = Frame::default();
+        let mut frames = Vec::new();
         let locals = vec![Val::Null; self.bodies[0].slots];
-        self.execute(
+        self.execute_with(
             &mut here,
             locals,
             output,
+            &mut frames,
             #[cfg(feature = "debug")]
             observer,
         )
@@ -178,6 +182,10 @@ impl Program {
             code,
             body: here.body,
             pc: here.pc.saturating_sub(1),
+            callers: frames
+                .iter()
+                .map(|f| (f.body, f.pc.saturating_sub(1)))
+                .collect(),
         })?;
         Ok(())
     }
@@ -202,16 +210,36 @@ impl Program {
         value.ok_or_else(|| "KS_RETURN".into())
     }
 
+    #[cfg(any(feature = "mcp", feature = "lsp"))]
     fn execute(
+        &self,
+        f: &mut Frame,
+        locals: Vec<Val>,
+        output: &mut String,
+        #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
+    ) -> Result<Option<Val>, String> {
+        self.execute_with(
+            f,
+            locals,
+            output,
+            &mut Vec::new(),
+            #[cfg(feature = "debug")]
+            observer,
+        )
+    }
+
+    // The caller's frames stay readable after a fault, so a diagnostic can
+    // name the application's own call site.
+    fn execute_with(
         &self,
         f: &mut Frame,
         mut locals: Vec<Val>,
         output: &mut String,
+        frames: &mut Vec<Frame>,
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
         let methods = runtime::MethodScope::default();
-        let mut frames: Vec<Frame> = Vec::new();
         let mut guards: Vec<(usize, usize, usize)> = Vec::new();
         let mut stack: Vec<Val> = Vec::with_capacity(32);
         macro_rules! pop {
@@ -289,7 +317,7 @@ impl Program {
             let op = *ops.get(f.pc).ok_or("KS_INSTRUCTION")?;
             #[cfg(feature = "debug")]
             if let Some(visit) = &mut observer
-                && !visit(f, &frames, &locals, output)
+                && !visit(f, frames, &locals, output)
             {
                 return Ok(None);
             }

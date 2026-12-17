@@ -5,6 +5,7 @@ mod backend;
 mod catalogue;
 #[cfg(feature = "ide")]
 mod chrome;
+mod codes;
 mod compiler;
 #[cfg(feature = "host")]
 mod connect;
@@ -486,6 +487,9 @@ fn command(
                 })
                 .collect();
             let mut result = json!({"diagnostics":found});
+            for warning in result["diagnostics"].as_array_mut().into_iter().flatten() {
+                codes::enrich(warning);
+            }
             if !loaded.is_empty() {
                 result["loaded"] = json!(loaded);
             }
@@ -591,7 +595,10 @@ fn build_session(
         }
         let reply = match request(&line) {
             Ok(data) => json!({"schemaVersion":1,"result":data}),
-            Err(diag) => json!({"schemaVersion":1,"diagnostics":[diag]}),
+            Err(mut diag) => {
+                codes::enrich(&mut diag);
+                json!({"schemaVersion":1,"diagnostics":[diag]})
+            }
         };
         writeln!(stdout, "{reply}")
             .and_then(|_| stdout.flush())
@@ -764,6 +771,25 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             );
         } else {
             println!("kscript {version}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    // `kscript explain KS_GRANT` explains a code. `explain FILE` explains a file.
+    if let [cmd, code] = args.as_slice()
+        && cmd == "explain"
+        && code.starts_with("KS")
+        && code.as_bytes().get(2) == Some(&b'_')
+    {
+        let entry = codes::explain(code)?;
+        if human {
+            println!(
+                "{code}: {}\n  why: {}\n  help: {}",
+                entry["title"].as_str().unwrap_or_default(),
+                entry["why"].as_str().unwrap_or_default(),
+                entry["help"].as_str().unwrap_or_default()
+            );
+        } else {
+            println!("{}", json!({"schemaVersion":1,"result":entry}));
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -1079,7 +1105,8 @@ fn main() -> ExitCode {
     let human = terminal::interactive(&args);
     match dispatch(args) {
         Ok(status) => status,
-        Err(error) => {
+        Err(mut error) => {
+            codes::enrich(&mut error);
             let status = if matches!(error["code"].as_str(), Some("KS_INPUT" | "KS_USAGE")) {
                 2
             } else {
