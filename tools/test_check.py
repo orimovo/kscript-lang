@@ -39,6 +39,18 @@ class SuggestionChecks(unittest.TestCase):
                 check_suggestions(broken)
 
 
+class ImplementedSuggestionChecks(unittest.TestCase):
+    def body(self, evidence):
+        return f"**1 of 1 implemented**\n| 1 | Name | Implemented | 2 | {evidence} |\n## 1. Name"
+
+    def test_implemented_needs_code_and_measurement_links(self):
+        check_suggestions(self.body("[code](src/a.rs) [bench](benchmarks/b.py)"))
+        check_suggestions(self.body("[test](tests/t.rs) [data](evidence/x/y.json)"))
+        for broken in ("no links", "[code](src/a.rs)", "[bench](benchmarks/b.py)"):
+            with self.subTest(broken), self.assertRaises(ValueError):
+                check_suggestions(self.body(broken))
+
+
 class CatalogueChecks(unittest.TestCase):
     def test_workflows_select_the_catalogue_by_tag_and_digest(self):
         with tempfile.TemporaryDirectory() as tmp:

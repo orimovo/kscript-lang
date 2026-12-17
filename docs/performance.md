@@ -45,7 +45,7 @@ Earlier trials of the explicitly static musl runtime slowed down as worker count
 
 ### One-worker recheck
 
-The [follow-up data](https://github.com/orimovo/kscript-lang/tree/main/evidence/2026-12-16/http) cover 262,144 verified responses. Each row used eight concurrent clients, four rotating trials and fresh loopback connections. Each file also includes a one-client run. Go used its default HTTP server throughout. The worker setting applies to KScript. The Go process could use all available cores.
+The [follow-up data](https://github.com/orimovo/kscript-lang/tree/624c124/evidence/2026-12-16/http) cover 262,144 verified responses. Each row used eight concurrent clients, four rotating trials and fresh loopback connections. Each file also includes a one-client run. Go used its default HTTP server throughout. The worker setting applies to KScript. The Go process could use all available cores.
 
 | Machine | KScript workers | Standalone requests/s | VM requests/s | Go requests/s | PHP CLI requests/s | Standalone / Go p95 (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -58,11 +58,11 @@ Both KScript modes led on throughput and p95 in the two EPYC runs. Go had lower 
 
 The [stream host](../src/system.rs) can coalesce single-frame writes on Linux and flush on write shutdown. The optional socket dependency is used in the developer VM and Linux host templates. The source-emitted Rust path remains independent. The HTTP library parses a content length once and defers constructing error results. Five pure templates remained byte-identical. The GNU web executable grew by 20,600 bytes to 1,230,512 bytes. Its median sampled RSS was 3,534 and 3,530 KiB on EPYC, against 14,408 and 14,144 KiB for Go.
 
-The measured development snapshot used CLI `28f4925f`, catalogue `09e77a2d`, HTTP source `202c0894` and web executable `a901ddfc`. The same web executable and lock ran on both systems. Later editor and live component checks changed the development kit. The [offline verifier](../evidence/2026-12-16/verify.py) checks complete hashes, inputs and calculated results.
+The measured development snapshot used CLI `28f4925f`, catalogue `09e77a2d`, HTTP source `202c0894` and web executable `a901ddfc`. The same web executable and lock ran on both systems. Later editor and live component checks changed the development kit. The [offline verifier](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-16/verify.py) checks complete hashes, inputs and calculated results.
 
 ### Reproduce
 
-Run the offline verifier from the checkout with `python3 -B evidence/2026-12-16/verify.py`. It checks expected answers, fixtures, compiler identities, sample counts and calculated results. To repeat on Linux x64, place the developer executable in `$CLI`, the published 0.1.4 production executable in `$BASE`, the 0.1.5 developer executable in `$PREVIOUS` and the matching preview catalogue in `$CATALOG`. Use absolute paths.
+The [raw samples](../evidence/2026-12-16/results.json) identify executables by SHA-256. The offline verifier is in git at [624c124](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-16/verify.py). To repeat on Linux x64, place the developer executable in `$CLI`, the published 0.1.4 production executable in `$BASE`, the 0.1.5 developer executable in `$PREVIOUS` and the matching preview catalogue in `$CATALOG`. Use absolute paths.
 
 ```sh
 python3 -B benchmarks/build/compare.py --kscript "$CLI" --baseline "$BASE" --fast --target x86_64-unknown-linux-musl --builds 5 --samples 30 > results.json

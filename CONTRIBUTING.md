@@ -44,7 +44,7 @@ which regression cases must pass and which platforms still need testing.
 - Follow the [measurement protocol](docs/performance.md). Compare the same inputs and observable work on the same host. Separate build time, startup, warm VM, native and server results. State whether a percentage compares medians or is the median of paired changes. Identify the direction of improvement.
 - Include raw samples, units, failed runs and reasons for exclusions. Verify output, errors, resource limits and side effects before scoring speed. For servers also record load shape, SQL counts where relevant, tail latency, CPU and memory. Record missing data explicitly.
 - Keep credentials, personal data, private host details and executable binaries out of the evidence. Use synthetic data. Review scripts and patches before running them. Preserve existing authorization, isolation and resource bounds.
-- Update [PROGRESS.md](PROGRESS.md) when verified evidence changes project status. Mark exploratory findings separately from shipped changes. The [interpolation evidence](evidence/2026-12-15/README.md) demonstrates a replayable trial and a separate analysis of external measurements.
+- Update [PROGRESS.md](PROGRESS.md) when verified evidence changes project status. Mark exploratory findings separately from shipped changes. The [interpolation evidence](evidence/README.md) demonstrates a replayable trial and a separate analysis of external measurements.
 
 ### Before submitting
 
