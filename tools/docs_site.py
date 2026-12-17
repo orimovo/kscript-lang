@@ -15,7 +15,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 # Site files the documentation links to. They are copied beside each docs tree
 # so an archived version keeps the styles and fonts it was released with.
-THEME = ("docs-theme.css", "native.css", "favicon.svg", "LICENSE.txt")
+THEME = ("docs-theme.css", "docs-menu.js", "native.css", "favicon.svg", "LICENSE.txt")
 
 
 def read(path):

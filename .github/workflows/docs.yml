@@ -57,6 +57,7 @@ jobs:
         if: steps.library.outputs.present == 'true'
         run: |
           node --check site/assets/site.js
+          node --check site/assets/docs-menu.js
           args=""
           [ "${GITHUB_REF_TYPE}" = tag ] && args="--version ${GITHUB_REF_NAME#v}"
           [ -f target/previous.json ] && args="$args --versions-file target/previous.json"
