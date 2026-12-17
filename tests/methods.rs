@@ -511,7 +511,7 @@ try => fail() catch Network => note(err.message) finally => note("done")
     );
 }
 
-// docs/contradictions.md rows 4-8, 11-17 and 29. Each row keeps one rule.
+// Language rules fixed after the contradictions audit. Each case keeps one rule.
 fn code(source: &str, action: &str) -> Value {
     Script::new(source).invoke(action, &[], 3)["code"].clone()
 }
