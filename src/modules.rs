@@ -1282,6 +1282,7 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
 /// An exported named block is a zero-argument factory. Use the same qualified
 /// result as an explicit function returning the imported builder's interface.
 pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
+    link_builders(graph)?;
     let results: Vec<_> = graph
         .iter()
         .map(|module| {
@@ -1319,6 +1320,153 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
                 f.result = Some(format!("{alias}.{result}"));
             }
         }
+    }
+    Ok(())
+}
+
+/// A top-level named block whose library has the builder contract
+/// `block(name: string, parent: map)` can list its steps as children:
+/// `environment local(default) { run(as: site) }`. Rewrite it to the
+/// equivalent private builder, `fn build(state: S) => state->run(as: site)`,
+/// so discovery, inheritance and planning stay unchanged.
+fn link_builders(graph: &mut [Module]) -> Result<()> {
+    use syntax::{Arg, Builder, E, Expr, Function, Param};
+    let contracts: Vec<Option<String>> = graph
+        .iter()
+        .map(|module| {
+            module.stmts.iter().find_map(|stmt| match &stmt.kind {
+                S::Fn(f)
+                    if f.export
+                        && f.name == "block"
+                        && matches!(&f.params[..], [n, p]
+                            if n.name == "name" && n.ty == "string" && n.default.is_none()
+                            && !n.optional && p.name == "parent" && p.ty == "map"
+                            && p.default.is_none() && !p.optional) =>
+                {
+                    f.result.clone()
+                }
+                _ => None,
+            })
+        })
+        .collect();
+    let Some(module) = graph.first_mut() else {
+        return Ok(());
+    };
+    let span = |code: &str, message: &str, start: usize, end: usize| json!({"code": code, "message": message, "start": start, "end": end});
+    for stmt in &mut module.stmts {
+        let S::Bind {
+            mode,
+            name,
+            ty: None,
+            value,
+        } = &stmt.kind
+        else {
+            continue;
+        };
+        let E::Scope(target, args, children) = &value.kind else {
+            continue;
+        };
+        let E::Name(alias) = &target.kind else {
+            continue;
+        };
+        if mode != "let" || args.first().and_then(Arg::implicit_name) != Some(name) {
+            continue;
+        }
+        let Some(result) = module
+            .imports
+            .get(alias)
+            .and_then(|&owner| contracts.get(owner).cloned().flatten())
+        else {
+            continue;
+        };
+        let mut default = false;
+        let mut parent = None;
+        for arg in &args[1..] {
+            match (arg.label.as_deref(), &arg.value.kind) {
+                (None, E::Name(word)) if word == "default" && !default => default = true,
+                (Some("extends"), E::Name(base)) if parent.is_none() => {
+                    parent = Some(base.clone());
+                }
+                _ => {
+                    return Err(span(
+                        "KS_SIGNATURE",
+                        "Expected default or extends: name once",
+                        arg.start,
+                        arg.end,
+                    ));
+                }
+            }
+        }
+        let state = "#state".to_owned();
+        if children.len() > syntax::LIMIT {
+            return Err(span(
+                "KS_SYNTAX",
+                "Expression chain exceeds nesting limit",
+                value.start,
+                value.end,
+            ));
+        }
+        let ty = if result.contains('.') {
+            result
+        } else {
+            format!("{alias}.{result}")
+        };
+        let mut chain = Expr {
+            kind: E::Name(state.clone()),
+            start: value.start,
+            end: value.start,
+        };
+        for child in children {
+            if child.property.is_some()
+                || child.method.is_some()
+                || child.children.is_some()
+                || child.body.is_some()
+                || !child.modifiers.is_empty()
+            {
+                return Err(span(
+                    "KS_SYNTAX",
+                    "A builder step is a call such as run(as: site)",
+                    child.start,
+                    child.end,
+                ));
+            }
+            chain = Expr {
+                kind: E::Method(
+                    Box::new(chain),
+                    child.name.clone(),
+                    child.args.clone(),
+                    child.start,
+                ),
+                start: child.start,
+                end: child.end,
+            };
+        }
+        let function = Function {
+            builder: Some(Builder {
+                alias: alias.clone(),
+                name: name.clone(),
+                default,
+                parent,
+            }),
+            name: format!("#{alias}:{name}"),
+            export: false,
+            params: vec![Param {
+                name: state,
+                ty: ty.clone(),
+                optional: false,
+                default: None,
+                group: None,
+                start: target.start,
+                end: target.end,
+            }],
+            result: Some(ty),
+            body: vec![Stmt {
+                start: value.start,
+                end: value.end,
+                kind: S::Return(Some(chain)),
+            }],
+        };
+        stmt.kind = S::Fn(function);
     }
     Ok(())
 }

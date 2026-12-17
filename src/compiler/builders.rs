@@ -172,6 +172,62 @@ tag unused {{ fn build(item: Card) {{ assert(false); return item }} }}"
         );
     }
 
+    fn plan(body: &str, builder: &str, parent: Val) -> Result<Val> {
+        let mut modules = graph(body, LIB);
+        crate::modules::link_factories(&mut modules)?;
+        compile(&modules)?;
+        let name = builder.rsplit(':').next().unwrap();
+        let program = compile_builder(&modules, 1, builder, None)?;
+        program
+            .call_export(vec![Val::Str(name.into()), parent])
+            .map_err(|code| serde_json::json!({ "code": code }))
+    }
+
+    #[test]
+    fn children_lower_to_the_same_builder() {
+        let empty = || Val::Map(Shared::new(BTreeMap::new()));
+        let built = plan(BASE, "#tag:base", empty()).unwrap();
+        let listed = plan("tag base(default) { mark() }", "#tag:base", empty()).unwrap();
+        assert_eq!(built, listed);
+        assert_eq!(listed.field("title").unwrap().text(), "base!");
+        let twice = plan("tag base { mark(); mark() }", "#tag:base", empty()).unwrap();
+        assert_eq!(twice.field("title").unwrap().text(), "base!!");
+        let mut modules = graph(
+            "tag base(default) { mark() }\ntag child(extends: base) {}",
+            LIB,
+        );
+        crate::modules::link_factories(&mut modules).unwrap();
+        let S::Fn(f) = &modules[0].stmts[2].kind else {
+            panic!("expected a builder")
+        };
+        let b = f.builder.as_ref().unwrap();
+        assert_eq!((b.default, b.parent.as_deref()), (false, Some("base")));
+        let inherited = plan(
+            "tag base(default) { mark() }\ntag child(extends: base) {}",
+            "#tag:child",
+            listed,
+        )
+        .unwrap();
+        assert_eq!(inherited.field("title").unwrap().text(), "nested");
+        let limit = format!("tag base {{ {} }}", "mark(); ".repeat(crate::syntax::LIMIT));
+        assert!(plan(&limit, "#tag:base", empty()).is_ok());
+        let too_long = format!(
+            "tag base {{ {} }}",
+            "mark(); ".repeat(crate::syntax::LIMIT + 1)
+        );
+        for (source, code) in [
+            ("tag base(default, default) { mark() }", "KS_SIGNATURE"),
+            ("tag base(port: 1) { mark() }", "KS_SIGNATURE"),
+            ("tag base { mark() { return 1 } }", "KS_SYNTAX"),
+            ("tag base { mark()->use(1) }", "KS_SYNTAX"),
+            ("tag base { missing() }", "KS_METHOD"),
+            (too_long.as_str(), "KS_SYNTAX"),
+        ] {
+            let diagnostic = plan(source, "#tag:base", empty()).unwrap_err();
+            assert_eq!(diagnostic["code"], code, "{source} {diagnostic}");
+        }
+    }
+
     #[test]
     fn ordinary_check_requires_the_library_contract_and_lexical_scope() {
         for (source, library, code) in [

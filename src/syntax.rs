@@ -269,7 +269,7 @@ impl Arg {
 
 type Result<T> = std::result::Result<T, Value>;
 
-const LIMIT: usize = 48;
+pub(crate) const LIMIT: usize = 48;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Token<'a> {
