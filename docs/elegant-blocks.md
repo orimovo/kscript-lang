@@ -603,7 +603,7 @@ routes { get("/books/:book", show) }
 
 **Decided 17 December (user); phase 1 prototyped.** The block is naming and resolution on top of the F16 abilities, not a new runtime.
 
-```kscript
+```text
 import "kscript/policy" as policy
 
 policy Book(strict: true) {
