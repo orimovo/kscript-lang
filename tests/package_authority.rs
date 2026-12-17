@@ -55,6 +55,16 @@ impl App {
     fn put(&self, path: &str, source: &str) {
         fs::write(self.0.join(path), source).unwrap();
     }
+    fn fail(&self, args: &[&str]) -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
     fn cli(&self, args: &[&str], error: &str) -> Value {
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
@@ -123,15 +133,27 @@ fn authority_requires_a_lock_and_an_explicit_runtime_resource() {
     let result = invoke(&["--read", "private"]);
     assert!(result.status.success(), "{result:?}");
     assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "hello");
-    // The developer's own manifest edit: --locked refuses it, a plain run
-    // refreshes the lock and keeps the run flags in charge of the resource.
+    // Widening a grant is never refreshed silently: it drifts with and
+    // without --locked, names the grant, and `kscript lock` accepts it.
     a.grant(json!(["read", "write"]));
+    for args in [
+        &["run", "main.kscript", "--read", "private", "--locked"][..],
+        &["run", "main.kscript", "--read", "private"][..],
+    ] {
+        let msg = a.fail(args);
+        assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
+        if !args.contains(&"--locked") {
+            assert_eq!(msg["diagnostics"][0]["grant"], json!(["write"]));
+            assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
+        }
+    }
+    a.cli(&["lock", "main.kscript"], "");
     a.cli(
         &["run", "main.kscript", "--read", "private", "--locked"],
-        "KS_LOCK_DRIFT",
+        "",
     );
-    a.cli(&["run", "main.kscript", "--read", "private"], "");
     a.cli(&["run", "main.kscript", "--write", "private"], "KS_GRANT");
+    // Narrowing needs no review: a plain run refreshes it, --locked refuses.
     a.grant(json!(["read"]));
     a.cli(
         &["run", "main.kscript", "--read", "private", "--locked"],

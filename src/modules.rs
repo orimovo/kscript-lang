@@ -3853,6 +3853,51 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
             })
             .collect()
     };
+    // Accepting more authority is always an explicit act: a widened or new
+    // grant stops here and is taken only by `kscript lock`.
+    let rights = |files: &serde_json::Map<String, Value>| -> BTreeMap<String, BTreeSet<String>> {
+        let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for file in files.values() {
+            let m = &file["manifest"];
+            let Some(name) = m["name"].as_str() else {
+                continue;
+            };
+            let set = by_name.entry(name.to_owned()).or_default();
+            for host in m["hostDelegated"].as_array().into_iter().flatten() {
+                set.extend(host.as_str().map(str::to_owned));
+            }
+            for (key, label) in [
+                ("serviceDelegated", "service"),
+                ("listenDelegated", "listen"),
+            ] {
+                if m[key] == true {
+                    set.insert(label.to_owned());
+                }
+            }
+        }
+        by_name
+    };
+    let (had, has) = (rights(old), rights(new));
+    for (name, set) in &has {
+        let empty = BTreeSet::new();
+        let added: Vec<_> = set.difference(had.get(name).unwrap_or(&empty)).collect();
+        if !added.is_empty() {
+            let mut e = drift(
+                if modules[0].dev {
+                    "kscript.dev.lock"
+                } else {
+                    "kscript.lock"
+                },
+                "",
+                &fresh,
+                None,
+            );
+            e["package"] = json!(name);
+            e["grant"] = json!(added);
+            e["fix"] = json!("grant-widened");
+            return Err(e);
+        }
+    }
     let (before, after) = (names(old), names(new));
     let changed: Vec<_> = grants(new)
         .into_iter()
