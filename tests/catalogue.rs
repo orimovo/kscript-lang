@@ -112,3 +112,49 @@ fn only_an_unmanaged_cli_without_a_sibling_accepts_an_absolute_catalogue() {
     fs::write(&sibling, oversized).unwrap();
     probe("oversized", Some(&external), None);
 }
+
+#[test]
+fn lib_add_reports_an_unmet_compiler_range_before_writing() {
+    let root = env::temp_dir().join(format!("ks-catalogue-range-{}", process::id()));
+    fs::create_dir(&root).unwrap();
+    let _sandbox = Sandbox(root.clone());
+    let add = |range: &str| {
+        let manifest = json!({
+            "schemaVersion": 1, "kind": "library", "name": "kscript/probe",
+            "version": "1.0.0", "kscript": range, "exports": {".": "src/index.kscript"}
+        });
+        let data = json!({"schemaVersion": 1, "files": {
+            "kscript-probe/kscript.json": manifest.to_string(),
+            "kscript-probe/src/index.kscript": source("ranged")
+        }});
+        let cwd = root.join(range.replace(['>', '=', '<', ' ', '*', '.'], "_"));
+        fs::create_dir(&cwd).unwrap();
+        let catalogue = root.join(format!(
+            "{}.json",
+            cwd.file_name().unwrap().to_str().unwrap()
+        ));
+        fs::write(&catalogue, data.to_string()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&cwd)
+            .env("KSCRIPT_HOME", &root)
+            .env("KSCRIPT_CATALOG", &catalogue)
+            .env_remove("KSCRIPT_ENV")
+            .args(["lib", "add", "kscript/probe"])
+            .output()
+            .unwrap();
+        (cwd, output)
+    };
+    let (cwd, output) = add(">=999.0.0");
+    assert!(!output.status.success());
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostic = &reply["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "KS_PACKAGE_VERSION");
+    assert_eq!(diagnostic["required"], ">=999.0.0");
+    assert_eq!(diagnostic["compiler"], env!("CARGO_PKG_VERSION"));
+    for name in ["libraries", "kscript.json", "kscript.libs.lock"] {
+        assert!(!cwd.join(name).exists(), "wrote {name}");
+    }
+    let (cwd, output) = add(&format!(">={}", env!("CARGO_PKG_VERSION")));
+    assert!(output.status.success(), "{output:?}");
+    assert!(cwd.join("libraries/kscript-probe/kscript.json").is_file());
+}
