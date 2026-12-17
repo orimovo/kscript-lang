@@ -43,6 +43,7 @@ impl Compiler<'_, '_> {
                 k.strip_prefix("handle")
                     .is_some_and(|r| r.starts_with(|ch: char| ch.is_ascii_uppercase()))
                     && *k != "handleText"
+                    && *k != "handleHtml"
             })
             .collect();
         names.sort_unstable();

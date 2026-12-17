@@ -707,6 +707,17 @@ echo column(title) == Book.Field.title
 - A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. `models.Book.Field.title` is not yet an expression. Use the bare member where a `Book.Field` is expected.
 - Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).
 
+### Component dispatch
+
+**Experiment, `host` builds.** A component with an html fence in a file that also imports a view library as `view` (one exporting `declare`, no `block`) gets two more functions. The block library still owns fields, members and the `view` hook.
+
+| Generated | Meaning |
+|---|---|
+| `Counter.view(this: Counter): view.View` | `view.declare(source, refs, {fields})`. `on={method}` refs have `kind` `handler`, and `{a.b}` paths are checked as field reads at the markup |
+| `Counter.dispatch(this: Counter, action: Counter.Action, input: map): view.View` | Runs the member the action names, then returns the view of the next state. `input` crosses a typed boundary per member, so a missing or mistyped input throws `Validation` (422 by F9) and the member never runs |
+
+An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as for any enum. `Counter.add(state, "x")` is `KS_TYPE` at the argument. The names `view` and `dispatch` are reserved members only when both generated functions exist (`KS_DUPLICATE`). A handler can return the `View` itself: when the program holds a view library and the block exports `handleHtml(self, value: string)`, a result whose type is exactly that library's `declare` result is rendered and sent to the hook. Text, `any`, `map` and other types never reach it, and a `View` (or `View?`) without `handleHtml` is `KS_TYPE`, so it can never fall through to `handleJson`. `Counter.view` carries only the fields the markup names. Members must be camelCase names of at most 64 characters (`KS_VIEW`), as the view library writes them into the page. ⚠️ The `input` map is checked against the member's parameters at run time, not at the call. Caller duties the compiler does not do: accept actions on POST only with a CSRF or Origin check; load `this` on the server (dispatch trusts it) and persist the next state; authorize each action (every member is callable); decode the action with `catch Type` and check `input` is a map; dispatch only methods the view references. ⚠️ A member whose own result breaks a field's refinement or type, or overflows, is a fatal code for that request, not `Validation`; a parameter with a default or flag must be sent. Evidence: [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
+
 ### View declarations
 
 **Experiment, `host` builds.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`. The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
