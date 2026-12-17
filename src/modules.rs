@@ -2453,6 +2453,9 @@ fn lower_component(
         inner.name = format!("{name}.@{}", child.name);
         inner.export = true;
         inner.params.insert(0, this(name));
+        if let Some(g) = inner.generic.as_mut() {
+            g.params.insert(0, name.to_owned());
+        }
         let written = inner.result.take().filter(|r| r != name);
         inner.result = Some(written.unwrap_or_else(|| patch.clone()));
         let mut body: Vec<Stmt> = fields

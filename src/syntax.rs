@@ -913,6 +913,9 @@ impl<'a> Parser<'a> {
                 }
                 seen.push(method.name.clone());
                 method.name = format!("#{name}.{}", method.name);
+                if let Some(g) = method.generic.as_mut() {
+                    g.params.insert(0, name.clone());
+                }
                 method.params.insert(
                     0,
                     Param {

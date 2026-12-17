@@ -2830,7 +2830,10 @@ impl Compiler<'_, '_> {
                 Some(value),
             )?;
             if let Some(g) = generic
-                && !unify(&g.params[0], actual, &g.vars, &mut inferred)
+                && !g
+                    .params
+                    .first()
+                    .is_none_or(|p| unify(p, actual, &g.vars, &mut inferred))
             {
                 return Err(err("KS_TYPE", self.at, "Conflicting type argument"));
             }
@@ -2967,7 +2970,10 @@ impl Compiler<'_, '_> {
                     None => self.expr_for(&arg.value, &expected)?,
                 };
                 if let Some(g) = generic
-                    && !unify(&g.params[i], &actual, &g.vars, &mut inferred)
+                    && !g
+                        .params
+                        .get(i)
+                        .is_none_or(|p| unify(p, &actual, &g.vars, &mut inferred))
                 {
                     return Err(err("KS_TYPE", range, "Conflicting type argument"));
                 }
@@ -3014,8 +3020,18 @@ impl Compiler<'_, '_> {
                     map.push((v.clone(), "any".to_owned()));
                 }
             }
+            let erased = f.result.as_deref().unwrap_or("any");
             let result = crate::syntax::substitute(g.result.as_deref().unwrap_or("any"), &map);
-            return self.bound_type(owner, model, &result);
+            let result = self.bound_type(owner, model, &result)?;
+            // The body only proved the erased result. Check the value against
+            // what the caller will trust.
+            if result != erased {
+                let erased = self.bound_type(owner, model, erased)?;
+                if result != erased {
+                    self.cast(&erased, &result, None)?;
+                }
+            }
+            return Ok(result);
         }
         self.bound_type(owner, model, f.result.as_deref().unwrap_or("any"))
     }

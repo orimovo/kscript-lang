@@ -200,6 +200,12 @@ pub fn locate(input: Val, ty: &str, rules: &[Rule]) -> (String, String) {
 }
 
 fn name(ty: &str, rules: &[Rule]) -> String {
+    if let Some(item) = ty.strip_suffix('?') {
+        return format!("{}?", name(item, rules));
+    }
+    if let Some(item) = ty.strip_suffix("[]") {
+        return format!("{}[]", name(item, rules));
+    }
     match rule_id(ty) {
         Some(id) if ty.ends_with('?') => format!("{}?", rules[id].name),
         Some(id) => rules[id].name.clone(),

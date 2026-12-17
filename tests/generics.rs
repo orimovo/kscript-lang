@@ -41,9 +41,6 @@ impl Script {
         fs::write(dir.join("main.test.kscript"), source).unwrap();
         Self(dir)
     }
-    fn write(&self, name: &str, source: &str) {
-        fs::write(self.0.join(name), source).unwrap();
-    }
     fn invoke(&self, action: &str, args: &[&str], status: i32) -> Value {
         let path = self.0.join("main.test.kscript");
         cli(&[&[action, path.to_str().unwrap()], args].concat(), status)
@@ -173,4 +170,34 @@ fn malformed_type_parameters_are_syntax_errors() {
     fails("fn f<>(x: int) => x", "KS_SYNTAX");
     fails("fn f<t>(x: int) => x", "KS_NAMING");
     fails("fn f<T, T>(x: T) => x", "KS_SYNTAX");
+}
+
+#[test]
+fn a_generic_result_is_checked_against_the_inferred_type() {
+    // The body only proves the erased result, so the caller re-checks it.
+    let seats = "type Seats with [int] { min: 1, max: 9 }\nfn launder<T>(x: T, y: any): T => y\nlet s: Seats = 2\nlet bad: Seats = launder(s, 500)\necho bad\n";
+    let out = Script::new(seats).invoke("run", &[], 3);
+    assert_eq!(out["code"], "KS_REFINEMENT", "{out}");
+    let user = "interface User { name: string, admin: bool }\nfn launder<T>(x: T, y: any): T => y\nlet u = User(name: \"a\", admin: false)\nlet bad: User = launder(u, {name: 1})\necho bad\n";
+    let out = Script::new(user).invoke("run", &[], 3);
+    assert!(
+        out["code"].as_str().is_some_and(|c| c.starts_with("KS_")),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_generic_method_on_an_interface_is_checked_without_panicking() {
+    parity(
+        "interface Box { v: int\n    fn wrap<T>(x: T): T => x\n}\nlet b = Box(v: 1)\necho b->wrap(\"s\")\n",
+        "s",
+    );
+}
+
+#[test]
+fn a_boundary_accepts_a_valid_list_of_declared_types() {
+    parity(
+        "interface Named { name: string }\nfn raw(x: any): any => x\nfn go(): string {\n    let xs: list<Named> = raw([{name: \"a\"}]) catch Type => return \"bad\"\n    return \"ok {xs.length}\"\n}\necho go()\n",
+        "ok 1",
+    );
 }
