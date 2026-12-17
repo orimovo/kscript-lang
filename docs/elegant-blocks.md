@@ -26,7 +26,7 @@ Current native spellings come from `kscript-libraries` at `c69a243`. C# spelling
 | Validation | `fn store(json: NewPerson)`, where the record type validates | `ctx->validate([web.rule("title", maxLength: 128), web.rule("pages", web.Kind.positive)])` then `fields.pages` as `any` | `post("/books", create)` with `fn create(ctx: routes.Context, form: NewBook)` |
 | Model | `model Post(unique: [slug]) { title: string(max: 200) }` | `orm.model("books", {id: orm.Field.integer, ...})` next to a duplicate `interface Book` | `model Book(table: "books") { id: int, title: Title, pages: Pages }` gives the schema and the type |
 | Query | `Post->where(views: 3)->latest()->limit(10)->get()`, columns checked, SQL on hover | `sql.query("SELECT id, owner, title FROM books WHERE owner = $1 ORDER BY id DESC LIMIT 10", [owner])` | `Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()` with list verbs and checked column words |
-| Migration | `model Visit(auto_create)` and `$db->create_table(Note)` | `sql.migration(1, ["CREATE TABLE ..."], ["DROP TABLE books"])` | A `sql.migration v1 { … }` block whose `up` child takes a `sql` fence, or `createTable(Book)` |
+| Migration | `model Visit(auto_create)` and `$db->create_table(Note)` | `sql.migration(1, ["CREATE TABLE ..."], ["DROP TABLE books"])` | `export migration createBooks { create("books") { id() string("title")->unique() } }` from `kscript/migration` (F10) |
 | Environment | `environment local(default) { fn build(setup: Setup) => $setup->run(as: site, reload)->provide([MySql]) }` | Same chain inside `fn build`, for example `setup->run(as: script, entry: "main.kscript")->provide([mailpit])` | `environment local(default) { run(as: site, port: 8080, reload) provide(mailpit) }` |
 | Provider | `MySql(version: '9.1')`, `Docker(image: ..., read_only)` and `type Redis extends Provider` | String constants plus side maps: `provide([mailpit], images: {mailpit: pin})` | `provide(mailpit(image: pin))`, where a provider is a typed value from an exported function |
 | Health check | `check(path: '/up', every: 30s)` | `check(path: "/up", every: 60)` in integer seconds | `check(path: "/up", every: 30s)` as a native duration |
@@ -64,10 +64,10 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
-| F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
+| F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment, prototyped | compiler | R4, R9 in part |
 | F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
-| F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
+| F10 | Laravel-style migration blocks | experiment, prototyped | library | raw lists |
 | F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
 | F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
 | F13 | Deploy target inside the environment block | open | library + CLI | split registrations |
@@ -202,12 +202,14 @@ let book: NewBook = ctx->fields() catch Type as err => return ctx->invalid(err)
 
 ### F7 · Block-declared types
 
+**Prototyped (experiment).** See [block-declared types](language.md#block-declared-types).
+
 ```kscript
 import "kscript/orm" as model
 
 model Book(table: "books") {
     id: int,
-    owner: string,
+    owner: string?,
     title: Title,
     pages: Pages,
     days: int = 0
@@ -218,12 +220,14 @@ fn encode(book: Book): string => json.encode(book)
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change at the call site. The library opts in with `field(self: S, name: string, type: FieldType): S`, where `FieldType` is a compiler-supplied descriptor holding `name`, `nullable`, `refinement` and `default`. The named block then also declares an interface `Book` and an enum `Book.Field` |
-| Maps onto | The [library-defined contract](language.md#library-defined-contracts) `field` hook and named blocks. `Book.Field` reuses [contextual enum members](language.md#contextual-enum-members), so `id` and `title` become bare words wherever a `Book.Field` is expected |
-| Editor | `Book` appears in type completion, hover and go-to-definition, which points at the block |
-| Security | The descriptor is data. The library never sees source code or executes field types |
-| Experiment | Compiler branch with the local [model example](../examples/blocks/main.kscript), then `kscript/orm` |
-| Acceptance | `let b: Book = {...}` is checked. `Book.Field.title` exists. A field type that is not a type reports `KS_TYPE` at the field. A duplicate field still fails |
+| Grammar | A typed field may add `= literal`. A type annotation may name `alias.Book.Field`. The library opts in with `field(self: S, name: string, type: FieldType): S`. It exports `FieldType` as `{name, nullable, refinement, default}`, and the compiler fills one per field. The design said "compiler-supplied". A library-declared interface keeps the core free of a built-in record and gives the same checks |
+| Lowering | [`block_types`](../src/modules.rs) runs beside `link_builders`. A top-level block with a capitalised name adds `interface Book` and `enum Book.Field` after the block statement. The existing declaration, refinement and boundary checks then apply unchanged. `export model Book` exports both |
+| Editor | Type completion, hover and go-to-definition use the same lowering. Definition points at the name in the block header. `kscript describe` lists both types |
+| Security | The descriptor is data built from type names and checked literals. The library never sees source or executes field types. Defaults reuse the exported-constant check, so calls, interpolation and collections are refused. Locks, grants and host access are unchanged |
+| Limits | Records require every field, as other interfaces do. The default is library data, not a record default. `models.Book.Field.title` is not an expression yet. Lowercase or function-local blocks declare no type |
+| Evidence | [Block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs) on the VM and standalone. The [LSP test](../tests/lsp.rs) covers hover and definition. `kscript/orm` gains the block in kscript-libraries (paired draft PR) |
+| Acceptance | `let b: Book = {...}` is checked statically and at dynamic boundaries (`KS_FIELD`). `Book.Field.title` exists. A field type that is not a type reports `KS_TYPE` at the field. A duplicate field still fails with `KS_DUPLICATE` |
+| Next | F8 uses `Book.Field` for column words. F10 `createTable(Book)` can read the descriptors, including defaults |
 
 ### F8 · Field words and record-typed named arguments
 
@@ -309,7 +313,7 @@ export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
 
 | ID | Sketch | Status and decision needed |
 | --- | --- | --- |
-| F10 | `sql.migration v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | Experiment, library only. Acceptance: `migrate`, `verify` and `rollback` results match the list form |
+| F10 | `export migration createBooks { create("books") { id() string("title")->unique() } }` with nested `create`, `table`, `up` and `down` blocks, plus `createTable(Book)` after F7 | **Prototyped** in `kscript/migration` 0.1.0-rc.1 ([kscript-libraries#4](https://github.com/orimovo/kscript-libraries/pull/4)). Steps are recorded as data, and `migration.plan(list, dialect)` renders SQLite or PostgreSQL for `sql.migrate`, `sql.verify` and `sql.rollback`. Without `down()` the plan reverses `create`, added columns and renames. A hand-built `Migration` map is revalidated when the plan renders. `sql.dialect()` is new in `kscript/sql` 0.1.0-rc.3. SQLite `ADD COLUMN` needed `printf` on the service allowlist. Checks: `tests/migration.py` migrates, verifies and rolls back on the locked VM and standalone (SQLite). An independent review of the first draft found no bypass of the provider checks, and its findings are fixed. Not yet: PostgreSQL locally, `createTable(Book)` (F7), a `kscript migrate` command (overlaps F13) |
 | F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Agreed: library templates (A). Prototyped. See [F11](#f11--query-sql-on-hover) |
 | F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
 | F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
@@ -332,7 +336,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | --- | --- | --- |
 | `kscript-run`, `kscript-providers` | No code change for F1. F2 in `kscript/run` 0.4.0. `kscript-providers` not yet | A |
 | `kscript-docker` and other command providers | Accept `Setup` from the children form | A |
-| `kscript-sql` | Migration block. `statement` and `query` stay | A |
+| `kscript-sql`, `kscript-migration` | New `kscript/migration` package (prototyped). `kscript/sql` keeps `statement`, `query` and `migration(...)`, and gains `dialect()` | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
 | `kscript-web` | `Response` builders stay. `rule` lists are deprecated after F6 | C |
 | `kscript-middleware` | Function guards pass to routes with a `failure:` status (F5). `pipeline` and `group` are deprecated | C |

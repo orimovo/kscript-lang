@@ -63,6 +63,7 @@ struct Contract<'a> {
     modifiers: HashMap<String, &'a str>,
     groups: std::collections::HashSet<String>,
     field: bool,
+    typed: bool,
     selection: bool,
 }
 
@@ -95,6 +96,7 @@ impl<'a> Contract<'a> {
                 continue;
             } else if export == "field" && f.params.len() == 3 {
                 result.field = true;
+                result.typed = f.typed_field();
             } else if let Some(name) = compiler::scope_member(export, "leave") {
                 result.groups.insert(name);
             } else if let Some(name) = compiler::scope_member(export, "modify") {
@@ -229,6 +231,15 @@ impl<'a> Analysis<'a> {
                 }
             }
             this.contracts = contracts;
+            // `model Book { … }` also declares the type `Book`.
+            let typed = |alias: &str| this.contracts.get(alias).is_some_and(|c| c.typed);
+            let declared: Vec<_> = tree
+                .iter()
+                .filter_map(|stmt| crate::modules::block_type(stmt, &typed))
+                .collect();
+            for stmts in declared {
+                this.declarations(&stmts);
+            }
         }
         this.statements(&tree, source.len());
         this.uses.sort_unstable_by_key(|u| u.span.start);

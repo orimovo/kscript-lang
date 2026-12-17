@@ -308,3 +308,40 @@ fn description_and_bytecode_expose_public_source_names() {
     assert_eq!(find("Status")["min"], 100);
     assert_eq!(find("Hidden")["exported"], false);
 }
+
+#[test]
+fn an_exported_typed_block_exports_its_record_type_and_field_enum() {
+    let app = Project::new(
+        r#"
+import './models.kscript' as models
+fn show(book: models.Book): string => "{book.id}:{book.title}"
+fn column(c: models.Book.Field): string => c
+echo show({id: 7, title: 'Dune'})
+echo column(title)
+echo models.Book().table
+let wrong: models.Book = api.relay({method: 'GET', path: '/', status: 200})
+"#,
+    );
+    fs::write(
+        app.0.join("orm.kscript"),
+        r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Model { table: string, columns: map }
+export fn block(name: string, table: string): Model => {table: table, columns: {}}
+export fn field(self: Model, name: string, type: FieldType): Model => {table: self.table, columns: self.columns->set(name, type)}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.0.join("models.kscript"),
+        "import './orm.kscript' as model\nexport model Book(table: 'books') { id: int, title: string }\n",
+    )
+    .unwrap();
+    // A dynamic value crossing the declared record is checked on both backends.
+    app.parity(Err("KS_FIELD"));
+    let source = fs::read_to_string(app.0.join("main.kscript")).unwrap();
+    let valid = source.replace("let wrong", "// let wrong");
+    fs::write(app.0.join("main.kscript"), &valid).unwrap();
+    fs::remove_file(app.0.join(format!("app{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    app.parity(Ok("7:Dune\ntitle\nbooks"));
+}

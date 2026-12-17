@@ -246,9 +246,26 @@ impl Compiler<'_, '_> {
                             kind: E::Str(s.into()),
                         },
                     };
+                    let typed = self.cx.functions[id - 1].1.typed_field();
+                    let ty = if typed {
+                        self.field_type(kind, *type_start, child.args.first())?
+                    } else if let Some(arg) = child.args.first() {
+                        return Err(err(
+                            "KS_SIGNATURE",
+                            span(&arg.value),
+                            "This block field takes no default",
+                        ));
+                    } else {
+                        text(kind, *type_start, child.end).value
+                    };
                     let fields = [
                         text(&child.name, child.start, child.start + child.name.len()),
-                        text(kind, *type_start, child.end),
+                        Arg {
+                            label: None,
+                            start: *type_start,
+                            end: child.end,
+                            value: ty,
+                        },
                     ];
                     self.bind_call(owner, id, &fields, Some((&contract.state, alias)))?;
                 } else if let Some(method) = &child.method {
@@ -298,6 +315,44 @@ impl Compiler<'_, '_> {
             self.emit(callback);
         }
         Ok(contract.state)
+    }
+
+    /// Describe a typed block field as data: `{name, nullable, refinement,
+    /// default}`. The default must be a literal of the field type.
+    fn field_type(&self, kind: &str, start: usize, default: Option<&Arg>) -> Result<Expr> {
+        let at = (start, start + kind.len());
+        let resolved = self.cx.checked_type(self.module, kind, at)?;
+        let nullable = kind.ends_with('?');
+        let plain = kind.trim_end_matches('?');
+        let expr = |kind| Expr {
+            start,
+            end: at.1,
+            kind,
+        };
+        let value = match default {
+            Some(arg) if nullable && matches!(arg.value.kind, E::Null) => arg.value.clone(),
+            Some(arg) => {
+                self.cx
+                    .check_constant(self.module, Some(plain), &arg.value)?;
+                arg.value.clone()
+            }
+            None => expr(E::Null),
+        };
+        let refinement = match rule_id(&resolved) {
+            Some(_) => E::Str(plain.into()),
+            None => E::Null,
+        };
+        let base = self
+            .cx
+            .underlying(&resolved)
+            .trim_end_matches('?')
+            .to_owned();
+        Ok(expr(E::Map(vec![
+            ("name".into(), expr(E::Str(base))),
+            ("nullable".into(), expr(E::Bool(nullable))),
+            ("refinement".into(), expr(refinement)),
+            ("default".into(), value),
+        ])))
     }
 
     fn fixed_hook(&self, c: &Contract, name: &str, count: usize) -> Result<usize> {

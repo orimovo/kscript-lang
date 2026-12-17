@@ -1036,6 +1036,14 @@ pub(crate) fn complete_with(
                 }
             }
             if let Some(graph) = project(&tree) {
+                // Named blocks can declare types, such as `model Book`.
+                if !dotted {
+                    for stmt in &graph[0].stmts {
+                        if let S::Type(d) = &stmt.kind {
+                            offer(&d.name, "");
+                        }
+                    }
+                }
                 if let Some(builder) = builder_at(&tree, start)
                     && let Some(&owner) = graph[0].imports.get(&builder.alias)
                     && let Some(ty) = functions(&graph[owner].stmts, true)
