@@ -8,8 +8,8 @@ import "./layout.kscript" as layout
 export const download = "https://github.com/orimovo/kscript-lang/releases/download/"
 
 /// The non-blank lines of a text file.
-export fn rows(text: string): string[] {
-    var found: string[] = []
+export fn rows(text: string): list<string> {
+    var found: list<string> = []
     for line in text->split("\n") {
         if not line->isBlank() { found = found->push(line) }
     }
@@ -17,7 +17,7 @@ export fn rows(text: string): string[] {
 }
 
 /// The newest version of the published ones (version|date|long date|pre-release), or an empty string.
-export fn latest(versions: string[]): string => versions.length > 0 ? versions[0]->before("|") : ""
+export fn latest(versions: list<string>): string => versions.length > 0 ? versions[0]->before("|") : ""
 
 fn card(row: string, first: bool, files: map, notes: map): string {
     let part = row->split("|")
@@ -42,7 +42,7 @@ fn card(row: string, first: bool, files: map, notes: map): string {
     return out + "</div></details>"
 }
 
-export fn render(versions: string[], files: map, notes: map): string {
+export fn render(versions: list<string>, files: map, notes: map): string {
     var list = ""
     var first = true
     for row in versions {
