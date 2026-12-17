@@ -1808,6 +1808,19 @@ fn link_block_types(graph: &mut [Module]) {
 /// method also becomes the exported module function `Book.update`, a name no
 /// source can spell, which `->can(update)` and `Book.update` resolve. The
 /// library receives only the member names.
+/// Whether the library names `method` with a `requiredX` or `optionalX` hook.
+#[cfg(feature = "host")]
+fn named_method(hooks: &[String], method: &str) -> bool {
+    let mut chars = method.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    let rest = format!("{}{}", first.to_ascii_uppercase(), chars.as_str());
+    ["required", "optional"]
+        .iter()
+        .any(|prefix| hooks.contains(&format!("{prefix}{rest}")))
+}
+
 #[cfg(feature = "host")]
 fn member_hook(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| {
@@ -1837,14 +1850,19 @@ fn link_policies(graph: &mut [Module]) {
         let mut lifted = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
             // The block names a model, so it binds nothing of its own.
+            // A block with a method the library names is a classic block and
+            // keeps its binding.
             if let S::Bind {
                 mode, name, value, ..
             } = &stmt.kind
                 && mode == "let"
-                && let E::Scope(target, args, _) = &value.kind
+                && let E::Scope(target, args, kids) = &value.kind
                 && let E::Name(alias) = &target.kind
                 && args.first().and_then(syntax::Arg::implicit_name) == Some(name)
                 && imports.get(alias).is_some_and(|&owner| open[owner])
+                && !kids
+                    .iter()
+                    .any(|k| k.method.is_some() && named_method(&hooks[imports[alias]], &k.name))
             {
                 stmt.kind = S::Expr(value.clone());
             }
@@ -1904,17 +1922,7 @@ fn link_policies(graph: &mut [Module]) {
             for child in children {
                 // A method the library names stays a block method.
                 if let Some(method) = &child.method
-                    && !library.iter().any(|hook| {
-                        ["required", "optional"].iter().any(|prefix| {
-                            hook.strip_prefix(prefix).is_some_and(|rest| {
-                                let mut c = child.name.chars();
-                                c.next().is_some_and(|first| {
-                                    rest.starts_with(first.to_ascii_uppercase())
-                                        && rest[1..] == c.as_str()[..]
-                                })
-                            })
-                        })
-                    })
+                    && !named_method(library, &child.name)
                 {
                     let mut f = (**method).clone();
                     f.name = format!("{name}.{}", child.name);

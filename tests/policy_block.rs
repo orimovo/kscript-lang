@@ -369,9 +369,9 @@ fn a_policy_block_needs_a_capitalised_model_name() {
 }
 
 #[test]
-fn a_method_the_library_names_stays_a_block_method() {
+fn classic_and_ability_policies_coexist() {
     let p = Project::new("classic");
-    // `optionalAllowed` names `allowed`, so it is a block method, not an ability.
+    // `optionalAllowed` names `allowed`, so `Gate` is a classic block.
     p.put(
         "policy.kscript",
         &format!(
@@ -379,13 +379,26 @@ fn a_method_the_library_names_stays_a_block_method() {
         ),
     );
     let both = APP.replace(
-        "    fn view(",
-        "    fn allowed(request: string): bool => true\n    fn view(",
+        "fn owns",
+        "policy Gate {\n    fn allowed(request: string): bool => true\n}\nfn owns",
     );
     p.put("main.test.kscript", &both);
     let (status, data) = p.run(&["check", "main.test.kscript"]);
     assert_eq!(status, Some(0), "{data}");
-    // It lifted no ability, so `->can(allowed)` names nothing.
-    let d = p.code(&both.replace("->can(edit)", "->can(allowed)"));
-    assert_eq!(d["code"], "KS_ARGUMENT", "{d}");
+}
+
+#[test]
+fn a_classic_policy_block_keeps_its_binding_and_method() {
+    let p = Project::new("classic-bind");
+    p.put(
+        "policy.kscript",
+        &format!(
+            "{POLICY}export fn optionalAllowed(self: Abilities, request: string): bool => false\n"
+        ),
+    );
+    p.put(
+        "main.test.kscript",
+        "import './policy.kscript' as policy\npolicy Gate {\n    fn allowed(request: string): bool => request == \"ok\"\n}\necho Gate->allowed(\"ok\")\necho Gate->allowed(\"no\")\n",
+    );
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "true\nfalse");
 }
