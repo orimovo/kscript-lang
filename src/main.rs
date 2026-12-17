@@ -102,6 +102,12 @@ fn diagnostic(code: &str, message: &str) -> Value {
 }
 
 #[cold]
+#[inline(never)]
+fn failure(code: &str) -> Value {
+    json!({ "code": code })
+}
+
+#[cold]
 fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
 }
@@ -279,7 +285,7 @@ fn command(
             "explain" => Ok(call.explain()),
             "run" => backend::run(&call.lower()?.bytecode(), extra)
                 .map(|files| json!({"files":files}))
-                .map_err(|code| json!({"code":code})),
+                .map_err(failure),
             "emit-rust" => Ok(json!({"source":call.lower()?.rust_source()})),
             _ => Err(usage()),
         };
@@ -294,7 +300,7 @@ fn command(
             .iter()
             .any(|body| body.ops.iter().any(|op| matches!(op, vm::Op::Host(_))))
     {
-        system::configure(extra).map_err(|code| json!({"code":code}))?;
+        system::configure(extra).map_err(|code| failure(&code))?;
         &extra[..0]
     } else {
         extra
@@ -426,7 +432,7 @@ fn command(
                 let output = run()?;
                 samples.push(t.elapsed().as_nanos());
                 if output != expected {
-                    return Err(json!({"code":"KS_NONDETERMINISTIC"}));
+                    return Err(failure("KS_NONDETERMINISTIC"));
                 }
             }
             samples.sort_unstable();
@@ -461,7 +467,7 @@ fn build_session(
             .ok_or_else(usage)?;
         let modules = modules::load(Path::new(file), environment != "prod")?;
         modules::lock(&modules, false, locked)?;
-        let error = |message: String| json!({"code":"KS_BUILD","message":message});
+        let error = |message: String| diagnostic("KS_BUILD", &message);
         let target = Path::new(out);
         let reused = if fast {
             #[cfg(feature = "fast-build")]
@@ -483,7 +489,7 @@ fn build_session(
     };
     let mut input = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
-    let io_error = |_| json!({"code":"KS_BUILD_IO"});
+    let io_error = |_| failure("KS_BUILD_IO");
     loop {
         let mut line = String::new();
         let bytes = input
@@ -525,7 +531,7 @@ fn fast_build(
     };
     runtime
         .link(&source, target, musl)
-        .map_err(|message| json!({"code":"KS_BUILD","message":message}))
+        .map_err(|message| diagnostic("KS_BUILD", &message))
 }
 
 fn build_target(args: &[String]) -> (&[String], bool) {
@@ -556,14 +562,14 @@ fn global_root() -> Result<std::path::PathBuf> {
         })
         .or_else(|| env::home_dir().map(|home| home.join(".kscript")))
         .filter(|home| home.is_absolute())
-        .ok_or_else(|| json!({"code":"KS_HOME"}))
+        .ok_or_else(|| failure("KS_HOME"))
 }
 
 fn tool_root() -> Result<std::path::PathBuf> {
     match fs::symlink_metadata("kscript.json") {
         Ok(_) => Ok(".".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => global_root(),
-        Err(_) => Err(json!({"code":"KS_IMPORT_PATH"})),
+        Err(_) => Err(failure("KS_IMPORT_PATH")),
     }
 }
 
@@ -781,7 +787,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 native::emit(&compiler::compile(&loaded)?.program)?
             };
             backend::build(&code, Path::new(out), musl)
-                .map_err(|message| json!({"code":"KS_BUILD","message":message}))?;
+                .map_err(|message| diagnostic("KS_BUILD", &message))?;
             terminal::result(&args, &json!({"executable":out}), human);
             return Ok(ExitCode::SUCCESS);
         }
@@ -790,7 +796,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "testing")]
     if args.first().is_some_and(|s| s == "test") {
         if environment == "prod" && !implicit {
-            return Err(json!({"code":"KS_TEST_ENVIRONMENT"}));
+            return Err(failure("KS_TEST_ENVIRONMENT"));
         }
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
         let (path, filter) = match args.as_slice() {
@@ -899,7 +905,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 catalogue::Catalogue::load()?.package("kscript/mcp")?.1,
                 "reply",
             )
-            .map_err(|code| json!({"code":code}))?;
+            .map_err(|code| failure(&code))?;
             let catalog = Val::Str(catalog().to_string().into());
             let version = Val::Str(env!("CARGO_PKG_VERSION").into());
             stdio::serve(
@@ -915,7 +921,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                     ])
                 },
             )
-            .map_err(|_| json!({"code":"KS_MCP_IO"}))?;
+            .map_err(|_| failure("KS_MCP_IO"))?;
             return Ok(ExitCode::SUCCESS);
         }
         #[cfg(not(feature = "mcp"))]
@@ -929,7 +935,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         let add = first == "lib" && rest.first().is_some_and(|s| s == "add");
         if add || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
-                return Err(json!({"code":"KS_TOOL_ENVIRONMENT"}));
+                return Err(failure("KS_TOOL_ENVIRONMENT"));
             }
             let value = if add {
                 let (name, global) = match rest {

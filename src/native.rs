@@ -95,9 +95,9 @@ fn runtime_source(source: &str) -> &str {
     }
 }
 
-fn values_source() -> String {
-    let mut packed = &include_bytes!(concat!(env!("OUT_DIR"), "/values.pack"))[..];
-    let mut source = Vec::with_capacity(include_str!("values.rs").len());
+// Inverse of `pack` in build.rs.
+fn unpack(mut packed: &[u8], capacity: usize) -> String {
+    let mut source = Vec::with_capacity(capacity);
     while let Some((&byte, rest)) = packed.split_first() {
         packed = rest;
         if byte == 0xff {
@@ -108,7 +108,14 @@ fn values_source() -> String {
             source.push(byte);
         }
     }
-    String::from_utf8(source).expect("compiler-owned values source")
+    String::from_utf8(source).expect("compiler-owned runtime source")
+}
+
+fn values_source() -> String {
+    unpack(
+        include_bytes!(concat!(env!("OUT_DIR"), "/values.pack")),
+        include_str!("values.rs").len(),
+    )
 }
 
 #[test]
@@ -121,14 +128,21 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
     );
     let values = values_source();
+    let packed = unpack(
+        include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")),
+        1 << 16,
+    );
+    let [domain, version, email, gc, refinement, runtime] =
+        <[&str; 6]>::try_from(packed.split('\0').collect::<Vec<_>>())
+            .expect("six packed runtime sources");
     for (name, code) in [
-        ("domain", include_str!("domain.rs")),
-        ("version", include_str!("version.rs")),
-        ("email", include_str!("email.rs")),
-        ("gc", include_str!("gc.rs")),
-        ("refinement", include_str!("refinement.rs")),
+        ("domain", domain),
+        ("version", version),
+        ("email", email),
+        ("gc", gc),
+        ("refinement", refinement),
         ("values", runtime_source(&values)),
-        ("runtime", include_str!("runtime.rs")),
+        ("runtime", runtime),
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
@@ -206,7 +220,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for (key, kind) in &rule.fields {
             write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
         }
-        source.push_str("])},");
+        write!(source, "]),name:{:?}.to_owned()}},", rule.name).unwrap();
     }
     source.push_str("] }\n");
     let targets: BTreeSet<_> = program
@@ -744,6 +758,10 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                 "{{let input=s.pop()?;s.rules[{k}].check(input,{nullable},{choice},&s.rules)?}}"
             )
         }
+        Boundary(k) => format!(
+            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{s.thrown=Some(e);return Err(\"KS_TYPE\".into())}}}}",
+            string(k)
+        ),
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Parse(k) => format!("runtime::parse(s.pop()?,{},&s.rules)", string(k)),
         Cast(k) => format!("s.pop()?.coerce({})?", string(k)),

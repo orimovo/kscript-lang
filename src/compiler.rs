@@ -311,6 +311,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         numbers: vec![],
         variants: vec![],
         fields: BTreeMap::new(),
+        name: decl.name.clone(),
     };
     for (i, (key, kind)) in decl.members.iter().enumerate() {
         if decl.base == "enum" {
@@ -1295,6 +1296,16 @@ impl Compiler<'_, '_> {
         }
         Ok(slot)
     }
+    // A script-level `model Book` is unreachable from a function, so its
+    // lowering adds a private zero-argument factory beside the declared type.
+    fn model_factory(&self, name: &str) -> bool {
+        self.cx.names[self.module]
+            .get(name)
+            .is_some_and(|&id| self.cx.functions[id - 1].1.params.is_empty())
+            && self.cx.type_ids[self.module]
+                .get(name)
+                .is_some_and(|&t| !self.cx.declarations[t].spans.is_empty())
+    }
     fn find(&self, name: &str) -> Result<Binding> {
         self.scopes
             .iter()
@@ -1521,13 +1532,32 @@ impl Compiler<'_, '_> {
                             "Constant requires a pure constant expression",
                         ));
                     }
-                    let kind = if let Some(declared) = declared {
-                        let expected = self.cx.checked_type(self.module, declared, self.at)?;
-                        let actual = self.expr_for(value, &expected)?;
-                        self.cast(&actual, &expected, Some(value))?;
-                        expected
-                    } else {
-                        self.expr(value)?
+                    let kind = match (declared, &value.kind) {
+                        (Some(declared), E::Catch(input, filter, fallback)) => {
+                            let expected = self.cx.checked_type(self.module, declared, self.at)?;
+                            // The boundary is catchable only when the handler
+                            // admits `Type`. Otherwise it stays fatal.
+                            let typed = filter
+                                .as_deref()
+                                .is_none_or(|k| k.split('|').any(|k| k == "Type"));
+                            let boundary = typed.then_some(expected.as_str());
+                            let actual =
+                                self.recover(input, filter.as_deref(), fallback, boundary, true)?;
+                            if !typed {
+                                self.cast(&actual, &expected, Some(value))?;
+                            }
+                            expected
+                        }
+                        (Some(declared), _) => {
+                            let expected = self.cx.checked_type(self.module, declared, self.at)?;
+                            let actual = self.expr_for(value, &expected)?;
+                            self.cast(&actual, &expected, Some(value))?;
+                            expected
+                        }
+                        (None, E::Catch(input, filter, fallback)) => {
+                            self.recover(input, filter.as_deref(), fallback, None, true)?
+                        }
+                        (None, _) => self.expr(value)?,
                     };
                     let model = self.declared_model(name, value).or(self.model.take());
                     let slot = self.declare(name, kind, mode == "var")?;
@@ -1561,23 +1591,7 @@ impl Compiler<'_, '_> {
                     }
                     self.emit(Op::Store(b.slot));
                 }
-                S::Return(v) if self.handler.is_some() => self.handler_return(v.as_ref())?,
-                S::Return(v) => {
-                    let f = self
-                        .function
-                        .ok_or_else(|| err("KS_RETURN", self.at, "Return outside a function"))?;
-                    let expected = f.result.as_ref().map(|t| self.own_type(t));
-                    let actual = if let Some(e) = v {
-                        self.expr_for(e, expected.as_deref().unwrap_or("any"))?
-                    } else {
-                        self.emit(Op::Null);
-                        "null".into()
-                    };
-                    if let Some(t) = expected {
-                        self.cast(&actual, &t, v.as_ref())?
-                    }
-                    self.finish_exit(Exit::Return)?;
-                }
+                S::Return(v) => self.return_value(v.as_ref())?,
                 S::Echo(e) => {
                     self.expr(e)?;
                     self.emit(Op::Echo);
@@ -1919,13 +1933,22 @@ impl Compiler<'_, '_> {
                 "any"
             }
             E::Catch(input, kind, fallback) => {
-                return self.recover(input, kind.as_deref(), fallback);
+                return self.recover(input, kind.as_deref(), fallback, None, false);
             }
             E::Name(name) => {
                 let b = match self.find(name) {
                     Ok(b) => b,
                     // A declared function's name is a function value.
                     Err(unknown) => {
+                        // A script-level model is unreachable from a function.
+                        // Call its private factory, which builds the same value.
+                        if self.model_factory(name) {
+                            return self.expr(&Expr {
+                                kind: E::Call(Box::new(e.clone()), vec![]),
+                                start: e.start,
+                                end: e.end,
+                            });
+                        }
                         return self.function_expression(e)?.ok_or(unknown);
                     }
                 };
@@ -1958,6 +1981,13 @@ impl Compiler<'_, '_> {
             E::Map(items) => {
                 self.map(items, None)?;
                 "map"
+            }
+            E::Unary(op, _) if op == "return" => {
+                return Err(err(
+                    "KS_RETURN",
+                    span(e),
+                    "Return in a recovery must end a let or var binding",
+                ));
             }
             E::Unary(op, a) => {
                 let t = self.expr(a)?;
@@ -2037,7 +2067,9 @@ impl Compiler<'_, '_> {
                 {
                     return Ok(kind);
                 }
-                let t = if let E::Name(local) = &v.kind {
+                let t = if let E::Name(local) = &v.kind
+                    && (self.find(local).is_ok() || !self.model_factory(local))
+                {
                     let field = self.at;
                     self.at = span(v);
                     let binding = self.find(local)?;

@@ -30,7 +30,7 @@ Current native spellings come from `kscript-libraries` at `c69a243`. C# spelling
 | Environment | `environment local(default) { fn build(setup: Setup) => $setup->run(as: site, reload)->provide([MySql]) }` | Same chain inside `fn build`, for example `setup->run(as: script, entry: "main.kscript")->provide([mailpit])` | `environment local(default) { run(as: site, port: 8080, reload) provide(mailpit) }` |
 | Provider | `MySql(version: '9.1')`, `Docker(image: ..., read_only)` and `type Redis extends Provider` | String constants plus side maps: `provide([mailpit], images: {mailpit: pin})` | `provide(mailpit(image: pin))`, where a provider is a typed value from an exported function |
 | Health check | `check(path: '/up', every: 30s)` | `check(path: "/up", every: 60)` in integer seconds | `check(path: "/up", every: 30s)` as a native duration |
-| Deploy | `->deploy(to: Server(host: @env('DEPLOY_HOST')))` | A separate `environment { name: "staging", image: ..., setup: providers {...} }` registration | Open. See F13 |
+| Deploy | `->deploy(to: Server(host: @env('DEPLOY_HOST')))` | A separate `environment { name: "staging", image: ..., setup: providers {...} }` registration | `deploy(to: docker(image: pin))` inside the run environment. See F13 |
 | Config | `->config({ app: { debug: false } })` | `config(settings: {app: {debug: false}})` | No change. It is already declarative |
 | Templates | `<if>`, `<match>` and `<layout>` HTML tags | Fenced `html` plus `html.render` text slots | No change. AGENTS.md forbids an XML script dialect |
 
@@ -60,17 +60,17 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | --- | --- | --- | --- | --- |
 | F1 | Named builders accept children | experiment, prototyped | compiler lowering | R7 |
 | F2 | One-provider `provide`, inline `image:`, duration intervals | experiment, prototyped | library | R8 |
-| F3 | Handler result by static type (`handleText` / `handle`) | experiment | compiler hook | R1 |
+| F3 | Handler result by static type (`handleText` / `handle`) | experiment, prototyped | compiler hook | R1 |
 | F4 | Typed handler parameters from a `param` hook | experiment, prototyped | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
-| F6 | Catchable typed boundary for input | experiment | compiler | R6 |
+| F6 | Catchable typed boundary for input | experiment, prototyped | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment, prototyped | compiler | R4, R9 in part |
 | F8 | Field words and record-typed named arguments for queries | experiment, C + D + G prototyped, E next | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
 | F10 | Laravel-style migration blocks | experiment, prototyped | library | raw lists |
 | F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
 | F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
-| F13 | Deploy target inside the environment block | open | library + CLI | split registrations |
+| F13 | Deploy target inside the environment block | experiment, prototyped (option A chosen) | compiler lowering + library | split registrations |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
 
@@ -125,23 +125,26 @@ environment mail(extends: local) {
 
 ### F3 · Handler results by static type
 
+**Prototyped (experiment).** The compiler picks `handleText` or `handle` from each handler's static result. `kscript/routes` 0.3.0-rc.1 sets `V = web.Response`:
+
 ```kscript
 routes {
     get("/ping") { return "pong" }
     get("/books/:id", show)
 }
 
-fn show(ctx: routes.Context, id: int): web.Response => ctx->json(books.find(id)->encode())
+fn show(ctx: routes.Context): web.Response => ctx->json(books.find(id)->encode())
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change. A new optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. The compiler picks the hook from each handler's static result type. The choice is one static branch per handler |
-| Maps onto | The existing [selection protocol](language.md#blocks-with-children): `matches`, `handle` and `finish`. `kscript/routes` sets `V = web.Response` |
-| Editor | Hover on a handler shows the hook it binds to. A mismatch reports `KS_TYPE` at the handler's result, as today |
-| Security | Unchanged. `handle` still owns the response write. Cookies flow through `web.Response`, never through raw headers |
-| Experiment | Compiler branch plus a `kscript/routes` prerelease. Port `notebook` from the router table to a routes block |
-| Acceptance | The `notebook` HTTP fixtures return the same statuses, bodies, content types and `Allow` headers on the VM and standalone. [Conciseness](conciseness.md) ratio does not rise. A handler returning `int` reports `KS_TYPE` |
+| Grammar | No change. The optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. Each handler binds one hook by its static result. Without `handleText` the compiled code is byte-identical to before |
+| Rule | Text (`string`, a refinement of it or a native text type such as `email`) binds `handleText`. Anything else is checked against `V`. Mixing both in one handler is `KS_TYPE` at the return that disagrees, whichever comes first. A nullable or union result is not text and is checked against `V` |
+| Library | `kscript/routes` 0.3.0-rc.1: `handleText` keeps the 200 plain-text reply. `handle(value: web.Response)` replies with the response's status and content type and hides a server error's body. `routes.text`, `html` and `json` build the response from a `Context` |
+| Editor | Hover and completion do not yet show which hook a handler binds to (open). Mismatches report `KS_TYPE` at the return |
+| Security | The reply is still written by a library hook. A 5xx body is dropped, as in `kscript/web`. No new grant or host effect |
+| Evidence | `tests/typed_blocks.rs`: both hooks, refined text, return order, nested blocks and wrong hook signatures, on the VM and standalone. `kscript-routes/tests/plans.py` `responses`: text and `web.Response` routes return byte-identical replies, including HEAD. An independent review found no bypass |
+| Not yet | Port `notebook` to a routes block (needs F4 for typed parameters). `handle` and `handleText` hover. The release build size is checked against main in the PR |
 
 ### F4 · Typed handler parameters
 
@@ -180,10 +183,11 @@ routes {
 
 | Aspect | Detail |
 | --- | --- |
-| Status | Function values are **agreed** (contradiction row 2, implemented in PR #4, open). Passing them to `group` and `modifyUse` is the experiment |
-| Maps onto | `group(self: Scope, prefix: string, use: fn(Context): bool)` and `modifyUse`. A guard runs only for a matching route, so `/health` never opens the identity store |
-| Editor | Signature help shows the function type. Passing a `bool` reports `KS_ARGUMENT` with a quick fix that wraps it in `fn(ctx) =>` |
-| Security | PR #4 records a known limit: a generic library `apply(f)` fails to lock with `KS_GRANT` once the app creates a function value that uses a granted library. Guards calling `kscript/auth` hit this. Resolve it before the library ships, without widening grants |
+| Status | **Implemented** (compiler lowering, `kscript/routes` 0.3.0). Decision 17 December: the application calls the guard, as for handler references. Options considered: creator authority (weakens a tested grant rule) and a manifest callback delegation (schema change) |
+| Maps onto | A `guardUse(self: Scope, allowed: bool, failure = 403)` hook. `group(prefix, use: check, failure: …)` and `->use(check, failure: …)` lower to `if matches(s) { s = guardUse(s, check(context(s)), …) }` in the application. A guard runs only for a matching route, so `/health` never opens the identity store |
+| Editor | Completion offers `use()`, `use:` and the guard's options. Signature help shows `check: function`. Passing a `bool` reports `KS_ARGUMENT`. The `fn(ctx) =>` quick fix is not implemented yet |
+| Security | The `KS_GRANT` limit stays for a generic library `apply(f)`: any library `Apply` needs every function value's delegations (fails closed). Guards avoid it because the library never holds or calls the function. The library still decides whether a rejection blocks the handler, as before F5. Independent review: no authority gain. A group parameter that shadows a guard label is rejected |
+| Deviation | The middleware `Guard` record stays the decision type. A function guard carries its failure status on the hook (`failure:`), not in a record, because a library cannot call the function |
 | Acceptance | A rejected guard answers its failure status and skips the handler. An unmatched path never calls the guard (count calls in a fixture). A guard calling an ungranted adapter fails at lock time |
 
 ### F6 · Catchable typed boundary
@@ -191,18 +195,25 @@ routes {
 ```kscript
 interface NewBook { title: Title, pages: Pages }
 
-fn create(ctx: routes.Context, form: NewBook): web.Response { … }
-let book: NewBook = ctx->fields() catch Type as err => return ctx->invalid(err)
+fn create(ctx: web.Context): web.Response {
+    let data = ctx->input()
+    if not data.ok => return ctx->error(data.status)
+    let book: NewBook = data.values catch Type => return ctx->unprocessable(err)
+    …
+}
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change. A typed `let` with an attached `catch` makes the boundary failure catchable as `Type`. Without a `catch` it stays fatal, so existing programs behave as before |
-| Detail | `err` gains `path` (such as `pages`) and `expected`. Routes uses them for a 422 body |
-| Maps onto | The [typed boundary](language.md#public-library-types) checks that already run on the VM and standalone. F4 uses the same path for a record parameter such as `form: NewBook` |
-| Editor | Hover on `form` shows the interface. Field completion works on the typed value, unlike `input.values` |
-| Security | Same limits (depth 48, value limits). Extra fields are kept today. Decide whether input binding drops them (**open**) |
-| Acceptance | Valid input yields a typed value. A missing field, a refinement breach and a wrong type each produce `err.path`. Without `catch`, the same input still fails with fatal `KS_TYPE` |
+| Status | **Prototyped** on `feat/f6-typed-input`. See [catchable typed boundary](language.md#catchable-typed-boundary) |
+| Grammar | A typed `let` or `var` with an attached `catch` that admits `Type` makes the boundary failure catchable. Without it the failure stays fatal. One addition: the handler of a whole binding may be `=> return value`. `err` stays implicit, as in every expression `catch`, so the sketch's `as err` is not needed |
+| Detail | `err` gains `code`, `path` (such as `author.name`) and `expected` (the declared type name). Both name declarations only. `kscript/web` `ctx->unprocessable(err)` answers 422 with them |
+| Maps onto | A `Boundary` instruction replaces `Refine` or `Cast` inside the guard on the VM, native and image backends. F4 can reuse `runtime::boundary` for a record parameter such as `form: NewBook` |
+| Editor | `book` hovers and completes as `NewBook`, as for any typed binding |
+| Security | Same checks and limits. Limits such as `KS_RESOURCE_LIMIT` at depth 48 stay fatal. The failure carries no input text. Extra fields are kept, as before (**open**: whether input binding drops them) |
+| Open | Form fields are text. `"12"` for an `int` field fails with `KS_TYPE`, so numeric form fields still need `web.Kind` or F4's text parsing applied per field. Decide with F4 |
+| Grant | No `KS_GRANT` dependency. F6 creates no function values, so the PR #4 limit does not apply |
+| Acceptance | ✅ Valid input yields a typed value. ✅ A missing field, a refinement breach and a wrong type each produce `err.path`. ✅ Without `catch`, the same input still fails with a fatal code (`KS_FIELD`, `KS_REFINEMENT` or `KS_TYPE`) |
 
 ### F7 · Block-declared types
 
@@ -226,6 +237,7 @@ fn encode(book: Book): string => json.encode(book)
 | --- | --- |
 | Grammar | A typed field may add `= literal`. A type annotation may name `alias.Book.Field`. The library opts in with `field(self: S, name: string, type: FieldType): S`. It exports `FieldType` as `{name, nullable, refinement, default}`, and the compiler fills one per field. The design said "compiler-supplied". A library-declared interface keeps the core free of a built-in record and gives the same checks |
 | Lowering | [`block_types`](../src/modules.rs) runs beside `link_builders`. A top-level block with a capitalised name adds `interface Book` and `enum Book.Field` after the block statement. The existing declaration, refinement and boundary checks then apply unchanged. `export model Book` exports both |
+| Model value in functions | Functions cannot capture script-level bindings, so a non-exported block also lowers to a private factory `fn Book()`. An unbound `Book` in a function body calls it. Route handlers and `fn route()` can run `Book->…` |
 | Editor | Type completion, hover and go-to-definition use the same lowering. Definition points at the name in the block header. `kscript describe` lists both types |
 | Security | The descriptor is data built from type names and checked literals. The library never sees source or executes field types. Defaults reuse the exported-constant check, so calls, interpolation and collections are refused. Locks, grants and host access are unchanged |
 | Limits | Records require every field, as other interfaces do. The default is library data, not a record default. `models.Book.Field.title` is not an expression yet. Lowercase or function-local blocks declare no type |
@@ -386,7 +398,78 @@ export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
 | F10 | `export migration createBooks { create("books") { id() string("title")->unique() } }` with nested `create`, `table`, `up` and `down` blocks, plus `createTable(Book)` after F7 | **Prototyped** in `kscript/migration` 0.1.0-rc.1 ([kscript-libraries#4](https://github.com/orimovo/kscript-libraries/pull/4)). Steps are recorded as data, and `migration.plan(list, dialect)` renders SQLite or PostgreSQL for `sql.migrate`, `sql.verify` and `sql.rollback`. Without `down()` the plan reverses `create`, added columns and renames. A hand-built `Migration` map is revalidated when the plan renders. `sql.dialect()` is new in `kscript/sql` 0.1.0-rc.3. SQLite `ADD COLUMN` needed `printf` on the service allowlist. Checks: `tests/migration.py` migrates, verifies and rolls back on the locked VM and standalone (SQLite). An independent review of the first draft found no bypass of the provider checks, and its findings are fixed. Not yet: PostgreSQL locally, `createTable(Book)` (F7), a `kscript migrate` command (overlaps F13) |
 | F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Agreed: library templates (A). Prototyped. See [F11](#f11--query-sql-on-hover) |
 | F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
-| F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
+| F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Prototyped. See [F13](#f13--deploy-inside-the-environment-block) below |
+
+### F13 · Deploy inside the environment block
+
+**Prototyped (experiment).** Option A was chosen on 17 December. Spelling, from [examples/deploy/blocks.kscript](../examples/deploy/blocks.kscript):
+
+```kscript
+import "kscript/run" as environment
+import "kscript/docker" as docker
+
+fn worker(): string => "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
+
+environment production(default) {
+    run(as: site, entry: "web.kscript", port: 8080, restart: "unless-stopped")
+    deploy(to: docker(image: worker()))
+}
+
+environment staging(extends: production) {
+    run(port: 8081)
+    deploy(to: docker(image: worker()))
+}
+```
+
+**What exists today.** Most of the pieces are already in place:
+
+| Piece | Today |
+| --- | --- |
+| One block carries run and deploy | Already possible. `kscript/run` has a `deploy(self: Setup, to: Plan)` step, and its manifest handler `plan` serves `kscript deploy`. `kscript run` and `kscript deploy` read the same registry and the same `kscript.command-deploy.lock` |
+| Docker registrations | A second provider for the same `deploy` command and file. `environment { name: "staging", image: ..., port: ... }` registers a target with `kscript/docker` as its provider |
+| The blocker | `deploy(to:)` takes a **rendered** `Plan`, and Docker renders from the setup: `docker.deploy(name, docker.target(setup, image))`. A child step cannot name the setup being built, so the children form cannot write it. Only `fn build` with a `let` can |
+
+**Options**
+
+| | A · state-passing lowering (recommended) | B · function value | C · keep separate registrations |
+| --- | --- | --- | --- |
+| How | `link_builders` rewrites `deploy(to: docker(args))` to `let #to0:docker = state->…; #to0:docker->deploy(to: docker.destination(setup: #to0:docker, args))`. It applies only when `docker` is a direct import that declares the same `deploy` command. The provider adds one hook, `destination(setup: Setup, …): Plan` | `docker(image:)` returns `fn(Setup): Plan`. The `deploy` step calls it with `self` | Docker blocks gain `extends: local` to inherit a run setup. No run-side change |
+| Compiler | Small lowering in [`src/modules.rs`](../src/modules.rs) next to F1 | None, after [function values](contradictions.md) (PR #4) | Discovery reads `extends:` across providers |
+| Libraries | `destination` hook in docker, fly, kubernetes, server and systemd | Same five, returning a function | Docker only |
+| Waits on | Nothing | PR #4 and its `KS_GRANT` limit (see F5). Typed function values across libraries | Nothing |
+| Equivalence | Same AST as hand-written `fn build` with `let`. Plans and lock registries match byte for byte, as in F1 | Plans match. A child whose parent was rendered needs its own `deploy` (already true) | Plans match. Not the target spelling |
+| Risk | One more lowering rule. Inside `to:` the alias call means `destination`, not `block` | Runtime functions in plan state, which is serialised between chain links | Two ways to declare a target stay forever |
+
+**Why A (the user asked for the most extendible option, 17 December)**
+
+| Criterion | A | B | C |
+| --- | --- | --- | --- |
+| Third-party provider needs no compiler change | **Yes.** Any library that is a pinned `deploy` command provider and exports `destination(setup, …)` plugs in. The compiler knows no provider names | Yes, once function values are usable across libraries | Yes, but each provider re-implements inheritance |
+| Composes with run steps and inheritance | **Yes.** The hook sees the setup after every earlier step and after `extends:`. Later steps still run | Yes | Weak. Needs cross-provider `extends:` in discovery |
+| Future destinations (several `deploy` steps, new kinds) | Each `to:` alias lowers independently, so more destinations need only more providers | Same | Poor |
+| Blocked by | Nothing | PR #4 and its `KS_GRANT` limit: a generic `apply(f)` fails to lock once the app creates a function value that uses a granted library. Unblock by resolving that limit without widening grants (F5 has the same dependency) | Nothing |
+
+**Moving from A to B later is not breaking.** The user spelling `deploy(to: docker(image: pin))` is identical. Only the provider-side hook would change, from `destination(setup, …): map` to a function returning `fn(Setup): Plan`. The lowering can keep calling `destination` and treat a function result as B, so both can coexist for one prerelease.
+
+**Decisions for A (implemented)**
+
+| Question | Proposal |
+| --- | --- |
+| May one block carry run and deploy? | **Yes.** It already can. `kscript run` ignores `destination`. `kscript deploy --env NAME` uses the `kscript/run` handler `plan`, which re-checks the program allow-list (`docker`, `kubectl`, `flyctl`, `ssh`) and argument conventions |
+| Command-provider discovery | Unchanged for targets. A run block is still one target owned by `kscript/run`. The destination is **not** a second registration, and `--list` is unchanged. Discovery reads the alias from the lowered binding name |
+| Destination consistency | A lowered `to:` alias must be a direct import of a `deploy` command provider, otherwise `KS_IMPORT` (reported on the whole block). This keeps the children form consistent. It is **not** the security boundary: a hand-written `fn build` could already call any imported `destination`. The boundaries are the `kscript/run` program allow-list, pinned library sources and the command lock |
+| Old Docker registrations | Kept for one prerelease. A project may mix both forms. Names stay unique across the registry (`KS_COMMAND_CONFLICT`) |
+| Grants | No new host effect. Planning stays a pure graph under the plan deadline. Execution still needs a matching lock, `--exec ABSOLUTE_FILE` and one `--pass-env` per required name. `KSCRIPT_ENV=prod` and omitted development packages still disable the command |
+| Lock | The destination library's sources are already in the graph, so they are pinned in `kscript.command-deploy.lock`. Changing the destination version drifts the lock. The registry matches the `fn build` spelling. A switch from Docker registrations changes the target's `provider` to `kscript/run`, so it needs one `--lock` refresh |
+| `kscript run` | Evaluates the destination render, because it is part of the chain. Rendering is pure, but an invalid destination fails `kscript run --plan` too. Keep `deploy` last or move it to a child that only deploys |
+| Limits found in review | Several `deploy` steps in one block: the last wins, and every destination is still rendered and validated. The qualified form `kscript kscript/run --list` rejects a F13 block (`KS_IMPORT`), so use `kscript run` or `kscript deploy`. The editor path was not checked |
+| Inheritance | `block` resets `destination` for a child, as today. A child must repeat `deploy(to: …)`. This stops a parent's rendered paths from leaking into a child |
+| Security review | Required ([AGENTS.md](../AGENTS.md#security-review)). Cover: a `to:` alias that is not a direct provider, an unpinned or drifted destination manifest, a destination returning a program outside the allow-list, a child without `deploy`, and `kscript run` refusing a deploy-only target |
+| Hook | `destination(setup: S, …)` with a required first parameter `setup`. The lowering applies only to a `to:` argument whose value calls a directly imported alias that exports it. Otherwise `alias(...)` stays an unknown function (`KS_CALL`) |
+| Library | `kscript/docker` 0.3.0, `kscript/fly`, `kscript/kubernetes`, `kscript/server` and `kscript/systemd` 0.2.0 export `destination`. Each takes its registration settings without `name`. The setup supplies the name and, for sites, the port. `kscript/run` is unchanged |
+| Evidence | `deploy_destination_children_plan_like_builders` compares `--list`, the lock registry and both `run --plan` outputs with the `fn build` spelling, and both `deploy --plan` outputs with Docker registrations. All match. It also covers a child without `deploy`, an alias without the hook, an invalid image (also under `kscript run`), a hook from a non-`deploy` library (`KS_IMPORT` for `--list`, `--lock` and `run`) and a disallowed program. `documented_deploy_blocks_register_and_plan_without_execution` plans [blocks.kscript](../examples/deploy/blocks.kscript) identically to the registration example. In the libraries checkout, `tests/destinations.py` compares all five providers with their registrations and dispatches to mock executables. macOS only. Mock dispatch only, no real deployment |
+| Size | Production CLI (`x86_64-unknown-linux-musl`, local `rust-lld` build): 1,989,448 → 1,992,456 bytes (+3,008) |
+| Not yet checked | Linux CI. Standalone builds of a deploying environment. Libraries CI pins an older compiler, so `tests/destinations.py` is not wired into it yet |
 
 ## 4. Delivery order
 
@@ -394,7 +477,7 @@ export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
 | --- | --- | --- | --- | --- |
 | A | 5 · Applications | F1 lowering (prototyped), then F2 and F10 in libraries | — | Identical plans and locks. Ported `examples/run` and deploy examples |
 | B | 1 · Language | F3, F4, F9 hooks and a `kscript/routes` major bump | — | `notebook`, `browser-auth` and `fullstack` on routes blocks with identical HTTP fixtures on the VM and standalone |
-| C | 1 · Language | F5 lazy guards, F6 catchable boundary | PR #4 merged, its `KS_GRANT` limit resolved | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
+| C | 1 · Language | F5 lazy guards, F6 catchable boundary | F5: PR #4 merged, its `KS_GRANT` limit resolved. F6: none | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
 | D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter |
 | E | 5 · Applications | F11, F12, F13 | D | Editor tests for hover and completion offline |
 
@@ -409,7 +492,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | `kscript-sql`, `kscript-migration` | New `kscript/migration` package (prototyped). `kscript/sql` keeps `statement`, `query` and `migration(...)`, and gains `dialect()` | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
 | `kscript-web` | `Response` builders stay. `rule` lists are deprecated after F6 | C |
-| `kscript-middleware` | `Guard` becomes `fn(Context): bool` plus a failure status. `pipeline` and `group` are deprecated | C |
+| `kscript-middleware` | Function guards pass to routes with a `failure:` status (F5). `pipeline` and `group` are deprecated | C |
 | `kscript-orm` | `model` block with `field(type: FieldType)`, then F8 query verbs | D |
 | `examples/fullstack`, `notebook`, `browser-auth` | Replace `router.table`, enum and `ctx.name` ladders with a routes block | B |
 | `examples/route-groups` | Lazy guards replace the eager `version` gate | C |

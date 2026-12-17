@@ -44,6 +44,9 @@ pub enum Op {
     Parse(usize),
     Handle(usize),
     Refine(usize, bool, bool),
+    /// Check a typed binding inside an attached `catch`. A value failure is
+    /// raised as a catchable `Type` failure; limits stay fatal.
+    Boundary(usize),
     Assert,
     AssertBool,
     Advance(usize, usize, usize),
@@ -397,6 +400,10 @@ impl Program {
                 Refine(k, nullable, choice) => {
                     self.rules[k].check(pop!(), nullable, choice, &self.rules)?
                 }
+                Boundary(k) => match runtime::boundary(pop!(), &strings[k], &self.rules)? {
+                    Ok(value) => value,
+                    Err(failure) => raise!(failure, "KS_TYPE"),
+                },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
                 Parse(k) => runtime::parse(pop!(), &strings[k], &self.rules),
                 Cast(k) => {

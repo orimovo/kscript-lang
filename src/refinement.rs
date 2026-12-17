@@ -19,6 +19,8 @@ pub struct Rule {
     pub text: Vec<String>,
     pub variants: Vec<String>,
     pub fields: BTreeMap<String, String>,
+    /// The declared name, reported as `expected` by a catchable boundary.
+    pub name: String,
 }
 
 impl Rule {
@@ -105,4 +107,57 @@ impl Rule {
             Ok(value)
         }
     }
+}
+
+// Cold path after a failed check: one pass to the first failing declared
+// field, so the cost stays linear in the input. Names come from declarations.
+pub fn locate(input: Val, ty: &str, rules: &[Rule]) -> (String, String) {
+    let mut keys = vec![];
+    let expected = fault(input, ty, rules, 0, &mut keys).unwrap_or_else(|| name(ty, rules));
+    keys.reverse();
+    (keys.join("."), expected)
+}
+
+fn name(ty: &str, rules: &[Rule]) -> String {
+    match rule_id(ty) {
+        Some(id) if ty.ends_with('?') => format!("{}?", rules[id].name),
+        Some(id) => rules[id].name.clone(),
+        None => ty.to_owned(),
+    }
+}
+
+fn fault(
+    input: Val,
+    ty: &str,
+    rules: &[Rule],
+    depth: usize,
+    keys: &mut Vec<String>,
+) -> Option<String> {
+    if ty.ends_with('?') && matches!(input, Val::Null) {
+        return None;
+    }
+    let Some(rule) = rule_id(ty).map(|id| &rules[id]) else {
+        return input.coerce(ty).err().map(|_| ty.to_owned());
+    };
+    if rule.fields.is_empty() || depth >= 48 {
+        return rule
+            .validate(input, rules, depth)
+            .err()
+            .map(|_| name(ty, rules));
+    }
+    let Ok(Val::Map(items)) = input.coerce(rule.base) else {
+        return Some(name(ty, rules));
+    };
+    for (key, kind) in &rule.fields {
+        let found = match items.get(key) {
+            None => Some(name(kind, rules)),
+            Some(raw) if raw.ty() == kind.trim_end_matches('?') || kind == "any" => None,
+            Some(raw) => fault(raw.clone(), kind, rules, depth + 1, keys),
+        };
+        if found.is_some() {
+            keys.push(key.clone());
+            return found;
+        }
+    }
+    None
 }

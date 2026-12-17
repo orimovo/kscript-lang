@@ -8,9 +8,19 @@ mod image_codec;
 
 // Keep the standalone emitter's largest Rust source out of the CLI's
 // read-only data in plain text. Only the compiler build creates this stream.
-fn pack_values(out: &std::path::Path) {
-    println!("cargo:rerun-if-changed=src/values.rs");
-    let bytes = include_str!("src/values.rs").as_bytes();
+// Embedded runtime sources are stored with back-references. FF cannot occur
+// in UTF-8 text, so it marks a copy of `length` bytes from `distance` back.
+fn pack(out: &std::path::Path, name: &str, files: &[&str]) {
+    let mut text = Vec::new();
+    for (i, file) in files.iter().enumerate() {
+        println!("cargo:rerun-if-changed={file}");
+        if i > 0 {
+            // NUL separates files. It never occurs in compiler source text.
+            text.push(0);
+        }
+        text.extend(std::fs::read(file).unwrap());
+    }
+    let bytes = &text[..];
     let mut offsets = std::collections::HashMap::new();
     let mut packed = Vec::new();
     let mut i = 0;
@@ -26,7 +36,6 @@ fn pack_values(out: &std::path::Path) {
                 .take_while(|(a, b)| a == b)
                 .count();
             if length >= 5 {
-                // FF cannot occur in a UTF-8 literal.
                 packed.extend([0xff, length as u8]);
                 packed.extend(distance.to_le_bytes());
                 i += length;
@@ -36,11 +45,24 @@ fn pack_values(out: &std::path::Path) {
         packed.push(bytes[i]);
         i += 1;
     }
-    std::fs::write(out.join("values.pack"), packed).unwrap();
+    std::fs::write(out.join(name), packed).unwrap();
 }
 
 fn main() {
-    pack_values(&PathBuf::from(env::var_os("OUT_DIR").unwrap()));
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    pack(&out, "values.pack", &["src/values.rs"]);
+    pack(
+        &out,
+        "runtime.pack",
+        &[
+            "src/domain.rs",
+            "src/version.rs",
+            "src/email.rs",
+            "src/gc.rs",
+            "src/refinement.rs",
+            "src/runtime.rs",
+        ],
+    );
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=KSCRIPT_FAST_TARGET");
     println!("cargo:rustc-check-cfg=cfg(fast_musl)");
