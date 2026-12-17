@@ -9,6 +9,17 @@ pub fn rule_id(t: &str) -> Option<usize> {
     t.trim_end_matches('?').strip_prefix('#')?.parse().ok()
 }
 
+/// A pattern with the text it came from, so images and native builds can
+/// rebuild it.
+#[derive(Clone, Debug)]
+pub struct Pat(pub String, pattern::Prog);
+
+impl Pat {
+    pub fn new(source: &str) -> Result<Self, ()> {
+        pattern::compile(source).map(|prog| Self(source.to_owned(), prog))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Rule {
     pub base: &'static str,
@@ -16,6 +27,8 @@ pub struct Rule {
     pub max: Option<i64>,
     pub one_of: bool,
     pub fold: u8,
+    /// A compiled `pattern` rule, checked after the mapping flags.
+    pub pattern: Option<Box<Pat>>,
     pub numbers: Vec<i64>,
     pub text: Vec<String>,
     pub variants: Vec<String>,
@@ -115,6 +128,11 @@ impl Rule {
             }
             _ => value,
         };
+        if let (Some(pat), Val::Str(s)) = (&self.pattern, &value)
+            && !pat.1.is_match(s)
+        {
+            return Err("KS_REFINEMENT".into());
+        }
         let (n, listed) = match &value {
             Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
             Val::Str(s) => (
@@ -199,4 +217,297 @@ fn fault(
         }
     }
     None
+}
+
+/// A bounded full-match regex subset (ASCII pattern, linear time, no
+/// backtracking): literals, `.`, `[...]`, `[^...]`, `\d \w \s`, escaped
+/// punctuation, groups, `|`, `* + ?` and `{m,n}`. A leading `^` and a trailing
+/// `$` are accepted and ignored, since a match is always whole.
+/// Limits: 256 pattern bytes, 512 instructions, repeats up to 100, nesting 16,
+/// input 64K bytes. A class is a 128-bit set plus one flag for non-ASCII.
+pub mod pattern {
+    type R<T> = Result<T, ()>;
+    const MAX: usize = 512;
+    /// Longer input fails the rule, which bounds work to 64K bytes x 512 steps.
+    const MAX_INPUT: usize = 1 << 16;
+    // A class: bits for ASCII, and one flag for every non-ASCII character.
+    type Set = (u128, bool);
+
+    #[derive(Clone, Debug)]
+    pub struct Prog {
+        ops: Vec<(u8, u16, u16)>,
+        sets: Vec<Set>,
+    }
+
+    struct P<'a> {
+        s: &'a [u8],
+        i: usize,
+        g: Prog,
+    }
+
+    fn only(c: u8) -> Set {
+        (1 << c, false)
+    }
+
+    fn span(set: &mut Set, lo: u8, hi: u8) {
+        for c in lo..=hi {
+            set.0 |= 1 << c;
+        }
+    }
+
+    impl P<'_> {
+        fn peek(&self) -> u8 {
+            self.s.get(self.i).copied().unwrap_or(0)
+        }
+        fn next(&mut self) -> u8 {
+            self.i += 1;
+            self.s.get(self.i - 1).copied().unwrap_or(0)
+        }
+        fn emit(&mut self, op: u8, a: usize, b: usize) -> R<usize> {
+            if self.g.ops.len() >= MAX {
+                return Err(());
+            }
+            self.g.ops.push((op, a as u16, b as u16));
+            Ok(self.g.ops.len() - 1)
+        }
+        fn class(&mut self, set: Set) -> R<()> {
+            self.g.sets.push(set);
+            self.emit(0, self.g.sets.len() - 1, 0).map(drop)
+        }
+        fn alt(&mut self, depth: u8) -> R<()> {
+            if depth > 16 {
+                return Err(());
+            }
+            let start = self.g.ops.len();
+            self.seq(depth)?;
+            if self.peek() == b'|' {
+                self.i += 1;
+                self.g.ops.insert(start, (2, 0, 0));
+                for op in &mut self.g.ops[start + 1..] {
+                    if op.0 == 2 || op.0 == 3 {
+                        op.1 += 1;
+                        op.2 += (op.0 == 2) as u16;
+                    }
+                }
+                let jmp = self.emit(3, 0, 0)?;
+                self.g.ops[start] = (2, start as u16 + 1, jmp as u16 + 1);
+                self.alt(depth)?;
+                self.g.ops[jmp].1 = self.g.ops.len() as u16;
+            }
+            Ok(())
+        }
+        fn seq(&mut self, depth: u8) -> R<()> {
+            while !matches!(self.peek(), 0 | b'|' | b')') {
+                let start = self.g.ops.len();
+                self.atom(depth)?;
+                self.repeat(start)?;
+            }
+            Ok(())
+        }
+        // An escape adds a class to `set`, or is a literal punctuation byte.
+        fn escape(&mut self, set: &mut Set) -> R<Option<u8>> {
+            let ranges: &[(u8, u8)] = match self.next() {
+                b'd' => &[(b'0', b'9')],
+                b'w' => &[(b'0', b'9'), (b'A', b'Z'), (b'_', b'_'), (b'a', b'z')],
+                b's' => &[(b' ', b' '), (9, 13)],
+                c if c.is_ascii_punctuation() => return Ok(Some(c)),
+                _ => return Err(()),
+            };
+            ranges.iter().for_each(|&(lo, hi)| span(set, lo, hi));
+            Ok(None)
+        }
+        fn atom(&mut self, depth: u8) -> R<()> {
+            let mut set: Set = (0, false);
+            match self.next() {
+                b'(' => {
+                    self.alt(depth + 1)?;
+                    return if self.next() == b')' { Ok(()) } else { Err(()) };
+                }
+                b'.' => set = (!0, true),
+                b'[' => {
+                    let neg = self.peek() == b'^';
+                    self.i += neg as usize;
+                    let mut first = true;
+                    while self.peek() != b']' || first {
+                        first = false;
+                        let mut c = self.next();
+                        if c == 0 {
+                            return Err(());
+                        }
+                        if c == b'\\' {
+                            match self.escape(&mut set)? {
+                                Some(e) => c = e,
+                                None => continue,
+                            }
+                        }
+                        let mut hi = c;
+                        if self.peek() == b'-'
+                            && !matches!(self.s.get(self.i + 1), None | Some(b']'))
+                        {
+                            hi = self.s[self.i + 1];
+                            self.i += 2;
+                        }
+                        if hi < c {
+                            return Err(());
+                        }
+                        span(&mut set, c, hi);
+                    }
+                    self.i += 1;
+                    if neg {
+                        set = (!set.0, true);
+                    }
+                }
+                b'\\' => {
+                    if let Some(c) = self.escape(&mut set)? {
+                        set = only(c);
+                    }
+                }
+                0 | b'*' | b'+' | b'?' | b'{' | b'^' | b'$' => return Err(()),
+                c => set = only(c),
+            }
+            self.class(set)
+        }
+        fn number(&mut self) -> R<usize> {
+            let start = self.i;
+            while self.peek().is_ascii_digit() {
+                self.i += 1;
+            }
+            std::str::from_utf8(&self.s[start..self.i])
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .filter(|&n| n <= 100)
+                .ok_or(())
+        }
+        fn repeat(&mut self, start: usize) -> R<()> {
+            let (min, max) = match self.peek() {
+                b'*' => (0, None),
+                b'+' => (1, None),
+                b'?' => (0, Some(1)),
+                b'{' => {
+                    self.i += 1;
+                    let min = self.number()?;
+                    let max = match self.peek() {
+                        b',' => {
+                            self.i += 1;
+                            if self.peek() == b'}' {
+                                None
+                            } else {
+                                Some(self.number()?)
+                            }
+                        }
+                        _ => Some(min),
+                    };
+                    if self.peek() != b'}' || max.is_some_and(|m| m < min) {
+                        return Err(());
+                    }
+                    (min, max)
+                }
+                _ => return Ok(()),
+            };
+            self.i += 1;
+            let atom: Vec<_> = self.g.ops.drain(start..).collect();
+            let put = |g: &mut Prog| -> R<()> {
+                let at = g.ops.len();
+                if at + atom.len() >= MAX {
+                    return Err(());
+                }
+                g.ops.extend(atom.iter().map(|&(op, a, b)| match op {
+                    2 => (op, a + (at - start) as u16, b + (at - start) as u16),
+                    3 => (op, a + (at - start) as u16, b),
+                    _ => (op, a, b),
+                }));
+                Ok(())
+            };
+            for _ in 0..min {
+                put(&mut self.g)?;
+            }
+            let mut tops = vec![];
+            for _ in min..max.unwrap_or(min + 1) {
+                tops.push(self.emit(2, 0, 0)?);
+                put(&mut self.g)?;
+                if max.is_none() {
+                    let top = tops[0];
+                    self.emit(3, top, 0)?;
+                }
+            }
+            for top in tops {
+                self.g.ops[top] = (2, top as u16 + 1, self.g.ops.len() as u16);
+            }
+            Ok(())
+        }
+    }
+
+    pub fn compile(pattern: &str) -> Result<Prog, ()> {
+        let mut s = pattern.as_bytes();
+        if s.len() > 256 || !pattern.is_ascii() {
+            return Err(());
+        }
+        // The match is always whole, so a leading `^` and a trailing
+        // unescaped `$` change nothing. Anywhere else they are errors.
+        if let [b'^', rest @ ..] = s {
+            s = rest;
+        }
+        if let [rest @ .., b'$'] = s
+            && rest.iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
+        {
+            s = rest;
+        }
+        let mut p = P {
+            s,
+            i: 0,
+            g: Prog {
+                ops: vec![],
+                sets: vec![],
+            },
+        };
+        p.alt(0)?;
+        if p.i != s.len() {
+            return Err(());
+        }
+        p.emit(4, 0, 0)?;
+        Ok(p.g)
+    }
+
+    impl Prog {
+        fn add(&self, list: &mut Vec<usize>, seen: &mut [bool], stack: &mut Vec<usize>, pc: usize) {
+            stack.push(pc);
+            while let Some(pc) = stack.pop() {
+                if std::mem::replace(&mut seen[pc], true) {
+                    continue;
+                }
+                match self.ops[pc] {
+                    (3, a, _) => stack.push(a as usize),
+                    (2, a, b) => stack.extend([b as usize, a as usize]),
+                    _ => list.push(pc),
+                }
+            }
+        }
+        pub fn is_match(&self, text: &str) -> bool {
+            if text.len() > MAX_INPUT {
+                return false;
+            }
+            let (mut cur, mut next, mut stack) = (vec![], vec![], vec![]);
+            let mut seen = vec![false; self.ops.len()];
+            self.add(&mut cur, &mut seen, &mut stack, 0);
+            for c in text.chars() {
+                seen.fill(false);
+                next.clear();
+                for &pc in &cur {
+                    let (op, a, _) = self.ops[pc];
+                    if op == 0 {
+                        let (bits, other) = self.sets[a as usize];
+                        if if c.is_ascii() {
+                            bits >> c as u32 & 1 == 1
+                        } else {
+                            other
+                        } {
+                            self.add(&mut next, &mut seen, &mut stack, pc + 1);
+                        }
+                    }
+                }
+                std::mem::swap(&mut cur, &mut next);
+            }
+            cur.iter().any(|&pc| self.ops[pc].0 == 4)
+        }
+    }
 }
