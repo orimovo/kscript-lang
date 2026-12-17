@@ -3225,7 +3225,9 @@ fn lower_component(
             g.params.insert(0, name.to_owned());
         }
         let written = inner.result.take().filter(|r| r != name);
-        inner.result = Some(written.unwrap_or_else(|| patch.clone()));
+        // An unwritten result is checked once, at the wrapper's catchable
+        // `Patch` binding, so a breach is a `Validation` and not a fatal code.
+        inner.result = Some(written.unwrap_or_else(|| "map".into()));
         let mut body: Vec<Stmt> = fields
             .iter()
             .filter(|(field, _)| !method.params.iter().any(|p| &p.name == field))
@@ -3305,7 +3307,11 @@ fn lower_component(
                     mode: "let".into(),
                     name: "#patch".into(),
                     ty: Some(patch.clone()),
-                    value: call,
+                    value: expr(E::Catch(
+                        Box::new(call),
+                        Some("Type".into()),
+                        Box::new(invalid_input(start, end)),
+                    )),
                 }),
                 stmt(S::Return(Some(merged))),
             ],
