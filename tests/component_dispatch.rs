@@ -143,3 +143,25 @@ fn without_a_view_library_a_component_has_no_dispatch() {
     ));
     assert_eq!(d["code"], "KS_IMPORT");
 }
+
+const LIMITED: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: Small = 0\n    secret: string\n    fn up() => {count: count + 1}\n    fn add(by: int) => {count: count + by}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\n";
+
+#[test]
+fn state_the_markup_never_shows_stays_out_of_the_view_values() {
+    let p = Project::new("values");
+    p.put(&format!(
+        "type Small with [int] {{ max: 2 }}\n{LIMITED}let s: Counter = {{count: 1, secret: \"k\"}}\nlet v = Counter.view(s)\necho \"secret\" in v.values\necho v.values.count\n"
+    ));
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "false\n1");
+}
+
+#[test]
+fn a_method_name_the_view_library_would_refuse_is_a_compile_error() {
+    let p = Project::new("names");
+    let d = p.diagnostic(
+        &HEAD
+            .replace("fn up()", "fn up_x()")
+            .replace("on={up}", "on={up_x}"),
+    );
+    assert_eq!(d["code"], "KS_VIEW");
+}

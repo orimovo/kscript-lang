@@ -1856,8 +1856,50 @@ impl Compiler<'_, '_> {
         }
         let actual = self.call(target, &args)?;
         let text = s.text.is_some() && self.is_text(&actual);
+        // A result that a view library renders (F24) is rendered here and sent
+        // to the block's `handleHtml(self, value: string)` hook. Nothing
+        // changes unless the program holds such a library.
         #[cfg(feature = "host")]
-        let named = self.named_result(c, &actual, value, text)?;
+        let rendered = self.view_render(&actual);
+        #[cfg(feature = "host")]
+        if rendered.is_some() && (!self.exported(c.owner, "handleHtml") || actual.ends_with('?')) {
+            // A view never falls through to `handleJson` or a plain value
+            // hook: its values hold component state the markup may not show.
+            return Err(err(
+                "KS_TYPE",
+                self.at,
+                "A view result needs the block's handleHtml and cannot be nullable",
+            ));
+        }
+        #[cfg(feature = "host")]
+        let named = if let Some(render) = rendered {
+            let hook = self.fixed_hook(c, "handleHtml", 2)?;
+            if self
+                .cx
+                .resolve(c.owner, &self.cx.functions[hook - 1].1.params[1].ty)
+                != "string"
+            {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    self.at,
+                    "handleHtml takes the rendered string",
+                ));
+            }
+            let hit = self.cx.names[c.owner].get("handle").copied();
+            if hit.is_some_and(|h| {
+                self.cx.functions[h - 1].1.result != self.cx.functions[hook - 1].1.result
+            }) {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    self.at,
+                    "A result hook must return the type of handle",
+                ));
+            }
+            self.emit(Op::Call(render, s.one));
+            Some(hook)
+        } else {
+            self.named_result(c, &actual, value, text)?
+        };
         #[cfg(not(feature = "host"))]
         let named: Option<usize> = None;
         let hook = if let Some(id) = named {
@@ -1897,6 +1939,41 @@ impl Compiler<'_, '_> {
             },
             _ => None,
         }
+    }
+
+    /// The `render(self: T): string` of the view library whose `declare`
+    /// returns exactly `actual` (never text, `any` or `map`), when there is one.
+    #[cfg(feature = "host")]
+    fn view_render(&self, actual: &str) -> Option<usize> {
+        let actual = actual.trim_end_matches('?');
+        if matches!(actual, "string" | "any" | "map" | "list") {
+            return None;
+        }
+        self.cx
+            .names
+            .iter()
+            .enumerate()
+            .find_map(|(module, names)| {
+                if names.contains_key("block") {
+                    return None;
+                }
+                let function = |name: &str| {
+                    let id = *names.get(name)?;
+                    let f = self.cx.functions[id - 1].1;
+                    f.export.then_some((id, f))
+                };
+                let (_, declare) = function("declare")?;
+                let (render, f) = function("render")?;
+                (declare.params.len() == 3
+                    && declare
+                        .result
+                        .as_ref()
+                        .is_some_and(|t| self.cx.resolve(module, t) == actual)
+                    && f.params.len() == 1
+                    && f.result.as_deref() == Some("string")
+                    && self.cx.resolve(module, &f.params[0].ty) == actual)
+                    .then_some(render)
+            })
     }
 
     /// Whether a static result type is text, by the same rule `cast` uses for

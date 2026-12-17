@@ -2608,6 +2608,19 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                             "Reserved component member",
                         ));
                     }
+                    // A method of a component with markup is a form action: the
+                    // view library writes its name into the page.
+                    if children.iter().any(|c| c.name == "#html")
+                        && (m.name.len() > 64 || !m.name.chars().all(|c| c.is_ascii_alphanumeric()))
+                        && unknown.is_none()
+                    {
+                        unknown = Some((
+                            at,
+                            (m.start, m.end),
+                            "KS_VIEW",
+                            "A component method with markup is a camelCase action name of at most 64 characters",
+                        ));
+                    }
                     if let Some(body) = m.method.as_ref().map(|f| &f.body)
                         && let Some(span) = unknown_patch_field(body, &fields)
                         && unknown.is_none()
@@ -3394,6 +3407,7 @@ fn lower_dispatch(
     let values = expr(E::Map(
         fields
             .iter()
+            .filter(|(f, _)| plan.refs.iter().any(|r| &r.name == f))
             .map(|(f, _)| (f.clone(), property(local("this"), f)))
             .collect(),
     ));
@@ -3444,10 +3458,7 @@ fn lower_dispatch(
                 choices: vec![],
                 spans: vec![],
             })));
-            let invalid = expr(E::Throw(Some(Box::new(expr(E::Map(vec![
-                ("type".into(), expr(E::Str("Validation".into()))),
-                ("message".into(), expr(E::Str("Invalid input".into()))),
-            ]))))));
+            let invalid = invalid_input(start, end);
             arm.push(stmt(S::Bind {
                 mode: "let".into(),
                 name: "args".into(),
@@ -3497,6 +3508,16 @@ fn lower_dispatch(
         ],
     })));
     declared
+}
+
+#[cfg(feature = "host")]
+fn invalid_input(start: usize, end: usize) -> syntax::Expr {
+    use syntax::{E, Expr};
+    let expr = |kind| Expr { kind, start, end };
+    expr(E::Throw(Some(Box::new(expr(E::Map(vec![
+        ("type".into(), expr(E::Str("Validation".into()))),
+        ("message".into(), expr(E::Str("Invalid input".into()))),
+    ]))))))
 }
 
 /// The interface and field enum a typed named block declares. The editor
