@@ -402,3 +402,22 @@ fn a_classic_policy_block_keeps_its_binding_and_method() {
     );
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "true\nfalse");
 }
+
+#[test]
+fn a_qualified_ability_guards_a_handler_that_binds_no_model() {
+    let p = Project::new("qualified");
+    let by_id = APP.replace(
+        "        get(\"/plain/:note\", edit)->can(owns)",
+        "        get(\"/by-id/:note\", byId)->can(Note.edit)",
+    );
+    let by_id = by_id.replace(
+        "fn owns",
+        "fn byId(ctx: string, note: string): string => \"by \" + note\nfn owns",
+    );
+    p.put("main.test.kscript", &by_id);
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    // The bare name needs a bound model to resolve.
+    let d = p.code(&by_id.replace("->can(Note.edit)", "->can(edit)"));
+    assert_ne!(d["code"], serde_json::Value::Null, "{d}");
+}
