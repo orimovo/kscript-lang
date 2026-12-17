@@ -156,8 +156,10 @@ fn route_files_join_one_program_block_on_both_backends() {
         p.output(&["run", "app.kscript"]),
         format!("denied 403\n{names}")
     );
-    // With no file argument, `app.kscript` is the entry.
-    assert_eq!(p.output(&["run"]), format!("denied 403\n{names}"));
+    // With no file argument, `app.kscript` is the entry (developer CLI).
+    if cfg!(feature = "host") {
+        assert_eq!(p.output(&["run"]), format!("denied 403\n{names}"));
+    }
     let exe = format!("server{}", std::env::consts::EXE_SUFFIX);
     let (code, data) = p.run(&["build", "app.kscript", "--out", &exe]);
     assert_eq!(code, Some(0), "{data}");
