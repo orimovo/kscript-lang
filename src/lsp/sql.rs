@@ -386,7 +386,7 @@ mod tests {
         let template = "WHERE {match}";
         for _ in 0..64 {
             q.apply(
-                &template,
+                template,
                 &names(&["match"]),
                 &[arg(None, Shape::Map(keys.clone()))],
             );
