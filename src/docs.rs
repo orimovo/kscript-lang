@@ -602,6 +602,7 @@ impl Site {
     pub(crate) fn export(&self, out: &Path) -> Result<Value> {
         let denied = || diagnostic("KS_DOCS_EXPORT", "Choose a new or empty directory");
         let make = |path: &Path| {
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
