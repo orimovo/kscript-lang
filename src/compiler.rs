@@ -2319,7 +2319,7 @@ impl Compiler<'_, '_> {
         let mut seen = HashSet::new();
         // `match: Self` collects the named arguments that are model fields.
         let collector = model.and_then(|_| f.params.iter().position(|p| p.ty == "Self"));
-        let mut collected: Option<std::ops::Range<usize>> = None;
+        let mut collected = 0..0;
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
         if let Some((actual, value)) = receiver {
@@ -2336,42 +2336,16 @@ impl Compiler<'_, '_> {
         let mut definite = HashMap::new();
         let mut named = false;
         for (index, arg) in args.iter().enumerate() {
-            if collected.as_ref().is_some_and(|run| run.contains(&index)) {
+            if collected.contains(&index) {
                 continue;
             }
-            if let (Some(m), Some(label)) = (model, &arg.label)
-                && f.params.iter().any(|p| p.name == *label)
-                && self.cx.program.rules[m.0]
-                    .fields
-                    .contains_key(label.as_str())
+            if let (Some(m), Some(c)) = (model, collector)
+                && let Some(end) = self.field_run(f, m, args, index, !collected.is_empty())?
             {
-                return Err(err(
-                    "KS_ARGUMENT",
-                    (arg.start, arg.end),
-                    "Field name is also a parameter",
-                ));
-            }
-            if let (Some(c), Some(label)) = (collector, &arg.label)
-                && !f.params.iter().any(|p| p.name == *label)
-            {
-                let range = (arg.start, arg.end);
-                if collected.is_some() {
-                    return Err(err("KS_ARGUMENT", range, "Keep the model fields together"));
-                }
-                let end = args[index..]
-                    .iter()
-                    .position(|a| {
-                        a.label
-                            .as_ref()
-                            .is_none_or(|l| f.params.iter().any(|p| p.name == *l))
-                    })
-                    .map_or(args.len(), |n| index + n);
-                let run: Vec<&Arg> = args[index..end].iter().collect();
                 seen.insert(c);
-                self.model_fields(model.unwrap().0, &run)?;
                 layout.push(c);
                 named = true;
-                collected = Some(index..end);
+                collected = index..end;
                 continue;
             }
             let position = index + offset;

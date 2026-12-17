@@ -128,20 +128,55 @@ impl Compiler<'_, '_> {
         Ok(Some(format!("#{id}")))
     }
 
-    /// Emit the named arguments that are model fields as one map, each
-    /// checked against its field. `null` is always accepted (`IS NULL`).
+    /// At a labelled argument that names a model field, emit the run of
+    /// model fields that starts there as one map and return where it ends.
+    /// Each field is checked against its type; `null` means `IS NULL`.
     #[inline(never)]
-    pub(super) fn model_fields(&mut self, record: usize, args: &[&Arg]) -> Result<()> {
-        if args.len() > 10000 {
-            return Err(err("KS_LIMIT", self.at, "Too many fields"));
-        }
-        let mut seen = HashSet::new();
-        for arg in args {
-            let label = arg.label.as_deref().unwrap_or_default();
-            if !seen.insert(label) {
-                return Err(err("KS_DUPLICATE", (arg.start, arg.end), "Duplicate field"));
+    pub(super) fn field_run(
+        &mut self,
+        f: &Function,
+        (record, _): Model,
+        args: &[Arg],
+        index: usize,
+        done: bool,
+    ) -> Result<Option<usize>> {
+        let arg = &args[index];
+        let Some(label) = &arg.label else {
+            return Ok(None);
+        };
+        let param = |l: &String| f.params.iter().any(|p| p.name == *l);
+        let fields = &self.cx.program.rules[record].fields;
+        if param(label) {
+            if fields.contains_key(label.as_str()) {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    (arg.start, arg.end),
+                    "Field name is also a parameter",
+                ));
             }
+            return Ok(None);
+        }
+        if done {
+            return Err(err(
+                "KS_ARGUMENT",
+                (arg.start, arg.end),
+                "Keep the model fields together",
+            ));
+        }
+        let end = args[index..]
+            .iter()
+            .position(|a| a.label.as_ref().is_none_or(param))
+            .map_or(args.len(), |n| index + n);
+        let run = &args[index..end];
+        if run.len() > 10000 {
+            return Err(err("KS_LIMIT", self.at, "Too many keys"));
+        }
+        for (i, arg) in run.iter().enumerate() {
             let range = (arg.start, arg.end);
+            let label = arg.label.as_deref().unwrap_or_default();
+            if run[..i].iter().any(|a| a.label == arg.label) {
+                return Err(err("KS_DUPLICATE", range, "Duplicate field"));
+            }
             let Some(kind) = self.cx.program.rules[record].fields.get(label).cloned() else {
                 return Err(err("KS_LABEL", range, "Unknown field of this model"));
             };
@@ -155,7 +190,7 @@ impl Compiler<'_, '_> {
             let actual = self.expr_for(&arg.value, &expected)?;
             self.cast(&actual, &expected, Some(&arg.value))?;
         }
-        self.emit(Op::Map(args.len()));
-        Ok(())
+        self.emit(Op::Map(run.len()));
+        Ok(Some(end))
     }
 }
