@@ -422,6 +422,101 @@ fn block_headers_share_binding_and_member_signatures_are_checked() {
     p.invoke("check", &[], "KS_SIGNATURE");
 }
 
+// `handle` takes a typed reply, `handleText` keeps the text spelling.
+const REPLY: &str = r#"
+export interface Reply { status: int, body: string }
+export interface Menu { active: string, allowed: bool, found: bool }
+export fn block(active: string = "home", with: bool = true): Menu {
+    return {active: active, allowed: with, found: false}
+}
+export fn page(self: Menu, path: string): Menu {
+    return {active: self.active, allowed: self.allowed, found: self.active === path}
+}
+export fn matches(self: Menu): bool => self.allowed and self.found
+export fn handle(self: Menu, value: Reply): string => "reply " + value.status->toString() + " " + value.body
+export fn handleText(self: Menu, value: string): string => "selected " + value
+export fn finish(self: Menu): string => self.allowed ? "absent" : "denied"
+export fn made(body: string): Reply => {status: 201, body: body}
+"#;
+
+#[test]
+fn selection_handlers_bind_text_or_value_hooks_by_static_result() {
+    let p = Project::new();
+    // Text handlers produce the same output with or without the typed hook.
+    let text = r#"
+fn named(): string => "Named"
+echo tag { page("home") { return "Home" } }
+echo tag { page("home", named) }
+echo tag(with: false) { page("home") { return "never" } }
+echo tag { page("away") { return "never" } }
+"#;
+    let expected = "selected Home\nselected Named\ndenied\nabsent";
+    for (library, name) in [(MENU, "old"), (REPLY, "new")] {
+        p.put("badge.kscript", library);
+        p.main(text);
+        p.invoke("lock", &[], "");
+        assert_eq!(p.invoke("run", &["--locked"], "")["output"], expected);
+        let output = p.standalone(name);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    }
+    p.main(
+        r#"
+fn named(): tag.Reply => tag.made("Named")
+fn pick(ok: bool): string {
+    return tag {
+        page("home") {
+            if ok { return tag.made("Body") }
+            return {status: 202, body: "Later"}
+        }
+    }
+}
+echo pick(true)
+echo pick(false)
+echo tag { page("home", named) }
+echo tag {
+    page("away") { return "never" }
+    page("home") { return tag.made("Second") }
+}
+"#,
+    );
+    p.invoke("lock", &[], "");
+    let expected = "reply 201 Body\nreply 202 Later\nreply 201 Named\nreply 201 Second";
+    assert_eq!(p.invoke("run", &["--locked"], "")["output"], expected);
+    let output = p.standalone("reply");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+
+    fs::remove_file(p.0.join("kscript.lock")).unwrap();
+    let mixed = "tag { page('a') {\nif true { return 'x' }\nreturn tag.made('y')\n} }";
+    for (source, error) in [
+        ("tag { page('a') { return 42 } }", "KS_TYPE"),
+        ("fn n(): int => 1\ntag { page('a', n) }", "KS_TYPE"),
+        (mixed, "KS_TYPE"),
+        (
+            "tag { page('a') {\nif true { return tag.made('y') }\nreturn 'x'\n} }",
+            "KS_TYPE",
+        ),
+    ] {
+        p.main(source);
+        let diag = p.invoke("check", &[], error);
+        if source == mixed {
+            let at = IMPORT.len() + source.find("tag.made('y')").unwrap();
+            assert_eq!(diag["start"], at);
+            assert_eq!(diag["end"], at + "tag.made('y')".len());
+        }
+    }
+    let hook = "handleText(self: Menu, value: string): string => \"selected \" + value";
+    for wrong in [
+        "handleText(self: Menu, value: int): string => value->toString()",
+        "handleText(self: Menu, value: string): bool => true",
+    ] {
+        p.put("badge.kscript", &REPLY.replace(hook, wrong));
+        p.main("echo tag { page('home') { return 'x' } }");
+        p.invoke("check", &[], "KS_SIGNATURE");
+    }
+}
+
 const MODEL: &str = r#"
 export enum Trait { SoftDelete, Strict }
 export enum Mode { readOnly, edit }
