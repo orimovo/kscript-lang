@@ -2143,13 +2143,41 @@ fn link_block_types(graph: &mut [Module]) {
     for module in graph {
         let imports = module.imports.clone();
         let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
-        link_block_refs(&mut module.stmts, &imports, &factories, &typed);
+        let refs = BlockRefs::new(&module.stmts, &imports, &factories);
+        // An exported block is a function: it rebuilds what it references.
+        for stmt in &mut module.stmts {
+            if let S::Fn(f) = &mut stmt.kind
+                && f.export
+                && f.params.is_empty()
+                && let [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] = f.body.as_mut_slice()
+            {
+                refs.function(value, &typed, 0);
+            }
+        }
         let mut at = 0;
         while at < module.stmts.len() {
             at += 1;
-            let Some(declared) = block_type(&module.stmts[at - 1], &typed) else {
+            let Some(mut declared) = block_type(&module.stmts[at - 1], &typed) else {
                 continue;
             };
+            // The private factory is a function too.
+            for stmt in &mut declared {
+                if let S::Fn(f) = &mut stmt.kind
+                    && let [
+                        Stmt {
+                            kind: S::Return(Some(value)),
+                            ..
+                        },
+                    ] = f.body.as_mut_slice()
+                {
+                    refs.function(value, &typed, 0);
+                }
+            }
             // Insert after the block so diagnostics keep the file of its part.
             let count = declared.len();
             for stmt in declared.into_iter().rev() {
@@ -2161,6 +2189,46 @@ fn link_block_types(graph: &mut [Module]) {
                 }
             }
             at += count;
+        }
+        // Script level: bind each imported block once, before its first use.
+        let mut seen = vec![];
+        let mut at = 0;
+        while at < module.stmts.len() {
+            let mut hidden = vec![];
+            let stmt = &mut module.stmts[at];
+            if let S::Bind { mode, value, .. } = &mut stmt.kind
+                && mode == "let"
+                && matches!(&value.kind, syntax::E::Scope(t, ..) if matches!(&t.kind, syntax::E::Name(_)))
+            {
+                refs.script(value, &mut seen, &mut hidden);
+            } else if let S::Expr(value) = &mut stmt.kind
+                && matches!(&value.kind, syntax::E::Scope(t, ..) if matches!(&t.kind, syntax::E::Name(_)))
+            {
+                refs.script(value, &mut seen, &mut hidden);
+            }
+            let (start, end) = (module.stmts[at].start, module.stmts[at].end);
+            for (name, value) in hidden {
+                module.stmts.insert(
+                    at,
+                    Stmt {
+                        kind: S::Bind {
+                            mode: "let".into(),
+                            name,
+                            ty: None,
+                            value,
+                        },
+                        start,
+                        end,
+                    },
+                );
+                for (first, _) in &mut module.part_starts {
+                    if *first > at {
+                        *first += 1;
+                    }
+                }
+                at += 1;
+            }
+            at += 1;
         }
     }
 }
@@ -2190,32 +2258,65 @@ fn block_factories(module: &Module) -> Vec<String> {
 }
 
 /// A typed block header may name another block: `job Plan(queue: Reading)`.
-/// The block's private factory cannot see script-level bindings, so a bare
-/// name that binds a block in this module is replaced by that block, and
-/// `alias.Name` of an exported block factory by a call. A name that is not a
-/// block is left alone and fails as before (`KS_NAME`, `KS_TYPE`).
-fn link_block_refs(
-    stmts: &mut [Stmt],
-    imports: &BTreeMap<String, usize>,
-    factories: &[Vec<String>],
-    typed: &dyn Fn(&str) -> bool,
-) {
-    use syntax::E;
-    let blocks: Vec<(String, syntax::Expr)> = stmts
-        .iter()
-        .filter_map(|stmt| match &stmt.kind {
-            S::Bind {
-                mode, name, value, ..
-            } if mode == "let"
-                && matches!(&value.kind, E::Scope(_, args, _)
-                    if args.first().and_then(syntax::Arg::implicit_name) == Some(name)) =>
-            {
-                Some((name.clone(), value.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    let rewrite = |value: &mut syntax::Expr| {
+/// A function cannot see script-level bindings, so a block's private factory
+/// (and an exported block, which is a function) rebuilds the block it names:
+/// a bare name that binds a block in this module becomes that block, and
+/// `alias.Name` of an exported block factory becomes a call. At the script
+/// level the binding is used as written, and `alias.Name` is bound once per
+/// module to a hidden value that every reference shares, so a referenced
+/// block is evaluated once there. A name that is not a block is left alone
+/// and fails as before (`KS_NAME`, `KS_TYPE`).
+struct BlockRefs<'a> {
+    blocks: Vec<(String, syntax::Expr)>,
+    imports: &'a BTreeMap<String, usize>,
+    factories: &'a [Vec<String>],
+}
+
+impl BlockRefs<'_> {
+    fn new<'a>(
+        stmts: &[Stmt],
+        imports: &'a BTreeMap<String, usize>,
+        factories: &'a [Vec<String>],
+    ) -> BlockRefs<'a> {
+        use syntax::E;
+        let blocks = stmts
+            .iter()
+            .filter_map(|stmt| match &stmt.kind {
+                S::Bind {
+                    mode, name, value, ..
+                } if mode == "let"
+                    && matches!(&value.kind, E::Scope(_, args, _)
+                        if args.first().and_then(syntax::Arg::implicit_name) == Some(name)) =>
+                {
+                    Some((name.clone(), value.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        BlockRefs {
+            blocks,
+            imports,
+            factories,
+        }
+    }
+
+    /// The imported block factory an argument names, as `alias.Name`.
+    fn imported(&self, arg: &syntax::Arg) -> Option<String> {
+        let syntax::E::Property(target, member, false, _) = &arg.value.kind else {
+            return None;
+        };
+        let syntax::E::Name(alias) = &target.kind else {
+            return None;
+        };
+        let owner = self.imports.get(alias)?;
+        self.factories[*owner]
+            .contains(member)
+            .then(|| format!("{alias}.{member}"))
+    }
+
+    /// Inside a function: inline same-module blocks, call imported ones.
+    fn function(&self, value: &mut syntax::Expr, typed: &dyn Fn(&str) -> bool, depth: usize) {
+        use syntax::E;
         let E::Scope(target, args, _) = &mut value.kind else {
             return;
         };
@@ -2223,46 +2324,52 @@ fn link_block_refs(
             return;
         };
         let typed = typed(alias);
-        for arg in args.iter_mut().skip(1) {
+        for index in 1..args.len() {
+            let arg = &mut args[index];
             let (start, end) = (arg.value.start, arg.value.end);
-            match &arg.value.kind {
-                E::Name(name) if typed => {
-                    if let Some((_, block)) = blocks.iter().find(|(n, _)| n == name) {
-                        arg.value = block.clone();
-                        arg.value.start = start;
-                        arg.value.end = end;
-                    }
-                }
-                E::Property(target, member, false, _) => {
-                    if let E::Name(alias) = &target.kind
-                        && imports
-                            .get(alias)
-                            .is_some_and(|&owner| factories[owner].contains(member))
-                    {
-                        let call = E::Call(Box::new(arg.value.clone()), vec![]);
-                        arg.value.kind = call;
-                    }
-                }
-                _ => {}
+            if self.imported(arg).is_some() {
+                arg.value.kind = E::Call(Box::new(arg.value.clone()), vec![]);
+            } else if let E::Name(name) = &arg.value.kind
+                && typed
+                && depth < 4
+                && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
+            {
+                let mut block = block.clone();
+                self.function(&mut block, &|_| true, depth + 1);
+                block.start = start;
+                block.end = end;
+                arg.value = block;
             }
         }
-    };
-    for stmt in stmts {
-        match &mut stmt.kind {
-            S::Bind { mode, value, .. } if mode == "let" => rewrite(value),
-            S::Expr(value) => rewrite(value),
-            S::Fn(f) if f.export && f.params.is_empty() => {
-                if let [
-                    Stmt {
-                        kind: S::Return(Some(value)),
-                        ..
+    }
+
+    /// At the script level: share one hidden value per imported block.
+    fn script(
+        &self,
+        value: &mut syntax::Expr,
+        seen: &mut Vec<String>,
+        hidden: &mut Vec<(String, syntax::Expr)>,
+    ) {
+        use syntax::E;
+        let E::Scope(_, args, _) = &mut value.kind else {
+            return;
+        };
+        for index in 1..args.len() {
+            let Some(key) = self.imported(&args[index]) else {
+                continue;
+            };
+            let name = format!("#ref:{key}");
+            if !seen.contains(&key) {
+                seen.push(key);
+                hidden.push((
+                    name.clone(),
+                    syntax::Expr {
+                        kind: E::Call(Box::new(args[index].value.clone()), vec![]),
+                        ..args[index].value.clone()
                     },
-                ] = f.body.as_mut_slice()
-                {
-                    rewrite(value);
-                }
+                ));
             }
-            _ => {}
+            args[index].value.kind = E::Name(name);
         }
     }
 }

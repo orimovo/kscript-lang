@@ -1509,3 +1509,31 @@ export fn requiredHandle(self: Spec, item: Self): bool => true\n",
         assert_eq!(diagnostic["end"], start + "item".len(), "{diagnostic}");
     }
 }
+
+// A block with an effect in its hook (here an echo, standing for a host write)
+// runs once however many headers reference it, on both backends.
+#[test]
+fn a_referenced_block_is_evaluated_once() {
+    let p = Project::new();
+    p.put(
+        "queue.kscript",
+        "export interface Queue { name: string }\nexport fn block(name: string): Queue {\n    echo \"build {name}\"\n    return {name: name}\n}\n",
+    );
+    p.put(
+        "job.kscript",
+        "import './queue.kscript' as q\nexport interface Job { queue: string }\n\
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\n\
+export fn block(name: string, queue: q.Queue): Job => {queue: queue.name}\n\
+export fn field(self: Job, name: string, type: FieldType): Job => self\n",
+    );
+    p.put(
+        "reading.kscript",
+        "import './queue.kscript' as q\nexport q Far {}\n",
+    );
+    p.parity(
+        "import './queue.kscript' as q\nimport './job.kscript' as j\nimport './reading.kscript' as r\n\
+q Near {}\nj A(queue: Near) { n: int }\nj B(queue: Near) { n: int }\nj C(queue: r.Far) { n: int }\nj D(queue: r.Far) { n: int }\n\
+echo A.queue + B.queue + C.queue + D.queue",
+        "build Near\nbuild Far\nNearNearFarFar",
+    );
+}
