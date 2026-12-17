@@ -2,11 +2,11 @@
 //! Only explicit CLI grants can send that plan to a child process.
 use super::*;
 use crate::{compiler, values::Val};
-#[path = "command_registry.rs"]
-mod registry;
 #[cfg(any(feature = "host", test))]
 #[path = "command_env.rs"]
 mod command_env;
+#[path = "command_registry.rs"]
+mod registry;
 
 pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> {
     let root = &env::current_dir().map_err(|_| denied())?;
@@ -221,8 +221,8 @@ fn execute(executable: &str, pass: &BTreeSet<&str>, request: &Value) -> Result<V
     if &granted != pass {
         return Err(grant());
     }
-    let (args, input, _files) = command_env::expand(request, |name| env::var_os(name))
-        .map_err(|code| match code {
+    let (args, input, _files) =
+        command_env::expand(request, |name| env::var_os(name)).map_err(|code| match code {
             "KS_ENV_MISSING" => error(code, "A granted variable is missing or empty"),
             _ => grant(),
         })?;

@@ -404,7 +404,7 @@ environment staging(extends: production) {
 }
 ```
 
-`docker(...)` passes the setup built so far to the provider's `destination` hook. The provider must be a directly imported `deploy` command provider, otherwise discovery fails with `KS_IMPORT`. The target still belongs to `kscript/run`, whose plan handler checks the program and arguments. The plan matches a Docker registration with the same settings. A child must repeat `deploy`. Grants, locks and `--exec` work as above. See [F13](elegant-blocks.md#f13--deploy-inside-the-environment-block).
+`docker(...)` passes the setup built so far to the provider's `destination` hook. The provider must be a directly imported `deploy` command provider, otherwise discovery fails with `KS_IMPORT`. The target still belongs to `kscript/run`, whose plan handler checks the program and arguments. The plan matches a Docker registration with the same settings. A child must repeat `deploy`. Grants, locks and `--exec` work as above. See F13.
 
 ## Select a package version
 

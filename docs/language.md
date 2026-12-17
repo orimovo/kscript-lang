@@ -260,7 +260,7 @@ fn first<T>(items: list<T>): T? => items[0]
 fn title<T: Named>(item: T): string => item.name
 ```
 
-The call site infers the variables from its arguments and checks the result against the inferred type.
+The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
 ### Test assertions
 
@@ -417,6 +417,82 @@ echo user->verify("x")
 | Models | `model User(table: "users") with [Authable] { name: string }` makes the composed fields columns through the library's typed `field` hook, after the model's own. A column the model declares itself must match the composed type (`KS_DUPLICATE`). Composed defaults are not passed to `field` |
 | Limits | At most 8 names in a list and 32 interfaces after nesting. A cycle is `KS_TYPE` |
 
+## Library block features
+
+Libraries build routes, environments, models and queries from [typed blocks](#typed-blocks-from-libraries). The compiler adds hooks, never route or model keywords. All rows are implemented on `host` builds unless marked.
+
+| Feature | State | Rules in |
+| --- | --- | --- |
+| F1 children on named builders | ✅ | [blocks with children](#blocks-with-children) |
+| F3 handler result by static type, F4 typed handler parameters, F9 `fail` hook, F22 handlers by kind | ✅ | [typed handler parameters](#typed-handler-parameters), [handlers by kind](#handlers-by-kind) |
+| F5 lazy guards (function values) | ✅ `kscript/routes` 0.3.0 | [function values](#function-values-and-callbacks) |
+| F6 catchable typed boundary | ✅ | [catchable typed boundary](#catchable-typed-boundary) |
+| F7 block-declared types | ✅ | [block-declared types](#block-declared-types) |
+| F8 query fields | ✅ C, D, G. ❌ E | [query fields](#query-fields) |
+| F12 named routes | ✅ | [named children](#named-children-and-a-program-index) |
+| F13 deploy inside the environment block | ✅ | [packages](packages.md#named-run-environments) |
+| F14 live components, F16 policies | ✅ | [packages](packages.md) |
+| F17, F23 bootstrap and project folders | ✅ | [bootstrap](#bootstrap-and-project-folders) |
+| F19 doc comments and attributes | ✅ | [doc comments](#doc-comments-and-attributes) |
+| F20 records, composition, generics | ✅ `interface`, `with [..]`, `list<T>`, generic functions. ❌ generic interfaces, `map<K, V>`, `is`, derived types | [records](#records-fields-defaults-methods-and-composition) |
+| F21 value rules and flags | ✅ trim/lower/upper, flags, `pattern` | [value rules](#value-rules-and-flags) |
+
+### Bootstrap and project folders
+
+`bootstrap { … }` in the entry lists the files that make up the project.
+
+```kscript fragment
+// main.kscript
+fn apiAuth(ctx: routes.Context): bool => …
+
+bootstrap {
+    routes("routes/web.kscript")
+    routes("routes/api.kscript", prefix: "/api", use: apiAuth)
+    policies("app/policies.kscript")
+}
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| Entry | `kscript.json` `"main"`, else `main.kscript`. `app.kscript`, `index.kscript` and `web.kscript` give `KS_ENTRY` with a rename hint. `"app": {"main": …}` and an `app { … }` block give `KS_RENAMED` |
+| Block | One top-level `bootstrap { }` without arguments. `bootstrap` is not a keyword: an import with that name keeps its meaning |
+| Listing | Literal project-relative `.kscript` paths, resolved like `./` imports. `..`, absolute paths, links, missing files, test modules and repeats are errors (`KS_IMPORT_PATH`, `KS_TEST_ONLY`, `KS_DUPLICATE_IMPORT`, `KS_BOOTSTRAP`). No globbing |
+| Route files | Imports, functions, types and exactly one `routes { }` block. Importing one elsewhere is `KS_MODULE_BODY` |
+| Joining | The loader moves every file's routes into one program `routes` block in listed order, each as `group(prefix, guards…)`. Names are program-wide (`KS_DUPLICATE` on repeats) |
+| Guard scope | `use:` and `prefix:` cover only the routes in their own file. Protect another file's routes in that file |
+| Grants | The entry and its listed routes files are the application. `policies` files and imports stay libraries and are checked as such (`KS_BOOTSTRAP`) |
+| Folders | A library's `kscript.json` lists `"folders": ["jobs"]`. `bootstrap { jobs("jobs/send.kscript") }` or the default `jobs/` folder loads `.kscript` files in name order, at most 256, one top-level block each. `"paths": {"jobs": "…"}` moves a folder. `routes`, `policies`, `bootstrap`, `tests`, `src` and `libraries` are reserved (`KS_MANIFEST`). Unknown or linked folders are `KS_FOLDER` |
+| Lock | Files are hidden imports of the entry (`#app0`, `#listed:<name>:<i>`, `#folder:<name>:<i>`) |
+| Builds | `host` builds only. The production CLI has no `serve` or `deploy` and runs standalone programs |
+
+Tests: [`app_bootstrap.rs`](../tests/app_bootstrap.rs), [`bootstrap_folders.rs`](../tests/bootstrap_folders.rs), [`handler_injection.rs`](../tests/handler_injection.rs).
+
+### Query fields
+
+A library names the model's fields with receiver-bound forms. They are a closed set, not generics.
+
+| Form | Meaning |
+| --- | --- |
+| `Self`, `Self?`, `Self[]` | The model whose block value starts the chain. Results are checked data |
+| `column: Self.Field` | One field word, `.title` or a bare `title`. A local binding wins over a bare word |
+| `values: Self` | Named arguments that are model fields, each checked against its field type. `null` means `IS NULL`. Lists are not supported yet |
+
+```kscript fragment
+let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
+```
+
+An unknown field is `KS_LABEL`, an unknown `.word` is `KS_ENUM`, a wrong value is `KS_TYPE`. Values are always bound parameters and columns are `Field` enum members, never text. Only exports whose first parameter is `self` may use these forms. Tests: [`queries.rs`](../tests/queries.rs).
+
+### Value rules and flags
+
+| Piece | Behaviour |
+| --- | --- |
+| `trim`, `lower`, `upper` | Rules on `type … with [string]` |
+| `pattern: '…'` | Bounded matcher, no backtracking |
+| Field flags | `username: Username(unique)`. Each flag is an optional `bool` member of the library's `FieldType`. Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE` |
+| Rule data | `FieldType.rule` carries `[min, max, oneOf, fold, pattern, ...]` for `CHECK` |
+| Errors | A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key is 409. The storage service never reports SQL text |
+
 ## Other proposals to prototype
 
 Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Evaluate static failure annotations such as `T!` separately. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
@@ -475,7 +551,7 @@ For a selection block such as [routes](packages.md#text-routes), the library als
 
 The compiler calls each child in order and tests its returned state with `matches`. On the first match it executes that handler body and passes its return value to `handle`. A handler's `return` leaves only that handler. Later children and their arguments are skipped. If no child matches, `finish` receives the last state. Handlers can use enclosing locals. The compiler emits direct calls and branches for both backends. See [the scoped call tests](../tests/typed_blocks.rs).
 
-A selection library can also export `fail(self: S, err: map): R`, with the same `R` as `handle`. A catchable failure that escapes the selected handler then goes to `fail` instead of leaving the block. `err` is the value `catch as err` would bind, so `?? throw NotFound "No book"` reaches `fail` with `err.type == "NotFound"`. A `catch` inside the handler runs first. [Fatal failures](#fatal-failures) never reach `fail`, and a failure raised by `fail` itself leaves the block. A wrong signature reports `KS_SIGNATURE` at the first handler. The `fail` tests in [typed blocks](../tests/typed_blocks.rs) cover both backends. This is the F9 experiment of [elegant blocks](elegant-blocks.md#f9--fail-hook).
+A selection library can also export `fail(self: S, err: map): R`, with the same `R` as `handle`. A catchable failure that escapes the selected handler then goes to `fail` instead of leaving the block. `err` is the value `catch as err` would bind, so `?? throw NotFound "No book"` reaches `fail` with `err.type == "NotFound"`. A `catch` inside the handler runs first. [Fatal failures](#fatal-failures) never reach `fail`, and a failure raised by `fail` itself leaves the block. A wrong signature reports `KS_SIGNATURE` at the first handler. The `fail` tests in [typed blocks](../tests/typed_blocks.rs) cover both backends. This is the F9 experiment of elegant blocks.
 
 ### Library-defined contracts
 
@@ -505,7 +581,7 @@ For a block returning an exported interface `S`, the library controls the availa
 | --- | --- |
 | `field(self: S, name: string, typeName: Kind): S` | Accept a field such as `username: handle`. Use an enum for either argument to restrict the names or type spellings. Use `string` for an open set. |
 | `field(self: S, name: string, type: FieldType): S` | Accept typed fields such as `title: Title`, `owner: string?` or `days: int = 0`, and declare a record type. See [block-declared types](#block-declared-types). |
-| `member(self: S, name: string): S` | **Experiment ([F16 B](elegant-blocks.md#f16-b--policy-blocks)), `host` builds.** Accept any `fn` child as a member, an open method set. The compiler lifts each method to the exported module function `Block.name` and calls `member` with the name only, so the library never receives a function. A block whose library has this hook binds no name of its own, and an imported module may hold it. With a typed `field` hook too, the block is a [component](elegant-blocks.md#f14-b--component-blocks-phase-2): each method sees the fields as locals, returns only the fields it changes and is merged into the state |
+| `member(self: S, name: string): S` | **Experiment (F16 B), `host` builds.** Accept any `fn` child as a member, an open method set. The compiler lifts each method to the exported module function `Block.name` and calls `member` with the name only, so the library never receives a function. A block whose library has this hook binds no name of its own, and an imported module may hold it. With a typed `field` hook too, the block is a component: each method sees the fields as locals, returns only the fields it changes and is merged into the state |
 | `requiredPrimaryKey(self: S): string` | Require one `fn primaryKey()` that returns a string. |
 | `optionalOnLazyLoad(self: S)` | Accept a void `fn onLazyLoad()`. The library function supplies the fallback when omitted. |
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
@@ -537,7 +613,7 @@ A selection block can pass a function as the last argument to a child, such as `
 
 #### Typed handler parameters
 
-**Experiment ([F4](elegant-blocks.md#f4--typed-handler-parameters)).** When the library exports `param` and `reject`, a named handler can declare typed parameters after its context.
+**Experiment (F4).** When the library exports `param` and `reject`, a named handler can declare typed parameters after its context.
 
 ```kscript fragment
 fn show(ctx: routes.Context, id: int): string => "book " + id->toString()
@@ -557,17 +633,18 @@ routes {
 | Invalid | Text that fails conversion or a refinement rejects, even for a nullable parameter. It never raises `KS_TYPE` or `KS_OVERFLOW` |
 | Reject | `reject(self, name)` answers in place of `handle`, outside any `fail` guard. The handler does not run, and a rejected value never reaches `fail`. `kscript/routes` answers 404 for a path parameter and 422 otherwise |
 | Signatures | `param` must return `string?`. `reject` takes `name: string` and returns the `handle` result. Otherwise `KS_SIGNATURE` at the handler reference |
-| Models | **Experiment ([F15](elegant-blocks.md#f15--routes-after-f3f12)).** A [block-declared model](#block-declared-types) such as `book: Book` binds through its library's `bind(self, key: string): Self?`. `null` rejects. The record is checked against `Book`. The model must be declared in, or imported by, the module holding the block, which must also import the model's library. Otherwise `KS_TYPE`; a `bind` with another result is `KS_SIGNATURE` |
-| Guards | **Experiment ([F16](elegant-blocks.md#f16--guards-and-policies)).** A declared lazy guard can take the same parameters after its context, as in `->can(canEdit)` with `fn canEdit(ctx: routes.Context, book: Book): bool`. They are filled before the guard runs, from path segments only, through the library's `pathParam(self, name: string): string?`. Without it, guard parameters are `KS_SIGNATURE`. A rejection skips both the guard and the handler. A model the guard binds is reused by later guards and the handler with the same parameter name, so `bind` runs once. Behind a guard that takes parameters, the handler's parameters also come from `pathParam`, never the query. When the route and its groups have literal paths, a handler parameter with no `:name` segment is `KS_ROUTE_PARAM` |
-| Bootstrap | **Experiment ([F17](elegant-blocks.md#f17--bootstrap-across-route-files)), `host` builds.** A top-level `bootstrap { routes("routes/api.kscript", prefix: "/api", use: auth) }` in the entry joins each listed file's single `routes { … }` block into one program block. Paths are literal and project-relative and names are program-wide. A `use:` guard and a `prefix:` cover the routes of their own file only, like a Laravel middleware group, so protect a path in every file that answers it |
-| Resource children | **Experiment ([F15](elegant-blocks.md#f15--routes-after-f3f12)).** When a library exports no function named like the child but has `export const <child>Children: string`, the child expands from that table. `resource("/books", books, key: "book")` adds one route per `action verb suffix` entry whose action `books` exports, with the `:key` segment replaced by `:book`. Without `key:`, the key is the first parameter after the context of the first keyed handler, and every keyed handler with parameters must declare it. The path and `key:` must be literals, the module must be an import, and `->name` is refused. Other modifiers apply to every route |
+| Models | **Experiment (F15).** A [block-declared model](#block-declared-types) such as `book: Book` binds through its library's `bind(self, key: string): Self?`. `null` rejects. The record is checked against `Book`. The model must be declared in, or imported by, the module holding the block, which must also import the model's library. Otherwise `KS_TYPE`; a `bind` with another result is `KS_SIGNATURE` |
+| Block references | A typed block header may name another block: `job Plan(queue: Reading) { … }`, or `alias.Reading` for an exported one. The typed block's factory rebuilds the referenced block, so a referenced block is evaluated once more per reference. ⚠️ A block whose library hook has effects (host write, exec, network) runs them again, at the reference's position. Keep referenced blocks to pure declarations such as queues and policies. An unknown name is `KS_NAME`, a non-block `KS_TYPE`. Not rewritten: blocks inside functions, same-module exported blocks and `alias.sub.Name` |
+| Guards | **Experiment (F16).** A declared lazy guard can take the same parameters after its context, as in `->can(canEdit)` with `fn canEdit(ctx: routes.Context, book: Book): bool`. They are filled before the guard runs, from path segments only, through the library's `pathParam(self, name: string): string?`. Without it, guard parameters are `KS_SIGNATURE`. A rejection skips both the guard and the handler. A model the guard binds is reused by later guards and the handler with the same parameter name, so `bind` runs once. Behind a guard that takes parameters, the handler's parameters also come from `pathParam`, never the query. When the route and its groups have literal paths, a handler parameter with no `:name` segment is `KS_ROUTE_PARAM` |
+| Bootstrap | **Experiment (F17), `host` builds.** A top-level `bootstrap { routes("routes/api.kscript", prefix: "/api", use: auth) }` in the entry joins each listed file's single `routes { … }` block into one program block. Paths are literal and project-relative and names are program-wide. A `use:` guard and a `prefix:` cover the routes of their own file only, like a Laravel middleware group, so protect a path in every file that answers it |
+| Resource children | **Experiment (F15).** When a library exports no function named like the child but has `export const <child>Children: string`, the child expands from that table. `resource("/books", books, key: "book")` adds one route per `action verb suffix` entry whose action `books` exports, with the `:key` segment replaced by `:book`. Without `key:`, the key is the first parameter after the context of the first keyed handler, and every keyed handler with parameters must declare it. The path and `key:` must be literals, the module must be an import, and `->name` is refused. Other modifiers apply to every route |
 | Editor | In a handler's parameter list, completion offers the `:name` segments of every route that names it, including enclosing group prefixes. `kscript check` warns `KS_ROUTE_PARAM` for a required parameter that no such path names. Both ship in developer builds only, to keep the production CLI within its size budget |
 
 Only declared functions bind parameters. A local `fn` value with extra parameters fails to compile. Any parameter a path does not name can come from the query, including a defaulted one, so never use a defaulted parameter as an authorisation switch. Inline bodies and a library without `param` behave as before, so `ctx.params["id"]` keeps working. See the [handler parameter tests](../tests/handler_params.rs).
 
 #### Handlers by kind
 
-**Experiment ([F22](elegant-blocks.md#f22--handlers-by-kind)), `host` builds.** A handler or guard declares only what it uses. When the block library has no `context` hook, the compiler supplies **every** parameter by its kind. First match wins.
+**Experiment (F22), `host` builds.** A handler or guard declares only what it uses. When the block library has no `context` hook, the compiler supplies **every** parameter by its kind. First match wins.
 
 ```text
 fn show(book: Book): Book => book                              // JSON 200
@@ -602,7 +679,7 @@ See the [injection tests](../tests/handler_injection.rs).
 
 ### Block-declared types
 
-A named block can declare a record type. The library opts in when the third parameter of `field` has the type `FieldType`, an interface it exports as `{name: string, nullable: bool, refinement: string?, default: any}`. This is the F7 experiment of [elegant blocks](elegant-blocks.md#f7--block-declared-types).
+A named block can declare a record type. The library opts in when the third parameter of `field` has the type `FieldType`, an interface it exports as `{name: string, nullable: bool, refinement: string?, default: any}`. This is the F7 experiment of elegant blocks.
 
 ```kscript fragment
 import "kscript/orm" as model
@@ -632,11 +709,11 @@ echo column(title) == Book.Field.title
 
 In a [named environment](packages.md#named-run-environments), the imported alias precedes the name, for example `environment local(default)`. The library exports `block(name: string, parent: map)` returning a public interface. The private `build` function takes that interface and returns the updated setup. The compiler can infer its return type from the contract. Inside the builder, `Setup` and exported constants such as `Mailpit` come from the imported library. A child receives its parent's finished setup. Only the selected target supplies the final command result.
 
-A top-level named block can list its steps instead of declaring `build`. Each step is a call to a library export whose first parameter is the block interface, applied in order. `environment local(default) { run(as: site) provide([mailpit]) }` compiles to the same builder as `fn build(setup: Setup) => setup->run(as: site)->provide([mailpit])`. This applies only when the imported library has the builder `block(name: string, parent: map)`. The header accepts `default` and `extends: name` once each. A step cannot take a body, children or `->` modifiers. Write `fn build` for local bindings and use a top-level function for shared values. The [command tests](../tests/commands.rs) compare the lists, plans and locks of both forms. This is the F1 experiment of [elegant blocks](elegant-blocks.md#f1--children-for-kscriptrun).
+A top-level named block can list its steps instead of declaring `build`. Each step is a call to a library export whose first parameter is the block interface, applied in order. `environment local(default) { run(as: site) provide([mailpit]) }` compiles to the same builder as `fn build(setup: Setup) => setup->run(as: site)->provide([mailpit])`. This applies only when the imported library has the builder `block(name: string, parent: map)`. The header accepts `default` and `extends: name` once each. A step cannot take a body, children or `->` modifiers. Write `fn build` for local bindings and use a top-level function for shared values. The [command tests](../tests/commands.rs) compare the lists, plans and locks of both forms. This is the F1 experiment of elegant blocks.
 
 ### Doc comments and attributes
 
-`///` lines above a declaration are Markdown documentation. A closed set of attributes can follow them. There are no user-defined attributes and no macros. This is [F19](elegant-blocks.md#f19--doc-comments-and-attributes), decided by the user on 17 December.
+`///` lines above a declaration are Markdown documentation. A closed set of attributes can follow them. There are no user-defined attributes and no macros. This is F19, decided by the user on 17 December.
 
 ```kscript
 /// Adds one to a number.
@@ -692,7 +769,7 @@ echo routes.url(bookPage, id: 7)     // /books/7
 | Limits | At most 256 names. Extra labels are evaluated after the declared arguments, so side effects can run in a different order than written |
 | Editor | Completion reads the same graph without running the library. In a module the entry imports, the editor links through that entry |
 
-[F12](elegant-blocks.md#f12--route-index-decided-a-bare-words) is the experiment. The [tests](../tests/named_routes.rs) cover both backends, diagnostics with spans and offline completion.
+The [tests](../tests/named_routes.rs) cover both backends, diagnostics with spans and offline completion.
 
 ## Reading text blocks
 

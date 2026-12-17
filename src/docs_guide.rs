@@ -113,28 +113,10 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "docs/performance.md"
     ),
     chapter!(
-        "conciseness",
-        "More guides",
-        "How much code does a migration take?",
-        "docs/conciseness.md"
-    ),
-    chapter!(
         "docs-parity",
         "More guides",
         "`kscript docs` parity with the C# docs",
         "docs/docs-parity.md"
-    ),
-    chapter!(
-        "elegant-blocks",
-        "More guides",
-        "Elegant library blocks",
-        "docs/elegant-blocks.md"
-    ),
-    chapter!(
-        "migration-acceptance",
-        "More guides",
-        "Can Outcoded and the KScript site switch runtimes?",
-        "docs/migration-acceptance.md"
     ),
 ];
 

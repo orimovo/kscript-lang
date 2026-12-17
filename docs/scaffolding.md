@@ -1,6 +1,6 @@
 # Start a project and generate code
 
-These examples use the native developer CLI on the main branch. Preview 0.1.5 supports the original application and web starters. The additional starters, automatic entry function and generators require a newer build.
+These examples use the developer CLI. A project's entry is `main` in `kscript.json`, else `main.kscript`.
 
 ## Choose a project
 
@@ -47,7 +47,7 @@ Save this file as `start.kscript` next to the following `kscript.json`.
 }
 ```
 
-An explicit filename takes precedence. With the developer CLI, `kscript`, `kscript run`, `kscript check`, `kscript lock` and `kscript build --out app` can use the nearest project's entry. Supply a directory with `kscript run ./invoice` to use that directory. A configured entry must be a sibling script. A missing or invalid configured file is an error. Without a setting the CLI looks for `app.kscript`, `main.kscript`, `index.kscript` and `web.kscript` in that order. `kscript serve` uses the same entry. An `app.kscript` usually holds an [`app { … }` block](elegant-blocks.md#f17--app-bootstrap-across-route-files) that lists the route files.
+An explicit filename takes precedence. With the developer CLI, `kscript`, `kscript run`, `kscript check`, `kscript lock` and `kscript build --out app` can use the nearest project's entry. Supply a directory with `kscript run ./invoice` to use that directory. A configured entry must be a sibling script. A missing or invalid configured file is an error. Without a setting the CLI looks for `app.kscript`, `main.kscript`, `index.kscript` and `web.kscript` in that order. `kscript serve` uses the same entry. An `app.kscript` usually holds an `app { … }` block that lists the route files.
 
 Use `kscript --help` for help without starting a program. Use a trusted directory when invoking `kscript` without arguments. The minimal production CLI requires an explicit file. Imported functions named `main` do not start another application.
 
