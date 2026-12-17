@@ -14,15 +14,45 @@ impl Handler {
     pub(crate) fn compile(source: &str, export: &str) -> Result<Self, String> {
         let code = |e: serde_json::Value| e["code"].as_str().unwrap_or("KS_COMPILE").to_owned();
         let module = modules::embedded(source).map_err(code)?;
-        let program = compiler::compile_export(&module, export).map_err(code)?;
-        // Disallow output even in private helpers and conditionally taken paths.
-        if program
-            .bodies
-            .iter()
-            .flat_map(|b| &b.ops)
-            .any(|op| matches!(op, Op::Echo))
-        {
-            return Err("KS_OUTPUT".into());
+        Self::checked(
+            compiler::compile_export(std::slice::from_ref(&module), export).map_err(code)?,
+        )
+    }
+
+    /// A catalogue package with its declared catalogue dependencies. Every
+    /// module holds only declarations, and none may reach the host.
+    #[cfg(feature = "docs")]
+    pub(crate) fn compile_graph(graph: &[modules::Module], export: &str) -> Result<Self, String> {
+        use crate::syntax::S;
+        let code = |e: serde_json::Value| e["code"].as_str().unwrap_or("KS_COMPILE").to_owned();
+        for module in graph {
+            #[cfg(feature = "host")]
+            if module.host_adapter() {
+                return Err("KS_HOST".into());
+            }
+            if module.stmts.iter().any(|s| {
+                !matches!(
+                    s.kind,
+                    S::Fn(_) | S::Type(_) | S::Constant { .. } | S::Import { .. }
+                )
+            }) {
+                return Err("KS_MODULE_BODY".into());
+            }
+        }
+        Self::checked(compiler::compile_export(graph, export).map_err(code)?)
+    }
+
+    fn checked(program: Program) -> Result<Self, String> {
+        // Disallow output and host calls even in private helpers and
+        // conditionally taken paths.
+        for op in program.bodies.iter().flat_map(|b| &b.ops) {
+            if matches!(op, Op::Echo) {
+                return Err("KS_OUTPUT".into());
+            }
+            #[cfg(feature = "host")]
+            if matches!(op, Op::Host(_)) {
+                return Err("KS_HOST".into());
+            }
         }
         Ok(Self { program })
     }

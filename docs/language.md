@@ -129,7 +129,7 @@ Propose `let` for immutable bindings, `var` for reassignment and `const` for com
 
 Preserve the [existing binder semantics](https://github.com/orimovo/kscript/blob/master/docs/language.md) for user functions, built-ins, extensions and components. Example signature sketches omit bodies.
 
-```kscript
+```kscript fragment
 fn copy(to: filePath, recursive?: bool, overwrite: bool = false)
 fn updateUser(add|remove: User)
 fn findUser(id: int | email: email | username: handle)
@@ -149,7 +149,7 @@ fn send(to: email, (text: string | template: Template), now|later?: bool)
 
 A group has no per-member defaults. Preserve the current rule that null or false counts as absent **within a group** and missing members are null in the body. Check dynamic cardinality at runtime. A native type's `oneOf` restricts values and is separate from these parameter groups.
 
-```kscript
+```kscript fragment
 folder->copy(to: "/dir", recursive)
 folder->copy(to: destination, not recursive, overwrite)
 folder->copy(to: destination, recursive: config.recursive)
@@ -377,7 +377,7 @@ export fn block(title: string, visible: bool = true): Badge {
 
 Save this caller beside it as `main.kscript` and run `kscript main.kscript`. It prints `Ready`.
 
-```kscript
+```kscript fragment
 import "./badge.kscript" as tag
 
 let badge = tag {
@@ -423,7 +423,7 @@ A selection library can also export `fail(self: S, err: map): R`, with the same 
 
 A block library describes its grammar with exported KScript functions. The compiler reads the signatures without executing the library. The [schema example](../examples/blocks/main.kscript) imports a [local module](../examples/blocks/model.kscript). Run it with `kscript examples/blocks/main.kscript`.
 
-```kscript
+```kscript fragment
 import "./model.kscript" as model
 
 model User(with: SoftDelete) {
@@ -464,7 +464,7 @@ Use lower camelCase for method and modifier names. The compiler rejects `OnLazyL
 
 An exported declaration makes a zero-argument factory. For example, a separate `policies.kscript` file can contain the following check.
 
-```kscript
+```kscript fragment
 import "kscript/http" as http
 import "kscript/policy" as policy
 
@@ -481,7 +481,7 @@ A selection block can pass a function as the last argument to a child, such as `
 
 **Experiment ([F4](elegant-blocks.md#f4--typed-handler-parameters)).** When the library exports `param` and `reject`, a named handler can declare typed parameters after its context.
 
-```kscript
+```kscript fragment
 fn show(ctx: routes.Context, id: int): string => "book " + id->toString()
 fn tagged(ctx: routes.Context, tag: slug, page: int = 1, note: string?): string { … }
 
@@ -511,7 +511,7 @@ Only declared functions bind parameters. A local `fn` value with extra parameter
 
 A named block can declare a record type. The library opts in when the third parameter of `field` has the type `FieldType`, an interface it exports as `{name: string, nullable: bool, refinement: string?, default: any}`. This is the F7 experiment of [elegant blocks](elegant-blocks.md#f7--block-declared-types).
 
-```kscript
+```kscript fragment
 import "kscript/orm" as model
 
 type Title with [string] { max: 200 }
@@ -545,7 +545,7 @@ A top-level named block can list its steps instead of declaring `build`. Each st
 
 A library can name its children and let the compiler collect the names across the whole program. It exports `enum RouteName { unnamed }`, `modifyName(self: S, name: RouteName): S`, `index(): map => {}` and a function whose first parameter is `RouteName` and whose last is `values: map`. The compiler binds the modifier like `->use(...)`, and it replaces the placeholder members and the empty `index()` with what it finds in the entry's module graph, so no library code runs.
 
-```kscript
+```kscript fragment
 routes {
     get("/books/:id", show)->name(bookPage)
     group("/admin") { get("/books", manage)->name(adminBooks) }
@@ -568,7 +568,7 @@ echo routes.url(bookPage, id: 7)     // /books/7
 
 Install `kscript/csv` and `kscript/convert` with `kscript lib add`. The fence label describes the text. Calling `convert` parses it using the format you select. This [runnable example](../examples/convert/main.kscript) reads settings, prices and an order.
 
-````kscript
+````kscript fragment
 import "kscript/convert" as formats
 
 let settings = ```yaml
@@ -604,7 +604,7 @@ The CSV example prints `apple` and `[fruit, price]`. CSV uses a header by defaul
 
 A direct import alias selects the handler for a matching fence. Here the ordinary library export `export fn docblock(source: string): int => source.length` receives the raw body.
 
-````kscript
+````kscript fragment
 import "./measure.kscript" as measure
 let count = ```measure
 hello

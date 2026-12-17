@@ -133,7 +133,7 @@ pub(super) struct Analysis<'a> {
     parent: Option<usize>,
 }
 
-fn docs(source: &str, at: usize) -> String {
+pub(crate) fn doc_comment(source: &str, at: usize) -> String {
     let prefix = &source[..at];
     let mut lines: Vec<_> = prefix
         .lines()
@@ -307,7 +307,7 @@ impl<'a> Analysis<'a> {
             docs: if kind == "parameter" {
                 String::new()
             } else {
-                docs(self.source, span.start)
+                doc_comment(self.source, span.start)
             },
             visible: span.clone(),
             parent: self.parent,
