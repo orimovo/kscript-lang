@@ -128,7 +128,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "migration",
         "database/migrations/{{file}}.kscript",
-        "Reversible table definition for kscript/sql",
+        "Migration block for kscript/migration",
         include_str!("stubs/migration.kscript"),
     ),
     (
