@@ -106,7 +106,7 @@ cargo run --locked -- bytecode examples/refinements.kscript
 cargo test --locked --test refinements
 ```
 
-The first two commands expose the same normalised descriptors. The [tests](../tests/refinements.rs) check rejection, byte offsets, control flow, compiler folding, reuse, module identity and editor replacements. The [matched workload](performance.md#reusing-validated-types) separates build time from execution. Reusing a checked value saves runtime work. Declaring a type alone carries no compile-time speed guarantee.
+The first two commands expose the same normalised descriptors. The [tests](../tests/refinements.rs) check rejection, byte offsets, control flow, compiler folding, reuse, module identity and editor replacements. The [matched workload](performance.md#pull-request-profiles) separates build time from execution. Reusing a checked value saves runtime work. Declaring a type alone carries no compile-time speed guarantee.
 
 ## UUID values today
 

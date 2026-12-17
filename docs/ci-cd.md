@@ -44,7 +44,11 @@ Mark a test that runs real library code with `support::needs_released_catalogue!
 | Output safety | Every `<` must be a placeholder, numbered tags must nest as in the source, `text` pieces refuse quotes, backslashes, control characters and script URLs, and output over 4x the source plus 200 characters is refused. Redirects and environment proxies are off, so the key goes only to `api.openai.com`. Uploaded batch files are deleted after reading |
 | Privacy | Only docs text, with markup and code replaced by placeholders, is sent. The key goes only to `api.openai.com` and is never printed. Counts only in logs. Model output is data and goes only to the locale JSON |
 
-`python3 -B tools/test_docs_translate.py` covers the plan, dedupe, the cap, partial results, retries and validation with a fake provider. The real API is never called in tests.
+Failed keys: a piece the model answers badly on both tries goes in `<locales>/denylist.json` (for this model and prompt only) and is never paid for again until the model or the prompt changes. Run `python3 -B tools/docs_pieces.py pieces DOCS --output pieces.json` first to list the pieces, and `docs_pieces.py apply DOCS --locales DIR --langs fr,de --output OUT` afterwards to write `OUT/<lang>/` with English where a piece has no translation, plus a report of the missing keys.
+
+In `docs.yml` the `translate` job runs only for a release tag `vX.Y.Z` on this repository whose commit is on main, never for a pull request, merge group, fork or branch push, with `contents: read` and `actions: read` only. `OPENAI_API_KEY` is given to one step. The job downloads the site job's artifact, restores the earlier translations (`site/locales` in the repository, then the `kscript-docs-locales` artifact of the last release, which carries any unfinished batch), translates what is missing, and uploads `kscript-docs-locales` and `kscript-docs-i18n-<tag>` (`docs/<lang>/` and `docs/X.Y.Z/<lang>/`). The step summary lists the missing counts per language and warns for each. Nothing is deployed.
+
+`python3 -B tools/test_docs_translate.py` and `tools/test_docs_pieces.py` cover the plan, dedupe, the cap, partial results, retries and validation with a fake provider. The real API is never called in tests.
 
 ## Cut a release
 

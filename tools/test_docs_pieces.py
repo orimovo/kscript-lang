@@ -1,0 +1,245 @@
+"""Tests for docs_pieces on a small tree. No network."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import docs_pieces as dp
+import docs_translate as tr
+
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="description" content="Learn the language">
+<title>Install KScript</title><style>p{color:red}</style></head>
+<body><nav><a href="../">Overview</a> <button title="Open the menu">Menu</button></nav>
+<main><h1 id="a">Install <code>kscript</code></h1><p>Run <code>kscript --version</code> and read the <a href="../x/">guide</a>.</p>
+<div class="code-bar"><span class="code-lang">Shell</span></div><pre><code>kscript make app</code></pre>
+<ul><li>First item<li>Second item</ul><p>42</p></main><script>var words = "ignore me";</script></body></html>
+"""
+
+
+class Tree(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.docs = self.root / "docs"
+        (self.docs / "guide/errors").mkdir(parents=True)
+        (self.docs / "0.4.0").mkdir()
+        (self.docs / "assets").mkdir()
+        (self.docs / "guide/errors/index.html").write_text(PAGE, encoding="utf-8")
+        (self.docs / "index.html").write_text(PAGE.replace("Install KScript", "Welcome"), encoding="utf-8")
+        (self.docs / "0.4.0/index.html").write_text(PAGE.replace("Install KScript", "Old"), encoding="utf-8")
+        (self.docs / "assets/search.json").write_text(json.dumps([{"heading": "Install", "label": "Guide", "title": "Install KScript", "text": "", "level": "h1", "url": ""}]), encoding="utf-8")
+
+    def locales(self, lang, entries, group="shared"):
+        tr.write_locale(self.root / "locales", lang, group, entries)
+
+
+class Pieces(Tree):
+    def test_every_page_round_trips_byte_for_byte(self):
+        for page in self.docs.rglob("*.html"):
+            text = page.read_text(encoding="utf-8")
+            self.assertEqual(dp.serialize(dp.parse(text)), text)
+
+    def test_words_are_pieces_and_code_scripts_and_archives_are_not(self):
+        pieces = dp.collect(self.docs)
+        sources = {s for _, s in pieces}
+        self.assertIn("Install KScript", sources)
+        self.assertIn("Open the menu", sources)
+        self.assertIn("Learn the language", sources)
+        self.assertIn("First item", sources)
+        self.assertIn("Second item", sources)
+        self.assertNotIn("Old", sources)
+        self.assertNotIn("42", sources)
+        self.assertFalse([s for s in sources if "ignore me" in s or "kscript make app" in s or "color:red" in s])
+        self.assertFalse([s for _, s in pieces if s == "Shell"])
+        paragraph = [s for _, s in pieces if s.startswith("Run <code>")]
+        self.assertEqual(len(paragraph), 1)
+        self.assertIn('<a href="../x/">guide</a>', paragraph[0])
+
+    def test_groups_are_the_first_two_path_parts_and_search_has_none(self):
+        pieces = dp.collect(self.docs)
+        self.assertEqual(pieces[("html", "First item")], {"guide-errors", "index"})
+        self.assertEqual(pieces[("text", "Guide")], set())
+        self.assertEqual(dp.group_of(Path("lib/html/x/index.html")), "lib-html")
+        self.assertEqual(dp.group_of(Path("index.html")), "index")
+
+    def test_the_pieces_file_feeds_the_translator(self):
+        out = self.root / "pieces.json"
+        self.assertEqual(dp.main(["pieces", str(self.docs), "--output", str(out)]), 0)
+        rows = tr.read_pieces(out)
+        self.assertIn(("html", "Install KScript"), rows)
+        self.assertTrue(all(tr.has_words(source) for (_, source) in rows if source.isalpha()))
+
+
+class Apply(Tree):
+    def apply(self, *extra, langs="fr"):
+        out = self.root / "out"
+        report = self.root / "missing.json"
+        code = dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", langs,
+                        "--output", str(out), "--report", str(report), *extra])
+        return code, out, report
+
+    def test_translated_pieces_replace_english_and_the_rest_falls_back_with_a_report(self):
+        paragraph = [s for (k, s) in dp.collect(self.docs) if s.startswith("Run <code>")][0]
+        translated = paragraph.replace("Run", "Lancez").replace("read the", "lisez le")
+        self.locales("fr", {dp.key("fr", "html", "Install KScript"): "Installer KScript",
+                            dp.key("fr", "html", paragraph): translated,
+                            dp.key("fr", "text", "Open the menu"): "Ouvrir le menu"})
+        code, out, report = self.apply()
+        self.assertEqual(code, 0)
+        page = (out / "fr/guide/errors/index.html").read_text(encoding="utf-8")
+        self.assertIn("<title>Installer KScript</title>", page)
+        self.assertIn('title="Ouvrir le menu"', page)
+        self.assertIn('<a href="../x/">guide</a>', page)
+        self.assertIn("<code>kscript --version</code>", page)
+        self.assertIn('<html lang="fr">', page)
+        self.assertIn("First item", page)  # No translation: English.
+        missing = json.loads(report.read_text())["fr"]
+        self.assertIn(dp.key("fr", "html", "First item"), missing)
+        self.assertNotIn(dp.key("fr", "html", "Install KScript"), missing)
+        self.assertFalse((out / "fr/0.4.0").exists())
+        # The source tree is untouched.
+        self.assertIn("Install KScript", (self.docs / "guide/errors/index.html").read_text(encoding="utf-8"))
+
+    def test_the_search_index_is_translated_and_stays_valid_json(self):
+        self.locales("fr", {dp.key("fr", "text", "Guide"): "Guide FR", dp.key("fr", "text", "Install"): "Installer"})
+        _, out, _ = self.apply()
+        data = json.loads((out / "fr/assets/search.json").read_text(encoding="utf-8"))
+        self.assertEqual((data[0]["label"], data[0]["heading"], data[0]["title"]), ("Guide FR", "Installer", "Install KScript"))
+        self.assertEqual(data[0]["level"], "h1")
+
+    def test_the_output_may_not_overlap_the_input_and_languages_are_checked(self):
+        self.assertEqual(dp.main(["apply", str(self.docs), "--locales", str(self.root), "--langs", "fr", "--output", str(self.docs / "x")]), 2)
+        self.assertEqual(dp.main(["apply", str(self.docs), "--locales", str(self.root), "--langs", "../x", "--output", str(self.root / "o")]), 2)
+
+    def test_a_full_pass_with_the_fake_translator_leaves_nothing_missing(self):
+        pieces = self.root / "pieces.json"
+        dp.main(["pieces", str(self.docs), "--output", str(pieces)])
+
+        class Fake:
+            def __init__(self):
+                self.batches = {}
+
+            def submit(self, lines):
+                self.batches[f"b{len(self.batches)}"] = lines
+                return f"b{len(self.batches) - 1}"
+
+            def status(self, batch):
+                return "completed", {}
+
+            def results(self, batch):
+                out = {}
+                for line in self.batches[batch]:
+                    user = json.loads(line["body"]["input"][1]["content"])
+                    rows = [{"id": i["id"], "text": "".join(p if p.startswith("<") else __import__("re").sub(r"[A-Za-z]{2,}", lambda m: "zz" + m.group(0), p)
+                                                            for p in __import__("re").split(r"(<[^>]*>)", i["text"]))} for i in user["items"]]
+                    out[line["custom_id"]] = json.dumps({"translations": rows})
+                return out
+
+        import io
+        code = tr.main(["--pieces", str(pieces), "--locales", str(self.root / "locales"), "--langs", "fr", "--state", str(self.root / "s.json"), "--poll", "0"],
+                       environ={"OPENAI_API_KEY": "x"}, provider=Fake(), out=io.StringIO(), err=io.StringIO())
+        self.assertEqual(code, 0)
+        _, out, report = self.apply()
+        self.assertEqual(json.loads(report.read_text())["fr"], [])
+        page = (out / "fr/guide/errors/index.html").read_text(encoding="utf-8")
+        self.assertIn("zzInstall", page)
+        self.assertIn("<code>kscript --version</code>", page)
+        self.assertEqual(dp.serialize(dp.parse(page)), page)
+
+
+class Poisoned(Tree):
+    """Locale files can come from an earlier run, so apply checks each value again."""
+
+    def test_injected_markup_and_attribute_breakouts_are_ignored_and_counted_missing(self):
+        paragraph = [s for (k, s) in dp.collect(self.docs) if s.startswith("Run <code>")][0]
+        evil = {
+            dp.key("fr", "html", paragraph): '<img src=x onerror=alert(1)><script>fetch("//evil/")</script>',
+            dp.key("fr", "html", "Install KScript"): "Installer <b>KScript</b>",
+            dp.key("fr", "text", "Open the menu"): 'x" onmouseover="alert(1)" data-x="',
+            dp.key("fr", "text", "Learn the language"): "Apprendre <script>x</script>",
+            dp.key("fr", "text", "Guide"): "javascript:alert(1)",
+            dp.key("fr", "html", "First item"): "Premier élément",
+        }
+        tr.write_locale(self.root / "locales", "fr", "shared", evil)
+        out = self.root / "out"
+        report = self.root / "m.json"
+        self.assertEqual(dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", "fr", "--output", str(out), "--report", str(report)]), 0)
+        page = (out / "fr/guide/errors/index.html").read_text(encoding="utf-8")
+        for bad in ("onerror", "<script>fetch", "onmouseover", "<b>KScript</b>", "Apprendre <script>"):
+            self.assertNotIn(bad, page)
+        self.assertIn("Premier élément", page)
+        missing = json.loads(report.read_text())["fr"]
+        self.assertIn(dp.key("fr", "html", paragraph), missing)
+        self.assertIn(dp.key("fr", "text", "Open the menu"), missing)
+        self.assertNotIn(dp.key("fr", "html", "First item"), missing)
+        search = json.loads((out / "fr/assets/search.json").read_text(encoding="utf-8"))
+        self.assertEqual(search[0]["label"], "Guide")
+
+    def test_an_apostrophe_is_fine_in_a_translated_attribute(self):
+        self.assertTrue(dp.safe("text", "Open the menu", "Ouvrir l'menu"))
+        self.assertFalse(dp.safe("text", "Open the menu", 'a"b'))
+
+
+class Release(Tree):
+    def test_unzip_restores_only_expected_json_and_refuses_anything_else(self):
+        import zipfile
+        good = self.root / "good.zip"
+        with zipfile.ZipFile(good, "w") as z:
+            z.writestr("fr/guide.json", "{}")
+            z.writestr("denylist.json", "{}")
+        self.assertEqual(dp.main(["unzip", str(good), str(self.root / "L")]), 0)
+        self.assertTrue((self.root / "L/fr/guide.json").is_file())
+        # Never over an existing file: the reviewed seed wins.
+        self.assertEqual(dp.main(["unzip", str(good), str(self.root / "L")]), 2)
+        for name in ("../x.json", "/etc/x.json", "fr/../../x.json", "fr/a.txt", "a/b/c.json", "run.sh", "fr/a.json\n", "../../fr/a.json", "fr/guide.json"):
+            bad = self.root / "bad.zip"
+            with zipfile.ZipFile(bad, "w") as z:
+                z.writestr(name, "x")
+            rc = dp.main(["unzip", str(bad), str(self.root / "M" if name != "fr/guide.json" else self.root / "L")])
+            self.assertEqual(rc, 2, name)
+        self.assertFalse((self.root / "M").exists())
+
+    def test_the_summary_lists_missing_counts_and_samples_without_failing(self):
+        import contextlib
+        import io
+        pieces = self.root / "p.json"
+        dp.main(["pieces", str(self.docs), "--output", str(pieces)])
+        report = self.root / "m.json"
+        report.write_text(json.dumps({"fr": [dp.key("fr", "html", "First item")], "de": []}))
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            self.assertEqual(dp.main(["summary", str(report), "--pieces", str(pieces)]), 0)
+        text = buffer.getvalue()
+        self.assertIn("First item", text)
+        self.assertIn("::warning::", text)
+        self.assertEqual(text.count("::warning::"), 1)
+
+    def test_languages_match_the_translator(self):
+        import contextlib
+        import io
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            dp.main(["languages"])
+        self.assertEqual(set(buffer.getvalue().strip().split(",")), set(tr.LANGUAGES))
+
+    def test_the_workflow_runs_translation_only_for_a_tag_on_main_and_holds_the_key_in_one_step(self):
+        text = (Path(dp.__file__).resolve().parents[1] / ".github/workflows/docs.yml").read_text(encoding="utf-8")
+        job = text[text.index("  translate:"):text.index("  # Disabled unless the repository variable DOCS_DEPLOY")]
+        self.assertIn("github.ref_type == 'tag'", job)
+        self.assertIn("github.repository == 'orimovo/kscript-lang'", job)
+        self.assertIn("merge-base --is-ancestor", job)
+        self.assertEqual(job.count("secrets.OPENAI_API_KEY"), 1)
+        self.assertNotIn("pull_request", job)
+        self.assertIn("contents: read", job)
+        self.assertNotIn("write", job.split("steps:")[0])
+        self.assertIn("expired == false", job)
+        self.assertIn('"$event" = push', job)
+        self.assertEqual(text.count("secrets.OPENAI_API_KEY"), 1)
+        triggers = text[:text.index("jobs:")]
+        self.assertNotIn("pull_request_target", triggers)
+
+
+if __name__ == "__main__":
+    unittest.main()

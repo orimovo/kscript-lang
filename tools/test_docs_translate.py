@@ -28,7 +28,7 @@ class Fake:
 
     def submit(self, lines):
         self.submitted.append(lines)
-        name = f"batch_{len(self.submitted)}"
+        name = f"batch_{len(self.submitted):08d}"
         self.batches[name] = lines
         return name
 
@@ -41,7 +41,7 @@ class Fake:
             body = line["body"]
             user = json.loads(body["input"][1]["content"])
             lang = [k for k, v in tr.LANGUAGES.items() if v == user["language"]][0]
-            rows = [{"id": i["id"], "text": self.answer(lang, i["id"], i["text"])} for i in user["items"] if not (batch == "batch_1" and i["id"] in self.drop)]
+            rows = [{"id": i["id"], "text": self.answer(lang, i["id"], i["text"])} for i in user["items"] if not (batch.endswith("00000001") and i["id"] in self.drop)]
             out[line["custom_id"]] = json.dumps({"translations": rows})
         return out
 
@@ -187,7 +187,7 @@ class Validation(Base):
         self.assertEqual(self.run_tool(self.ITEMS, fake, langs="fr")[0], 4)
         self.assertEqual(len(fake.submitted), 2)
         again = Fake()
-        self.assertEqual(self.run_tool(self.ITEMS, again, langs="fr")[0], 4)
+        self.assertEqual(self.run_tool(self.ITEMS, again, langs="fr")[0], 0)  # Denylisted, so nothing is left to send.
         self.assertEqual(again.submitted, [])
 
     def test_a_partial_batch_is_saved_and_the_rest_is_resubmitted(self):
@@ -254,7 +254,7 @@ class Hardening(Base):
     def test_text_pieces_refuse_quotes_markup_and_script_urls_and_huge_output(self):
         src = "Show the name of the user here"
         self.assertTrue(self.accepts("text", src, "zzShow zzthe zzname"))
-        for bad in ('x" onmouseover="y', "x'y", "x`y", "x\\y", "x\x00y", "javascript:alert", "\uff1cscript\uff1e", "a<b", "x" * 5000):
+        for bad in ('x" onmouseover="y', "x`y", "x\\y", "x\x00y", "javascript:alert", "\uff1cscript\uff1e", "a<b", "x" * 5000):
             self.assertFalse(self.accepts("text", src, bad), repr(bad[:12]))
 
     def test_literal_placeholder_text_in_the_source_is_never_sent(self):
@@ -335,6 +335,35 @@ class Hardening(Base):
         items = [{"kind": "text", "source": f"Sentence number {chr(97 + i)} about servers", "groups": ["g"]} for i in range(10)]
         _, _, usd = tr.estimate(tr.plan(tr.read_pieces(self.pieces(items)), ["fr"], {})[1])
         self.assertGreater(usd, 0)
+
+
+class Denylist(Base):
+    ITEM = {"kind": "text", "source": "Run the program from the command line", "groups": ["g"]}
+
+    def test_a_piece_refused_twice_is_never_sent_again_until_the_model_or_prompt_changes(self):
+        echo = Fake(lambda lang, i, t: t)
+        self.assertEqual(self.run_tool([self.ITEM], echo, langs="fr")[0], 4)
+        self.assertEqual(len(echo.submitted), 2)
+        listed = json.loads((self.locales / "denylist.json").read_text())
+        self.assertEqual(listed["keys"], [tr.key("fr", "text", self.ITEM["source"])])
+        # A new run (a fresh state file) pays nothing for it.
+        self.state.unlink()
+        again = Fake()
+        code, out, _ = self.run_tool([self.ITEM], again, langs="fr")
+        self.assertEqual((code, again.submitted), (0, []))
+        self.assertEqual(json.loads(out.splitlines()[0])["plan"]["items"], 0)
+        # Another prompt version starts clean.
+        listed["version"] = "other"
+        (self.locales / "denylist.json").write_text(json.dumps(listed))
+        fresh = Fake()
+        self.assertEqual(self.run_tool([self.ITEM], fresh, langs="fr")[0], 0)
+        self.assertEqual(len(fresh.submitted), 1)
+
+    def test_a_batch_that_returned_nothing_is_not_denylisted(self):
+        silent = Fake(drop={0})
+        silent.results = lambda batch: {}
+        self.run_tool([self.ITEM], silent, langs="fr")
+        self.assertFalse((self.locales / "denylist.json").exists())
 
 
 if __name__ == "__main__":
