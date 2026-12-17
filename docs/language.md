@@ -718,6 +718,7 @@ echo column(title) == Book.Field.title
 | Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
 | Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
 | Limits | Parameter types are a name or `alias.Name`. No `?`, generics or defaults yet |
+| Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
 | Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
 
 ### Named builders
