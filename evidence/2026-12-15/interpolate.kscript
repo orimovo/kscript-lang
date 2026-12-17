@@ -1,5 +1,0 @@
-var line = ""
-for i in 0..100000 {
-    line = "<li>{i}: User {i}</li>"
-}
-echo line
