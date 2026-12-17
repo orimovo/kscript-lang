@@ -8,7 +8,20 @@ pub(super) type Model = (usize, usize);
 
 /// A parameter or result type written in terms of the receiver's model.
 pub(crate) fn self_form(ty: &str) -> bool {
-    matches!(ty.trim_end_matches('?'), "Self" | "Self[]" | "Self.Field")
+    matches!(ty.trim_end_matches('?'), "Self" | "Self[]" | "Self.Field") || header_form(ty)
+}
+
+/// `Self.queues`: one of the blocks the receiver's header lists under a label.
+pub(crate) fn header_form(ty: &str) -> bool {
+    // Host builds only: the production CLI keeps its size.
+    cfg!(feature = "host")
+        && ty
+            .trim_end_matches('?')
+            .strip_prefix("Self.")
+            .is_some_and(|label| {
+                label.starts_with(|c: char| c.is_ascii_lowercase())
+                    && label.chars().all(|c| c.is_ascii_alphanumeric())
+            })
 }
 
 impl Compiler<'_, '_> {
@@ -24,6 +37,7 @@ impl Compiler<'_, '_> {
         let base = match ty.trim_end_matches('?') {
             "Self" => "map",
             "Self.Field" => "string",
+            _ if header_form(ty) => "string",
             _ => "list",
         };
         format!("{base}{nullable}")
@@ -110,6 +124,10 @@ impl Compiler<'_, '_> {
             return Ok(self.cx.resolve(owner, ty));
         }
         let Some((record, fields)) = model else {
+            // The declaring library calling its own verb: `Self` is plain data.
+            if cfg!(feature = "host") && owner == self.module {
+                return Ok(self.own_type(ty));
+            }
             return Err(err(
                 "KS_TYPE",
                 self.at,
@@ -120,9 +138,65 @@ impl Compiler<'_, '_> {
         Ok(match ty.trim_end_matches('?') {
             "Self" => format!("#{record}{nullable}"),
             "Self.Field" => format!("#{fields}{nullable}"),
+            label if header_form(label) => {
+                let Some(id) = self.header_enum(record, &label["Self.".len()..]) else {
+                    return Err(err(
+                        "KS_TYPE",
+                        self.at,
+                        "The receiver's header lists no such blocks",
+                    ));
+                };
+                format!("#{id}{nullable}")
+            }
             // Typed lists of user types are unsupported (R9).
             _ => "list".into(),
         })
+    }
+
+    /// The enum of the blocks a header lists under `label`, declared next to
+    /// the record by the block that lowered it.
+    #[inline(never)]
+    pub(super) fn header_enum(&self, record: usize, label: &str) -> Option<usize> {
+        let decl = self.cx.declarations.get(record)?;
+        if decl.spans.is_empty() {
+            return None;
+        }
+        // Only the module that declared the record can own its enum.
+        let owner = (0..self.cx.type_ids.len())
+            .find(|&m| self.cx.type_ids[m].get(decl.name.as_str()) == Some(&record))?;
+        let id = *self.cx.type_ids[owner].get(format!("{}.{label}", decl.name).as_str())?;
+        (!self.cx.program.rules[id].variants.is_empty()).then_some(id)
+    }
+
+    /// `Reading` or `alias.Reading` where a header list's enum is expected
+    /// names one of the listed blocks, read as a word. Another name is
+    /// `KS_ENUM`; any other expression keeps its ordinary type check.
+    #[inline(never)]
+    pub(super) fn header_word(&mut self, value: &Expr, expected: &str) -> Result<Option<String>> {
+        let (word, at) = match &value.kind {
+            E::Name(word) => (word, value.start),
+            E::Property(target, word, false, at) if matches!(target.kind, E::Name(_)) => {
+                (word, *at)
+            }
+            _ => return Ok(None),
+        };
+        let Some(id) = rule_id(expected) else {
+            return Ok(None);
+        };
+        if self.cx.program.rules[id]
+            .variants
+            .binary_search(word)
+            .is_err()
+        {
+            return Err(err(
+                "KS_ENUM",
+                (at, at + word.len()),
+                "Not one of the blocks this header lists",
+            ));
+        }
+        let key = self.key(word);
+        self.emit(Op::String(key));
+        Ok(Some(format!("#{id}")))
     }
 
     /// `.title` where a `Self.Field` is expected names the field. The

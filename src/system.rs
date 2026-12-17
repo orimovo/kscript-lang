@@ -149,7 +149,8 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
     configure_host(flags, false)
 }
 
-// Only the explicit CLI subcommand grants the default loopback listener.
+// The serve subcommand, or a plain run of an entry whose locked manifest
+// delegates listen, grants the default loopback listener.
 // A run or standalone program still needs both --serve and a listener.
 pub fn configure_serve(flags: &[String]) -> Result<(), String> {
     configure_host(flags, true)

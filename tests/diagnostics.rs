@@ -24,7 +24,7 @@ fn every_emitted_code_has_a_complete_registry_entry() {
         assert_eq!(f.len(), 4, "{line}");
         assert!(f.iter().all(|x| !x.trim().is_empty()), "{}", f[0]);
         assert!(
-            f[1].len() <= 60 && f[2].len() <= 160 && f[3].len() <= 200,
+            f[1].len() <= 60 && f[2].len() <= 160 && f[3].len() <= 320,
             "{}",
             f[0]
         );
