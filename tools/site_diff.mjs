@@ -1,4 +1,5 @@
-// Side-by-side check of two running sites: the status of each route, then a screenshot of each page at
+// Side-by-side check of two running sites: the status of each route (redirects are followed, so a
+// site that serves /download at /download/ matches one that serves it as is), then a screenshot of each page at
 // desktop and mobile widths, compared pixel by pixel. No packages: Node 20+ and a Chromium headless
 // shell (CHROME=/path/to/chrome-headless-shell, e.g. from Playwright's cache).
 //
@@ -86,8 +87,8 @@ function compare(a, b) {
 // ---- The pages ---------------------------------------------------------------------------------------------
 async function status(base, route) {
   try {
-    const r = await fetch(base + route, { redirect: 'manual' });
-    return { status: r.status, location: r.headers.get('location'), type: (r.headers.get('content-type') ?? '').split(';')[0], bytes: (await r.arrayBuffer()).byteLength };
+    const r = await fetch(base + route);
+    return { status: r.status, redirected: r.redirected ? new URL(r.url).pathname : null, type: (r.headers.get('content-type') ?? '').split(';')[0], bytes: (await r.arrayBuffer()).byteLength };
   } catch (e) { return { status: 0, error: e.cause?.code ?? 'ERR' }; }
 }
 

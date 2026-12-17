@@ -15,6 +15,8 @@ from urllib.parse import unquote, urljoin, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 # Site files the documentation links to. They are copied beside each docs tree
 # so an archived version keeps the styles and fonts it was released with.
+# The pages main.kscript writes beside the homepage, each written as <name>.html (the write grant is one flat folder).
+PAGES = ("download", "releases", "benchmarks")
 THEME = ("docs-theme.css", "docs-menu.js", "native.css", "favicon.svg", "LICENSE.txt")
 
 
@@ -46,7 +48,7 @@ def stage(root, project):
     (project / "_components").mkdir()
     for path in (root / "site/_components").glob("*.kscript"):
         shutil.copyfile(checked_file(root, path), project / "_components" / path.name)
-    for package in ("kscript-html", "kscript-io"):
+    for package in ("kscript-html", "kscript-io", "kscript-markdown"):
         for name in ("kscript.json", "src/index.kscript"):
             path = project / package / name
             path.parent.mkdir(exist_ok=True, parents=True)
@@ -125,8 +127,11 @@ def docs_tree(root, files, version, versions):
         separators=(",", ":")).encode()
 
 
-def home_pages(root, files):
-    """The homepage and error page, from the locked site graph."""
+def home_pages(root, files, releases=None):
+    """The homepage, error page and the pages beside them, from the locked site graph.
+
+    `releases` is the folder tools/site_releases.py wrote; without it the release pages say so.
+    """
     with TemporaryDirectory() as temp:
         project = Path(temp).resolve()
         cli = stage(root, project)
@@ -134,6 +139,11 @@ def home_pages(root, files):
         source.mkdir()
         output.mkdir()
         (source / ".keep").write_bytes(b"")
+        (source / "releases.txt").write_bytes(b"")
+        if releases:
+            for item in sorted(Path(releases).iterdir()):
+                if item.is_file() and not item.is_symlink() and re.fullmatch(r"(releases|files-[0-9.]+|notes-[0-9.]+)\.(txt|md)", item.name):
+                    (source / item.name).write_bytes(item.read_bytes())
         result = subprocess.run(
             [cli, "run", "main.kscript", "--read", "input", "--write", "output", "--locked"],
             cwd=project, capture_output=True, text=True, timeout=90,
@@ -142,14 +152,16 @@ def home_pages(root, files):
             raise ValueError(f"KScript site failed: {result.stdout} {result.stderr}")
         files["/"] = (output / "index.html").read_bytes()
         files["/404.html"] = (output / "404.html").read_bytes()
+        for page in PAGES:
+            files[f"/{page}/"] = (output / f"{page}.html").read_bytes()
 
 
-def render(files, root, version=None, versions=()):
+def render(files, root, version=None, versions=(), releases=None):
     if not version:
         site_assets(root, files, "/assets/", None)
     docs_tree(root, files, version, versions)
     if not version:
-        home_pages(root, files)
+        home_pages(root, files, releases)
 
 
 class Links(HTMLParser):
@@ -190,12 +202,12 @@ def validate(files):
                 raise ValueError(f"{url}: broken link {target}")
 
 
-def build(root=ROOT, version=None, versions=()):
+def build(root=ROOT, version=None, versions=(), releases=None):
     if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Expected a numeric X.Y.Z version")
     files = {}
     known = sorted({*versions, *([version] if version else [])}, key=lambda v: tuple(map(int, v.split("."))), reverse=True)
-    render(files, root, versions=known)
+    render(files, root, versions=known, releases=releases)
     if version:
         render(files, root, version, known)
     validate(files)
@@ -239,6 +251,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Also stage a release snapshot at /docs/X.Y.Z/")
     parser.add_argument("--versions-file", help="The previous /docs/versions.json, to keep earlier releases in the picker")
+    parser.add_argument("--releases", type=Path, help="The folder tools/site_releases.py wrote, for the releases and download pages")
     parser.add_argument("--refresh-lock", action="store_true", help="Update the reviewed site graph before building")
     args = parser.parse_args()
     try:
@@ -248,6 +261,6 @@ if __name__ == "__main__":
         if args.versions_file:
             earlier = [item["version"] for item in json.loads(Path(args.versions_file).read_text())["versions"]
                        if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])]
-        write(build(version=args.version, versions=earlier), ROOT / "target")
+        write(build(version=args.version, versions=earlier, releases=args.releases), ROOT / "target")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

@@ -132,6 +132,26 @@ class NativeRendering(unittest.TestCase):
         self.assertIn("/docs/lib/", files)
         self.assertIn("/docs/reference/", files)
 
+    def test_pages_beside_the_homepage_link_each_other_and_show_the_releases(self):
+        files = self.files
+        for page in ("/download/", "/releases/", "/benchmarks/"):
+            self.assertIn(page, files)
+            self.assertIn(b'href="/download/"', files[page])
+        self.assertIn(b'aria-current="page"', files["/download/"])
+        self.assertIn(b"bench-table", files["/benchmarks/"])
+        # Without release data the pages still build and say so.
+        self.assertNotIn(b"rel-version", files["/releases/"])
+        with TemporaryDirectory() as folder:
+            data = Path(folder)
+            (data / "releases.txt").write_text("1.2.3|2026-12-16|December 16, 2026|1\n", encoding="utf-8")
+            (data / "files-1.2.3.txt").write_text("Linux x64 developer installer|kscript-setup-linux-x64-dev|1.0 MB\n", encoding="utf-8")
+            (data / "notes-1.2.3.md").write_text("### Changed\n- A thing\n", encoding="utf-8")
+            built = site.build(releases=data)
+        self.assertIn(b'id="v1.2.3"', built["/releases/"])
+        self.assertIn(b"releases/download/v1.2.3/kscript-setup-linux-x64-dev", built["/releases/"])
+        self.assertIn(b"releases/download/v1.2.3/kscript-setup-linux-x64-dev", built["/download/"])
+        self.assertIn(b'href="/releases/#v1.2.3"', built["/download/"])
+
     def test_snapshot_is_independent_of_the_latest_docs(self):
         files = site.build(version="1.2.3", versions=["1.1.0"])
         snapshot = "/docs/1.2.3/"

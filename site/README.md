@@ -1,6 +1,6 @@
 # KScript site
 
-[main.kscript](main.kscript) generates the homepage and error page with [native components](_components/home.kscript). The documentation is `kscript docs --export` from the [kscript/docs library](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-docs), configured by [docs.json](docs.json). The [builder](../tools/docs_site.py) runs both, adds the shared styles and fonts, checks every link and stages a static web root. The host needs no runtime and the builder needs no Python packages.
+[main.kscript](main.kscript) generates the homepage, the [download](_components/download.kscript), [releases](_components/releases.kscript) and [benchmarks](_components/benchmarks-page.kscript) pages and the error page with native components that share one [layout](_components/layout.kscript). The documentation is `kscript docs --export` from the [kscript/docs library](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-docs), configured by [docs.json](docs.json). The [builder](../tools/docs_site.py) runs both, adds the shared styles and fonts, checks every link and stages a static web root. The host needs no runtime and the builder needs no Python packages.
 
 ## Build and preview
 
@@ -24,6 +24,10 @@ Update the introduction in [the README](../README.md) or a chapter under [docs](
 [docs.json](docs.json) lists the options `kscript docs --config` accepts. The builder adds the stylesheets, favicon and fonts from [assets](assets) to each documentation tree. After editing a KScript component or intentionally updating the library pin, run `python -B tools/docs_site.py --refresh-lock` and review [the graph lock](kscript.lock). Normal builds refuse changed source and adapter bytes.
 
 The design uses the original KScript site's artwork, compiled styles, fonts and browser interactions from [6b94f615](https://github.com/orimovo/kscript/tree/6b94f61531e3e1a9a5a8638a9534600756ecf137/site), adapted to native components and static delivery. See the [source licence](assets/LICENSE.txt) and the licences for [Nunito Sans](assets/fonts/OFL-NunitoSans.txt) and [JetBrains Mono](assets/fonts/OFL-JetBrainsMono.txt). Current homepage charts use the [Linux comparison](../docs/performance.md#http).
+
+## Releases and downloads
+
+The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
 
 ## Relation to `kscript docs`
 

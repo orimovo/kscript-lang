@@ -19,3 +19,7 @@
 /* Keep the illustrations inside the viewport at intermediate widths. */
 body > main#main { overflow-x: clip }
 .fmt-tabs button:disabled { cursor: default }
+
+/* Six builds fit three to a row (the original site had five). */
+.dl-grid { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 960px) { .dl-grid { grid-template-columns: repeat(2, 1fr); } }
