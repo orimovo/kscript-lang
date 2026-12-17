@@ -1042,3 +1042,37 @@ echo (tag { page("home") { return plain { page("home") { throw Deep "z" } } } })
         "Again",
     );
 }
+
+// F6 with F9: a typed binding's own `catch Type` answers first, so `fail`
+// never sees it. A rethrown `Type` reaches `fail`. Without a catch the
+// boundary stays fatal and `fail` is skipped.
+#[test]
+fn typed_boundary_inside_a_handler_is_caught_before_the_fail_hook() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    p.parity(
+        r#"import './badge.kscript' as tag
+type Pages with [int] { min: 1 }
+fn raw(value: any): any => value
+fn route(path: string, input: any): string => tag(active: path) {
+    page("bind") {
+        let pages: Pages = raw(input) catch Type => return "invalid " + err.path + err.expected
+        return pages->toString()
+    }
+    page("rethrow") {
+        let pages: Pages = raw(input) catch Type => throw
+        return pages->toString()
+    }
+}
+echo route("bind", 3)
+echo route("bind", 0)
+echo route("rethrow", 0)"#,
+        "selected 3\nselected invalid Pages\nfailed Type",
+    );
+    p.put(
+        "main.test.kscript",
+        "import './badge.kscript' as tag\ntype Pages with [int] { min: 1 }\nfn raw(v: any): any => v\necho tag { page('home') { let p: Pages = raw(0)\nreturn 'x' } }",
+    );
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked"], "KS_REFINEMENT");
+}

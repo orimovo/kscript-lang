@@ -113,7 +113,13 @@ impl Compiler<'_, '_> {
         let guard = self.emit(Op::Guard(0));
         let mut normal = match boundary {
             Some(expected) => {
-                let actual = self.expr_for(input, expected)?;
+                // A literal map or list is checked as one value, so each
+                // of its fields fails at this boundary rather than fatally.
+                let actual = if matches!(input.kind, E::Map(_) | E::List(_)) {
+                    self.expr(input)?
+                } else {
+                    self.expr_for(input, expected)?
+                };
                 let before = self.body.ops.len();
                 self.cast(&actual, expected, Some(input))?;
                 if self.body.ops.len() > before

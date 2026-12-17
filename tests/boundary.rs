@@ -246,3 +246,18 @@ fn a_return_value_must_match_the_function_result() {
     let diag = script.invoke("check", &[], 3);
     assert_eq!(diag["code"], "KS_TYPE", "{diag}");
 }
+
+#[test]
+fn a_literal_map_is_checked_as_one_boundary() {
+    let script = Script::new(
+        r#"fn build(pages: any): string {
+    let book: NewBook = {title: "T", pages: raw(pages), author: {name: "A"}} catch => return "{err.path}|{err.code}"
+    return "{book.pages}"
+}
+echo build(4)
+echo build(0)
+"#,
+    );
+    assert_eq!(script.ops("Refine("), 0);
+    script.parity(Ok(&["4", "pages|KS_REFINEMENT"]));
+}
