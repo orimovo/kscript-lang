@@ -797,10 +797,10 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 | `trim`, `lower`, `upper` on `type … with [string]` | ✅ implemented, VM and native, image-encoded |
 | Field flags `username: Username(unique)` | ✅ implemented. Each flag is an optional `bool` member the library's `FieldType` declares (`unique?: bool`). Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE`, spans on the flag. The core knows no flag names |
 | Rule-key completion inside `type … with […] { }` | ✅ editor, by base type |
-| Rule data in `FieldType` (`rule?: list`: `[min, max, oneOf, fold, pattern, ...values]`) for `CHECK` | ✅ on `feat/value-pattern`, over budget (see Size) |
+| Rule data in `FieldType` (`rule?: list`: `[min, max, oneOf, fold, pattern, ...values]`) for `CHECK` | ✅ on `feat/value-pattern` (see Size) |
 | ORM `UNIQUE`, 422 mapping with `path`, `CHECK` | libraries PR, after this one |
-| `pattern: '…'` | ✅ on `feat/value-pattern` (own bounded Pike VM, differential-tested against Python `re`, 22,384 cases, 0 mismatches). Over budget (see Size) |
+| `pattern: '…'` | ✅ on `feat/value-pattern` (own bounded Pike VM, differential-tested against Python `re`, 22,384 cases, 0 mismatches). Fits after `panic = "abort"` (see Size) |
 
-**Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). With `pattern` and rule data (`feat/value-pattern`): 2,119,752 (+26,016, 19,752 over). `pattern` alone is +18,144 against F21a: the matcher code plus its source packed for native builds. Rule data is +2,336. The budget is not raised.
+**Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). With `pattern` and rule data (`feat/value-pattern`) after `panic = \"abort\"`: 1,948,680 against main 1,930,504 (+18,176, local rust-lld; CI reads 4–11 KB higher), 151,320 under. `pattern` alone is +18,144 against F21a: the matcher code plus its source packed for native builds. Rule data is +2,336. 
 
 **Errors.** A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key stays 409. The storage service reports the constraint kind and column only, never SQL text.
