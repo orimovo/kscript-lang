@@ -76,7 +76,29 @@ Pass the function in any of these forms.
 | Local function | `let short = fn(s: string) => s->trim()` then `xs->map(short)` |
 | Declared function | `fn double(x: int): int => x * 2` then `xs->map(double)` or `let twice = double` |
 
-A function value is resolved at compile time. Bind it with `let`, call it or pass it as a callback. Storing one in a list or map, returning it or passing it to another function reports `KS_CALL`. A function that is not a value of one parameter reports `KS_ARGUMENT`.
+A function is a value wherever an expression is allowed. Store it in a list or map, bind it with `var`, return it, pass it to another function or print it. Its type is `function`.
+
+```kscript
+fn double(x: int): int => x * 2
+fn twice(f: function, x: int): int => f(f(x))
+fn adder(n: int): function => fn(x: int) => x + n
+let steps = [double, adder(5)]
+echo steps[1](1)             // 6
+echo twice(adder(1), 3)      // 5
+echo {up: fn(s) => s->upper()}.up("hi")
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| Captures | A function value copies the bindings it reads when the value is created. Assigning a captured binding inside the body reports `KS_IMMUTABLE` |
+| `let f = fn…` | Still names the function. A call or callback expands it inline and reads the current bindings. Using `f` as a value copies them at that point |
+| Calling a value | `f(x)`, `make()(x)`, `table.key(x)` or a list item such as `fs[0]` followed by its arguments. Arguments are positional. A label reports `KS_LABEL`. A value whose type cannot be a function reports `KS_CALL` |
+| Checks at run time | The wrong argument count reports `KS_ARGUMENT`. An argument that does not match a declared parameter type, or calling a value that is not a function, reports `KS_TYPE`. The result has type `any` |
+| Declared functions | Only functions with required positional parameters are values. Optional, default or grouped parameters report `KS_SIGNATURE`. A private export reports `KS_PRIVATE` |
+| Display and equality | `echo` prints `<function>`. JSON output and sorting reject a function with `KS_TYPE`. `==` is true for the same function with equal captures, so `f == f` and `adder(1) == adder(1)` hold |
+| Cost | Creating a value checks every captured value and counts that work against the step limit |
+
+A function that is not a value of one parameter reports `KS_ARGUMENT` as a callback. A library that calls a function value needs every host delegation that any function value in the program requires, as for block methods. The check does not follow which values reach the library, so a generic helper such as `apply(f)` fails to lock with `KS_GRANT` once the application creates any function value that uses a granted library.
 
 ## Naming and bindings
 
@@ -258,7 +280,7 @@ Only two failures are catchable: a `throw` with text `type` and `message`, and `
 | Area | Fatal codes |
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
-| Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
+| Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
 | Values | `KS_TYPE` outside a method call, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT` |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
