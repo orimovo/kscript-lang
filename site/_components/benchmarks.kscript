@@ -93,11 +93,11 @@ export fn render(): string {
       </article>
     </div>
     <p class="bench-note">16 December 2026 · KScript development build 7860ba3, Go 1.27.5 and PHP 8.5.4 on one AMD EPYC 9354 machine. Worker counts apply to KScript. Go uses its own scheduler. PHP uses the single-process CLI server. The route has no database, TLS or identity checks.</p>
-    <a class="arrow-link" href="/docs/performance-2026-12-16/#http">How we measured <span aria-hidden="true">→</span></a>
+    <a class="arrow-link" href="/docs/performance/#http">How we measured <span aria-hidden="true">→</span></a>
     <article class="bench-script-home glass">
       <h3>Script benchmarks</h3>
       <p>Compare build time, memory and execution for seven small standalone programs.</p>
-      <a class="arrow-link" href="/docs/performance-2026-12-16/#builds-and-execution">See script results <span aria-hidden="true">→</span></a>
+      <a class="arrow-link" href="/docs/performance/#builds-and-execution">See script results <span aria-hidden="true">→</span></a>
     </article>
   </div>
 </section>
