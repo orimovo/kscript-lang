@@ -929,11 +929,7 @@ impl Compiler<'_, '_> {
                 .iter()
                 .find_map(|stmt| match &stmt.kind {
                     S::Constant { name, value, .. } if *name == table => match &value.kind {
-                        E::Str(text) if text.len() <= 1024 => Some(
-                            text.split(',')
-                                .map(|e| e.trim().to_string())
-                                .collect::<Vec<_>>(),
-                        ),
+                        E::Str(text) => Some(text.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -942,13 +938,48 @@ impl Compiler<'_, '_> {
             return Ok(None);
         };
         let invalid = |at, message| Err(err("KS_SIGNATURE", at, message));
+        // Every entry is `action verb [/suffix]` in plain ASCII. The table
+        // comes from the block library, but a malformed one never routes.
+        let word = |w: &str| {
+            !w.is_empty() && w.len() <= 64 && w.chars().all(|ch| ch.is_ascii_alphabetic())
+        };
+        let segment = |s: &str| {
+            !s.is_empty()
+                && s != "."
+                && s != ".."
+                && s.chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.'))
+        };
+        if entries.len() > 1024 {
+            return invalid(
+                member,
+                "The library's resource table exceeds 1024 characters",
+            );
+        }
+        let mut table = vec![];
+        for entry in entries.split(',') {
+            let parts: Vec<&str> = entry.trim().split(' ').collect();
+            let (action, verb, suffix) = match parts[..] {
+                [action, verb] => (action, verb, ""),
+                [action, verb, suffix] => (action, verb, suffix),
+                _ => return invalid(member, "Invalid resource table in the library"),
+            };
+            if !word(action)
+                || !word(verb)
+                || !(suffix.is_empty()
+                    || suffix.starts_with('/') && suffix[1..].split('/').all(segment))
+            {
+                return invalid(member, "Invalid resource table in the library");
+            }
+            table.push((action, verb, suffix));
+        }
         if child.body.is_some() || child.children.is_some() {
             return invalid(member, "Expected resource(path, module) without a body");
         }
         if let Some(m) = child.modifiers.iter().find(|m| m.name == "name") {
             return invalid((m.start, m.end), "Name each route of a resource separately");
         }
-        let mut key = "id".to_string();
+        let mut key: Option<String> = None;
         let mut positional = vec![];
         for arg in &child.args {
             match (arg.label.as_deref(), &arg.value.kind) {
@@ -958,7 +989,13 @@ impl Compiler<'_, '_> {
                         && k.starts_with(|ch: char| ch.is_ascii_alphabetic())
                         && k.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') =>
                 {
-                    key = k.clone()
+                    if key.replace(k.clone()).is_some() {
+                        return Err(err(
+                            "KS_DUPLICATE",
+                            (arg.start, arg.end),
+                            "Duplicate key: label",
+                        ));
+                    }
                 }
                 _ => {
                     return invalid(
@@ -987,22 +1024,57 @@ impl Compiler<'_, '_> {
             start: module.start,
             end: module.end,
         };
-        let mut out = vec![];
-        for entry in entries {
-            let parts: Vec<&str> = entry.split(' ').collect();
-            let (action, verb, suffix) = match parts[..] {
-                [action, verb] => (action, verb, ""),
-                [action, verb, suffix] if suffix.starts_with('/') => (action, verb, suffix),
-                _ => return invalid(member, "Invalid resource table in the library"),
-            };
-            if !self.exported(target, action) {
-                continue;
+        // A keyed action's handler must name the key, so a guard and the
+        // handler read the same path segment. Without `key:`, the first
+        // keyed handler's first parameter after its context names it.
+        let keyed = |suffix: &str| suffix.split('/').any(|s| s == ":key");
+        let params = |action: &str| -> Vec<String> {
+            self.cx.names[target]
+                .get(action)
+                .map(|&id| {
+                    self.cx.functions[id - 1]
+                        .1
+                        .params
+                        .iter()
+                        .skip(1)
+                        .map(|p| p.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let exported: Vec<_> = table
+            .into_iter()
+            .filter(|(a, _, _)| self.exported(target, a))
+            .collect();
+        let key = key.unwrap_or_else(|| {
+            exported
+                .iter()
+                .filter(|(_, _, s)| keyed(s))
+                .find_map(|(a, _, _)| params(a).into_iter().next())
+                .unwrap_or_else(|| "id".into())
+        });
+        for (action, _, suffix) in &exported {
+            let names = params(action);
+            if keyed(suffix) && !names.is_empty() && !names.contains(&key) {
+                return invalid(
+                    (module.start, module.end),
+                    "Every keyed resource action must declare the key parameter",
+                );
             }
-            let route = format!(
-                "{}{}",
-                prefix.trim_end_matches('/'),
-                suffix.replace(":key", &format!(":{key}"))
-            );
+        }
+        let mut out = vec![];
+        for (action, verb, suffix) in exported {
+            let suffix: Vec<String> = suffix
+                .split('/')
+                .map(|s| {
+                    if s == ":key" {
+                        format!(":{key}")
+                    } else {
+                        s.to_string()
+                    }
+                })
+                .collect();
+            let route = format!("{}{}", prefix.trim_end_matches('/'), suffix.join("/"));
             let route = if route.is_empty() {
                 "/".to_string()
             } else {

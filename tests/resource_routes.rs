@@ -47,11 +47,12 @@ echo serve("DELETE /admin/books/:book", {book: "8"})
 echo serve("POST /admin/books", {})
 echo serve("PUT /admin/books/:book", {book: "7"})
 echo serve("GET /", {})
-echo serve("GET /:id", {id: "3"})"#;
+echo serve("GET /:book", {book: "3"})"#;
 
-// `store` is private and `update` is absent, so neither is routed.
+// `store` is private and `update` is absent, so neither is routed. Without
+// `key:` the key is the keyed handlers' parameter, `book`.
 const EXPECTED: &str = "index GET /admin/books #r\nshow 7 GET /admin/books/:book #r\ndestroy 8\nmiss\nmiss\n\
-index GET /\nreject book";
+index GET /\nshow 3 GET /:book";
 
 struct Project(PathBuf);
 
@@ -151,6 +152,18 @@ fn resources_are_checked_at_compile_time() {
         "KS_SIGNATURE",
         "key: \"a/b\"",
     );
+    // A guard and a handler must read the same segment: a key that a keyed
+    // handler does not declare could bind the handler from the query.
+    p.reject(
+        &line("resource(\"/b\", books, key: \"id\")"),
+        "KS_SIGNATURE",
+        "books",
+    );
+    p.reject(
+        &line("resource(\"/b\", books, key: \"book\", key: \"book\")"),
+        "KS_DUPLICATE",
+        "key: \"book\"",
+    );
     p.reject(
         &line("resource(\"/b\", books)->name(bookList)"),
         "KS_SIGNATURE",
@@ -164,6 +177,19 @@ fn resources_are_checked_at_compile_time() {
     let empty = line("resource(\"/b\", empty)")
         .replace("as books", "as books\nimport \"./empty.kscript\" as empty");
     p.reject(&empty, "KS_SIGNATURE", "empty");
+    // A malformed library table never routes.
+    for table in [
+        "index\tget",
+        "show get /../:key",
+        "show get :key",
+        "show get /a b",
+    ] {
+        p.put(
+            "routes.kscript",
+            &ROUTES.replace("index get, store post", &format!("{table}, store post")),
+        );
+        p.reject(&line("resource(\"/b\", books)"), "KS_SIGNATURE", "resource");
+    }
     // Without the table the name is an ordinary unknown child.
     p.put(
         "routes.kscript",
