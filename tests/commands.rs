@@ -618,7 +618,9 @@ fn named_values_expand_only_at_execution_for_granted_names_and_never_reach_outpu
     .unwrap();
     let root = p.0.canonicalize().unwrap();
     fs::create_dir(root.join("bin")).unwrap();
-    let exe = root.join("bin").join(format!("namedcmd{}", std::env::consts::EXE_SUFFIX));
+    let exe = root
+        .join("bin")
+        .join(format!("namedcmd{}", std::env::consts::EXE_SUFFIX));
     let src = root.join("fixture.rs");
     fs::write(
         &src,
@@ -640,7 +642,12 @@ fn main() {
 "#,
     )
     .unwrap();
-    let built = Command::new("rustc").arg(src).arg("-o").arg(&exe).output().unwrap();
+    let built = Command::new("rustc")
+        .arg(src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
     assert!(built.status.success(), "{built:?}");
     // A plan holds the markers and no value.
     let plan = p.invoke(&["deploy", "--env", "live", "--plan"], true);
@@ -660,17 +667,36 @@ fn main() {
             cmd.env(k, v);
         }
         let out = cmd.output().unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
         assert!(!text.contains("stage.example.org") && !text.contains("line one"));
         serde_json::from_slice::<Value>(&out.stdout).unwrap()
     };
-    let both = [("APP_HOST", "stage.example.org"), ("APP_KEY", "line one\nline two")];
-    let code = |v: &Value| v["diagnostics"][0]["code"].as_str().unwrap_or("").to_owned();
+    let both = [
+        ("APP_HOST", "stage.example.org"),
+        ("APP_KEY", "line one\nline two"),
+    ];
+    let code = |v: &Value| {
+        v["diagnostics"][0]["code"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned()
+    };
     // No grant, a partial grant, a grant for a name the plan does not use.
     assert_eq!(code(&run(&[], &both)), "KS_GRANT");
     assert_eq!(code(&run(&["--pass-env", "APP_HOST"], &both)), "KS_GRANT");
     assert_eq!(
-        code(&run(&["--pass-env", "APP_HOST", "--pass-env", "APP_KEY", "--pass-env", "EXTRA"], &both)),
+        code(&run(
+            &[
+                "--pass-env",
+                "APP_HOST",
+                "--pass-env",
+                "APP_KEY",
+                "--pass-env",
+                "EXTRA"
+            ],
+            &both
+        )),
         "KS_GRANT"
     );
     assert!(!root.join("bin/received.json").exists());
@@ -680,7 +706,10 @@ fn main() {
     assert!(!root.join("bin/received.json").exists());
     // An option-looking host is refused.
     assert_eq!(
-        code(&run(&grants, &[("APP_HOST", "-oProxyCommand=x"), ("APP_KEY", "k")])),
+        code(&run(
+            &grants,
+            &[("APP_HOST", "-oProxyCommand=x"), ("APP_KEY", "k")]
+        )),
         "KS_GRANT"
     );
     assert_eq!(run(&grants, &both)["result"]["code"], 0);
@@ -688,7 +717,14 @@ fn main() {
         serde_json::from_str(&fs::read_to_string(root.join("bin/received.json")).unwrap()).unwrap();
     assert_eq!(received["host"], "stage.example.org");
     // The key file is gone once the command ends.
-    assert!(!std::path::Path::new(fs::read_to_string(root.join("bin/key-path.txt")).unwrap().trim()).exists());
+    assert!(
+        !std::path::Path::new(
+            fs::read_to_string(root.join("bin/key-path.txt"))
+                .unwrap()
+                .trim()
+        )
+        .exists()
+    );
 }
 
 #[test]

@@ -70,6 +70,93 @@ jobs:
           path: target/site/
           if-no-files-found: error
 
+  # Machine translation of the docs. It runs only for a release tag on this
+  # repository that is on main: never for a pull request, a merge group, a fork
+  # or a branch push, so the organisation's OPENAI_API_KEY is never reachable
+  # from code a contributor controls. The key is passed to one step only. With
+  # no key the step reports what is missing and the pages stay English.
+  translate:
+    needs: site
+    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'orimovo/kscript-lang' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Only a tag on main
+        id: guard
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The tag is not on main, so the docs are not translated."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: The built docs and the earlier translations
+        if: steps.guard.outputs.ok == 'true'
+        continue-on-error: true
+        run: |
+          mkdir -p target/site target/locales
+          gh run download "$GITHUB_RUN_ID" --name "kscript-docs-$GITHUB_REF_NAME" --dir target/site
+          # Seed: reviewed translations in the repository, then the last release's.
+          [ -d site/locales ] && cp -R site/locales/. target/locales/
+          # Only an unexpired artifact from a release-tag push of this repository: never one
+          # a pull request or another repository's run uploaded under the same name.
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=kscript-docs-locales&per_page=30" \
+            --jq '.artifacts[] | select(.expired == false) | "\(.id) \(.workflow_run.id)"' > target/candidates.txt
+          while read -r artifact run_id; do
+            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '[.event, .head_branch, .head_repository.full_name] | @tsv')
+            event=$(printf '%s' "$info" | cut -f1); branch=$(printf '%s' "$info" | cut -f2); repo=$(printf '%s' "$info" | cut -f3)
+            if [ "$event" = push ] && [ "$repo" = "$GITHUB_REPOSITORY" ] && printf '%s' "$branch" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > target/locales.zip
+              python3 -B tools/docs_pieces.py unzip target/locales.zip target/locales
+              break
+            fi
+          done < target/candidates.txt
+      - name: Translate the missing pieces
+        if: steps.guard.outputs.ok == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          [ -d target/site/docs ] || { echo "::notice::The docs were not built, so nothing is translated."; exit 0; }
+          python3 -B tools/docs_pieces.py pieces target/site/docs --output target/pieces.json
+          set +e
+          python3 -B tools/docs_translate.py --pieces target/pieces.json --locales target/locales \
+            --state target/locales/state.json --max-items 60000 --max-usd 5
+          code=$?
+          # 4 means some pieces were refused twice. They are denylisted and stay English.
+          [ "$code" = 0 ] || [ "$code" = 4 ] || exit "$code"
+      - name: Write the translated trees and list what is still missing
+        if: steps.guard.outputs.ok == 'true'
+        run: |
+          [ -d target/site/docs ] || exit 0
+          langs=$(python3 -B tools/docs_pieces.py languages)
+          python3 -B tools/docs_pieces.py apply target/site/docs --locales target/locales --langs "$langs" --output target/i18n/docs --report target/i18n/missing.json
+          version="${GITHUB_REF_NAME#v}"
+          if [ -d "target/site/docs/$version" ]; then
+            python3 -B tools/docs_pieces.py apply "target/site/docs/$version" --locales target/locales --langs "$langs" --output "target/i18n/docs/$version" --report "target/i18n/missing-$version.json"
+          fi
+          python3 -B tools/docs_pieces.py summary target/i18n/missing.json --pieces target/pieces.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ always() && steps.guard.outputs.ok == 'true' }}
+        with:
+          name: kscript-docs-locales
+          path: target/locales/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: steps.guard.outputs.ok == 'true'
+        with:
+          name: kscript-docs-i18n-${{ github.ref_name }}
+          path: target/i18n/
+          if-no-files-found: ignore
+
   # Disabled unless the repository variable DOCS_DEPLOY is "true". It holds no
   # credentials, host or secret. Add the destination, its protected
   # environment and its credentials in a separate reviewed change.
