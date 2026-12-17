@@ -66,7 +66,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F6 | Catchable typed boundary for input | experiment, prototyped | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
 | F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
-| F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
+| F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
 | F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
 | F11 | Query SQL on hover | open | editor | C# `QuerySql` |
 | F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
@@ -249,12 +249,18 @@ Book->where(id: id)->update(days: plan)
 
 ### F9 · `fail` hook
 
+**Prototyped (experiment).** The hook takes `err: map`, the value `catch as err` binds, because there is no `Failure` type.
+
 | Aspect | Detail |
 | --- | --- |
-| Grammar | Optional hook `fail(self: S, err: Failure): R`. A catchable failure thrown by a handler goes to `fail` instead of stopping the program |
+| Grammar | Optional hook `fail(self: S, err: map): R`, with `R` from `handle`. A catchable failure thrown by a handler goes to `fail` instead of stopping the program |
+| Lowering | One `Guard` around each selected handler, including a named handler's call, in [`block_child`](../src/compiler/scoped.rs). The failure path clears handler locals and calls `fail(state, err)`. Without the hook nothing is emitted |
 | Routes | `NotFound` → 404, `Validation` → 422, `Forbidden` → 403. Anything else → 500 with no message body |
 | Security | The response body never echoes `err.message` by default. Fatal codes such as `KS_GRANT` stay fatal |
 | Acceptance | `?? throw NotFound` answers 404. An uncaught `KS_DIV_ZERO` still stops the worker, as [fatal failures](language.md#fatal-failures) require |
+| Library | [kscript-libraries#5](https://github.com/orimovo/kscript-libraries/pull/5): `kscript/routes` 0.2.0 adds `fail` and the F4 `reject(self, name)`: 404 for a path parameter, 422 otherwise. Old compilers ignore both, because neither returns `Scope` |
+| Evidence | `fail_hook_*` tests in [typed blocks](../tests/typed_blocks.rs) (valid, fatal, absent hook, guard balance, nested blocks, five bad signatures, completion). An independent security review executed fatal codes and guard balance on both backends and found nothing blocking. The routes `failures` HTTP fixture answers 200, 404, 422, 403 and 500 with no message body on the locked VM and standalone (macOS). `KS_DIV_ZERO` closes the connection without a response on both |
+| Not yet checked | Linux and Windows. Interaction with F3 `handleText` and F4 `param`: both run inside the guard, so F4 must call `reject` before a conversion can throw |
 
 ### F10 to F13
 
