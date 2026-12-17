@@ -511,7 +511,7 @@ Only declared functions bind parameters. A local `fn` value with extra parameter
 
 **Experiment ([F22](elegant-blocks.md#f22--handlers-by-kind)), `host` builds.** A handler or guard declares only what it uses. When the block library has no `context` hook, the compiler supplies **every** parameter by its kind. First match wins.
 
-```kscript fragment
+```text
 fn show(book: Book): Book => book                              // JSON 200
 fn index(page: int = 1): list => Book->page(page)               // query, unguarded routes only
 fn store(user: auth.User, input: NewBook): routes.Redirect {    // provider + validated body

@@ -1098,11 +1098,15 @@ fn show(ctx: routes.Context): string => 'x'
 routes {
     get('/books/:id', show)
 }";
-        fs::write(root.join("main.kscript"), old).unwrap();
+        // The workspace loads clean; the older shape arrives as an edit.
+        let good = old.replace("ctx: routes.Context", "id: string");
+        fs::write(root.join("main.kscript"), &good).unwrap();
         fs::write(root.join("routes.kscript"), library).unwrap();
         let mut c = Client::launch_with(&mut cli(), Some(&root));
         if c.initialize()["workspaceSymbolProvider"] == true {
-            let diagnostics = c.open(&uri, old);
+            assert_eq!(c.open(&uri, &good), json!([]));
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":old}]}}));
+            let diagnostics = c.read()["params"]["diagnostics"].clone();
             assert_eq!(diagnostics[0]["code"], "KS_RENAMED", "{diagnostics}");
             let actions = c.request(
                 "textDocument/codeAction",
@@ -1113,7 +1117,7 @@ routes {
                 "{actions}"
             );
             let typing = old.replace("ctx: routes.Context", "");
-            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":typing}]}}));
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":typing}]}}));
             c.read();
             let items = c.request("textDocument/completion", point(&uri, 1, 8));
             let labels: Vec<_> = items["items"]
@@ -1122,8 +1126,8 @@ routes {
                 .iter()
                 .filter_map(|i| i["label"].as_str())
                 .collect();
-            assert!(labels.contains(&"id"), "{items}");
-            assert!(labels.contains(&"request"), "{items}");
+            assert!(labels.contains(&"id: "), "{items}");
+            assert!(labels.contains(&"request: "), "{items}");
         } else {
             assert!(!cfg!(feature = "ide"));
         }

@@ -15,14 +15,9 @@ use std::{
 
 const CLI: &str = env!("CARGO_BIN_EXE_kscript");
 
-/// Block-route catalogues generate `app.kscript`; earlier ones `main.kscript`.
 #[cfg(feature = "ide")]
-fn entry_of(root: &Path) -> &'static str {
-    if root.join("app.kscript").is_file() {
-        "app.kscript"
-    } else {
-        "main.kscript"
-    }
+fn entry_of(_root: &Path) -> &'static str {
+    "main.kscript"
 }
 
 struct Directory(PathBuf);
@@ -61,13 +56,7 @@ fn invoke(cmd: &mut Command, error: Option<&str>) -> Value {
 fn developers_can_check_test_build_and_run_every_starter_offline() {
     support::needs_released_catalogue!();
     let temp = Directory::new("offline");
-    let blocks = support::catalogue()
-        .is_some_and(|(_, data)| data["files"].get("kscript-routes/kscript.json").is_some());
-    let served = if blocks {
-        "app.kscript"
-    } else {
-        "main.kscript"
-    };
+    let served = "main.kscript";
     for (kind, entry, cases, dependency) in [
         ("app", "main.kscript", 1, "models/user.kscript"),
         ("web", "web.kscript", 1, "_components/home.kscript"),
@@ -125,7 +114,7 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
                 error,
             )
         };
-        run(&["check", "--locked"], None);
+        run(&["check", entry, "--locked"], None);
         let lock = fs::read(root.join("kscript.lock")).unwrap();
         run(&["lock", entry], None);
         assert_eq!(fs::read(root.join("kscript.lock")).unwrap(), lock);
@@ -137,7 +126,10 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
         let exe = format!("sample{}", env::consts::EXE_SUFFIX);
         run(&["build", entry, "--out", &exe, "--locked"], None);
         if kind == "app" {
-            assert_eq!(run(&["run", "--locked"], None)["output"], "Hello joan");
+            assert_eq!(
+                run(&["run", entry, "--locked"], None)["output"],
+                "Hello joan"
+            );
             let output = Command::new(root.join(&exe)).output().unwrap();
             assert!(output.status.success(), "{output:?}");
             assert_eq!(output.stdout, b"Hello joan\n");

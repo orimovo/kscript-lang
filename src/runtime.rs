@@ -254,7 +254,12 @@ pub fn boundary(
             let converted = |(k, v): (&String, &Val)| {
                 let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
                 let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
-                (k.clone(), parsed.filter(|p| *p != Val::Null).unwrap_or_else(|| v.clone()))
+                (
+                    k.clone(),
+                    parsed
+                        .filter(|p| *p != Val::Null)
+                        .unwrap_or_else(|| v.clone()),
+                )
             };
             Val::Map(Shared::new(fields.iter().map(converted).collect()))
         }
