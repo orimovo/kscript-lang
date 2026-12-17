@@ -47,7 +47,7 @@ routes {
 }
 ```
 
-From `ping`, run `kscript lock main.kscript` and `kscript serve --locked`. Visit [the ping endpoint](http://127.0.0.1:8000/ping). The block receives a request and sends one text response. Literal paths are quoted, exact and case-sensitive. GET also covers HEAD. A missing path returns 404 and a method mismatch returns 405.
+From `ping`, run `kscript lock main.kscript` and `kscript serve --locked`. When the manifest gives a package the `listen` right, `kscript FILE` for the manifest `main` does the same as `kscript serve`, provided the entry imports that package directly: the same loopback address and no other grant. Visit [the ping endpoint](http://127.0.0.1:8000/ping). The block receives a request and sends one text response. Literal paths are quoted, exact and case-sensitive. GET also covers HEAD. A missing path returns 404 and a method mismatch returns 405.
 
 In an existing application, install the shared packages first. For this preview catalogue use `kscript lib add` with each of `kscript/http@rc`, `kscript/router@rc`, `kscript/query@rc`, `kscript/web@rc`, `kscript/middleware@rc`, `kscript/policy` and finally `kscript/routes`. Review the packages, set `"listen": true` on the application's `kscript/routes` dependency and refresh the lock. The server still needs a runtime listener. See [the middleware example](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-routes) for `routes(with: middleware, request: request)` when the caller has already received a request.
 
