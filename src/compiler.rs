@@ -287,11 +287,65 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
 
 pub(crate) const REFINEMENT_BASES: &[&str] = &["int", "handle", "string"];
 
+// Add the fields of the interfaces `decl` composes with `with [..]`.
+#[inline(never)]
+fn compose(
+    cx: &Context<'_>,
+    owner: usize,
+    decl: &Refinement,
+    at: Span,
+    rule: &mut Rule,
+) -> Result<()> {
+    if decl.with.is_empty() {
+        return Ok(());
+    }
+    let traits = cx.traits(cx.type_ids[owner][decl.name.as_str()], at)?;
+    // A method two interfaces both provide needs an own definition.
+    let id = cx.type_ids[owner][decl.name.as_str()];
+    for (at_trait, &first) in traits.iter().enumerate() {
+        for name in cx.method_names(first) {
+            if traits[at_trait + 1..]
+                .iter()
+                .any(|&other| cx.method_names(other).any(|n| n == name))
+                && !cx.method_names(id).any(|own| own == name)
+            {
+                return Err(err(
+                    "KS_DUPLICATE",
+                    at,
+                    "Composed interfaces share a method",
+                ));
+            }
+        }
+    }
+    for &id in &traits {
+        let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
+        for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {
+            let mut field = cx.checked_type(module, kind, at)?;
+            if trait_decl.optional.contains(key) && !field.ends_with('?') {
+                field.push('?');
+            }
+            match rule.fields.get(key) {
+                Some(existing) if *existing != field => {
+                    return Err(err("KS_DUPLICATE", at, "Composed field types differ"));
+                }
+                Some(_) => {}
+                None => {
+                    if trait_decl.optional.contains(key) {
+                        rule.optional.insert(key.clone());
+                    }
+                    rule.fields.insert(key.clone(), field);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
     let blocks = &cx.blocks[owner];
     let base = match decl.base.as_str() {
         "enum" if !decl.members.is_empty() => "string",
-        "interface" if !decl.members.is_empty() => "map",
+        "interface" if !decl.members.is_empty() || !decl.with.is_empty() => "map",
         other => REFINEMENT_BASES
             .iter()
             .copied()
@@ -347,6 +401,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             rule.fields.insert(key.clone(), field);
         }
     }
+    compose(cx, owner, decl, at, &mut rule)?;
     rule.variants.sort_unstable();
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
@@ -607,6 +662,67 @@ impl<'a> Context<'a> {
         let (module, name) = type_owner(self.modules, owner, t)?;
         let id = *self.type_ids[module].get(name)?;
         (owner == module || self.declarations[id].export).then_some(id)
+    }
+    // The module that declares type `id`.
+    fn owner_of(&self, id: usize) -> usize {
+        let name = self.declarations[id].name.as_str();
+        (0..self.type_ids.len())
+            .find(|&m| self.type_ids[m].get(name) == Some(&id))
+            .unwrap_or_default()
+    }
+    // Interfaces composed with `with [..]`: the named ones first, then theirs.
+    // Each must be a visible interface. A cycle or a long chain is an error.
+    fn traits(&self, id: usize, at: Span) -> Result<Vec<usize>> {
+        let mut found = vec![];
+        let mut queue = vec![id];
+        let mut next = 0;
+        while let Some(&current) = queue.get(next) {
+            next += 1;
+            let owner = self.owner_of(current);
+            for name in &self.declarations[current].with {
+                let trait_id = self
+                    .lookup(owner, name)
+                    .filter(|&t| self.declarations[t].base == "interface")
+                    .ok_or_else(|| err("KS_TYPE", at, "Expected a visible interface to compose"))?;
+                if trait_id == id {
+                    return Err(err("KS_TYPE", at, "An interface cannot compose itself"));
+                }
+                if !found.contains(&trait_id) {
+                    found.push(trait_id);
+                    queue.push(trait_id);
+                }
+                if found.len() > 32 {
+                    return Err(err("KS_LIMIT", at, "Too many composed interfaces"));
+                }
+            }
+        }
+        Ok(found)
+    }
+    // The method names an interface declares.
+    fn method_names(&self, id: usize) -> impl Iterator<Item = &str> {
+        let prefix = format!("#{}.", self.declarations[id].name);
+        self.modules[self.owner_of(id)]
+            .stmts
+            .iter()
+            .filter_map(move |stmt| match &stmt.kind {
+                S::Fn(f) => f.name.strip_prefix(prefix.as_str()),
+                _ => None,
+            })
+    }
+    // A method of the type itself, else of an interface it composes. The
+    // function is compiled in its own module, so `this` has that interface's
+    // type and its names resolve there.
+    fn method_of(&self, caller: usize, id: usize, name: &str) -> Option<(usize, usize)> {
+        let traits = self.traits(id, (0, 0)).unwrap_or_default();
+        std::iter::once(id).chain(traits).find_map(|id| {
+            let module = self.owner_of(id);
+            // Only the caller's own module and its direct imports.
+            if module != caller && !self.modules[caller].imports.values().any(|&m| m == module) {
+                return None;
+            }
+            let key = format!("#{}.{name}", self.declarations[id].name);
+            Some((module, *self.names[module].get(key.as_str())?))
+        })
     }
     fn resolve(&self, owner: usize, t: &str) -> String {
         if let Some(id) = self.lookup(owner, t) {
@@ -2190,6 +2306,7 @@ impl Compiler<'_, '_> {
                 let t = self.expr(v)?;
                 let model = self.model.take();
                 let base = self.cx.underlying(&t);
+                let mut foreign = None;
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
                         self.check_access(owner, signature, self.at)?;
@@ -2219,12 +2336,17 @@ impl Compiler<'_, '_> {
                         }
                         return Ok(result);
                     }
-                    let decl = self.cx.declarations[id];
-                    if self.cx.type_ids[self.module].get(decl.name.as_str()) == Some(&id)
-                        && let Some(&method) = self.cx.names[self.module]
-                            .get(format!("#{}.{name}", decl.name).as_str())
-                    {
-                        return self.bind_call(self.module, method, args, Some((&t, v)));
+                    if let Some((owner, method)) = self.cx.method_of(self.module, id, name) {
+                        if owner == self.module {
+                            return self.bind_call(owner, method, args, Some((&t, v)));
+                        }
+                        // A method of an imported type is the type's own
+                        // behaviour, so it follows the type's visibility, but
+                        // the call still needs the callee's host delegations.
+                        // Imported extensions and built-ins keep priority.
+                        #[cfg(feature = "host")]
+                        self.cx.check_grants(self.module, owner, self.at)?;
+                        foreign = Some((owner, method));
                     }
                 }
                 let imports = self.cx.modules[self.module].imports.iter();
@@ -2271,6 +2393,12 @@ impl Compiler<'_, '_> {
                     && matches!(receiver(&base), "list" | "any")
                 {
                     return self.callback_method(&t, name, args);
+                }
+                if let Some((owner, method)) = foreign
+                    && !crate::domain::methods()
+                        .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name)
+                {
+                    return self.bind_call(owner, method, args, Some((&t, v)));
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {
