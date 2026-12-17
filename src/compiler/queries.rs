@@ -194,6 +194,27 @@ impl Compiler<'_, '_> {
                 "Not one of the blocks this header lists",
             ));
         }
+        // The block must come from the module the header named it from. An
+        // alias this module does not import names nothing.
+        let from = match &value.kind {
+            E::Property(target, ..) => match &target.kind {
+                E::Name(alias) => self.cx.modules[self.module].imports.get(alias).copied(),
+                _ => None,
+            },
+            _ => Some(self.module),
+        };
+        let listed = self.cx.declarations[id]
+            .members
+            .iter()
+            .find(|m| &m.0 == word)
+            .and_then(|m| m.1.parse::<usize>().ok());
+        if from.is_none() || from != listed {
+            return Err(err(
+                "KS_ENUM",
+                (at, at + word.len()),
+                "Not the block this header lists",
+            ));
+        }
         let key = self.key(word);
         self.emit(Op::String(key));
         Ok(Some(format!("#{id}")))

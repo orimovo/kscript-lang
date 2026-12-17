@@ -1569,6 +1569,25 @@ export fn send(self: Job, item: Self, on: Self.queues? = null): string => (on ??
         &format!("{head}echo Digest->send(n: 1)\necho Digest->send(n: 1, on: Mail)\necho Digest->send(n: 1, on: r.Far)\necho Digest->send(n: 1, on: null)"),
         "Reading:3\nMail:3\nFar:3\nReading:3",
     );
+    // A same-named block of another module, or of an unknown alias, is not the listed one.
+    p.put(
+        "other.kscript",
+        "import './queue.kscript' as q\nexport q Far {}\n",
+    );
+    let aliased = head.replace(
+        "import './far.kscript' as r\n",
+        "import './far.kscript' as r\nimport './other.kscript' as o\n",
+    );
+    p.reject(
+        &format!("{aliased}echo Digest->send(n: 1, on: o.Far)"),
+        "KS_ENUM",
+        "Far",
+    );
+    p.reject(
+        &format!("{aliased}echo Digest->send(n: 1, on: nowhere.Far)"),
+        "KS_ENUM",
+        "Far",
+    );
     // A block the job does not list, a variable and a call are not words.
     p.reject(
         &format!("{head}echo Digest->send(n: 1, on: Elsewhere)"),
