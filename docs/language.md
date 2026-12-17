@@ -507,6 +507,41 @@ routes {
 
 Only declared functions bind parameters. A local `fn` value with extra parameters fails to compile. Any parameter a path does not name can come from the query, including a defaulted one, so never use a defaulted parameter as an authorisation switch. Inline bodies and a library without `param` behave as before, so `ctx.params["id"]` keeps working. See the [handler parameter tests](../tests/handler_params.rs).
 
+#### Handlers by kind
+
+**Experiment ([F22](elegant-blocks.md#f22--handlers-by-kind)), `host` builds.** A handler or guard declares only what it uses. When the block library has no `context` hook, the compiler supplies **every** parameter by its kind. First match wins.
+
+```kscript fragment
+fn show(book: Book): Book => book                              // JSON 200
+fn index(page: int = 1): list => Book->page(page)               // query, unguarded routes only
+fn store(user: auth.User, input: NewBook): routes.Redirect {    // provider + validated body
+    return routes.redirect(bookPage, id: save(input, user))     // 303
+}
+fn owns(user: auth.User, book: Book): bool => book.owner == user.id
+```
+
+| Parameter | Source | Hook | Failure |
+|---|---|---|---|
+| The `request` hook's result type | The raw request | `request(self): Request` | none |
+| A type `T` whose declaring module exports `provide(request): T?`, from a library the routes module **imports** | That library, called in the application | `unauthorized(self, name)`, else `reject` | non-nullable and `null`: the hook (401 in `kscript/routes`) |
+| An interface (not a model) | The request body, checked at a typed boundary | `input(self): map?`, `invalid(self, err: map)`, `reject` | no body: `reject`. Wrong shape: `invalid` with the path and expected type, never the value |
+| A path name or block-declared model | The path (`pathParam`, `bind`) | `param`, `reject` | 404 |
+| A scalar with a default or a nullable one | The query, **unguarded routes only** | `param` | 422 |
+| Anything else | none | | `KS_ROUTE_PARAM` at the handler reference when the route's path is literal |
+
+| Rule | Detail |
+|---|---|
+| Identity | A provider is chosen by the **declaration** of the parameter's type, never its name. A local `interface User` never reaches `auth.provide`. The routes module must import the provider's library itself, else `KS_TYPE`. The library never receives a function |
+| Shared | A model or provided value that a guard supplies is reused by later guards and the handler: one `bind`, one `provide` per request |
+| Guards | A guard takes the same kinds (`fn owns(user: User, book: Book)`), but never the body (`KS_ROUTE_PARAM`). Scalars are path only |
+| One body | A handler binds at most one body parameter. Extra fields in the body are kept, so copy named fields rather than spreading the input |
+| Results | The declared result picks the hook: an exact `handleX(self, value: T)` (such as `handleRedirect`), `handleText` for text, `handle` for the library's response type, else `handleJson(self, value: any)` for data. A hook must return the type `handle` returns, else `KS_SIGNATURE` |
+| Older handlers | A parameter whose type is the block library's own `Context` is `KS_RENAMED`. The diagnostic carries `fix`, and the editor offers it as a quick fix. A library that still exports `context` keeps the older shape |
+| Editor | In a handler's parameter list, completion offers the path names, `request` and the lowercase name of each imported provider's type |
+| Production | The resolver, providers, body binding and result hooks need a `host` build. The production CLI keeps F4 behaviour |
+
+See the [injection tests](../tests/handler_injection.rs).
+
 ### Block-declared types
 
 A named block can declare a record type. The library opts in when the third parameter of `field` has the type `FieldType`, an interface it exports as `{name: string, nullable: bool, refinement: string?, default: any}`. This is the F7 experiment of [elegant blocks](elegant-blocks.md#f7--block-declared-types).

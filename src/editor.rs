@@ -986,11 +986,12 @@ fn handler_parameters(
         .map(|w| w[0])
         .collect();
     let mut names = vec![];
-    for (handler, _, paths) in crate::naming::handler_uses(&graph) {
+    for (handler, _, paths, by_kind) in crate::naming::handler_uses(&graph) {
         if handler == *name {
             names.extend(
                 paths
                     .into_iter()
+                    .chain(by_kind)
                     .filter(|p| !declared.contains(&p.as_str())),
             );
         }

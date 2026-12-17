@@ -246,6 +246,20 @@ pub fn boundary(
     ty: &str,
     rules: &[crate::refinement::Rule],
 ) -> Result<Result<Val, Val>, String> {
+    // A leading `~` marks decoded request text: each field of the interface
+    // is converted from text to its declared scalar type first (F22).
+    let (ty, text) = ty.strip_prefix('~').map_or((ty, false), |t| (t, true));
+    let value = match (&value, crate::refinement::rule_id(ty)) {
+        (Val::Map(fields), Some(id)) if text => {
+            let converted = |(k, v): (&String, &Val)| {
+                let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
+                let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
+                (k.clone(), parsed.filter(|p| *p != Val::Null).unwrap_or_else(|| v.clone()))
+            };
+            Val::Map(Shared::new(fields.iter().map(converted).collect()))
+        }
+        _ => value,
+    };
     let nullable = ty.ends_with('?');
     let checked = match crate::refinement::rule_id(ty) {
         Some(id) => rules[id].check(value.clone(), nullable, false, rules),

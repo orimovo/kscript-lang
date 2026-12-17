@@ -1,0 +1,239 @@
+//! F22: handlers and guards declare only what they use. The compiler supplies
+//! each parameter by its kind: the raw request, a provider type from an
+//! imported library, a validated body, path text or a model. The declared
+//! result picks the reply hook. Run on the VM and as a standalone program.
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+const HTTP: &str = r#"
+export interface Request { path: string, token: string }
+"#;
+
+const AUTH: &str = r#"import './http.kscript' as http
+export interface User { id: int, name: string }
+export fn provide(request: http.Request): User? {
+    if request.token == "ann" => return {id: 1, name: "ann"}
+    if request.token == "bob" => return {id: 2, name: "bob"}
+    return null
+}
+"#;
+
+const ROUTES: &str = r#"import './http.kscript' as http
+export interface State { path: string, url: string, token: string, body: map?, values: map, denied: int }
+export interface Redirect { location: string }
+export interface Context { path: string }
+export fn block(url: string, token: string, body: map?, values: map): State {
+    return {path: "", url: url, token: token, body: body, values: values, denied: 0}
+}
+export fn get(self: State, path: string): State => {path: path, url: self.url, token: self.token, body: self.body, values: self.values, denied: self.denied}
+export fn post(self: State, path: string): State => get(self, path)
+export fn matches(self: State): bool => self.path == self.url and self.denied == 0
+export fn request(self: State): http.Request => {path: self.path, token: self.token}
+export fn input(self: State): map? => self.body
+export fn param(self: State, name: string): string? => name in self.values ? self.values[name] : null
+export fn pathParam(self: State, name: string): string? => self.path->contains(":" + name) ? param(self, name) : null
+export fn reject(self: State, name: string): string => "reject " + name
+export fn unauthorized(self: State, name: string): string => "401 " + name
+export fn invalid(self: State, err: map): string => "422 " + err.path
+export fn guardCan(self: State, allowed: bool, failure: int = 403): State {
+    if allowed or not matches(self) { return self }
+    return {path: self.path, url: self.url, token: self.token, body: self.body, values: self.values, denied: failure}
+}
+export fn handle(self: State, value: string): string => value
+export fn handleRedirect(self: State, value: Redirect): string => "303 " + value.location
+export fn handleJson(self: State, value: any): string => "json"
+export fn finish(self: State): string => self.denied > 0 ? "denied {self.denied}" : "miss"
+export fn fail(self: State, err: map): string => "fail " + err.type
+"#;
+
+const APP: &str = r#"import './http.kscript' as http
+import './auth.kscript' as auth
+import './routes.kscript' as routes
+interface NewBook { title: string, pages: int }
+interface Book { id: int, title: string }
+fn raw(request: http.Request): string => "path " + request.path
+fn who(user: auth.User): string => "user " + user.name
+fn maybe(user: auth.User?): string => "maybe " + (user?.name ?? "-")
+fn store(user: auth.User, input: NewBook): string => user.name + " " + input.title + " " + input.pages->toString()
+fn page(page: int = 1): string => "page " + page->toString()
+fn show(id: int): Book => {id: id, title: "t"}
+fn all(): list => [{id: 1, title: "a"}]
+fn go(): routes.Redirect => {location: "/books/7"}
+fn text(): string => "plain"
+fn owns(user: auth.User): bool => user.name == "ann"
+fn edit(user: auth.User, id: int): string => "edit " + id->toString() + " by " + user.name
+fn serve(url: string, token: string, body: map?, values: map): string {
+    return routes(url, token, body, values) {
+        get("/raw", raw)
+        get("/who", who)
+        get("/maybe", maybe)
+        post("/books", store)
+        get("/page", page)
+        get("/books/:id", show)
+        get("/all", all)
+        get("/go", go)
+        get("/text", text)
+        post("/edit/:id", edit)->can(owns)
+    }
+}
+echo serve("/raw", "", null, {})
+echo serve("/who", "ann", null, {})
+echo serve("/who", "", null, {})
+echo serve("/maybe", "", null, {})
+echo serve("/maybe", "bob", null, {})
+echo serve("/books", "ann", {title: "Go", pages: 3}, {})
+echo serve("/books", "ann", {title: "Go"}, {})
+echo serve("/books", "ann", {title: "Go", pages: "x"}, {})
+echo serve("/books", "ann", {title: "Go", pages: "4"}, {})
+echo serve("/books", "ann", {title: "Go", pages: "007"}, {})
+echo serve("/books", "ann", null, {})
+echo serve("/books", "", {title: "Go", pages: 3}, {})
+echo serve("/page", "", null, {})
+echo serve("/page", "", null, {page: "4"})
+echo serve("/page", "", null, {page: "zz"})
+echo serve("/books/:id", "", null, {id: "7"})
+echo serve("/books/:id", "", null, {id: "q"})
+echo serve("/all", "", null, {})
+echo serve("/go", "", null, {})
+echo serve("/text", "", null, {})
+echo serve("/edit/:id", "ann", null, {id: "3"})
+echo serve("/edit/:id", "bob", null, {id: "3"})
+echo serve("/edit/:id", "", null, {id: "3"})"#;
+
+const EXPECTED: &str = "path /raw\nuser ann\n401 user\nmaybe -\nmaybe bob\nann Go 3\n422 pages\n422 pages\nann Go 4\n422 pages\n\
+reject body\n401 user\npage 1\npage 4\nreject page\njson\nreject id\n\
+json\n303 /books/7\nplain\nedit 3 by ann\ndenied 403\n401 user";
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-inject-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let p = Self(root);
+        p.put("http.kscript", HTTP);
+        p.put("auth.kscript", AUTH);
+        p.put("routes.kscript", ROUTES);
+        p
+    }
+    fn put(&self, path: &str, source: &str) {
+        fs::write(self.0.join(path), source).unwrap();
+    }
+    fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        let data = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        (output.status.code(), data)
+    }
+    fn ok(&self, args: &[&str]) -> Value {
+        let (code, mut data) = self.run(args);
+        assert_eq!(code, Some(0), "{data}");
+        data["result"].take()
+    }
+    fn reject(&self, source: &str, code: &str, offending: &str) {
+        self.put("main.test.kscript", source);
+        let (status, data) = self.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(3), "{data}");
+        let d = &data["diagnostics"][0];
+        assert_eq!(d["code"], code, "{data}");
+        let start = source.rfind(offending).unwrap();
+        assert_eq!(d["start"], start, "{data}");
+        assert_eq!(d["end"], start + offending.len(), "{data}");
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn parameters_are_supplied_by_kind_on_both_backends() {
+    let p = Project::new("parity");
+    p.put("main.test.kscript", APP);
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], EXPECTED);
+    let exe = format!("inject{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{EXPECTED}\n").as_bytes());
+}
+
+#[test]
+fn unsuppliable_and_old_parameters_are_compile_errors_with_spans() {
+    let p = Project::new("invalid");
+    let app = |handler: &str| {
+        format!(
+            "import './http.kscript' as http\nimport './auth.kscript' as auth\nimport './routes.kscript' as routes\ninterface NewBook {{ title: string }}\n{handler}\necho routes('/a', '', null, {{}}) {{ get('/a', show) }}"
+        )
+    };
+    // The older context shape is renamed, and the span covers the parameter.
+    p.reject(
+        &app("fn show(ctx: routes.Context): string => 'x'"),
+        "KS_RENAMED",
+        "ctx: routes.Context",
+    );
+    // A required scalar that no path segment or default can supply.
+    p.reject(
+        &app("fn show(count: int): string => 'x'"),
+        "KS_ROUTE_PARAM",
+        "show",
+    );
+    // A local type named like the provider's never reaches `provide`.
+    p.reject(
+        &app("interface User { id: int, name: string }\nfn show(user: User, a: NewBook, b: NewBook): string => 'x'"),
+        "KS_ROUTE_PARAM",
+        "show",
+    );
+    // The routes module must itself import the provider's library.
+    p.put(
+        "handlers.kscript",
+        "import './auth.kscript' as auth\nexport fn who(user: auth.User): string => 'x'",
+    );
+    p.reject(
+        "import './handlers.kscript' as handlers\nimport './routes.kscript' as routes\necho routes('/a', '', null, {}) { get('/a', handlers.who) }",
+        "KS_TYPE",
+        "handlers.who",
+    );
+    // Bad hooks.
+    let good = app("fn show(input: NewBook): string => 'x'");
+    for (from, to) in [
+        (
+            "export fn input(self: State): map?",
+            "export fn input(self: State): map",
+        ),
+        (
+            "export fn invalid(self: State, err: map): string",
+            "export fn invalid(self: State, err: map): int",
+        ),
+    ] {
+        p.put("routes.kscript", &ROUTES.replace(from, to));
+        p.reject(&good, "KS_SIGNATURE", "show");
+    }
+}

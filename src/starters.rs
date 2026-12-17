@@ -25,7 +25,7 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
     }
     let mut manifest: Value =
         serde_json::from_str(include_str!("../examples/starter/kscript.json")).unwrap();
-    let mut entry = "main.kscript";
+    let entry = "main.kscript";
     let mut files = Files::new();
     let catalogue;
     match kind {
@@ -61,7 +61,6 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
                 if catalogue.file("kscript-policy/kscript.json").is_ok() {
                     packages.push("policy");
                 }
-                entry = "app.kscript";
                 let web = if kind == "fullstack" {
                     "    routes(\"routes/web.kscript\")\n"
                 } else {
@@ -69,7 +68,7 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
                 };
                 files.extend([
                     (
-                        "app.kscript".into(),
+                        "main.kscript".into(),
                         include_str!("starters/api/app.kscript")
                             .replace("{{web}}", web)
                             .into(),
@@ -84,7 +83,6 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
                     ]);
                 }
                 files.push(template!("invoice.test.kscript", "api/blocks.test.kscript"));
-                readme = readme.replace("main.kscript", "app.kscript");
                 readme.push_str(include_str!("starters/api/blocks.md"));
             } else {
                 files.extend([

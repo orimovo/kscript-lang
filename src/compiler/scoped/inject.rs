@@ -1,0 +1,360 @@
+//! F22: the compiler supplies each handler or guard parameter by its kind.
+//! The raw request, a provider type from an imported library and a validated
+//! body come from block hooks and an application call, never from a function
+//! value the library holds. Host builds only.
+use super::*;
+use crate::syntax::Param;
+
+impl Compiler<'_, '_> {
+    /// The module that declares `ty` and exports `provide(request): ty?`.
+    /// The type is matched by declaration, never by its spelling, so a local
+    /// interface of the same name never reaches a library's provider.
+    pub(super) fn provider(&self, ty: &str) -> Option<usize> {
+        let id = rule_id(ty)?;
+        let decl = self.cx.declarations.get(id)?;
+        let module = (0..self.cx.type_ids.len())
+            .find(|&m| self.cx.type_ids[m].get(decl.name.as_str()) == Some(&id))?;
+        let f = self.cx.functions[*self.cx.names[module].get("provide")? - 1].1;
+        (f.export
+            && f.params.len() == 1
+            && self.cx.resolve(module, f.result.as_deref()?) == format!("#{id}?"))
+        .then_some(module)
+    }
+
+    pub(super) fn provided(&self, ty: &str) -> bool {
+        self.provider(ty).is_some()
+    }
+
+    /// The hook that answers a handler by its declared result: an exact
+    /// `handleX(self, value: T)`, else `handleJson` for data. Text and a
+    /// result of `handle`'s own type keep their older hooks.
+    pub(super) fn named_result(
+        &self,
+        c: &Contract,
+        actual: &str,
+        value: &str,
+        text: bool,
+    ) -> Result<Option<usize>> {
+        let hit = self.cx.names[c.owner].get("handle").copied();
+        let mut names: Vec<&str> = self.cx.names[c.owner]
+            .keys()
+            .copied()
+            .filter(|k| {
+                k.strip_prefix("handle")
+                    .is_some_and(|r| r.starts_with(|ch: char| ch.is_ascii_uppercase()))
+                    && *k != "handleText"
+            })
+            .collect();
+        names.sort_unstable();
+        let mut json = None;
+        for name in names {
+            let id = self.cx.names[c.owner][name];
+            let f = self.cx.functions[id - 1].1;
+            if !f.export || !receiver_hook(c.block, f) || f.params.len() != 2 {
+                continue;
+            }
+            if hit.is_some_and(|h| self.cx.functions[h - 1].1.result != f.result) {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    self.at,
+                    "A result hook must return the type of handle",
+                ));
+            }
+            if name == "handleJson" {
+                json = Some(id);
+            } else if self.cx.resolve(c.owner, &f.params[1].ty) == actual {
+                return Ok(Some(id));
+            }
+        }
+        Ok(json.filter(|_| !text && actual != value))
+    }
+
+    /// Whether a parameter is supplied by kind rather than named in the path.
+    pub(super) fn injected(&self, c: &Contract, owner: usize, p: &Param) -> bool {
+        let ty = self.cx.resolve(owner, &p.ty);
+        let base = ty.trim_end_matches('?');
+        let Some(id) = rule_id(base) else {
+            return false;
+        };
+        let rule = &self.cx.program.rules[id];
+        self.cx.type_ids[c.owner].get("Context") == Some(&id)
+            || self.provided(base)
+            || self.exported(c.owner, "request")
+                && self.cx.functions[self.cx.names[c.owner]["request"] - 1]
+                    .1
+                    .result
+                    .as_deref()
+                    .is_some_and(|r| self.cx.resolve(c.owner, r) == base)
+            || rule.base == "map"
+                && !rule.fields.is_empty()
+                && self.record_model(id).is_none()
+                && self.exported(c.owner, "input")
+    }
+
+    fn reject_tail(&mut self, c: &mut Contract, s: Site, first: usize, hook: usize, name: &str) {
+        if s.guarded {
+            self.emit(Op::Unguard);
+        }
+        if !s.loaded {
+            self.emit(Op::Load(s.slot));
+        }
+        self.clear_from(first);
+        let key = self.key(name);
+        self.emit(Op::String(key));
+        self.emit(Op::Call(hook, s.two));
+        c.exits.push(self.emit(Op::Jump(0)));
+    }
+
+    fn hidden(&self, p: &Param) -> Arg {
+        let at = self.at;
+        Arg {
+            label: Some(p.name.clone()),
+            start: at.0,
+            end: at.1,
+            value: Expr {
+                kind: E::Name(format!("#{}", p.name)),
+                start: at.0,
+                end: at.1,
+            },
+        }
+    }
+
+    /// Supply one parameter that is not text. `false` leaves it to the text
+    /// and model rules.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    pub(super) fn inject(
+        &mut self,
+        c: &mut Contract,
+        owner: usize,
+        p: &Param,
+        args: &mut Vec<Arg>,
+        s: Site,
+        first: usize,
+    ) -> Result<bool> {
+        let ty = self.cx.resolve(owner, &p.ty);
+        let base = ty.trim_end_matches('?');
+        let Some(id) = rule_id(base) else {
+            return Ok(false);
+        };
+        // The older `ctx: routes.Context` shape.
+        if self.cx.type_ids[c.owner].get("Context") == Some(&id) {
+            // Cover `ctx: routes.Context` whole, so the fix replaces it.
+            let end = self.cx.modules[owner]
+                .source
+                .get(p.end..)
+                .and_then(|rest| Some(p.end + rest[..rest.find([',', ')'])?].trim_end().len()))
+                .unwrap_or(p.end);
+            let mut e = err(
+                "KS_RENAMED",
+                (p.start, end),
+                "A handler no longer takes a context: ask for request: http.Request, or for the values themselves",
+            );
+            e["fix"] = "request: http.Request".into();
+            return Err(e);
+        }
+        let hidden = format!("#{}", p.name);
+        // The raw request.
+        if self.exported(c.owner, "request") {
+            let hook = self.fixed_hook(c, "request", 1)?;
+            let request = self.cx.resolve(
+                c.owner,
+                self.cx.functions[hook - 1].1.result.as_deref().unwrap(),
+            );
+            if base == request {
+                self.emit(Op::Load(s.slot));
+                self.emit(Op::Call(hook, s.one));
+                let slot = self.declare(&hidden, ty, false)?;
+                self.emit(Op::Store(slot));
+                args.push(self.hidden(p));
+                return Ok(true);
+            }
+        }
+        if let Some(module) = self.provider(base) {
+            self.provide(c, owner, p, module, args, s, first)?;
+            return Ok(true);
+        }
+        let rule = &self.cx.program.rules[id];
+        if rule.base == "map"
+            && !rule.fields.is_empty()
+            && self.record_model(id).is_none()
+            && self.exported(c.owner, "input")
+        {
+            self.body(c, p, &ty, args, s, first)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn provide(
+        &mut self,
+        c: &mut Contract,
+        owner: usize,
+        p: &Param,
+        module: usize,
+        args: &mut Vec<Arg>,
+        s: Site,
+        first: usize,
+    ) -> Result<()> {
+        let ty = self.cx.resolve(owner, &p.ty);
+        let base = ty.trim_end_matches('?').to_owned();
+        let at = self.at;
+        let node = |kind| Expr {
+            kind,
+            start: at.0,
+            end: at.1,
+        };
+        // The routes module must import the provider's library itself.
+        let alias = self.cx.modules[self.module]
+            .imports
+            .iter()
+            .find(|(_, o)| **o == module)
+            .map(|(a, _)| a.clone())
+            .ok_or_else(|| err("KS_TYPE", at, "Import the library that provides this type"))?;
+        let request = self.fixed_hook(c, "request", 1)?;
+        let unauthorized = if self.exported(c.owner, "unauthorized") {
+            "unauthorized"
+        } else {
+            "reject"
+        };
+        let denied = self.fixed_hook(c, unauthorized, 2)?;
+        if self.cx.functions[denied - 1].1.result != self.cx.functions[s.hit - 1].1.result {
+            return Err(err("KS_SIGNATURE", at, "Invalid block hook"));
+        }
+        let shared = c
+            .shared
+            .iter()
+            .find(|(n, r, _)| n == &p.name && r == &base)
+            .map(|s| s.2);
+        let reuse = shared.map(|sh| {
+            self.emit(Op::Load(sh));
+            self.emit(Op::KeepValue(0))
+        });
+        let nullable = ty.ends_with('?') || p.optional && p.default.is_none();
+        let hidden = format!("#{}", p.name);
+        let slot = self.declare(&hidden, ty.clone(), false)?;
+        let source = format!("#{}:request", p.name);
+        let rq = self.declare(
+            &source,
+            self.cx.resolve(
+                c.owner,
+                self.cx.functions[request - 1].1.result.as_deref().unwrap(),
+            ),
+            false,
+        )?;
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Call(request, s.one));
+        self.emit(Op::Store(rq));
+        let call = node(E::Call(
+            Box::new(node(E::Property(
+                Box::new(node(E::Name(alias))),
+                "provide".into(),
+                false,
+                at.0,
+            ))),
+            vec![Arg {
+                label: None,
+                start: at.0,
+                end: at.1,
+                value: node(E::Name(source)),
+            }],
+        ));
+        self.expr(&call)?;
+        self.at = at;
+        let present = self.emit(Op::KeepValue(0));
+        if nullable {
+            self.emit(Op::Null);
+        } else {
+            self.reject_tail(c, s, first, denied, &p.name);
+        }
+        self.patch(present);
+        if let Some(reuse) = reuse {
+            self.patch(reuse);
+        }
+        self.emit(Op::Store(slot));
+        if let Some(sh) = shared {
+            self.emit(Op::Load(slot));
+            self.emit(Op::Store(sh));
+        }
+        args.push(self.hidden(p));
+        Ok(())
+    }
+
+    /// A validated request body. Absent or undecodable input rejects. A value
+    /// that fails the declared type reaches `invalid`, which reports the
+    /// path and expected type only.
+    fn body(
+        &mut self,
+        c: &mut Contract,
+        p: &Param,
+        ty: &str,
+        args: &mut Vec<Arg>,
+        s: Site,
+        first: usize,
+    ) -> Result<()> {
+        let at = self.at;
+        if !s.loaded {
+            return Err(err(
+                "KS_ROUTE_PARAM",
+                at,
+                "A guard cannot read the request body",
+            ));
+        }
+        if self
+            .scopes
+            .iter()
+            .any(|scope| scope.keys().any(|k| k.starts_with("#body:")))
+        {
+            return Err(err(
+                "KS_ROUTE_PARAM",
+                at,
+                "A handler binds at most one request body",
+            ));
+        }
+        let input = self.fixed_hook(c, "input", 1)?;
+        let reject = self.fixed_hook(c, "reject", 2)?;
+        let invalid = self.fixed_hook(c, "invalid", 2)?;
+        let result = &self.cx.functions[s.hit - 1].1.result;
+        if self.cx.resolve(
+            c.owner,
+            self.cx.functions[input - 1].1.result.as_deref().unwrap(),
+        ) != "map?"
+            || &self.cx.functions[reject - 1].1.result != result
+            || &self.cx.functions[invalid - 1].1.result != result
+            || self.cx.functions[invalid - 1].1.params[1].ty != "map"
+        {
+            return Err(err("KS_SIGNATURE", at, "Invalid block hook"));
+        }
+        let base = ty.trim_end_matches('?');
+        let hidden = format!("#{}", p.name);
+        let slot = self.declare(&hidden, base.to_owned(), false)?;
+        let errslot = self.declare(&format!("#body:{}", p.name), "map".into(), false)?;
+        let guard = self.emit(Op::Guard(0));
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Call(input, s.one));
+        let have = self.emit(Op::KeepValue(0));
+        self.emit(Op::Unguard);
+        self.reject_tail(c, s, first, reject, "body");
+        self.patch(have);
+        // `~` converts decoded request text to the declared field types.
+        let key = self.key(&format!("~{base}"));
+        let boundary = self.emit(Op::Boundary(key));
+        self.spans[boundary] = at;
+        self.emit(Op::Unguard);
+        let ok = self.emit(Op::Jump(0));
+        self.patch(guard);
+        self.emit(Op::Store(errslot));
+        if s.guarded {
+            self.emit(Op::Unguard);
+        }
+        self.emit(Op::Load(errslot));
+        self.clear_from(first);
+        self.emit(Op::Call(invalid, s.two));
+        c.exits.push(self.emit(Op::Jump(0)));
+        self.patch(ok);
+        self.emit(Op::Store(slot));
+        args.push(self.hidden(p));
+        Ok(())
+    }
+}

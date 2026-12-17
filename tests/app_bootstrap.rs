@@ -77,7 +77,7 @@ impl Project {
         p.put("routes/web.kscript", WEB);
         p.put("routes/api.kscript", API);
         p.put("app/policies.kscript", "export const level: int = 1\n");
-        p.put("app.kscript", APP);
+        p.put("main.kscript", APP);
         p.want("/");
         p
     }
@@ -112,13 +112,13 @@ impl Project {
 
     // The first diagnostic has this code, in this file, covering `offending`.
     fn reject(&self, source: &str, code: &str, offending: &str) {
-        self.put("app.kscript", source);
-        let (status, data) = self.run(&["check", "app.kscript"]);
+        self.put("main.kscript", source);
+        let (status, data) = self.run(&["check", "main.kscript"]);
         assert_eq!(status, Some(3), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], code, "{data}");
         assert!(
-            d["file"].as_str().unwrap().ends_with("app.kscript"),
+            d["file"].as_str().unwrap().ends_with("main.kscript"),
             "{data}"
         );
         let start = source.rfind(offending).unwrap();
@@ -145,27 +145,27 @@ fn route_files_join_one_program_block_on_both_backends() {
     ] {
         p.want(path);
         assert_eq!(
-            p.output(&["run", "app.kscript"]),
+            p.output(&["run", "main.kscript"]),
             format!("{expected}\n{names}"),
             "{path}"
         );
     }
     // The file's group guard comes from the entry and denies its routes.
     p.put(
-        "app.kscript",
+        "main.kscript",
         &APP.replace("ctx->endsWith(\"books\")", "false"),
     );
     p.want("/api/books");
     assert_eq!(
-        p.output(&["run", "app.kscript"]),
+        p.output(&["run", "main.kscript"]),
         format!("denied 403\n{names}")
     );
-    // With no file argument, `app.kscript` is the entry (developer CLI).
+    // With no file argument, `main.kscript` is the entry (developer CLI).
     if cfg!(feature = "host") {
         assert_eq!(p.output(&["run"]), format!("denied 403\n{names}"));
     }
     let exe = format!("server{}", std::env::consts::EXE_SUFFIX);
-    let (code, data) = p.run(&["build", "app.kscript", "--out", &exe]);
+    let (code, data) = p.run(&["build", "main.kscript", "--out", &exe]);
     assert_eq!(code, Some(0), "{data}");
     let out = Command::new(p.0.join(&exe))
         .current_dir(&p.0)
@@ -174,7 +174,7 @@ fn route_files_join_one_program_block_on_both_backends() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, format!("denied 403\n{names}\n").as_bytes());
     // The lock covers every listed file.
-    let (code, data) = p.run(&["lock", "app.kscript"]);
+    let (code, data) = p.run(&["lock", "main.kscript"]);
     assert_eq!(code, Some(0), "{data}");
     let lock = fs::read_to_string(p.0.join("kscript.lock")).unwrap();
     for file in [
@@ -233,16 +233,16 @@ fn app_listings_are_checked() {
     // Route names are program-wide: a duplicate across files fails.
     p.put("routes/open.kscript", &WEB.replace("\"/\"", "\"/other\""));
     let (_, data) = {
-        p.put("app.kscript", &app(&format!("{web}\n{open}")));
-        p.run(&["check", "app.kscript"])
+        p.put("main.kscript", &app(&format!("{web}\n{open}")));
+        p.run(&["check", "main.kscript"])
     };
     assert_eq!(data["diagnostics"][0]["code"], "KS_DUPLICATE", "{data}");
     // A routes file is not an ordinary module: importing it is refused.
     p.put(
-        "app.kscript",
+        "main.kscript",
         "import \"./routes/web.kscript\" as web\necho 1\n",
     );
-    let (_, data) = p.run(&["check", "app.kscript"]);
+    let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_MODULE_BODY", "{data}");
     // Test modules stay out of applications, as for imports.
     p.put("routes/web.test.kscript", WEB);
@@ -250,15 +250,15 @@ fn app_listings_are_checked() {
     p.reject(&app(&format!("    {listing}")), "KS_TEST_ONLY", listing);
     // A nested block never reuses the top-level listing by position.
     p.put(
-        "app.kscript",
+        "main.kscript",
         &format!("{}fn later(): bool {{\n    return app {{\n        routes(\"none.kscript\")\n    }}\n}}\n", app(web)),
     );
-    let (_, data) = p.run(&["check", "app.kscript"]);
+    let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_IMPORT", "{data}");
     // One block per routes file.
     p.put("routes/two.kscript", &format!("{WEB}routes {{\n}}\n"));
-    p.put("app.kscript", &app("    routes(\"routes/two.kscript\")"));
-    let (_, data) = p.run(&["check", "app.kscript"]);
+    p.put("main.kscript", &app("    routes(\"routes/two.kscript\")"));
+    let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_MODULE_BODY", "{data}");
     #[cfg(unix)]
     {
@@ -328,8 +328,8 @@ fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
         .replace("\"home \" + ctx", "net.ping() + \" \" + ctx"),
     );
     let app = "app {\n    routes(\"routes/web.kscript\")\n}\n";
-    p.put("app.kscript", app);
-    assert_eq!(p.output(&["run", "app.kscript"]), "net /");
+    p.put("main.kscript", app);
+    assert_eq!(p.output(&["run", "main.kscript"]), "net /");
     p.put(
         "routes/helper.kscript",
         "import \"acme/net\" as net\nexport fn name(): string => net.ping()\n",
@@ -342,14 +342,14 @@ fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
         )
         .replace("\"home \" + ctx", "helper.name() + \" \" + ctx"),
     );
-    let (_, data) = p.run(&["check", "app.kscript"]);
+    let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
     // Listing the helper as a policies file does not make it application code.
     p.put(
-        "app.kscript",
+        "main.kscript",
         "app {\n    routes(\"routes/web.kscript\")\n    policies(\"routes/helper.kscript\")\n}\n",
     );
-    let (_, data) = p.run(&["check", "app.kscript"]);
+    let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
 }
 
@@ -388,10 +388,10 @@ fn a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards() {
         "import \"../routes/web.kscript\" as web\nexport fn through(): string => web.pinged()\n",
     );
     p.put(
-        "app.kscript",
+        "main.kscript",
         "app {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\")\n}\n",
     );
-    let (_, data) = p.run(&["check", "app.kscript"]);
+    let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_APP", "{data}");
     // A guard label on a policies listing guards nothing, so it is refused.
     p.put(
@@ -399,9 +399,9 @@ fn a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards() {
         "export fn allowed(): bool => true\n",
     );
     p.put(
-        "app.kscript",
+        "main.kscript",
         "app {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\", use: allowed)\n}\n",
     );
-    let (_, data) = p.run(&["check", "app.kscript"]);
+    let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_APP", "{data}");
 }
