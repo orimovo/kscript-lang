@@ -352,3 +352,56 @@ fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
     let (_, data) = p.run(&["check", "app.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
 }
+
+#[test]
+fn a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards() {
+    let p = Project::new("borrow");
+    let net = p.0.join("net");
+    fs::create_dir_all(net.join("src")).unwrap();
+    fs::write(
+        net.join("kscript.json"),
+        r#"{"schemaVersion":1,"kind":"library","name":"acme/net","version":"1.0.0","exports":{".":"src/index.kscript"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        net.join("src/index.kscript"),
+        "export fn ping(): string => \"net\"\n",
+    )
+    .unwrap();
+    p.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/net":{"path":"net","service":true}}}"#,
+    );
+    p.put(
+        "routes/web.kscript",
+        &WEB.replace(
+            "import \"../lib.kscript\" as routes\n",
+            "import \"../lib.kscript\" as routes\nimport \"acme/net\" as net\n",
+        )
+        .replace(
+            "fn home",
+            "export fn pinged(): string => net.ping()\nfn home",
+        ),
+    );
+    p.put(
+        "app/policies.kscript",
+        "import \"../routes/web.kscript\" as web\nexport fn through(): string => web.pinged()\n",
+    );
+    p.put(
+        "app.kscript",
+        "app {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\")\n}\n",
+    );
+    let (_, data) = p.run(&["check", "app.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_APP", "{data}");
+    // A guard label on a policies listing guards nothing, so it is refused.
+    p.put(
+        "app/policies.kscript",
+        "export fn allowed(): bool => true\n",
+    );
+    p.put(
+        "app.kscript",
+        "app {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\", use: allowed)\n}\n",
+    );
+    let (_, data) = p.run(&["check", "app.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_APP", "{data}");
+}

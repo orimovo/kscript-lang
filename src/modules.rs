@@ -1050,6 +1050,9 @@ struct Graph<'a> {
     // may hold one top-level block.
     #[cfg(feature = "host")]
     part: bool,
+    // Listed routes files: only the application and other routes files import them.
+    #[cfg(feature = "host")]
+    routes: BTreeSet<usize>,
 }
 
 impl<'a> Graph<'a> {
@@ -1069,6 +1072,8 @@ impl<'a> Graph<'a> {
             budget: MAX_BYTES,
             #[cfg(feature = "host")]
             part: false,
+            #[cfg(feature = "host")]
+            routes: BTreeSet::new(),
         }
     }
 
@@ -1316,6 +1321,12 @@ impl<'a> Graph<'a> {
                     // The file system may fold more than ASCII case, so also
                     // check the name the imported file has on disk.
                     test_only(&path, &self.modules[target].path).map_err(here)?;
+                    // Application rights never reach a listed routes file's
+                    // callers, so a policies file cannot borrow them.
+                    #[cfg(feature = "host")]
+                    if !part && self.routes.contains(&target) {
+                        return Err(here(error("KS_APP", "Invalid app block")));
+                    }
                     if !targets.insert(target) {
                         return Err(duplicate());
                     }
@@ -1418,8 +1429,12 @@ impl<'a> Graph<'a> {
             self.modules[id].listed.push((spec.clone(), alias.clone()));
             imports.insert(alias, target);
             if !routes {
+                if child.args.len() > 1 {
+                    return Err(here(bad()));
+                }
                 continue;
             }
+            self.routes.insert(target);
             // The file's one block: its children move into the entry's block.
             let module = &mut self.modules[target];
             let block = module.stmts.iter().position(|s| {
