@@ -34,6 +34,10 @@ impl Grants {
         NAMES.into_iter().filter(|n| self.has(n)).collect()
     }
 
+    pub(crate) fn listens(self) -> bool {
+        self.has("listen")
+    }
+
     pub(crate) fn any(self) -> bool {
         self.0 != 0
     }
