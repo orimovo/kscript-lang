@@ -249,13 +249,58 @@ Book->where(id: id)->update(days: plan)
 | Security | The response body never echoes `err.message` by default. Fatal codes such as `KS_GRANT` stay fatal |
 | Acceptance | `?? throw NotFound` answers 404. An uncaught `KS_DIV_ZERO` still stops the worker, as [fatal failures](language.md#fatal-failures) require |
 
+### F12 · Route index (decision needed)
+
+```kscript
+routes {
+    get("/books/:id", show)->name(bookPage)
+    group("/admin") { get("/books", manage)->name(adminBooks) }
+}
+
+fn card(book: Book): string => "<a href=\"{routes.url(bookPage, id: book.id)}\">{book.title}</a>"
+```
+
+**Open.** The question is where the name → path index lives, how the editor reads it offline, and how names are checked at compile time.
+
+**C# evidence** (`~/Orimovo/kscript` at `401e96c2`, read-only):
+
+| Aspect | C# behaviour | Source |
+| --- | --- | --- |
+| Name | Quoted text, `name: 'people.page'`. A `Group` or `Routes` name prefixes it | `docs/http.md` "Named routes" |
+| Index | Built at runtime from the route files when the app loads. Names must be unique | `KScript.Http/Routing.cs` `Url` |
+| Unknown name | Runtime `Argument` error with "did you mean" | `Routing.cs:510` |
+| Editor | Completion re-parses the project's route files syntactically (`http.routes` setting or `routes`, `api`, `routes/web`, `routes/api`) and collects `name` attributes. No code runs. No diagnostic for an unknown name | `KScript.Language/Features/RouteCompletions.cs`, `AcceptedValues.cs:179` |
+
+**Native constraint.** A routes block is a [selection](language.md#blocks-with-children): per request it stops at the first match and skips later children. Running the block cannot build a full table, so `url()` needs a table built from source.
+
+| Option | Index lives in | Editor reads it | Compile-time check | Cost |
+| --- | --- | --- | --- | --- |
+| **A · Program index (recommended)** | The compiler's linked module graph. A link pass (like `link_builders`) collects every `->name(x)` with its literal path and group prefixes across the entry's graph | The LSP already links each granted entry's graph offline ([workspace](../src/lsp/workspace.rs)). The same pass runs there. No library code runs | Unknown name `KS_NAME`, duplicate name `KS_DUPLICATE`, missing path parameter `KS_ROUTE_PARAM` (shared with F4), each with a span | One link pass, one modifier hook, one synthesised enum. No file format |
+| B · Generated file | A `routes.index` file written by `kscript check` or build | Editor reads the file | Only after regeneration. Stale between edits | New file format, staleness, generated file in Git or ignored |
+| C · Editor scan (C# port) | Nowhere. Runtime table in the library | LSP scans route blocks for `->name("...")` text | None. Runtime error only | Small, but a second, editor-only model. Breaks "one semantic model" ([docs/llm.md](llm.md)) |
+
+**Recommendation: A.**
+
+| Aspect | Detail |
+| --- | --- |
+| Library hooks | `modifyName(self: S, name: RouteName): S` opts a block into `->name(x)`. `url(name: RouteName, …): string` is the generator. `RouteName` is a compiler-supplied enum, as F7 supplies `FieldType`. A library without `modifyName` gets no index |
+| Names | Bare camelCase words, members of `RouteName`, so [contextual enum members](language.md#contextual-enum-members) give completion and checks. A group can prefix with `group("/admin", name: admin)` → `admin.books` (follow-up, not in the first cut) |
+| Scope | Program-wide: one index per entry graph, so a view module imported by the routes module can still name a route. Two entries keep separate indexes |
+| Paths | `->name` requires a literal path and literal group prefixes. A computed path reports `KS_ROUTE_NAME` (proposed) |
+| `url` lowering | With a literal name, the compiler checks named arguments against the path's `:params` and lowers to `url(pattern, values)`. Extra named values become the query string, as in C#. Values are percent-encoded by the library |
+| Agents and docs | `kscript describe` lists the index (name, method, pattern, params) for [agent tools](llm.md) |
+| Security | The index is data from source. No library code runs during check or in the editor. `url` builds a relative path only and never takes a host, so it cannot create an open redirect |
+| Acceptance | `url(bookPage, id: 7)` gives `/books/7` on the VM and standalone. Unknown name, duplicate name and missing `id` each fail at compile time with a span. Offline LSP test: completion after `routes.url(` lists `bookPage` and `adminBooks` from another module, with no network and no library execution |
+
+**Decision needed:** A, B or C. Under A, also confirm bare-word names (`bookPage`) rather than C#'s dotted text (`'people.page'`).
+
 ### F10 to F13
 
 | ID | Sketch | Status and decision needed |
 | --- | --- | --- |
 | F10 | `sql.migration v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | Experiment, library only. Acceptance: `migrate`, `verify` and `rollback` results match the list form |
 | F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Open. The editor must not run library code. Either the library exports a declarative SQL template or the compiler owns a query IR. Decide after F8 |
-| F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
+| F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Decision below in [F12 · Route index](#f12--route-index-decision-needed) |
 | F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
 
 ## 4. Delivery order
