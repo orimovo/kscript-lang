@@ -1,7 +1,7 @@
 //! Scoped calls lower to direct calls and branches. Declared methods
 //! are separate bodies attached to the completed interface value.
 use super::*;
-use crate::syntax::Child;
+use crate::syntax::{Child, FIELD_TYPE};
 #[cfg(feature = "host")]
 mod inject;
 
@@ -322,7 +322,13 @@ impl Compiler<'_, '_> {
                     };
                     let typed = self.cx.functions[id - 1].1.typed_field();
                     let ty = if typed {
-                        self.field_type(kind, *type_start, child.args.first())?
+                        self.field_type(owner, kind, *type_start, child)?
+                    } else if let Some(flag) = child.modifiers.first() {
+                        return Err(err(
+                            "KS_ARGUMENT",
+                            (flag.start, flag.end),
+                            "This block field takes no flags",
+                        ));
                     } else if let Some(arg) = child.args.first() {
                         return Err(err(
                             "KS_SIGNATURE",
@@ -344,7 +350,13 @@ impl Compiler<'_, '_> {
                     self.bind_call(owner, id, &fields, Some((&contract.state, alias)))?;
                 } else if let Some(method) = &child.method {
                     methods.insert(child.name.as_str());
-                    if cfg!(feature = "host") && self.exported(owner, "member") {
+                    // A method the library names (`requiredX` or `optionalX`) stays a
+                    // block method. Any other method is an open member.
+                    let named = ["required", "optional"].iter().any(|prefix| {
+                        hook_name(prefix, &child.name, self.at)
+                            .is_ok_and(|hook| self.exported(owner, &hook))
+                    });
+                    if cfg!(feature = "host") && self.exported(owner, "member") && !named {
                         // An open method set: the compiler lifts each method
                         // to a module function. The library sees only the name.
                         let id = self.fixed_hook(&contract, "member", 2)?;
@@ -419,7 +431,8 @@ impl Compiler<'_, '_> {
 
     /// Describe a typed block field as data: `{name, nullable, refinement,
     /// default}`. The default must be a literal of the field type.
-    fn field_type(&self, kind: &str, start: usize, default: Option<&Arg>) -> Result<Expr> {
+    fn field_type(&self, owner: usize, kind: &str, start: usize, child: &Child) -> Result<Expr> {
+        let default = child.args.first();
         let at = (start, start + kind.len());
         let resolved = self.cx.checked_type(self.module, kind, at)?;
         let nullable = kind.ends_with('?');
@@ -447,12 +460,34 @@ impl Compiler<'_, '_> {
             .underlying(&resolved)
             .trim_end_matches('?')
             .to_owned();
-        Ok(expr(E::Map(vec![
+        let mut fields = vec![
             ("name".into(), expr(E::Str(base))),
             ("nullable".into(), expr(E::Bool(nullable))),
             ("refinement".into(), expr(refinement)),
             ("default".into(), value),
-        ])))
+        ];
+        // A flag is an optional `bool` member the library's FieldType declares.
+        let declared = self
+            .cx
+            .lookup(owner, FIELD_TYPE)
+            .map(|id| self.cx.declarations[id]);
+        for flag in &child.modifiers {
+            let at = (flag.start, flag.end);
+            let known = declared.is_some_and(|d| {
+                d.optional.contains(&flag.name)
+                    && d.members
+                        .iter()
+                        .any(|(n, t)| *n == flag.name && t == "bool")
+            });
+            if !known {
+                return Err(err("KS_ARGUMENT", at, "Unknown field flag"));
+            }
+            if fields.iter().any(|(name, _)| *name == flag.name) {
+                return Err(err("KS_DUPLICATE", at, "Duplicate field flag"));
+            }
+            fields.push((flag.name.clone(), expr(E::Bool(true))));
+        }
+        Ok(expr(E::Map(fields)))
     }
 
     fn fixed_hook(&self, c: &Contract, name: &str, count: usize) -> Result<usize> {
@@ -1340,7 +1375,9 @@ impl Compiler<'_, '_> {
         let (scope, qualifier, name): (Vec<usize>, Option<&str>, &String) = match &check.kind {
             E::Name(n) if !local(n) => (listed().collect(), None, n),
             E::Property(m, n, false, _) => match &m.kind {
-                E::Name(model) if !local(model) => (listed().collect(), Some(model.as_str()), n),
+                // A script-level `model Book` is a local binding here, so the
+                // name alone does not rule out the policy.
+                E::Name(model) => (listed().collect(), Some(model.as_str()), n),
                 E::Property(a, model, false, _) => match &a.kind {
                     E::Name(alias) if !local(alias) => match imports.get(alias) {
                         Some(&module) => (vec![module], Some(model.as_str()), n),
@@ -1352,11 +1389,11 @@ impl Compiler<'_, '_> {
             },
             _ => return Ok(None),
         };
-        let Some((owner, id)) = handler.and_then(|h| self.declared_function(h)) else {
-            return Ok(None);
-        };
+        let declared = handler.and_then(|h| self.declared_function(h));
         let mut found: Vec<(usize, String, Vec<String>)> = vec![];
-        for p in self.cx.functions[id - 1].1.params.iter().skip(lead) {
+        let params = declared.map_or(&[][..], |(_, id)| &self.cx.functions[id - 1].1.params[..]);
+        let owner = declared.map_or(self.module, |(owner, _)| owner);
+        for p in params.iter().skip(lead) {
             let model = p.ty.trim_end_matches('?').rsplit('.').next().unwrap_or("");
             if qualifier.is_some_and(|q| q != model) {
                 continue;
@@ -1379,6 +1416,35 @@ impl Compiler<'_, '_> {
                     && !found.iter().any(|(fm, fk, _)| *fm == m && *fk == key)
                 {
                     found.push((m, key.clone(), types));
+                }
+            }
+        }
+        // `Model.name` also names an ability when the handler binds no model
+        // (a hand-written path): the policy's own parameters decide the binding.
+        if found.is_empty()
+            && let Some(model) = qualifier
+            && !params
+                .iter()
+                .skip(lead)
+                .any(|p| p.ty.trim_end_matches('?').rsplit('.').next() == Some(model))
+        {
+            let key = format!("{model}.{name}");
+            for &m in &scope {
+                if let Some(&ability) = self.cx.names[m].get(key.as_str()) {
+                    let f = self.cx.functions[ability - 1].1;
+                    if f.export && !found.iter().any(|(fm, _, _)| *fm == m) {
+                        // Only the policy's own model counts as covered.
+                        let types = f
+                            .params
+                            .iter()
+                            .skip(1)
+                            .filter(|a| {
+                                a.ty.trim_end_matches('?').rsplit('.').next() == Some(model)
+                            })
+                            .map(|a| self.cx.resolve(m, &a.ty))
+                            .collect();
+                        found.push((m, key.clone(), types));
+                    }
                 }
             }
         }
