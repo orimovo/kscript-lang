@@ -1,15 +1,13 @@
 """Smoke-test and link-check a deployed documentation site.
 
-  KSCRIPT_DOCS_DOMAIN=docs.example.org python3 -B tools/docs_smoke.py
+  python3 -B tools/docs_smoke.py --base https://docs.example.org [--build SHA]
 
-The only input is the domain, read from the environment. It fails with a code
-when the variable is missing or invalid and makes no request first. Tests may
-pass `--base http://127.0.0.1:PORT`. Plain HTTP is accepted for loopback only.
+The base URL is the only input. It fails with a code when the URL is not
+HTTPS (plain HTTP is accepted for loopback only) and makes no request first.
 """
 import argparse
 from html.parser import HTMLParser
 import json
-import os
 import re
 import sys
 from urllib.error import HTTPError, URLError
@@ -45,18 +43,13 @@ class Straight(HTTPRedirectHandler):
         return None
 
 
-def base_from(environ, explicit=None):
-    if explicit:
-        parts = urlsplit(explicit)
-        if parts.scheme not in {"http", "https"} or (parts.scheme == "http" and parts.hostname not in {"127.0.0.1", "::1", "localhost"}):
-            raise Failure("KS_DOCS_SMOKE_BASE")
-        return f"{parts.scheme}://{parts.netloc}"
-    domain = environ.get("KSCRIPT_DOCS_DOMAIN", "")
-    if not domain:
-        raise Failure("KS_DOCS_ENV_MISSING")
-    if len(domain) > 253 or not all(LABEL.fullmatch(p) for p in domain.split(".")) or "." not in domain:
-        raise Failure("KS_DOCS_ENV_INVALID")
-    return f"https://{domain}"
+def base_from(explicit):
+    parts = urlsplit(explicit or "")
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password \
+            or parts.path not in {"", "/"} or parts.query or parts.fragment \
+            or (parts.scheme == "http" and parts.hostname not in {"127.0.0.1", "::1", "localhost"}):
+        raise Failure("KS_DOCS_SMOKE_BASE")
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 def get(opener, url):
@@ -71,7 +64,7 @@ def get(opener, url):
         raise Failure("KS_DOCS_SMOKE_UNREACHABLE")
 
 
-def smoke(base, fetch=None, environ=None):
+def smoke(base, fetch=None, build=""):
     opener = build_opener(Straight)
     fetch = fetch or (lambda path: get(opener, base + path))
     for path in ("/", "/docs/", "/404.html", "/docs/assets/search.json", "/docs/versions.json"):
@@ -86,7 +79,6 @@ def smoke(base, fetch=None, environ=None):
     if not isinstance(entries, list) or not entries:
         raise Failure("KS_DOCS_SMOKE_SEARCH")
     # The image that answers is the one just deployed.
-    build = environ.get("KSCRIPT_DOCS_BUILD", "") if environ is not None else ""
     if build:
         status, body, _ = fetch("/build-id.txt")
         if status != 200 or body.decode("utf-8", "replace").strip() != build:
@@ -132,13 +124,14 @@ def links(base, fetch=None):
     return len(seen)
 
 
-def main(argv, environ, out=sys.stdout):
+def main(argv, out=sys.stdout):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", help="Loopback or HTTPS base URL, for tests")
+    parser.add_argument("--base", required=True, help="HTTPS base URL, or http for loopback")
+    parser.add_argument("--build", default="", help="The commit the image was built from")
     args = parser.parse_args(argv)
     try:
-        base = base_from(environ, args.base)
-        smoke(base, environ=environ)
+        base = base_from(args.base)
+        smoke(base, build=args.build)
         count = links(base)
     except Failure as error:
         print(json.dumps({"diagnostics": [{"code": error.code}], "schemaVersion": 1}), file=sys.stderr)
@@ -148,4 +141,4 @@ def main(argv, environ, out=sys.stdout):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:], dict(os.environ)))
+    sys.exit(main(sys.argv[1:]))

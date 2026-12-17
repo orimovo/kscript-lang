@@ -147,7 +147,7 @@ Design records (`roadmap`, `contradictions`, `elegant-blocks`, `docs-parity`, `p
 | Pull request, merge group | The site, with its tests and link check. The drift tests run in `ci.yml` | Nothing |
 | Push to main | Latest site at `/docs/` | An artifact |
 | Release tag `vX.Y.Z` | Latest site plus a frozen `/docs/X.Y.Z/` and `versions.json` | An artifact |
-| `DOCS_DEPLOY` variable is `true` on a tag | — | ⛔ stub with no target, host or credentials |
+| Push to main | Builds and read-only tests the nginx image. Pushes nothing | Nothing |
 
 Each release set uses that tag's CLI and pinned catalogue. The version picker reads `versions.json`, carried forward from the last pushed artifact. An archived copy lists only the versions that existed when it was built. The build is skipped, with a notice, while the pinned catalogue has no `kscript/docs`.
 
@@ -166,7 +166,7 @@ Each release set uses that tag's CLI and pinned catalogue. The version picker re
 | 9 | Reference pages come only from code. Nothing generated is committed | ✅ |
 | 10 | Drift checks fail CI on a stale name, code block or signature | ✅ `tests/docs_drift.rs` |
 | 11 | `docs.yml` rebuilds on a release tag and on main, with one set per release | ✅ build and artifact |
-| 12 | Staging deploys automatically, production by reviewed promotion of the same image, destination only from variables | ✅ `docs-staging`, `docs-production`, `tools/docs_deploy.py`. ⛔ Not run against a real host. The user provisions the environments, secrets and registry. See [site/README.md](../site/README.md#deploy) |
+| 12 | The site deploys with `kscript deploy ENV` and an environment config, no variables or CI secrets | ✅ `kscript/server` plan from `site/deploy/examples`, `tools/test_docs_environments.py`. ⛔ Not run against a real host. You provide the environment files, SSH identity, registry and receiver. See [site/README.md](../site/README.md#deploy) |
 | 13 | Frozen `/docs/X.Y.Z/` sets are restored from release assets, never rebuilt | ✅ `tools/docs_archive.py`, `--archives`, digest in `versions.json` |
 
 ## Documented differences

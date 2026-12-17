@@ -2,3 +2,7 @@
 __pycache__/
 *.vsix
 .deleg8r/
+
+# The real docs deploy destination. Only site/deploy/examples is committed.
+/site/deploy/*
+!/site/deploy/examples/

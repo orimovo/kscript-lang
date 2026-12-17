@@ -1,0 +1,15 @@
+// Copy to `site/deploy/environments/production.kscript` (untracked) and replace every
+// value. Nothing real is committed. The image digest comes from your own
+// `docker push`. Secrets are not here: the SSH identity and known hosts are
+// files under /etc/kscript/ssh/production/ on the machine that runs the deploy.
+import "kscript/server" as environment
+
+environment {
+    name: "production",
+    host: "docs-production.example.invalid",
+    user: "docs",
+    folder: "/srv/docs-production",
+    image: "registry.example.invalid/team/docs@sha256:" + "0"->repeat(64),
+    sitePort: 8080,
+    health: "/"
+}

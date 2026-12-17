@@ -31,7 +31,7 @@ The site and the developer CLI render the same chapters and reference with the s
 
 ## Package and host
 
-The [documentation workflow](../.github/workflows/docs.yml) builds pull requests and merge groups without uploading. A push to main, and a release tag `vX.Y.Z`, uploads a `kscript-docs-<ref>` artifact holding the static web root. A tag also stages an independent copy under `docs/X.Y.Z/`. The artifact of the latest push supplies `docs/versions.json`, so the version picker lists every earlier release. The deploy job is off unless the repository variable `DOCS_DEPLOY` is `true`, and it has no target, credentials or host until a reviewed change adds them.
+The [documentation workflow](../.github/workflows/docs.yml) builds pull requests and merge groups without uploading. A push to main, and a release tag `vX.Y.Z`, uploads a `kscript-docs-<ref>` artifact holding the static web root. A tag also stages an independent copy under `docs/X.Y.Z/`. The artifact of the latest push supplies `docs/versions.json`, so the version picker lists every earlier release. The `image` job builds and tests the nginx image on a push. It pushes nothing and holds no secret.
 
 Before changing kscript.orimovo.co.uk, test on a staging host with the artifact mounted at the web root.
 
@@ -41,32 +41,36 @@ Before changing kscript.orimovo.co.uk, test on a staging host with the artifact 
 
 ## Deploy
 
-The site ships as one read-only nginx image: the verified web root, the frozen `/docs/X.Y.Z/` sets and `404.html`. [kscript/docs-site](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-docs-site) plans the deploy over [kscript/server](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-server). [environments.kscript](environments.kscript) holds only `staging` and `production`, which inherits staging with `parent:`. It names no host.
+The site ships as one read-only nginx image: the verified web root, the frozen `/docs/X.Y.Z/` sets and `404.html`. It is deployed with `kscript deploy ENV` and the [kscript/server](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-server) provider, like any other KScript site. The destination is the environment config, so there are no variables, no GitHub environments and no secrets in this repository or its workflow. [deploy/examples](deploy/examples) holds `staging` and `production` with `.invalid` placeholders. Your real files are untracked (`.gitignore` keeps `site/deploy/` empty except `examples/`).
 
-| Variable | Holds | Where it lives |
+```sh
+# once, with a developer CLI that has the catalogue
+cd site/deploy && mkdir environments
+cp examples/staging.kscript environments/        # then replace every value
+kscript lib add kscript/server
+kscript deploy --env staging --plan              # review: no variables, one executable (ssh)
+kscript deploy --lock
+
+# each release: build and push the image yourself, then put its digest in the file
+kscript deploy --env staging --exec "$(command -v ssh)"
+python3 -B ../../tools/docs_smoke.py --base https://YOUR-STAGING-DOMAIN --build "$(git rev-parse HEAD)"
+# production: same with environments/production.kscript and its own key
+```
+
+| What | Where | Committed |
 | --- | --- | --- |
-| `KSCRIPT_DOCS_HOST` | Web host DNS name | environment variable `docs-staging`, `docs-production` |
-| `KSCRIPT_DOCS_USER` | Non-root SSH account | environment variable |
-| `KSCRIPT_DOCS_FOLDER` | Absolute project folder | environment variable |
-| `KSCRIPT_DOCS_DOMAIN` | Public domain for the smoke test | environment variable |
-| `KSCRIPT_DOCS_REGISTRY`, `KSCRIPT_DOCS_IMAGE` | Where the image lives. Both environments use the same pair | environment variable |
-| `KSCRIPT_DOCS_DIGEST` | `sha256:` of the pushed image | set by the workflow |
+| Host, user, folder, image digest | `site/deploy/environments/ENV.kscript` | no |
+| SSH identity and known hosts | `/etc/kscript/ssh/ENV/` on the machine that deploys | no, never inline |
+| Registry push login | your own `docker login` | no |
+| Registry pull login, approved digests, receiver policy | on the host (`/etc/kscript/docker`, `/etc/kscript/server.json`) | no |
 
-A missing, empty or invalid variable stops with `KS_DOCS_ENV_MISSING` or `KS_DOCS_ENV_INVALID` before any connection, and there is no default host. Plans, `site/deploy/*.lock` and logs hold the names only.
+A malformed host, user, folder or digest, or a missing file, fails before any connection (a `Deployment` diagnostic or no target). A placeholder that is well formed, such as the all-zero example digest, plans but is refused by the receiver, which approves digests by hand. `--plan` never contacts the host. The command lock covers your environment files, so review it before `--exec`.
 
-Destination values print in Actions step headers when they are variables. In a public repository store `KSCRIPT_DOCS_HOST`, `_USER`, `_FOLDER` and `_DOMAIN` as environment secrets instead, which the workflow reads first.
-
-Restrict `docs-staging` and `docs-production` to `main` and protected `v*` tags, add a tag ruleset and disable self-review. A tag run uses the tagged workflow file.
-
-Secrets (GitHub environment secrets): `DOCS_SSH_KEY`, `DOCS_SSH_KNOWN_HOSTS` and, for `docs-staging`, `DOCS_REGISTRY_TOKEN`. Also set the variable `DOCS_REGISTRY_USERNAME` and the repository variable `DOCS_DEPLOY` to `true` to switch the jobs on.
-
-Flow, on a push to main or a release tag:
+Flow:
 
 1. `site` builds the web root, restores earlier releases from their archives and, on a tag, packs `kscript-docs-X.Y.Z.tar.gz`.
 2. `release-archive` attaches that archive to the release. An existing asset is never replaced. `versions.json` records its SHA-256, and a later build fails if the digest differs.
-3. `docs-staging` builds the image, runs it read-only as UID 65532, smoke tests it, pushes it, deploys it and runs `tools/docs_smoke.py` against the domain.
-4. `docs-production` waits for the reviewers of the `docs-production` environment, then deploys the **same digest** and runs the same checks.
+3. `image` builds the image from that web root and smoke tests it read-only as UID 65532. It is not pushed.
+4. You push and deploy as above. Approve each new digest on the receiver first.
 
-Run the pieces locally with `python3 -B tools/docs_deploy.py plan --env staging`, `python3 -B tools/docs_smoke.py --base http://127.0.0.1:8080` and `python3 -B tools/test_docs_deploy.py`. After the catalogue pin moves to a release that contains `kscript/docs-site`, refresh `site/deploy/` with `KSCRIPT_LIBRARIES_ROOT=<kscript-libraries checkout> python3 -B tools/docs_deploy.py refresh` and review the diff.
-
-The receiver on the host approves each image digest exactly (see [kscript/server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md)). Approve each new digest there before the deploy, or the receiver refuses it.
+Run the pieces locally with `python3 -B tools/docs_smoke.py --base http://127.0.0.1:8080`, `python3 -B tools/test_docs_pack.py` and `python3 -B tools/test_docs_environments.py`.
