@@ -601,9 +601,9 @@ routes { get("/books/:book", show) }
 | Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
 | Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
 
-### F14 B · Component blocks (phase 2)
+### F14 B · Component blocks (phases 2 and 3a)
 
-**Decided 17 December (user); phase 2 prototyped, `host` builds only.** State fields and members, with no `ctx`. The `html` view and the live lowering are phase 3.
+**Decided 17 December (user); phases 2 and 3a prototyped, `host` builds only.** State fields, members and a checked `html` view, with no `ctx`. Dispatch, rendering and the live lowering are not built (see Not yet).
 
 ```text
 import "kscript/live" as component
@@ -630,8 +630,9 @@ let next = Counter.increment(row)        // Counter, count + 1
 | Actions | `Counter.Action` is an enum with one member per `fn`. A typo is `KS_ENUM` |
 | Names | A member name must be lower camelCase and not `Patch` or `Action` (`KS_DUPLICATE`) |
 | Literals only | The `KS_FIELD` check reads returned record literals. A patch built elsewhere is still merged field by field, so an extra key never reaches the state |
-| Limits | A field typed `T?` cannot be set back to `null` by a patch, because an absent key and `null` read the same. Return the whole field through a method that takes it as input |
-| Not yet | The `html` fence child (`{field}`, `on={method}`) and the lowering to the F14 A `live(...) { on(...) }` arms (phase 3), editor completion (phase 4) |
+| Null | A patch that **names** a key wins, even `{note: null}` for a `T?` field. A key it leaves out keeps the old value. `{count: null}` for a required field fails closed at run time (`KS_TYPE`) |
+| `html` view | A fenced ```` ```html ```` child of the block. Every `{field}` must be a field (`KS_NAME`), every `on={method}` a method, and the unsafe sites in the table below are `KS_VIEW`, all with the span of the reference in the file. The library receives `view(self, source: string, refs: list)`: the markup as data and one map per reference (`name`, `path`, `start`, `end` relative to the source, `kind` text, attribute or handler, `attribute`). It decides how to render and escape |
+| Not yet | Dispatching a posted action to a member with typed inputs, rendering, the lowering to the F14 A `live(...) { on(...) }` arms, the `kscript/live` library side (a library has one `block` hook, so components need their own package) and editor completion. Open questions are with the parent session |
 
 **View reference checker.** `src/views.rs` checks the references of a fenced html view. The component view and a `view Name(...) { … }` declaration share it: `views::check(source, base, slots, handlers)` returns every `{name}` or `{name.field}` in order with a byte span, or the first rejection.
 
