@@ -34,6 +34,7 @@ macro_rules! needs_released_catalogue {
         }
     };
 }
+#[allow(unused_imports)]
 pub(crate) use needs_released_catalogue;
 
 /// Copies a catalogue package into `dest`. The reviewed host adapters exist

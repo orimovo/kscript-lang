@@ -503,6 +503,7 @@ mod protocol {
     fn launch_never_grants_file_access() {
         let mut client = Client::start("import \"kscript/io\" as io\necho io.readText('secret')\n");
         let root = client.file.parent().unwrap();
+        crate::support::needs_released_catalogue!();
         crate::support::adapter("io", &root.join("io"));
         fs::write(
             root.join("kscript.json"),

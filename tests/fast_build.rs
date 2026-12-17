@@ -245,6 +245,7 @@ fn copy_requires_explicit_grants() {
 #[test]
 fn approved_adapter_still_needs_grants() {
     let project = Project::new("import 'kscript/io' as io\necho io.readText('name')");
+    support::needs_released_catalogue!();
     support::adapter("io", &project.0.join("io"));
     project.write(
         "kscript.json",
