@@ -1,4 +1,5 @@
-//! `routes.url(bookPage, id: 7)` for a library with a program index (F12).
+//! `routes.url(bookPage, id: 7)` and `ctx->redirect(bookPage, id: 7)` for a
+//! library with a program index (F12).
 //! Labels that are not parameters become the final `values: map` argument.
 //! For a literal name, every `:param` segment of its index entry must be given.
 use super::*;
@@ -15,7 +16,10 @@ impl Compiler<'_, '_> {
         let Some(kind) = crate::modules::index::contract(module) else {
             return Ok(None);
         };
-        if f.params.first().is_none_or(|p| p.ty != kind)
+        // A `self` method such as `ctx->redirect(bookPage, id: 7)` takes the
+        // name after its receiver.
+        let at = usize::from(f.params.first().is_some_and(|p| p.name == "self"));
+        if f.params.get(at).is_none_or(|p| p.ty != kind)
             || f.params
                 .last()
                 .is_none_or(|p| p.name != "values" || p.ty != "map")
@@ -51,7 +55,7 @@ impl Compiler<'_, '_> {
                 end: at.1,
             });
         }
-        let first = &f.params[0].name;
+        let first = &f.params[at].name;
         let word = kept
             .iter()
             .find(|a| a.label.as_ref().is_none_or(|l| l == first));
