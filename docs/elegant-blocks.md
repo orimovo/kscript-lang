@@ -601,6 +601,36 @@ routes { get("/books/:book", show) }
 | Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
 | Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
 
+### F16 B · Policy blocks
+
+**Decided 17 December (user); phase 1 prototyped.** The block is naming and resolution on top of the F16 abilities, not a new runtime.
+
+```text
+import "kscript/policy" as policy
+
+policy Book(strict: true) {
+    fn update(ctx: routes.Context, book: Book): bool => book.owner == currentUser(ctx).id
+    fn remove(ctx: routes.Context, book: Book): bool => currentUser(ctx).admin
+}
+
+routes { put("/:book", save)->can(update) }   // resolves to Book.update
+```
+
+| Rule | Detail |
+| --- | --- |
+| Open method set | A library that exports `member(self: S, name: string): S` takes any `fn` child. The compiler lifts each to the exported function `Book.update` (a name no source can spell) and passes the library only the name. Under F5 a library cannot call a function value, so none is passed |
+| No binding | The block names a model and binds nothing, so `policy Book` beside `model Book` is fine. An imported module may hold it (a listed `policies(...)` file) |
+| `->can(update)` | Resolves in the policy of a model the **handler binds**: a handler parameter whose type is `Book` and an ability whose own `Book` parameter is the same declaration. The policy is searched in the **module itself and its listed `policies(...)` files** only. A direct import never gains a guard's name: a policy in an imported module cannot replace a local `owns` guard (security review, fixed). To use a policy from an import, name it: `->can(policies.Book.update)`. The policy wins over a plain function of the same name in those places. Two matching policies report `KS_ARGUMENT`: write `->can(Book.update)`. A missing name keeps `KS_ARGUMENT` |
+| Same type only | A policy of another model that happens to share the name never applies: the parameter types must resolve to the same declaration |
+| `strict: true` | Opt in, off by default. A route whose handler binds `Book` must carry one of its abilities (`->can(update)`, `->can(Book.update)` or `->can(policies.Book.update)`), or the compiler reports `KS_POLICY`. Strictness belongs to the **resolved model**, program-wide: a same-named model elsewhere is not affected, and a routes module that never imports the policy is still checked. A plain guard or none is refused. Group `use:` guards do not count |
+| Names | `policy Book` needs a capitalised model name. A lowercase name in an imported module is `KS_MODULE_BODY` |
+| Build | `host` builds only, like F17. The production CLI size is unchanged (2,091,016 bytes) |
+| Not yet | Group-level abilities, editor completion of `->can(` (phase 4), `component` (F14 B) |
+
+Evidence: `tests/policy_block.rs` (VM and standalone parity, qualified and ambiguous names, duplicate ability, a library without `member`, strict, a listed policies file serving a listed routes file, an imported policy that cannot replace a local guard, strict across modules by model identity, lowercase names).
+
+**Security review (independent, executed).** Fixed with regressions: an imported module's policy could replace a local guard function of the same name (policies now come from the module and its listed `policies(...)` files only); `strict` was keyed by model name, so a same-named model satisfied it, and it applied only where the routes module imported the policy (now keyed by resolved type, program-wide); a lowercase `policy note` in an imported module was accepted and ignored (now `KS_MODULE_BODY`). Held: lifted names cannot be spelled or called from source, no new grants (policy files stay libraries), listed policy functions are not callable from routes files, no import-time code from a block in an imported module, duplicate abilities are `KS_DUPLICATE`, the production build behaves as before. Not run: group guards, standalone builds beyond the parity test, local variables shadowing an import alias.
+
 ### F16 · Guards and policies
 
 Laravel has Gates (closures by ability name), Policies (a class per model with `update(User, Post)`) and `can` middleware with implicit binding.
