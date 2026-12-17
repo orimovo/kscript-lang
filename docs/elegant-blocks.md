@@ -178,10 +178,11 @@ routes {
 
 | Aspect | Detail |
 | --- | --- |
-| Status | Function values are **agreed** (contradiction row 2, implemented in PR #4, open). Passing them to `group` and `modifyUse` is the experiment |
-| Maps onto | `group(self: Scope, prefix: string, use: fn(Context): bool)` and `modifyUse`. A guard runs only for a matching route, so `/health` never opens the identity store |
-| Editor | Signature help shows the function type. Passing a `bool` reports `KS_ARGUMENT` with a quick fix that wraps it in `fn(ctx) =>` |
-| Security | PR #4 records a known limit: a generic library `apply(f)` fails to lock with `KS_GRANT` once the app creates a function value that uses a granted library. Guards calling `kscript/auth` hit this. Resolve it before the library ships, without widening grants |
+| Status | **Implemented** (compiler lowering, `kscript/routes` 0.3.0). Decision 17 December: the application calls the guard, as for handler references. Options considered: creator authority (weakens a tested grant rule) and a manifest callback delegation (schema change) |
+| Maps onto | A `guardUse(self: Scope, allowed: bool, failure = 403)` hook. `group(prefix, use: check, failure: …)` and `->use(check, failure: …)` lower to `if matches(s) { s = guardUse(s, check(context(s)), …) }` in the application. A guard runs only for a matching route, so `/health` never opens the identity store |
+| Editor | Completion offers `use()`, `use:` and the guard's options. Signature help shows `check: function`. Passing a `bool` reports `KS_ARGUMENT`. The `fn(ctx) =>` quick fix is not implemented yet |
+| Security | The `KS_GRANT` limit stays for a generic library `apply(f)`: any library `Apply` needs every function value's delegations (fails closed). Guards avoid it because the library never holds or calls the function. The library still decides whether a rejection blocks the handler, as before F5. Independent review: no authority gain. A group parameter that shadows a guard label is rejected |
+| Deviation | The middleware `Guard` record stays the decision type. A function guard carries its failure status on the hook (`failure:`), not in a record, because a library cannot call the function |
 | Acceptance | A rejected guard answers its failure status and skips the handler. An unmatched path never calls the guard (count calls in a fixture). A guard calling an ungranted adapter fails at lock time |
 
 ### F6 · Catchable typed boundary
@@ -408,7 +409,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | `kscript-sql`, `kscript-migration` | New `kscript/migration` package (prototyped). `kscript/sql` keeps `statement`, `query` and `migration(...)`, and gains `dialect()` | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
 | `kscript-web` | `Response` builders stay. `rule` lists are deprecated after F6 | C |
-| `kscript-middleware` | `Guard` becomes `fn(Context): bool` plus a failure status. `pipeline` and `group` are deprecated | C |
+| `kscript-middleware` | Function guards pass to routes with a `failure:` status (F5). `pipeline` and `group` are deprecated | C |
 | `kscript-orm` | `model` block with `field(type: FieldType)`, then F8 query verbs | D |
 | `examples/fullstack`, `notebook`, `browser-auth` | Replace `router.table`, enum and `ctx.name` ladders with a routes block | B |
 | `examples/route-groups` | Lazy guards replace the eager `version` gate | C |
