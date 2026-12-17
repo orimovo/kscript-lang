@@ -221,7 +221,8 @@ fn fault(
 
 /// A bounded full-match regex subset (ASCII pattern, linear time, no
 /// backtracking): literals, `.`, `[...]`, `[^...]`, `\d \w \s`, escaped
-/// punctuation, groups, `|`, `* + ?` and `{m,n}`. `^` and `$` are rejected.
+/// punctuation, groups, `|`, `* + ?` and `{m,n}`. A leading `^` and a trailing
+/// `$` are accepted and ignored, since a match is always whole.
 /// Limits: 256 pattern bytes, 512 instructions, repeats up to 100, nesting 16,
 /// input 64K bytes. A class is a 128-bit set plus one flag for non-ASCII.
 pub mod pattern {
@@ -437,9 +438,19 @@ pub mod pattern {
     }
 
     pub fn compile(pattern: &str) -> Result<Prog, ()> {
-        let s = pattern.as_bytes();
+        let mut s = pattern.as_bytes();
         if s.len() > 256 || !pattern.is_ascii() {
             return Err(());
+        }
+        // The match is always whole, so a leading `^` and a trailing
+        // unescaped `$` change nothing. Anywhere else they are errors.
+        if let [b'^', rest @ ..] = s {
+            s = rest;
+        }
+        if let [rest @ .., b'$'] = s
+            && rest.iter().rev().take_while(|&&c| c == b'\\').count() % 2 == 0
+        {
+            s = rest;
         }
         let mut p = P {
             s,

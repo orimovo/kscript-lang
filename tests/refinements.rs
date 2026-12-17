@@ -649,7 +649,17 @@ fn escaped_punctuation_in_classes_is_literal_and_anchors_are_rejected() {
     Script::new(&format!("{deny}echo safe(\"a\\\\b\")")).parity(Ok("a\\b"));
     Script::new(&format!("{deny}echo safe(\"a.b\")")).parity(Err("KS_REFINEMENT"));
     Script::new(&format!("{deny}echo safe(\"a/b\")")).parity(Err("KS_REFINEMENT"));
-    for bad in ["'^a'", "'a$'"] {
+    // A leading ^ and a trailing $ are no-ops: the match is always whole.
+    let anchored =
+        "type Slug with [string] { pattern: '^[a-z0-9_]+$' }\nfn slug(v: string): Slug => v\n";
+    Script::new(&format!("{anchored}echo slug(\"ab_1\")")).parity(Ok("ab_1"));
+    Script::new(&format!("{anchored}echo slug(\"ab-1\")")).parity(Err("KS_REFINEMENT"));
+    let money = "type Tag with [string] { pattern: 'a\\$' }\nfn tag(v: string): Tag => v\n";
+    Script::new(&format!("{money}echo tag(\"a$\")")).parity(Ok("a$"));
+    Script::new(&format!("{money}echo tag(\"a\")")).parity(Err("KS_REFINEMENT"));
+    for bad in [
+        "'a^b'", "'a$b'", "'(^a)'", "'(a$)'", "'a|^b'", "'^^a'", "'a$$'",
+    ] {
         Script::new(&format!("type A with [string] {{ pattern: {bad} }}"))
             .invalid_literal("main.test.kscript", bad);
     }
