@@ -183,9 +183,12 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
     }
     let stmts = syntax::parse_source(source, test)?;
     if let Some(stmt) = stmts.iter().find(|s| matches!(s.kind, S::Import { .. })) {
-        return Err(
-            json!({"code":"KS_IMPORT","message":"Imports are disabled for isolated sources","start":stmt.start,"end":stmt.end}),
-        );
+        return Err(syntax::diagnostic_at(
+            "KS_IMPORT",
+            "Imports are disabled for isolated sources",
+            stmt.start,
+            stmt.end,
+        ));
     }
     Ok(Module {
         path: if test {
@@ -1282,6 +1285,7 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
 /// An exported named block is a zero-argument factory. Use the same qualified
 /// result as an explicit function returning the imported builder's interface.
 pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
+    link_builders(graph)?;
     let results: Vec<_> = graph
         .iter()
         .map(|module| {
@@ -1321,6 +1325,185 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A top-level named block whose library has the builder contract
+/// `block(name: string, parent: map)` can list its steps as children:
+/// `environment local(default) { run(as: site) }`. Rewrite it to the
+/// equivalent private builder, `fn build(state: S) => state->run(as: site)`,
+/// so discovery, inheritance and planning stay unchanged.
+fn link_builders(graph: &mut [Module]) -> Result<()> {
+    let Some((entry, libraries)) = graph.split_first_mut() else {
+        return Ok(());
+    };
+    for stmt in &mut entry.stmts {
+        if let Some(function) = listed_builder(stmt, &entry.imports, libraries)? {
+            stmt.kind = S::Fn(function);
+        }
+    }
+    Ok(())
+}
+
+/// The block interface of a library whose `block` is exactly
+/// `block(name: string, parent: map)`.
+fn builder_contract(module: &Module) -> Option<&str> {
+    let required = |p: &syntax::Param, name: &str, ty: &str| {
+        p.name == name && p.ty == ty && p.default.is_none() && !p.optional
+    };
+    module.stmts.iter().find_map(|stmt| match &stmt.kind {
+        S::Fn(f)
+            if f.export
+                && f.name == "block"
+                && matches!(&f.params[..], [n, p]
+                    if required(n, "name", "string") && required(p, "parent", "map")) =>
+        {
+            f.result.as_deref()
+        }
+        _ => None,
+    })
+}
+
+/// Rewrite `let name = alias(name, ...) { ... }` when the alias imports a
+/// builder library. Every other statement is left alone.
+fn listed_builder(
+    stmt: &Stmt,
+    imports: &BTreeMap<String, usize>,
+    libraries: &[Module],
+) -> Result<Option<syntax::Function>> {
+    use syntax::{Arg, Builder, E, Function, Param};
+    let S::Bind {
+        mode,
+        name,
+        ty: None,
+        value,
+    } = &stmt.kind
+    else {
+        return Ok(None);
+    };
+    let E::Scope(target, args, children) = &value.kind else {
+        return Ok(None);
+    };
+    let E::Name(alias) = &target.kind else {
+        return Ok(None);
+    };
+    if mode != "let" || args.first().and_then(Arg::implicit_name) != Some(name) {
+        return Ok(None);
+    }
+    // The entry module is index 0 and never a library.
+    let Some(result) = imports
+        .get(alias)
+        .and_then(|&owner| libraries.get(owner.checked_sub(1)?))
+        .and_then(builder_contract)
+    else {
+        return Ok(None);
+    };
+    let (default, parent) = builder_header(&args[1..])?;
+    let state = "#state";
+    let chain = builder_steps(children, state, value.start, value.end)?;
+    let ty = if result.contains('.') {
+        result.to_owned()
+    } else {
+        format!("{alias}.{result}")
+    };
+    Ok(Some(Function {
+        builder: Some(Builder {
+            alias: alias.clone(),
+            name: name.clone(),
+            default,
+            parent,
+        }),
+        name: format!("#{alias}:{name}"),
+        export: false,
+        params: vec![Param {
+            name: state.to_owned(),
+            ty: ty.clone(),
+            optional: false,
+            default: None,
+            group: None,
+            start: target.start,
+            end: target.end,
+        }],
+        result: Some(ty),
+        body: vec![Stmt {
+            start: value.start,
+            end: value.end,
+            kind: S::Return(Some(chain)),
+        }],
+    }))
+}
+
+/// Accept `default` and `extends: name`, each at most once.
+fn builder_header(args: &[syntax::Arg]) -> Result<(bool, Option<String>)> {
+    use syntax::E;
+    let mut default = false;
+    let mut parent = None;
+    for arg in args {
+        match (arg.label.as_deref(), &arg.value.kind) {
+            (None, E::Name(word)) if word == "default" && !default => default = true,
+            (Some("extends"), E::Name(base)) if parent.is_none() => {
+                parent = Some(base.clone());
+            }
+            _ => {
+                return Err(syntax::diagnostic_at(
+                    "KS_SYNTAX",
+                    "Expected default or extends: name once",
+                    arg.start,
+                    arg.end,
+                ));
+            }
+        }
+    }
+    Ok((default, parent))
+}
+
+/// Chain plain call steps onto the state: `state->a(...)->b(...)`.
+fn builder_steps(
+    children: &[syntax::Child],
+    state: &str,
+    start: usize,
+    end: usize,
+) -> Result<syntax::Expr> {
+    use syntax::{E, Expr};
+    if children.len() > syntax::LIMIT {
+        return Err(syntax::diagnostic_at(
+            "KS_SYNTAX",
+            "Expression chain exceeds nesting limit",
+            start,
+            end,
+        ));
+    }
+    let mut chain = Expr {
+        kind: E::Name(state.to_owned()),
+        start,
+        end: start,
+    };
+    for child in children {
+        let plain = child.property.is_none()
+            && child.method.is_none()
+            && child.children.is_none()
+            && child.body.is_none()
+            && child.modifiers.is_empty();
+        if !plain {
+            return Err(syntax::diagnostic_at(
+                "KS_SYNTAX",
+                "A builder step is a call such as run(as: site)",
+                child.start,
+                child.end,
+            ));
+        }
+        let call = E::Method(
+            Box::new(chain),
+            child.name.clone(),
+            child.args.clone(),
+            child.start,
+        );
+        chain = Expr {
+            kind: call,
+            start: child.start,
+            end: child.end,
+        };
+    }
+    Ok(chain)
 }
 
 pub(crate) fn digest(data: &str) -> String {

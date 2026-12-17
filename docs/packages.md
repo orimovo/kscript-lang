@@ -317,11 +317,13 @@ Use a development CLI with host support and a matching catalogue. Copy [main.ksc
 import "kscript/run" as environment
 
 environment local(default) {
-    fn build(setup: Setup) => setup->run(as: script, entry: "main.kscript")->provide([mailpit])
+    run(as: script, entry: "main.kscript")
+    provide([mailpit])
 }
 
 environment test(extends: local) {
-    fn build(setup: Setup) => setup->without([mailpit])->run(entry: "checks.kscript")
+    without([mailpit])
+    run(entry: "checks.kscript")
 }
 ```
 

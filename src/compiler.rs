@@ -22,7 +22,7 @@ mod scoped;
 use exceptions::Exit;
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
-    json!({"code":code,"message":message,"start":span.0,"end":span.1})
+    crate::syntax::diagnostic_at(code, message, span.0, span.1)
 }
 fn span(e: &Expr) -> Span {
     (e.start, e.end)

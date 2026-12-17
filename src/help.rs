@@ -222,9 +222,10 @@ Generators never install dependencies or grant permissions."#
         "emit-rust" => "kscript emit-rust FILE [--locked]",
         "bytecode" => "kscript bytecode FILE [--locked]",
         _ => {
-            return Err(
-                json!({"code":"KS_USAGE","message":"Unknown help topic. Run kscript --help to list commands."}),
-            );
+            return Err(crate::diagnostic(
+                "KS_USAGE",
+                "Unknown help topic. Run kscript --help to list commands.",
+            ));
         }
     })
 }

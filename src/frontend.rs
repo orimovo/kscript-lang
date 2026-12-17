@@ -108,7 +108,7 @@ struct Token<'a> {
     span: Range<usize>,
 }
 fn error(code: &str, token: &Token, message: &str) -> Value {
-    json!({"code":code,"message":message,"start":token.span.start,"end":token.span.end})
+    crate::syntax::diagnostic_at(code, message, token.span.start, token.span.end)
 }
 fn lex(source: &str) -> Result<Vec<Token<'_>>, Value> {
     let mut result = vec![];
@@ -136,9 +136,12 @@ fn lex(source: &str) -> Result<Vec<Token<'_>>, Value> {
                 }
             }
             if !closed {
-                return Err(
-                    json!({"code":"KS_STRING","message":"Unclosed string","start":start,"end":source.len()}),
-                );
+                return Err(crate::syntax::diagnostic_at(
+                    "KS_STRING",
+                    "Unclosed string",
+                    start,
+                    source.len(),
+                ));
             }
         }
         let end = chars.peek().map_or(source.len(), |(pos, _)| *pos);
@@ -383,9 +386,10 @@ impl Call {
             || value("to") != Some("destination")
             || value("overwrite") == Some("true")
         {
-            return Err(
-                json!({"code":"KS_UNSUPPORTED","message":"Only copy to the destination grant without overwrite is executable"}),
-            );
+            return Err(crate::diagnostic(
+                "KS_UNSUPPORTED",
+                "Only copy to the destination grant without overwrite is executable",
+            ));
         }
         Ok(crate::backend::Copy {
             recursive: value("recursive") == Some("true"),

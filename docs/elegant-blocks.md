@@ -50,7 +50,7 @@ Counts come from `grep` over the three largest examples: [fullstack](https://git
 | R8 | Providers are string constants with side maps | No per-provider completion or checks | `provide([mailpit], images: {mailpit: pin})` |
 | R9 | Arrays and unions of user types are unsupported ([public types](language.md#public-library-types)) | `fn rules(): list` and `rows: list` lose completion and checks | `browser-auth` `rules()` |
 
-R7, R8 and the duration change are library-only. R1, R3, R4, R6 and R9 need compiler work. R2 is in flight. R5 is the largest and stays open.
+R8 and the duration change are library-only. R7 needed a small compiler lowering, because CLI discovery reads named builders (see F1). R1, R3, R4, R6 and R9 need compiler work. R2 is in flight. R5 is the largest and stays open.
 
 ## 3. Proposed features
 
@@ -58,7 +58,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 
 | ID | Feature | Status | Kind | Fixes |
 | --- | --- | --- | --- | --- |
-| F1 | `kscript/run` accepts children | experiment | library | R7 |
+| F1 | Named builders accept children | experiment, prototyped | compiler lowering | R7 |
 | F2 | Typed provider values and duration intervals | experiment | library | R8 |
 | F3 | Handler result by static type (`handleText` / `handle`) | experiment | compiler hook | R1 |
 | F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
@@ -76,29 +76,31 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 
 ### F1 · Children for `kscript/run`
 
+**Prototyped (experiment).** Steps listed in a top-level named block lower to the existing named builder. `kscript/run` needs no change.
+
 ```kscript
 import "kscript/run" as environment
 
 environment local(default) {
-    run(as: site, port: 8080, reload)
-    provide(mailpit)
-    steps(before: [["record", "starting site"]])
+    run(as: script, entry: "main.kscript")
+    provide([mailpit])
 }
 
 environment test(extends: local) {
-    without(mailpit)
+    without([mailpit])
     run(entry: "checks.kscript")
 }
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Maps onto | [Blocks with children](language.md#blocks-with-children). `run`, `provide`, `without`, `env`, `check` and `steps` already take `self: Setup`. Change `block(name, parent)` to `block(name: string, default?: bool, extends: Setup? = null)` and drop `build` |
-| Editor | Child completion and signature help already come from `self` exports. `fn build` disappears from the snippets |
-| Security | Unchanged. Building a setup is pure. Discovery, `--plan`, the command lock and grants stay as in [named environments](packages.md#named-run-environments) |
-| Open point | Children evaluate every target eagerly. A named builder runs only the selected chain. Measure planning time and confirm that no host effect is possible |
-| Experiment | Add children to `kscript/run` beside `build` in one prerelease. Port [examples/run](../examples/run/environments.kscript) and [managed](../examples/run/managed/environments.kscript) |
-| Acceptance | `kscript run --plan`, `--env test --plan` and the command lock JSON are byte-identical before and after on the VM and standalone. A child naming an unknown parent fails as today |
+| Why not library-only | CLI discovery, `default`, `extends` and lazy parent evaluation all read the [named builder](language.md#named-builders) (`fn build`). A plain children block is a `let` binding that the registry rejects |
+| Lowering | After imports resolve, a top-level `alias name(default, extends: x) { step(...) … }` becomes `fn build(state: S) => state->step(...)->…`. This happens only when the imported library's `block` is exactly `block(name: string, parent: map)`. The pass is [`link_builders`](../src/modules.rs). Only the selected chain runs, as before |
+| Limits | At most 48 steps, the parser's chain limit (`KS_SYNTAX`). Steps are calls only, with no body, children or `->` modifiers. The header takes `default` and `extends:` once each. Keep `fn build` for local bindings, or move shared values into a top-level function |
+| Editor | Steps are ordinary method calls, so their diagnostics and signatures match the `fn build` form. A malformed step stops the LSP workspace graph, as other link errors do. Showing a diagnostic there instead is a follow-up |
+| Security | Unchanged. The lowering produces the same AST as a hand-written builder. Discovery, `--plan`, the command lock and grants stay as in [named environments](packages.md#named-run-environments) |
+| Evidence | The builder unit tests and the `run_environment_children_plan_like_builders` command test compare `--list`, both `--plan` outputs and the lock registry. Both forms are identical. Both examples in [examples/run](../examples/run/environments.kscript) are ported. `--list`, `--plan`, `--env test` and `--env mail` plans and lock registries match the old form byte for byte (macOS, VM path) |
+| Not yet checked | The standalone build path. `reload` as a bare flag (`run` declares `reload: bool?`, so the examples keep `reload: true`) |
 
 ### F2 · Typed providers and durations
 
@@ -257,7 +259,7 @@ Book->where(id: id)->update(days: plan)
 
 | Phase | Roadmap milestone | Work | Depends on | Exit evidence |
 | --- | --- | --- | --- | --- |
-| A | 5 · Applications | F1, F2, F10 in libraries only | — | Identical plans and locks. Ported `examples/run` and deploy examples |
+| A | 5 · Applications | F1 lowering (prototyped), then F2 and F10 in libraries | — | Identical plans and locks. Ported `examples/run` and deploy examples |
 | B | 1 · Language | F3, F4, F9 hooks and a `kscript/routes` major bump | — | `notebook`, `browser-auth` and `fullstack` on routes blocks with identical HTTP fixtures on the VM and standalone |
 | C | 1 · Language | F5 lazy guards, F6 catchable boundary | PR #4 merged, its `KS_GRANT` limit resolved | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
 | D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter |
@@ -269,7 +271,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 
 | Package or example | Change | Phase |
 | --- | --- | --- |
-| `kscript-run`, `kscript-providers` | Children, `Provider` values, duration `every`. Keep `build` and string constants one release | A |
+| `kscript-run`, `kscript-providers` | No code change for F1. Then `Provider` values and duration `every`. Keep string constants one release | A |
 | `kscript-docker` and other command providers | Accept `Setup` from the children form | A |
 | `kscript-sql` | Migration block. `statement` and `query` stay | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |

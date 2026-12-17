@@ -239,7 +239,10 @@ fn commands() -> Result<String> {
 }
 
 fn conflict() -> Value {
-    json!({"code":"KS_AGENTS","message":"Check for inaccessible paths, unmanaged files or invalid AGENTS.md markers. Close Markdown fences and keep one pair of markers on separate lines."})
+    crate::diagnostic(
+        "KS_AGENTS",
+        "Check for inaccessible paths, unmanaged files or invalid AGENTS.md markers. Close Markdown fences and keep one pair of markers on separate lines.",
+    )
 }
 
 // Ignore marker examples in Markdown fences. Refuse ambiguous pairs before
@@ -375,9 +378,9 @@ pub(crate) fn run(args: &[String], dev: bool, json_mode: bool, human: bool) -> R
             _ => return Err(crate::usage()),
         }
     }
-    let entry = entry::resolve(dir.unwrap_or(Path::new(".")), dir.is_none())?.ok_or_else(
-        || json!({"code":"KS_ENTRY","message":"No application entry found for agent guides."}),
-    )?;
+    let entry = entry::resolve(dir.unwrap_or(Path::new(".")), dir.is_none())?.ok_or_else(|| {
+        crate::diagnostic("KS_ENTRY", "No application entry found for agent guides.")
+    })?;
     let graph = modules::load(Path::new(&entry), dev)?;
     modules::lock(&graph, false, false)?;
     if crate::host_call(&graph[0]) {
@@ -426,7 +429,7 @@ pub(crate) fn run(args: &[String], dev: bool, json_mode: bool, human: bool) -> R
             }
         }
         if text.len() > 4 * 1024 * 1024 {
-            return Err(json!({"code":"KS_LIMIT","message":"Agent guide exceeds 4 MiB."}));
+            return Err(crate::diagnostic("KS_LIMIT", "Agent guide exceeds 4 MiB."));
         }
         changes.insert(name, text);
     }

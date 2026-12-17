@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**17 December · F1 named builder steps (experiment, unreleased).** A top-level named block can list its steps instead of declaring `fn build`, for example `environment local(default) { run(as: script) provide([mailpit]) }`. [`link_builders`](src/modules.rs) lowers it to the same builder when the library has `block(name: string, parent: map)`. Both [run examples](examples/run/environments.kscript) are ported. Their `--list`, plans and lock registries are byte-identical to the old form. Run `cargo test --locked --features ide --bin kscript builders` and `KSCRIPT_CATALOG=… cargo test --locked --features host,ide --test commands run_environment`. Gaps: an LSP diagnostic for a malformed step, and the `make` stub still uses `fn build`. See [F1](docs/elegant-blocks.md#f1--children-for-kscriptrun).
+
 **16 December · elegant blocks design (proposal only).** The [elegant blocks chapter](docs/elegant-blocks.md) compares C# and native spellings for routes, environments, models and queries, lists nine root causes and proposes features F1–F13 with status labels and a phased order. Nothing is implemented. Run `python3 -B tools/check.py` for the doc checks.
 
 **16 December · language contradictions resolved (unreleased).** All 33 rows of the [contradictions chapter](docs/contradictions.md#resolution) take the first-listed proposal. Rows 22, 24 and 27 keep one open item each, as listed there. Run `cargo test --locked --no-fail-fast`, `cargo test --locked --features fmt --test formatter` and `python3 -B tools/check.py`.

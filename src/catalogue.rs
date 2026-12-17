@@ -6,7 +6,10 @@ use std::{env, fs, path::PathBuf};
 
 const FILE: &str = "kscript-libraries-v1.json";
 fn invalid() -> Value {
-    json!({"code":"KS_CATALOG","message":"Install a compatible KScript library release with the developer installer"})
+    crate::diagnostic(
+        "KS_CATALOG",
+        "Install a compatible KScript library release with the developer installer",
+    )
 }
 
 pub(crate) struct Catalogue(Value);
@@ -87,7 +90,12 @@ impl Catalogue {
     #[cfg(feature = "ide")]
     pub(crate) fn editor(&self) -> Result<Vec<u8>> {
         use sha2::{Digest, Sha256};
-        let failure = || json!({"code":"KS_IDE_INTEGRITY","message":"Reinstall the developer distribution to restore the verified IDE library"});
+        let failure = || {
+            crate::diagnostic(
+                "KS_IDE_INTEGRITY",
+                "Reinstall the developer distribution to restore the verified IDE library",
+            )
+        };
         let path = env::current_exe()
             .map_err(|_| failure())?
             .with_file_name("kscript-ide.vsix");

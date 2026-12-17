@@ -2,7 +2,6 @@ use crate::{
     image_codec::{LIMIT, instructions},
     vm::{Op, Program},
 };
-use serde_json::json;
 
 // A single frame with only literal/echo pairs never holds more than one
 // operand. Count every instruction including Halt before omitting dispatch.
@@ -172,8 +171,8 @@ pub fn emit(program: &Program) -> crate::Result<Image> {
     } else {
         encoder.program(program)
     };
-    let bytes = bytes
-        .ok_or_else(|| json!({"code":"KS_NATIVE_LIMIT","message":"Generated program too large"}))?;
+    let bytes =
+        bytes.ok_or_else(|| crate::diagnostic("KS_NATIVE_LIMIT", "Generated program too large"))?;
     let kind = Kind::Pure;
     #[cfg(feature = "host")]
     let kind = if program

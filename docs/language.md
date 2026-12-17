@@ -456,6 +456,8 @@ A selection block can pass a function as the last argument to a child, such as `
 
 In a [named environment](packages.md#named-run-environments), the imported alias precedes the name, for example `environment local(default)`. The library exports `block(name: string, parent: map)` returning a public interface. The private `build` function takes that interface and returns the updated setup. The compiler can infer its return type from the contract. Inside the builder, `Setup` and exported constants such as `Mailpit` come from the imported library. A child receives its parent's finished setup. Only the selected target supplies the final command result.
 
+A top-level named block can list its steps instead of declaring `build`. Each step is a call to a library export whose first parameter is the block interface, applied in order. `environment local(default) { run(as: site) provide([mailpit]) }` compiles to the same builder as `fn build(setup: Setup) => setup->run(as: site)->provide([mailpit])`. This applies only when the imported library has the builder `block(name: string, parent: map)`. The header accepts `default` and `extends: name` once each. A step cannot take a body, children or `->` modifiers. Write `fn build` for local bindings and use a top-level function for shared values. The [command tests](../tests/commands.rs) compare the lists, plans and locks of both forms. This is the F1 experiment of [elegant blocks](elegant-blocks.md#f1--children-for-kscriptrun).
+
 ## Reading text blocks
 
 Install `kscript/csv` and `kscript/convert` with `kscript lib add`. The fence label describes the text. Calling `convert` parses it using the format you select. This [runnable example](../examples/convert/main.kscript) reads settings, prices and an order.

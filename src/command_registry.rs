@@ -132,6 +132,7 @@ impl<'a> Registry<'a> {
             let mut graph = Graph::new(app, omit.clone(), true, None);
             graph.budget = budget;
             graph.visit(app, path.clone(), 0)?;
+            crate::modules::link_factories(&mut graph.modules)?;
             budget = graph.budget;
             let id = result.graphs.len();
             let entry = &graph.modules[0];

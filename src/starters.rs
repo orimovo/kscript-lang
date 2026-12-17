@@ -130,7 +130,7 @@ pub(crate) fn library<'a>(
     destination: &str,
     files: &mut Files<'a>,
 ) -> Result<()> {
-    let invalid = || json!({"code":"KS_CATALOG","message":"Invalid starter manifest"});
+    let invalid = || crate::diagnostic("KS_CATALOG", "Invalid starter manifest");
     let package = format!("kscript-{name}");
     let raw = catalogue.file(&format!("{package}/kscript.json"))?;
     let manifest: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
@@ -149,7 +149,7 @@ pub(crate) fn library<'a>(
 }
 
 pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value> {
-    let fail = |_| json!({"code":"KS_CREATE","message":"Use a fresh application directory."});
+    let fail = |_| crate::diagnostic("KS_CREATE", "Use a fresh application directory.");
     fs::create_dir(root).map_err(fail)?;
     let mut created = Vec::new();
     let mut dirs = Vec::new();

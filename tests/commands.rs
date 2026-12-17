@@ -808,6 +808,62 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
     assert_eq!(p.invoke(&["run", "--env", "test"], false), "KS_LOCK_DRIFT");
 }
 
+#[cfg(feature = "host")]
+#[test]
+fn run_environment_children_plan_like_builders() {
+    let built = r#"import "kscript/run" as environment
+environment local(default) { fn build(setup: Setup) => setup->run(as: site, port: 8080)->provide([mySql]) }
+environment test(extends: local) { fn build(setup: Setup) => setup->without([mySql])->run(as: script, entry: "child.kscript") }"#;
+    let listed = r#"import "kscript/run" as environment
+environment local(default) {
+    run(as: site, port: 8080)
+    provide([mySql])
+}
+environment test(extends: local) {
+    without([mySql])
+    run(as: script, entry: "child.kscript")
+}"#;
+    let mut results = vec![];
+    for (name, source) in [("built", built), ("listed", listed)] {
+        let p = Project::new(&format!("children-env-{name}"));
+        p.invoke(&["lib", "add", "kscript/run"], true);
+        fs::write(p.0.join("child.kscript"), "echo 'child'").unwrap();
+        fs::write(p.0.join("environments.kscript"), source).unwrap();
+        results.push([
+            p.invoke(&["run", "--list"], true),
+            p.invoke(&["run", "--plan"], true),
+            p.invoke(&["run", "--env", "test", "--plan"], true),
+        ]);
+        p.invoke(&["deploy", "--lock"], true);
+        assert_eq!(p.invoke(&["run", "--env", "test"], true)["output"], "child");
+        let lock = fs::read_to_string(p.0.join("kscript.command-deploy.lock")).unwrap();
+        let lock: Value = serde_json::from_str(&lock).unwrap();
+        results.last_mut().unwrap()[0] =
+            json!([results.last().unwrap()[0].clone(), lock["registry"].clone()]);
+    }
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[1][1]["providers"], json!(["mysql"]));
+    let p = Project::new("children-env-invalid");
+    p.invoke(&["lib", "add", "kscript/run"], true);
+    for (source, code) in [
+        (
+            listed.replace("(default)", "(default, port: 1)"),
+            "KS_SYNTAX",
+        ),
+        (
+            listed.replace("provide([mySql])", "provide([mySql]) { }"),
+            "KS_SYNTAX",
+        ),
+        (
+            listed.replace("(extends: local)", "(extends: test)"),
+            "KS_ENV_CYCLE",
+        ),
+    ] {
+        fs::write(p.0.join("environments.kscript"), source).unwrap();
+        assert_eq!(p.invoke(&["run", "--plan"], false), code);
+    }
+}
+
 #[test]
 fn fenced_conversion_on_pinned_libraries() {
     let p = Project::new("convert-fences");
