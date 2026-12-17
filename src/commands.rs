@@ -270,6 +270,10 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
     if !local && !permitted(ver, selector)? {
         return Err(unavailable());
     }
+    // Report an unmet compiler range before writing a manifest or lock.
+    if let Some(range) = data.get("kscript") {
+        crate::modules::compiler_meets(range.as_str().ok_or_else(manifest_error)?)?;
+    }
     let mut installed = json!({"package":id,"version":ver,"sourceSha256":package_digest(&source,&parts),"manifestSha256":digest(&manifest)});
     if let Some(entries) = data["commands"].as_object()
         && entries.values().any(Value::is_object)

@@ -589,6 +589,26 @@ fn command_spec(value: &Value) -> bool {
                 }))
 }
 
+/// Fails with `KS_PACKAGE_VERSION` when this compiler is outside a library's
+/// `"kscript"` range. The diagnostic carries both versions as data.
+pub(crate) fn compiler_meets(range: &str) -> Result<()> {
+    let compiler = env!("CARGO_PKG_VERSION");
+    let current = crate::version::Version::parse(compiler).map_err(|_| manifest_error())?;
+    match current.satisfies(range) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            let mut diagnostic = error(
+                "KS_PACKAGE_VERSION",
+                "This library requires a different KScript compiler",
+            );
+            diagnostic["required"] = json!(range);
+            diagnostic["compiler"] = json!(compiler);
+            Err(diagnostic)
+        }
+        Err(_) => Err(manifest_error()),
+    }
+}
+
 fn manifest_error() -> Value {
     error(
         "KS_MANIFEST",
@@ -682,6 +702,7 @@ impl Package {
                         | "devDependencies"
                         | "capabilities"
                         | "commands"
+                        | "kscript"
                 )
             })
             || member_count(text) != member_count(&data.to_string())
@@ -689,6 +710,15 @@ impl Package {
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());
+        }
+        if let Some(range) = fields.get("kscript") {
+            // Only a library states the compilers it needs. Check before any
+            // dependency or source is read so an unmet range changes nothing.
+            let range = range
+                .as_str()
+                .filter(|r| expected.is_some() && (1..=256).contains(&r.len()))
+                .ok_or_else(manifest_error)?;
+            compiler_meets(range)?;
         }
         if let Some(app) = fields.get("app") {
             if expected.is_some() || app.as_object().is_none_or(|m| m.len() != 1) {
@@ -1434,6 +1464,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
     let mut record = Refinement {
         export,
         members: vec![],
+        optional: vec![],
         name: name.clone(),
         base: "interface".into(),
         min: None,
@@ -2188,6 +2219,36 @@ mod tests {
             project.write(MANIFEST_PATH, &library);
             project.denied(IMPORT, expected);
         }
+    }
+
+    #[test]
+    fn a_library_compiler_range_is_enforced_before_loading() {
+        let project = Project::new();
+        project.write(MANIFEST, APP);
+        project.write(INDEX, "fn foo() {}");
+        let with = |range: &str| LIB.replace("1,", &format!("1,\"kscript\":{range},"));
+        let compiler = env!("CARGO_PKG_VERSION");
+        for range in [
+            format!("\"{compiler}\""),
+            "\">=0.1.0\"".into(),
+            "\"*\"".into(),
+        ] {
+            project.write(MANIFEST_PATH, &with(&range));
+            project.parse(IMPORT).unwrap();
+        }
+        project.write(MANIFEST_PATH, &with("\">=999.0.0\""));
+        let unmet = project.denied(IMPORT, "KS_PACKAGE_VERSION");
+        assert_eq!(unmet["required"], ">=999.0.0");
+        assert_eq!(unmet["compiler"], compiler);
+        let long = format!("\"{}\"", ">=0.1.0 ".repeat(40));
+        for range in ["\"not a range\"", "\"\"", "1", "null", long.as_str()] {
+            project.write(MANIFEST_PATH, &with(range));
+            project.denied(IMPORT, "KS_MANIFEST");
+        }
+        // Applications do not declare a compiler range.
+        project.write(MANIFEST_PATH, LIB);
+        project.write(MANIFEST, &APP.replace("1,", "1,\"kscript\":\"*\","));
+        project.denied(IMPORT, "KS_MANIFEST");
     }
 
     #[test]

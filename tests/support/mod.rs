@@ -1,9 +1,48 @@
-// Host tests exercise the candidate release, including its exact source hashes.
-// A compiler-only checkout can still test that forged adapters are refused.
-use std::{fs, path::Path};
+// Shared by the tests that read the library catalogue named by
+// KSCRIPT_CATALOG. PR CI uses two catalogues:
+// - the offline fixture from `tools/catalogue.py fixture`, with protocol
+//   handlers written for tests and no copies of library sources;
+// - the release named by catalogue.json, for cases that run real library
+//   code such as the reviewed host adapters, starters and deploy plans.
+// Mark such a case with `needs_released_catalogue!()`. It returns early with
+// the fixture. KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1 turns that into a failure
+// so the release run can never skip one silently.
+#![allow(dead_code, unused_macros)]
+use std::{env, fs, path::Path, path::PathBuf};
+
+/// The catalogue under test and its parsed contents.
+pub fn catalogue() -> Option<(PathBuf, serde_json::Value)> {
+    let path = PathBuf::from(env::var_os("KSCRIPT_CATALOG")?);
+    let data = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    Some((path, data))
+}
+
+/// True for a released catalogue, false for the fixture or none.
+pub fn released() -> bool {
+    let released = catalogue().is_some_and(|(_, data)| data["fixture"] != true);
+    if !released && env::var_os("KSCRIPT_REQUIRE_RELEASED_CATALOGUE").is_some() {
+        panic!("this case needs the released catalogue named by catalogue.json");
+    }
+    released
+}
+
+macro_rules! needs_released_catalogue {
+    () => {
+        if !crate::support::released() {
+            eprintln!("skipped: needs the released library catalogue");
+            return;
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use needs_released_catalogue;
+
+/// Copies a catalogue package into `dest`. The reviewed host adapters exist
+/// only in a released catalogue. A build without `host` uses a forged adapter
+/// to show that it is refused.
 pub fn adapter(name: &str, dest: &Path) {
     fs::create_dir_all(dest.join("src")).unwrap();
-    if !cfg!(feature = "host") && name != "mcp" && std::env::var_os("KSCRIPT_CATALOG").is_none() {
+    if !cfg!(feature = "host") && name != "mcp" && !released() {
         let manifest = serde_json::json!({"schemaVersion":1,"kind":"library","name":format!("kscript/{name}"),"version":"0.1.0","exports":{".":"src/index.kscript"}});
         let code = match name {
             "io" => r#"export fn readText(path: string): string => hostRead(path)"#,
@@ -16,9 +55,7 @@ pub fn adapter(name: &str, dest: &Path) {
         fs::write(dest.join("src/index.kscript"), format!("{code}\n")).unwrap();
         return;
     }
-    let file = std::env::var_os("KSCRIPT_CATALOG")
-        .expect("set KSCRIPT_CATALOG as described in docs/status.md");
-    let catalog: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let (_, catalog) = catalogue().expect("set KSCRIPT_CATALOG as described in docs/status.md");
     for key in ["kscript.json", "src/index.kscript"] {
         let source = catalog["files"][format!("kscript-{name}/{key}")]
             .as_str()

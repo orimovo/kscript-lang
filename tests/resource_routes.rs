@@ -19,6 +19,8 @@ export fn modifyTag(self: State, tag: string): State => {method: self.method, pa
 export fn matches(self: State): bool => self.method + " " + self.path == self.want
 export fn context(self: State): string => self.route
 export fn param(self: State, name: string): string? => name in self.values ? self.values[name] : null
+export fn pathParam(self: State, name: string): string? => self.path->split("/")->contains(":" + name) ? param(self, name) : null
+export fn guardCan(self: State, allowed: bool): State => self
 export fn reject(self: State, name: string): string => "reject " + name
 export fn handle(self: State, value: string): string => value
 export fn finish(self: State): string => "miss"
@@ -145,6 +147,10 @@ fn resources_are_checked_at_compile_time() {
         )
     };
     p.reject(&line("resource(path, books)"), "KS_SIGNATURE", "path");
+    // A guard taking the key cannot cover keyless actions such as `index`,
+    // whose path has no `:book` segment. Guard those routes separately.
+    let guarded = "import \"./routes.kscript\" as routes\nimport \"./books.kscript\" as books\nfn owns(ctx: string, book: int): bool => true\necho routes(\"GET /\", {}) { resource(\"/b\", books)->can(owns) }";
+    p.reject(guarded, "KS_ROUTE_PARAM", "owns");
     p.reject(&line("resource(\"/b\", path)"), "KS_SIGNATURE", "path");
     p.reject(&line("resource(\"/b\")"), "KS_SIGNATURE", "resource");
     p.reject(

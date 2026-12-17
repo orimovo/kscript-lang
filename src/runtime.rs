@@ -34,6 +34,16 @@ pub fn local_field(value: &Val, key: &str, optional: bool, depth: usize) -> Resu
     }
     value.field(key)
 }
+/// An optional interface field is absent from a checked value, never
+/// inserted, so the boundary keeps the input map unchanged.
+pub fn optional_field(value: Val, key: &str) -> Result<Val, String> {
+    match &value {
+        // A null receiver arrives only through `?.`; the compiler refuses `.`.
+        Val::Null => Ok(Val::Null),
+        Val::Map(items) if !items.contains_key(key) => Ok(Val::Null),
+        _ => value.field(key),
+    }
+}
 pub fn echo(out: &mut String, v: Val) -> Result<(), String> {
     let text = v.checked_text()?;
     if out.len() + text.len() + 1 > MAX_BYTES {

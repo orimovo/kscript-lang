@@ -40,16 +40,28 @@ class SuggestionChecks(unittest.TestCase):
 
 
 class CatalogueChecks(unittest.TestCase):
-    def test_paired_immutable_pins(self):
+    def test_workflows_select_the_catalogue_by_tag_and_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            prefix = "  - uses: orimovo/kscript-libraries/.github/actions/catalog@"
-            pin = prefix + "a" * 40
-            (root / "ci.yml").write_text(pin, encoding="utf-8")
-            release = root / "release.yml"
-            release.write_text(pin, encoding="utf-8")
-            check_catalogue_pins(root)
-            for broken in ("", prefix + "main", "# " + pin, pin + "\n" + pin, prefix + "b" * 40):
-                release.write_text(broken, encoding="utf-8")
-                with self.assertRaises(ValueError):
-                    check_catalogue_pins(root)
+            pin = root / "catalogue.json"
+            pin.write_text('{"tag": "catalog/45.1", "sha256": "' + "a" * 64 + '"}', encoding="utf-8")
+            fetch = "      - run: python3 -B tools/catalogue.py fetch --output target\n"
+            for name in ("ci.yml", "release.yml", "docs.yml"):
+                (root / name).write_text(fetch, encoding="utf-8")
+            (root / "compatibility.yml").write_text(
+                "        with:\n          repository: orimovo/kscript-libraries\n          ref: main\n",
+                encoding="utf-8")
+            check_catalogue_pins(root, pin)
+            for name, broken in (
+                    ("ci.yml", fetch + "  - uses: orimovo/kscript-libraries/.github/actions/catalog@" + "a" * 40),
+                    ("docs.yml", fetch + "repository: orimovo/kscript-libraries\n  ref: " + "a" * 40),
+                    ("compatibility.yml", "repository: orimovo/kscript-libraries\n  ref: " + "a" * 40),
+                    ("release.yml", "no fetch")):
+                original = (root / name).read_text(encoding="utf-8")
+                (root / name).write_text(broken, encoding="utf-8")
+                with self.subTest(name), self.assertRaises(ValueError):
+                    check_catalogue_pins(root, pin)
+                (root / name).write_text(original, encoding="utf-8")
+            pin.write_text('{"tag": "main", "sha256": "' + "a" * 64 + '"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_catalogue_pins(root, pin)

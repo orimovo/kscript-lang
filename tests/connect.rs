@@ -56,6 +56,7 @@ impl Drop for Project {
 
 #[test]
 fn only_the_entry_can_use_exact_adapters_with_host_support() {
+    support::needs_released_catalogue!();
     let project = Project::new();
     project.rejected(r#"echo hostExchange("data", "")"#, "KS_CALL");
     for (name, call) in [("net", r#"line("hi")"#), ("redis", "ping()")] {
@@ -84,6 +85,7 @@ fn only_the_entry_can_use_exact_adapters_with_host_support() {
 #[cfg(feature = "host")]
 #[test]
 fn locked_vm_and_native_enforce_framing_limits_and_grants() {
+    support::needs_released_catalogue!();
     use std::{
         io::{ErrorKind, Read, Write},
         net::TcpListener,

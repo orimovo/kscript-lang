@@ -72,7 +72,8 @@ try {
     $bin = [IO.Path]::Combine($Root, 'bin')
     if (!(Test-KScriptDirectory $bin)) { Write-Output 'KScript is already absent.'; return }
     $marker = [IO.Path]::Combine($bin, '.kscript-install')
-    $files = foreach ($name in 'kscript.exe', 'kscript-fmt.exe', 'kscript-libraries-v1.json', 'kscript-ide.vsix') {
+    $files = foreach ($name in 'kscript.exe', 'kscript-fmt.exe', 'kscript-libraries-v1.json', 'kscript-ide.vsix',
+                               'kscript-registry-v1.json', 'kscript-registry-v1.sig') {
         [IO.Path]::Combine($bin, $name)
     }
     foreach ($file in @($marker) + $files) {

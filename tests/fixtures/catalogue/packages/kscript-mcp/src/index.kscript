@@ -1,0 +1,34 @@
+// Test fixture: a minimal MCP server written from the MCP 2025-06-18 spec.
+// It is not the kscript-libraries package. The compatibility job runs the
+// real one.
+fn ok(id: any, result: map): map => {jsonrpc: "2.0", id: id, result: result}
+fn err(id: any, code: int, text: string): map => {jsonrpc: "2.0", id: id, error: {code: code, message: text}}
+
+export fn reply(request: any, parseError: bool, catalog: string, version: string): map? {
+    if parseError {
+        return err(null, -32700, "Parse error")
+    }
+    if request->type() != "map" or not request->has("id") {
+        return null
+    }
+    let id = request.id
+    let method = request->get("method")
+    let uri = "kscript://language/calls"
+    if method === "initialize" {
+        return ok(id, {protocolVersion: "2025-06-18", capabilities: {resources: {}}, serverInfo: {name: "kscript", version: version}})
+    }
+    if method === "ping" {
+        return ok(id, {})
+    }
+    if method === "resources/list" {
+        return ok(id, {resources: [{uri: uri, name: "KScript call signatures", mimeType: "application/json"}]})
+    }
+    if method === "resources/read" {
+        let params = request->get("params")
+        if params->type() == "map" and params->get("uri") === uri {
+            return ok(id, {contents: [{uri: uri, mimeType: "application/json", text: catalog}]})
+        }
+        return err(id, -32002, "Unknown resource")
+    }
+    return err(id, -32601, "Unknown method")
+}

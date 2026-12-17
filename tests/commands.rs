@@ -1,4 +1,5 @@
 #![cfg(feature = "ide")]
+mod support;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 struct Project(PathBuf);
@@ -66,6 +67,7 @@ fn explicit_add_never_runs_the_editor_or_package_hooks() {
 #[test]
 fn selection_is_explicit_and_does_not_clobber_local_packages() {
     let p = Project::new("selectors");
+    support::needs_released_catalogue!();
     for id in [
         "kscript/test@latest",
         "kscript/test@^0.1.0",
@@ -105,6 +107,7 @@ fn installed_libraries_pin_both_files_and_reject_unreviewed_edits() {
             "KS_PACKAGE_VERSION"
         );
     }
+    support::needs_released_catalogue!();
     let graph = p.invoke(&["lib", "add", "kscript/graph@stable"], true);
     p.invoke(&["lib", "add", "kscript/mask"], true);
     let lock: Value =
@@ -152,6 +155,7 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
 #[test]
 fn documented_deploy_blocks_register_and_plan_without_execution() {
     let p = Project::new("documented-targets");
+    support::needs_released_catalogue!();
     p.invoke(&["lib", "add", "kscript/docker"], true);
     fs::write(
         p.0.join("environments.kscript"),
@@ -200,6 +204,7 @@ fn deployment(name: &str) -> Project {
 
 #[test]
 fn target_names_belong_to_the_library_while_execution_requires_an_explicit_grant() {
+    support::needs_released_catalogue!();
     let p = deployment("targets");
     for (name, port) in [("staging", 8081), ("production", 8080)] {
         let plan = p.invoke(&["deploy", "--env", name, "--plan"], true);
@@ -299,6 +304,7 @@ fn arbitrary_project_commands_use_their_own_selector_and_typed_export() {
 #[cfg(feature = "host")]
 #[test]
 fn only_the_named_executable_receives_the_plan_and_explicit_variables() {
+    support::needs_released_catalogue!();
     let p = deployment("apply");
     let root = p.0.canonicalize().unwrap();
     let exe = root.join(format!("docker{}", std::env::consts::EXE_SUFFIX));
@@ -377,6 +383,7 @@ fn inventory_is_read_only_and_never_returns_command_source() {
         json!([])
     );
     assert!(!p.0.join("home").exists());
+    support::needs_released_catalogue!();
     p.invoke(&["lib", "add", "kscript/ide"], true);
     let global = p.invoke(&["lib", "ls", "--global", "--json"], true);
     assert_eq!(global["libraries"][0]["command"], "ide");
@@ -770,6 +777,7 @@ export fn finish(self: Environment): Environment => self
 #[test]
 fn run_environment_selection_is_locked_and_isolated() {
     let p = Project::new("named-env");
+    support::needs_released_catalogue!();
     p.invoke(&["lib", "add", "kscript/run"], true);
     fs::write(p.0.join("main.kscript"), "echo 'main'").unwrap();
     fs::write(p.0.join("child.kscript"), "echo 'child'").unwrap();
@@ -836,6 +844,7 @@ environment test(extends: local) {
     without([mySql])
     run(as: script, entry: "child.kscript")
 }"#;
+    support::needs_released_catalogue!();
     let mut results = vec![];
     for (name, source) in [("built", built), ("listed", listed)] {
         let p = Project::new(&format!("children-env-{name}"));
@@ -907,6 +916,7 @@ environment staging(extends: production) {
 fn worker(): string => "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
 environment { name: "production", image: worker(), port: 8080, restart: "unless-stopped" }
 environment { name: "staging", image: worker(), port: 8081, restart: "unless-stopped" }"#;
+    support::needs_released_catalogue!();
     let project = |name: &str, source: &str| {
         let p = Project::new(&format!("deploy-to-{name}"));
         p.invoke(&["lib", "add", "kscript/run"], true);
@@ -1029,6 +1039,7 @@ environment { name: "staging", image: worker(), port: 8081, restart: "unless-sto
 #[test]
 fn fenced_conversion_on_pinned_libraries() {
     let p = Project::new("convert-fences");
+    support::needs_released_catalogue!();
     p.invoke(&["lib", "add", "kscript/csv"], true);
     p.invoke(&["lib", "add", "kscript/convert"], true);
     let source = concat!(
@@ -1147,6 +1158,7 @@ fn chrome_requires_a_verified_selected_registration() {
         p.invoke(&["chrome", "extension"], false),
         "KS_CHROME_DEPENDENCY"
     );
+    support::needs_released_catalogue!();
     p.invoke(&["lib", "add", "kscript/chrome"], true);
     assert_eq!(p.invoke(&["kscript/chrome", "unknown"], false), "KS_USAGE");
     p.invoke(&["lib", "add", "kscript/fmt"], true);
