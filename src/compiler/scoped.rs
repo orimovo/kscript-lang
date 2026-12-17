@@ -780,6 +780,25 @@ impl Compiler<'_, '_> {
             }
             self.bind_call(c.owner, id, &m.args, Some((&c.state, c.alias)))?;
         }
+        // After the guards compile, so a type error wins: a required guard parameter the literal path cannot fill would
+        // reject every request.
+        if let Some(Some(path)) = &c.keyed {
+            for check in &checks {
+                let Some((_, id)) = self.declared_function(check) else {
+                    continue;
+                };
+                let params = &self.cx.functions[id - 1].1.params;
+                if let Some(p) = params.iter().skip(1).find(|p| {
+                    !p.optional && p.default.is_none() && !segments(path).contains(&p.name.as_str())
+                }) {
+                    return Err(err(
+                        "KS_ROUTE_PARAM",
+                        span(check),
+                        &format!("A guarded route has no :{} path segment", p.name),
+                    ));
+                }
+            }
+        }
         self.at = member;
         if child.children.is_some() || (!selection && child.body.is_some()) {
             return Err(err("KS_SIGNATURE", member, "Unexpected child body"));
@@ -1754,14 +1773,14 @@ impl Context<'_> {
     }
 }
 
-/// The first positional argument when it is a literal path, `Some("")` for a
-/// child without one and `None` when the path is computed.
+/// The first argument when it is an unlabelled literal path, `Some("")` for
+/// a child without arguments and `None` when the path is computed or
+/// labelled, which leaves the segment check to run time.
 fn literal_path(args: &[Arg]) -> Option<String> {
-    match args
-        .iter()
-        .find(|a| a.label.is_none())
-        .map(|a| &a.value.kind)
-    {
+    if args.iter().any(|a| a.label.is_some()) {
+        return None;
+    }
+    match args.first().map(|a| &a.value.kind) {
         None => Some(String::new()),
         Some(E::Str(path)) => Some(path.clone()),
         Some(_) => None,
