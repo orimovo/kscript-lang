@@ -108,6 +108,12 @@ struct Contract<'a> {
     shared: Vec<(String, String, usize)>,
     // One past the highest shared slot, cleared where the exits land.
     top: usize,
+    // The literal path of each enclosing group, `None` when not literal.
+    paths: Vec<Option<String>>,
+    // The leaf has a guard taking parameters. Its handler then reads path
+    // segments only, so the guard and the handler see one record. Holds the
+    // leaf's full literal path when every part is literal.
+    keyed: Option<Option<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -261,6 +267,8 @@ impl Compiler<'_, '_> {
             guards: vec![],
             shared: vec![],
             top: 0,
+            paths: vec![],
+            keyed: None,
         };
         let mut declared = HashSet::new();
         let mut methods = HashSet::new();
@@ -668,6 +676,7 @@ impl Compiler<'_, '_> {
             let end = self.fixed_hook(c, &leave, 1)?;
             let depth = c.guards.len();
             c.guards.extend(lazy);
+            c.paths.push(literal_path(args));
             if !scope_hook(c.block, self.cx.functions[end - 1].1) {
                 return Err(err(
                     "KS_SIGNATURE",
@@ -694,6 +703,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_SIGNATURE", member, "Group requires children"));
             }
             c.guards.truncate(depth);
+            c.paths.pop();
             self.at = member;
             self.bind_call(c.owner, end, &[], Some((&c.state, c.alias)))?;
             return Ok(());
@@ -721,6 +731,18 @@ impl Compiler<'_, '_> {
                 checks.push(check.value.clone());
             }
         }
+        let keyed = checks.iter().any(|check| {
+            self.declared_function(check)
+                .is_some_and(|(_, id)| self.cx.functions[id - 1].1.params.len() > 1)
+        });
+        c.keyed = keyed.then(|| {
+            let mut parts = c.paths.clone();
+            parts.push(literal_path(args));
+            parts
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .map(|p| p.concat())
+        });
         for (name, record) in self.guard_models(&checks) {
             let slot = self.slot()?;
             c.shared.push((name, record, slot));
@@ -757,6 +779,25 @@ impl Compiler<'_, '_> {
                 ));
             }
             self.bind_call(c.owner, id, &m.args, Some((&c.state, c.alias)))?;
+        }
+        // After the guards compile, so a type error wins: a required guard parameter the literal path cannot fill would
+        // reject every request.
+        if let Some(Some(path)) = &c.keyed {
+            for check in &checks {
+                let Some((_, id)) = self.declared_function(check) else {
+                    continue;
+                };
+                let params = &self.cx.functions[id - 1].1.params;
+                if let Some(p) = params.iter().skip(1).find(|p| {
+                    !p.optional && p.default.is_none() && !segments(path).contains(&p.name.as_str())
+                }) {
+                    return Err(err(
+                        "KS_ROUTE_PARAM",
+                        span(check),
+                        &format!("A guarded route has no :{} path segment", p.name),
+                    ));
+                }
+            }
         }
         self.at = member;
         if child.children.is_some() || (!selection && child.body.is_some()) {
@@ -813,6 +854,7 @@ impl Compiler<'_, '_> {
         self.clear_from(base);
         self.live = base;
         c.shared.clear();
+        c.keyed = None;
         self.emit(Op::Load(s.slot));
         Ok(())
     }
@@ -1084,8 +1126,34 @@ impl Compiler<'_, '_> {
             && self.exported(c.owner, "param")
         {
             let rest = &params[args.len()..];
+            // Behind a keyed guard every handler parameter is a path segment.
+            // A query value could otherwise name a record the guard never saw.
+            let hook = match &c.keyed {
+                None => "param",
+                Some(path) => {
+                    if !self.exported(c.owner, "pathParam") {
+                        return Err(err(
+                            "KS_SIGNATURE",
+                            self.at,
+                            "Guard parameters need a pathParam(self, name: string): string? hook",
+                        ));
+                    }
+                    if let Some(path) = path
+                        && let Some(p) = rest
+                            .iter()
+                            .find(|p| !segments(path).contains(&p.name.as_str()))
+                    {
+                        return Err(err(
+                            "KS_ROUTE_PARAM",
+                            self.at,
+                            &format!("A guarded route has no :{} path segment", p.name),
+                        ));
+                    }
+                    "pathParam"
+                }
+            };
             let site = Site {
-                hook: "param",
+                hook,
                 slot: s.slot,
                 loaded: true,
                 guarded: s.fail.is_some(),
@@ -1703,4 +1771,30 @@ impl Context<'_> {
         }
         Ok(())
     }
+}
+
+/// The first argument when it is an unlabelled literal path, `Some("")` for
+/// a child without arguments and `None` when the path is computed or
+/// labelled, which leaves the segment check to run time.
+fn literal_path(args: &[Arg]) -> Option<String> {
+    if args.iter().any(|a| a.label.is_some()) {
+        return None;
+    }
+    match args.first().map(|a| &a.value.kind) {
+        None => Some(String::new()),
+        Some(E::Str(path)) => Some(path.clone()),
+        Some(_) => None,
+    }
+}
+
+/// The `:name` segments of a route path.
+fn segments(path: &str) -> Vec<&str> {
+    path.split('/')
+        .filter_map(|s| s.strip_prefix(':'))
+        .map(|s| {
+            s.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
+                .unwrap_or("")
+        })
+        .collect()
 }
