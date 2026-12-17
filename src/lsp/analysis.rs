@@ -437,10 +437,19 @@ impl<'a> Analysis<'a> {
                         break;
                     };
                     let at = end + index..end + index + field.len();
+                    // An optional field reads as nullable, as the compiler types it.
+                    let nullable = format!("{ty}?");
                     let (kind, actual, signature) = if t.base == "enum" {
                         ("enumMember", &t.name, format!("{}.{field}", t.name))
                     } else {
-                        ("property", ty, format!("{}.{field}: {ty}", t.name))
+                        let mark = if t.optional.contains(field) { "?" } else { "" };
+                        let signature = format!("{}.{field}{mark}: {ty}", t.name);
+                        let read = if mark.is_empty() || ty.ends_with('?') {
+                            ty
+                        } else {
+                            &nullable
+                        };
+                        ("property", read, signature)
                     };
                     let member = self.declare(at.clone(), at, kind, actual, signature);
                     fields.insert(field.clone(), member);
@@ -448,6 +457,9 @@ impl<'a> Analysis<'a> {
                         // A field and the previous field's type can have the same name.
                         tokens.next();
                         tokens.next();
+                        if t.optional.contains(field) {
+                            tokens.next();
+                        }
                     }
                 }
                 self.members.insert(id, fields);

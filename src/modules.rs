@@ -1431,6 +1431,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
     let mut record = Refinement {
         export,
         members: vec![],
+        optional: vec![],
         name: name.clone(),
         base: "interface".into(),
         min: None,

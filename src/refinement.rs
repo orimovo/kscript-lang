@@ -1,7 +1,7 @@
 // A rule is data only. The same code checks constants and dynamic inputs in
 // both backends. Values keep the representation of their base type.
 use crate::{gc::Shared, values::Val};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Source names never contain '#'. A numeric ID refers to one declaration
 // in one module, even when multiple imports use the same type name.
@@ -19,6 +19,8 @@ pub struct Rule {
     pub text: Vec<String>,
     pub variants: Vec<String>,
     pub fields: BTreeMap<String, String>,
+    /// Fields declared `name?: T`. An absent one reads as `null`.
+    pub optional: BTreeSet<String>,
     /// The declared name, reported as `expected` by a catchable boundary.
     pub name: String,
 }
@@ -48,7 +50,13 @@ impl Rule {
             }
             let mut copy = None;
             for (key, kind) in &self.fields {
-                let raw = items.get(key).ok_or("KS_FIELD")?;
+                let Some(raw) = items.get(key) else {
+                    // An absent optional field stays absent and reads as null.
+                    if self.optional.contains(key) {
+                        continue;
+                    }
+                    return Err("KS_FIELD".into());
+                };
                 if raw.ty() == kind.trim_end_matches('?')
                     || kind == "any"
                     || kind.ends_with('?') && matches!(raw, Val::Null)
@@ -150,8 +158,17 @@ fn fault(
     };
     for (key, kind) in &rule.fields {
         let found = match items.get(key) {
+            None if rule.optional.contains(key) => None,
             None => Some(name(kind, rules)),
             Some(raw) if raw.ty() == kind.trim_end_matches('?') || kind == "any" => None,
+            // Report an optional field's declared type, not its nullable read.
+            Some(raw) if rule.optional.contains(key) => fault(
+                raw.clone(),
+                kind.trim_end_matches('?'),
+                rules,
+                depth + 1,
+                keys,
+            ),
             Some(raw) => fault(raw.clone(), kind, rules, depth + 1, keys),
         };
         if found.is_some() {

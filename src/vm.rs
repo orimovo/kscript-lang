@@ -42,6 +42,8 @@ pub enum Op {
     CastChoice(usize),
     /// Convert handler parameter text, yielding null when invalid.
     Parse(usize),
+    /// Read an optional interface field: an absent key reads as null.
+    OptionalField(usize),
     Handle(usize),
     Refine(usize, bool, bool),
     /// Check a typed binding inside an attached `catch`. A value failure is
@@ -406,6 +408,7 @@ impl Program {
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
                 Parse(k) => runtime::parse(pop!(), &strings[k], &self.rules),
+                OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => {
                     let val = pop!();
                     let ty = &strings[k];

@@ -101,6 +101,10 @@ impl Input {
                     .list(|r| Some((r.text()?.to_owned(), r.text()?.to_owned())))?
                     .into_iter()
                     .collect(),
+                optional: r
+                    .list(|r| Some(r.text()?.to_owned()))?
+                    .into_iter()
+                    .collect(),
                 name: r.text()?.to_owned(),
             })
         })?;

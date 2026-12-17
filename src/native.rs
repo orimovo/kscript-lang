@@ -220,6 +220,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for (key, kind) in &rule.fields {
             write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
         }
+        source.push_str("]),optional:std::collections::BTreeSet::from([");
+        for key in &rule.optional {
+            write!(source, "{key:?}.to_owned(),").unwrap();
+        }
         write!(source, "]),name:{:?}.to_owned()}},", rule.name).unwrap();
     }
     source.push_str("] }\n");
@@ -764,6 +768,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         ),
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Parse(k) => format!("runtime::parse(s.pop()?,{},&s.rules)", string(k)),
+        OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("s.pop()?.coerce({})?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) => format!("{{let r=s.pop()?;s.pop()?.binary({},r)?}}", string(k)),

@@ -13,6 +13,45 @@ use std::{
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
 // recover the enclosing declarations even while the user is still typing.
+/// At a key position of `let x: T = { … }`, the annotated type and the keys
+/// already given at that depth.
+fn literal_keys<'a>(tokens: &[&'a str]) -> Option<(String, Vec<&'a str>)> {
+    if !matches!(tokens.last(), Some(&("{" | ","))) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut used = vec![];
+    let mut open = None;
+    for i in (0..tokens.len()).rev() {
+        match tokens[i] {
+            "}" | ")" | "]" => depth += 1,
+            "{" | "(" | "[" if depth > 0 => depth -= 1,
+            "{" => {
+                open = Some(i);
+                break;
+            }
+            "(" | "[" => return None,
+            ":" if depth == 0 && i >= 2 && matches!(tokens[i - 2], "{" | ",") => {
+                used.push(tokens[i - 1])
+            }
+            _ => {}
+        }
+    }
+    let before = &tokens[..open?];
+    let [.., "="] = before else { return None };
+    let annotation = &before[..before.len() - 1];
+    let colon = annotation.iter().rposition(|t| *t == ":")?;
+    let ty = &annotation[colon + 1..];
+    if colon < 2
+        || !matches!(annotation[colon - 2], "let" | "var")
+        || ty.is_empty()
+        || ty.iter().any(|t| matches!(*t, "?" | "[" | "|"))
+    {
+        return None;
+    }
+    Some((ty.concat(), used))
+}
+
 fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
     if let Ok(tree) = syntax::parse(source) {
         return Some(tree);
@@ -1040,6 +1079,22 @@ pub(crate) fn complete_with(
             offer(&name, ": ");
         }
         return Ok(json!({"items":items,"start":start,"end":end}));
+    }
+    // Keys of an annotated interface literal, required fields first.
+    if let Some((ty, used)) = literal_keys(&tokens) {
+        let graph = project(&decls);
+        if let Some(d) =
+            declaration(&decls, graph.as_deref(), 0, &ty).filter(|d| d.base == "interface")
+        {
+            let fresh = |name: &&String| !used.contains(&name.as_str());
+            let names = d.members.iter().map(|(name, _)| name).filter(fresh);
+            let (optional, required): (Vec<_>, Vec<_>) =
+                names.partition(|n| d.optional.contains(n));
+            for name in required.into_iter().chain(optional) {
+                offer(name, ": ");
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
     }
     let parens = if after.starts_with('(') { "" } else { "()" };
     let contract = contract_site(s, start, &tokens, after, &project);
