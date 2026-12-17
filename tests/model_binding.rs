@@ -1,0 +1,245 @@
+//! F15 and F16: a handler or lazy guard parameter typed by a block-declared
+//! model binds through the model library's `bind(self, key: string): Self?`.
+//! A missing record rejects like invalid text. A declared guard takes typed
+//! parameters after its context, filled like a handler's.
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+const ORM: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Model { table: string }
+export fn block(name: string, table: string): Model => {table: table}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+export fn bind(self: Model, key: string): Self? {
+    if key == "7" => return {id: 7, owner: "ann"}
+    if key == "8" => return {id: 8, owner: "bob"}
+    if key == "66" => return {id: "bad"}
+    if key == "99" => throw Unavailable "store down"
+    return null
+}
+"#;
+
+const ROUTES: &str = r#"
+export interface State { path: string, url: string, values: map, denied: int }
+export fn block(url: string, values: map): State => {path: "", url: url, values: values, denied: 0}
+export fn get(self: State, path: string): State => {path: path, url: self.url, values: self.values, denied: self.denied}
+export fn matches(self: State): bool => self.path == self.url and self.denied == 0
+export fn context(self: State): string => self.path
+export fn param(self: State, name: string): string? => name in self.values ? self.values[name] : null
+// Guards read path segments only. Here a value counts as a path segment when
+// the route pattern names it.
+export fn pathParam(self: State, name: string): string? => self.path->contains(":" + name) ? param(self, name) : null
+export fn reject(self: State, name: string): string => "reject " + name + " at " + self.path
+export fn guardCan(self: State, allowed: bool, failure: int = 403): State {
+    if allowed or not matches(self) { return self }
+    return {path: self.path, url: self.url, values: self.values, denied: failure}
+}
+export fn handle(self: State, value: string): string => value
+export fn finish(self: State): string => self.denied > 0 ? "denied {self.denied}" : "miss"
+export fn fail(self: State, err: map): string => "fail " + err.type
+"#;
+
+const MODELS: &str = r#"import './orm.kscript' as model
+export model Book(table: "books") {
+    id: int,
+    owner: string
+}
+"#;
+
+const APP: &str = r#"import './orm.kscript' as model
+import './routes.kscript' as routes
+import './models.kscript' as models
+model Note(table: "notes") {
+    id: int,
+    owner: string
+}
+fn show(ctx: string, note: Note): string => "show " + note.owner
+fn maybe(ctx: string, note: Note?): string => "maybe " + (note?.owner ?? "-")
+fn book(ctx: string, book: models.Book): string => "book " + book.id->toString()
+fn owns(ctx: string, note: Note): bool => note.owner == "ann"
+fn edit(ctx: string, note: Note): string => "edit " + note.owner
+fn ownsNote(ctx: string, note: Note): bool => note.owner == "ann"
+fn byId(ctx: string, id: int): string => "byid " + id->toString()
+fn serve(url: string, values: map): string {
+    return routes(url, values) {
+        get("/notes/:note", show)
+        get("/maybe", maybe)
+        get("/books/:book", book)
+        get("/edit/:note", edit)->can(owns)
+        get("/byid/:id", byId)->can(ownsNote)
+    }
+}
+echo serve("/notes/:note", {note: "7"})
+echo serve("/notes/:note", {note: "5"})
+echo serve("/notes/:note", {})
+echo serve("/notes/:note", {note: "99"})
+echo serve("/maybe", {})
+echo serve("/maybe", {note: "8"})
+echo serve("/maybe", {note: "5"})
+echo serve("/books/:book", {book: "8"})
+echo serve("/edit/:note", {note: "7"})
+echo serve("/edit/:note", {note: "8"})
+echo serve("/edit/:note", {note: "5"})
+echo serve("/byid/:id", {id: "8", note: "7"})
+echo serve("/nope", {note: "7"})"#;
+
+// `reject` reads its state, so a guard's rejection must pass the live scope.
+const EXPECTED: &str = "show ann\nreject note at /notes/:note\nreject note at /notes/:note\nfail Unavailable\n\
+maybe -\nmaybe bob\nreject note at /maybe\nbook 8\nedit ann\ndenied 403\n\
+reject note at /edit/:note\n\
+reject note at /byid/:id\nmiss";
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-binding-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let p = Self(root);
+        p.put("orm.kscript", ORM);
+        p.put("routes.kscript", ROUTES);
+        p.put("models.kscript", MODELS);
+        p
+    }
+    fn put(&self, path: &str, source: &str) {
+        fs::write(self.0.join(path), source).unwrap();
+    }
+    fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        let data = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        (output.status.code(), data)
+    }
+    fn ok(&self, args: &[&str]) -> Value {
+        let (code, mut data) = self.run(args);
+        assert_eq!(code, Some(0), "{data}");
+        data["result"].take()
+    }
+    // The first diagnostic must carry this code and cover the last
+    // occurrence of `offending` in the entry source.
+    fn reject(&self, source: &str, code: &str, offending: &str) {
+        self.put("main.test.kscript", source);
+        let (status, data) = self.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(3), "{data}");
+        let d = &data["diagnostics"][0];
+        assert_eq!(d["code"], code, "{data}");
+        let start = source.rfind(offending).unwrap();
+        assert_eq!(d["start"], start, "{data}");
+        assert_eq!(d["end"], start + offending.len(), "{data}");
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn models_bind_for_handlers_and_guards_on_both_backends() {
+    let p = Project::new("parity");
+    p.put("main.test.kscript", APP);
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], EXPECTED);
+    let exe = format!("binding{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{EXPECTED}\n").as_bytes());
+}
+
+#[test]
+fn a_malformed_bound_record_fails_closed() {
+    let p = Project::new("shape");
+    let source = APP.split("echo ").next().unwrap().to_owned()
+        + "echo serve(\"/notes/:note\", {note: \"66\"})";
+    p.put("main.test.kscript", &source);
+    let (status, data) = p.run(&["run", "main.test.kscript"]);
+    assert_ne!(status, Some(0), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
+}
+
+#[test]
+fn model_parameters_need_a_bind_hook_and_a_reachable_model() {
+    let p = Project::new("invalid");
+    let app = |handler: &str| {
+        format!(
+            "import './orm.kscript' as model\nimport './routes.kscript' as routes\nmodel Note(table: \"notes\") {{ id: int, owner: string }}\n{handler}\necho routes('/a', {{}}) {{ get('/a/:note', show) }}"
+        )
+    };
+    let good = app("fn show(ctx: string, note: Note): string => ctx");
+    // A model library without the hook cannot bind.
+    p.put("orm.kscript", &ORM.replace("export fn bind(", "fn bind("));
+    p.reject(&good, "KS_TYPE", "show");
+    // The hook must return the receiver's model.
+    p.put(
+        "orm.kscript",
+        &ORM.replace("key: string): Self?", "key: string): map?"),
+    );
+    p.reject(&good, "KS_SIGNATURE", "show");
+    p.put("orm.kscript", ORM);
+    // A model the handler's module cannot reach is not bindable.
+    p.put(
+        "views.kscript",
+        "import './models.kscript' as models\nexport fn show(ctx: string, book: models.Book): string => ctx",
+    );
+    p.reject(
+        "import './orm.kscript' as model\nimport './routes.kscript' as routes\nimport './views.kscript' as views\necho routes('/a', {}) { get('/a/:book', views.show) }",
+        "KS_TYPE",
+        "views.show",
+    );
+    // Guard parameters need a path-only hook, so a query value can never
+    // choose what a guard authorises.
+    p.put(
+        "routes.kscript",
+        &ROUTES.replace("export fn pathParam(", "fn pathParam("),
+    );
+    p.reject(
+        &app("fn show(ctx: string, note: Note): string => ctx\nfn owns(ctx: string, note: Note): bool => true")
+            .replace("get('/a/:note', show)", "get('/a/:note', show)->can(owns)"),
+        "KS_SIGNATURE",
+        "owns",
+    );
+    p.put("routes.kscript", ROUTES);
+    // Guards take the same parameter types as handlers.
+    p.reject(
+        &app("fn show(ctx: string, note: Note): string => ctx\nfn owns(ctx: string, notes: string[]): bool => true")
+            .replace("get('/a/:note', show)", "get('/a/:note', show)->can(owns)"),
+        "KS_TYPE",
+        "owns",
+    );
+}
+
+#[test]
+fn a_guard_without_extra_parameters_is_unchanged() {
+    let p = Project::new("plain");
+    p.put(
+        "main.test.kscript",
+        "import './routes.kscript' as routes\nfn open(ctx: string): bool => ctx == '/a'\nfn show(ctx: string): string => 'ok ' + ctx\necho routes('/a', {}) { get('/a', show)->can(open) }",
+    );
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "ok /a");
+}
