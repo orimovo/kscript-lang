@@ -351,9 +351,23 @@ echo serve("/notes/:note", {note: "2"})"#;
     let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
     assert_eq!(vm["output"], expected);
     let exe = format!("declaration{}", std::env::consts::EXE_SUFFIX);
-    let mode = if cfg!(feature = "fast-build") { "--fast" } else { "--native" };
-    p.ok(&["build", "main.test.kscript", "--out", &exe, mode, "--locked"]);
-    let output = Command::new(p.0.join(&exe)).current_dir(&p.0).output().unwrap();
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
 }
