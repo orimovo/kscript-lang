@@ -65,7 +65,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
-| F8 | Field words and record-typed named arguments for queries | experiment, option C decided | compiler | R5 |
+| F8 | Field words and record-typed named arguments for queries | open, options revised | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
 | F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
 | F11 | Query SQL on hover | open | editor | C# `QuerySql` |
@@ -227,11 +227,11 @@ fn encode(book: Book): string => json.encode(book)
 ### F8 · Field words and record-typed named arguments
 
 ```kscript
-let recent = Book->where(owner: owner)->sortBy(.id, descending)->take(10)->rows()
+let recent = Book->where(.owner == user)->sortBy(.id, descending)->take(10)->rows()
 Book->where(id: id)->update(days: plan)
 ```
 
-**Decided 17 December: option C** (user choice), with `.field` words, list verbs and `rows()`. Status is now experiment. The library needs a parameter whose type depends on the receiver. `where` takes the receiving model's fields as named arguments. `sortBy` takes one of its field words.
+**Open: decision requested again.** Option C was chosen first and is prototyped on branch `feat/f8-on-f7`, which has no PR. The user then asked for dot notation and more options, so this section lists them. Nothing more is built until a choice is made.
 
 #### What C# did
 
@@ -246,35 +246,49 @@ C# declared query methods with four receiver-bound type forms. They were metadat
 
 It also turned lambdas into SQL (`->where(fn(o) => $o.total > $big)`). Values became parameters. Unsupported parts were a `Query` error.
 
-#### Mechanisms
+#### Two layers
 
-| Option | Library signature | Gain | Cost |
+A **mechanism** decides how the model's type reaches a library parameter (A, B, C). A **spelling** decides what the caller writes (D to J). Every spelling needs one mechanism.
+
+| Mechanism | Library signature | Gain | Cost |
 | --- | --- | --- | --- |
-| **A** · light generics | `fn where(self: Query<M>, ...match: partial M): Query<M>` | General. Other libraries (cache, search, forms) reuse it | User-visible generics, `partial`, rest parameters and inference in every chain. The largest type-system change. Editor and diagnostics must explain `M` |
-| **B** · per-model specialisation | Unchanged `self: Query`. The compiler clones each verb per model | No new syntax for library authors | Binary grows with models × verbs against the 2,000,000-byte budget. The library still needs some placeholder to say *which* parameter is typed by fields. Diagnostics point at clones |
-| **C** · receiver-bound `Self` forms (C# port) | `fn where(self: Query, ...match: Self): Query`, `fn sortBy(self: Query, column: Self.Field, descending?: bool)`, `fn rows(self: Query): Self[]` | Proven in C#. A closed set of forms, not generics. One compiled function per verb. The chain stays statically readable for F11 | A query value carries a static model tag that flows through `self` → `Query` returns. Four forms and a rest parameter to add. Only `self`-first exports may use them |
+| **A** · light generics | `fn where(self: Query<M>, match: partial M): Query<M>` | General. Other libraries (cache, search, forms) can reuse it | User-visible generics, `partial` and inference in every chain. The largest type-system change. Editor and diagnostics must explain `M` |
+| **B** · per-model specialisation | Unchanged `self: Query`. The compiler clones each verb per model | No new syntax for library authors | Binary grows with models × verbs. The library still needs a marker saying which parameter takes fields. Diagnostics point at clones |
+| **C** · receiver-bound `Self` forms (C# port) | `fn where(self: Query, values: Self): Query`, `fn sortBy(self: Query, column: Self.Field, descending?: bool)`, `fn rows(self: Query): Self[]` | A closed set of forms, not generics. One compiled function per verb. The chain stays statically readable for F11 | **Prototyped and measured:** +9,504 bytes on the production musl CLI. A query value carries a static model tag through verbs that return the library's own types |
 
-With C the compiler binds `Self` to the F7 model that started the chain (`Book` in `Book->where`). At run time the library receives ordinary data: `match` is a map of checked values and `column` is a `Book.Field` member. No library code runs in the editor.
+With C, at run time the library receives ordinary data: a map of checked values, and `Book.Field` members for columns. No library code runs in the editor.
+
+#### Spellings
+
+| Option | Example | Compiler cost and size | Editor | F11 hover |
+| --- | --- | --- | --- | --- |
+| **D** · leading-dot field word | `Book->where(owner: user)->sortBy(.title)` | No grammar change: `.title` already parses as a shorthand callback. Where a `Self.Field` is expected, the compiler reads it as a word and never compiles it. It resolves against the receiver's model (F7 `Book.Field`). A local `title` cannot capture it, unlike a bare `title`. **Prototyped** inside C | `.▏` completes the model's fields | Static column: `ORDER BY title` |
+| **E** · dot predicates | `Book->where(.owner == user and .pages > 100)` | Grammar change. Today the shorthand covers only a property chain, so `.owner == user` parses as `(.owner) == user` and is `KS_ARGUMENT`. Extend it to the whole argument expression, where every leading `.x` reads the same item. For a `Self.Where` parameter, the compiler lowers a closed subset to a predicate data tree: comparisons, `and`, `or`, `not`, `in`, `null` and `??`. Anything else is a compile error. Values become bound parameters. Medium cost, unmeasured, likely several KB | `.▏` completes fields. Operators are checked against field types | Best fit. The tree is static, so hover prints `WHERE owner = ? AND pages > ?` exactly |
+| **F** · implicit member for any enum (Swift `.site`) | `mode(as: .site)`, `sortBy(.title)` | Generalises D to every enum-typed parameter, which fixes the bare word versus local clash for the whole language. Small. Needs its own language decision | Members complete after `.` | Same as D |
+| **G** · record-typed named arguments | `Book->where(owner: user, pages: 3)` | C's `values: Self` collector. **Prototyped.** Equality and `null` only | Field labels complete | Static: `owner = ? AND pages = ?` |
+| **H** · `it` lambdas | `Book->where(fn(b) => b.owner == user)` | The same lowering as E, with a named parameter. Function values exist, but a database cannot run a KScript function, so the compiler must still lower the body to data. E is sugar for H | Fields complete after `b.` | Same as E |
+| **I** · symbol keys | `sortBy(:title)` | A new token kind, checked against the model only through C. Small grammar cost, no gain over D | Needs a new completion trigger | Same as D. Not recommended |
+| **J** · typed field projection | `sortBy(Book.Field.title)` | Works after F7 with no new code, because it is an ordinary enum member | Existing enum completion | Same as D. Verbose, so best as a fallback spelling |
+
+**Outside a query**, D is today's list shorthand (`users->sortBy(.createdAt)`). E would make `xs->filter(.a > 1 and .b == user)` valid for lists too, running as an ordinary function. Today that is `KS_ARGUMENT`, so no valid program changes meaning.
 
 #### Sub-decisions
 
 | Question | Options | Recommendation |
 | --- | --- | --- |
-| Field word spelling | Bare `sortBy(id)` as a [contextual enum member](language.md#contextual-enum-members) or the list shorthand `sortBy(.id)` | **`.id`**. A local binding wins over a bare enum word, so `sortBy(id)` silently means the local `id` beside `where(id: id)`. `.id` also matches list pipelines (`users->sortBy(.createdAt, descending)`). The compiler reads it as a field word when the parameter is `Self.Field` and never runs it |
-| Verbs | List verbs (`sortBy`, `take`, `skip`, `first`, `count`) or C# names (`order_by`, `limit`, `offset`, `get`) | **List verbs**, as the plan states. They already exist on lists |
-| Terminal | `rows()`, `get()`, `all()` or implicit | **`rows()`**. A query stays a value until read, as in C# |
-| Comparisons | Named-argument equality only, or lambda-to-SQL (`->where(.pages > 100)`) | **Equality, lists (`in`) and `null` first.** Lambda-to-SQL is a later experiment. It needs a compiler-owned expression subset and its own security review |
+| Verbs | List verbs (`sortBy`, `take`, `skip`, `first`, `count`), SQL-style `orderBy`, or C# names (`order_by`, `limit`, `get`) | **List verbs.** They already exist on lists, so a query and a list read the same |
+| Terminal | `rows()`, `get()`, `all()` or implicit | **`rows()`.** A query stays a value until read, as in C# |
+| Receiver | The model `Book` or a lowercase table value `books` | **`Book`**, the F7 model value. A function cannot read a top-level model today (`KS_NAME`), so handlers need `export model Book` and `models.Book()` until a module-level model constant exists |
 
-#### Decision
+#### Recommendation
 
-**C, with `.field` words, list verbs and `rows()`.** It gives the C# reading with the least new language. It needs no user-visible generics and adds no per-model code. Revisit A only if a second library needs receiver-typed parameters that `Self` cannot express.
+**Mechanism C with spellings D and G now, and E next for comparisons.** The query then reads `Book->where(.owner == user)->sortBy(.title)->take(10)->rows()`. D and G are already prototyped. E brings the C# lambda reach with dot notation and gives F11 an exact `WHERE` clause. It needs its own grammar change, predicate lowering and security review. H is the explicit form of E. F is a language-wide follow-up. I is not recommended.
 
-| Aspect | Detail for C |
+| Aspect | Detail |
 | --- | --- |
-| Security | Values are always bound parameters. Columns come from the declared model as enum members and are never text. Raw `sql.query` remains for reviewed statements |
-| Editor | `where(▏` completes the model's fields. `sortBy(.▏` completes field words. A wrong value type is `KS_TYPE` at the argument. An unknown field is `KS_ARGUMENT` |
-| Depends on | F7 (`Book` interface and `Book.Field`). A rest parameter `...match: Self` is new syntax limited to these exports |
-| Acceptance | `Book->where(pages: "x")` is `KS_TYPE`. `Book->where(colour: 1)` is `KS_ARGUMENT`. `sortBy(.title)` binds `Book.Field.title` even with a local `title`. `fullstack` books queries run without SQL text and pass on the VM and standalone. Size delta against main is recorded |
+| Security | Values are always bound parameters. Columns are model `Field` members, never text. An E predicate is data built by the compiler from a closed subset, never a function run by the database. Raw `sql.query` remains for reviewed statements |
+| Prototype evidence | Branch `feat/f8-on-f7`: `tests/queries.rs` (VM and standalone). An independent review executed nine cases. The six defects it found are fixed with regressions |
+| Depends on | F7 (`Book` and `Book.Field`) |
 
 ### F9 · `fail` hook
 
