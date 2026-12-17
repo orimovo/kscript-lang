@@ -308,3 +308,66 @@ bind notes 7\nedit ann\nbind memos 7\nbind notes 7\nedit ann";
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
 }
+
+// A bound record that breaks a refinement, an enum or a native text type is
+// unusable input: it answers through `reject` on both backends and the block
+// keeps running. A record of the wrong type stays fatal.
+#[test]
+fn a_bound_record_that_breaks_its_declaration_rejects() {
+    let p = Project::new("declaration");
+    p.put(
+        "orm.kscript",
+        &ORM.replace(
+            r#"if key == "66" => return {id: "bad"}"#,
+            r#"if key == "66" => return {id: "bad"}
+    if key == "0" => return {id: 0, owner: "ann", mail: "ann@x.test", tone: "warm"}
+    if key == "1" => return {id: 1, owner: "ann", mail: "nope", tone: "warm"}
+    if key == "2" => return {id: 2, owner: "ann", mail: "ann@x.test", tone: "cold"}
+    if key == "3" => return {id: 3, owner: "ann", mail: "ann@x.test", tone: "warm"}"#,
+        ),
+    );
+    let source = APP.split("model Note").next().unwrap().to_owned()
+        + r#"type Id with [int] { min: 1 }
+enum Tone { warm, calm }
+model Note(table: "notes") {
+    id: Id,
+    owner: string,
+    mail: email,
+    tone: Tone
+}
+fn show(ctx: string, note: Note): string => "show " + note.owner
+fn serve(url: string, values: map): string {
+    return routes(url, values) {
+        get("/notes/:note", show)
+    }
+}
+echo serve("/notes/:note", {note: "3"})
+echo serve("/notes/:note", {note: "0"})
+echo serve("/notes/:note", {note: "1"})
+echo serve("/notes/:note", {note: "2"})"#;
+    p.put("main.test.kscript", &source);
+    p.ok(&["lock", "main.test.kscript"]);
+    let expected = "show ann\nreject note at /notes/:note\nreject note at /notes/:note\nreject note at /notes/:note";
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], expected);
+    let exe = format!("declaration{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+}

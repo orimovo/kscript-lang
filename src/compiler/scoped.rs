@@ -2113,10 +2113,12 @@ impl Compiler<'_, '_> {
                 "Expected bind(self, key: string): Self? on the model library",
             ));
         }
-        // Inside the library `Self` is plain data. Check the record shape at
-        // this boundary, as a typed binding would.
-        let id = rule_id(record).unwrap();
-        let pc = self.emit(Op::Refine(id, true, false));
+        // Inside the library `Self` is plain data. Check the record at this
+        // boundary. A record that fails its declaration reads as null, so the
+        // reject hook answers like any other unusable input and the block
+        // keeps running.
+        let key = self.key(record);
+        let pc = self.emit(Op::Parse(key));
         self.spans[pc] = at;
         Ok(())
     }
