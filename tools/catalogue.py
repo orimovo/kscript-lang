@@ -173,11 +173,12 @@ def fixture(output, fixtures=FIXTURES):
             if path.is_file():
                 files[f"{folder.name}/{path.relative_to(folder).as_posix()}"] = path.read_bytes().decode("utf-8")
     starter = fixtures / "starter"
-    for path in sorted(starter.rglob("*")):
+    for path in sorted(starter.rglob("*")) if starter.is_dir() else ():
         if path.is_file() and not path.is_symlink():
             files[path.relative_to(starter).as_posix()] = path.read_bytes().decode("utf-8")
     vsix = fixture_editor(json.loads(files["kscript-ide/kscript.json"])["version"])
-    catalog = {"schemaVersion": 1, "ideSha256": sha256(vsix).hexdigest(), "files": files}
+    # "fixture" lets tests tell this catalogue from a release (tests/support).
+    catalog = {"schemaVersion": 1, "fixture": True, "ideSha256": sha256(vsix).hexdigest(), "files": files}
     payload = json.dumps(catalog, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     output.mkdir(parents=True, exist_ok=True)
     (output / CATALOG).write_bytes(payload)

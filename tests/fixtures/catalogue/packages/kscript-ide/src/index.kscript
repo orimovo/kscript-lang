@@ -1,0 +1,4 @@
+// Test fixture for the kscript ide command contract.
+export fn command(args: list): map {
+    return args == ["install"] ? {action: "installEditor", editor: "vscode"} : {error: "Use kscript ide install"}
+}
