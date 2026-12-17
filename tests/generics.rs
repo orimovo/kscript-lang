@@ -201,3 +201,11 @@ fn a_boundary_accepts_a_valid_list_of_declared_types() {
         "ok 1",
     );
 }
+
+#[test]
+fn list_types_work_inside_unions() {
+    parity(
+        "fn count(x: string|list<string>): int => 1\nfn maybe(x: int|list<int>?): int => 2\necho count(\"a\")\necho count([\"a\"])\necho maybe(null)\n",
+        "1\n1\n2",
+    );
+}
