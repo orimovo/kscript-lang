@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: orimovo/kscript-libraries/.github/actions/catalog@9545d9498d8bb53e7f050bce193f45091250928d
+      - uses: orimovo/kscript-libraries/.github/actions/catalog@3b8812bc9ce6963f05adfceace03622d331620b5
 
   package:
     needs: [catalog, candidate_ci]
