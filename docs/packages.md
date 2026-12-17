@@ -453,7 +453,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 
 | Step | Change |
 | --- | --- |
-| A · Fixture catalogue | [tests/fixtures/catalogue](../tests/fixtures/catalogue/README.md) holds MCP, DAP, LSP and IDE protocol handlers written for tests, not copies of library sources. `python3 -B tools/catalogue.py fixture --output DIR` builds it in the release format with a `fixture` marker. `catalogue`, `projects`, `update`, `lsp`, `mcp` and `debug` pass with it, offline. A case that runs real library code calls `support::needs_released_catalogue!()` from [tests/support](../tests/support/mod.rs) and returns early with the fixture |
+| A · Stand-in packages | Each test builds the packages it needs with `Catalogue::new().add(stand_in::lsp())` from [tests/support](../tests/support/builder.rs), in the release format with a `fixture` marker. The MCP, DAP, LSP and IDE handlers in [tests/support/stand_ins](../tests/support/stand_ins) are written from the protocol specifications, not copies of library sources. `catalogue`, `projects`, `update`, `lsp`, `mcp`, `debug` and `commands` pass with them, offline. A case that runs real library code calls `support::needs_released_catalogue!()` from [tests/support](../tests/support/mod.rs) and returns early without a release. A stand-in case runs against the release when `KSCRIPT_CATALOG` names one |
 | B · Compatibility job | [compatibility.yml](../.github/workflows/compatibility.yml) runs nightly and on demand against the pinned tag, the newest `catalog/*` release and a catalogue built from libraries main. It runs the catalogue tests with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1`, so a marked case fails instead of skipping, and the first application guide. A failure opens or updates one issue. A release calls it for the pinned tag |
 | C · Catalogue by release tag | [tools/catalogue.py](../tools/catalogue.py) `fetch` downloads the pinned tag and checks the catalogue digest, the editor digest, `SHA256SUMS`, artifact tags and a signed index's tag. A mismatch fails CI, the docs site and the release. A release refuses a catalogue older than the previous release's. When B passes, the job opens a PR that raises `catalogue.json`. It never pushes to main |
 | D · Library CI on kscript-lang main | A library manifest may declare `"kscript": ">=0.5.0"`. Loading the package or `kscript lib add` fails with `KS_PACKAGE_VERSION` and reports `required` and `compiler`. kscript-libraries `catalog.py --compiler VERSION` leaves out packages that version cannot load |
@@ -465,8 +465,8 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 | --- | --- |
 | Offline install | Unchanged. The release archive and the installer still carry one catalogue |
 | Reviewed content with a known digest | `catalogue.json` records the SHA-256. CI, the docs site and the release check it |
-| Reproducible CI | PR CI uses the in-repo fixture and the exact pinned release |
-| No library sources in this repository | The fixture holds test-written protocol handlers only. The reviewed host adapters stay in the released catalogue |
+| Reproducible CI | PR CI uses in-test stand-ins and the exact pinned release |
+| No library sources in this repository | The stand-ins are test-written protocol handlers only. The reviewed host adapters stay in the released catalogue |
 
 ### Evidence
 

@@ -9,22 +9,18 @@ KSCRIPT_CATALOGUE_PUBLIC_KEY verifies that signature (dist.py and setup).
   catalogue.py check [--not-older-than FILE]   validate catalogue.json
   catalogue.py fetch --output DIR              download and verify the pin
   catalogue.py pin TAG                         download TAG, rewrite the pin
-  catalogue.py fixture --output DIR            build the offline test catalogue
 """
 import argparse
 from hashlib import sha256
-from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import urllib.request
-from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "catalogue.json"
-FIXTURES = ROOT / "tests" / "fixtures" / "catalogue"
 RELEASES = "https://github.com/orimovo/kscript-libraries/releases/download"
 REGISTRY = "orimovo/kscript-libraries"
 CATALOG = "kscript-libraries-v1.json"
@@ -144,50 +140,6 @@ def fetch(pin, output, opener=urllib.request.urlopen):
     return keep
 
 
-def fixture_editor(version):
-    """A deterministic stand-in VSIX. Tests check its digest, never install it."""
-    buffer = BytesIO()
-    with ZipFile(buffer, "w") as archive:
-        entry = ZipInfo("extension/package.json", date_time=(1980, 1, 1, 0, 0, 0))
-        archive.writestr(entry, json.dumps({"publisher": "orimovo", "name": "kscript-ide", "version": version}))
-    return buffer.getvalue()
-
-
-def fixture(output, fixtures=FIXTURES):
-    """Build the offline test catalogue in the release format.
-
-    Each package directory contains kscript.json and src/*.kscript. Starter
-    files live under starter/. Every byte comes from tests/fixtures.
-    """
-    files = {}
-    packages = fixtures / "packages"
-    for folder in sorted(packages.iterdir()):
-        if folder.is_symlink() or not folder.is_dir() or not re.fullmatch(r"kscript-[a-z][a-z0-9-]*", folder.name):
-            raise ValueError(f"Invalid fixture package {folder.name}")
-        manifest = json.loads((folder / "kscript.json").read_text(encoding="utf-8"))
-        if manifest.get("name") != "kscript/" + folder.name.removeprefix("kscript-"):
-            raise ValueError(f"Fixture identity mismatch in {folder.name}")
-        for path in sorted(folder.rglob("*")):
-            if path.is_symlink():
-                raise ValueError(f"Symlink in fixture {path}")
-            if path.is_file():
-                files[f"{folder.name}/{path.relative_to(folder).as_posix()}"] = path.read_bytes().decode("utf-8")
-    starter = fixtures / "starter"
-    for path in sorted(starter.rglob("*")) if starter.is_dir() else ():
-        if path.is_file() and not path.is_symlink():
-            files[path.relative_to(starter).as_posix()] = path.read_bytes().decode("utf-8")
-    vsix = fixture_editor(json.loads(files["kscript-ide/kscript.json"])["version"])
-    # "fixture" lets tests tell this catalogue from a release (tests/support).
-    catalog = {"schemaVersion": 1, "fixture": True, "ideSha256": sha256(vsix).hexdigest(), "files": files}
-    payload = json.dumps(catalog, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    output.mkdir(parents=True, exist_ok=True)
-    (output / CATALOG).write_bytes(payload)
-    (output / EDITOR).write_bytes(vsix)
-    (output / "SHA256SUMS").write_text(
-        f"{sha256(payload).hexdigest()}  {CATALOG}\n{sha256(vsix).hexdigest()}  {EDITOR}\n", encoding="ascii")
-    return output / CATALOG
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -199,11 +151,7 @@ def main(argv=None):
     fetcher.add_argument("--tag", help="test an unpinned tag, trusting its SHA256SUMS")
     commands.add_parser("newest").add_argument("tags", nargs="*")
     commands.add_parser("pin").add_argument("tag")
-    commands.add_parser("fixture").add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
-    if args.command == "fixture":
-        print(fixture(args.output))
-        return
     if args.command == "pin":
         current = load_pin()
         files = {name: download(args.tag, name) for name in ("SHA256SUMS", CATALOG, EDITOR)}
