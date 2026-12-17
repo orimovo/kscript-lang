@@ -370,7 +370,7 @@ Smallest fix: before `image::emit`, keep only bodies reachable from body 0 throu
 
 ### Embedded runtime sources
 
-The production CLI carries the Rust runtime source that `kscript build` compiles into standalone programs. On main `48ea1b7` that is 131,815 bytes of source. The byte-oriented packer stored it in 64,826 bytes. A comment-stripped, Huffman-coded stream ([pack_codec.rs](../src/pack_codec.rs)) stores it in 29,096. The musl CLI (`rust-lld`) went 1,948,680 → 1,919,816 (−28,864). VM code is unchanged, and the generated programs differ only by the dropped comments. Data: [runtime-source-pack.json](../evidence/2026-12-17/runtime-source-pack.json).
+The production CLI carries the Rust runtime source that `kscript build` compiles into standalone programs. On main `48ea1b7` that is 131,815 bytes of source. The byte-oriented packer stored it in 64,826 bytes. A comment-stripped, Huffman-coded stream ([pack_codec.rs](../src/pack_codec.rs)) stores it in 29,096. The musl CLI (`rust-lld`) went 1,948,680 → 1,919,816 (−28,864). VM code is unchanged, and the generated programs differ only by the dropped comments. Decoding all sources takes 0.37 ms. `kscript build` alternating-run medians against main: 0.98–1.00 (`mixed`, `loop`); `check` and `run` 1.00, because nothing decodes at startup. Data: [runtime-source-pack.json](../evidence/2026-12-17/runtime-source-pack.json).
 
 ## Prebuilt CLI profiles
 
