@@ -18,6 +18,8 @@ export fn take(self: Query, count: int): Query => {table: self.table, filters: s
 export fn page(self: Model, size: int, values: Self): Query => {table: self.table, filters: values, order: "", limit: size}
 export fn describe(self: Query): string => "{self.table} {self.filters} {self.order} {self.limit}"
 export fn first(self: Query): Self? => null
+export fn scoped(self: Model, values: Self, owner?: string): Query => {table: self.table, filters: values, order: "", limit: 0}
+export fn tag(self: Model, label: string): Model => self
 "#;
 const MODEL: &str = "import './orm.kscript' as model
 model Book(table: \"books\") {
@@ -149,11 +151,50 @@ fn self_forms_reject_wrong_fields_values_words_and_receivers() {
 }
 
 #[test]
+fn model_fields_cannot_be_smuggled_rebound_or_ambiguous() {
+    let p = Project::new("review");
+    // Only named model fields reach `values`; a built map never does.
+    p.reject(
+        "let m: any = {id: 1, owner: \"a\", pages: 2}\necho Book->where(values: m)",
+        "KS_ARGUMENT",
+        "values: m",
+    );
+    p.reject("echo Book->where({id: 1})", "KS_ARGUMENT", "{id: 1}");
+    // Reassignment drops the model instead of keeping a stale one.
+    p.reject(
+        "var q = Book\nq = model.block(name: \"x\", table: \"x\")\necho q->where(id: 1)",
+        "KS_LABEL",
+        "id: 1",
+    );
+    // A block in a function never inherits the top-level model's name.
+    p.reject(
+        "fn f() {\n    let Book = model(name: \"Users\", table: \"users\") {\n        tag(label: \"x\")\n    }\n    echo Book->where(owner: \"x\")\n}\nf()",
+        "KS_LABEL",
+        "owner: \"x\"",
+    );
+    // A field named like a verb parameter is an error, not a dropped filter.
+    p.reject(
+        "echo Book->scoped(id: 1, owner: \"a\")",
+        "KS_ARGUMENT",
+        "owner: \"a\"",
+    );
+    p.reject(
+        "echo Book->where(owner: \"a\", owner: \"b\")",
+        "KS_DUPLICATE",
+        "owner: \"b\"",
+    );
+}
+
+#[test]
 fn self_forms_are_only_for_receiver_exports_without_defaults() {
     let p = Project::new("library");
     p.reject_library(
         &format!("{ORM}export fn loose(values: Self): int => 1\n"),
         "KS_TYPE",
+    );
+    p.reject_library(
+        &format!("{ORM}export interface Self {{ a: int }}\n"),
+        "KS_DUPLICATE",
     );
     p.reject_library(
         &format!("{ORM}export fn defaulted(self: Query, column: Self.Field = id): Query => self\n"),

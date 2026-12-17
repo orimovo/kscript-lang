@@ -415,6 +415,7 @@ impl<'a> Context<'a> {
                     ));
                 }
                 if known(name)
+                    || name == "Self"
                     || module.imports.contains_key(name)
                     || local.insert(name, (decl, at, index)).is_some()
                 {
@@ -1552,6 +1553,12 @@ impl Compiler<'_, '_> {
                         self.binary(&b.kind, op.trim_end_matches('='), &rhs)?
                     };
                     self.cast(&actual, &b.kind, if op == "=" { Some(value) } else { None })?;
+                    for scope in self.scopes.iter_mut().rev() {
+                        if let Some(b) = scope.get_mut(name.as_str()) {
+                            b.model = None;
+                            break;
+                        }
+                    }
                     self.emit(Op::Store(b.slot));
                 }
                 S::Return(v) if self.handler.is_some() => self.handler_return(v.as_ref())?,
@@ -1810,6 +1817,7 @@ impl Compiler<'_, '_> {
     fn expr(&mut self, e: &Expr) -> Result<String> {
         let saved = self.at;
         self.at = span(e);
+        self.model = None;
         let t = self.expression(e)?;
         self.model = match e.kind {
             E::Name(_) => self.model,
@@ -2331,6 +2339,18 @@ impl Compiler<'_, '_> {
             if collected.as_ref().is_some_and(|run| run.contains(&index)) {
                 continue;
             }
+            if let (Some(m), Some(label)) = (model, &arg.label)
+                && f.params.iter().any(|p| p.name == *label)
+                && self.cx.program.rules[m.0]
+                    .fields
+                    .contains_key(label.as_str())
+            {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    (arg.start, arg.end),
+                    "Field name is also a parameter",
+                ));
+            }
             if let (Some(c), Some(label)) = (collector, &arg.label)
                 && !f.params.iter().any(|p| p.name == *label)
             {
@@ -2417,6 +2437,13 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_DUPLICATE", range, "Duplicate argument"));
             }
             let p = &f.params[i];
+            if model.is_some() && p.ty.trim_end_matches('?') == "Self" {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    range,
+                    "Name the model fields as arguments",
+                ));
+            }
             let absent = matches!(arg.value.kind, E::Null | E::Bool(false))
                 || matches!(flag, Some((_, false)));
             if let Some(g) = p.group
@@ -2450,9 +2477,14 @@ impl Compiler<'_, '_> {
                     p.ty.clone()
                 };
                 let expected = self.bound_type(owner, model, &expected)?;
-                let actual = match self.field_word(&arg.value, &expected)? {
-                    Some(kind) if p.ty.starts_with("Self.Field") => kind,
-                    _ => self.expr_for(&arg.value, &expected)?,
+                let word = if p.ty.starts_with("Self.Field") {
+                    self.field_word(&arg.value, &expected)?
+                } else {
+                    None
+                };
+                let actual = match word {
+                    Some(kind) => kind,
+                    None => self.expr_for(&arg.value, &expected)?,
                 };
                 // A computed false is absent even when the choice expects a
                 // non-boolean value. Keep literal type errors at compile time.

@@ -65,7 +65,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment, prototyped | compiler | R4, R9 in part |
-| F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
+| F8 | Field words and record-typed named arguments for queries | experiment, prototyped (option C) | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
 | F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
 | F11 | Query SQL on hover | open | editor | C# `QuerySql` |
@@ -235,14 +235,57 @@ let recent = Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()
 Book->where(id: id)->update(days: plan)
 ```
 
-| Aspect | Detail |
+**Decided 17 December: option C** (user choice), with `.field` words, list verbs and `rows()`. Status is now experiment. The library needs a parameter whose type depends on the receiver. `where` takes the receiving model's fields as named arguments. `sortBy` takes one of its field words.
+
+#### What C# did
+
+C# declared query methods with four receiver-bound type forms. They were metadata strings that the analyser read, not general generics ([`SelfType.cs`](https://github.com/orimovo/kscript/blob/master/KScript.Syntax/Metadata/SelfType.cs), [`DataColumns.cs`](https://github.com/orimovo/kscript/blob/master/KScript.Language/Analysis/DataColumns.cs)).
+
+| C# form | Meaning | Example |
+| --- | --- | --- |
+| `Self` / `Self?` / `Self[]` | The receiver's record type | `->find(id): Self?`, `->get(): Self[]` |
+| `column: Self.fields` | One field name, written bare | `->order_by(total: desc)`, `->sum(total)` |
+| `values...: Self` | Field names and values, each checked against its field | `->where(status: 'paid')` gives `KS5012` for `total: 'lots'` |
+| `Self[column]` | The type of the field that `column` names | `Order->value(total)` is a `number` |
+
+It also turned lambdas into SQL (`->where(fn(o) => $o.total > $big)`). Values became parameters. Unsupported parts were a `Query` error.
+
+#### Mechanisms
+
+| Option | Library signature | Gain | Cost |
+| --- | --- | --- | --- |
+| **A** · light generics | `fn where(self: Query<M>, ...match: partial M): Query<M>` | General. Other libraries (cache, search, forms) reuse it | User-visible generics, `partial`, rest parameters and inference in every chain. The largest type-system change. Editor and diagnostics must explain `M` |
+| **B** · per-model specialisation | Unchanged `self: Query`. The compiler clones each verb per model | No new syntax for library authors | Binary grows with models × verbs against the 2,000,000-byte budget. The library still needs some placeholder to say *which* parameter is typed by fields. Diagnostics point at clones |
+| **C** · receiver-bound `Self` forms (C# port) | `fn where(self: Query, values: Self): Query`, `fn sortBy(self: Query, column: Self.Field, descending?: bool)`, `fn rows(self: Query): Self[]` | Proven in C#. A closed set of forms, not generics. One compiled function per verb. The chain stays statically readable for F11 | A query value carries a static model tag that flows through `self` → `Query` returns. Four forms to add. Only `self`-first exports may use them |
+
+With C the compiler binds `Self` to the F7 model that started the chain (`Book` in `Book->where`). At run time the library receives ordinary data: `values` is a map of checked values and `column` is a `Book.Field` member. No library code runs in the editor.
+
+#### Sub-decisions
+
+| Question | Options | Recommendation |
+| --- | --- | --- |
+| Field word spelling | Bare `sortBy(id)` as a [contextual enum member](language.md#contextual-enum-members) or the list shorthand `sortBy(.id)` | **`.id`**. A local binding wins over a bare enum word, so `sortBy(id)` silently means the local `id` beside `where(id: id)`. `.id` also matches list pipelines (`users->sortBy(.createdAt, descending)`). The compiler reads it as a field word when the parameter is `Self.Field` and never runs it |
+| Verbs | List verbs (`sortBy`, `take`, `skip`, `first`, `count`) or C# names (`order_by`, `limit`, `offset`, `get`) | **List verbs**, as the plan states. They already exist on lists |
+| Terminal | `rows()`, `get()`, `all()` or implicit | **`rows()`**. A query stays a value until read, as in C# |
+| Comparisons | Named-argument equality only, or lambda-to-SQL (`->where(.pages > 100)`) | **Equality, lists (`in`) and `null` first.** Lambda-to-SQL is a later experiment. It needs a compiler-owned expression subset and its own security review |
+
+#### Decision
+
+**C, with `.field` words, list verbs and `rows()`.** It gives the C# reading with the least new language. It needs no user-visible generics and adds no per-model code. Revisit A only if a second library needs receiver-typed parameters that `Self` cannot express.
+
+**Prototyped (experiment)** on top of a snapshot of F7. Commands and gaps follow.
+
+| Aspect | Prototype |
 | --- | --- |
-| Status | **Open.** It needs a type that depends on the receiver. For example, `where` accepts named arguments typed by the fields of the receiving model |
-| Candidate A | Light generics: `fn where(self: Query<M>, ...match: partial M): Query<M>` and `fn sortBy(self: Query<M>, column: M.Field, descending?: bool)` |
-| Candidate B | Per-model specialisation. The compiler instantiates the library's `self` functions for each declared model, with no user-visible generics |
-| Verbs | Reuse list verbs (`sortBy`, `take`, `skip`, `count`, `first`) so that queries read like [list pipelines](language.md#keep-the-distinction-between-data-and-operations). Prefer this over a `query { … }` block. A block would only rename the chain |
-| Security | Values are always bound parameters. Columns come from the declared model and are never text. Raw `sql.query` remains for reviewed statements |
-| Decide with | A prototype of A and B on `fullstack` comparing compiler size, diagnostics quality, completion and the [conciseness](conciseness.md) ratio |
+| Library forms | `values: Self` collects the named arguments that are model fields into one map. There is no rest syntax, because `match` is a keyword and a collector needs no new grammar. `column: Self.Field` takes a field word. Results are `Self`, `Self?` or `Self[]`, which is `list` until R9. Only exports whose first parameter is `self` may use them. A default on a `Self` parameter is `KS_DEFAULT` |
+| Binding | `Self` binds to the model whose block value starts the chain. The model survives verbs that return an interface of the same library (`Query`) and `let q = …` bindings. Inside the library body, `Self` is `map` and `Self.Field` is `string` |
+| Values | Each field is checked against its declared type. `null` is always allowed for `IS NULL`. Lists (`IN`) are not supported yet |
+| Field words | `.id` or a bare `id`. A local binding wins over the bare word, and its type must then match the enum |
+| Diagnostics | A wrong value is `KS_TYPE` at the value. An unknown field is `KS_LABEL`. An unknown `.word` is `KS_ENUM`. Fields split by the verb's own parameters are `KS_ARGUMENT`. A receiver without a model rejects field labels with `KS_LABEL` |
+| Security | Values are always data. A column reaching the library is a member of the model's `Field` enum. The library never sees source code. Grants and locks are unchanged. Raw `sql.query` remains for reviewed statements. An independent review executed nine cases on the VM and standalone. Fixed with regressions: extra keys through an explicit `values:` (now `KS_ARGUMENT`), a stale model after `var` reassignment, a function-local block taking the top-level model's name, a field named like a verb parameter (`KS_ARGUMENT`), duplicate field labels (`KS_DUPLICATE`), a library type named `Self`. Known and kept: `Self` and `Self[]` results are unchecked data until R9, and a `Self` collector inside a choice group is `KS_MISSING`. Not run: fast build, Windows, the LSP path |
+| Size | Production musl CLI at `7001f80`: 1,989,448 bytes. F7 snapshot alone: 2,004,328 (+14,880). F7 plus F8: 2,014,312 (F8 +9,984). The 2,000,000 budget needs about 14,400 bytes reclaimed across F7 and F8 before merge |
+| Evidence | [`tests/queries.rs`](../tests/queries.rs) runs valid chains on the VM and a standalone build, and checks the codes and spans above |
+| Gaps | A declared function cannot read the model value yet, because F7 lowers the block to a script `let`. Handlers therefore cannot query. Also missing: exported models, editor completion for `where(▏` and `.▏`, lists and comparisons, `kscript/orm` verbs and the `fullstack` port |
 
 ### F9 · `fail` hook
 

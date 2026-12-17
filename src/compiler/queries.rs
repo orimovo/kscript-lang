@@ -15,6 +15,7 @@ impl Compiler<'_, '_> {
     /// A declared type as the declaring library's own body sees it. Inside
     /// the library a `Self` value is plain data: the fields as a map, a
     /// field word as its name.
+    #[inline(never)]
     pub(super) fn own_type(&self, ty: &str) -> String {
         if !self_form(ty) {
             return self.cx.resolve(self.module, ty);
@@ -31,8 +32,10 @@ impl Compiler<'_, '_> {
     /// `let Book = orm Book(...) { ... }` whose block declared `interface
     /// Book` and `enum Book.Field` in this module. Only a lowered declaration
     /// carries member spans, so a hand-written pair never tags a value.
+    #[inline(never)]
     pub(super) fn declared_model(&self, name: &str, value: &Expr) -> Option<Model> {
-        if !matches!(value.kind, E::Scope(..)) {
+        if self.function.is_some() || self.scopes.len() != 1 || !matches!(value.kind, E::Scope(..))
+        {
             return None;
         }
         let record = self.cx.lookup(self.module, name)?;
@@ -44,6 +47,7 @@ impl Compiler<'_, '_> {
 
     /// A query keeps its model while a verb returns a type of the verb's own
     /// library, such as `Query`. A record result such as `Self` ends it.
+    #[inline(never)]
     pub(super) fn keeps_model(&self, owner: usize, result: &str) -> bool {
         rule_id(result).is_some_and(|id| {
             self.cx.type_ids[owner].values().any(|&v| v == id)
@@ -52,6 +56,7 @@ impl Compiler<'_, '_> {
     }
 
     /// Resolve a declared type, substituting the receiver's model for `Self`.
+    #[inline(never)]
     pub(super) fn bound_type(
         &self,
         owner: usize,
@@ -79,6 +84,7 @@ impl Compiler<'_, '_> {
 
     /// `.title` where a `Self.Field` is expected names the field. The
     /// shorthand is read as a word and never compiled as a function.
+    #[inline(never)]
     pub(super) fn field_word(&mut self, value: &Expr, expected: &str) -> Result<Option<String>> {
         let E::Fn(f) = &value.kind else {
             return Ok(None);
@@ -124,12 +130,17 @@ impl Compiler<'_, '_> {
 
     /// Emit the named arguments that are model fields as one map, each
     /// checked against its field. `null` is always accepted (`IS NULL`).
+    #[inline(never)]
     pub(super) fn model_fields(&mut self, record: usize, args: &[&Arg]) -> Result<()> {
         if args.len() > 10000 {
             return Err(err("KS_LIMIT", self.at, "Too many fields"));
         }
+        let mut seen = HashSet::new();
         for arg in args {
             let label = arg.label.as_deref().unwrap_or_default();
+            if !seen.insert(label) {
+                return Err(err("KS_DUPLICATE", (arg.start, arg.end), "Duplicate field"));
+            }
             let range = (arg.start, arg.end);
             let Some(kind) = self.cx.program.rules[record].fields.get(label).cloned() else {
                 return Err(err("KS_LABEL", range, "Unknown field of this model"));
