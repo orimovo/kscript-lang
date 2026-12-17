@@ -41,7 +41,7 @@ Counts come from `grep` over the three largest examples: [fullstack](https://git
 | # | Gap | Effect | Evidence |
 | --- | --- | --- | --- |
 | R1 | A selection block has one handler value type `V`. `kscript/routes` sets it to `string` | Real apps drop the routes block for `router.table`, an enum and `if ctx.name ==` ladders | 31 router calls and 28 name-branch lines across the three examples |
-| R2 | Function values cannot be stored or passed (row 2 of [contradictions](contradictions.md), PR #4 open) | Guards are eager `bool`s, so identity is resolved before routing and middleware cannot wrap a handler | `gate.signedIn(identity->isSignedIn())` |
+| R2 | Function values cannot be stored or passed (row 2 of contradictions, PR #4 open) | Guards are eager `bool`s, so identity is resolved before routing and middleware cannot wrap a handler | `gate.signedIn(identity->isSignedIn())` |
 | R3 | No binding from path parameters to typed handler parameters | `ctx.params["id"]` strings and `ctx->id()` helpers | `routes.Context.params: map` |
 | R4 | A block `field` contract takes a library enum for the type (`typeName: Kind`) | Models are maps of `orm.Field.*` and repeat the interface | [model example](../examples/blocks/model.kscript), `fullstack/books.kscript` |
 | R5 | No field words or named arguments typed by a declared record | Queries are raw SQL strings with positional `$1` | `sql.query(...)` |
@@ -486,7 +486,7 @@ environment staging(extends: production) {
 | | A · state-passing lowering (recommended) | B · function value | C · keep separate registrations |
 | --- | --- | --- | --- |
 | How | `link_builders` rewrites `deploy(to: docker(args))` to `let #to0:docker = state->…; #to0:docker->deploy(to: docker.destination(setup: #to0:docker, args))`. It applies only when `docker` is a direct import that declares the same `deploy` command. The provider adds one hook, `destination(setup: Setup, …): Plan` | `docker(image:)` returns `fn(Setup): Plan`. The `deploy` step calls it with `self` | Docker blocks gain `extends: local` to inherit a run setup. No run-side change |
-| Compiler | Small lowering in [`src/modules.rs`](../src/modules.rs) next to F1 | None, after [function values](contradictions.md) (PR #4) | Discovery reads `extends:` across providers |
+| Compiler | Small lowering in [`src/modules.rs`](../src/modules.rs) next to F1 | None, after function values (PR #4) | Discovery reads `extends:` across providers |
 | Libraries | `destination` hook in docker, fly, kubernetes, server and systemd | Same five, returning a function | Docker only |
 | Waits on | Nothing | PR #4 and its `KS_GRANT` limit (see F5). Typed function values across libraries | Nothing |
 | Equivalence | Same AST as hand-written `fn build` with `let`. Plans and lock registries match byte for byte, as in F1 | Plans match. A child whose parent was rendered needs its own `deploy` (already true) | Plans match. Not the target spelling |
@@ -889,7 +889,11 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 | `interface X with [A, B]` composition across modules, method dispatch, completion | ✅ phase 1b |
 | `this` in a composed method has the composing type; composed types get a constructor | ✅ phase 1c |
 | `model User(…) with [Authable]` (trait fields become columns through `field()`) | ✅ phase 1c |
-| Generics, `list<T>`, `is`, derived types (`with [User] { omit }`), typed ORM verbs | ❌ later phases |
+| `list<T>` is the list type; lists of declared types (`list<Book>`) are checked element by element | ✅ phase 2 (`T[]` still accepted; `KS_RENAMED` follows the libraries migration) |
+| Generic functions and methods: `fn first<T>(xs: list<T>): T?`, bounds `<T: Named>`, inference from arguments | ✅ phase 2 |
+| Generic interfaces (`Page<T>`), typed `map<K, V>`, `is`, derived types (`with [User] { omit }`), typed ORM verbs | ❌ later phases |
+
+**Generics (phase 2).** Type variables are erased: inside the body a variable is its bound, or `any`. The caller infers each variable from its arguments (and receiver), substitutes it into the result, and re-checks the returned value against that result, so a refinement or record is never trusted unchecked. A variable no argument fixes is `any`; two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
 **Dispatch.** A composed method is copied once per composing type (a stamp) and compiled in the declaring module, so its names resolve there and `this` has the composing type. A method that fails with `KS_FIELD` on the bare interface (it reads a field only a composing type has) is marked self-only: callable on composing types, `KS_METHOD` on the bare interface. A caller still needs the composing type's module as itself or a direct import, and the callee's grants. Phase 1b called the declaring module's copy directly with `this` typed as the trait. The `#with` pseudo-child of a model block carries the names, like `#html`.
 

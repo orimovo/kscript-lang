@@ -23,7 +23,7 @@ Update the introduction in [the README](../README.md) or a chapter under [docs](
 
 [docs.json](docs.json) lists the options `kscript docs --config` accepts. The builder adds the stylesheets, favicon and fonts from [assets](assets) to each documentation tree. After editing a KScript component or intentionally updating the library pin, run `python -B tools/docs_site.py --refresh-lock` and review [the graph lock](kscript.lock). Normal builds refuse changed source and adapter bytes.
 
-The design uses the original KScript site's artwork, compiled styles, fonts and browser interactions from [6b94f615](https://github.com/orimovo/kscript/tree/6b94f61531e3e1a9a5a8638a9534600756ecf137/site), adapted to native components and static delivery. See the [source licence](assets/LICENSE.txt) and the licences for [Nunito Sans](assets/fonts/OFL-NunitoSans.txt) and [JetBrains Mono](assets/fonts/OFL-JetBrainsMono.txt). Current homepage charts use the [Linux comparison](../docs/performance-2026-12-16.md#http).
+The design uses the original KScript site's artwork, compiled styles, fonts and browser interactions from [6b94f615](https://github.com/orimovo/kscript/tree/6b94f61531e3e1a9a5a8638a9534600756ecf137/site), adapted to native components and static delivery. See the [source licence](assets/LICENSE.txt) and the licences for [Nunito Sans](assets/fonts/OFL-NunitoSans.txt) and [JetBrains Mono](assets/fonts/OFL-JetBrainsMono.txt). Current homepage charts use the [Linux comparison](../docs/performance.md#http).
 
 ## Relation to `kscript docs`
 

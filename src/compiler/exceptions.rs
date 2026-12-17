@@ -125,7 +125,15 @@ impl Compiler<'_, '_> {
                 if self.body.ops.len() > before
                     && matches!(self.body.ops.last(), Some(Op::Refine(..) | Op::Cast(_)))
                 {
-                    let k = self.key(expected);
+                    // A list of a declared type is checked through its own
+                    // synthetic rule, so name that rule.
+                    let named = match self.body.ops.last() {
+                        Some(Op::Refine(id, nullable, _)) => {
+                            format!("#{id}{}", if *nullable { "?" } else { "" })
+                        }
+                        _ => expected.to_owned(),
+                    };
+                    let k = self.key(&named);
                     *self.body.ops.last_mut().unwrap() = Op::Boundary(k);
                 }
                 expected.to_owned()
