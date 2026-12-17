@@ -365,7 +365,11 @@ def add_menu(root, current, offered):
         text = path.read_text(encoding="utf-8")
         if 'class="lang-menu"' in text or "</header>" not in text:
             continue
-        path.write_text(text.replace("</header>", menu_html(relative, current, offered) + "</header>", 1), encoding="utf-8")
+        text = text.replace("</header>", menu_html(relative, current, offered) + "</header>", 1)
+        if "docs-menu.js" not in text and "</body>" in text:
+            script = f'<script src="{"../" * len(Path(relative).parent.parts)}assets/docs-menu.js" defer></script>'
+            text = text.replace("</body>", script + "</body>", 1)
+        path.write_text(text, encoding="utf-8")
 
 
 def apply_command(args):

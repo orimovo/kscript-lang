@@ -96,7 +96,7 @@ The scripts remove managed binaries and bundled assets and clean the default ins
 
 ## Try the calendar, CSV and query libraries
 
-Install the [0.2 preview toolkit](#install-the-preview-toolkit) and try these commands in a fresh directory. The production profile needs no catalogue to run an application with local dependencies.
+Install the [CLI](#install-the-cli) and try these commands in a fresh directory. The production profile needs no catalogue to run an application with local dependencies.
 
 ```sh
 kscript make app calendar-demo
