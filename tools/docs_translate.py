@@ -295,14 +295,36 @@ def read_pieces(path):
     return pieces
 
 
-def plan(pieces, langs, cache):
-    """What is missing. Pieces with no words are filled in without a request."""
+def prompt_version():
+    return hashlib.sha256((MODEL + "\0" + SYSTEM).encode()).hexdigest()[:16]
+
+
+def load_denylist(path):
+    """Keys the model failed twice, for this model and prompt only. A new model or prompt starts clean."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if data["version"] == prompt_version() and isinstance(data["keys"], list):
+            return {k for k in data["keys"] if isinstance(k, str)}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return set()
+
+
+def save_denylist(path, keys):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    temp = Path(path).with_name(Path(path).name + ".tmp")
+    temp.write_text(json.dumps({"version": prompt_version(), "keys": sorted(keys)}) + "\n", encoding="utf-8")
+    os.replace(temp, path)
+
+
+def plan(pieces, langs, cache, denied=frozenset()):
+    """What is missing. Pieces with no words are filled in without a request. Denied keys are not sent again."""
     free, todo = {}, {}
     for lang in langs:
         have = cache.get(lang, {})
         for (kind, source), groups in sorted(pieces.items()):
             k = key(lang, kind, source)
-            if k in have:
+            if k in have or k in denied:
                 continue
             target = (lang, group_of(sorted(groups)))
             if not has_words(source) or len(source) > MAX_SOURCE or (kind == "text" and PLACEHOLDER.search(source)):
@@ -457,7 +479,9 @@ def run(args, provider, environ, out=sys.stdout):
     if any(lang not in LANGUAGES for lang in langs):
         raise Stop("KS_TRANSLATE_LANGUAGE")
     cache = load_locales(args.locales)
-    free, todo = plan(pieces, langs, cache)
+    denylist = Path(args.denylist or Path(args.locales) / "denylist.json")
+    denied = load_denylist(denylist)
+    free, todo = plan(pieces, langs, cache, denied)
     if not args.dry_run:
         for (lang, group), entries in sorted(free.items()):
             write_locale(args.locales, lang, group, {k: v for k, v in entries.items() if len(v) <= MAX_SOURCE})
@@ -465,7 +489,7 @@ def run(args, provider, environ, out=sys.stdout):
     count = sum(len(v) for v in missing.values())
     tokens_in, tokens_out, usd = estimate(todo)
     print(json.dumps({"plan": {"model": MODEL, "pieces": len(pieces), "languages": len(langs), "missing": {k: len(v) for k, v in sorted(missing.items())},
-                               "items": count, "requests": sum(1 for _ in chunks(todo)), "estimatedInputTokens": tokens_in,
+                               "items": count, "denied": len(denied), "requests": sum(1 for _ in chunks(todo)), "estimatedInputTokens": tokens_in,
                                "estimatedOutputTokens": tokens_out, "estimatedUsd": round(usd, 2)}}), file=out)
     if args.report:
         Path(args.report).write_text(json.dumps(missing, indent=1) + "\n", encoding="utf-8")
@@ -485,11 +509,12 @@ def run(args, provider, environ, out=sys.stdout):
         except (OSError, ValueError, KeyError, TypeError, AssertionError):
             raise Stop("KS_TRANSLATE_STATE")
     saved = rejected = 0
+    refused = set()
     attempts = state["attempts"]
     for round_number in range(RETRIES + 1):
         # Only what is still missing, and only what has not used up its resubmission.
         cache = load_locales(args.locales)
-        _, todo = plan(pieces, langs, cache)
+        _, todo = plan(pieces, langs, cache, denied)
         pending = {k for items in todo.values() for k in items if attempts.get(k, 0) <= RETRIES}
         if not pending:
             break
@@ -526,15 +551,24 @@ def run(args, provider, environ, out=sys.stdout):
                 done, _why = acceptable(lang, kind, source, parsed.get(i))
                 if done is None:
                     rejected += 1
+                    if i in parsed:
+                        refused.add(k)
+                    else:
+                        refused.discard(k)
                     continue
+                refused.discard(k)
                 by_file.setdefault((lang, group), {})[k] = done
                 saved += 1
         for (lang, group), entries in sorted(by_file.items()):
             write_locale(args.locales, lang, group, entries)
     cache = load_locales(args.locales)
-    _, todo = plan(pieces, langs, cache)
+    _, todo = plan(pieces, langs, cache, denied)
+    # What the model answered badly on both tries is not paid for again until the model or prompt changes.
+    refused &= {k for items in todo.values() for k in items}
+    if refused:
+        save_denylist(denylist, denied | refused)
     left = {lang: len(items) for lang, items in sorted(todo.items())}
-    print(json.dumps({"result": {"saved": saved, "rejected": rejected, "stillMissing": left}}), file=out)
+    print(json.dumps({"result": {"saved": saved, "rejected": rejected, "denied": len(denied | refused), "stillMissing": left}}), file=out)
     return 0 if not left else 4
 
 
@@ -548,6 +582,7 @@ def main(argv, environ=None, provider=None, out=sys.stdout, err=sys.stderr):
     parser.add_argument("--max-items", type=int, default=DEFAULT_MAX_ITEMS)
     parser.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD)
     parser.add_argument("--report", default="")
+    parser.add_argument("--denylist", default="", help="Keys refused twice (default: <locales>/denylist.json)")
     parser.add_argument("--state", default="target/docs-translate-state.json")
     parser.add_argument("--poll", type=int, default=POLL_SECONDS)
     args = parser.parse_args(argv)
