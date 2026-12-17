@@ -299,4 +299,4 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 ## Plain runs of a web entry
 
-`kscript FILE` opens the default loopback listener (127.0.0.1:8000, never public) only when the graph calls `http.receive` and the locked application manifest delegates `listen`. Editing the manifest after locking is `KS_LOCK_DRIFT`. The program blocks in accept like `kscript serve`. Known gap: any module's delegation qualifies, not only the module that receives, and the entry is not required to be the manifest `main`.
+`kscript FILE` opens the default loopback listener (127.0.0.1:8000, never public) only when the file is the manifest `main`, the graph calls `http.receive`, and the application manifest delegates `listen` to a package the entry imports directly. Delegations are read only from the application manifest, which the lock pins; editing it afterwards is `KS_LOCK_DRIFT`. Any other file runs as a plain script and `http.receive` is denied with `KS_GRANT`; use `kscript serve` or the manifest `main`. The program blocks in accept like `kscript serve`.

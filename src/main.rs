@@ -126,6 +126,27 @@ fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
 }
 
+/// A plain run may listen only for the project's own web entry: the file is
+/// the manifest `main`, and the application manifest (the only place a
+/// delegation is read from) gives `listen` to a package the entry imports
+/// directly. Any other file runs as a plain script.
+#[cfg(feature = "host")]
+fn web_entry(modules: &[modules::Module]) -> bool {
+    let entry = &modules[0];
+    let Some(root) = entry.path.parent() else {
+        return false;
+    };
+    let main = fs::read(root.join("kscript.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|m| m["main"].as_str().map(str::to_owned));
+    main.is_some_and(|m| root.join(m) == entry.path)
+        && entry
+            .imports
+            .values()
+            .any(|&id| modules.get(id).is_some_and(modules::Module::may_listen))
+}
+
 /// Whether the program waits for an incoming connection.
 #[cfg(feature = "host")]
 fn receives(program: &vm::Program) -> bool {
@@ -330,7 +351,7 @@ fn command(
             .iter()
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
         && receives(&compiled.program)
-        && modules.iter().any(modules::Module::may_listen);
+        && web_entry(&modules);
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]

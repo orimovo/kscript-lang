@@ -328,7 +328,8 @@ mod script_serves {
         }
         fs::write(
             root.join("kscript.json"),
-            json!({"schemaVersion":1,"dependencies":{"acme/web":dep}}).to_string(),
+            json!({"schemaVersion":1,"main":"main.kscript","dependencies":{"acme/web":dep}})
+                .to_string(),
         )
         .unwrap();
         fs::write(
@@ -346,20 +347,29 @@ mod script_serves {
             "import 'acme/web' as web\necho web.accept()",
         )
         .unwrap();
+        fs::write(
+            root.join("other.kscript"),
+            "import 'acme/web' as web\necho web.accept()",
+        )
+        .unwrap();
         root
     }
 
     fn start(root: &std::path::Path, args: &[&str]) -> std::process::Child {
+        start_file(root, "main.kscript", args)
+    }
+
+    fn start_file(root: &std::path::Path, file: &str, args: &[&str]) -> std::process::Child {
         let kscript = env!("CARGO_BIN_EXE_kscript");
         let lock = Command::new(kscript)
             .current_dir(root)
-            .args(["lock", "main.kscript"])
+            .args(["lock", file])
             .output()
             .unwrap();
         assert!(lock.status.success(), "{lock:?}");
         Command::new(kscript)
             .current_dir(root)
-            .arg("main.kscript")
+            .arg(file)
             .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -394,5 +404,30 @@ mod script_serves {
         let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(v["diagnostics"][0]["code"], "KS_GRANT");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_the_manifest_main_is_served() {
+        let root = app("other", Some(json!(["listen"])));
+        let mut child = start_file(&root, "other.kscript", &[]);
+        let out = child.wait_with_output().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        // Not the manifest main: no listener, the receive is denied.
+        assert!(!out.status.success());
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["diagnostics"][0]["code"], "KS_GRANT");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("LISTENING"));
+    }
+
+    #[test]
+    fn a_delegation_the_entry_does_not_import_does_not_listen() {
+        // The entry imports no package that holds the delegation.
+        let root = app("indirect", Some(json!(["listen"])));
+        fs::write(root.join("main.kscript"), "echo 'hi'").unwrap();
+        let mut child = start(&root, &[]);
+        let out = child.wait_with_output().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("LISTENING"));
     }
 }
