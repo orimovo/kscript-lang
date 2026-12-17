@@ -2219,6 +2219,15 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
     let declares: Vec<Option<String>> = graph
         .iter()
         .map(|m| {
+            // A library that also exports `block` owns named blocks, so its
+            // `declare` is not taken for a view library's.
+            let blocks = m
+                .stmts
+                .iter()
+                .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == "block"));
+            if blocks {
+                return None;
+            }
             m.stmts.iter().find_map(|s| match &s.kind {
                 S::Fn(f) if f.export && f.name == "declare" && f.params.len() == 3 => {
                     f.result.clone()

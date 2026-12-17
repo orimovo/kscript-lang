@@ -843,7 +843,8 @@ routes {
 | Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a URL, style or event sink or any handler is `KS_VIEW` |
 | Field paths | `{book.title}` also lowers to a field access with the reference's span, so an unknown field is `KS_FIELD` at the markup |
 | Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
-| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`), `attribute`. Rendering and context-aware escaping belong to the library |
+| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse `kind` and `attribute` values the checker never produces (`kscript/view` does) |
+| Refused markup | A slot inside `<svg>` or `<math>` (the parser's rules differ there), a `<!--` inside `<script>`, and a reference path over 16 segments are `KS_VIEW`. A library that also exports `block` is not a view library |
 | Limits | Parameter types are a name or `alias.Name`. No `?`, generics or defaults yet |
 | Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
 

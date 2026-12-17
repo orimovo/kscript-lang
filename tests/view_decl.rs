@@ -166,6 +166,19 @@ fn a_bad_view_is_a_compile_error_with_the_markup_span() {
         p.code(&view("name: string", "<a href=\"{name}\">x</a>"))["code"],
         "KS_VIEW"
     );
+    // Foreign content and script escapes parse differently from HTML text.
+    for body in [
+        "<svg><title><a href=\"{name}\">x</a></title></svg>",
+        "<script><!--<script></script>{name}</script>",
+    ] {
+        assert_eq!(p.code(&view("name: string", body))["code"], "KS_VIEW", "{body}");
+    }
+    // A path this long is refused, not compiled recursively.
+    let path = ".a".repeat(2000);
+    assert_eq!(
+        p.code(&view("name: string", &format!("<p>{{name{path}}}</p>")))["code"],
+        "KS_VIEW"
+    );
     // A parameter that is not `name: Type`, and a duplicate one.
     assert_eq!(
         p.code("export view V(1) {\n    ```html\n    <p></p>\n    ```\n}")["code"],
