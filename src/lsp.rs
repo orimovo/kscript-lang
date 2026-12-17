@@ -10,6 +10,7 @@ mod analysis;
 mod features;
 mod navigation;
 mod queries;
+mod sql;
 mod workspace;
 pub(crate) use workspace::Workspace;
 
