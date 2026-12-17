@@ -728,6 +728,7 @@ impl Compiler<'_, '_> {
             spans: vec![],
         };
         child.declare("self", c.state.clone(), false)?;
+        let mut checked = vec![];
         for (param, expected) in method.params.iter().zip(&f.params[1..]) {
             let at = (param.start, param.end);
             let kind = child.cx.checked_type(self.module, &param.ty, at)?;
@@ -747,12 +748,24 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_SIGNATURE", at, "Incorrect method parameter type"));
             }
             child.at = at;
-            child.declare(&param.name, kind, false)?;
+            let slot = child.declare(&param.name, kind.clone(), false)?;
+            // A library hands the method plain data. Check the record at the
+            // method's entry: a failure is a catchable `Type` failure that
+            // names the declared field, never the input.
+            if expected.ty == "Self" {
+                checked.push((slot, kind));
+            }
         }
         // Assign stable frame slots in lexical order. Only values read by
         // generated code are retained beyond construction.
         let captures = child.capture_scope(self.scopes.iter().flatten().collect(), false)?;
         child.at = self.at;
+        for (slot, kind) in checked {
+            let key = child.key(&kind);
+            child.emit(Op::Load(slot));
+            child.emit(Op::Boundary(key));
+            child.emit(Op::Store(slot));
+        }
         let void = value.is_none();
         child.handler_body(&method.body, value.unwrap_or_default())?;
         if void {
