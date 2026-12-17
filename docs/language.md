@@ -705,6 +705,17 @@ echo column(title) == Book.Field.title
 - A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. `models.Book.Field.title` is not yet an expression. Use the bare member where a `Book.Field` is expected.
 - Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).
 
+### Component dispatch
+
+**Experiment, `host` builds.** A component with an html fence in a file that also imports a view library as `view` (one exporting `declare`, no `block`) gets two more functions. The block library still owns fields, members and the `view` hook.
+
+| Generated | Meaning |
+|---|---|
+| `Counter.view(this: Counter): view.View` | `view.declare(source, refs, {fields})`. `on={method}` refs have `kind` `handler`, and `{a.b}` paths are checked as field reads at the markup |
+| `Counter.dispatch(this: Counter, action: Counter.Action, input: map): view.View` | Runs the member the action names, then returns the view of the next state. `input` crosses a typed boundary per member, so a missing or mistyped input throws `Validation` (422 by F9) and the member never runs |
+
+An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as for any enum. `Counter.add(state, "x")` is `KS_TYPE` at the argument. The names `view` and `dispatch` are reserved members only when both generated functions exist (`KS_DUPLICATE`). A handler renders the result with `view.render` into a `web.Response` (no `handleView` hook yet: it would make every routes application declare the view library). ⚠️ The `input` map is checked against the member's parameters at run time, not at the call. Evidence: [`tests/component_dispatch.rs`](../tests/component_dispatch.rs).
+
 ### View declarations
 
 **Experiment, `host` builds.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`. The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
