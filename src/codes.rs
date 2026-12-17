@@ -64,7 +64,10 @@ pub fn enrich(error: &mut Value) {
         error["why"] = json!(entry.why);
         // A site that knows its trigger supplies its own fix; the registry is the fallback.
         if error.get("help").is_none() {
+            // A site that knows its trigger supplies its own fix; the registry is the fallback.
+        if error.get("help").is_none() {
             error["help"] = json!(entry.help);
+        }
         }
         error["explain"] = json!(format!("kscript explain {code}"));
     }
