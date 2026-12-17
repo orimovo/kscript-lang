@@ -222,6 +222,11 @@ fn codes(lengths: &[u8]) -> Vec<(usize, u8)> {
 }
 
 pub fn encode(bytes: &[u8]) -> Vec<u8> {
+    // Fail the build, not the shipped compiler, when the sources outgrow the format.
+    assert!(
+        bytes.len() <= MAX_OUTPUT,
+        "runtime sources exceed the pack limit"
+    );
     let tokens = parse(bytes);
     let mut literal_frequency = vec![0; 512];
     let mut distance_frequency = vec![0; 256];
