@@ -115,7 +115,7 @@ echo api.relay({path: '/', method: 'HEAD', status: 204}).method.length
 fn dynamic_maps_are_normalized_once_without_mutating_the_input() {
     let app = Project::new(
         r#"
-interface Envelope { request: api.Request, items: string[], email: email, next: Envelope? }
+interface Envelope { request: api.Request, items: list<string>, email: email, next: Envelope? }
 fn accept(data: any): Envelope => data
 let raw = {request: {method: 'GET', path: '/', status: 200}, items: ['a','b'], email: 'Joan@EXAMPLE.COM', next: null}
 let data: Envelope = accept(raw)
@@ -243,7 +243,7 @@ fn reject_private_unqualified_and_unknown_type_names_even_in_unused_signatures()
         "interface A { m: api.NoSuchType }",
         "interface A { m: api.Private }",
         "fn read(m: Method) => m",
-        "fn read(m: api.Private[]) => m",
+        "fn read(m: list<api.Private>) => m",
         "fn read(m: list<api.Hidden>) => m",
         "fn read(m: api.Request|string) => m",
         "type Empty with [enum] {}",

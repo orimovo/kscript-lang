@@ -195,6 +195,7 @@ pub fn print_scalars(bytes: &'static [u8]) {
                 code,
                 body: 0,
                 pc: 2 * i + 1,
+                callers: Vec::new(),
             })?;
             i += 1;
         }

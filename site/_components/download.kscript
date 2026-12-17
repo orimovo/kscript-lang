@@ -23,7 +23,7 @@ fn grid(version: string): string {
 }
 
 /// A link to each release's notes, newest first.
-fn history(versions: string[]): string {
+fn history(versions: list<string>): string {
     var out = ""
     for row in versions {
         let version = row->before("|")
@@ -32,7 +32,7 @@ fn history(versions: string[]): string {
     return out == "" ? '<li><a href="/releases/">Every release</a></li>' : out
 }
 
-export fn render(versions: string[]): string {
+export fn render(versions: list<string>): string {
     let content = ```html
 <section class="band dl">
   <div class="wrap">

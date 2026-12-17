@@ -101,6 +101,8 @@ Proposed CLI contract, also available as read-only MCP queries and editor action
 | `kscript describe folder.copy --json` | Qualified symbol, receiver, parameters, flags, alternatives, effects, errors, return type and tested snippets |
 | `kscript inspect src/main.kscript --at 8:12 --json` | Inferred type, definitions, references, valid completions and replacement spans for incomplete code |
 | `kscript explain KS_GROUP_CONFLICT --json` | Rule, minimal failing example, corrected alternatives and migration note |
+
+**Status (17 December).** `kscript explain CODE` prints the title, the rule (`why`) and a fix (`help`) for every code, from the same offline registry ([codes.tsv](../src/codes.tsv)) that adds `title`, `why`, `help`, `explain` and a one-based `span` (line, column) to JSON diagnostics. A fault inside a package also carries `callSite`, the application's own call. Examples and migration notes per code are not written yet. A test fails when `src/` emits a code without an entry.
 | `kscript check --json` | Ordered diagnostics with stable IDs, source spans, related sites and safe edits |
 | `kscript test --json` | Case IDs, expected and actual results, filtered rerun command and redacted trace |
 

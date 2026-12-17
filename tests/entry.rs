@@ -99,7 +99,7 @@ fn imported_main_is_an_ordinary_function_and_top_level_scripts_still_work() {
 fn invalid_entry_and_duplicate_calls_have_source_locations_before_execution() {
     let app = Project::new();
     for (source, label, code) in [
-        ("fn main(args: string[]) {}", "args", "KS_SIGNATURE"),
+        ("fn main(args: list<string>) {}", "args", "KS_SIGNATURE"),
         ("fn main(x: int = 1) {}", "x", "KS_SIGNATURE"),
         ("// λ\nmain()\nfn main() {}", "main", "KS_ENTRY_CALL"),
         (

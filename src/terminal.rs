@@ -14,22 +14,7 @@ pub fn clean(s: &str) -> String {
 }
 
 pub fn diagnostic(error: &Value) {
-    let field = |key: &str| error[key].as_str().map(clean).unwrap_or_default();
-    let code = field("code");
-    let file = field("file");
-    let message = match code.as_str() {
-        "KS_USAGE" => "Run 'kscript help' or 'kscript help COMMAND' for usage.".to_owned(),
-        "KS_COMMAND_MISSING" => "Unknown command. Run 'kscript help' to list commands.".to_owned(),
-        _ => field("message"),
-    };
-    eprintln!("Error  {code}  {message}");
-    if !file.is_empty() {
-        let at = error["start"]
-            .as_u64()
-            .map(|n| format!(" (byte {n})"))
-            .unwrap_or_default();
-        eprintln!("  {file}{at}");
-    }
+    eprint!("{}", crate::codes::render(error));
 }
 
 pub fn result(args: &[String], value: &Value, human: bool) {
