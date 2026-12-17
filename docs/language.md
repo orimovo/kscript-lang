@@ -400,6 +400,8 @@ For a selection block such as [routes](packages.md#text-routes), the library als
 
 The compiler calls each child in order and tests its returned state with `matches`. On the first match it executes that handler body and passes its return value to `handle`. A handler's `return` leaves only that handler. Later children and their arguments are skipped. If no child matches, `finish` receives the last state. Handlers can use enclosing locals. The compiler emits direct calls and branches for both backends. See [the scoped call tests](../tests/typed_blocks.rs).
 
+A selection library can also export `fail(self: S, err: map): R`, with the same `R` as `handle`. A catchable failure that escapes the selected handler then goes to `fail` instead of leaving the block. `err` is the value `catch as err` would bind, so `?? throw NotFound "No book"` reaches `fail` with `err.type == "NotFound"`. A `catch` inside the handler runs first. [Fatal failures](#fatal-failures) never reach `fail`, and a failure raised by `fail` itself leaves the block. A wrong signature reports `KS_SIGNATURE` at the first handler. The `fail` tests in [typed blocks](../tests/typed_blocks.rs) cover both backends. This is the F9 experiment of [elegant blocks](elegant-blocks.md#f9--fail-hook).
+
 ### Library-defined contracts
 
 A block library describes its grammar with exported KScript functions. The compiler reads the signatures without executing the library. The [schema example](../examples/blocks/main.kscript) imports a [local module](../examples/blocks/model.kscript). Run it with `kscript examples/blocks/main.kscript`.
@@ -473,7 +475,7 @@ routes {
 | Types | `int`, `float`, `bool`, `string`, every text-compatible [native type](native-types.md) and refinements of `int`, `string` or `handle`. Integers are canonical decimal text in 64-bit range, so `+7` and `007` reject. Booleans are `true` or `false`. Other types report `KS_TYPE` at the handler reference |
 | Absent | A default applies. A nullable or optional parameter receives `null`. A required parameter rejects |
 | Invalid | Text that fails conversion or a refinement rejects, even for a nullable parameter. It never raises `KS_TYPE` or `KS_OVERFLOW` |
-| Reject | `reject(self, name)` answers in place of `handle`. The handler does not run. `kscript/routes` answers 404 for a path parameter and 422 otherwise |
+| Reject | `reject(self, name)` answers in place of `handle`, outside any `fail` guard. The handler does not run, and a rejected value never reaches `fail`. `kscript/routes` answers 404 for a path parameter and 422 otherwise |
 | Signatures | `param` must return `string?`. `reject` takes `name: string` and returns the `handle` result. Otherwise `KS_SIGNATURE` at the handler reference |
 | Editor | In a handler's parameter list, completion offers the `:name` segments of every route that names it, including enclosing group prefixes. `kscript check` warns `KS_ROUTE_PARAM` for a required parameter that no such path names. Both ship in developer builds only, to keep the production CLI within its size budget |
 

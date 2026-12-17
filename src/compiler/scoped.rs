@@ -33,7 +33,15 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
     scope_hook(block, child)
         && !matches!(
             child.name.as_str(),
-            "block" | "matches" | "finish" | "handle" | "context" | "field" | "param" | "reject"
+            "block"
+                | "matches"
+                | "finish"
+                | "handle"
+                | "context"
+                | "field"
+                | "fail"
+                | "param"
+                | "reject"
         )
         && !["leave", "modify", "optional", "required", "matches"]
             .iter()
@@ -96,6 +104,7 @@ struct Selection {
     test: usize,
     hit: usize,
     miss: usize,
+    fail: Option<usize>,
     slot: usize,
     one: usize,
     two: usize,
@@ -567,10 +576,27 @@ impl Compiler<'_, '_> {
                     "Expected matches(self): bool, handle(self, value) and finish(self) with matching results",
                 ));
             }
+            // F9: an optional fail(self, err: map) turns a catchable failure
+            // from a handler into a result of the same type as handle.
+            let fail = if self.exported(c.owner, "fail") {
+                let id = self.fixed_hook(c, "fail", 2)?;
+                let f = self.cx.functions[id - 1].1;
+                if f.params[1].ty != "map" || f.result != self.cx.functions[hit - 1].1.result {
+                    return Err(err(
+                        "KS_SIGNATURE",
+                        member,
+                        "Expected fail(self, err: map) with the result of handle",
+                    ));
+                }
+                Some(id)
+            } else {
+                None
+            };
             c.selection = Some(Selection {
                 test,
                 hit,
                 miss,
+                fail,
                 slot: self.slot()?,
                 one: self.layout(vec![0]),
                 two: self.layout(vec![0, 1]),
@@ -586,19 +612,28 @@ impl Compiler<'_, '_> {
             .cx
             .resolve(c.owner, &self.cx.functions[s.hit - 1].1.params[1].ty);
         let mut rejects = vec![];
+        let first = self.live;
+        let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
         if let Some(target) = reference {
             rejects = self.handler_reference(c, target, &value, s)?;
         } else {
             self.handler_body(child.body.as_ref().unwrap(), value)?;
         }
         self.at = member;
+        if guard.is_some() {
+            self.emit(Op::Unguard);
+        }
         self.emit(Op::Call(s.hit, s.two));
         c.exits.push(self.emit(Op::Jump(0)));
         // A parameter that is absent or fails conversion skips the handler.
-        // The block's reject hook answers in place of handle.
+        // The block's reject hook answers in place of handle. It runs outside
+        // the failure guard, so a rejected value never reaches `fail`.
         for (sites, name, clear, reject) in rejects {
             for site in sites {
                 self.patch(site);
+            }
+            if guard.is_some() {
+                self.emit(Op::Unguard);
             }
             self.emit(Op::Clear(clear.0, clear.1));
             self.emit(Op::Pop);
@@ -606,6 +641,16 @@ impl Compiler<'_, '_> {
             let key = self.key(&name);
             self.emit(Op::String(key));
             self.emit(Op::Call(reject, s.two));
+            c.exits.push(self.emit(Op::Jump(0)));
+        }
+        // The guard restores the stack to [self] and pushes the failure.
+        // Fatal codes never reach it, as for catch.
+        if let (Some(guard), Some(fail)) = (guard, s.fail) {
+            self.patch(guard);
+            if first < self.body.slots {
+                self.emit(Op::Clear(first, self.body.slots));
+            }
+            self.emit(Op::Call(fail, s.two));
             c.exits.push(self.emit(Op::Jump(0)));
         }
         self.patch(next);

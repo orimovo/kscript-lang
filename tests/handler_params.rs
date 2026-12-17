@@ -19,6 +19,7 @@ export fn param(self: State, name: string): string? => name in self.values ? sel
 export fn reject(self: State, name: string): string => "reject " + name
 export fn handle(self: State, value: string): string => value
 export fn finish(self: State): string => "miss"
+export fn fail(self: State, err: map): string => "fail " + err.type
 "#;
 
 const APP: &str = r#"import "./routes.kscript" as routes
@@ -28,11 +29,13 @@ fn tagged(ctx: string, tag: slug, page: Pages = 1, note: string?): string {
     return ctx + " " + tag->toString() + " " + page->toString() + " " + (note ?? "-")
 }
 fn never(ctx: string, id: int): string { assert(false); return "never" }
+fn boom(ctx: string, id: int): string { throw Validation "bad" }
 fn serve(url: string, values: map): string {
     return routes(url, values) {
         get("/books/:id", show)
         get("/tags/:tag", tagged)
         group("/v2") { get("/:id", never) }
+        get("/boom/:id", boom)
     }
 }
 echo serve("/books/:id", {id: "7"})
@@ -46,10 +49,12 @@ echo serve("/tags/:tag", {tag: "rust-lang"})
 echo serve("/tags/:tag", {tag: "../etc"})
 echo serve("/tags/:tag", {tag: "rust", page: "0"})
 echo serve("/tags/:tag", {tag: "rust", page: "3", note: "hi"})
+echo serve("/boom/:id", {id: "1"})
+echo serve("/boom/:id", {id: "z"})
 echo serve("/nope", {})"#;
 
 const EXPECTED: &str = "/books/:id 7\nreject id\nreject id\nreject id\nreject id\nreject id\nreject id\n\
-/tags/:tag rust-lang 1 -\nreject tag\nreject page\n/tags/:tag rust 3 hi\nmiss";
+/tags/:tag rust-lang 1 -\nreject tag\nreject page\n/tags/:tag rust 3 hi\nfail Validation\nreject id\nmiss";
 
 struct Project(PathBuf);
 
