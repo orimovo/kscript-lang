@@ -1,4 +1,4 @@
-app {
+bootstrap {
     routes("routes/site.kscript")
     routes("routes/api.kscript", prefix: "/api")
 {{web}}}

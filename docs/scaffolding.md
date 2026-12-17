@@ -42,7 +42,7 @@ Save this file as `start.kscript` next to the following `kscript.json`.
 ```json
 {
   "schemaVersion": 1,
-  "app": { "main": "start.kscript" },
+  "main": "start.kscript",
   "dependencies": {}
 }
 ```
