@@ -1,0 +1,65 @@
+import "kscript/html" as html
+import "kscript/markdown" as markdown
+import "./layout.kscript" as layout
+
+// The release data is the folder tools/site_releases.py writes (releases.txt, files-X.Y.Z.txt and
+// notes-X.Y.Z.md), so every value here was checked there. Text is still escaped when it is shown.
+// main.kscript reads the files and passes their text in, so this module needs no file grant.
+export const download = "https://github.com/orimovo/kscript-lang/releases/download/"
+
+/// The non-blank lines of a text file.
+export fn rows(text: string): string[] {
+    var found: string[] = []
+    for line in text->split("\n") {
+        if not line->isBlank() { found = found->push(line) }
+    }
+    return found
+}
+
+/// The newest version of the published ones (version|date|long date|pre-release), or an empty string.
+export fn latest(versions: string[]): string => versions.length > 0 ? versions[0]->before("|") : ""
+
+fn card(row: string, first: bool, files: map, notes: map): string {
+    let part = row->split("|")
+    let version = part[0]
+    var out = '<details class="rel glass" id="v' + html.escape(version) + '"' + (first ? " open" : "") + ">"
+    out += '<summary class="rel-head"><h2 class="rel-version">v' + html.escape(version) + "</h2>"
+    if first { out += '<span class="rel-tag">Latest</span>' }
+    if part[3] == "1" { out += '<span class="rel-tag rel-pre">Pre-release</span>' }
+    out += '<time class="rel-date" datetime="' + html.escape(part[1]) + '">' + html.escape(part[2]) + "</time></summary>"
+    out += '<div class="rel-body"><div class="rel-notes prose">' + markdown.render(notes[version]) + "</div>"
+    let listed = rows(files[version])
+    if listed.length > 0 {
+        out += '<h3 class="rel-dl-h">Downloads</h3><ul class="rel-files">'
+        for file in listed {
+            let fields = file->split("|")
+            out += '<li><a href="' + download + "v" + html.escape(version) + "/" + html.escape(fields[1]) + '" download>'
+            out += "<b>" + html.escape(fields[0]) + "</b><code>" + html.escape(fields[1]) + "</code><span>" + html.escape(fields[2]) + "</span></a></li>"
+        }
+        out += "</ul>"
+    }
+    out += '<p class="rel-more muted"><a href="https://github.com/orimovo/kscript-lang/releases/tag/v' + html.escape(version) + '">All files</a></p>'
+    return out + "</div></details>"
+}
+
+export fn render(versions: string[], files: map, notes: map): string {
+    var list = ""
+    var first = true
+    for row in versions {
+        list += card(row, first, files, notes)
+        first = false
+    }
+    if list == "" {
+        list = '<p class="muted">The release notes are added when the site is deployed. Every release is on <a href="https://github.com/orimovo/kscript-lang/releases">GitHub</a>.</p>'
+    }
+    let content = ```html
+<section class="band rel-page">
+  <div class="wrap">
+    <h1>Releases</h1>
+    <p class="lede">What changed in each version of KScript, with its downloads. Run <code>kscript update</code> to get the newest.</p>
+    <div class="rel-list">{{>list}}</div>
+  </div>
+</section>
+```
+    return layout.page(html.compose(content, {}, {list: list}), "Releases · KScript", "Every KScript release: what changed, when, and its downloads.", "/releases/", "releases")
+}
