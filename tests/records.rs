@@ -42,6 +42,9 @@ impl Script {
         fs::write(dir.join("main.test.kscript"), source).unwrap();
         Self(dir)
     }
+    fn write(&self, name: &str, source: &str) {
+        fs::write(self.0.join(name), source).unwrap();
+    }
     fn invoke(&self, action: &str, args: &[&str], status: i32) -> Value {
         let path = self.0.join("main.test.kscript");
         cli(&[&[action, path.to_str().unwrap()], args].concat(), status)
@@ -153,4 +156,97 @@ fn retired_spellings_and_malformed_records_report_codes() {
         "interface Point { x: int }\necho Point(x: 1, z: 2)",
         "KS_LABEL",
     );
+}
+
+const AUTH: &str = r#"
+export interface Authable {
+    passwordHash: string
+    fn verify(pw: string): bool => this.passwordHash == pw
+    fn label(): string => "user {this.passwordHash}"
+}
+"#;
+
+#[test]
+fn composed_interfaces_gain_fields_and_methods_across_modules() {
+    let script = Script::new(
+        r#"
+import "./auth.kscript" as auth
+interface User with [auth.Authable] {
+    name: string
+    fn label(): string => "own {this.name}"
+}
+let user: User = {name: "ann", passwordHash: "x"}
+echo user->verify("x")
+echo user->verify("y")
+echo user->label()
+fn describe(a: auth.Authable): string => a->label()
+echo describe(user)
+"#,
+    );
+    script.write("auth.kscript", AUTH);
+    assert_eq!(
+        script.invoke("run", &[], 0)["output"],
+        "true\nfalse\nown ann\nuser x"
+    );
+    let native = script.native();
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout).trim_end(),
+        "true\nfalse\nown ann\nuser x"
+    );
+}
+
+#[test]
+fn a_composed_interface_needs_the_composed_fields() {
+    let script = Script::new(
+        "import \"./auth.kscript\" as auth\ninterface User with [auth.Authable] { name: string }\nlet user: User = {name: \"ann\"}\necho user.name",
+    );
+    script.write("auth.kscript", AUTH);
+    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_FIELD");
+}
+
+#[test]
+fn composition_conflicts_and_unknown_names_are_declaration_errors() {
+    let shared = "interface A { fn hi() => 1 }\ninterface B { fn hi() => 2 }\n";
+    fails(
+        &format!("{shared}interface C with [A, B] {{ x: int }}"),
+        "KS_DUPLICATE",
+    );
+    // An own method settles the conflict.
+    parity(
+        &format!(
+            "{shared}interface C with [A, B] {{ x: int\nfn hi() => 3 }}\nlet c: C = {{x: 1}}\necho c->hi()"
+        ),
+        "3",
+    );
+    fails(
+        "interface A { x: int }\ninterface B { x: string }\ninterface C with [A, B] { y: int }",
+        "KS_DUPLICATE",
+    );
+    fails("interface C with [Missing] { y: int }", "KS_TYPE");
+    fails(
+        "enum Mode { a }\ninterface C with [Mode] { y: int }",
+        "KS_TYPE",
+    );
+    fails(
+        "interface A with [B] { x: int }\ninterface B with [A] { y: int }",
+        "KS_TYPE",
+    );
+}
+
+#[test]
+fn completion_offers_methods_from_composed_interfaces() {
+    let script = Script::new("");
+    script.write("auth.kscript", AUTH);
+    let head = "import \"./auth.kscript\" as auth\ninterface User with [auth.Authable] { name: string\nfn rename() => 1 }\nfn f(user: User) { echo user->";
+    script.write("main.test.kscript", head);
+    let result = script.invoke("complete", &[&head.len().to_string()], 0);
+    let items: Vec<&str> = result["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for method in ["rename()", "verify()", "label()"] {
+        assert!(items.contains(&method), "{method} in {items:?}");
+    }
 }

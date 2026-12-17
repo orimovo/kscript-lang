@@ -80,6 +80,8 @@ pub struct Refinement {
     pub one_of: bool,
     /// Mapping flags run before the checks: 1 trim, 2 lower, 4 upper.
     pub fold: u8,
+    /// Interfaces named by `with [A, B]`, as written (`alias.Name` allowed).
+    pub with: Vec<String>,
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
@@ -831,7 +833,8 @@ impl<'a> Parser<'a> {
         let at = usize::from(self.text() == "export");
         matches!(self.ahead(at), "class" | "type" | "interface")
             && (at == 0 || self.ahead(at) == "interface")
-            && self.ahead(at + 2) == "{"
+            && (self.ahead(at + 2) == "{"
+                || self.ahead(at) == "interface" && self.ahead(at + 2) == "with")
             && self.tokens.get(self.at + at + 1).is_some_and(|name| {
                 name.word() && !name.newline && !matches!(name.text, "in" | "and" | "or")
             })
@@ -850,6 +853,26 @@ impl<'a> Parser<'a> {
         }
         let start = keyword.start;
         let name = self.type_name()?;
+        let mut with = vec![];
+        if self.take("with") {
+            self.need("[")?;
+            while self.text() != "]" {
+                let mut path = self.name()?;
+                if self.text() == "." {
+                    self.join();
+                    path.push('.');
+                    path += &self.name()?;
+                }
+                with.push(path);
+                if with.len() > 8 {
+                    return Err(self.peek().error("Too many composed interfaces"));
+                }
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.need("]")?;
+        }
         self.tokens[self.at].block = true;
         self.need("{")?;
         let mut fields = vec![];
@@ -928,7 +951,7 @@ impl<'a> Parser<'a> {
                 return Err(self.peek().error("Expected member separator"));
             }
         }
-        if fields.is_empty() && methods.is_empty() {
+        if fields.is_empty() && methods.is_empty() && with.is_empty() {
             return Err(self.peek().error("Expected at least one member"));
         }
         self.tokens[self.at].block = true;
@@ -937,7 +960,11 @@ impl<'a> Parser<'a> {
         // A plain data shape exports only its type. A record with behaviour
         // also exports the constructor.
         let public = export && (defaults || !methods.is_empty());
-        if fields.is_empty() {
+        // A composed type has no constructor or marker: its fields come from
+        // the interfaces it names.
+        let plain = with.is_empty();
+        if fields.is_empty() && plain {
+            optional.push("#class".into());
             fields.push(("#class".into(), "string".into()));
             values.push((
                 "#class".into(),
@@ -961,6 +988,7 @@ impl<'a> Parser<'a> {
                 max: None,
                 one_of: false,
                 fold: 0,
+                with,
                 choices: vec![],
                 spans: vec![],
             }),
@@ -976,7 +1004,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        {
+        if plain {
             let body = vec![Stmt {
                 start,
                 end,
@@ -1466,6 +1494,7 @@ impl<'a> Parser<'a> {
                 max: None,
                 one_of: false,
                 fold: 0,
+                with: vec![],
                 choices: vec![],
                 spans: vec![],
             });
@@ -1544,6 +1573,7 @@ impl<'a> Parser<'a> {
             max,
             one_of,
             fold,
+            with: vec![],
             choices: choices.unwrap_or_default(),
             spans: vec![],
         })
@@ -3051,6 +3081,7 @@ mod tests {
                 max: None,
                 one_of: false,
                 fold: 0,
+                with: vec![],
                 choices: vec![],
                 spans: vec![],
             })

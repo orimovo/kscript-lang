@@ -291,7 +291,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     let blocks = &cx.blocks[owner];
     let base = match decl.base.as_str() {
         "enum" if !decl.members.is_empty() => "string",
-        "interface" if !decl.members.is_empty() => "map",
+        "interface" if !decl.members.is_empty() || !decl.with.is_empty() => "map",
         other => REFINEMENT_BASES
             .iter()
             .copied()
@@ -330,6 +330,48 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
                 field.push('?');
             }
             rule.fields.insert(key.clone(), field);
+        }
+    }
+    let traits = cx.traits(cx.type_ids[owner][decl.name.as_str()], at)?;
+    // A method two interfaces both provide needs an own definition.
+    let mut provided: BTreeMap<&str, usize> = BTreeMap::new();
+    for &id in &traits {
+        for name in cx.method_names(id) {
+            *provided.entry(name).or_default() += 1;
+        }
+    }
+    let own: Vec<_> = cx
+        .method_names(cx.type_ids[owner][decl.name.as_str()])
+        .collect();
+    if provided
+        .iter()
+        .any(|(name, &count)| count > 1 && !own.contains(name))
+    {
+        return Err(err(
+            "KS_DUPLICATE",
+            at,
+            "Composed interfaces share a method",
+        ));
+    }
+    for &id in &traits {
+        let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
+        for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {
+            let mut field = cx.checked_type(module, kind, at)?;
+            if trait_decl.optional.contains(key) && !field.ends_with('?') {
+                field.push('?');
+            }
+            match rule.fields.get(key) {
+                Some(existing) if *existing != field => {
+                    return Err(err("KS_DUPLICATE", at, "Composed field types differ"));
+                }
+                Some(_) => {}
+                None => {
+                    if trait_decl.optional.contains(key) {
+                        rule.optional.insert(key.clone());
+                    }
+                    rule.fields.insert(key.clone(), field);
+                }
+            }
         }
     }
     rule.variants.sort_unstable();
@@ -592,6 +634,63 @@ impl<'a> Context<'a> {
         let (module, name) = type_owner(self.modules, owner, t)?;
         let id = *self.type_ids[module].get(name)?;
         (owner == module || self.declarations[id].export).then_some(id)
+    }
+    // The module that declares type `id`.
+    fn owner_of(&self, id: usize) -> usize {
+        let name = self.declarations[id].name.as_str();
+        (0..self.type_ids.len())
+            .find(|&m| self.type_ids[m].get(name) == Some(&id))
+            .unwrap_or_default()
+    }
+    // Interfaces composed with `with [..]`: the named ones first, then theirs.
+    // Each must be a visible interface. A cycle or a long chain is an error.
+    fn traits(&self, id: usize, at: Span) -> Result<Vec<usize>> {
+        let mut found = vec![];
+        let mut queue = vec![id];
+        let mut next = 0;
+        while let Some(&current) = queue.get(next) {
+            next += 1;
+            let owner = self.owner_of(current);
+            for name in &self.declarations[current].with {
+                let trait_id = self
+                    .lookup(owner, name)
+                    .filter(|&t| self.declarations[t].base == "interface")
+                    .ok_or_else(|| err("KS_TYPE", at, "Expected a visible interface to compose"))?;
+                if trait_id == id {
+                    return Err(err("KS_TYPE", at, "An interface cannot compose itself"));
+                }
+                if !found.contains(&trait_id) {
+                    found.push(trait_id);
+                    queue.push(trait_id);
+                }
+                if found.len() > 32 {
+                    return Err(err("KS_LIMIT", at, "Too many composed interfaces"));
+                }
+            }
+        }
+        Ok(found)
+    }
+    // The method names an interface declares.
+    fn method_names(&self, id: usize) -> impl Iterator<Item = &str> {
+        let prefix = format!("#{}.", self.declarations[id].name);
+        self.modules[self.owner_of(id)]
+            .stmts
+            .iter()
+            .filter_map(move |stmt| match &stmt.kind {
+                S::Fn(f) => f.name.strip_prefix(prefix.as_str()),
+                _ => None,
+            })
+    }
+    // A method of the type itself, else of an interface it composes. The
+    // function is compiled in its own module, so `this` has that interface's
+    // type and its names resolve there.
+    fn method_of(&self, id: usize, name: &str) -> Option<(usize, usize)> {
+        let traits = self.traits(id, (0, 0)).unwrap_or_default();
+        std::iter::once(id).chain(traits).find_map(|id| {
+            let module = self.owner_of(id);
+            let key = format!("#{}.{name}", self.declarations[id].name);
+            Some((module, *self.names[module].get(key.as_str())?))
+        })
     }
     fn resolve(&self, owner: usize, t: &str) -> String {
         if let Some(id) = self.lookup(owner, t) {
@@ -2204,12 +2303,8 @@ impl Compiler<'_, '_> {
                         }
                         return Ok(result);
                     }
-                    let decl = self.cx.declarations[id];
-                    if self.cx.type_ids[self.module].get(decl.name.as_str()) == Some(&id)
-                        && let Some(&method) = self.cx.names[self.module]
-                            .get(format!("#{}.{name}", decl.name).as_str())
-                    {
-                        return self.bind_call(self.module, method, args, Some((&t, v)));
+                    if let Some((owner, method)) = self.cx.method_of(id, name) {
+                        return self.bind_call(owner, method, args, Some((&t, v)));
                     }
                 }
                 let imports = self.cx.modules[self.module].imports.iter();
