@@ -12,6 +12,9 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urljoin, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import docs_archive  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 # Site files the documentation links to. They are copied beside each docs tree
 # so an archived version keeps the styles and fonts it was released with.
@@ -83,7 +86,7 @@ def site_assets(root, files, assets, version):
         files[assets + name] = data
 
 
-def docs_tree(root, files, version, versions):
+def docs_tree(root, files, version, versions, hashes=None):
     """Run `kscript docs --export` and add its pages under /docs/ or /docs/X.Y.Z/."""
     docs = f"/docs/{version}/" if version else "/docs/"
     assets = docs + "assets/"
@@ -120,9 +123,15 @@ def docs_tree(root, files, version, versions):
             url = docs + ("" if relative == "index.html" else relative.removesuffix("index.html"))
             files[url] = path.read_bytes()
     # Each tree has its own copy, so the picker works from any archived release.
-    files[docs + "versions.json"] = json.dumps(
-        {"versions": [{"version": "latest", "url": "/docs/"}] + [{"version": v, "url": f"/docs/{v}/"} for v in versions]},
-        separators=(",", ":")).encode()
+    files[docs + "versions.json"] = picker(versions, hashes if not version else None)
+
+
+def picker(versions, hashes=None):
+    """The version list. Only the top-level copy carries archive digests, so an
+    archive never has to contain its own hash."""
+    entry = lambda v: {"version": v, "url": f"/docs/{v}/", **({"sha256": hashes[v]} if hashes and v in hashes else {})}
+    return json.dumps({"versions": [{"version": "latest", "url": "/docs/"}] + [entry(v) for v in versions]},
+                      separators=(",", ":")).encode()
 
 
 def home_pages(root, files):
@@ -144,10 +153,10 @@ def home_pages(root, files):
         files["/404.html"] = (output / "404.html").read_bytes()
 
 
-def render(files, root, version=None, versions=()):
+def render(files, root, version=None, versions=(), hashes=None):
     if not version:
         site_assets(root, files, "/assets/", None)
-    docs_tree(root, files, version, versions)
+    docs_tree(root, files, version, versions, hashes)
     if not version:
         home_pages(root, files)
 
@@ -190,14 +199,19 @@ def validate(files):
                 raise ValueError(f"{url}: broken link {target}")
 
 
-def build(root=ROOT, version=None, versions=()):
+def build(root=ROOT, version=None, versions=(), frozen=None, hashes=None):
+    """Render the site. `frozen` is `{url: bytes}` restored from release archives."""
     if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Expected a numeric X.Y.Z version")
     files = {}
     known = sorted({*versions, *([version] if version else [])}, key=lambda v: tuple(map(int, v.split("."))), reverse=True)
-    render(files, root, versions=known)
+    render(files, root, versions=known, hashes=hashes)
     if version:
         render(files, root, version, known)
+    for url, data in (frozen or {}).items():
+        if url in files:
+            raise ValueError(f"A frozen file would replace a built one: {url}")
+        files[url] = data
     validate(files)
     return files
 
@@ -205,7 +219,7 @@ def build(root=ROOT, version=None, versions=()):
 def write(files, target):
     # Only replace this tool's own generated directory, after all checks succeed.
     output = target / "site"
-    if target.is_symlink() or output.is_symlink() or (output.exists() and not (output / "assets/search.json").is_file()):
+    if target.is_symlink() or output.is_symlink() or (output.exists() and not (output / "docs/assets/search.json").is_file()):
         raise ValueError(f"Refusing to replace unmanaged output: {output}")
     target.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=target) as temp:
@@ -239,15 +253,41 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Also stage a release snapshot at /docs/X.Y.Z/")
     parser.add_argument("--versions-file", help="The previous /docs/versions.json, to keep earlier releases in the picker")
+    parser.add_argument("--archives", help="Folder of kscript-docs-X.Y.Z.tar.gz files. Earlier releases are restored from it, "
+                        "never rebuilt, and a new release is packed into it")
     parser.add_argument("--refresh-lock", action="store_true", help="Update the reviewed site graph before building")
     args = parser.parse_args()
     try:
         if args.refresh_lock:
             refresh_lock(ROOT)
-        earlier = []
+        earlier, hashes, frozen = [], {}, {}
         if args.versions_file:
-            earlier = [item["version"] for item in json.loads(Path(args.versions_file).read_text())["versions"]
-                       if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])]
-        write(build(version=args.version, versions=earlier), ROOT / "target")
+            for item in docs_archive.versions_entries(args.versions_file):
+                earlier.append(item["version"])
+                if item.get("sha256"):
+                    hashes[item["version"]] = item["sha256"]
+        if args.archives:
+            folder = Path(args.archives)
+            for version in earlier:
+                if version == args.version:
+                    continue
+                # Fail closed: an earlier release with no verified archive is an error.
+                path = folder / docs_archive.name(version)
+                if version not in hashes or path.is_symlink() or not path.is_file():
+                    raise ValueError(f"Missing the verified archive for {version}")
+                frozen.update(docs_archive.unpack(path.read_bytes(), hashes[version], version))
+        files = build(version=args.version, versions=earlier, frozen=frozen, hashes=hashes)
+        if args.archives and args.version:
+            data, digest = docs_archive.pack(files, args.version)
+            folder = Path(args.archives)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / docs_archive.name(args.version)).write_bytes(data)
+            hashes[args.version] = digest
+            known = sorted({*earlier, args.version}, key=lambda v: tuple(map(int, v.split("."))), reverse=True)
+            files["/docs/versions.json"] = picker(known, hashes)
+            print(f"kscript-docs-{args.version}.tar.gz sha256 {digest}")
+        elif hashes:
+            files["/docs/versions.json"] = picker(sorted(hashes, key=lambda v: tuple(map(int, v.split("."))), reverse=True), hashes)
+        write(files, ROOT / "target")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

@@ -34,7 +34,7 @@ class BuildSafety(unittest.TestCase):
         for restore in (True, False):
             with TemporaryDirectory() as folder:
                 root = Path(folder)
-                site.write({"/assets/search.json": b"[]", "/": b"old"}, root)
+                site.write({"/docs/assets/search.json": b"[]", "/": b"old"}, root)
 
                 def fail(path, destination):
                     if path.name == "new" or (not restore and path.name == "site.previous"):
@@ -42,7 +42,7 @@ class BuildSafety(unittest.TestCase):
                     return original(path, destination)
 
                 with patch.object(Path, "rename", fail), self.assertRaises(OSError):
-                    site.write({"/assets/search.json": b"[]", "/": b"new"}, root)
+                    site.write({"/docs/assets/search.json": b"[]", "/": b"new"}, root)
                 saved = root / ("site" if restore else "site.previous")
                 self.assertEqual((saved / "index.html").read_bytes(), b"old")
 

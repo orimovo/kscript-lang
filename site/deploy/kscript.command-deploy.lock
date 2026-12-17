@@ -1,0 +1,52 @@
+{
+  "files": {
+    "environments.kscript": {
+      "imports": {
+        "environment": "libraries/kscript-docs-site/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "9ab71aecc29ede67015f047892423ee9d6323c577330534e1309ede60f8f92d8",
+        "version": null
+      },
+      "sha256": "e05fa68ee3b8c5b8e10aae4fb155f460efa47d726265f70ce7e7bf04ca98991a"
+    },
+    "libraries/kscript-docs-site/src/index.kscript": {
+      "imports": {
+        "server": "libraries/kscript-server/src/index.kscript"
+      },
+      "manifest": {
+        "name": "kscript/docs-site",
+        "sha256": "be254e84992ed1fa78cc1bbb33a5624a5e64ff7bc597a06ec2118dac9f607e51",
+        "version": "0.1.0"
+      },
+      "sha256": "8cb3437b108cbae6d5d4f8f3a6718a185e19ed4c337acb94da3000872eaf82cc"
+    },
+    "libraries/kscript-server/src/index.kscript": {
+      "imports": {},
+      "manifest": {
+        "name": "kscript/server",
+        "sha256": "107a4ca3b51776c68e216bab81cbbd36a537538fa948252d5dbb8d3e3084ca00",
+        "version": "0.2.0"
+      },
+      "sha256": "47bff92fa9335b01d6434dbb989717d3aba19a850d074a8af82df741623442ff"
+    }
+  },
+  "registry": {
+    "command": "deploy",
+    "selector": null,
+    "targets": [
+      {
+        "file": "environments.kscript",
+        "name": "production",
+        "provider": "kscript/docs-site"
+      },
+      {
+        "file": "environments.kscript",
+        "name": "staging",
+        "provider": "kscript/docs-site"
+      }
+    ]
+  },
+  "schemaVersion": 1
+}

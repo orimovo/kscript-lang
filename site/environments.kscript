@@ -1,0 +1,9 @@
+// Where the documentation site runs. Nothing about the destination is here.
+// The host, account, folder, registry, image and digest are read from the
+// KSCRIPT_DOCS_* variables when `tools/docs_deploy.py` deploys. See site/README.md.
+import "kscript/docs-site" as environment
+
+fn staging(): environment.Site => environment.block(name: "staging", sitePort: 8080, health: "/")
+
+environment { name: "staging", sitePort: 8080, health: "/" }
+environment { name: "production", parent: staging() }

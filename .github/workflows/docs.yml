@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: docs-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A deploy that has started is never cancelled by a newer commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   site:
@@ -53,6 +54,13 @@ jobs:
           run=$(gh run list --workflow docs.yml --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           gh run download "$run" --pattern 'kscript-docs-*' --dir target/previous
           find target/previous -path '*/docs/versions.json' | head -n 1 | xargs -I{} cp {} target/previous.json
+          # Earlier releases come from their frozen archives, never from a rebuild.
+          mkdir -p target/archives
+          if [ -f target/previous.json ]; then
+            jq -r '.versions[] | select(.sha256) | .version' target/previous.json | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | while read -r v; do
+              gh release download "v$v" --pattern "kscript-docs-$v.tar.gz" --dir target/archives
+            done
+          fi
       - name: Test and build the static web root
         if: steps.library.outputs.present == 'true'
         run: |
@@ -60,6 +68,7 @@ jobs:
           args=""
           [ "${GITHUB_REF_TYPE}" = tag ] && args="--version ${GITHUB_REF_NAME#v}"
           [ -f target/previous.json ] && args="$args --versions-file target/previous.json"
+          [ "${GITHUB_EVENT_NAME}" = push ] && args="$args --archives target/archives"
           python3 -B tools/test_docs_site.py
           python3 -B tools/docs_site.py $args
       # Pull requests and merge groups stop here. They never upload.
@@ -69,19 +78,165 @@ jobs:
           name: kscript-docs-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           path: target/site/
           if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: steps.library.outputs.present == 'true' && github.event_name == 'push' && github.ref_type == 'tag'
+        with:
+          name: kscript-docs-archive-${{ github.ref_name }}
+          path: target/archives/kscript-docs-*.tar.gz
+          if-no-files-found: error
 
-  # Disabled unless the repository variable DOCS_DEPLOY is "true". It holds no
-  # credentials, host or secret. Add the destination, its protected
-  # environment and its credentials in a separate reviewed change.
-  deploy:
+  # The frozen set for this release, attached to the release it documents. An
+  # existing asset is never replaced.
+  release-archive:
     needs: site
-    if: ${{ vars.DOCS_DEPLOY == 'true' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kscript-docs-archive-${{ github.ref_name }}
+          path: archives
+      - name: Attach kscript-docs-X.Y.Z.tar.gz to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 20); do gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$TAG" archives/kscript-docs-*.tar.gz --repo "$GITHUB_REPOSITORY"
+
+  # Build the image once, deploy it to staging, test it there. Switched on by
+  # the repository variable DOCS_DEPLOY. Every destination value is a variable
+  # of the docs-staging environment. The only secrets are the SSH key, the
+  # known-hosts line and the registry push token. Nothing is in this file.
+  docs-staging:
+    needs: site
+    if: ${{ vars.DOCS_DEPLOY == 'true' && github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: docs-staging
     permissions:
       contents: read
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      registry: ${{ vars.KSCRIPT_DOCS_REGISTRY }}
+      image: ${{ vars.KSCRIPT_DOCS_IMAGE }}
+    env:
+      KSCRIPT_CLI: ${{ github.workspace }}/target/debug/kscript
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_DOCS_HOST: ${{ vars.KSCRIPT_DOCS_HOST }}
+      KSCRIPT_DOCS_USER: ${{ vars.KSCRIPT_DOCS_USER }}
+      KSCRIPT_DOCS_FOLDER: ${{ vars.KSCRIPT_DOCS_FOLDER }}
+      KSCRIPT_DOCS_DOMAIN: ${{ vars.KSCRIPT_DOCS_DOMAIN }}
+      KSCRIPT_DOCS_REGISTRY: ${{ vars.KSCRIPT_DOCS_REGISTRY }}
+      KSCRIPT_DOCS_IMAGE: ${{ vars.KSCRIPT_DOCS_IMAGE }}
     steps:
-      - name: Deployment target not configured
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kscript-docs-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          path: target/site
+      - name: Tools from the pinned catalogue
         run: |
-          echo "::error::DOCS_DEPLOY is on, but this workflow has no deploy target yet."
-          exit 1
+          python3 -B tools/catalogue.py fetch --output target
+          cargo build --locked --features docs --bin kscript
+          python3 -B tools/docs_deploy.py fetch --output target/bin
+      - name: Build the image from the verified web root and test it read-only
+        run: |
+          set -euo pipefail
+          mkdir -p target/image
+          cp site/Dockerfile site/nginx.conf target/image/
+          cp -R target/site target/image/site
+          docker build --pull=false -t kscript-docs:candidate target/image
+          docker run --rm -d --name docs-candidate --read-only --user 65532:65532 --cap-drop ALL \
+            --security-opt no-new-privileges:true -p 127.0.0.1:8080:8080 kscript-docs:candidate
+          for _ in $(seq 1 20); do curl -fsS --noproxy '*' http://127.0.0.1:8080/ >/dev/null 2>&1 && break; sleep 1; done
+          python3 -B tools/docs_smoke.py --base http://127.0.0.1:8080
+          docker stop docs-candidate
+      - name: Push the image and keep its digest
+        id: push
+        env:
+          REGISTRY_USER: ${{ vars.DOCS_REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.DOCS_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${KSCRIPT_DOCS_REGISTRY:?}" "${KSCRIPT_DOCS_IMAGE:?}" "${REGISTRY_USER:?}" "${REGISTRY_TOKEN:?}"
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$KSCRIPT_DOCS_REGISTRY" --username "$REGISTRY_USER" --password-stdin
+          ref="$KSCRIPT_DOCS_REGISTRY/$KSCRIPT_DOCS_IMAGE:${GITHUB_SHA}"
+          docker tag kscript-docs:candidate "$ref"
+          docker push "$ref"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$ref" | sed 's/.*@//')
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          docker logout "$KSCRIPT_DOCS_REGISTRY"
+      - name: Install the SSH identity and the expected host key
+        env:
+          SSH_KEY: ${{ secrets.DOCS_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DOCS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${SSH_KEY:?}" "${SSH_KNOWN_HOSTS:?}"
+          sudo install -d -m 0700 /etc/kscript/ssh/staging
+          printf '%s\n' "$SSH_KEY" | sudo install -m 0600 /dev/stdin /etc/kscript/ssh/staging/identity
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | sudo install -m 0644 /dev/stdin /etc/kscript/ssh/staging/known_hosts
+      - name: Deploy to staging
+        env:
+          KSCRIPT_DOCS_DIGEST: ${{ steps.push.outputs.digest }}
+        run: python3 -B tools/docs_deploy.py run --env staging --executable target/bin/kscript-docs-deploy
+      - name: Smoke test and link check against staging
+        run: python3 -B tools/docs_smoke.py
+
+  # The same image digest, promoted by hand. The docs-production environment
+  # lists its required reviewers, so the run waits here for their approval.
+  docs-production:
+    needs: docs-staging
+    if: ${{ vars.DOCS_DEPLOY == 'true' && github.event_name == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: docs-production
+    permissions:
+      contents: read
+    env:
+      KSCRIPT_CLI: ${{ github.workspace }}/target/debug/kscript
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_DOCS_HOST: ${{ vars.KSCRIPT_DOCS_HOST }}
+      KSCRIPT_DOCS_USER: ${{ vars.KSCRIPT_DOCS_USER }}
+      KSCRIPT_DOCS_FOLDER: ${{ vars.KSCRIPT_DOCS_FOLDER }}
+      KSCRIPT_DOCS_DOMAIN: ${{ vars.KSCRIPT_DOCS_DOMAIN }}
+      KSCRIPT_DOCS_REGISTRY: ${{ vars.KSCRIPT_DOCS_REGISTRY }}
+      KSCRIPT_DOCS_IMAGE: ${{ vars.KSCRIPT_DOCS_IMAGE }}
+      KSCRIPT_DOCS_DIGEST: ${{ needs.docs-staging.outputs.digest }}
+    steps:
+      - name: Promote only the image staging tested
+        env:
+          STAGED_REGISTRY: ${{ needs.docs-staging.outputs.registry }}
+          STAGED_IMAGE: ${{ needs.docs-staging.outputs.image }}
+        run: |
+          [ "$KSCRIPT_DOCS_REGISTRY" = "$STAGED_REGISTRY" ] && [ "$KSCRIPT_DOCS_IMAGE" = "$STAGED_IMAGE" ] \
+            || { echo "::error::Production must use the registry and image that staging pushed."; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools from the pinned catalogue
+        run: |
+          python3 -B tools/catalogue.py fetch --output target
+          cargo build --locked --features docs --bin kscript
+          python3 -B tools/docs_deploy.py fetch --output target/bin
+      - name: Install the SSH identity and the expected host key
+        env:
+          SSH_KEY: ${{ secrets.DOCS_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DOCS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${SSH_KEY:?}" "${SSH_KNOWN_HOSTS:?}"
+          sudo install -d -m 0700 /etc/kscript/ssh/production
+          printf '%s\n' "$SSH_KEY" | sudo install -m 0600 /dev/stdin /etc/kscript/ssh/production/identity
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | sudo install -m 0644 /dev/stdin /etc/kscript/ssh/production/known_hosts
+      - name: Deploy to production
+        run: python3 -B tools/docs_deploy.py run --env production --executable target/bin/kscript-docs-deploy
+      - name: Smoke test and link check against production
+        run: python3 -B tools/docs_smoke.py
