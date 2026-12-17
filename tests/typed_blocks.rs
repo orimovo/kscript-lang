@@ -1541,3 +1541,107 @@ echo A.queue + B.queue + C.queue + D.queue",
         "build Near\nbuild Far\nNearNearFarFar",
     );
 }
+
+// A header can list blocks, `job Digest(queues: [Reading, r.Far])`. The list
+// resolves like a single reference and declares an enum of the listed names,
+// so a verb's `on: Self.queues? = null` takes only those blocks, as words.
+#[test]
+fn a_header_list_of_blocks_limits_a_verb_argument() {
+    let p = Project::new();
+    p.put(
+        "queue.kscript",
+        "export interface Queue { name: string }\nexport fn block(name: string, tries: int = 3): Queue => {name: name}\n",
+    );
+    p.put(
+        "job.kscript",
+        "import './queue.kscript' as q\nexport interface Job { queues: list<q.Queue> }\n\
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\n\
+export fn block(name: string, queues: list<q.Queue>): Job => {queues: queues}\n\
+export fn field(self: Job, name: string, type: FieldType): Job => self\n\
+export fn send(self: Job, item: Self, on: Self.queues? = null): string => (on ?? self.queues[0].name) + \":\" + self.queues->count(fn(x) => true)->toString()\n",
+    );
+    p.put(
+        "far.kscript",
+        "import './queue.kscript' as q\nexport q Far {}\n",
+    );
+    let head = "import './queue.kscript' as q\nimport './job.kscript' as j\nimport './far.kscript' as r\nq Reading {}\nq Mail {}\nq Elsewhere {}\nj Digest(queues: [Reading, r.Far, Mail]) { n: int }\n";
+    p.parity(
+        &format!("{head}echo Digest->send(n: 1)\necho Digest->send(n: 1, on: Mail)\necho Digest->send(n: 1, on: r.Far)\necho Digest->send(n: 1, on: null)"),
+        "Reading:3\nMail:3\nFar:3\nReading:3",
+    );
+    // A same-named block of another module, or of an unknown alias, is not the listed one.
+    p.put(
+        "other.kscript",
+        "import './queue.kscript' as q\nexport q Far {}\n",
+    );
+    let aliased = head.replace(
+        "import './far.kscript' as r\n",
+        "import './far.kscript' as r\nimport './other.kscript' as o\n",
+    );
+    p.reject(
+        &format!("{aliased}echo Digest->send(n: 1, on: o.Far)"),
+        "KS_ENUM",
+        "Far",
+    );
+    p.reject(
+        &format!("{aliased}echo Digest->send(n: 1, on: nowhere.Far)"),
+        "KS_ENUM",
+        "Far",
+    );
+    // A block the job does not list, a variable and a call are not words.
+    p.reject(
+        &format!("{head}echo Digest->send(n: 1, on: Elsewhere)"),
+        "KS_ENUM",
+        "Elsewhere",
+    );
+    p.reject(
+        &format!("{head}let w = \"Mail\"\necho Digest->send(n: 1, on: w)"),
+        "KS_ENUM",
+        "w",
+    );
+    p.reject(
+        &format!("{head}echo Digest->send(n: 1, on: 5)"),
+        "KS_TYPE",
+        "5",
+    );
+    // A list that repeats a name declares no enum, so the verb cannot be called.
+    p.reject(
+        "import './queue.kscript' as q\nimport './job.kscript' as j\nimport './far.kscript' as r\nq Far {}\nj Digest(queues: [Far, r.Far]) { n: int }\necho Digest->send(n: 1, on: Far)",
+        "KS_TYPE",
+        "Digest->send(n: 1, on: Far)",
+    );
+}
+
+// A library that calls a block's hook gives it plain data. `Self` is that
+// data inside the library, and the method checks the record at its entry: a
+// value that breaks the declaration is a catchable `Type` failure, so the
+// method body never sees it.
+#[test]
+fn a_hook_method_checks_its_record_when_a_library_calls_it() {
+    let p = Project::new();
+    p.put(
+        "job.kscript",
+        "export interface Spec { name: string, fields: map }\n\
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\n\
+export fn block(name: string): Spec => {name: name, fields: {}}\n\
+export fn field(self: Spec, name: string, type: FieldType): Spec => {name: self.name, fields: self.fields->set(name, type.name)}\n\
+export fn requiredHandle(self: Spec, item: Self): bool => true\n\
+export fn run(self: Spec, data: map): string {\n    let ok = self->handle(data) catch Type => false\n    return \"ran {ok}\"\n}\n",
+    );
+    let source = |case: &str| {
+        format!(
+            "import './job.kscript' as j\ntype Pages with [int] {{ min: 1 }}\nj Digest {{\n    title: string\n    pages: Pages\n    fn handle(item: Digest): bool {{\n        return item.pages < 50\n    }}\n}}\necho j.run(Digest, {case})"
+        )
+    };
+    let cases = [
+        ("{title: \"a\", pages: 3}", "ran true"),
+        ("{title: \"a\", pages: 300}", "ran false"),
+        ("{title: \"a\", pages: 0}", "ran false"),
+        ("{title: 5, pages: 3}", "ran false"),
+        ("{title: \"a\"}", "ran false"),
+    ];
+    for (case, expected) in cases {
+        let _ = fs::remove_file(p.0.join(format!("contract{}", std::env::consts::EXE_SUFFIX)));
+        p.parity(&source(case), expected);
+    }
+}

@@ -110,6 +110,11 @@ impl Module {
         }
     }
 
+    /// The manifest gave this package the `listen` right or delegation.
+    pub(crate) fn may_listen(&self) -> bool {
+        self.listen_access || self.grants.listens()
+    }
+
     pub(crate) fn host_adapter(&self) -> bool {
         self.manifest.as_ref().is_some_and(|m| {
             m["name"]
@@ -2151,7 +2156,7 @@ fn link_block_types(graph: &mut [Module]) {
         .collect();
     // Exported zero-argument block factories: `export q Reading(...) {}`.
     let factories: Vec<Vec<String>> = graph.iter().map(block_factories).collect();
-    for module in graph {
+    for (index, module) in graph.iter_mut().enumerate() {
         let imports = module.imports.clone();
         let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
         let refs = BlockRefs::new(&module.stmts, &imports, &factories);
@@ -2176,6 +2181,13 @@ fn link_block_types(graph: &mut [Module]) {
             let Some(mut declared) = block_type(&module.stmts[at - 1], &typed) else {
                 continue;
             };
+            // A header list's enum remembers the module each block came from.
+            let source = module.stmts[at - 1].clone();
+            for stmt in &mut declared {
+                if let S::Type(decl) = &mut stmt.kind {
+                    header_origins(&source, decl, index, &imports);
+                }
+            }
             // The private factory is a function too.
             for stmt in &mut declared {
                 if let S::Fn(f) = &mut stmt.kind
@@ -2311,9 +2323,9 @@ impl BlockRefs<'_> {
         }
     }
 
-    /// The imported block factory an argument names, as `alias.Name`.
-    fn imported(&self, arg: &syntax::Arg) -> Option<String> {
-        let syntax::E::Property(target, member, false, _) = &arg.value.kind else {
+    /// The imported block factory an expression names, as `alias.Name`.
+    fn imported(&self, value: &syntax::Expr) -> Option<String> {
+        let syntax::E::Property(target, member, false, _) = &value.kind else {
             return None;
         };
         let syntax::E::Name(alias) = &target.kind else {
@@ -2325,7 +2337,8 @@ impl BlockRefs<'_> {
             .then(|| format!("{alias}.{member}"))
     }
 
-    /// Inside a function: inline same-module blocks, call imported ones.
+    /// Inside a function: inline same-module blocks, call imported ones. A
+    /// list such as `queues: [Reading, Mail]` rewrites each of its items.
     fn function(&self, value: &mut syntax::Expr, typed: &dyn Fn(&str) -> bool, depth: usize) {
         use syntax::E;
         let E::Scope(target, args, _) = &mut value.kind else {
@@ -2336,20 +2349,31 @@ impl BlockRefs<'_> {
         };
         let typed = typed(alias);
         for arg in args.iter_mut().skip(1) {
-            let (start, end) = (arg.value.start, arg.value.end);
-            if self.imported(arg).is_some() {
-                arg.value.kind = E::Call(Box::new(arg.value.clone()), vec![]);
-            } else if let E::Name(name) = &arg.value.kind
-                && typed
-                && depth < 4
-                && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
-            {
-                let mut block = block.clone();
-                self.function(&mut block, &|_| true, depth + 1);
-                block.start = start;
-                block.end = end;
-                arg.value = block;
+            if let E::List(items) = &mut arg.value.kind {
+                for item in items {
+                    self.inline(item, typed, depth);
+                }
+            } else {
+                self.inline(&mut arg.value, typed, depth);
             }
+        }
+    }
+
+    fn inline(&self, slot: &mut syntax::Expr, typed: bool, depth: usize) {
+        use syntax::E;
+        let (start, end) = (slot.start, slot.end);
+        if self.imported(slot).is_some() {
+            slot.kind = E::Call(Box::new(slot.clone()), vec![]);
+        } else if let E::Name(name) = &slot.kind
+            && typed
+            && depth < 4
+            && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
+        {
+            let mut block = block.clone();
+            self.function(&mut block, &|_| true, depth + 1);
+            block.start = start;
+            block.end = end;
+            *slot = block;
         }
     }
 
@@ -2364,23 +2388,39 @@ impl BlockRefs<'_> {
         let E::Scope(_, args, _) = &mut value.kind else {
             return;
         };
-        for index in 1..args.len() {
-            let Some(key) = self.imported(&args[index]) else {
-                continue;
-            };
-            let name = format!("#ref:{key}");
-            if !seen.contains(&key) {
-                seen.push(key);
-                hidden.push((
-                    name.clone(),
-                    syntax::Expr {
-                        kind: E::Call(Box::new(args[index].value.clone()), vec![]),
-                        ..args[index].value.clone()
-                    },
-                ));
+        for arg in args.iter_mut().skip(1) {
+            if let E::List(items) = &mut arg.value.kind {
+                for item in items {
+                    self.share(item, seen, hidden);
+                }
+            } else {
+                self.share(&mut arg.value, seen, hidden);
             }
-            args[index].value.kind = E::Name(name);
         }
+    }
+
+    fn share(
+        &self,
+        slot: &mut syntax::Expr,
+        seen: &mut Vec<String>,
+        hidden: &mut Vec<(String, syntax::Expr)>,
+    ) {
+        use syntax::E;
+        let Some(key) = self.imported(slot) else {
+            return;
+        };
+        let name = format!("#ref:{key}");
+        if !seen.contains(&key) {
+            seen.push(key);
+            hidden.push((
+                name.clone(),
+                syntax::Expr {
+                    kind: E::Call(Box::new(slot.clone()), vec![]),
+                    ..slot.clone()
+                },
+            ));
+        }
+        slot.kind = E::Name(name);
     }
 }
 
@@ -3322,7 +3362,15 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         end: value.end,
         kind,
     };
+    // A header list of blocks, `queues: [Reading, Mail]`, also declares an
+    // enum `Job.queues` of their names, so a verb can take `Self.queues`.
+    let lists: Vec<Refinement> = args
+        .iter()
+        .skip(1)
+        .filter_map(|arg| header_list(name, export, arg))
+        .collect();
     let mut declared = vec![stmt(S::Type(record)), stmt(S::Type(field))];
+    declared.extend(lists.into_iter().map(|list| stmt(S::Type(list))));
     if !export {
         // Functions cannot capture the script-level binding. A private
         // factory rebuilds the same value where the name is unbound.
@@ -3337,6 +3385,108 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         })));
     }
     Some(declared)
+}
+
+/// Record, as each member's type text, the module a listed block belongs to:
+/// the declaring module for a bare name, the import's module for `alias.Name`.
+/// Members of other enums keep their text.
+fn header_origins(
+    stmt: &Stmt,
+    decl: &mut syntax::Refinement,
+    index: usize,
+    imports: &BTreeMap<String, usize>,
+) {
+    use syntax::E;
+    let Some((_, label)) = decl.name.split_once('.') else {
+        return;
+    };
+    let value = match &stmt.kind {
+        S::Bind { value, .. } => value,
+        S::Fn(f) => match f.body.as_slice() {
+            [
+                Stmt {
+                    kind: S::Return(Some(value)),
+                    ..
+                },
+            ] => value,
+            _ => return,
+        },
+        _ => return,
+    };
+    let E::Scope(_, args, _) = &value.kind else {
+        return;
+    };
+    let Some(E::List(items)) = args
+        .iter()
+        .find(|a| a.label.as_deref() == Some(label))
+        .map(|a| &a.value.kind)
+    else {
+        return;
+    };
+    for item in items {
+        let (word, from) = match &item.kind {
+            E::Name(word) => (word, Some(index)),
+            E::Property(target, word, false, _) => match &target.kind {
+                E::Name(alias) => (word, imports.get(alias).copied()),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        if let (Some(from), Some(member)) = (from, decl.members.iter_mut().find(|m| &m.0 == word)) {
+            member.1 = from.to_string();
+        }
+    }
+}
+
+/// The enum of block names in a header argument such as `queues: [A, B]`.
+/// Each item is a capitalised name or `alias.Name`. Repeated names declare
+/// nothing, so a verb that needs the enum reports `KS_TYPE`.
+fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Refinement> {
+    use syntax::E;
+    // Host builds only, like the verbs that read the enum.
+    if !cfg!(feature = "host") {
+        return None;
+    }
+    let label = arg.label.as_ref()?;
+    let E::List(items) = &arg.value.kind else {
+        return None;
+    };
+    let mut members: Vec<(String, String)> = vec![];
+    for item in items {
+        let word = match &item.kind {
+            E::Name(word) => word,
+            E::Property(target, word, false, _) if matches!(target.kind, E::Name(_)) => word,
+            _ => return None,
+        };
+        if !word.starts_with(|c: char| c.is_ascii_uppercase())
+            || members.iter().any(|(m, _)| m == word)
+        {
+            return None;
+        }
+        members.push((word.clone(), "string".into()));
+    }
+    if members.is_empty()
+        || members.len() > 256
+        || !label.starts_with(|c: char| c.is_ascii_lowercase())
+        || !label.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    Some(syntax::Refinement {
+        export,
+        members,
+        optional: vec![],
+        name: format!("{name}.{label}"),
+        base: "enum".into(),
+        min: None,
+        max: None,
+        one_of: false,
+        fold: 0,
+        with: vec![],
+        pattern: None,
+        choices: vec![],
+        spans: vec![],
+    })
 }
 
 /// Placeholder result of a synthesized model factory. `link_factories`

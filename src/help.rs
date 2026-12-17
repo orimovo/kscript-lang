@@ -49,9 +49,9 @@ Options
   -V, --version    Print the installed version
   --env NAME       Select prod, dev, local or ci
   --json           Request machine-readable output as the last option
-
-Try 'kscript help build' or 'kscript lib --help'.
 "#;
+
+const FOOTER: &str = "\nTry 'kscript help build' or 'kscript lib --help'.\n";
 
 pub(crate) fn topic(name: &str) -> Result<&'static str> {
     Ok(match name {
@@ -285,16 +285,27 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
             topic(name)?
         ),
     };
+    // Each command belongs to its section, never after the footer.
     #[cfg(feature = "host")]
     if name.is_none() {
-        text.push_str(
-            "  serve       Serve an HTTP application on loopback by default\n  agents      Generate or check offline project guides\n",
-        );
+        text = text
+            .replace(
+                "  run         Run a file with explicit permissions\n",
+                "  run         Run a file with explicit permissions\n  serve       Serve an HTTP application on loopback by default\n",
+            )
+            .replace(
+                "  mcp         Start the Model Context Protocol server\n",
+                "  mcp         Start the Model Context Protocol server\n  agents      Generate or check offline project guides\n",
+            );
     }
     #[cfg(feature = "ide")]
     if name.is_none() {
         text = text.replace("  fmt         Format a source file\n", "");
         let commands = crate::modules::commands::discovery();
+        // A library command owns its name, so the core line would list it twice.
+        if commands.iter().any(|c| c["command"] == "ide") {
+            text = text.replace("  ide         Install the VS Code extension\n", "");
+        }
         if !commands.is_empty() {
             text.push_str("\nLibrary commands (use the full name on a clash)\n");
             for item in commands {
@@ -308,7 +319,10 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         }
     }
     if name.is_none() && !cfg!(feature = "ide") {
-        text.push_str("Developer tools require the developer installation.\n");
+        text.push_str("\nDeveloper tools require the developer installation.\n");
+    }
+    if name.is_none() {
+        text.push_str(FOOTER);
     }
     if json_mode {
         println!(
