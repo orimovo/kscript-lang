@@ -786,3 +786,20 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | `examples/route-groups` | Lazy guards replace the eager `version` gate | C |
 
 Migrations are explicit per [delivery and migration](roadmap.md#application-migration). There is no backward-compatibility requirement, but each library keeps the old spelling for one prerelease so examples can move in separate PRs.
+
+## F21 value rules and model constraints
+
+**Decision, 17 December (user).** Validation flows API → model → database with no hand-written checks. F21a is approved. `pattern` (F21b) is held. Design: `side-session-notes/…/f21-design.md`.
+
+| Piece | Status |
+| --- | --- |
+| `trim`, `lower`, `upper` on `type … with [string]` | ✅ implemented, VM and native, image-encoded |
+| Field flags `username: Username(unique)` | ✅ implemented. Each flag is an optional `bool` member the library's `FieldType` declares (`unique?: bool`). Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE`, spans on the flag. The core knows no flag names |
+| Rule-key completion inside `type … with […] { }` | ✅ editor, by base type |
+| Rule data in `FieldType` (`rule?`) for `CHECK` | ❌ does not fit: +1,920 bytes compact, 808 over the budget |
+| ORM `UNIQUE`, 422 mapping with `path`, `CHECK` | libraries PR, after this one |
+| `pattern: "…"` | ❌ held: a bounded matcher is +8,992 bytes |
+
+**Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). Rule data would add about 1,920.
+
+**Errors.** A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key stays 409. The storage service reports the constraint kind and column only, never SQL text.

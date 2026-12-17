@@ -88,6 +88,14 @@ Use `oneOf` to allow a nonempty set of literals or `not` to exclude literals. Pi
 export type Storage with [string] { oneOf: ["local", "remote"] }
 ```
 
+**Mapping flags (F21).** A `string` refinement may start with `trim`, `lower` or `upper`. They run in that fixed order, after conversion to the base type and before every check, so `min`, `max`, `oneOf` and `not` see the mapped value and the caller receives it. `lower` with `upper`, a repeated flag and a flag on `int` or `handle` are `KS_REFINEMENT`, as is a `oneOf` or `not` literal the mapping would change (`lower` with `"Admin"`). Mapping is idempotent, so reading a stored value back gives the same result.
+
+```kscript
+type Username with [string] { trim, lower, min: 5, max: 200 }
+```
+
+`pattern` is not part of F21a. It waits for a decision on the [size budget](elegant-blocks.md#f21-value-rules-and-model-constraints).
+
 Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. Type names themselves remain local to the file. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation, custom storage and directly exported type names remain planned.
 
 Arithmetic and text transformations produce base values. Assigning them back to a constrained variable triggers validation. A new request, a value read back from storage or text returned by a client must be checked at the receiving boundary. A valid company number carries no proof of membership or access rights. A future UI can use the same declaration for immediate feedback while the server retains its own checks.

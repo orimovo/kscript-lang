@@ -78,6 +78,8 @@ pub struct Refinement {
     pub min: Option<i64>,
     pub max: Option<i64>,
     pub one_of: bool,
+    /// Mapping flags run before the checks: 1 trim, 2 lower, 4 upper.
+    pub fold: u8,
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
@@ -958,6 +960,7 @@ impl<'a> Parser<'a> {
                 min: None,
                 max: None,
                 one_of: false,
+                fold: 0,
                 choices: vec![],
                 spans: vec![],
             }),
@@ -1462,6 +1465,7 @@ impl<'a> Parser<'a> {
                 min: None,
                 max: None,
                 one_of: false,
+                fold: 0,
                 choices: vec![],
                 spans: vec![],
             });
@@ -1476,12 +1480,27 @@ impl<'a> Parser<'a> {
         self.need("{")?;
         let (mut min, mut max, mut choices) = (None, None, None);
         let mut one_of = false;
+        let mut fold = 0u8;
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             let rule = self.bump();
             match rule.text {
                 "min" if min.is_some() => return Err(rule.error("Duplicate min rule")),
                 "max" if max.is_some() => return Err(rule.error("Duplicate max rule")),
+                "trim" | "lower" | "upper" => {
+                    let bit = match rule.text {
+                        "trim" => 1,
+                        "lower" => 2,
+                        _ => 4,
+                    };
+                    if fold & bit != 0 {
+                        return Err(rule.error("Duplicate mapping flag"));
+                    }
+                    fold |= bit;
+                    if fold & 6 == 6 {
+                        return Err(rule.error("Use lower or upper, not both"));
+                    }
+                }
                 "not" | "oneOf" if choices.is_some() => {
                     return Err(rule.error("Use a single not or oneOf rule"));
                 }
@@ -1503,7 +1522,7 @@ impl<'a> Parser<'a> {
                     }
                     choices = Some(items);
                 }
-                _ => return Err(rule.error("Expected min, max, not or oneOf")),
+                _ => return Err(rule.error("Expected min, max, not, oneOf, trim, lower or upper")),
             }
             if !self.take(",")
                 && !self.take(";")
@@ -1524,6 +1543,7 @@ impl<'a> Parser<'a> {
             min,
             max,
             one_of,
+            fold,
             choices: choices.unwrap_or_default(),
             spans: vec![],
         })
@@ -2254,7 +2274,28 @@ impl<'a> Parser<'a> {
                     if properties > 256 {
                         return Err(self.peek().error("Too many declaration members"));
                     }
-                    child.property = Some((self.peek().start, self.ty()?));
+                    let at = self.peek().start;
+                    child.property = Some((at, self.ty()?));
+                    // `Username(unique)`: flags a library's field type accepts.
+                    if !self.peek().newline && self.take("(") {
+                        loop {
+                            let start = self.peek().start;
+                            let name = self.name()?;
+                            if child.modifiers.len() >= 8 {
+                                return Err(self.peek().error("Too many field flags"));
+                            }
+                            child.modifiers.push(Modifier {
+                                name,
+                                args: vec![],
+                                start,
+                                end: self.end(),
+                            });
+                            if !self.take(",") {
+                                break;
+                            }
+                        }
+                        self.need(")")?;
+                    }
                     // A typed field contract receives the default as data.
                     if self.take("=") {
                         let value = self.expr(0)?;
@@ -3009,6 +3050,7 @@ mod tests {
                 min: Some(1),
                 max: None,
                 one_of: false,
+                fold: 0,
                 choices: vec![],
                 spans: vec![],
             })
