@@ -65,7 +65,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
-| F8 | Field words and record-typed named arguments for queries | open, options revised | compiler | R5 |
+| F8 | Field words and record-typed named arguments for queries | experiment, C + D + G decided, E next | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
 | F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
 | F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
@@ -231,7 +231,7 @@ let recent = Book->where(.owner == user)->sortBy(.id, descending)->take(10)->row
 Book->where(id: id)->update(days: plan)
 ```
 
-**Open: decision requested again.** Option C was chosen first and is prototyped on branch `feat/f8-on-f7`, which has no PR. The user then asked for dot notation and more options, so this section lists them. Nothing more is built until a choice is made.
+**Decided 17 December: mechanism C with spellings D and G now, and E (dot predicates) next.** The user first chose C, then asked for dot notation and more options, then confirmed this order. C, D and G are prototyped on `feat/f8-on-f7` (separate PR, after F7). The section below keeps the options that were weighed.
 
 #### What C# did
 
@@ -280,9 +280,11 @@ With C, at run time the library receives ordinary data: a map of checked values,
 | Terminal | `rows()`, `get()`, `all()` or implicit | **`rows()`.** A query stays a value until read, as in C# |
 | Receiver | The model `Book` or a lowercase table value `books` | **`Book`**, the F7 model value. A function cannot read a top-level model today (`KS_NAME`), so handlers need `export model Book` and `models.Book()` until a module-level model constant exists |
 
-#### Recommendation
+#### Decision
 
 **Mechanism C with spellings D and G now, and E next for comparisons.** The query then reads `Book->where(.owner == user)->sortBy(.title)->take(10)->rows()`. D and G are already prototyped. E brings the C# lambda reach with dot notation and gives F11 an exact `WHERE` clause. It needs its own grammar change, predicate lowering and security review. H is the explicit form of E. F is a language-wide follow-up. I is not recommended.
+
+**Next step: E.** It is a separate change after the C, D and G PR. It needs a grammar change so a leading `.x` in an argument expression reads the same item, a compiler step that lowers a closed predicate subset to data, an `IN` list and `null` rule, and its own security review. F11 hover can then print an exact `WHERE`. Size is measured against the 2,100,000-byte budget.
 
 | Aspect | Detail |
 | --- | --- |
