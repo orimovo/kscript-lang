@@ -236,7 +236,8 @@ impl<'a> Analysis<'a> {
                 .filter_map(|stmt| crate::modules::block_type(stmt, &typed))
                 .collect();
             for stmts in declared {
-                this.declarations(&stmts);
+                // The factory function has no source name of its own.
+                this.declarations(&stmts[..2]);
             }
         }
         this.statements(&tree, source.len());
