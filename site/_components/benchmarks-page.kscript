@@ -1,0 +1,71 @@
+import "./layout.kscript" as layout
+
+export fn render(): string {
+    let content = ```html
+<section class="band bench-page">
+  <div class="wrap">
+    <p class="kicker">Measured on December 16, 2026</p>
+    <h1>Benchmarks</h1>
+    <p class="lede">Every result from the latest HTTP run of <a href="https://github.com/orimovo/kscript-lang/tree/main/benchmarks/http">benchmarks/http</a>: the same <code>/health</code> route served by each server in turn on one machine, with a fresh connection for each request.</p>
+    <h2>Every result from the run</h2>
+    <div class="bench-table-wrap glass">
+      <table class="bench-table">
+        <thead>
+          <tr>
+            <th scope="col" rowspan="2">Server</th>
+            <th scope="colgroup" class="bench-page-head"><code>/health</code><span class="bench-sub">1 worker · 1 client</span></th><th scope="colgroup" class="bench-page-head"><code>/health</code><span class="bench-sub">1 worker · 8 clients</span></th><th scope="colgroup" class="bench-page-head"><code>/health</code><span class="bench-sub">4 workers · 1 client</span></th><th scope="colgroup" class="bench-page-head"><code>/health</code><span class="bench-sub">4 workers · 8 clients</span></th>
+          </tr>
+          <tr class="bench-subhead">
+            <th scope="col">req/s</th><th scope="col">req/s</th><th scope="col">req/s</th><th scope="col">req/s</th>
+          </tr>
+        </thead>
+        <tbody>
+            <tr class="is-ks">
+              <th scope="row"><span class="bench-server">KScript app</span><span class="bench-sub">standalone executable</span></th>
+              <td class="bench-heat heat-1"><span class="bench-rps">5,082</span></td><td class="bench-heat heat-2"><span class="bench-rps">14,638</span></td><td class="bench-heat heat-1"><span class="bench-rps">4,558</span></td><td class="bench-heat heat-1"><span class="bench-rps">25,834</span></td>
+            </tr>
+            <tr class="is-ks">
+              <th scope="row"><span class="bench-server">KScript VM</span><span class="bench-sub">virtual machine</span></th>
+              <td class="bench-heat heat-0"><span class="bench-rps">5,179</span></td><td class="bench-heat heat-1"><span class="bench-rps">15,718</span></td><td class="bench-heat heat-0"><span class="bench-rps">4,639</span></td><td class="bench-heat heat-0"><span class="bench-rps">27,310</span></td>
+            </tr>
+            <tr class="">
+              <th scope="row"><span class="bench-server">Go</span><span class="bench-sub">1.27.5</span></th>
+              <td class="bench-heat heat-3"><span class="bench-rps">3,616</span></td><td class="bench-heat heat-0"><span class="bench-rps">20,438</span></td><td class="bench-heat heat-3"><span class="bench-rps">3,937</span></td><td class="bench-heat heat-2"><span class="bench-rps">20,191</span></td>
+            </tr>
+            <tr class="">
+              <th scope="row"><span class="bench-server">PHP CLI</span><span class="bench-sub">8.5.4 · single process</span></th>
+              <td class="bench-heat heat-2"><span class="bench-rps">4,429</span></td><td class="bench-heat heat-3"><span class="bench-rps">10,235</span></td><td class="bench-heat heat-2"><span class="bench-rps">4,556</span></td><td class="bench-heat heat-3"><span class="bench-rps">11,160</span></td>
+            </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="bench-key">Requests per second for a short response on loopback. Worker counts apply to KScript; Go uses its own scheduler and PHP its single-process CLI server. Darker shading is a better figure in its column.</p>
+    <h2>How it was run</h2>
+    <div class="bench-facts">
+      <div class="bench-fact glass"><h3>Date</h3><p>December 16, 2026</p></div>
+      <div class="bench-fact glass"><h3>Machine</h3><p>One AMD EPYC 9354 machine, Linux.</p></div>
+      <div class="bench-fact glass"><h3>Load</h3><p>The <a href="https://github.com/orimovo/kscript-lang/blob/main/benchmarks/http/load.py">loopback probe</a> on the same machine as the server: a fresh HTTP/1.1 connection per request, 8,192 validated responses per cell across four trials.</p></div>
+    </div>
+    <h2>How each server was set up</h2>
+    <div class="bench-facts">
+      <div class="bench-fact glass"><h3>KScript app <span class="bench-sub">development build 7860ba3</span></h3><p>The standalone executable that <code>kscript make</code> builds, with one or four workers.</p></div>
+      <div class="bench-fact glass"><h3>KScript VM <span class="bench-sub">development build 7860ba3</span></h3><p>The same web program run by the virtual machine, with one or four workers.</p></div>
+      <div class="bench-fact glass"><h3>Go <span class="bench-sub">1.27.5</span></h3><p>The standard library HTTP server under Go's own scheduler.</p></div>
+      <div class="bench-fact glass"><h3>PHP CLI <span class="bench-sub">8.5.4 · single process</span></h3><p>PHP's built-in single-process server.</p></div>
+    </div>
+    <h2>The fine print</h2>
+    <div class="bench-legal">
+      <p>These figures come from one run of a synthetic test on one small route, with the load generator on the same machine as the server. The route uses no database, TLS or identity checks. They are not a promise of how any real application will perform. Results change with hardware, operating system, settings, network and workload, so measure your own app before you rely on them.</p>
+      <p>All of the <a href="https://github.com/orimovo/kscript-lang/tree/main/benchmarks/http">code and settings are public</a>, so anyone can check them or run the test again. If you think a server is set up unfairly, <a href="https://github.com/orimovo/kscript-lang/issues">open an issue</a> and we will look at it and run the test again.</p>
+      <p>PHP, Go and other names here are trademarks of their owners. They are named only to compare like with like, and no endorsement by or link with their owners is implied.</p>
+    </div>
+    <section aria-labelledby="script-benchmarks">
+      <h2 id="script-benchmarks">Script benchmarks</h2>
+      <p class="lede">Build time, memory and execution for seven small standalone programs, against Go.</p>
+      <p class="bench-key">The results, with how to repeat them, are in the <a href="/docs/performance/#builds-and-execution">performance chapter</a>.</p>
+    </section>
+  </div>
+</section>
+```
+    return layout.page(content, "Benchmarks · KScript", "How fast a KScript web program answers requests next to Go and PHP: every result, how it was run, and the fine print.", "/benchmarks/", "benchmarks")
+}
