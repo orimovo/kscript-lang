@@ -77,10 +77,13 @@ fn examples(
 ) -> Result<()> {
     let source = fs::read_to_string(file).map_err(|_| json!({"code":"KS_INPUT"}))?;
     let alias = alias(file);
-    let import = format!(
-        "import \"./{}\" as {alias}\n",
-        file.file_name().unwrap_or_default().to_string_lossy()
-    );
+    let import = match modules::example_import(file) {
+        Some(id) => format!("import \"{id}\" as {alias}\n"),
+        None => format!(
+            "import \"./{}\" as {alias}\n",
+            file.file_name().unwrap_or_default().to_string_lossy()
+        ),
+    };
     for example in crate::doc::examples(&source)? {
         let name = match &example.title {
             Some(title) => format!("example:{}:{title}", example.name),
@@ -98,7 +101,7 @@ fn examples(
         };
         let outcome = modules::load_beside(file, &format!("{prelude}{}\n", example.body))
             .and_then(|graph| {
-                modules::lock(&graph, false, false)?;
+                modules::lock_if_present(&graph)?;
                 let code = compiler::compile(&graph)?;
                 code.program.run().map_err(|fault| code.diagnostic(fault))
             })

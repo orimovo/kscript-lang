@@ -38,6 +38,7 @@ mod make;
 mod modules;
 mod naming;
 mod native;
+mod pack_codec;
 #[cfg(feature = "host")]
 mod process;
 mod refinement;

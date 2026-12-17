@@ -594,7 +594,7 @@ export fn plusOne(x: int): int => x + 1
 
 | Attribute | Meaning | Check |
 | --- | --- | --- |
-| `@example { … }`, `@example("title") { … }` | Code written as a consumer would, with the declaring file imported under its package name. It may `import` and `assert` | `kscript test` runs each one |
+| `@example { … }`, `@example("title") { … }` | Code written as a consumer would, with the declaring file imported under its package name. It may `import` and `assert` | `kscript test` runs each one. In a library, an example resolves imports as the library's source does: its own package, the libraries it declares and what those declare, from the nearest enclosing project that lists them. Other libraries in that project stay denied. An example has no host access and needs no lock |
 | `@deprecated`, `@deprecated(use: name)` | Use sites warn `KS_DEPRECATED` and carry `use` for the quick fix | `use:` must resolve, else `KS_DOC_LINK` |
 | `@see(name, …)` | Cross-links | Each name must resolve, else `KS_DOC_LINK` |
 | `@category("Routing")` | Docs grouping | One string |

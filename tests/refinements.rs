@@ -591,3 +591,89 @@ fn rule_keys_complete_inside_type_declarations_by_base() {
         assert_eq!(items, want, "{source}");
     }
 }
+
+const PATTERN_USER: &str = r#"type Username with [string] {
+    trim
+    lower
+    pattern: "[a-z0-9_]+"
+    min: 5
+    max: 20
+}
+fn user(value: string): Username => value
+"#;
+
+#[test]
+fn pattern_is_a_full_match_after_mapping_on_both_backends() {
+    Script::new(&format!("{PATTERN_USER}echo user(\"  Kyle_P1 \")")).parity(Ok("kyle_p1"));
+    for bad in ["kyle-p", "kyle p1", "", "kyle_p1!"] {
+        Script::new(&format!("{PATTERN_USER}echo user(\"{bad}\")")).parity(Err("KS_REFINEMENT"));
+    }
+    // Literals are checked at compile time against the same rule.
+    Script::new(&format!("{PATTERN_USER}let name: Username = \"bad-name\""))
+        .invalid_literal("main.test.kscript", "\"bad-name\"");
+    let alt =
+        "type Mode with [string] { pattern: \"(read|write)+x?\" }\nfn mode(v: string): Mode => v\n";
+    Script::new(&format!("{alt}echo mode(\"readwritex\")")).parity(Ok("readwritex"));
+    Script::new(&format!("{alt}echo mode(\"reads\")")).parity(Err("KS_REFINEMENT"));
+}
+
+#[test]
+fn bad_patterns_are_compile_errors_at_the_literal() {
+    // Single quotes keep `{m,n}` and backslashes out of interpolation.
+    for pattern in [
+        "(a",
+        "a)",
+        "[a",
+        "*a",
+        "a{2,1}",
+        "a{101}",
+        "\\q",
+        "[z-a]",
+        "é",
+        "(((((((((((((((((a)))))))))))))))))",
+        "a{100}{100}",
+        "((a{50}){50}){50}",
+    ] {
+        let literal = format!("'{pattern}'");
+        let source = format!("type A with [string] {{ pattern: {literal} }}");
+        Script::new(&source).invalid_literal("main.test.kscript", &literal);
+    }
+    Script::new("type A with [int] { pattern: \"a\" }").invoke("check", &[], 3);
+    Script::new("type A with [string] { pattern: \"a\", pattern: \"b\" }").invoke("check", &[], 3);
+    Script::new("let p = \"a\"\ntype A with [string] { pattern: p }").invoke("check", &[], 3);
+}
+
+#[test]
+fn escaped_punctuation_in_classes_is_literal_and_anchors_are_rejected() {
+    let deny = "type Safe with [string] { pattern: '[^\\./]+' }\nfn safe(v: string): Safe => v\n";
+    Script::new(&format!("{deny}echo safe(\"a\\\\b\")")).parity(Ok("a\\b"));
+    Script::new(&format!("{deny}echo safe(\"a.b\")")).parity(Err("KS_REFINEMENT"));
+    Script::new(&format!("{deny}echo safe(\"a/b\")")).parity(Err("KS_REFINEMENT"));
+    // A leading ^ and a trailing $ are no-ops: the match is always whole.
+    let anchored =
+        "type Slug with [string] { pattern: '^[a-z0-9_]+$' }\nfn slug(v: string): Slug => v\n";
+    Script::new(&format!("{anchored}echo slug(\"ab_1\")")).parity(Ok("ab_1"));
+    Script::new(&format!("{anchored}echo slug(\"ab-1\")")).parity(Err("KS_REFINEMENT"));
+    let money = "type Tag with [string] { pattern: 'a\\$' }\nfn tag(v: string): Tag => v\n";
+    Script::new(&format!("{money}echo tag(\"a$\")")).parity(Ok("a$"));
+    Script::new(&format!("{money}echo tag(\"a\")")).parity(Err("KS_REFINEMENT"));
+    for bad in [
+        "'a^b'", "'a$b'", "'(^a)'", "'(a$)'", "'a|^b'", "'^^a'", "'a$$'",
+    ] {
+        Script::new(&format!("type A with [string] {{ pattern: {bad} }}"))
+            .invalid_literal("main.test.kscript", bad);
+    }
+}
+
+#[test]
+fn pattern_matching_stays_linear_on_hostile_input() {
+    let hostile = "type H with [string] { pattern: \"(a|aa)*(a*)*b\" }\nfn h(v: string): H => v\n";
+    let long = "a".repeat(60000);
+    let started = std::time::Instant::now();
+    Script::new(&format!("{hostile}echo h(\"{long}\")")).parity(Err("KS_REFINEMENT"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    // Past the input cap even a trivial pattern rejects.
+    let big = "a".repeat(70000);
+    let any = "type B with [string] { pattern: \"a*\" }\nfn b(v: string): B => v\n";
+    Script::new(&format!("{any}echo b(\"{big}\")")).parity(Err("KS_REFINEMENT"));
+}
