@@ -290,6 +290,11 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
     literal(e, blocks)
 }
 
+// The declared type a `#id[]` list holds.
+pub(crate) fn item_rule(t: &str) -> Option<usize> {
+    rule_id(t.trim_end_matches('?').strip_suffix("[]")?)
+}
+
 pub(crate) const REFINEMENT_BASES: &[&str] = &["int", "handle", "string"];
 
 // Add the fields of the interfaces `decl` composes with `with [..]`.
@@ -738,6 +743,14 @@ impl<'a> Context<'a> {
         }
     }
     fn resolve(&self, owner: usize, t: &str) -> String {
+        // `Book[]` is a list of the declared type.
+        let plain = t.trim_end_matches('?');
+        if let Some(item) = plain.strip_suffix("[]")
+            && !item.ends_with("[]")
+            && let Some(id) = self.lookup(owner, item)
+        {
+            return format!("#{id}[]{}", &t[plain.len()..]);
+        }
         if let Some(id) = self.lookup(owner, t) {
             return format!("#{id}{}", if t.ends_with('?') { "?" } else { "" });
         }
@@ -745,7 +758,7 @@ impl<'a> Context<'a> {
     }
     fn checked_type(&self, owner: usize, t: &str, at: Span) -> Result<String> {
         let resolved = self.resolve(owner, t);
-        if !known(&resolved) && rule_id(&resolved).is_none() {
+        if !known(&resolved) && rule_id(&resolved).is_none() && item_rule(&resolved).is_none() {
             return Err(err("KS_TYPE", at, &unknown_type(t)));
         }
         Ok(resolved)
@@ -1653,6 +1666,49 @@ impl Compiler<'_, '_> {
         choice: bool,
     ) -> Result<()> {
         let where_ = value.map_or(self.at, span);
+        if let Some(item) = item_rule(expected) {
+            // A list of a declared type is checked element by element through
+            // a rule of its own.
+            if actual == expected || Some(actual) == expected.strip_suffix('?') {
+                return Ok(());
+            }
+            let actual_base = self.cx.underlying(actual);
+            let base = actual_base.trim_end_matches('?');
+            let listed = base.strip_suffix("[]").is_some_and(|e| {
+                matches!(e.trim_end_matches('?'), "any" | "map") || rule_id(e).is_some()
+            });
+            if !matches!(base, "any" | "null" | "list") && !listed && !base.contains('|') {
+                return Err(err("KS_TYPE", where_, "Incompatible list type"));
+            }
+            let element = format!("#{item}");
+            let rules = &mut self.cx.program.rules;
+            let id = match rules
+                .iter()
+                .position(|r| r.base == "list" && r.fields.get("#item") == Some(&element))
+            {
+                Some(id) => id,
+                None => {
+                    rules.push(Rule {
+                        base: "list",
+                        min: None,
+                        max: None,
+                        one_of: false,
+                        fold: 0,
+                        pattern: None,
+                        numbers: vec![],
+                        text: vec![],
+                        variants: vec![],
+                        fields: BTreeMap::from([("#item".into(), element)]),
+                        optional: Default::default(),
+                        name: format!("{}[]", self.cx.declarations[item].name),
+                    });
+                    rules.len() - 1
+                }
+            };
+            let pc = self.emit(Op::Refine(id, expected.ends_with('?'), false));
+            self.spans[pc] = where_;
+            return Ok(());
+        }
         if let Some(id) = rule_id(expected) {
             if actual == expected || Some(actual) == expected.strip_suffix('?') {
                 return Ok(());
@@ -2758,6 +2814,8 @@ impl Compiler<'_, '_> {
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
         let model = self.receiver_model.take();
+        let generic = f.generic.as_deref();
+        let mut inferred: Vec<(String, String)> = vec![];
         let mut layout = vec![];
         let mut seen = HashSet::new();
         // `match: Self` collects the named arguments that are model fields.
@@ -2771,6 +2829,11 @@ impl Compiler<'_, '_> {
                 &self.cx.resolve(owner, &f.params[0].ty),
                 Some(value),
             )?;
+            if let Some(g) = generic
+                && !unify(&g.params[0], actual, &g.vars, &mut inferred)
+            {
+                return Err(err("KS_TYPE", self.at, "Conflicting type argument"));
+            }
             layout.push(0);
             seen.insert(0);
         }
@@ -2903,6 +2966,11 @@ impl Compiler<'_, '_> {
                     Some(kind) => kind,
                     None => self.expr_for(&arg.value, &expected)?,
                 };
+                if let Some(g) = generic
+                    && !unify(&g.params[i], &actual, &g.vars, &mut inferred)
+                {
+                    return Err(err("KS_TYPE", range, "Conflicting type argument"));
+                }
                 // A computed false is absent even when the choice expects a
                 // non-boolean value. Keep literal type errors at compile time.
                 let may_be_false = actual
@@ -2938,7 +3006,42 @@ impl Compiler<'_, '_> {
         }
         let key = self.layout(layout);
         self.emit(Op::Call(id, key));
+        if let Some(g) = generic {
+            // A variable no argument fixed is `any`.
+            let mut map = inferred;
+            for v in &g.vars {
+                if !map.iter().any(|(n, _)| n == v) {
+                    map.push((v.clone(), "any".to_owned()));
+                }
+            }
+            let result = crate::syntax::substitute(g.result.as_deref().unwrap_or("any"), &map);
+            return self.bound_type(owner, model, &result);
+        }
         self.bound_type(owner, model, f.result.as_deref().unwrap_or("any"))
+    }
+}
+// Match a generic parameter spelling against an argument's type, binding the
+// type variables it names. False when a variable would need two types.
+fn unify(pattern: &str, actual: &str, vars: &[String], out: &mut Vec<(String, String)>) -> bool {
+    let (mut p, mut a) = (pattern, actual);
+    loop {
+        if let Some(rest) = p.strip_suffix('?') {
+            (p, a) = (rest, a.strip_suffix('?').unwrap_or(a));
+        } else if let (Some(rest), Some(item)) = (p.strip_suffix("[]"), a.strip_suffix("[]")) {
+            (p, a) = (rest, item);
+        } else {
+            break;
+        }
+    }
+    if a == "null" || !vars.iter().any(|v| v == p) {
+        return true;
+    }
+    match out.iter().find(|(v, _)| v == p) {
+        Some((_, old)) => old == a || old == "any" || a == "any",
+        None => {
+            out.push((p.into(), a.into()));
+            true
+        }
     }
 }
 fn returns(stmts: &[Stmt]) -> bool {

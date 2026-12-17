@@ -69,7 +69,6 @@ fn fails(source: &str, code: &str) -> Value {
     error
 }
 
-
 #[test]
 fn list_of_t_is_the_canonical_list_type() {
     parity(
@@ -108,4 +107,70 @@ fn refinements_with_brackets_keep_working() {
         "type Seats with [int] { min: 1 }\nlet s: Seats = 2\necho s",
         "2",
     );
+}
+
+#[test]
+fn generic_functions_infer_their_result_from_arguments() {
+    parity(
+        r#"
+fn first<T>(xs: list<T>): T? => xs.length > 0 ? xs[0] : null
+fn pick<T>(a: T, b: T): T => a
+let n: int? = first([4, 5])
+let s: string? = first(["x"])
+echo n
+echo s
+echo pick(1, 2)
+echo [7, 8]->first()
+"#,
+        "4\nx\n1\n7",
+    );
+}
+
+#[test]
+fn an_inferred_result_type_is_checked_where_it_is_used() {
+    fails(
+        "fn pick<T>(a: T, b: T): T => a\nlet x = pick(1, \"a\")",
+        "KS_TYPE",
+    );
+    fails("fn first<T>(xs: list<T>): T? => xs[0]\nfirst(5)", "KS_TYPE");
+}
+
+#[test]
+fn a_bound_limits_the_type_argument_and_the_body_sees_it() {
+    parity(
+        r#"
+interface Named { name: string }
+interface Pet with [Named] { age: int }
+fn names<T: Named>(items: list<T>): list<string> => items->map(fn(item) => item.name)
+echo names([Pet(name: "a", age: 1), Pet(name: "b", age: 2)])
+"#,
+        "[a, b]",
+    );
+    fails(
+        "interface Named { name: string }\nfn names<T: Named>(items: list<T>): int => items.length\nlet xs: list<int> = [1]\necho names(xs)",
+        "KS_TYPE",
+    );
+}
+
+#[test]
+fn lists_of_declared_types_are_checked_element_by_element() {
+    parity(
+        "interface Named { name: string }\nfn count(xs: list<Named>): int => xs.length\necho count([{name: \"a\"}, {name: \"b\"}])",
+        "2",
+    );
+    let bad = "interface Named { name: string }\nfn count(xs: list<Named>): int => xs.length\necho count([{name: \"a\"}, {nam: \"b\"}])";
+    let script = Script::new(bad);
+    assert_eq!(script.invoke("run", &[], 3)["code"], "KS_FIELD");
+    // A record field can hold a list of another record.
+    parity(
+        "interface Tag { label: string }\ninterface Post { tags: list<Tag> }\nlet p: Post = {tags: [{label: \"x\"}]}\necho p.tags[0].label",
+        "x",
+    );
+}
+
+#[test]
+fn malformed_type_parameters_are_syntax_errors() {
+    fails("fn f<>(x: int) => x", "KS_SYNTAX");
+    fails("fn f<t>(x: int) => x", "KS_NAMING");
+    fails("fn f<T, T>(x: T) => x", "KS_SYNTAX");
 }
