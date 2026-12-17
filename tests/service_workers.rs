@@ -60,8 +60,11 @@ fn two_workers_share_one_listener_and_isolate_requests_on_both_backends() {
     assert!(create.status.success(), "{create:?}");
     let site = Site(root);
     fs::write(site.0.join("data/name.txt"), "public").unwrap();
+    // F22: `main.kscript` is the entry. The starter's older name is never
+    // picked up, so the test replaces it.
+    let _ = fs::remove_file(site.0.join("web.kscript"));
     fs::write(
-        site.0.join("web.kscript"),
+        site.0.join("main.kscript"),
         r#"
 import "kscript/http" as http
 import "kscript/io" as io
@@ -75,7 +78,7 @@ if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
     let exe = site.0.join(format!("web{}", std::env::consts::EXE_SUFFIX));
     for action in ["lock", "build"] {
         let mut cmd = Command::new(cli);
-        cmd.current_dir(&site.0).args([action, "web.kscript"]);
+        cmd.current_dir(&site.0).args([action, "main.kscript"]);
         if action == "build" {
             cmd.arg("--out").arg(&exe).arg("--locked");
         }
@@ -86,12 +89,12 @@ if not http.respond(req, req.status, io.readText("name.txt") + req.path + req.bo
     for (program, args) in [
         (
             cli,
-            &["run", "web.kscript", "--listen", "127.0.0.1:0", "--serve"][..],
+            &["run", "main.kscript", "--listen", "127.0.0.1:0", "--serve"][..],
         ),
         (cli, &["serve", "--port", "0"]),
         (
             cli,
-            &["serve", "web.kscript", "--listen-public", "127.0.0.1:0"],
+            &["serve", "main.kscript", "--listen-public", "127.0.0.1:0"],
         ),
         (exe.as_path(), &["--listen", "127.0.0.1:0", "--serve"]),
     ] {
