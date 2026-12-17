@@ -752,7 +752,7 @@ impl Compiler<'_, '_> {
             // A library hands the method plain data. Check the record at the
             // method's entry: a failure is a catchable `Type` failure that
             // names the declared field, never the input.
-            if expected.ty == "Self" {
+            if cfg!(feature = "host") && expected.ty == "Self" {
                 checked.push((slot, kind));
             }
         }

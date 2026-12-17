@@ -125,7 +125,7 @@ impl Compiler<'_, '_> {
         }
         let Some((record, fields)) = model else {
             // The declaring library calling its own verb: `Self` is plain data.
-            if owner == self.module {
+            if cfg!(feature = "host") && owner == self.module {
                 return Ok(self.own_type(ty));
             }
             return Err(err(
