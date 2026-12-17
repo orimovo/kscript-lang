@@ -260,7 +260,7 @@ fn first<T>(items: list<T>): T? => items[0]
 fn title<T: Named>(item: T): string => item.name
 ```
 
-The call site infers the variables from its arguments and checks the result against the inferred type.
+The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
 ### Test assertions
 
@@ -434,7 +434,7 @@ Libraries build routes, environments, models and queries from [typed blocks](#ty
 | F14 live components, F16 policies | ✅ | [packages](packages.md) |
 | F17, F23 bootstrap and project folders | ✅ | [bootstrap](#bootstrap-and-project-folders) |
 | F19 doc comments and attributes | ✅ | [doc comments](#doc-comments-and-attributes) |
-| F20 records, composition, generics | ✅ `interface`, `with [..]`, `list<T>`, generic functions. ❌ generic interfaces, `is`, derived types | [records](#records-fields-defaults-methods-and-composition) |
+| F20 records, composition, generics | ✅ `interface`, `with [..]`, `list<T>`, generic functions. ❌ generic interfaces, `map<K, V>`, `is`, derived types | [records](#records-fields-defaults-methods-and-composition) |
 | F21 value rules and flags | ✅ trim/lower/upper, flags, `pattern` | [value rules](#value-rules-and-flags) |
 
 ### Bootstrap and project folders
