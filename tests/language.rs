@@ -575,10 +575,7 @@ echo []->map(.x)
         ("echo [1]->map(f: fn(x) => x)", "KS_LABEL"),
         ("echo [1]->sortBy(.a, upward)", "KS_NAME"),
         ("echo [1]->map()", "KS_METHOD"),
-        ("echo {a: 1}->map(.a)", "KS_CALL"),
-        ("let f = fn(x) => x\necho [f]", "KS_CALL"),
-        ("echo fn(x) => x", "KS_CALL"),
-        ("var g = fn(x) => x", "KS_CALL"),
+        ("echo {a: 1}->map(.a)", "KS_METHOD"),
     ] {
         Script::new(source).fails("check", code);
     }
@@ -598,6 +595,111 @@ echo []->map(.x)
     // checked when it returns.
     Script::new("echo [1, \"a\"]->sortBy(fn(x) => x)").fails("run", "KS_TYPE");
     Script::new("echo [1]->filter(fn(x) => 1)").fails("run", "KS_TYPE");
+}
+
+#[test]
+fn function_values_work_wherever_an_expression_is_allowed() {
+    let source = r#"
+fn double(x: int): int => x * 2
+fn twice(f: function, x: int): int => f(f(x))
+fn adder(n: int): function {
+    return fn(x: int) => x + n
+}
+let top = 10
+let short = fn(s: string) => s->trim()
+let fs = [double, fn(x) => x + top, adder(5), short]
+echo fs->map(fn(f) => f->type())
+echo fs[0](1)
+echo fs[2](1)
+var g = fn(x) => x * 3
+echo g(2)
+g = double
+echo g(2)
+echo twice(double, 3)
+echo twice(fn(x) => x + 1, 3)
+echo adder(2)(40)
+let table = {up: fn(s: string) => s->upper(), trim: short}
+echo table.up("hi")
+echo table.trim("  x ")
+echo [1, 2, 3]->map(adder(100))
+let big = fn(x) => x > 1
+var keep = big
+echo [1, 2, 3]->filter(keep)->count(big)
+echo [3, 1, 2]->sortBy(g, descending)
+echo fn(x) => x
+echo "${double}"
+var n = 1
+let late = fn() => n
+var early = fn() => n
+n = 2
+echo early()
+echo late()
+echo [short == short, double == double, adder(1) == adder(1), adder(1) == adder(2)]
+"#;
+    let expected = "[function, function, function, function]\n2\n6\n6\n4\n12\n5\n42\nHI\nx\n[101, 102, 103]\n2\n[3, 2, 1]\n<function>\n<function>\n1\n2\n[true, true, true, false]";
+    let s = Script::new(source);
+    assert_eq!(s.run(), expected);
+    s.native(&s.0.join("main.test.kscript"), &format!("{expected}\n"), 0);
+    for (source, code) in [
+        ("let n = 3\necho n(1)", "KS_CALL"),
+        ("var g = fn(x) => x\necho g(x: 1)", "KS_LABEL"),
+        (
+            "fn opt(x: int, y: int = 2): int => x + y\nvar g = opt",
+            "KS_SIGNATURE",
+        ),
+        ("var n = 1\nvar g = fn() => n = 2", "KS_SYNTAX"),
+        (
+            "var n = 1\nvar g = fn() {\n    n = 2\n    return n\n}",
+            "KS_IMMUTABLE",
+        ),
+        ("let g: int = fn(x) => x", "KS_TYPE"),
+    ] {
+        Script::new(source).fails("check", code);
+    }
+    // A library export is a value, and a library can call the caller's function.
+    let s = Script::new(
+        "import \"./lib.kscript\" as lib\nlet fs = [lib.inc]\necho fs[0](1)\necho lib.apply(fn(x) => x * 10, 2)\necho lib.apply(lib.inc, 2)",
+    );
+    s.write(
+        "lib.kscript",
+        "export fn inc(x: int): int => x + 1\nexport fn apply(f: function, x: int) => f(x)\nfn hidden() => 0",
+    );
+    assert_eq!(s.run(), "2\n20\n3");
+    s.native(&s.0.join("main.test.kscript"), "2\n20\n3\n", 0);
+    s.write(
+        "main.test.kscript",
+        "import \"./lib.kscript\" as lib\nvar h = lib.hidden",
+    );
+    s.fails("check", "KS_PRIVATE");
+    // The callee checks the argument count and types at run time. The first
+    // cases also build natively; each native build is slow on Windows CI.
+    for (i, (source, code)) in [
+        ("var g = fn(x: int) => x\necho g(1, 2)", "KS_ARGUMENT"),
+        ("var g = fn(x: int) => x\necho g(\"a\")", "KS_TYPE"),
+        ("let xs: any = [1]\necho xs[0](1)", "KS_TYPE"),
+        (
+            "fn loop(f: function): int => f(f)\necho loop(loop)",
+            "KS_RESOURCE_LIMIT",
+        ),
+        (
+            "let f = fn(x) => x\necho [f, f]->sortBy(fn(x) => x)",
+            "KS_TYPE",
+        ),
+        // Copying captures counts against the step budget.
+        (
+            "let big = (0..10000)->map(fn(i) => i)\nfor i in 0..6000 {\n    let g: any = fn() => big\n}",
+            "KS_STEP_LIMIT",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = Script::new(source);
+        assert_eq!(s.fails("run", code)["code"], code, "{source}");
+        if i < 2 {
+            s.native(&s.0.join("main.test.kscript"), code, 3);
+        }
+    }
 }
 
 #[test]
@@ -1012,7 +1114,7 @@ fn only_throw_and_method_type_failures_are_catchable() {
 
 #[test]
 fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
-    let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\nclass Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1";
+    let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\nclass Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1\nenum Method { GET, HEAD, HTTP2 }";
     let s = Script::new(source);
     s.write("lib.kscript", "export const one = 1");
     let result = s.call("check", &[], 0);

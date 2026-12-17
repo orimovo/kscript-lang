@@ -231,6 +231,40 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }\n",
         );
     }
+    let closures: BTreeSet<_> = program
+        .bodies
+        .iter()
+        .flat_map(|b| &b.ops)
+        .filter_map(|op| match op {
+            Op::Closure(body, _, _) => Some(*body),
+            _ => None,
+        })
+        .collect();
+    if program
+        .bodies
+        .iter()
+        .any(|b| b.ops.iter().any(|op| matches!(op, Op::Apply(_))))
+    {
+        // The function value sits below its arguments. Bind the arguments to
+        // the first slots, drop the function, then restore its captures.
+        source.push_str(
+            "fn apply(s:&mut State,count:usize)->Result<(),String>{
+            let callee=s.methods.function(&s.stack,count)?;
+            let (slots,run):(usize,fn(&mut State,usize)->Result<(),String>)=match callee.body{",
+        );
+        for id in &closures {
+            writeln!(source, "{id}=>({},f{id}),", program.bodies[*id].slots).unwrap();
+        }
+        source.push_str(
+            "_=>return Err(\"KS_CALL\".into())};
+            if slots<count { return Err(LIMIT.into()) }
+            let args:Vec<usize>=(0..count).collect();
+            let next=s.enter(slots,&args)?;
+            if let Err(e)=s.pop().and_then(|_|callee.restore(&mut s.locals[next..])) { s.leave(next); return Err(e) }
+            let result=run(s,next);s.leave(next);result
+        }\n",
+        );
+    }
     for (id, body) in program.bodies.iter().enumerate() {
         let mut blocks = BTreeSet::from([0]);
         for (i, op) in body.ops.iter().enumerate() {
@@ -718,6 +752,10 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
             )
         }
         Assert => "{if !boolean(&s.pop()?)?{return Err(\"KS_ASSERT\".into())}Val::Null}".into(),
+        Closure(body, layout, arity) => format!(
+            "{{let (v,cost)=s.methods.closure({body},{arity},&s.locals[base..],&{:?})?;s.charge(cost)?;v}}",
+            p.slots[layout]
+        ),
         _ => {
             let stmt = match op {
                 Store(i) => format!("s.locals[base+{i}]=s.pop()?;"),
@@ -748,9 +786,10 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                 ),
                 AssertBool => "boolean(s.top()?)?;".into(),
                 Attach(id, body, layout) => format!(
-                    "s.methods.attach(s.stack.last_mut().ok_or(\"KS_STACK\")?,{id},{body},&s.locals[base..],&{:?})?;",
+                    "{{let cost=s.methods.attach(s.stack.last_mut().ok_or(\"KS_STACK\")?,{id},{body},&s.locals[base..],&{:?})?;s.charge(cost)?;}}",
                     p.slots[layout]
                 ),
+                Apply(count) => format!("apply(s,{count})?;"),
                 Invoke(id, layout, required) => {
                     format!("invoke(s,{id},&{:?},{required})?;", p.slots[layout])
                 }

@@ -21,7 +21,8 @@ macro_rules! instructions {
             32 BranchFalse(d:usize), 33 KeepTrue(d:usize), 34 KeepFalse(d:usize),
             35 KeepValue(d:usize), 36 Call(id:usize,layout:usize),
             37 Group(layout:usize,required:bool), 38 Return, 39 Halt, 41 Guard(dest:usize), 42 Unguard, 43 Raise,
-            44 Attach(id:usize,body:usize,layout:usize), 45 Invoke(id:usize,layout:usize,required:bool)
+            44 Attach(id:usize,body:usize,layout:usize), 45 Invoke(id:usize,layout:usize,required:bool),
+            46 Closure(body:usize,layout:usize,arity:usize), 47 Apply(n:usize)
         }
     };
 }

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
-    "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver",
+    "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "function",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -440,6 +440,23 @@ pub enum Val {
     Uuid(Text),
     Native(Domain),
     Path(Text),
+    Function(FunctionValue),
+}
+
+// A function value. Its captures stay private: rendering shows only the
+// kind. Two values are equal when they share a body and equal captures.
+#[derive(Clone)]
+pub struct FunctionValue(pub(crate) Rc<crate::runtime::Callback>);
+
+impl fmt::Debug for FunctionValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Function")
+    }
+}
+impl PartialEq for FunctionValue {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0.same(&other.0)
+    }
 }
 
 type ValueResult = Result<Val, String>;
@@ -687,6 +704,7 @@ impl Val {
             Uuid(_) => "uuid",
             Native(n) => n.ty(),
             Path(_) => "filePath",
+            Function(_) => "function",
         }
     }
 
@@ -840,6 +858,8 @@ impl Val {
             Native(n) => out.format(format_args!("{n}")),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
             Null => out.push("null"),
+            // Display only. A function has no source form and hides its captures.
+            Function(_) => out.push("<function>"),
             Int(n) => out.format(format_args!("{n}")),
             // Keep the type visible: 3.0 is a float and 3 is an int.
             Float(n) => {
@@ -1160,12 +1180,10 @@ impl Val {
             }
             (Str(s), "length") => Ok(Int(s.chars().count() as i64)),
             (List(xs), "length") => Ok(Int(xs.len() as i64)),
-            // A stored key named length wins over the entry count.
-            (Map(xs), k) => match xs.get(k) {
-                Some(value) => Ok(value.clone()),
-                None if k == "length" => Ok(Int(xs.len() as i64)),
-                None => Err("KS_KEY".into()),
-            },
+            // `.length` is always the entry count. Read a stored key named
+            // length with `m["length"]` or `m->get("length")`.
+            (Map(xs), "length") => Ok(Int(xs.len() as i64)),
+            (Map(xs), k) => xs.get(k).cloned().ok_or_else(|| "KS_KEY".into()),
             _ => Err("KS_FIELD".into()),
         }
     }
