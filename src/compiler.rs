@@ -2210,6 +2210,8 @@ impl Compiler<'_, '_> {
                                 .insert(span(e), ((*_alias).into(), name.clone()));
                         }
                         self.receiver_model = model;
+                        let labelled = self.index_values(owner, id, args)?;
+                        let args = labelled.as_deref().unwrap_or(args);
                         let result = self.bind_call(owner, id, args, Some((&t, v)))?;
                         self.result_model = model.filter(|_| self.keeps_model(owner, &result));
                         return Ok(result);

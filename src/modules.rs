@@ -109,14 +109,9 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
             return parts.as_object().is_some_and(|o| o.len() == 2)
                 && parts["types.kscript"]
                     == "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf"
-                && parts["status.kscript"]
-                    == "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420"
-                && matches!(
-                    digest(source).as_str(),
-                    "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4"
-                        | "202c089435648ec8d4cacd62af0a167ef4333bb6cb15bdc3f87c2bec885e44f1"
-                        | "3a394079cd8781ebce271e442540f79d12d867b8cc83e3658a51286fa2cdac45"
-                        | "30b8faaf95cefe69d87e4cf4521280526d80b01aa47a66014cee22a5efbe958a"
+                && http_pair(
+                    parts["status.kscript"].as_str().unwrap_or(""),
+                    &digest(source),
                 );
         }
         let (entry, types) = match name {
@@ -152,6 +147,44 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         _ => return false,
     };
     digest(source) == expected
+}
+
+// Status constants and the adapter are reviewed as a pair, so an old
+// status file cannot pass with a newer adapter or the reverse.
+// 0.2.1-rc.7 adds redirects with a same-origin Location.
+#[cfg(feature = "host")]
+fn http_pair(status: &str, source: &str) -> bool {
+    match status {
+        "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420" => matches!(
+            source,
+            "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4"
+                | "202c089435648ec8d4cacd62af0a167ef4333bb6cb15bdc3f87c2bec885e44f1"
+                | "3a394079cd8781ebce271e442540f79d12d867b8cc83e3658a51286fa2cdac45"
+                | "30b8faaf95cefe69d87e4cf4521280526d80b01aa47a66014cee22a5efbe958a"
+        ),
+        "f531c01dc6b6339402f22aaa22607a23874c9ea2c8fb8f3fa482e2801b93919f" => {
+            source == "4eb63890444697ab6f0d22aad80b23e41efa38d177ff7bf4e9b7e412eb0e2df4"
+        }
+        _ => false,
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn http_adapter_status_and_source_are_reviewed_together() {
+    let (old_status, old_source) = (
+        "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420",
+        "30b8faaf95cefe69d87e4cf4521280526d80b01aa47a66014cee22a5efbe958a",
+    );
+    let (new_status, new_source) = (
+        "f531c01dc6b6339402f22aaa22607a23874c9ea2c8fb8f3fa482e2801b93919f",
+        "4eb63890444697ab6f0d22aad80b23e41efa38d177ff7bf4e9b7e412eb0e2df4",
+    );
+    assert!(http_pair(old_status, old_source));
+    assert!(http_pair(new_status, new_source));
+    assert!(!http_pair(old_status, new_source));
+    assert!(!http_pair(new_status, old_source));
+    assert!(!http_pair("", new_source));
 }
 
 type Result<T> = std::result::Result<T, Value>;

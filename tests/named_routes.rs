@@ -20,6 +20,9 @@ export fn url(name: RouteName, values?: map): string {
     for key, value in values ?? {} { path = path->replace(":" + key, "{value}") }
     return path
 }
+export interface Ctx { base: string }
+export fn ctx(): Ctx => {base: ""}
+export fn redirect(self: Ctx, name: RouteName, status: int = 303, values?: map): string => "{status} " + url(name, values)
 "#;
 
 // Imported by the entry, so it cannot see the entry's routes block by import.
@@ -42,6 +45,8 @@ echo serve("/admin/books")
 echo links.book(7)
 echo routes.url(adminBooks)
 echo routes.url(bookPage, values: {id: 9})
+echo routes.ctx()->redirect(bookPage, id: 5)
+echo routes.ctx()->redirect(adminBooks, status: 302)
 echo routes.index()->keys()->join(",")
 "#;
 
@@ -93,7 +98,8 @@ impl Drop for Project {
     }
 }
 
-const EXPECTED: &str = "book\n/books/7\n/admin/books\n/books/9\nadminBooks,bookPage";
+const EXPECTED: &str =
+    "book\n/books/7\n/admin/books\n/books/9\n303 /books/5\n302 /admin/books\nadminBooks,bookPage";
 
 #[test]
 fn named_children_build_urls_across_modules_on_both_backends() {
@@ -143,6 +149,20 @@ fn route_names_are_checked_at_compile_time() {
             "main.kscript",
         );
     }
+    // The same rules hold for a `self` method that takes the name second.
+    for line in [
+        "echo routes.ctx()->redirect(bookPage)",
+        "echo routes.ctx()->redirect(bookPage, status: 302, page: 2)",
+    ] {
+        p.reject(
+            &named(line),
+            "KS_ROUTE_PARAM",
+            (line, "bookPage"),
+            "main.kscript",
+        );
+    }
+    let line = "echo routes.ctx()->redirect(bookPages, id: 1)";
+    p.reject(&named(line), "KS_NAME", (line, "bookPages"), "main.kscript");
     let line = "echo routes.url(bookPage, values: {}, id: 1)";
     p.reject(&named(line), "KS_ARGUMENT", (line, "id: 1"), "main.kscript");
     let duplicate = MAIN.replace("->name(adminBooks)", "->name(bookPage)");
@@ -181,6 +201,19 @@ fn route_names_complete_offline_in_the_entry() {
     assert!(items.contains(&"bookPage".into()), "{data}");
     assert!(items.contains(&"adminBooks".into()), "{data}");
     assert!(!items.contains(&"unnamed".into()), "{data}");
+    // The method form completes the same words after its receiver.
+    let main = MAIN.replace(
+        "echo routes.url(adminBooks)",
+        "fn go(c: routes.Ctx): string => c->redirect()",
+    );
+    p.put("main.kscript", &main);
+    let at = main.find("redirect()").unwrap() + 9;
+    let (_, data, _) = p.invoke(&["complete", "main.kscript", &at.to_string()]);
+    let items = data["result"]["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(items.contains(&"bookPage".into()), "{data}");
 }
 
 #[test]

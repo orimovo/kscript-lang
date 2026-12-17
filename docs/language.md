@@ -554,7 +554,7 @@ echo routes.url(bookPage, id: 7)     // /books/7
 | --- | --- |
 | Names | A bare word in `->name(word)`. Each becomes a member of the library's enum, so any module in the program can write `routes.url(bookPage, ...)` with completion |
 | Index | `index()` returns `{word: {call, args}}`. `args` holds the literal arguments of each enclosing `group` and then the child. A non-literal argument reports `KS_ROUTE_NAME` at the name. A repeated word reports `KS_DUPLICATE` |
-| Calls | Labels the function does not declare become its `values` map: `url(bookPage, id: 7)` is `url(bookPage, values: {id: 7})`. Passing both reports `KS_ARGUMENT` |
+| Calls | Labels the function does not declare become its `values` map: `url(bookPage, id: 7)` is `url(bookPage, values: {id: 7})`. Passing both reports `KS_ARGUMENT`. A `self` method whose first parameter after `self` is the enum follows the same rule, such as `ctx->redirect(bookPage, id: 7)`. A label the function declares, such as `status:`, is never a path value |
 | Checks | An unknown word is `KS_NAME`. With a literal word, a `:param` segment missing from the labels or a literal `values` map is `KS_ROUTE_PARAM`. A `values` held in a variable is checked when the call runs |
 | Limits | At most 256 names. Extra labels are evaluated after the declared arguments, so side effects can run in a different order than written |
 | Editor | Completion reads the same graph without running the library. In a module the entry imports, the editor links through that entry |
