@@ -183,6 +183,7 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [Language and calls](docs/language.md) | What stays familiar and which changes break existing scripts? |
 | [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
 | [Elegant library blocks](docs/elegant-blocks.md) | How can routes, environments, models and queries read as declaratively as the C# version? |
+| [Docs parity](docs/docs-parity.md) | Which C# documentation features does `kscript docs` cover, and which are open? |
 | [Language contradictions](docs/contradictions.md) | Where does the language disagree with itself or its documentation, and what is proposed? |
 | [Compiler and platforms](docs/compiler.md) | How will scripts and native executables share semantics? |
 | [Packages](docs/packages.md) | How does an author publish one small, explicit API? |

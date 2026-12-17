@@ -78,6 +78,8 @@ pub struct Refinement {
     pub min: Option<i64>,
     pub max: Option<i64>,
     pub one_of: bool,
+    /// Mapping flags run before the checks: 1 trim, 2 lower, 4 upper.
+    pub fold: u8,
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
@@ -285,6 +287,26 @@ impl Arg {
 type Result<T> = std::result::Result<T, Value>;
 
 pub(crate) const LIMIT: usize = 48;
+
+/// The closed F19 attribute set. There are no user-defined attributes.
+pub(crate) const ATTRIBUTES: [&str; 7] = [
+    "example",
+    "deprecated",
+    "see",
+    "category",
+    "experimental",
+    "internal",
+    "throws",
+];
+
+// Attributes and `///` docs describe declarations only.
+fn documented(kind: &S) -> bool {
+    match kind {
+        S::Fn(_) | S::Lambda(..) | S::Type(_) | S::Constant { .. } => true,
+        S::Bind { mode, value, .. } => mode == "const" || matches!(value.kind, E::Scope(..)),
+        _ => false,
+    }
+}
 
 /// F17: each child of a top-level `app { … }` block with its span, literal
 /// path and hidden import alias. The loader checks the listing itself.
@@ -726,16 +748,86 @@ impl<'a> Parser<'a> {
         let mut result = vec![];
         while !self.text().is_empty() && (top || self.text() != "}") {
             self.tokens[self.at].statement = true;
+            let attributed = top && self.attributes()?;
             if top && matches!(self.text(), "class" | "type") && self.ahead(2) == "{" {
+                if attributed {
+                    return Err(self.attribute_error("Attributes cannot precede a class"));
+                }
                 self.class(&mut result)?;
             } else {
-                result.push(self.statement(top)?);
+                let stmt = self.statement(top)?;
+                if attributed && !documented(&stmt.kind) {
+                    return Err(diagnostic_at(
+                        "KS_ATTRIBUTE",
+                        "Attributes must precede a declaration",
+                        stmt.start,
+                        stmt.end,
+                    ));
+                }
+                result.push(stmt);
             }
             if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
                 return Err(self.peek().error("Expected a newline or ;"));
             }
         }
         Ok(result)
+    }
+    #[cold]
+    fn attribute_error(&self, message: &str) -> Value {
+        let t = self.peek();
+        diagnostic_at("KS_ATTRIBUTE", message, t.start, t.end)
+    }
+    /// F19 attributes in front of a declaration. The set is closed. The
+    /// parser checks their syntax and drops them, so nothing reaches the
+    /// compiler or runtime. Developer tools re-read them from source.
+    fn attributes(&mut self) -> Result<bool> {
+        let mut any = false;
+        let from = self.peek().start;
+        while let Some(name) = self.text().strip_prefix('@') {
+            if !ATTRIBUTES.contains(&name) {
+                return Err(self.attribute_error("Unknown attribute"));
+            }
+            any = true;
+            self.tokens[self.at].statement = true;
+            self.bump();
+            if self.text() == "(" && !self.peek().newline {
+                self.args(false)?;
+            }
+            if name == "example" {
+                self.example()?;
+            }
+            self.tokens[self.at].statement = true;
+        }
+        if any && matches!(self.text(), "" | "}") {
+            return Err(diagnostic_at(
+                "KS_ATTRIBUTE",
+                "Attributes must precede a declaration",
+                from,
+                self.end(),
+            ));
+        }
+        Ok(any)
+    }
+    // An example is ordinary top-level code, checked for syntax here and
+    // compiled only by `kscript test` and the editor.
+    fn example(&mut self) -> Result<()> {
+        self.enter()?;
+        // Examples run as tests, so they may assert.
+        let assert = std::mem::replace(&mut self.allow_assert, true);
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        while !matches!(self.text(), "}" | "") {
+            self.tokens[self.at].statement = true;
+            self.statement(true)?;
+            if !self.take(";") && !self.peek().newline && self.text() != "}" {
+                return Err(self.peek().error("Expected a newline or ;"));
+            }
+        }
+        self.allow_assert = assert;
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        self.depth -= 1;
+        Ok(())
     }
     // Lower data classes to a typed record constructor and private methods.
     // Method-level handlers are inside the common class handlers.
@@ -823,6 +915,7 @@ impl<'a> Parser<'a> {
                 min: None,
                 max: None,
                 one_of: false,
+                fold: 0,
                 choices: vec![],
                 spans: vec![],
             }),
@@ -1295,6 +1388,9 @@ impl<'a> Parser<'a> {
             let mut seen = std::collections::HashSet::new();
             while !matches!(self.text(), "}" | "") {
                 self.tokens[self.at].statement = true;
+                if self.attributes()? {
+                    self.tokens[self.at].statement = true;
+                }
                 let member = self.peek();
                 let key = self.name()?;
                 if !seen.insert(key.clone()) {
@@ -1333,6 +1429,7 @@ impl<'a> Parser<'a> {
                 min: None,
                 max: None,
                 one_of: false,
+                fold: 0,
                 choices: vec![],
                 spans: vec![],
             });
@@ -1347,12 +1444,27 @@ impl<'a> Parser<'a> {
         self.need("{")?;
         let (mut min, mut max, mut choices) = (None, None, None);
         let mut one_of = false;
+        let mut fold = 0u8;
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             let rule = self.bump();
             match rule.text {
                 "min" if min.is_some() => return Err(rule.error("Duplicate min rule")),
                 "max" if max.is_some() => return Err(rule.error("Duplicate max rule")),
+                "trim" | "lower" | "upper" => {
+                    let bit = match rule.text {
+                        "trim" => 1,
+                        "lower" => 2,
+                        _ => 4,
+                    };
+                    if fold & bit != 0 {
+                        return Err(rule.error("Duplicate mapping flag"));
+                    }
+                    fold |= bit;
+                    if fold & 6 == 6 {
+                        return Err(rule.error("Use lower or upper, not both"));
+                    }
+                }
                 "not" | "oneOf" if choices.is_some() => {
                     return Err(rule.error("Use a single not or oneOf rule"));
                 }
@@ -1374,7 +1486,7 @@ impl<'a> Parser<'a> {
                     }
                     choices = Some(items);
                 }
-                _ => return Err(rule.error("Expected min, max, not or oneOf")),
+                _ => return Err(rule.error("Expected min, max, not, oneOf, trim, lower or upper")),
             }
             if !self.take(",")
                 && !self.take(";")
@@ -1395,6 +1507,7 @@ impl<'a> Parser<'a> {
             min,
             max,
             one_of,
+            fold,
             choices: choices.unwrap_or_default(),
             spans: vec![],
         })
@@ -2109,6 +2222,9 @@ impl<'a> Parser<'a> {
         while self.text() != "}" {
             self.tokens[self.at].statement = true;
             let start = self.peek().start;
+            if self.text().starts_with('@') {
+                return Err(self.attribute_error("Block fields take /// docs, not attributes"));
+            }
             let mut child = if typed && self.text() == "fn" {
                 let method_start = self.tokens[self.at + 1].start;
                 let method = self.function()?;
@@ -2122,7 +2238,28 @@ impl<'a> Parser<'a> {
                     if properties > 256 {
                         return Err(self.peek().error("Too many declaration members"));
                     }
-                    child.property = Some((self.peek().start, self.ty()?));
+                    let at = self.peek().start;
+                    child.property = Some((at, self.ty()?));
+                    // `Username(unique)`: flags a library's field type accepts.
+                    if !self.peek().newline && self.take("(") {
+                        loop {
+                            let start = self.peek().start;
+                            let name = self.name()?;
+                            if child.modifiers.len() >= 8 {
+                                return Err(self.peek().error("Too many field flags"));
+                            }
+                            child.modifiers.push(Modifier {
+                                name,
+                                args: vec![],
+                                start,
+                                end: self.end(),
+                            });
+                            if !self.take(",") {
+                                break;
+                            }
+                        }
+                        self.need(")")?;
+                    }
                     // A typed field contract receives the default as data.
                     if self.take("=") {
                         let value = self.expr(0)?;
@@ -2869,6 +3006,7 @@ mod tests {
                 min: Some(1),
                 max: None,
                 one_of: false,
+                fold: 0,
                 choices: vec![],
                 spans: vec![],
             })
@@ -3085,5 +3223,26 @@ mod tests {
         for fragment in ["(", "{", "!", "1 + ", "x.", "f(", "if true {", "x->f()."] {
             assert!(parse(&fragment.repeat(500)).is_err());
         }
+    }
+
+    #[test]
+    fn attributes_parse_skip_and_format_canonically() {
+        let source = "/// Doc\n@example(\"a\") {\nlet x=1\necho x\n}\n@deprecated(use:inc)\n@see(inc)\nexport fn inc(x:int):int=>x\nexport interface B {\n/// d\n@deprecated\nold?:string\nid:int }\n";
+        let tree = parse(source).unwrap();
+        assert_eq!(tree.len(), 2, "attributes add no statements");
+        let once = format(source).unwrap();
+        assert_eq!(format(&once).unwrap(), once, "formatting is stable");
+        let lines: Vec<&str> = once.lines().collect();
+        assert!(lines.iter().any(|l| l.starts_with("@deprecated(use:")));
+        assert!(lines.iter().any(|l| l.starts_with("export fn inc")));
+        assert!(lines.contains(&"    @deprecated"));
+    }
+
+    #[test]
+    fn attributes_reject_unknown_names_and_missing_declarations() {
+        assert!(parse("@wat\nfn f() => 1\n").is_err());
+        assert!(parse("fn f() => 1\n@see(f)\n").is_err());
+        assert!(parse("@internal\nlet x = 1\n").is_err());
+        assert!(parse("/// docs are comments\nfn f() => 1\n").is_ok());
     }
 }

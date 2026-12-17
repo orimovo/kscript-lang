@@ -35,8 +35,78 @@ fn discover(path: &Path, depth: usize, budget: &mut usize, files: &mut Vec<PathB
                 discover(&entry.path(), depth + 1, budget, files)?;
             }
         }
-    } else if meta.is_file() && modules::is_test_source(path) {
+    } else if meta.is_file()
+        && (modules::is_test_source(path)
+            || path.extension().is_some_and(|e| e == "kscript") && has_examples(path))
+    {
         files.push(path.to_owned());
+    }
+    Ok(())
+}
+
+fn has_examples(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.len() <= 1024 * 1024)
+        && fs::read_to_string(path).is_ok_and(|text| text.contains("@example"))
+}
+
+// The name consumers import a package by: the last segment of the manifest
+// name next to the file or one folder up, else the file's own name.
+fn alias(file: &Path) -> String {
+    let manifest = file
+        .parent()
+        .into_iter()
+        .flat_map(|d| [d.join("kscript.json"), d.join("../kscript.json")])
+        .find_map(|p| fs::read_to_string(p).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let name = manifest
+        .as_ref()
+        .and_then(|m| m["name"].as_str())
+        .and_then(|n| n.rsplit('/').next())
+        .map(str::to_owned)
+        .or_else(|| file.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    name.chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+fn examples(
+    file: &Path,
+    filter: Option<&str>,
+    mut report: impl FnMut(&str, Result<String>),
+) -> Result<()> {
+    let source = fs::read_to_string(file).map_err(|_| json!({"code":"KS_INPUT"}))?;
+    let alias = alias(file);
+    let import = format!(
+        "import \"./{}\" as {alias}\n",
+        file.file_name().unwrap_or_default().to_string_lossy()
+    );
+    for example in crate::doc::examples(&source)? {
+        let name = match &example.title {
+            Some(title) => format!("example:{}:{title}", example.name),
+            None => format!("example:{}", example.name),
+        };
+        if filter.is_some_and(|selected| selected != name) {
+            continue;
+        }
+        let prelude = if example.body.contains(&format!("as {alias}\n"))
+            || example.body.contains(&format!("as {alias} "))
+        {
+            ""
+        } else {
+            &import
+        };
+        let outcome = modules::load_beside(file, &format!("{prelude}{}\n", example.body))
+            .and_then(|graph| {
+                modules::lock(&graph, false, false)?;
+                let code = compiler::compile(&graph)?;
+                code.program.run().map_err(|fault| code.diagnostic(fault))
+            })
+            .map_err(|mut e| {
+                e["example"] = json!({"file":file,"start":example.start});
+                e
+            });
+        report(&name, outcome);
     }
     Ok(())
 }
@@ -46,6 +116,9 @@ fn suite(
     filter: Option<&str>,
     mut report: impl FnMut(&str, Result<String>),
 ) -> Result<()> {
+    if !modules::is_test_source(file) {
+        return examples(file, filter, report);
+    }
     let mut graph = modules::load(file, true)?;
     modules::lock(&graph, false, false)?;
     let mut cases = Vec::new();

@@ -108,6 +108,7 @@ impl Encoder {
                 }
             }
             self.bool(rule.one_of)?;
+            self.usize(rule.fold as usize)?;
             self.usize(rule.numbers.len())?;
             for &n in &rule.numbers {
                 self.i64(n)?;

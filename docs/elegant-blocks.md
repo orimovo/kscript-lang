@@ -74,6 +74,8 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F14 | Live component block (`live(...) { on("increment") { … } }`) | experiment, prototyped (option A) | library | Livewire lifecycle glue |
 | F15 | Route-model binding (`fn show(ctx, book: Book)`) | experiment, prototyped (option A) | compiler hook + library | `find(id) ?? throw NotFound` in every handler |
 | F16 | Abilities as functions, `->can(ability)` and `authorize` | experiment, prototyped (option A) | compiler + library | Gates and policies |
+| F19 | `///` docs and a closed attribute set (`@example`, `@deprecated(use:)`, …) | **Decided 17 December (user)**, prototyped | parser + dev tools + libraries | Prose "Deprecated:" notes, `//` comments |
+
 | F17 | `app { routes(…) }` bootstrap across route files | experiment, prototyped (option A) | compiler + loader + editor | `bootstrap/app.php`, `routes/*.php` |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
@@ -599,6 +601,37 @@ routes { get("/books/:book", show) }
 | Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
 | Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
 
+### F16 B · Policy blocks
+
+**Decided 17 December (user); phase 1 prototyped.** The block is naming and resolution on top of the F16 abilities, not a new runtime.
+
+```text
+import "kscript/policy" as policy
+
+policy Book(strict: true) {
+    fn update(ctx: routes.Context, book: Book): bool => book.owner == currentUser(ctx).id
+    fn remove(ctx: routes.Context, book: Book): bool => currentUser(ctx).admin
+}
+
+routes { put("/:book", save)->can(update) }   // resolves to Book.update
+```
+
+| Rule | Detail |
+| --- | --- |
+| Open method set | A library that exports `member(self: S, name: string): S` takes any `fn` child. The compiler lifts each to the exported function `Book.update` (a name no source can spell) and passes the library only the name. Under F5 a library cannot call a function value, so none is passed |
+| Block methods stay | A method the library also names with a `requiredX` or `optionalX` hook (such as `allowed`) is an ordinary block method, not an ability. A library can offer both styles, and `policy HasAnswer { fn allowed(request) … }` keeps working. A block with such a method is a classic block and **keeps its binding**, so do not give it the name of a model. Keep abilities and classic methods in separate blocks |
+| No binding | The block names a model and binds nothing, so `policy Book` beside `model Book` is fine. An imported module may hold it (a listed `policies(...)` file) |
+| `->can(update)` | Resolves in the policy of a model the **handler binds**: a handler parameter whose type is `Book` and an ability whose own `Book` parameter is the same declaration. The policy is searched in the **module itself and its listed `policies(...)` files** only. A direct import never gains a guard's name: a policy in an imported module cannot replace a local `owns` guard (security review, fixed). To use a policy from an import, name it: `->can(policies.Book.update)`. `->can(Book.update)` also guards a hand-written path whose handler binds no model: the policy's own parameters decide the binding. The policy wins over a plain function of the same name in those places. Two matching policies report `KS_ARGUMENT`: write `->can(Book.update)`. A missing name keeps `KS_ARGUMENT` |
+| Same type only | A policy of another model that happens to share the name never applies: the parameter types must resolve to the same declaration |
+| `strict: true` | Opt in, off by default. A route whose handler binds `Book` must carry one of its abilities (`->can(update)`, `->can(Book.update)` or `->can(policies.Book.update)`), or the compiler reports `KS_POLICY`. Strictness belongs to the **resolved model**, program-wide: a same-named model elsewhere is not affected, and a routes module that never imports the policy is still checked. A plain guard or none is refused. Group `use:` guards do not count |
+| Names | `policy Book` needs a capitalised model name. A lowercase name in an imported module is `KS_MODULE_BODY` |
+| Build | `host` builds only, like F17. The production CLI size is unchanged (2,091,016 bytes) |
+| Not yet | Group-level abilities, editor completion of `->can(` (phase 4), `component` (F14 B) |
+
+Evidence: `tests/policy_block.rs` (VM and standalone parity, qualified and ambiguous names, duplicate ability, a library without `member`, strict, a listed policies file serving a listed routes file, an imported policy that cannot replace a local guard, strict across modules by model identity, lowercase names).
+
+**Security review (independent, executed).** Fixed with regressions: an imported module's policy could replace a local guard function of the same name (policies now come from the module and its listed `policies(...)` files only); `strict` was keyed by model name, so a same-named model satisfied it, and it applied only where the routes module imported the policy (now keyed by resolved type, program-wide); a lowercase `policy note` in an imported module was accepted and ignored (now `KS_MODULE_BODY`). Held: lifted names cannot be spelled or called from source, no new grants (policy files stay libraries), listed policy functions are not callable from routes files, no import-time code from a block in an imported module, duplicate abilities are `KS_DUPLICATE`, the production build behaves as before. Not run: group guards, standalone builds beyond the parity test, local variables shadowing an import alias.
+
 ### F16 · Guards and policies
 
 Laravel has Gates (closures by ability name), Policies (a class per model with `update(User, Post)`) and `can` middleware with implicit binding.
@@ -658,6 +691,26 @@ fn remove(ctx: routes.Context, book: Book): web.Response {
 **Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): 2,044,648 → 2,055,048 bytes (+10,400), 44,952 under the 2,100,000 budget. The libraries add no compiler code.
 
 **Evidence.** kscript-lang: [`tests/model_binding.rs`](../tests/model_binding.rs) (VM and standalone parity, a malformed record, missing hook, wrong hook, unreachable model, guard with a list parameter, guard reject reads its state). kscript-libraries: `kscript-routes/tests/plans.py` `can` fixture (HTTP 200/403/404, no message in a 403, invalid `->can` and `authorize` cases), `tests/live-block.test.kscript` (GET, actions, typed input, stale 409, bad token, cross-site, undeclared field, authorize 403, missing handler), `tests/storage-model.test.kscript` (`bind` on SQLite with hostile keys).
+
+### F19 · Doc comments and attributes
+
+**Decided 17 December (user), prototyped.** Rules and the attribute table are in [language](language.md#doc-comments-and-attributes).
+
+| Candidate | Decision | Reason |
+| --- | --- | --- |
+| `@example { … }` and `@example("title") { … }` | Adopt | Real code that is parsed with the module and run by `kscript test`, so docs cannot rot |
+| `@deprecated(use: name)` | Adopt | Warning, quick fix and docs badge from one fact. `use:` must resolve |
+| `@see(name, …)` | Adopt | A broken cross-link is an error |
+| `@category("…")` | Adopt | The only navigation grouping the docs need |
+| `@experimental` | Adopt | Information only, so it never fails `check` |
+| `@internal` | Adopt, no `@hidden` | One spelling for exported compiler hooks such as `guardUse` |
+| `@throws(Kind, …)` | Adopt | A direct `throw` is checked. Callees are not traced |
+| `@since` | Reject | Computed from release history, never written |
+| User-defined attributes and macros | Reject | Keeps one semantic model and a small core |
+
+**Open.** Use-site warnings resolve qualified names, local names and arrow methods whose name only one imported module deprecates. A call spelled as a block child, or an arrow method two libraries share, is not flagged until the compiler exposes resolved callees. Examples need the declaring file next to a writable folder, because `kscript test` writes a temporary sibling.
+
+**Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): main 2,088,904 → 2,091,304 bytes (+2,400), 8,696 under the 2,100,000 budget. The parser change is the only production code.
 
 ### F17 · App bootstrap across route files
 
@@ -734,3 +787,20 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | `examples/route-groups` | Lazy guards replace the eager `version` gate | C |
 
 Migrations are explicit per [delivery and migration](roadmap.md#application-migration). There is no backward-compatibility requirement, but each library keeps the old spelling for one prerelease so examples can move in separate PRs.
+
+## F21 value rules and model constraints
+
+**Decision, 17 December (user).** Validation flows API → model → database with no hand-written checks. F21a is approved. `pattern` (F21b) is held. Design: `side-session-notes/…/f21-design.md`.
+
+| Piece | Status |
+| --- | --- |
+| `trim`, `lower`, `upper` on `type … with [string]` | ✅ implemented, VM and native, image-encoded |
+| Field flags `username: Username(unique)` | ✅ implemented. Each flag is an optional `bool` member the library's `FieldType` declares (`unique?: bool`). Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE`, spans on the flag. The core knows no flag names |
+| Rule-key completion inside `type … with […] { }` | ✅ editor, by base type |
+| Rule data in `FieldType` (`rule?`) for `CHECK` | ❌ does not fit: +1,920 bytes compact, 808 over the budget |
+| ORM `UNIQUE`, 422 mapping with `path`, `CHECK` | libraries PR, after this one |
+| `pattern: "…"` | ❌ held: a bounded matcher is +8,992 bytes |
+
+**Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). Rule data would add about 1,920.
+
+**Errors.** A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key stays 409. The storage service reports the constraint kind and column only, never SQL text.
