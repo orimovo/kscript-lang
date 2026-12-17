@@ -6,7 +6,7 @@ Prevent known failures from reaching users and make new failures cheap to diagno
 
 ## Active checks
 
-Run `python3 -B tools/conciseness.py --check --report target/conciseness-ci.md` to reproduce the [application length check](conciseness.md). The quick job fails when any paired native application exceeds 110% of its original source length. Download the `example-comparison` artifact for the two sources and the excess count. Additions to the library inventory and unpaired applications need separate review.
+Run `python3 -B tools/conciseness.py --check --report target/conciseness-ci.md` to reproduce the [application length check](status.md#migration-size-check). The quick job fails when any paired native application exceeds 110% of its original source length. Download the `example-comparison` artifact for the two sources and the excess count. Additions to the library inventory and unpaired applications need separate review.
 
 The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests and merge groups. Its `required` job checks the results of quick checks, Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). Failed, skipped and cancelled dependencies cannot produce a successful aggregate. Repository rules must separately require this status before merge. A check on a direct push reports a failure after the push.
 

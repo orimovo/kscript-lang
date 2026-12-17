@@ -37,6 +37,19 @@ Use a temporary directory containing one nested file. Grant access to the fixtur
 
 Treat migrations as explicit application projects. Inventory current behaviour and decide what the new project needs. Adapt identifiers, calls and package imports deliberately. Compare outputs and permissions on disposable test data. Use backups and a rollback plan before switching a running application. C# availability is optional for language CI.
 
+## Open language questions
+
+| Question | State |
+| --- | --- |
+| Query predicates: `Book->where(.owner == user and .pages > 100)` lowered to a closed data tree (F8 E), `in` lists | Next after the C, D and G forms. Needs a grammar change, security review and size check |
+| Implicit enum members for any enum-typed parameter (`mode(as: .site)`) | Language-wide follow-up to the leading-dot field word |
+| Unquoted route paths such as `/people/:id` | Open grammar decision |
+| Generic interfaces (`Page<T>`), `map<K, V>`, `is`, derived types (`with [User] { omit }`) and ORM results typed by model | In progress (F20 later phases). `T[]` becomes `KS_RENAMED` after the libraries move to `list<T>` |
+| `view Name(params) { … }` declarations and `Page<T>` | Follow the `component` view checker and generics |
+| `routes` and `policies` loaded through the library folder hook instead of the loader | Needs a library-side registration form |
+| ORM `UNIQUE` and `CHECK` mapping from value rules | Libraries change |
+| Production CLI size budget (2,100,000 bytes) | Raised once on user approval. Review before the next compiler feature |
+
 ## Decisions before freezing version 1
 
 | Decision | Evidence required |

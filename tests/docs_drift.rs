@@ -174,9 +174,7 @@ const PLANNED: &[&str] = &[
 /// Design records and the delivery plan describe what is not built yet.
 const HISTORY: &[&str] = &[
     "roadmap",
-    "elegant-blocks",
     "docs-parity",
-    "migration-acceptance",
 ];
 
 #[test]
