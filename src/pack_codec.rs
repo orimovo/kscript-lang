@@ -23,8 +23,20 @@ pub fn strip(source: &str) -> String {
     out
 }
 
-pub fn decode(packed: &[u8]) -> Vec<u8> {
+/// Largest output `decode` accepts. The header holds three length bytes.
+const MAX_OUTPUT: usize = 1 << 22;
+
+/// Decode a stream. Corrupt, truncated or oversized input returns an error:
+/// the output never exceeds the declared length, the declared length never
+/// exceeds `MAX_OUTPUT`, and every read is bounds checked.
+pub fn decode(packed: &[u8]) -> Result<Vec<u8>, &'static str> {
+    if packed.len() < HEADER {
+        return Err("truncated header");
+    }
     let total = usize::from(packed[0]) | usize::from(packed[1]) << 8 | usize::from(packed[2]) << 16;
+    if total > MAX_OUTPUT {
+        return Err("declared length too large");
+    }
     let lengths = |from: usize, count: usize| -> Vec<u8> {
         (from..from + count)
             .map(|i| (packed[3 + i / 2] >> (4 * (i % 2))) & 15)
@@ -36,21 +48,26 @@ pub fn decode(packed: &[u8]) -> Vec<u8> {
         data: &packed[HEADER..],
         at: 0,
     };
-    let mut out = Vec::with_capacity(total);
+    // Grow with the real output: a lying header cannot reserve memory.
+    let mut out = Vec::with_capacity(total.min(packed.len().saturating_mul(8)));
     while out.len() < total {
-        let symbol = literals.read(&mut bits);
+        let symbol = literals.read(&mut bits)?;
         if symbol < 256 {
             out.push(symbol as u8);
         } else {
-            let high = distances.read(&mut bits);
-            let distance = high << 8 | bits.take(8);
+            let high = distances.read(&mut bits)?;
+            let distance = high << 8 | bits.take(8)?;
+            let length = symbol - 256 + MIN_MATCH;
+            if distance == 0 || distance > out.len() || length > total - out.len() {
+                return Err("invalid copy");
+            }
             let start = out.len() - distance;
-            for i in 0..symbol - 256 + MIN_MATCH {
+            for i in 0..length {
                 out.push(out[start + i]);
             }
         }
     }
-    out
+    Ok(out)
 }
 
 struct Bits<'a> {
@@ -59,14 +76,14 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
-    fn bit(&mut self) -> usize {
-        let bit = usize::from(self.data[self.at / 8] >> (self.at % 8)) & 1;
+    fn bit(&mut self) -> Result<usize, &'static str> {
+        let byte = self.data.get(self.at / 8).ok_or("truncated stream")?;
         self.at += 1;
-        bit
+        Ok(usize::from(byte >> ((self.at - 1) % 8)) & 1)
     }
 
-    fn take(&mut self, count: usize) -> usize {
-        (0..count).fold(0, |value, _| value << 1 | self.bit())
+    fn take(&mut self, count: usize) -> Result<usize, &'static str> {
+        (0..count).try_fold(0, |value, _| Ok(value << 1 | self.bit()?))
     }
 }
 
@@ -87,19 +104,23 @@ impl Table {
         Self { counts, symbols }
     }
 
-    fn read(&self, bits: &mut Bits) -> usize {
+    fn read(&self, bits: &mut Bits) -> Result<usize, &'static str> {
         let (mut code, mut first, mut index) = (0, 0, 0);
         for length in 1..16 {
-            code |= bits.bit();
+            code |= bits.bit()?;
             let count = self.counts[length];
             if code < first + count {
-                return self.symbols[index + code - first];
+                return self
+                    .symbols
+                    .get(index + code - first)
+                    .copied()
+                    .ok_or("invalid code");
             }
             index += count;
             first = (first + count) << 1;
             code <<= 1;
         }
-        unreachable!("compiler-owned runtime source")
+        Err("invalid code")
     }
 }
 
@@ -257,8 +278,7 @@ pub fn encode(bytes: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn round_trips_text_with_long_and_overlapping_copies() {
+    fn sample() -> Vec<u8> {
         let mut text = Vec::new();
         for i in 0..400 {
             text.extend(format!("fn f{i}() -> u8 {{ {} }}\n", i % 7).bytes());
@@ -266,8 +286,103 @@ mod tests {
         text.extend(std::iter::repeat_n(b'a', 1000));
         text.push(0);
         text.extend(b"unique tail \xe2\x9c\x93");
-        assert_eq!(decode(&encode(&text)), text);
-        assert!(encode(&text).len() < text.len() / 2);
+        text
+    }
+
+    #[test]
+    fn round_trips_text_with_long_and_overlapping_copies() {
+        let text = sample();
+        let packed = encode(&text);
+        assert_eq!(decode(&packed).unwrap(), text);
+        assert!(packed.len() < text.len() / 2);
+    }
+
+    #[test]
+    fn round_trips_every_embedded_source_alone_and_together() {
+        let files = [
+            include_str!("values.rs"),
+            include_str!("domain.rs"),
+            include_str!("version.rs"),
+            include_str!("email.rs"),
+            include_str!("gc.rs"),
+            include_str!("refinement.rs"),
+            include_str!("runtime.rs"),
+        ];
+        for file in files {
+            for text in [file.as_bytes().to_vec(), strip(file).into_bytes()] {
+                assert_eq!(decode(&encode(&text)).unwrap(), text);
+            }
+        }
+        let joined = files.map(strip).join("\0").into_bytes();
+        assert_eq!(decode(&encode(&joined)).unwrap(), joined);
+    }
+
+    #[test]
+    fn round_trips_degenerate_inputs() {
+        for text in [
+            &b""[..],
+            b"a",
+            b"aaaa",
+            &[0u8; 5000],
+            &(0..=255).collect::<Vec<u8>>(),
+        ] {
+            assert_eq!(decode(&encode(text)).unwrap(), text);
+        }
+    }
+
+    // Deterministic xorshift so a failure reproduces.
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn corrupt_input_returns_a_result_and_stays_bounded() {
+        let text = sample();
+        let valid = encode(&text);
+        let mut state = 0x9e37_79b9_7f4a_7c15;
+        for round in 0..20_000 {
+            let mut input = valid.clone();
+            match round % 4 {
+                0 => input.truncate(next(&mut state) as usize % (input.len() + 1)),
+                1 => {
+                    for _ in 0..1 + next(&mut state) % 8 {
+                        let at = next(&mut state) as usize % input.len();
+                        input[at] ^= 1 << (next(&mut state) % 8);
+                    }
+                }
+                2 => {
+                    // A lying length with an otherwise valid stream.
+                    input[2] = next(&mut state) as u8;
+                    input[1] = next(&mut state) as u8;
+                }
+                _ => {
+                    input = (0..next(&mut state) as usize % 2048)
+                        .map(|_| next(&mut state) as u8)
+                        .collect();
+                }
+            }
+            if let Ok(out) = decode(&input) {
+                let declared = input
+                    .get(..3)
+                    .map(|h| usize::from(h[0]) | usize::from(h[1]) << 8 | usize::from(h[2]) << 16);
+                assert_eq!(Some(out.len()), declared);
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_declared_length_and_bad_copies() {
+        assert!(decode(&[]).is_err());
+        let mut huge = encode(b"abcabcabc");
+        huge[2] = 0xff;
+        assert_eq!(decode(&huge), Err("declared length too large"));
+        // Every symbol length zero: no code can be read.
+        let mut empty = vec![0; HEADER];
+        empty[0] = 1;
+        assert!(decode(&empty).is_err());
     }
 
     #[test]

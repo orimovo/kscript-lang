@@ -98,7 +98,8 @@ fn runtime_source(source: &str) -> &str {
 // Inverse of `pack` in build.rs: `values`, then the six other runtime sources.
 fn packed_sources() -> Vec<String> {
     let bytes =
-        crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")));
+        crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
+            .expect("compiler-owned runtime source");
     String::from_utf8(bytes)
         .expect("compiler-owned runtime source")
         .split('\0')
