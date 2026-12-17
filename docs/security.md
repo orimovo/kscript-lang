@@ -296,3 +296,7 @@ flowchart LR
 A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with an empty environment and no arguments. It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The host starts at most one provider per active worker, up to 32 per process. Size the pool for its database connections and password hashing memory.
 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
+
+## Plain runs of a web entry
+
+`kscript FILE` opens the default loopback listener (127.0.0.1:8000, never public) only when the graph calls `http.receive` and the locked application manifest delegates `listen`. Editing the manifest after locking is `KS_LOCK_DRIFT`. The program blocks in accept like `kscript serve`. Known gap: any module's delegation qualifies, not only the module that receives, and the entry is not required to be the manifest `main`.
