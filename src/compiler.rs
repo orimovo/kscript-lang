@@ -809,7 +809,7 @@ pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Re
 /// Compile an entry frame for a host call. Its locals are positional arguments
 /// supplied as data. Use the same dynamic casts and layout as a script caller.
 #[cfg(any(feature = "mcp", feature = "lsp"))]
-pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
+pub(crate) fn compile_export(modules: &[Module], name: &str) -> Result<Program> {
     let entry = |c: &mut Compiler<'_, '_>| {
         let id = *c.cx.names[0]
             .get(name)
@@ -841,7 +841,7 @@ pub(crate) fn compile_export(module: &Module, name: &str) -> Result<Program> {
         Ok(())
     };
     let compiled = compile_with_root(
-        std::slice::from_ref(module),
+        modules,
         #[cfg(feature = "debug")]
         None,
         #[cfg(feature = "lsp")]

@@ -2,6 +2,8 @@ name: Documentation
 on:
   push:
     branches: [main]
+    # One documentation set per release.
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   merge_group:
 
@@ -15,10 +17,14 @@ concurrency:
 jobs:
   site:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     env:
       KSCRIPT_CLI: ${{ github.workspace }}/target/debug/kscript
-      # The site's html and io packages come from the verified catalogue.
+      # The site's html and io packages and the kscript/docs renderer come
+      # from the verified catalogue that catalogue.json pins.
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,20 +32,56 @@ jobs:
           persist-credentials: false
       - name: Fetch the catalogue named by catalogue.json
         run: python3 -B tools/catalogue.py fetch --output target
-      - run: cargo build --locked --features host --bin kscript
-      - name: Install pinned Markdown renderer
+      - name: Check that the pinned catalogue has kscript/docs
+        id: library
         run: |
-          python3 -m venv target/docs-venv
-          target/docs-venv/bin/python -m pip install --require-hashes --only-binary=:all: -r site/requirements.txt
-      - name: Test and build static web root
+          if python3 -c 'import json,sys; sys.exit(0 if "kscript-docs/kscript.json" in json.load(open(sys.argv[1]))["files"] else 1)' "$KSCRIPT_CATALOG"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The pinned catalogue predates kscript/docs, so the site build is skipped until the pin moves."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.library.outputs.present == 'true'
+        run: cargo build --locked --features docs --bin kscript
+      - name: Earlier releases, for the version picker
+        if: steps.library.outputs.present == 'true' && github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          target/docs-venv/bin/python -B tools/test_docs_site.py
+          mkdir -p target/previous
+          run=$(gh run list --workflow docs.yml --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$run" --pattern 'kscript-docs-*' --dir target/previous
+          find target/previous -path '*/docs/versions.json' | head -n 1 | xargs -I{} cp {} target/previous.json
+      - name: Test and build the static web root
+        if: steps.library.outputs.present == 'true'
+        run: |
           node --check site/assets/site.js
-          node --check site/assets/docs.js
-          target/docs-venv/bin/python -B tools/docs_site.py
+          args=""
+          [ "${GITHUB_REF_TYPE}" = tag ] && args="--version ${GITHUB_REF_NAME#v}"
+          [ -f target/previous.json ] && args="$args --versions-file target/previous.json"
+          python3 -B tools/test_docs_site.py
+          python3 -B tools/docs_site.py $args
+      # Pull requests and merge groups stop here. They never upload.
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.library.outputs.present == 'true' && github.event_name == 'push'
         with:
-          name: kscript-site-${{ github.sha }}
+          name: kscript-docs-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
           path: target/site/
           if-no-files-found: error
+
+  # Disabled unless the repository variable DOCS_DEPLOY is "true". It holds no
+  # credentials, host or secret. Add the destination, its protected
+  # environment and its credentials in a separate reviewed change.
+  deploy:
+    needs: site
+    if: ${{ vars.DOCS_DEPLOY == 'true' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Deployment target not configured
+        run: |
+          echo "::error::DOCS_DEPLOY is on, but this workflow has no deploy target yet."
+          exit 1

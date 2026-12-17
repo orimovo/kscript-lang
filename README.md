@@ -103,7 +103,7 @@ Both runs print `Hello joan`. In PowerShell, use `--out hello.exe` and run `.\he
 
 To test the invoice calculation, save this as `invoice.test.kscript` in `demo` and run `kscript test`.
 
-```kscript
+```kscript fragment
 fn testInvoice() {
     assert(GBP12.50 * 3 == GBP37.50)
 }

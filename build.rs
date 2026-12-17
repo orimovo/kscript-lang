@@ -48,6 +48,76 @@ fn pack(out: &std::path::Path, name: &str, files: &[&str]) {
     std::fs::write(out.join(name), packed).unwrap();
 }
 
+// The error-code table for `kscript docs` comes from the code itself: every
+// "KS_*" literal in the sources, with the first message written beside it.
+fn error_table(out: &std::path::Path) {
+    fn visit(dir: &std::path::Path, found: &mut std::collections::BTreeMap<String, String>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                visit(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let bytes = text.as_bytes();
+                let mut i = 0;
+                while let Some(at) = text[i..].find("\"KS_") {
+                    let start = i + at + 1;
+                    let Some(end) = text[start..].find('"') else {
+                        break;
+                    };
+                    let code = &text[start..start + end];
+                    i = start + end + 1;
+                    if code.is_empty()
+                        || !code
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                    {
+                        continue;
+                    }
+                    let message = found.entry(code.to_owned()).or_default();
+                    let mut j = i;
+                    while j < bytes.len() && (bytes[j] == b',' || bytes[j].is_ascii_whitespace()) {
+                        j += 1;
+                    }
+                    if message.is_empty() && j > i && bytes.get(j) == Some(&b'"') {
+                        let mut k = j + 1;
+                        let mut value = String::new();
+                        while k < bytes.len() && bytes[k] != b'"' {
+                            if bytes[k] == b'\\' {
+                                k += 1;
+                                if bytes.get(k) == Some(&b'\n') {
+                                    while bytes.get(k).is_some_and(|b| b.is_ascii_whitespace()) {
+                                        k += 1;
+                                    }
+                                    continue;
+                                }
+                            }
+                            if let Some(c) = text[k..].chars().next() {
+                                value.push(c);
+                                k += c.len_utf8();
+                            }
+                        }
+                        if !value.contains('{') && !value.contains('\t') && !value.contains('\n') {
+                            *message = value;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut found = std::collections::BTreeMap::new();
+    visit(std::path::Path::new("src"), &mut found);
+    let table: String = found
+        .iter()
+        .map(|(code, message)| format!("{code}\t{message}\n"))
+        .collect();
+    std::fs::write(out.join("errors.tsv"), table).unwrap();
+}
+
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     pack(&out, "values.pack", &["src/values.rs"]);
@@ -64,6 +134,10 @@ fn main() {
         ],
     );
     println!("cargo:rerun-if-changed=build.rs");
+    if env::var_os("CARGO_FEATURE_DOCS").is_some() {
+        println!("cargo:rerun-if-changed=src");
+        error_table(&out);
+    }
     println!("cargo:rerun-if-env-changed=KSCRIPT_FAST_TARGET");
     println!("cargo:rustc-check-cfg=cfg(fast_musl)");
     println!("cargo:rustc-check-cfg=cfg(fast_gnu_host)");
