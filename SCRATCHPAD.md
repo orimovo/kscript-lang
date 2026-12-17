@@ -180,3 +180,5 @@ Keep the published GNU/Linux installers. The [static build experiment](benchmark
 ## 16 December · authorization checks
 
 The security review caught a false local binding being compiled as a true flag. The [language](tests/language.rs) and [LSP](tests/lsp.rs) regressions cover the binding and rename, and the HTTP suite exercises a denied private route on the VM and standalone. The [service](src/service.rs) test covers a stalled provider and fresh channel without replay. Authenticated notebook tests now replace and restore the identity store while retaining application data. Keep the compiler and library CI pins paired when changing reviewed contract digests. Signing requires an independently pinned tool.
+
+**17 December · F11 query SQL on hover.** Decision section with options A (library-declared clause template) and B (compiler query IR) is in [elegant blocks](docs/elegant-blocks.md#f11--query-sql-on-hover-decision-needed). Recommendation A, awaiting the user. Placeholders `{match}` and `{column}` depend on the F8 spelling (`partial M`, `M.Field`). F8 owner: tell F11 if verbs or argument shapes change. Owner: F11.

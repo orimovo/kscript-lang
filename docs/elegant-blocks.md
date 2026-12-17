@@ -249,12 +249,45 @@ Book->where(id: id)->update(days: plan)
 | Security | The response body never echoes `err.message` by default. Fatal codes such as `KS_GRANT` stay fatal |
 | Acceptance | `?? throw NotFound` answers 404. An uncaught `KS_DIV_ZERO` still stops the worker, as [fatal failures](language.md#fatal-failures) require |
 
+### F11 · Query SQL on hover (decision needed)
+
+```kscript
+let recent = Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()
+// hover on ->rows(): SELECT * FROM books WHERE owner = ? ORDER BY id DESC LIMIT ?
+```
+
+**How C# did it.** `KScript.Language/Features/QuerySql.cs` at `401e96c2` (242 lines) is a sketch in the language server. It walks the chain back to a model, then maps 25 hard-coded verb names (`where`, `latest`, `find`, `count`, …) to clauses. Values print as `?` and anything it cannot follow prints as `…`. Hover labels it "The SQL, roughly". Only calls whose metadata role is `Records` get it. `DataAnalysisTests.cs` pins the sketch's text, not the SQL that `KScript.Data` sends, so the two are maintained separately.
+
+| | A · Library-declared template | B · Compiler query IR |
+| --- | --- | --- |
+| Idea | Each query verb export declares a closed-form clause template as a string literal, for example `WHERE {match}` or `ORDER BY {column} {direction}`. The compiler reads the literal like a contract signature. The editor fills it from the chain's static types | The compiler knows the query verbs and builds an IR. Hover prints it. Either the runtime also lowers that IR to SQL, or hover alone uses it, as in C# |
+| Runs library code | No. A literal is data | No |
+| Matches the SQL sent | Only if the library's tests render each template and compare it with its own generated SQL. Drift stays the library's bug | Exact only if the runtime uses the IR. Otherwise it drifts like C# |
+| Core size and scope | A small template reader and a fixed placeholder set in the LSP. Verbs, dialect and table naming stay in `kscript/orm` | ORM verbs, clause order and dialect enter the core. This conflicts with [AGENTS.md](../AGENTS.md) "keep framework logic in libraries" and the 2,000,000-byte CLI budget |
+| Other ORMs | Any library can opt in | Only the verbs the compiler knows |
+| New verb | Library release only | Compiler release |
+| Security | Template text is untrusted. It is parsed with a closed grammar, length-bounded and shown as a Markdown code block, never interpreted. Unknown placeholders are a diagnostic | No new untrusted input |
+| F8 coupling | Needs the receiver's model and field words from F8 (`partial M`, `M.Field`) to fill `{match}` and `{column}` | Same, plus the compiler must own F8's verb list |
+
+**Recommendation: A.** It keeps ORM knowledge in the library, adds no runtime code to the core and lets each verb's SQL ship with the verb. The accepted cost is that hover is a declared shape, not the exact statement. Library tests close that gap.
+
+| Open sub-question | Proposed default |
+| --- | --- |
+| Where the template lives | A compiler-read annotation on the export, checked like other [contract hooks](language.md#library-defined-contracts). Doc-comment tags are not checked, so they are rejected |
+| Placeholder set | `{table}`, `{match}` (named arguments as `name = ?`, a list as `IN (…)`, `null` as `IS NULL`), `{column}`, `{direction}` and `?`. Anything else prints `…` |
+| Lambda conditions (C# `where(fn(p) => …)`) | Out of scope until F8 decides whether queries take lambdas |
+
+| Aspect | Detail |
+| --- | --- |
+| Depends on | F7 (`model` declares `Book`) and the F8 spelling. Revisit the placeholder set when F8 lands |
+| Acceptance | Offline LSP hover tests over a local fixture library. They assert the clause list as structured data. A chain with an unknown verb, a non-model receiver, an oversized template and a template with an unknown placeholder each yield no SQL or `…`, never an error. No library function runs during analysis |
+
 ### F10 to F13
 
 | ID | Sketch | Status and decision needed |
 | --- | --- | --- |
 | F10 | `sql.migration v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | Experiment, library only. Acceptance: `migrate`, `verify` and `rollback` results match the list form |
-| F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Open. The editor must not run library code. Either the library exports a declarative SQL template or the compiler owns a query IR. Decide after F8 |
+| F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Open. Options and a recommendation are in [F11](#f11--query-sql-on-hover-decision-needed) |
 | F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
 | F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
 
