@@ -304,6 +304,17 @@ environment staging(extends: production) {
 | Equivalence | Same AST as hand-written `fn build` with `let`. Plans and lock registries match byte for byte, as in F1 | Plans match. A child whose parent was rendered needs its own `deploy` (already true) | Plans match. Not the target spelling |
 | Risk | One more lowering rule. Inside `to:` the alias call means `destination`, not `block` | Runtime functions in plan state, which is serialised between chain links | Two ways to declare a target stay forever |
 
+**Why A (the user asked for the most extendible option, 17 December)**
+
+| Criterion | A | B | C |
+| --- | --- | --- | --- |
+| Third-party provider needs no compiler change | **Yes.** Any library that is a pinned `deploy` command provider and exports `destination(setup, …)` plugs in. The compiler knows no provider names | Yes, once function values are usable across libraries | Yes, but each provider re-implements inheritance |
+| Composes with run steps and inheritance | **Yes.** The hook sees the setup after every earlier step and after `extends:`. Later steps still run | Yes | Weak. Needs cross-provider `extends:` in discovery |
+| Future destinations (several `deploy` steps, new kinds) | Each `to:` alias lowers independently, so more destinations need only more providers | Same | Poor |
+| Blocked by | Nothing | PR #4 and its `KS_GRANT` limit: a generic `apply(f)` fails to lock once the app creates a function value that uses a granted library. Unblock by resolving that limit without widening grants (F5 has the same dependency) | Nothing |
+
+**Moving from A to B later is not breaking.** The user spelling `deploy(to: docker(image: pin))` is identical. Only the provider-side hook would change, from `destination(setup, …): map` to a function returning `fn(Setup): Plan`. The lowering can keep calling `destination` and treat a function result as B, so both can coexist for one prerelease.
+
 **Decisions for A (implemented)**
 
 | Question | Proposal |
