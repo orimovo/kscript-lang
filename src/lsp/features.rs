@@ -446,11 +446,11 @@ impl Server {
         let mut budget = MAX_BYTES / 2;
         for (uri, doc) in self.snapshots() {
             let analysis = Analysis::new(doc);
-            for s in analysis
-                .symbols
-                .iter()
-                .filter(|s| s.parent.is_none() && s.name.to_lowercase().contains(&query))
-            {
+            for s in analysis.symbols.iter().filter(|s| {
+                s.parent.is_none()
+                    && !matches!(s.kind, "slot" | "action")
+                    && s.name.to_lowercase().contains(&query)
+            }) {
                 let Some(rest) = budget.checked_sub(uri.len() + s.name.len() + 256) else {
                     return json!(results);
                 };
@@ -534,6 +534,9 @@ impl Server {
         Some(match method {
             "textDocument/completion" => {
                 let caret = offset(a.source, &params["position"])?;
+                if let Some(answer) = a.fence_complete(caret) {
+                    return Some(answer);
+                }
                 a.enrich(
                     doc.complete(self, uri, &params["position"])?,
                     caret,

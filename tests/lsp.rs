@@ -1956,4 +1956,124 @@ echo plain";
         assert_eq!((line, col), (1, u64::from(at)));
         c.finish();
     }
+
+    // The column of `needle` on a line of `source`, in characters.
+    fn column(source: &str, line: usize, needle: &str, shift: usize) -> u32 {
+        (source.lines().nth(line).unwrap().find(needle).unwrap() + shift) as u32
+    }
+
+    fn labels(answer: &Value) -> Vec<String> {
+        answer["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["label"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn view_slots_hover_navigate_and_complete_from_the_declaration() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let main = "file:///folder/app.kscript";
+        let source = "import './view.kscript' as view\ninterface Book { id: int, title: string }\nview BookPage(book: Book, note: string) {\n    ```html\n    <h1 class=\"b-{book.id}\">{book.title}</h1><p>{note}</p>\n    ```\n}\n";
+        c.open(main, source);
+        let hover = |c: &mut Client, col| {
+            c.request("textDocument/hover", point(main, 4, col))["contents"]["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        // The root is the parameter, a field is the interface's field.
+        assert!(hover(&mut c, column(source, 4, "book.title", 1)).contains("book: Book"));
+        assert!(hover(&mut c, column(source, 4, "title}", 1)).contains("title: string"));
+        assert!(hover(&mut c, column(source, 4, "note}", 1)).contains("note: string"));
+        // Definition reaches the parameter, and references include the markup.
+        let at = column(source, 2, "book:", 0);
+        assert_eq!(
+            c.request(
+                "textDocument/definition",
+                point(main, 4, column(source, 4, "book.title", 1))
+            )["range"],
+            span(2, at, at + 4)
+        );
+        let refs = c.request("textDocument/references", point(main, 2, at + 1));
+        assert_eq!(refs.as_array().unwrap().len(), 3, "{refs}");
+        // A slot and its parameters are not top-level symbols.
+        let outline = c.request("textDocument/documentSymbol", point(main, 0, 0));
+        assert!(!outline.to_string().contains("\"note\""), "{outline}");
+        // Completion names the parameters, then the fields of a slot's type.
+        let edited = source
+            .replace("{book.id}", "{b}")
+            .replace("{book.title}", "{book.}");
+        let main = "file:///folder/edited.kscript";
+        c.open(main, &edited);
+        let slots = c.request(
+            "textDocument/completion",
+            point(main, 4, column(&edited, 4, "{b}", 2)),
+        );
+        assert_eq!(labels(&slots), ["book"], "{slots}");
+        let fields = c.request(
+            "textDocument/completion",
+            point(main, 4, column(&edited, 4, "{book.}", 6)),
+        );
+        assert_eq!(labels(&fields), ["id", "title"], "{fields}");
+        // Outside a reference nothing is offered by the fence.
+        let none = c.request(
+            "textDocument/completion",
+            point(main, 4, column(&edited, 4, "<p>", 3)),
+        );
+        assert!(
+            labels(&none).iter().all(|l| l != "book" && l != "note"),
+            "{none}"
+        );
+        c.finish();
+    }
+
+    #[test]
+    fn component_fields_and_actions_hover_and_complete_in_the_fence() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let main = "file:///folder/app.kscript";
+        let source = "import './component.kscript' as component\ncomponent Counter {\n    count: int = 0\n    fn add(by: int) => {count: count + by}\n    fn reset() => {count: 0}\n    ```html\n    <p>{count}</p><button on={add}>+</button>\n    ```\n}\n";
+        c.open(main, source);
+        let hover = |c: &mut Client, col| {
+            c.request("textDocument/hover", point(main, 6, col))["contents"]["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(hover(&mut c, column(source, 6, "count}", 1)).contains("count: int"));
+        let action = hover(&mut c, column(source, 6, "add}", 1));
+        assert!(
+            action.contains("add") && action.contains("by: int"),
+            "{action}"
+        );
+        let at = column(source, 3, "add", 0);
+        assert_eq!(
+            c.request(
+                "textDocument/definition",
+                point(main, 6, column(source, 6, "add}", 1))
+            )["range"],
+            span(3, at, at + 3)
+        );
+        let edited = source
+            .replace("on={add}", "on={}")
+            .replace("<p>{count}</p>", "<p>{}</p>");
+        let main = "file:///folder/edited.kscript";
+        c.open(main, &edited);
+        let actions = c.request(
+            "textDocument/completion",
+            point(main, 6, column(&edited, 6, "on={}", 4)),
+        );
+        assert_eq!(labels(&actions), ["add", "reset"], "{actions}");
+        let slots = c.request(
+            "textDocument/completion",
+            point(main, 6, column(&edited, 6, "{}</p>", 1)),
+        );
+        assert_eq!(labels(&slots), ["count"], "{slots}");
+        c.finish();
+    }
 }

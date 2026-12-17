@@ -255,6 +255,78 @@ impl Analysis<'_> {
         json!({"signatures":signatures,"activeSignature":best,"activeParameter":active.min(n.saturating_sub(1))})
     }
 
+    /// Completion inside the `{…}` of an html fence: slot names (view
+    /// parameters, component fields), then the fields of the slot's type after
+    /// a `.`, and the component's actions after `on={`.
+    pub fn fence_complete(&self, at: usize) -> Option<Value> {
+        let fence = self
+            .fences
+            .iter()
+            .find(|f| f.body.start <= at && at <= f.body.end)?;
+        let before = &self.source[fence.body.start..at];
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+        let typed = before.trim_end_matches(word);
+        let open = typed.strip_suffix('{').filter(|t| !t.ends_with('\\'))?;
+        let path = &before[typed.len()..];
+        let (names, prefix) = path.rsplit_once('.').unwrap_or(("", path));
+        let start = at - prefix.len();
+        let handler = open
+            .trim_end()
+            .strip_suffix('=')
+            .is_some_and(|t| t.trim_end().ends_with("on"));
+        let mut items = vec![];
+        let mut push = |s: &Symbol| {
+            items.push(rich_item(&s.name, s.kind, &s.signature, &s.docs));
+        };
+        if handler {
+            if !names.is_empty() {
+                return None;
+            }
+            fence
+                .actions
+                .iter()
+                .map(|&id| &self.symbols[id])
+                .filter(|s| s.name.starts_with(prefix))
+                .for_each(&mut push);
+        } else if names.is_empty() {
+            fence
+                .slots
+                .iter()
+                .map(|&id| &self.symbols[id])
+                .filter(|s| s.name.starts_with(prefix))
+                .for_each(&mut push);
+        } else {
+            let mut parts = names.split('.');
+            let root = parts.next()?;
+            let mut ty = fence
+                .slots
+                .iter()
+                .map(|&id| &self.symbols[id])
+                .find(|s| s.name == root)?
+                .ty
+                .clone();
+            for part in parts {
+                let id = *self
+                    .members
+                    .get(self.types.get(ty.trim_end_matches('?'))?)?
+                    .get(part)?;
+                ty = self.symbols[id].ty.clone();
+            }
+            let fields = self
+                .members
+                .get(self.types.get(ty.trim_end_matches('?'))?)?;
+            let mut found: Vec<&Symbol> = fields
+                .iter()
+                .filter(|(name, _)| name.starts_with(prefix))
+                .map(|(_, &id)| &self.symbols[id])
+                .collect();
+            found.sort_by_key(|s| s.selection.start);
+            found.into_iter().for_each(&mut push);
+        }
+        items.truncate(256);
+        Some(json!({"items":items,"range":self.range(&(start..at)),"incomplete":false}))
+    }
+
     pub fn enrich(&self, mut data: Value, at: usize, docs: &[Value]) -> Value {
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let start = self.source[..at].trim_end_matches(word).len();
@@ -483,7 +555,7 @@ impl Analysis<'_> {
             .iter()
             .take(512)
             .enumerate()
-            .filter(|(_, s)| s.parent.is_none())
+            .filter(|(_, s)| s.parent.is_none() && !matches!(s.kind, "slot" | "action"))
         {
             let mut symbol = self.symbol(s);
             if let Some(items) = children.remove(&id) {
