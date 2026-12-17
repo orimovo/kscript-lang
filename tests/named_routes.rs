@@ -16,7 +16,7 @@ export fn finish(self: State): string => "miss"
 export fn index(): map => {}
 export fn url(name: RouteName, values?: map): string {
     var path = ""
-    for part in index()[name].args { path = path + part }
+    for part in index()[name]->split("\n") { path = path + part }
     for key, value in values ?? {} { path = path->replace(":" + key, "{value}") }
     return path
 }
@@ -181,4 +181,17 @@ fn route_names_complete_offline_in_the_entry() {
     assert!(items.contains(&"bookPage".into()), "{data}");
     assert!(items.contains(&"adminBooks".into()), "{data}");
     assert!(!items.contains(&"unnamed".into()), "{data}");
+}
+
+#[test]
+fn too_many_names_fail_early_with_a_span() {
+    let p = Project::new("limit");
+    let names: String = (0..300)
+        .map(|n| format!("get(\"/p{n}\", show)->name(n{n})\n"))
+        .collect();
+    let main = format!(
+        "import \"./routes.kscript\" as routes\nfn show(): string => \"x\"\nroutes(\"/\") {{\n{names}}}\n"
+    );
+    let line = "->name(n256)";
+    p.reject(&main, "KS_MODULE_LIMIT", (line, "n256"), "main.kscript");
 }

@@ -66,8 +66,7 @@ impl Compiler<'_, '_> {
             && !self.bound_word(w)
             && let Some(parts) = index_entry(module, w)
             && parts
-                .iter()
-                .flat_map(|p| p.split('/'))
+                .split(['\n', '/'])
                 .filter_map(|s| s.strip_prefix(':'))
                 .any(|p| !given.contains(&p))
         {
@@ -82,37 +81,24 @@ impl Compiler<'_, '_> {
 }
 
 /// The literal arguments the link pass recorded for `word`.
-fn index_entry<'a>(module: &'a crate::modules::Module, word: &str) -> Option<Vec<&'a str>> {
-    module.stmts.iter().find_map(|stmt| {
-        let S::Fn(f) = &stmt.kind else { return None };
-        let [
-            Stmt {
-                kind:
-                    S::Return(Some(Expr {
-                        kind: E::Map(entries),
-                        ..
-                    })),
-                ..
-            },
-        ] = &f.body[..]
-        else {
-            return None;
-        };
-        if !(f.export && f.name == "index") {
-            return None;
-        }
-        let (_, entry) = entries.iter().find(|(k, _)| k == word)?;
-        let E::Map(fields) = &entry.kind else {
-            return None;
-        };
-        let E::List(args) = &fields.iter().find(|(k, _)| k == "args")?.1.kind else {
-            return None;
-        };
-        args.iter()
-            .map(|a| match &a.kind {
-                E::Str(s) => Some(s.as_str()),
+fn index_entry<'a>(module: &'a crate::modules::Module, word: &str) -> Option<&'a str> {
+    module.stmts.iter().find_map(|stmt| match &stmt.kind {
+        S::Fn(f) if f.export && f.name == "index" => match &f.body[..] {
+            [
+                Stmt {
+                    kind:
+                        S::Return(Some(Expr {
+                            kind: E::Map(entries),
+                            ..
+                        })),
+                    ..
+                },
+            ] => match &entries.iter().find(|(k, _)| k == word)?.1.kind {
+                E::Str(args) => Some(args.as_str()),
                 _ => None,
-            })
-            .collect()
+            },
+            _ => None,
+        },
+        _ => None,
     })
 }
