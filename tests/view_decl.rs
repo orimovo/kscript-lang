@@ -171,7 +171,11 @@ fn a_bad_view_is_a_compile_error_with_the_markup_span() {
         "<svg><title><a href=\"{name}\">x</a></title></svg>",
         "<script><!--<script></script>{name}</script>",
     ] {
-        assert_eq!(p.code(&view("name: string", body))["code"], "KS_VIEW", "{body}");
+        assert_eq!(
+            p.code(&view("name: string", body))["code"],
+            "KS_VIEW",
+            "{body}"
+        );
     }
     // A path this long is refused, not compiled recursively.
     let path = ".a".repeat(2000);

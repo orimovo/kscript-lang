@@ -576,7 +576,10 @@ mod tests {
         ] {
             assert_eq!(code(source), "KS_VIEW", "{source}");
         }
-        assert_eq!(code("<script><!--<script></script>{label}</script>"), "KS_VIEW");
+        assert_eq!(
+            code("<script><!--<script></script>{label}</script>"),
+            "KS_VIEW"
+        );
         // Leaving the foreign element restores ordinary slots.
         assert_eq!(ok("<svg></svg><p>{label}</p>").len(), 1);
         assert_eq!(ok("<SVG></SVG><p>{label}</p>").len(), 1);
