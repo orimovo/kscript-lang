@@ -1850,6 +1850,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     link_block_types(graph);
     #[cfg(feature = "host")]
     link_policies(graph)?;
+    reject_stray_views(graph)?;
     let results: Vec<_> = graph
         .iter()
         .map(|module| {
@@ -1986,6 +1987,30 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         let mut unknown = None;
         let mut views: Vec<(usize, String)> = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
+            // An exported component is not supported yet: its members would
+            // lift into a module nothing can call them through.
+            if let S::Fn(f) = &stmt.kind
+                && f.export
+                && let [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] = f.body.as_slice()
+                && let E::Scope(target, args, _) = &value.kind
+                && let E::Name(alias) = &target.kind
+                && args.first().and_then(syntax::Arg::implicit_name) == Some(&f.name)
+                && imports
+                    .get(alias)
+                    .is_some_and(|&owner| open[owner] && typed[owner])
+            {
+                unknown = unknown.or(Some((
+                    at,
+                    (stmt.start, stmt.end),
+                    "KS_MODULE_BODY",
+                    "A component cannot be exported yet. Export functions that take its state",
+                )));
+            }
             // The block names a model, so it binds nothing of its own.
             // A block with a method the library names is a classic block and
             // keeps its binding.
@@ -2096,7 +2121,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         unknown = Some((at, span, "KS_FIELD", "Unknown component field"));
                     }
                 }
-                if children.iter().any(|c| c.name == "html") {
+                if children.iter().any(|c| c.name == "#html") {
                     views.push((at, name.to_string()));
                 }
                 for declared in lower_component(name, children, &methods, stmt.start, stmt.end) {
@@ -2174,6 +2199,42 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
     Ok(())
 }
 
+/// A fence child that no component lowered (a model or a library with no
+/// typed members, or a production build) never reaches a library.
+fn reject_stray_views(graph: &[Module]) -> Result<()> {
+    for module in graph {
+        for (at, stmt) in module.stmts.iter().enumerate() {
+            let scope = match &stmt.kind {
+                S::Expr(e) => Some(e),
+                S::Bind { value, .. } => Some(value),
+                S::Fn(f) => match f.body.as_slice() {
+                    [
+                        Stmt {
+                            kind: S::Return(Some(value)),
+                            ..
+                        },
+                    ] => Some(value),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(syntax::Expr {
+                kind: syntax::E::Scope(_, _, children),
+                ..
+            }) = scope
+                && let Some(child) = children.iter().find(|c| c.name == "#html")
+            {
+                return Err(at_span(
+                    error("KS_VIEW", "An html view belongs in a component block"),
+                    module.statement_file(at),
+                    Some((child.start, child.end)),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Replace a component's `html` fence child with the hook call
 /// `view(source, refs)`. Every `{slot}` must be a field and every `on={m}` a
 /// method (`KS_NAME`, `KS_VIEW`). The library receives the source and the
@@ -2195,12 +2256,16 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
         .filter(|c| c.method.is_some())
         .map(|c| c.name.clone())
         .collect();
-    let Some(at) = children
-        .iter()
-        .position(|c| c.name == "html" && c.property.is_none())
-    else {
+    let Some(at) = children.iter().position(|c| c.name == "#html") else {
         return Ok(());
     };
+    if let Some(second) = children.iter().skip(at + 1).find(|c| c.name == "#html") {
+        return Err(crate::views::Rejection {
+            code: "KS_VIEW",
+            message: "A component has one html view",
+            span: (second.start, second.end),
+        });
+    }
     let (mut offset, mut source) = (0, String::new());
     for arg in &children[at].args {
         match (&arg.label.as_deref(), &arg.value.kind) {

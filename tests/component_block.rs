@@ -219,3 +219,37 @@ fn a_patch_can_set_a_nullable_field_to_null_but_not_a_required_one() {
     assert_eq!(status, Some(3), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
 }
+
+#[test]
+fn a_fence_only_reaches_a_component_and_is_checked_once() {
+    let p = Project::new("fence-places");
+    // A library with an `html` hook but no typed fields never sees a fence.
+    p.put(
+        "raw.kscript",
+        "export interface R { n: int }\nexport fn block(name: string): R => {n: 0}\nexport fn html(self: R, offset: int, source: string): R => self\n",
+    );
+    let d = p.code(
+        "import './raw.kscript' as raw\nraw C {\n    ```html\n    <p>{nope}</p>\n    ```\n}\n",
+    );
+    assert_eq!(d["code"], "KS_VIEW", "{d}");
+    // Two views are one too many, and a method named html is no view.
+    let two = VIEW.replace(
+        "    ```html",
+        "    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n    ```html",
+    );
+    assert_eq!(p.code(&two)["code"], "KS_VIEW");
+    p.put(
+        "main.test.kscript",
+        &VIEW.replace("    fn up()", "    fn html() => {}\n    fn up()"),
+    );
+    assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(0));
+}
+
+#[test]
+fn an_exported_component_is_refused_until_it_can_be_called() {
+    let p = Project::new("export");
+    let d = p.code(
+        "import './comp.kscript' as component\nexport component Counter {\n    count: int\n    fn up() => {count: count + 1}\n}\n",
+    );
+    assert_eq!(d["code"], "KS_MODULE_BODY", "{d}");
+}

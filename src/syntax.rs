@@ -2258,7 +2258,8 @@ impl<'a> Parser<'a> {
                     return Err(token.error("Expected an html view"));
                 }
                 let from = token.start + 3 + token.text[3..].find('\n').map_or(0, |n| n + 1);
-                let mut child = Child::new(label, start, self.end());
+                // `#html` cannot be spelled, so no library hook can take its name.
+                let mut child = Child::new("#html".into(), start, self.end());
                 let source = |kind, text: &str| Expr {
                     kind,
                     start: from,
