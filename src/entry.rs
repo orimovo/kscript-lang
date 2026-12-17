@@ -7,7 +7,7 @@ use std::{env, io::ErrorKind, path::Path};
 fn missing() -> Value {
     crate::diagnostic(
         "KS_ENTRY",
-        "No application entry found. Set app.main in kscript.json or provide a .kscript file.",
+        "No application entry found. Set main in kscript.json or provide a .kscript file.",
     )
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn resolve(dir: &Path, parents: bool) -> Result<Option<String>> {
         if root.join(name).symlink_metadata().is_ok() {
             return Err(crate::diagnostic(
                 "KS_ENTRY",
-                "Rename app.kscript, index.kscript or web.kscript to main.kscript, or set app.main in kscript.json.",
+                "Rename app.kscript, index.kscript or web.kscript to main.kscript, or set main in kscript.json.",
             ));
         }
     }

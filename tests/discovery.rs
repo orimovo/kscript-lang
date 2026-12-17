@@ -20,7 +20,7 @@ fn application_manifest_precedes_defaults_and_explicit_files_win() {
     assert_eq!(run(&[], false).stdout, b"1\n");
     fs::write(
         root.join("kscript.json"),
-        r#"{"schemaVersion":1,"app":{"main":"app.kscript"},"dependencies":{}}"#,
+        r#"{"schemaVersion":1,"main":"app.kscript","dependencies":{}}"#,
     )
     .unwrap();
     assert!(
@@ -42,7 +42,7 @@ fn application_manifest_precedes_defaults_and_explicit_files_win() {
 }
 
 /// F22: `main.kscript` is the only default entry. An older name is never run
-/// silently, and `app.main` still overrides.
+/// silently, and `main` still overrides.
 #[test]
 fn only_main_is_the_default_entry_and_older_names_are_refused() {
     let root = std::env::temp_dir().join(format!("ks-entry-rename-{}", std::process::id()));
