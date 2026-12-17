@@ -1,9 +1,11 @@
-export interface {{Name}}Migration { version: int, up: string[], down: string[] }
+import "kscript/migration" as migration
 
-// Add the result to the ordered list passed to sql.migrate.
-export fn migration(version: int): {{Name}}Migration {
-    let table = "{{file}}"->replace("-", "_")
-    let create = "CREATE TABLE \"{table}\" (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"
-    let drop = "DROP TABLE \"{table}\""
-    return {version: version, up: [create], down: [drop]}
+// Rename the table and columns. Pass this block to migration.plan in order,
+// then give the plan to sql.migrate.
+export migration {{name}} {
+    create("items") {
+        id()
+        string("name")
+        timestamps()
+    }
 }
