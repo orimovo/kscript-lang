@@ -2330,8 +2330,7 @@ impl BlockRefs<'_> {
             return;
         };
         let typed = typed(alias);
-        for index in 1..args.len() {
-            let arg = &mut args[index];
+        for arg in args.iter_mut().skip(1) {
             let (start, end) = (arg.value.start, arg.value.end);
             if self.imported(arg).is_some() {
                 arg.value.kind = E::Call(Box::new(arg.value.clone()), vec![]);
