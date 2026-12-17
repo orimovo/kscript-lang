@@ -287,6 +287,60 @@ fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val
 
 pub(crate) const REFINEMENT_BASES: &[&str] = &["int", "handle", "string"];
 
+// Add the fields of the interfaces `decl` composes with `with [..]`.
+#[inline(never)]
+fn compose(
+    cx: &Context<'_>,
+    owner: usize,
+    decl: &Refinement,
+    at: Span,
+    rule: &mut Rule,
+) -> Result<()> {
+    if decl.with.is_empty() {
+        return Ok(());
+    }
+    let traits = cx.traits(cx.type_ids[owner][decl.name.as_str()], at)?;
+    // A method two interfaces both provide needs an own definition.
+    let id = cx.type_ids[owner][decl.name.as_str()];
+    for (at_trait, &first) in traits.iter().enumerate() {
+        for name in cx.method_names(first) {
+            if traits[at_trait + 1..]
+                .iter()
+                .any(|&other| cx.method_names(other).any(|n| n == name))
+                && !cx.method_names(id).any(|own| own == name)
+            {
+                return Err(err(
+                    "KS_DUPLICATE",
+                    at,
+                    "Composed interfaces share a method",
+                ));
+            }
+        }
+    }
+    for &id in &traits {
+        let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
+        for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {
+            let mut field = cx.checked_type(module, kind, at)?;
+            if trait_decl.optional.contains(key) && !field.ends_with('?') {
+                field.push('?');
+            }
+            match rule.fields.get(key) {
+                Some(existing) if *existing != field => {
+                    return Err(err("KS_DUPLICATE", at, "Composed field types differ"));
+                }
+                Some(_) => {}
+                None => {
+                    if trait_decl.optional.contains(key) {
+                        rule.optional.insert(key.clone());
+                    }
+                    rule.fields.insert(key.clone(), field);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
     let blocks = &cx.blocks[owner];
     let base = match decl.base.as_str() {
@@ -332,48 +386,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             rule.fields.insert(key.clone(), field);
         }
     }
-    let traits = cx.traits(cx.type_ids[owner][decl.name.as_str()], at)?;
-    // A method two interfaces both provide needs an own definition.
-    let mut provided: BTreeMap<&str, usize> = BTreeMap::new();
-    for &id in &traits {
-        for name in cx.method_names(id) {
-            *provided.entry(name).or_default() += 1;
-        }
-    }
-    let own: Vec<_> = cx
-        .method_names(cx.type_ids[owner][decl.name.as_str()])
-        .collect();
-    if provided
-        .iter()
-        .any(|(name, &count)| count > 1 && !own.contains(name))
-    {
-        return Err(err(
-            "KS_DUPLICATE",
-            at,
-            "Composed interfaces share a method",
-        ));
-    }
-    for &id in &traits {
-        let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
-        for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {
-            let mut field = cx.checked_type(module, kind, at)?;
-            if trait_decl.optional.contains(key) && !field.ends_with('?') {
-                field.push('?');
-            }
-            match rule.fields.get(key) {
-                Some(existing) if *existing != field => {
-                    return Err(err("KS_DUPLICATE", at, "Composed field types differ"));
-                }
-                Some(_) => {}
-                None => {
-                    if trait_decl.optional.contains(key) {
-                        rule.optional.insert(key.clone());
-                    }
-                    rule.fields.insert(key.clone(), field);
-                }
-            }
-        }
-    }
+    compose(cx, owner, decl, at, &mut rule)?;
     rule.variants.sort_unstable();
     for item in &decl.choices {
         let value = rule_literal(item, blocks)

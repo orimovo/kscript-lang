@@ -880,7 +880,7 @@ impl<'a> Parser<'a> {
         let mut params = vec![];
         let mut values = vec![];
         let mut methods = vec![];
-        let mut seen = std::collections::HashSet::new();
+        let mut seen: Vec<String> = vec![];
         let mut defaults = false;
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
@@ -890,9 +890,10 @@ impl<'a> Parser<'a> {
             let token = self.peek();
             if self.text() == "fn" {
                 let mut method = self.function()?;
-                if !seen.insert(method.name.clone()) {
+                if seen.contains(&method.name) {
                     return Err(token.error("Duplicate declaration member"));
                 }
+                seen.push(method.name.clone());
                 method.name = format!("#{name}.{}", method.name);
                 method.params.insert(
                     0,
@@ -909,9 +910,10 @@ impl<'a> Parser<'a> {
                 methods.push((token.start, self.end(), method));
             } else {
                 let field = self.name()?;
-                if !seen.insert(field.clone()) {
+                if seen.contains(&field) {
                     return Err(token.error("Duplicate declaration member"));
                 }
+                seen.push(field.clone());
                 let marked = self.take("?");
                 if marked {
                     self.tokens[self.at - 1].left = true;

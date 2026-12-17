@@ -1274,37 +1274,40 @@ pub(crate) fn complete_with(
                         }
                     }
                     // Methods of the interfaces it composes, nearest first.
-                    let home = |d: &Refinement| {
-                        graph.as_deref().and_then(|g| {
-                            g.iter().position(|m| {
-                                m.stmts
-                                    .iter()
-                                    .any(|s| matches!(&s.kind, S::Type(t) if std::ptr::eq(t, d)))
+                    #[cfg(feature = "lsp")]
+                    {
+                        let home = |d: &Refinement| {
+                            graph.as_deref().and_then(|g| {
+                                g.iter().position(|m| {
+                                    m.stmts.iter().any(
+                                        |s| matches!(&s.kind, S::Type(t) if std::ptr::eq(t, d)),
+                                    )
+                                })
                             })
-                        })
-                    };
-                    let mut queue = vec![rule];
-                    let mut next = 0;
-                    while let Some(&current) = queue.get(next).filter(|_| next < 32) {
-                        next += 1;
-                        let owner = home(current).unwrap_or(0);
-                        for name in &current.with {
-                            let Some(part) = declaration(&tree, graph.as_deref(), owner, name)
-                            else {
-                                continue;
-                            };
-                            if queue.iter().any(|d| std::ptr::eq(*d, part)) {
-                                continue;
-                            }
-                            queue.push(part);
-                            let stmts = match (graph.as_deref(), home(part)) {
-                                (Some(g), Some(module)) => g[module].stmts.as_slice(),
-                                _ => tree.as_slice(),
-                            };
-                            let prefix = format!("#{}.", part.name);
-                            for f in functions(stmts, false) {
-                                if let Some(method) = f.name.strip_prefix(&prefix) {
-                                    offer(method, parens)
+                        };
+                        let mut queue = vec![rule];
+                        let mut next = 0;
+                        while let Some(&current) = queue.get(next).filter(|_| next < 32) {
+                            next += 1;
+                            let owner = home(current).unwrap_or(0);
+                            for name in &current.with {
+                                let Some(part) = declaration(&tree, graph.as_deref(), owner, name)
+                                else {
+                                    continue;
+                                };
+                                if queue.iter().any(|d| std::ptr::eq(*d, part)) {
+                                    continue;
+                                }
+                                queue.push(part);
+                                let stmts = match (graph.as_deref(), home(part)) {
+                                    (Some(g), Some(module)) => g[module].stmts.as_slice(),
+                                    _ => tree.as_slice(),
+                                };
+                                let prefix = format!("#{}.", part.name);
+                                for f in functions(stmts, false) {
+                                    if let Some(method) = f.name.strip_prefix(&prefix) {
+                                        offer(method, parens)
+                                    }
                                 }
                             }
                         }
