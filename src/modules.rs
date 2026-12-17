@@ -2138,9 +2138,12 @@ fn link_block_types(graph: &mut [Module]) {
                 .any(|s| matches!(&s.kind, S::Fn(f) if f.typed_field()))
         })
         .collect();
+    // Exported zero-argument block factories: `export q Reading(...) {}`.
+    let factories: Vec<Vec<String>> = graph.iter().map(block_factories).collect();
     for module in graph {
-        let imports = &module.imports;
+        let imports = module.imports.clone();
         let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
+        link_block_refs(&mut module.stmts, &imports, &factories, &typed);
         let mut at = 0;
         while at < module.stmts.len() {
             at += 1;
@@ -2158,6 +2161,108 @@ fn link_block_types(graph: &mut [Module]) {
                 }
             }
             at += count;
+        }
+    }
+}
+
+/// The exported functions of a module that build one named block.
+fn block_factories(module: &Module) -> Vec<String> {
+    module
+        .stmts
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            S::Fn(f) if f.export && f.params.is_empty() => match f.body.as_slice() {
+                [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] if matches!(&value.kind, syntax::E::Scope(_, args, _)
+                    if args.first().and_then(syntax::Arg::implicit_name) == Some(&f.name)) =>
+                {
+                    Some(f.name.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// A typed block header may name another block: `job Plan(queue: Reading)`.
+/// The block's private factory cannot see script-level bindings, so a bare
+/// name that binds a block in this module is replaced by that block, and
+/// `alias.Name` of an exported block factory by a call. A name that is not a
+/// block is left alone and fails as before (`KS_NAME`, `KS_TYPE`).
+fn link_block_refs(
+    stmts: &mut [Stmt],
+    imports: &BTreeMap<String, usize>,
+    factories: &[Vec<String>],
+    typed: &dyn Fn(&str) -> bool,
+) {
+    use syntax::E;
+    let blocks: Vec<(String, syntax::Expr)> = stmts
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            S::Bind {
+                mode, name, value, ..
+            } if mode == "let"
+                && matches!(&value.kind, E::Scope(_, args, _)
+                    if args.first().and_then(syntax::Arg::implicit_name) == Some(name)) =>
+            {
+                Some((name.clone(), value.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let rewrite = |value: &mut syntax::Expr| {
+        let E::Scope(target, args, _) = &mut value.kind else {
+            return;
+        };
+        let E::Name(alias) = &target.kind else {
+            return;
+        };
+        let typed = typed(alias);
+        for arg in args.iter_mut().skip(1) {
+            let (start, end) = (arg.value.start, arg.value.end);
+            match &arg.value.kind {
+                E::Name(name) if typed => {
+                    if let Some((_, block)) = blocks.iter().find(|(n, _)| n == name) {
+                        arg.value = block.clone();
+                        arg.value.start = start;
+                        arg.value.end = end;
+                    }
+                }
+                E::Property(target, member, false, _) => {
+                    if let E::Name(alias) = &target.kind
+                        && imports
+                            .get(alias)
+                            .is_some_and(|&owner| factories[owner].contains(member))
+                    {
+                        let call = E::Call(Box::new(arg.value.clone()), vec![]);
+                        arg.value.kind = call;
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    for stmt in stmts {
+        match &mut stmt.kind {
+            S::Bind { mode, value, .. } if mode == "let" => rewrite(value),
+            S::Expr(value) => rewrite(value),
+            S::Fn(f) if f.export && f.params.is_empty() => {
+                if let [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] = f.body.as_mut_slice()
+                {
+                    rewrite(value);
+                }
+            }
+            _ => {}
         }
     }
 }

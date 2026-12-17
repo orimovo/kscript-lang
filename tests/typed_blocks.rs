@@ -1425,3 +1425,52 @@ fn a_model_composes_interfaces_whose_fields_become_columns() {
         "model User with [Missing] { id: int }",
     );
 }
+
+// A typed block header can name another block: `job Plan(queue: Reading)`.
+// The factory of the typed block rebuilds the referenced block, in the same
+// file or from an imported file. An unknown name is KS_NAME and a name that
+// is not a block of that type is KS_TYPE.
+#[test]
+fn a_block_header_can_reference_another_block() {
+    let p = Project::new();
+    p.put(
+        "queue.kscript",
+        "export interface Queue { name: string }\nexport fn block(name: string, tries: int = 3): Queue => {name: name}\n",
+    );
+    p.put(
+        "job.kscript",
+        "import './queue.kscript' as q\nexport interface Job { queue: string }\n\
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\n\
+export fn block(name: string, queue: q.Queue): Job => {queue: queue.name}\n\
+export fn field(self: Job, name: string, type: FieldType): Job => self\n",
+    );
+    p.put(
+        "plain.kscript",
+        "import './queue.kscript' as q\nexport interface Job { queue: string }\nexport fn block(name: string, queue: q.Queue): Job => {queue: queue.name}\n",
+    );
+    p.put(
+        "reading.kscript",
+        "import './queue.kscript' as q\nexport q Reading(tries: 5) {}\n",
+    );
+    let head = "import './queue.kscript' as q\nimport './job.kscript' as j\nimport './reading.kscript' as r\n";
+    p.parity(
+        &format!("{head}q Reading(tries: 5) {{}}\nq lower {{}}\nj Plan(queue: Reading) {{ title: string }}\nj Other(queue: lower) {{ n: int }}\nj Far(queue: r.Reading) {{ n: int }}\necho Plan.queue\necho Other.queue\necho Far.queue"),
+        "Reading\nlower\nReading",
+    );
+    fs::remove_file(p.0.join(format!("contract{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    p.parity(
+        "import './plain.kscript' as j\nimport './reading.kscript' as r\nj Far(queue: r.Reading) {}\necho Far.queue",
+        "Reading",
+    );
+    let _ = fs::remove_file(p.0.join("kscript.lock"));
+    p.reject(
+        &format!("{head}j Plan(queue: Missing) {{ title: string }}"),
+        "KS_NAME",
+        "Missing",
+    );
+    p.reject(
+        &format!("{head}interface Thing {{ x: int }}\nj Plan(queue: Thing) {{ title: string }}"),
+        "KS_TYPE",
+        "Thing",
+    );
+}
