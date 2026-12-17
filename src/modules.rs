@@ -3665,27 +3665,9 @@ fn lock_path(root: &Path, p: &Path) -> Result<String> {
         .ok_or_else(denied)
 }
 
-// Pin the actual bytes parsed, not a second read of potentially changed files.
-pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
+/// The lock the graph computes, and the app-local paths it left out.
+fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
     let root = modules[0].path.parent().ok_or_else(denied)?;
-    let filename = if modules[0].dev {
-        "kscript.dev.lock"
-    } else {
-        "kscript.lock"
-    };
-    let path = root.join(filename);
-    let exists = lock_exists(&path)?;
-    #[cfg(feature = "host")]
-    let required = required || modules.iter().any(|m| m.grants.any() || m.listen_access);
-    if !write && !exists {
-        if required {
-            return Err(error(
-                "KS_LOCK_MISSING",
-                &format!("Expected {filename} next to the entry point"),
-            ));
-        }
-        return Ok(Value::Null);
-    }
     let relative = |p: &Path| lock_path(root, p);
     // The lock pins what a dependency review covers: the app manifest, every
     // package file with its digest, and each app file's imports of packages.
@@ -3717,19 +3699,243 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     if modules[0].dev {
         data["environment"] = json!("dev");
     }
+    Ok((data, local))
+}
+
+// Pin the actual bytes parsed, not a second read of potentially changed files.
+pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let filename = if modules[0].dev {
+        "kscript.dev.lock"
+    } else {
+        "kscript.lock"
+    };
+    let path = root.join(filename);
+    let exists = lock_exists(&path)?;
+    #[cfg(feature = "host")]
+    let required = required || modules.iter().any(|m| m.grants.any() || m.listen_access);
+    if !write && !exists {
+        if required {
+            return Err(error(
+                "KS_LOCK_MISSING",
+                &format!("Expected {filename} next to the entry point"),
+            ));
+        }
+        return Ok(Value::Null);
+    }
+    let (data, local) = lock_data(modules)?;
     let text = serde_json::to_string_pretty(&data).unwrap() + "\n";
     if text.len() > 4 * 1024 * 1024 {
         return Err(error("KS_LOCK", "Lockfile too large"));
     }
     if write {
         commit_lock(&path, &text)?;
-    } else if legacy_normalized(&read(&path, &mut (4 * 1024 * 1024))?, &data, &local) != text {
-        return Err(error(
-            "KS_LOCK_DRIFT",
-            &format!("Dependency graph or content changed. Review before regenerating {filename}"),
-        ));
+    } else {
+        let stored = read(&path, &mut (4 * 1024 * 1024))?;
+        if legacy_normalized(&stored, &data, &local) != text {
+            return Err(drift(filename, &stored, &data, None));
+        }
     }
     Ok(data)
+}
+
+fn drift(filename: &str, stored: &str, data: &Value, blocked: Option<&str>) -> Value {
+    let mut e = error(
+        "KS_LOCK_DRIFT",
+        &format!("Dependency graph or content changed. Review before regenerating {filename}"),
+    );
+    // Name the first package file whose digest differs, so the fix is clear.
+    let changed = blocked.map(str::to_owned).or_else(|| {
+        let old: Value = serde_json::from_str(stored).ok()?;
+        data["files"].as_object()?.iter().find_map(|(path, file)| {
+            let before = old["files"].get(path)?;
+            (file.get("sha256").is_some() && before.get("sha256") != file.get("sha256"))
+                .then(|| path.clone())
+        })
+    });
+    if let Some(path) = changed {
+        e["package"] = json!(path);
+        e["fix"] = json!("package-changed");
+        e["help"] = json!(
+            "A package differs from the lock. Review the package change, then run kscript lib add NAME or kscript lock FILE to accept it."
+        );
+    } else {
+        e["help"] = json!(format!(
+            "The project changed since {filename} was written. Run kscript lock FILE to review and rewrite it."
+        ));
+    }
+    e
+}
+
+/// Cargo-style refresh (not `--locked`): a lock that differs only because the
+/// developer edited their own manifest or imports, such as a new dependency,
+/// a changed grant or a removed package, is rewritten and reported. A package
+/// whose manifest or source digest differs from its recorded one never is.
+/// Write failures, such as a read-only checkout, leave the original drift.
+/// Strict callers (`--locked`, deploy) never come here.
+pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
+    if locked {
+        return lock(modules, false, true);
+    }
+    let found = lock(modules, false, false);
+    let Err(e) = &found else { return found };
+    if e["code"] != "KS_LOCK_DRIFT" || e.get("package").is_some() {
+        return found;
+    }
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let path = root.join(if modules[0].dev {
+        "kscript.dev.lock"
+    } else {
+        "kscript.lock"
+    });
+    let raw = read(&path, &mut (4 * 1024 * 1024))?;
+    let stored: Value = serde_json::from_str(&raw).map_err(|_| e.clone())?;
+    let (fresh, _) = lock_data(modules)?;
+    // Only a canonical lock this tool wrote, with its entry listed, is
+    // refreshed. A stub, a minified copy or a foreign file is not a review.
+    let entry = fresh["entry"].as_str().unwrap_or_default();
+    if stored["schemaVersion"] != 1
+        || stored["entry"] != fresh["entry"]
+        || stored["files"].get(entry).is_none()
+        || serde_json::to_string_pretty(&stored).unwrap() + "\n" != raw
+    {
+        return found;
+    }
+    let pinned = |v: &Value| {
+        let m = &v["manifest"];
+        json!([
+            m["name"],
+            m["version"],
+            m["sha256"],
+            m["parts"],
+            v["sha256"]
+        ])
+    };
+    let empty = serde_json::Map::new();
+    let old = stored["files"].as_object().unwrap_or(&empty);
+    let new = fresh["files"].as_object().unwrap_or(&empty);
+    // A package that is still present must keep its identity: the same files
+    // at the same paths with the same digests. Moving it or changing a byte is
+    // a change underneath the developer, not an edit by them.
+    let identity = |files: &serde_json::Map<String, Value>| {
+        let mut by_name: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+        for (path, file) in files.iter().filter(|(_, f)| f.get("sha256").is_some()) {
+            if let Some(name) = file["manifest"]["name"].as_str() {
+                by_name
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(path.clone(), pinned(file));
+            }
+        }
+        by_name
+    };
+    let (before_ids, after_ids) = (identity(old), identity(new));
+    if let Some((name, files)) = after_ids
+        .iter()
+        .find(|(name, files)| before_ids.get(*name).is_some_and(|b| b != *files))
+    {
+        let blocked = files.keys().next().map_or(name.as_str(), String::as_str);
+        let filename = if modules[0].dev {
+            "kscript.dev.lock"
+        } else {
+            "kscript.lock"
+        };
+        return Err(drift(filename, "", &fresh, Some(blocked)));
+    }
+    let names = |files: &serde_json::Map<String, Value>| -> BTreeSet<String> {
+        files
+            .values()
+            .filter_map(|f| f["manifest"]["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let grants = |files: &serde_json::Map<String, Value>| -> BTreeMap<String, Value> {
+        files
+            .values()
+            .filter_map(|f| {
+                let m = &f["manifest"];
+                Some((
+                    m["name"].as_str()?.to_owned(),
+                    json!([
+                        m["hostDelegated"],
+                        m["serviceDelegated"],
+                        m["listenDelegated"]
+                    ]),
+                ))
+            })
+            .collect()
+    };
+    // Accepting more authority is always an explicit act: a widened or new
+    // grant stops here and is taken only by `kscript lock`.
+    let rights = |files: &serde_json::Map<String, Value>| -> BTreeMap<String, BTreeSet<String>> {
+        let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for file in files.values() {
+            let m = &file["manifest"];
+            let Some(name) = m["name"].as_str() else {
+                continue;
+            };
+            let set = by_name.entry(name.to_owned()).or_default();
+            for host in m["hostDelegated"].as_array().into_iter().flatten() {
+                set.extend(host.as_str().map(|h| format!("host:{h}")));
+            }
+            for (key, label) in [
+                ("serviceDelegated", "service"),
+                ("listenDelegated", "listen"),
+            ] {
+                if m[key] == true {
+                    set.insert(label.to_owned());
+                }
+            }
+        }
+        by_name
+    };
+    let (had, has) = (rights(old), rights(new));
+    for (name, set) in &has {
+        let empty = BTreeSet::new();
+        let added: Vec<_> = set.difference(had.get(name).unwrap_or(&empty)).collect();
+        if !added.is_empty() {
+            let mut e = drift(
+                if modules[0].dev {
+                    "kscript.dev.lock"
+                } else {
+                    "kscript.lock"
+                },
+                "",
+                &fresh,
+                None,
+            );
+            e["package"] = json!(name);
+            e["grant"] = json!(added);
+            e["fix"] = json!("grant-widened");
+            e["help"] = json!(format!(
+                "{name} gained {}. Run kscript lock FILE to accept the new authority, or remove the grant from kscript.json.",
+                added
+                    .iter()
+                    .map(|g| g.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            return Err(e);
+        }
+    }
+    let (before, after) = (names(old), names(new));
+    let changed: Vec<_> = grants(new)
+        .into_iter()
+        .filter(|(n, g)| grants(old).get(n) != Some(g))
+        .map(|(n, _)| n)
+        .collect();
+    let text = serde_json::to_string_pretty(&fresh).unwrap() + "\n";
+    if commit_lock(&path, &text).is_err() {
+        return found;
+    }
+    if after != before || !changed.is_empty() {
+        let added: Vec<_> = after.difference(&before).collect();
+        let removed: Vec<_> = before.difference(&after).collect();
+        eprintln!(
+            "{}",
+            json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED","added":added,"removed":removed,"grants":changed})
+        );
+    }
+    Ok(fresh)
 }
 
 /// An example runs with no host access, so a grant or a listener in the

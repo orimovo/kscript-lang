@@ -303,3 +303,215 @@ fn only_qualified_reachable_dependencies_can_be_explained() {
         project.fails(&["--why", alias], "KS_PACKAGE_ID");
     }
 }
+
+fn plain(project: &Project, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&project.0)
+        .arg("check")
+        .arg("main.kscript")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn code(out: &std::process::Output) -> Option<String> {
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["diagnostics"][0]["code"].as_str().map(str::to_owned)
+}
+
+fn unused_package(project: &Project) {
+    let write = |name: &str, data: &str| fs::write(project.0.join(name), data).unwrap();
+    fs::create_dir(project.0.join("unused")).unwrap();
+    write(
+        "unused/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/unused","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+    );
+    write("unused/index.kscript", "export fn one() => 1");
+}
+
+// Cargo model: the developer's own manifest and import edits refresh the lock.
+#[test]
+fn plain_commands_refresh_the_lock_for_the_developers_own_edits() {
+    let project = Project::new();
+    unused_package(&project);
+    project.lock();
+    let path = project.0.join("kscript.lock");
+    let before = fs::read_to_string(&path).unwrap();
+    fs::write(
+        project.0.join("long.kscript"),
+        "import \"acme/unused\" as unused",
+    )
+    .unwrap();
+    // --locked stays strict and leaves the lock alone.
+    let strict = plain(&project, &["--locked"]);
+    assert_eq!(code(&strict).as_deref(), Some("KS_LOCK_DRIFT"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    // A plain run refreshes it and reports the added package as structure.
+    let out = plain(&project, &[]);
+    assert!(out.status.success(), "{out:?}");
+    let notice: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(notice["notice"], "KS_LOCK_UPDATED");
+    assert_eq!(notice["added"], json!(["acme/unused"]));
+    assert_ne!(fs::read_to_string(&path).unwrap(), before);
+    assert!(plain(&project, &["--locked"]).status.success());
+    // A second run changes nothing and says nothing.
+    let again = plain(&project, &[]);
+    assert!(again.status.success() && again.stderr.is_empty());
+}
+
+#[test]
+fn plain_commands_never_accept_a_changed_package() {
+    for (name, before, after) in [
+        (HELPER, "42", "43"),
+        (ENTRY, "helper.value()", "helper.value() + 0"),
+        (MANIFEST, "1.2.3", "1.2.4"),
+        (
+            "shop/index.kscript",
+            "as rates",
+            "as rates\nexport fn x() => 1",
+        ),
+    ] {
+        let project = Project::new();
+        project.lock();
+        let path = project.0.join("kscript.lock");
+        let lock = fs::read_to_string(&path).unwrap();
+        let file = project.0.join(name);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text.replace(before, after)).unwrap();
+        let out = plain(&project, &[]);
+        assert_eq!(code(&out).as_deref(), Some("KS_LOCK_DRIFT"), "{name}");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(v["diagnostics"][0]["package"].is_string(), "{name}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock, "{name}");
+    }
+}
+
+// A garbled lock is not a review, and a read-only checkout stays untouched.
+#[test]
+fn plain_commands_do_not_overwrite_a_garbled_or_unwritable_lock() {
+    let project = Project::new();
+    unused_package(&project);
+    project.lock();
+    let path = project.0.join("kscript.lock");
+    fs::write(&path, "{}").unwrap();
+    assert_eq!(
+        code(&plain(&project, &[])).as_deref(),
+        Some("KS_LOCK_DRIFT")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
+    fs::remove_file(&path).unwrap();
+    project.lock();
+    fs::write(
+        project.0.join("long.kscript"),
+        "import \"acme/unused\" as unused",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let before = fs::read_to_string(&path).unwrap();
+        fs::set_permissions(&project.0, fs::Permissions::from_mode(0o555)).unwrap();
+        let out = plain(&project, &[]);
+        fs::set_permissions(&project.0, fs::Permissions::from_mode(0o755)).unwrap();
+        if out.status.success() {
+            // Running as a user that ignores directory modes, such as root.
+            return;
+        }
+        assert_eq!(code(&out).as_deref(), Some("KS_LOCK_DRIFT"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    }
+}
+
+// Two tools (such as a language server and `serve`) may refresh at once. The
+// write is atomic and both compute the same text, so neither fails.
+#[test]
+fn concurrent_refreshes_leave_one_valid_lock() {
+    let project = Project::new();
+    unused_package(&project);
+    project.lock();
+    fs::write(
+        project.0.join("long.kscript"),
+        "import \"acme/unused\" as unused",
+    )
+    .unwrap();
+    let spawn = || {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .args(["check", "main.kscript"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut children: Vec<_> = (0..4).map(|_| spawn()).collect();
+    for child in &mut children {
+        assert!(child.wait().unwrap().success());
+    }
+    assert!(plain(&project, &["--locked"]).status.success());
+    let leftovers = fs::read_dir(&project.0)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".kscript-lock")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+// A package that moves or is replaced under the same name is a change
+// underneath the developer, even when it comes with a manifest edit.
+#[test]
+fn a_moved_or_replaced_package_is_never_refreshed() {
+    let project = Project::new();
+    project.lock();
+    let path = project.0.join("kscript.lock");
+    let lock = fs::read_to_string(&path).unwrap();
+    let copy = |from: &str, to: &str| {
+        fs::create_dir_all(project.0.join(to)).unwrap();
+        for name in ["kscript.json", "index.kscript", "helper.kscript"] {
+            if let Ok(text) = fs::read_to_string(project.0.join(from).join(name)) {
+                fs::write(project.0.join(to).join(name), text).unwrap();
+            }
+        }
+    };
+    copy("shop/vendor", "shop/vendor2");
+    fs::write(
+        project.0.join("shop/vendor2/helper.kscript"),
+        "export fn value() => 666",
+    )
+    .unwrap();
+    let manifest = project.0.join("shop/kscript.json");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        text.replace("\"path\":\"vendor\"", "\"path\":\"vendor2\""),
+    )
+    .unwrap();
+    let out = plain(&project, &[]);
+    assert_eq!(code(&out).as_deref(), Some("KS_LOCK_DRIFT"), "{out:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+}
+
+// A stub, minified or mismatched lock is not a review, so it is never refreshed.
+#[test]
+fn stub_and_reformatted_locks_are_not_refreshed() {
+    let project = Project::new();
+    unused_package(&project);
+    let data = project.lock();
+    let path = project.0.join("kscript.lock");
+    fs::write(
+        project.0.join("long.kscript"),
+        "import \"acme/unused\" as unused",
+    )
+    .unwrap();
+    let stub = json!({"schemaVersion":1,"entry":data["entry"],"files":{}}).to_string() + "\n";
+    for text in [stub, data.to_string(), format!("{data:#}")] {
+        fs::write(&path, &text).unwrap();
+        let out = plain(&project, &[]);
+        assert_eq!(code(&out).as_deref(), Some("KS_LOCK_DRIFT"), "{text}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+}
