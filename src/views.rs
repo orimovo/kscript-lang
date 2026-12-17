@@ -15,10 +15,18 @@
 //! | `<style>` and `<script>` bodies | Never scanned |
 //! | a `{` not followed by a name | A literal `{` |
 //!
-//! Refused: a slot in `href`, `src`, `action`, `formaction`, an `on…`
-//! attribute or an unquoted attribute (`KS_VIEW`); a handler outside `on=`
-//! (`KS_VIEW`); a name nobody declared (`KS_NAME`); an unclosed `{name`
-//! (`KS_VIEW`).
+//! Refused: a slot in any attribute outside a short allowlist (`class`, `id`,
+//! `title`, `alt`, `value`, `placeholder`, `name`, `for`, `lang`, `dir`,
+//! `role`, `aria-*`, `data-*`), so URL, style, event, `srcdoc` and meta
+//! sinks never take a slot (`KS_VIEW`); an unquoted slot other than `on=`
+//! (`KS_VIEW`); a handler outside `on=` (`KS_VIEW`); a name nobody declared
+//! (`KS_NAME`); an unclosed `{name` (`KS_VIEW`); an input over 1 MiB or an
+//! attribute name over 64 bytes (`KS_VIEW`).
+//!
+//! The scanner follows the HTML tokenizer where it matters for safety:
+//! whitespace around `=`, quotes that open only right after `=`, `<script/>`
+//! as an open tag, `--!>` as a comment end, and raw text in `<script>` and
+//! `<style>` (and tag-free text in `<textarea>` and `<title>`).
 // The checker is shared by `component` views and `view` declarations, which
 // call it when the html fence child lands. Until then only its tests run it.
 #![cfg_attr(not(test), allow(dead_code))]
@@ -54,12 +62,27 @@ pub(crate) struct Rejection {
     pub span: (usize, usize),
 }
 
-/// Attributes whose value is a URL or script, never a slot.
-fn forbidden(attribute: &str) -> bool {
+const MAX_SOURCE: usize = 1 << 20;
+const MAX_ATTRIBUTE: usize = 64;
+
+/// Attributes that may hold a slot. Anything else can reach a URL, style,
+/// script or navigation sink.
+fn allowed(attribute: &str) -> bool {
     matches!(
         attribute,
-        "href" | "src" | "action" | "formaction" | "srcset" | "style"
-    ) || attribute.starts_with("on")
+        "class"
+            | "id"
+            | "title"
+            | "alt"
+            | "value"
+            | "placeholder"
+            | "name"
+            | "for"
+            | "lang"
+            | "dir"
+            | "role"
+    ) || attribute.starts_with("aria-")
+        || attribute.starts_with("data-")
 }
 
 fn name_start(c: char) -> bool {
@@ -68,6 +91,320 @@ fn name_start(c: char) -> bool {
 
 fn name_part(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn blank(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+}
+
+/// A reference that starts at `at`, which holds `{`. `Ok(None)` when no name
+/// follows, so the brace is literal.
+#[allow(clippy::type_complexity)]
+fn reference(source: &str, at: usize) -> Result<Option<(usize, Vec<&str>)>, usize> {
+    if !source[at + 1..].chars().next().is_some_and(name_start) {
+        return Ok(None);
+    }
+    let mut end = at + 1;
+    let mut parts = vec![];
+    loop {
+        let tail = &source[end..];
+        let len = tail.find(|c: char| !name_part(c)).unwrap_or(tail.len());
+        parts.push(&tail[..len]);
+        end += len;
+        if source[end..].starts_with('.')
+            && source[end + 1..].chars().next().is_some_and(name_start)
+        {
+            end += 1;
+            continue;
+        }
+        break;
+    }
+    if source[end..].starts_with('}') {
+        Ok(Some((end + 1, parts)))
+    } else {
+        Err(end)
+    }
+}
+
+struct Scan<'a> {
+    source: &'a str,
+    base: usize,
+    slots: &'a [&'a str],
+    handlers: &'a [&'a str],
+    found: Vec<Reference>,
+}
+
+impl Scan<'_> {
+    fn reject(
+        &self,
+        code: &'static str,
+        message: &'static str,
+        from: usize,
+        to: usize,
+    ) -> Rejection {
+        Rejection {
+            code,
+            message,
+            span: (self.base + from, self.base + to),
+        }
+    }
+
+    /// Check and record the reference at `at` for `site`. Returns the index
+    /// after it, or `at + 1` for a literal brace.
+    fn take(&mut self, at: usize, site: Site) -> Result<usize, Rejection> {
+        let (end, parts) = match reference(self.source, at) {
+            Ok(Some(found)) => found,
+            Ok(None) => return Ok(at + 1),
+            Err(end) => {
+                return Err(self.reject(
+                    "KS_VIEW",
+                    "Expected } to close this reference",
+                    at,
+                    end.max(at + 1),
+                ));
+            }
+        };
+        let root = parts[0];
+        let is_slot = self.slots.contains(&root);
+        let is_handler = self.handlers.contains(&root);
+        match &site {
+            Site::Handler if parts.len() > 1 || !is_handler => {
+                return Err(if is_slot || parts.len() > 1 {
+                    self.reject("KS_VIEW", "on= takes a declared method", at, end)
+                } else {
+                    self.reject("KS_NAME", "Unknown method", at, end)
+                });
+            }
+            Site::Text | Site::Attribute(_) if !is_slot => {
+                return Err(if is_handler {
+                    self.reject("KS_VIEW", "A method belongs in on=", at, end)
+                } else {
+                    self.reject("KS_NAME", "Unknown name", at, end)
+                });
+            }
+            _ => {}
+        }
+        self.found.push(Reference {
+            name: root.to_owned(),
+            path: parts[1..].iter().map(|s| (*s).to_owned()).collect(),
+            span: (self.base + at, self.base + end),
+            site,
+        });
+        Ok(end)
+    }
+
+    /// Element text from `at` until a `<` that starts markup. `tags` is false
+    /// in raw text, where only the closing tag ends it.
+    fn text(&mut self, mut at: usize, close: Option<&str>) -> Result<usize, Rejection> {
+        let bytes = self.source.as_bytes();
+        while at < bytes.len() {
+            match bytes[at] {
+                b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
+                b'{' if close.is_none() => at = self.take(at, Site::Text)?,
+                b'<' => {
+                    if let Some(name) = close {
+                        if closes(self.source, at, name) {
+                            return Ok(at);
+                        }
+                        at += 1;
+                    } else {
+                        return Ok(at);
+                    }
+                }
+                _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
+            }
+        }
+        Ok(at)
+    }
+
+    fn run(&mut self) -> Result<(), Rejection> {
+        let bytes = self.source.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() {
+            at = self.text(at, None)?;
+            if at >= bytes.len() {
+                break;
+            }
+            // `<` here starts markup, or is a literal `<`.
+            let rest = &self.source[at..];
+            if let Some(body) = rest.strip_prefix("<!--") {
+                at += 4 + comment_len(body);
+            } else if rest.starts_with("<!") || rest.starts_with("<?") {
+                at += rest.find('>').map_or(rest.len(), |n| n + 1);
+            } else if rest.starts_with("</")
+                && rest[2..].starts_with(|c: char| c.is_ascii_alphabetic())
+            {
+                at += rest.find('>').map_or(rest.len(), |n| n + 1);
+            } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+                let (next, name) = self.tag(at + 1)?;
+                at = next;
+                match name.as_str() {
+                    "script" | "style" => at = self.text(at, Some(&name))?,
+                    "textarea" | "title" => {
+                        // Slots are text here, but tags are not markup.
+                        at = self.rcdata(at, &name)?;
+                    }
+                    _ => {}
+                }
+            } else {
+                at += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Text that holds slots but no markup, up to `</name`.
+    fn rcdata(&mut self, mut at: usize, name: &str) -> Result<usize, Rejection> {
+        let bytes = self.source.as_bytes();
+        while at < bytes.len() {
+            match bytes[at] {
+                b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
+                b'{' => at = self.take(at, Site::Text)?,
+                b'<' if closes(self.source, at, name) => return Ok(at),
+                _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
+            }
+        }
+        Ok(at)
+    }
+
+    /// Read a start tag whose name begins at `at`. Returns the index after
+    /// `>` and the lower-case tag name.
+    fn tag(&mut self, mut at: usize) -> Result<(usize, String), Rejection> {
+        let bytes = self.source.as_bytes();
+        let from = at;
+        while at < bytes.len() && !blank(bytes[at]) && bytes[at] != b'/' && bytes[at] != b'>' {
+            at += 1;
+        }
+        let name = self.source[from..at].to_ascii_lowercase();
+        loop {
+            while at < bytes.len() && (blank(bytes[at]) || bytes[at] == b'/') {
+                at += 1;
+            }
+            if at >= bytes.len() {
+                return Ok((at, name));
+            }
+            if bytes[at] == b'>' {
+                return Ok((at + 1, name));
+            }
+            // An attribute name runs to whitespace, `=`, `/` or `>`.
+            let start = at;
+            while at < bytes.len() && !blank(bytes[at]) && !matches!(bytes[at], b'=' | b'/' | b'>')
+            {
+                at += 1;
+            }
+            if at == start {
+                // A stray `=` starts a name in HTML.
+                at += 1;
+                continue;
+            }
+            if at - start > MAX_ATTRIBUTE {
+                return Err(self.reject("KS_VIEW", "Attribute name is too long", start, at));
+            }
+            let attribute = self.source[start..at].to_ascii_lowercase();
+            while at < bytes.len() && blank(bytes[at]) {
+                at += 1;
+            }
+            if bytes.get(at) != Some(&b'=') {
+                continue;
+            }
+            at += 1;
+            while at < bytes.len() && blank(bytes[at]) {
+                at += 1;
+            }
+            match bytes.get(at) {
+                Some(&q @ (b'"' | b'\'')) => {
+                    at += 1;
+                    while at < bytes.len() && bytes[at] != q {
+                        match bytes[at] {
+                            b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
+                            b'{' => {
+                                let site = self.attribute_site(&attribute, at)?;
+                                at = self.take(at, site)?;
+                            }
+                            _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
+                        }
+                    }
+                    at += 1;
+                }
+                Some(_) => {
+                    // Unquoted: quotes are ordinary characters here.
+                    let value = at;
+                    while at < bytes.len() && !blank(bytes[at]) && bytes[at] != b'>' {
+                        if bytes[at] == b'{'
+                            && reference(self.source, at).is_ok_and(|r| r.is_some())
+                        {
+                            if attribute == "on" && at == value {
+                                at = self.take(at, Site::Handler)?;
+                                continue;
+                            }
+                            let end = reference(self.source, at)
+                                .ok()
+                                .flatten()
+                                .map_or(at + 1, |r| r.0);
+                            return Err(self.reject(
+                                "KS_VIEW",
+                                "Quote an attribute value that holds a reference",
+                                at,
+                                end,
+                            ));
+                        }
+                        at += self.source[at..].chars().next().map_or(1, char::len_utf8);
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    fn attribute_site(&self, attribute: &str, at: usize) -> Result<Site, Rejection> {
+        if allowed(attribute) {
+            return Ok(Site::Attribute(attribute.to_owned()));
+        }
+        let end = self.source[at..].find('}').map_or(at + 1, |n| at + n + 1);
+        Err(self.reject(
+            "KS_VIEW",
+            "A reference cannot appear in this attribute",
+            at,
+            end,
+        ))
+    }
+}
+
+/// Whether `</name` (any case) followed by a tag end starts at `at`.
+fn closes(source: &str, at: usize, name: &str) -> bool {
+    let tail = source.as_bytes();
+    let n = name.len();
+    tail.get(at..at + 2 + n).is_some_and(|w| {
+        w[0] == b'<' && w[1] == b'/' && w[2..].eq_ignore_ascii_case(name.as_bytes())
+    }) && tail
+        .get(at + 2 + n)
+        .is_none_or(|b| blank(*b) || matches!(b, b'>' | b'/'))
+}
+
+/// Length of a comment body after `<!--`, including its end. HTML ends it at
+/// `-->` or `--!>`, and `<!-->` and `<!--->` close at once.
+fn comment_len(body: &str) -> usize {
+    if body.starts_with('>') {
+        return 1;
+    }
+    if body.starts_with("->") {
+        return 2;
+    }
+    let bytes = body.as_bytes();
+    let mut at = 0;
+    while at + 2 < bytes.len() + 1 {
+        if body[at..].starts_with("-->") {
+            return at + 3;
+        }
+        if body[at..].starts_with("--!>") {
+            return at + 4;
+        }
+        at += 1;
+        while at < bytes.len() && !body.is_char_boundary(at) {
+            at += 1;
+        }
+    }
+    body.len()
 }
 
 /// Check every reference in `source`, which starts at byte `base` of its
@@ -79,178 +416,22 @@ pub(crate) fn check(
     slots: &[&str],
     handlers: &[&str],
 ) -> Result<Vec<Reference>, Rejection> {
-    let bytes = source.as_bytes();
-    let mut found = vec![];
-    let mut at = 0;
-    // The attribute being read inside a tag, and its quote.
-    let mut tag = false;
-    let mut attribute = String::new();
-    let mut quote: Option<u8> = None;
-    let reject = |code, message, from: usize, to: usize| Rejection {
-        code,
-        message,
-        span: (base + from, base + to),
-    };
-    while at < bytes.len() {
-        let c = bytes[at];
-        // Raw text elements are data.
-        if !tag
-            && c == b'<'
-            && let Some(skip) = raw_text(source, at)
-        {
-            at = skip;
-            continue;
-        }
-        if !tag && source[at..].starts_with("<!--") {
-            at = source[at..].find("-->").map_or(bytes.len(), |n| at + n + 3);
-            continue;
-        }
-        if !tag && c == b'<' && bytes.get(at + 1).is_some_and(|b| b.is_ascii_alphabetic()) {
-            tag = true;
-            attribute.clear();
-            quote = None;
-            at += 1;
-            continue;
-        }
-        if tag && quote.is_none() {
-            match c {
-                b'>' => {
-                    tag = false;
-                    attribute.clear();
-                }
-                b'"' | b'\'' => quote = Some(c),
-                b'=' => {}
-                c if (c as char).is_ascii_whitespace() => attribute.clear(),
-                _ => {}
-            }
-        } else if tag && quote == Some(c) {
-            quote = None;
-            attribute.clear();
-        }
-        if c == b'\\' && bytes.get(at + 1) == Some(&b'{') {
-            at += 2;
-            continue;
-        }
-        if c != b'{' {
-            if tag && quote.is_none() && (c.is_ascii_alphanumeric() || c == b'-' || c == b':') {
-                attribute.push((c as char).to_ascii_lowercase());
-            }
-            // Step a whole character so slices stay on boundaries.
-            at += source[at..].chars().next().map_or(1, char::len_utf8);
-            continue;
-        }
-        // A reference needs a name right after the brace.
-        let rest = &source[at + 1..];
-        if !rest.chars().next().is_some_and(name_start) {
-            at += 1;
-            continue;
-        }
-        let mut end = at + 1;
-        let mut parts: Vec<&str> = vec![];
-        loop {
-            let tail = &source[end..];
-            let len = tail.find(|c: char| !name_part(c)).unwrap_or(tail.len());
-            if len == 0 {
-                break;
-            }
-            parts.push(&tail[..len]);
-            end += len;
-            if source[end..].starts_with('.')
-                && source[end + 1..].chars().next().is_some_and(name_start)
-            {
-                end += 1;
-                continue;
-            }
-            break;
-        }
-        if !source[end..].starts_with('}') {
-            // `{count` or `{count + 1}`: a half-written reference.
-            return Err(reject(
-                "KS_VIEW",
-                "Expected } to close this reference",
-                at,
-                end.max(at + 1),
-            ));
-        }
-        let span = (at, end + 1);
-        let root = parts[0];
-        let path: Vec<String> = parts[1..].iter().map(|s| (*s).to_owned()).collect();
-        let on = tag && quote.is_none() && attribute == "on" && source[..at].ends_with('=');
-        let site = if on {
-            Site::Handler
-        } else if tag {
-            if quote.is_none() {
-                return Err(reject(
-                    "KS_VIEW",
-                    "Quote an attribute value that holds a reference",
-                    span.0,
-                    span.1,
-                ));
-            }
-            if forbidden(&attribute) {
-                return Err(reject(
-                    "KS_VIEW",
-                    "A reference cannot appear in a URL, style or event attribute",
-                    span.0,
-                    span.1,
-                ));
-            }
-            Site::Attribute(attribute.clone())
-        } else {
-            Site::Text
-        };
-        let is_slot = slots.contains(&root);
-        let is_handler = handlers.contains(&root);
-        match &site {
-            Site::Handler if !path.is_empty() || !is_handler => {
-                return Err(if is_slot || !path.is_empty() {
-                    reject("KS_VIEW", "on= takes a declared method", span.0, span.1)
-                } else {
-                    reject("KS_NAME", "Unknown method", span.0, span.1)
-                });
-            }
-            Site::Text | Site::Attribute(_) if !is_slot => {
-                return Err(if is_handler {
-                    reject("KS_VIEW", "A method belongs in on=", span.0, span.1)
-                } else {
-                    reject("KS_NAME", "Unknown name", span.0, span.1)
-                });
-            }
-            _ => {}
-        }
-        found.push(Reference {
-            name: root.to_owned(),
-            path,
-            span: (base + span.0, base + span.1),
-            site,
+    if source.len() > MAX_SOURCE {
+        return Err(Rejection {
+            code: "KS_VIEW",
+            message: "The view is too large",
+            span: (base, base + source.len().min(1)),
         });
-        at = span.1;
     }
-    Ok(found)
-}
-
-/// The end of a `<style>` or `<script>` element that starts at `at`.
-fn raw_text(source: &str, at: usize) -> Option<usize> {
-    let lower = |s: &str| s.to_ascii_lowercase();
-    for tag in ["style", "script"] {
-        let head = &source[at..];
-        let open = format!("<{tag}");
-        if head.len() > open.len()
-            && head.get(..open.len()).is_some_and(|h| lower(h) == open)
-            && head[open.len()..]
-                .chars()
-                .next()
-                .is_some_and(|c| c == '>' || c.is_ascii_whitespace())
-        {
-            let close = format!("</{tag}");
-            let after = lower(head).find(&close).unwrap_or(head.len());
-            let end = head[after..]
-                .find('>')
-                .map_or(head.len(), |n| after + n + 1);
-            return Some(at + end);
-        }
-    }
-    None
+    let mut scan = Scan {
+        source,
+        base,
+        slots,
+        handlers,
+        found: vec![],
+    };
+    scan.run()?;
+    Ok(scan.found)
 }
 
 #[cfg(test)]
@@ -349,5 +530,66 @@ mod tests {
         for (end, _) in doc.char_indices().chain([(doc.len(), ' ')]) {
             let _ = check(&doc[..end], 3, SLOTS, HANDLERS);
         }
+    }
+}
+
+#[cfg(test)]
+mod review {
+    use super::*;
+
+    const SLOTS: &[&str] = &["x"];
+
+    fn code(source: &str) -> Option<&'static str> {
+        check(source, 0, SLOTS, &["go"]).err().map(|r| r.code)
+    }
+
+    #[test]
+    fn whitespace_quotes_and_slashes_cannot_hide_an_attribute() {
+        for source in [
+            "<a href = \"{x}\">",
+            "<a href=\n\"{x}\">",
+            "<a href\t=\t'{x}'>",
+            "<a title=a\"b href='{x}'>",
+            "<a/href=\"{x}\">",
+            "<A HREF=\"{x}\">",
+            "<a xlink:href=\"{x}\">",
+            "<video poster=\"{x}\">",
+            "<iframe srcdoc=\"{x}\">",
+            "<meta content=\"0;url={x}\">",
+            "<a ping=\"{x}\">",
+            "<script src=\"{x}\"></script>",
+            "<a data=\"{x}\">",
+        ] {
+            assert_eq!(code(source), Some("KS_VIEW"), "{source}");
+        }
+        assert_eq!(
+            code("<a title = \"{x}\" data-k='{x}' aria-label=\"{x}\">"),
+            None
+        );
+    }
+
+    #[test]
+    fn raw_text_and_comment_forms_match_the_browser() {
+        // `<script/>` still opens a script, so its body is not scanned.
+        assert_eq!(code("<script/>var a={x};</script>"), None);
+        assert_eq!(code("<SCRIPT>{x}</SCRIPT >{x}"), None);
+        // `--!>` ends a comment, so the href after it is real.
+        assert_eq!(code("<!-- c --!><a href=\"{x}\">"), Some("KS_VIEW"));
+        assert_eq!(code("<!--> <a href=\"{x}\">"), Some("KS_VIEW"));
+        // Textarea and title hold slots but not markup.
+        assert_eq!(code("<title>{x}</title>"), None);
+        assert_eq!(code("<textarea><a href=\"{x}\"></textarea>"), None);
+    }
+
+    #[test]
+    fn hostile_inputs_stay_linear_and_bounded() {
+        let many = "<style></style>".repeat(40_000);
+        let start = std::time::Instant::now();
+        assert!(check(&many, 0, SLOTS, &[]).is_ok());
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        let name = "a".repeat(200);
+        assert_eq!(code(&format!("<a {name}=\"{{x}}\">")), Some("KS_VIEW"));
+        let big = "x".repeat(MAX_SOURCE + 1);
+        assert_eq!(code(&big), Some("KS_VIEW"));
     }
 }

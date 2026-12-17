@@ -137,6 +137,9 @@ fn a_member_is_checked_against_the_state() {
         case("    fn bad() => {count: cnt + 1}", "")["code"],
         "KS_NAME"
     );
+    // The generated type names and non-camelCase names are reserved.
+    assert_eq!(case("    fn Patch() => {}", "")["code"], "KS_DUPLICATE");
+    assert_eq!(case("    fn Action() => {}", "")["code"], "KS_DUPLICATE");
     // Calls and actions are checked.
     let ok = "    fn up() => {count: count + 1}";
     assert_eq!(case(ok, "echo Counter.Action.nope")["code"], "KS_ENUM");

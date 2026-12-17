@@ -2076,11 +2076,23 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                     .map(|c| c.name.as_str())
                     .collect();
                 for m in &methods {
+                    // `Patch` and `Action` are the generated type names.
+                    if (matches!(m.name.as_str(), "Patch" | "Action")
+                        || !m.name.starts_with(|c: char| c.is_ascii_lowercase()))
+                        && unknown.is_none()
+                    {
+                        unknown = Some((
+                            at,
+                            (m.start, m.end),
+                            "KS_DUPLICATE",
+                            "Reserved component member",
+                        ));
+                    }
                     if let Some(body) = m.method.as_ref().map(|f| &f.body)
                         && let Some(span) = unknown_patch_field(body, &fields)
                         && unknown.is_none()
                     {
-                        unknown = Some((at, span));
+                        unknown = Some((at, span, "KS_FIELD", "Unknown component field"));
                     }
                 }
                 for declared in lower_component(name, children, &methods, stmt.start, stmt.end) {
@@ -2107,9 +2119,9 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
             }
         }
-        if let Some((at, span)) = unknown {
+        if let Some((at, span, code, message)) = unknown {
             return Err(at_span(
-                error("KS_FIELD", "Unknown component field"),
+                error(code, message),
                 module.statement_file(at),
                 Some(span),
             ));

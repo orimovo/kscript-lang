@@ -628,6 +628,8 @@ let next = Counter.increment(row)        // Counter, count + 1
 | Checks | An unknown key in a returned literal (also in a nested `if`) is `KS_FIELD`. A value of the wrong type is `KS_TYPE`. An unknown local is `KS_NAME` |
 | Call | `Counter.increment(state)` calls the lifted function (also `Book.update(ctx, book)` for a policy). A wrong arity is `KS_ARGUMENT` |
 | Actions | `Counter.Action` is an enum with one member per `fn`. A typo is `KS_ENUM` |
+| Names | A member name must be lower camelCase and not `Patch` or `Action` (`KS_DUPLICATE`) |
+| Literals only | The `KS_FIELD` check reads returned record literals. A patch built elsewhere is still merged field by field, so an extra key never reaches the state |
 | Limits | A field typed `T?` cannot be set back to `null` by a patch, because an absent key and `null` read the same. Return the whole field through a method that takes it as input |
 | Not yet | The `html` fence child (`{field}`, `on={method}`) and the lowering to the F14 A `live(...) { on(...) }` arms (phase 3), editor completion (phase 4) |
 
@@ -638,8 +640,8 @@ let next = Counter.increment(row)        // Counter, count + 1
 | `{name}` in text or a quoted attribute | A slot. An unknown name is `KS_NAME` |
 | `on={method}` | A declared method. Elsewhere a method is `KS_VIEW`, and a slot in `on=` is `KS_VIEW` |
 | `\{` | A literal brace |
-| `<style>`, `<script>`, comments | Not scanned |
-| A slot in `href`, `src`, `action`, `formaction`, `srcset`, `style`, an `on…` attribute or an unquoted value | `KS_VIEW` |
+| `<style>`, `<script>` (also `<script/>`), comments (`-->` or `--!>`) | Not scanned. `<textarea>` and `<title>` take slots but no markup. The attribute scanner follows the HTML tokenizer: spaces around `=`, quotes open only after `=`, any case |
+| A slot in any attribute except `class`, `id`, `title`, `alt`, `value`, `placeholder`, `name`, `for`, `lang`, `dir`, `role`, `aria-*`, `data-*`, or in an unquoted value other than `on=` (so URL, style, event, `srcdoc`, `poster`, `ping` and meta sinks never take a slot) | `KS_VIEW` |
 | `{count`, `{count + 1}` | `KS_VIEW` (a half-written reference). A `{` with no name after it is literal |
 
 The checker reads names and spans only. The html library escapes each slot for its context.
