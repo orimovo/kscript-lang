@@ -243,3 +243,64 @@ fn a_guard_without_extra_parameters_is_unchanged() {
     );
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "ok /a");
 }
+
+// A guarded route binds its model once. Later guards and the handler reuse
+// that record. Each leaf starts unbound, and a name two guards type with
+// different models binds separately for each.
+#[test]
+fn a_guarded_route_binds_its_model_once_on_both_backends() {
+    let p = Project::new("once");
+    p.put(
+        "orm.kscript",
+        &ORM.replace(
+            "export fn bind(self: Model, key: string): Self? {",
+            "export fn bind(self: Model, key: string): Self? {\n    echo \"bind \" + self.table + \" \" + key",
+        ),
+    );
+    let app = r#"import './orm.kscript' as model
+import './routes.kscript' as routes
+model Note(table: "notes") { id: int, owner: string }
+model Memo(table: "memos") { id: int, owner: string }
+fn owns(ctx: string, note: Note): bool => note.owner == "ann"
+fn open(ctx: string, note: Note?): bool => true
+fn memo(ctx: string, note: Memo): bool => true
+fn edit(ctx: string, note: Note): string => "edit " + note.owner
+fn plain(ctx: string): bool => true
+fn serve(url: string, values: map): string {
+    return routes(url, values) {
+        get("/edit/:note", edit)->can(owns)->can(open)
+        get("/free/:note", edit)->can(plain)
+        get("/mixed/:note", edit)->can(memo)
+    }
+}
+echo serve("/edit/:note", {note: "7"})
+echo serve("/edit/:note", {note: "8"})
+echo serve("/free/:note", {note: "7"})
+echo serve("/mixed/:note", {note: "7"})"#;
+    let expected = "bind notes 7\nedit ann\nbind notes 8\ndenied 403\n\
+bind notes 7\nedit ann\nbind memos 7\nbind notes 7\nedit ann";
+    p.put("main.test.kscript", app);
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], expected);
+    let exe = format!("once{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+}
