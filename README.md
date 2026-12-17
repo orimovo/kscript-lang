@@ -190,6 +190,8 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [Packages](docs/packages.md) | How does an author publish one small, explicit API? |
 | [Security](docs/security.md) | What may each dependency do and how do we prove the limits hold? |
 | [LLM and developer tooling](docs/llm.md) | How can a model learn the installed language, inspect internals and verify its work offline? |
+| [Quickstart](docs/quickstart.md) | What is the shortest path from install to a running app? |
+| [Docs command parity](docs/docs-parity.md) | Which documentation features exist offline, on the site and as gaps? |
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
 | [Cut a release](docs/ci-cd.md#cut-a-release) | How do I preview a version bump and publish the verified binaries? |
 | [Performance](docs/performance.md) | How do we measure speed, memory and executable size against Go and PHP? |

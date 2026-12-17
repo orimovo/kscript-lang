@@ -219,7 +219,7 @@ pub struct Child {
 }
 
 impl Child {
-    fn new(name: String, start: usize, end: usize) -> Self {
+    pub(crate) fn new(name: String, start: usize, end: usize) -> Self {
         Self {
             name,
             start,
@@ -855,26 +855,7 @@ impl<'a> Parser<'a> {
         }
         let start = keyword.start;
         let name = self.type_name()?;
-        let mut with = vec![];
-        if self.take("with") {
-            self.need("[")?;
-            while self.text() != "]" {
-                let mut path = self.name()?;
-                if self.text() == "." {
-                    self.join();
-                    path.push('.');
-                    path += &self.name()?;
-                }
-                with.push(path);
-                if with.len() > 8 {
-                    return Err(self.peek().error("Too many composed interfaces"));
-                }
-                if !self.take(",") {
-                    break;
-                }
-            }
-            self.need("]")?;
-        }
+        let with = self.with_list()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
         let mut fields = vec![];
@@ -1009,7 +990,7 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        if plain {
+        {
             let body = vec![Stmt {
                 start,
                 end,
@@ -1027,7 +1008,9 @@ impl<'a> Parser<'a> {
                     name: name.clone(),
                     export: public,
                     params,
-                    result: Some(name),
+                    // A composed type's constructor takes its result type
+                    // from the compiler, which adds the composed fields.
+                    result: plain.then_some(name),
                     body,
                 }),
             });
@@ -1440,7 +1423,8 @@ impl<'a> Parser<'a> {
                 && self.tokens.get(self.at + 1).is_some_and(|t| {
                     t.word() && !t.newline && !matches!(t.text, "in" | "and" | "or")
                 })
-                && matches!(self.ahead(2), "(" | "{" | "extends") =>
+                && (matches!(self.ahead(2), "(" | "{" | "extends")
+                    || self.ahead(2) == "with" && self.ahead(3) == "[") =>
             {
                 if !top || !self.has_build_callback() {
                     self.named_scope(false)?
@@ -1684,6 +1668,30 @@ impl<'a> Parser<'a> {
                 && self.ahead(i + 4) != ")")
     }
 
+    // `with [A, alias.B]`: the interfaces a record or model composes.
+    fn with_list(&mut self) -> Result<Vec<String>> {
+        let mut with = vec![];
+        if self.take("with") {
+            self.need("[")?;
+            while self.text() != "]" {
+                let mut path = self.name()?;
+                if self.text() == "." {
+                    self.join();
+                    path.push('.');
+                    path += &self.name()?;
+                }
+                with.push(path);
+                if with.len() > 8 {
+                    return Err(self.peek().error("Too many composed interfaces"));
+                }
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.need("]")?;
+        }
+        Ok(with)
+    }
     fn named_scope(&mut self, export: bool) -> Result<S> {
         let t = self.peek();
         let alias = Box::new(Expr {
@@ -1711,7 +1719,27 @@ impl<'a> Parser<'a> {
                 end: token.end,
             },
         );
-        let children = self.children(true)?;
+        let with_at = self.peek().start;
+        let with = self.with_list()?;
+        let mut children = self.children(true)?;
+        if !with.is_empty() {
+            // `#with` cannot be spelled, so no library hook can take its name.
+            let mut child = Child::new("#with".into(), with_at, with_at);
+            child.args = with
+                .into_iter()
+                .map(|path| Arg {
+                    label: None,
+                    value: Expr {
+                        kind: E::Str(path),
+                        start: with_at,
+                        end: with_at,
+                    },
+                    start: with_at,
+                    end: with_at,
+                })
+                .collect();
+            children.insert(0, child);
+        }
         let value = Expr {
             kind: E::Scope(alias, args, children),
             start: t.start,

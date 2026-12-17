@@ -886,11 +886,12 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 | Piece | Status |
 | --- | --- |
 | `interface` with fields, optional fields, defaults, methods, constructor and shared `catch` | ✅ phase 1a. `type Name { }` and `class Name { }` are `KS_RENAMED` |
-| `interface X with [A, B]` composition across modules, method dispatch, completion | ✅ phase 1b. `this` has the declaring interface's type (see below) |
-| `model User(…) with [Authable]` (trait fields become columns through `field()`) | ❌ phase 1c, not started |
+| `interface X with [A, B]` composition across modules, method dispatch, completion | ✅ phase 1b |
+| `this` in a composed method has the composing type; composed types get a constructor | ✅ phase 1c |
+| `model User(…) with [Authable]` (trait fields become columns through `field()`) | ✅ phase 1c |
 | Generics, `list<T>`, `is`, derived types (`with [User] { omit }`), typed ORM verbs | ❌ later phases |
 
-**Deviation from the design note.** Composed methods are called where they are declared instead of copied into the composing type. Their bodies then compile in their own module with their own imports, and no code crosses a module boundary. The cost is that `this` inside a trait method is the trait type, so `this->set(…)` does not return the composing type. Copying would need type-checking bodies against a type the trait module cannot name.
+**Dispatch.** A composed method is copied once per composing type (a stamp) and compiled in the declaring module, so its names resolve there and `this` has the composing type. A method that fails with `KS_FIELD` on the bare interface (it reads a field only a composing type has) is marked self-only: callable on composing types, `KS_METHOD` on the bare interface. A caller still needs the composing type's module as itself or a direct import, and the callee's grants. Phase 1b called the declaring module's copy directly with `this` typed as the trait. The `#with` pseudo-child of a model block carries the names, like `#html`.
 
 **Contract files.** A contract file may declare only types. The generated constructor (returns its parameters, literal defaults) is accepted. Methods are code and stay `KS_MODULE_BODY`.
 
