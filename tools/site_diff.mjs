@@ -10,7 +10,7 @@
 //
 // Writes OUT/report.json and OUT/report.md, and the three images per page and width under OUT/images
 // (old, new, diff: red where a pixel differs). With --old-root and --new-root (the built folders) it also lists
-// the routes only one site has, in OUT/routes.json. Exits 1 when a route's status differs or a page is
+// the routes only one site has, in OUT/routes.json. Exits 1 when a compared route's status differs or a page is
 // over the threshold (the share of differing pixels), so it can gate a change. It never writes to
 // either site.
 import { spawnSync } from 'node:child_process';
@@ -159,4 +159,6 @@ const cell = (s) => (s ? (s.error ? 'error' : `${(s.share * 100).toFixed(1)}% ${
 writeFileSync(join(out, 'report.md'), ['| Route | Old | New | Status | Desktop diff | Mobile diff |', '| --- | --- | --- | --- | --- | --- |',
   ...rows.map((r) => `| ${r.route} | ${r.old.status} | ${r.new.status} | ${r.statusMatch ? '✅' : '❌'} | ${cell(r.shots.desktop)} | ${cell(r.shots.mobile)} |`)].join('\n') + '\n');
 console.log(readFileSync(join(out, 'report.md'), 'utf8'));
-process.exit(failing.length || (routeReport && routeReport.onlyOld.length) ? 1 : 0);
+// Route counts and the routes only one site has are information, since the docs structure was chosen
+// to differ. --strict-routes makes a route the new site lacks fail, for the pages that must match.
+process.exit(failing.length || (args['strict-routes'] !== undefined && routeReport && routeReport.onlyOld.length) ? 1 : 0);

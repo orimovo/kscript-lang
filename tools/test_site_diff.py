@@ -24,7 +24,10 @@ class Routes(unittest.TestCase):
             self.assertEqual(routes["both"], 2)
             self.assertEqual(routes["onlyOld"], ["/cli/"])
             self.assertEqual(routes["onlyNew"], ["/lib/x/"])
-            self.assertEqual(done.returncode, 1)  # A route the new site lacks fails the check.
+            self.assertEqual(done.returncode, 0)  # Routes only one site has are information.
+            strict = subprocess.run(["node", str(TOOL), "--old-root", str(root / "old"), "--new-root", str(root / "new"), "--out", str(root / "out"), "--strict-routes", "1"],
+                                    capture_output=True, text=True)
+            self.assertEqual(strict.returncode, 1)
 
     def test_screenshots_need_a_browser_and_say_so(self):
         with TemporaryDirectory() as folder:

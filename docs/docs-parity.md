@@ -38,6 +38,25 @@ C# source: `DocsCommand.cs` and `CliReference.cs:246-269`.
 | Old temp-site cleanup | Delete stale temp folders | — | ➖ n/a. Rust serves from memory, no temp folder |
 | `serve --with-docs`, `--docs-port` | Docs beside a project server | core | ⛔ gap. Follow-up (decided 17 December) |
 
+## Deploy prerequisites for the website host
+
+There is no host configuration in this repository yet (deploy is not built), so these are requirements for whoever writes it:
+
+| Prerequisite | Why |
+| --- | --- |
+| Redirect `/download`, `/releases`, `/benchmarks` (and `/fr/download` and so on) to the same path with a trailing slash, with a 301 | The static site writes `/download/index.html`; the old site answered both forms, so old links must keep working |
+| Serve `/<lang>/…` from the translated site trees (`target/i18n/site/<lang>/`) and `/docs/<lang>/…` from the translated docs | The language menu links to both |
+| Serve `/404.html` for unknown paths | The site builds it |
+
+## What the docs comparison gates (decided 17 December)
+
+The documentation keeps its own structure: the chapters and library pages, generated for each binary version. The 554 C# guide pages are not ported, and no URL parity or redirect map is required. [site_diff.mjs](../tools/site_diff.mjs) therefore reports route counts and the routes only the old site has as information, not failures (`--strict-routes` makes them fail, for the home, download, releases and benchmarks pages, which must keep their routes and design).
+
+| Gate | Check |
+| --- | --- |
+| Chrome and design on equivalent pages (header, sidebar, theme, typography, menu, code blocks) | `site_diff.mjs --top` and screenshots of pages with equivalent content, such as `/reference/environment/` |
+| Content coverage | Every native language feature and library has a page. The [drift test](../tests/docs_drift.rs) and the library pages cover this; a feature without a page is a gap |
+
 ## Site content
 
 C# sources: `DocsSite*.cs`, `Html.cs`, `MethodGuides.cs`, `ErrorExamples.cs`.

@@ -29,7 +29,7 @@ export fn render(): string {
   <div class="wrap hero-grid">
     <div class="hero-copy">
       <h1>One readable language for scripts, sites and <span class="glow">desktop apps</span>.</h1>
-      <p class="lede">KScript runs scripts and web services on Windows, macOS and Linux. Build a standalone app or use the desktop library for Linux dialogs.</p>
+      <p class="lede">KScript runs a terminal script and serves a web page from one small binary on Windows, macOS and Linux.</p>
       <div class="btn-row">
         <a class="btn btn-primary" href="#install">Install KScript</a>
         <a class="btn btn-ghost" href="/docs/guide/">Take the 10-minute tour</a>
