@@ -62,6 +62,11 @@ fn test_spelling(path: &Path) -> bool {
 }
 
 impl Module {
+    /// The application's own file, not a package's.
+    pub(crate) fn is_local(&self) -> bool {
+        self.local
+    }
+
     /// The entry file's own statements, without contract parts, whose
     /// offsets point into other files.
     #[cfg(any(feature = "lsp", feature = "testing"))]

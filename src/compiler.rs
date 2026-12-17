@@ -188,6 +188,8 @@ pub struct Compiled {
     pub symbols: Value,
     pub types: Value,
     sources: Vec<(String, Vec<Span>)>,
+    // Whether each body belongs to the application rather than a package.
+    own: Vec<bool>,
 }
 impl Compiled {
     pub fn disassemble(&self) -> Value {
@@ -205,6 +207,13 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        // Faults inside a package name the application's own call into it.
+        if !self.own[f.body]
+            && let Some(&(body, pc)) = f.callers.iter().rev().find(|(b, _)| self.own[*b])
+            && let Some(&(start, end)) = self.sources[body].1.get(pc)
+        {
+            diag["callSite"] = json!({"file":self.sources[body].0,"start":start,"end":end});
+        }
         diag
     }
 }
@@ -1352,6 +1361,7 @@ fn compile_with_root(
         }
     }
     let mut sources = vec![];
+    let mut own = vec![];
     for id in 0..=cx.functions.len() {
         let (m, function) = if id == 0 {
             (0, None)
@@ -1386,6 +1396,7 @@ fn compile_with_root(
         #[cfg(feature = "debug")]
         c.pop_scope();
         sources.push((modules[m].path.display().to_string(), c.spans));
+        own.push(modules[m].is_local());
         c.cx.program.bodies.push(c.body);
     }
     #[cfg(feature = "host")]
@@ -1401,11 +1412,13 @@ fn compile_with_root(
             modules[deferred.module].path.display().to_string(),
             deferred.spans,
         ));
+        own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
     Ok(Compiled {
         program: cx.program,
         sources,
+        own,
         symbols: json!(symbols),
         types: json!(types),
     })
