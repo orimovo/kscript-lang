@@ -1746,27 +1746,21 @@ impl Compiler<'_, '_> {
                 self.expr(item)?;
             }
         }
-        let mut omitted = vec![];
         if let Some(id) = interface {
             let rule = &self.cx.program.rules[id];
-            for key in rule.fields.keys().filter(|k| !keys.contains(*k)) {
-                if !rule.optional.contains(key) {
-                    return Err(err(
-                        "KS_FIELD",
-                        self.at,
-                        &format!("Missing required field {key}"),
-                    ));
-                }
-                omitted.push(key.clone());
+            if let Some(missing) = rule
+                .fields
+                .keys()
+                .find(|k| !keys.contains(*k) && !rule.optional.contains(*k))
+            {
+                return Err(err(
+                    "KS_FIELD",
+                    self.at,
+                    &format!("Missing required field {missing}"),
+                ));
             }
         }
-        // An omitted optional field is stored as `null`, as the boundary does.
-        for key in &omitted {
-            let k = self.key(key);
-            self.emit(Op::String(k));
-            self.emit(Op::Null);
-        }
-        self.emit(Op::Map(items.len() + omitted.len()));
+        self.emit(Op::Map(items.len()));
         Ok(())
     }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
@@ -1837,6 +1831,11 @@ impl Compiler<'_, '_> {
     }
     // A declared record or class field named `length` is read as a key,
     // since `.length` on a map value is its entry count.
+    /// Whether `name` is an optional field of the interface `kind`.
+    fn optional_field(&self, kind: &str, name: &str) -> bool {
+        rule_id(kind).is_some_and(|id| self.cx.program.rules[id].optional.contains(name))
+    }
+
     fn declared_length(&self, name: &str, kind: &str) -> bool {
         name == "length"
             && rule_id(kind).is_some_and(|id| {
@@ -2096,6 +2095,9 @@ impl Compiler<'_, '_> {
                         self.emit(Op::Load(binding.slot));
                         self.emit(Op::String(key));
                         self.emit(Op::Index);
+                    } else if self.optional_field(&binding.kind, name) {
+                        self.emit(Op::Load(binding.slot));
+                        self.emit(Op::OptionalField(key));
                     } else {
                         self.emit(Op::LocalField(binding.slot, key, *optional));
                     }
@@ -2105,6 +2107,8 @@ impl Compiler<'_, '_> {
                     if !*optional && self.declared_length(name, &t) {
                         self.emit(Op::String(key));
                         self.emit(Op::Index);
+                    } else if self.optional_field(&t, name) {
+                        self.emit(Op::OptionalField(key));
                     } else {
                         self.emit(Op::Field(key, *optional));
                     }

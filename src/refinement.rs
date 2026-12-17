@@ -51,11 +51,8 @@ impl Rule {
             let mut copy = None;
             for (key, kind) in &self.fields {
                 let Some(raw) = items.get(key) else {
-                    // Normalise an absent optional field once, so every
-                    // later read finds `null` instead of a missing key.
+                    // An absent optional field stays absent and reads as null.
                     if self.optional.contains(key) {
-                        copy.get_or_insert_with(|| (**items).clone())
-                            .insert(key.clone(), Val::Null);
                         continue;
                     }
                     return Err("KS_FIELD".into());
@@ -164,6 +161,14 @@ fn fault(
             None if rule.optional.contains(key) => None,
             None => Some(name(kind, rules)),
             Some(raw) if raw.ty() == kind.trim_end_matches('?') || kind == "any" => None,
+            // Report an optional field's declared type, not its nullable read.
+            Some(raw) if rule.optional.contains(key) => fault(
+                raw.clone(),
+                kind.trim_end_matches('?'),
+                rules,
+                depth + 1,
+                keys,
+            ),
             Some(raw) => fault(raw.clone(), kind, rules, depth + 1, keys),
         };
         if found.is_some() {

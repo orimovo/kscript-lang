@@ -22,9 +22,23 @@ let reply: api.Reply = raw
 echo show(reply)
 let broken: map = {status: 200}
 let failed: api.Reply = broken catch Type => {status: 0, body: "missing"}
-echo failed.body"#;
+echo failed.body
+// The boundary never inserts the absent field, so the value is unchanged.
+echo "{reply == raw} {reply}"
+let r: api.Reply = {status: 1, body: "b"}
+echo r
+echo check({status: 1, body: "b", location: 3})
+echo check({status: 1, body: "b", page: {size: "x"}})
+fn check(input: map): string {
+    let r: api.Reply = input catch Type => return "{err.path}|{err.expected}"
+    return "ok"
+}
+fn maybe(r: api.Reply?): string => r?.location ?? "none"
+echo maybe(null)
+echo maybe(redirect("/m"))"#;
 
-const EXPECTED: &str = "200 - -\n303 /next -\n200 - -\n200 - k\n200 - -\n404 - -\nmissing";
+const EXPECTED: &str = "200 - -\n303 /next -\n200 - -\n200 - k\n200 - -\n404 - -\nmissing\n\
+true {body: x, status: 404}\n{body: b, status: 1}\nlocation|string\npage.size|int\nnone\n/m";
 
 struct Project(PathBuf);
 
@@ -145,5 +159,27 @@ fn optional_fields_complete_after_a_dot() {
             items.as_array().unwrap().contains(&field.into()),
             "{field}: {items}"
         );
+    }
+}
+
+#[test]
+fn interface_literal_keys_complete_required_first() {
+    let p = Project::new("keys");
+    let head = "import \"./types.kscript\" as api\ninterface R { a: int, b?: string, c: int }\n";
+    for (source, expected) in [
+        ("let r: R = {", vec!["a: ", "c: ", "b: "]),
+        ("let r: R = {a: 1, ", vec!["c: ", "b: "]),
+        ("let r: R = {a: f(1, 2), c: {x: 1}, ", vec!["b: "]),
+        ("let r: R = {a: 1, b", vec!["b: "]),
+        (
+            "let r: api.Reply = {status: 1, ",
+            vec!["body: ", "location: ", "page: "],
+        ),
+        ("let m = {", vec![]),
+    ] {
+        let main = format!("{head}{source}");
+        p.put("main.kscript", &main);
+        let items = p.ok(&["complete", "main.kscript", &main.len().to_string()])["items"].clone();
+        assert_eq!(items, serde_json::json!(expected), "{source}");
     }
 }
