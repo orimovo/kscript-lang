@@ -28,7 +28,7 @@ export fn render(): string {
       <article class="why-card glass">
         <span class="why-num">02</span>
         <h3>Mistakes show before it runs</h3>
-        <p>Check names, argument types, imports and syntax before running your program.</p>
+        <p>Unknown names, wrong argument types, missing imports and syntax errors are reported before the first line runs, with what to write instead.</p>
       </article>
       <article class="why-card glass">
         <span class="why-num">03</span>
@@ -37,8 +37,8 @@ export fn render(): string {
       </article>
       <article class="why-card glass">
         <span class="why-num">04</span>
-        <h3>Build for your platform</h3>
-        <p>Run KScript on Windows, macOS and Linux. Build an executable for the operating system and processor you use.</p>
+        <h3>One binary, every OS</h3>
+        <p>A native program with nothing else to install, which starts in milliseconds. Scripts behave the same on Windows, macOS and Linux.</p>
       </article>
       <article class="why-card glass">
         <span class="why-num">05</span>
@@ -48,7 +48,7 @@ export fn render(): string {
       <article class="why-card glass">
         <span class="why-num">06</span>
         <h3>Batteries included</h3>
-        <p>Import packages for files, HTTP, databases, sign-in, queues and documents as your application needs them.</p>
+        <p>Files, HTTP, databases, sign-in, mail, queues and documents come as packages, loaded only when a script imports them.</p>
       </article>
     </div>
   </div>
