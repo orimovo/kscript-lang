@@ -2,6 +2,8 @@
 //! each parameter by its kind: the raw request, a provider type from an
 //! imported library, a validated body, path text or a model. The declared
 //! result picks the reply hook. Run on the VM and as a standalone program.
+// The resolver is a `host` feature, like the other block-library hooks.
+#![cfg(feature = "host")]
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};
 

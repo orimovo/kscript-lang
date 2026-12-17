@@ -178,6 +178,10 @@ fn http_pair(status: &str, source: &str) -> bool {
         "f531c01dc6b6339402f22aaa22607a23874c9ea2c8fb8f3fa482e2801b93919f" => {
             source == "4eb63890444697ab6f0d22aad80b23e41efa38d177ff7bf4e9b7e412eb0e2df4"
         }
+        // 0.2.1-rc.8 adds `unauthorized` (401 with `WWW-Authenticate: Bearer`).
+        "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50" => {
+            source == "d89d7c80d6b5a628353fd13f9c01ef50df4ee1a5b68f33164e33fd806ddedef7"
+        }
         _ => false,
     }
 }
@@ -197,6 +201,13 @@ fn http_adapter_status_and_source_are_reviewed_together() {
     assert!(http_pair(new_status, new_source));
     assert!(!http_pair(old_status, new_source));
     assert!(!http_pair(new_status, old_source));
+    let (auth_status, auth_source) = (
+        "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50",
+        "d89d7c80d6b5a628353fd13f9c01ef50df4ee1a5b68f33164e33fd806ddedef7",
+    );
+    assert!(http_pair(auth_status, auth_source));
+    assert!(!http_pair(auth_status, new_source));
+    assert!(!http_pair(new_status, auth_source));
     assert!(!http_pair("", new_source));
 }
 

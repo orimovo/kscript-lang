@@ -505,7 +505,8 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
 #[test]
 fn quickstart_example_runs() {
     let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/quickstart.md"))
-        .unwrap();
+        .unwrap()
+        .replace("\r\n", "\n");
     let start = text.find("```kscript\n").unwrap() + "```kscript\n".len();
     let source = &text[start..start + text[start..].find("```").unwrap()];
     let dir = scratch("example");
