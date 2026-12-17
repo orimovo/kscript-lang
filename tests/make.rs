@@ -64,14 +64,14 @@ fn every_template_can_be_generated_and_checked() {
                 .unwrap()
                 .replace("{{file}}", "blog-post")
         );
-        // These two templates require explicit dependencies. Check their
+        // These templates require explicit dependencies. Check their
         // runnable forms in tests/projects.rs with the installed catalogue.
-        if matches!(kind, "route" | "env") {
+        if matches!(kind, "route" | "env" | "migration") {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
-            assert!(source.contains(if kind == "route" {
-                r#"get(path: "/blog-post") => "Hello BlogPost""#
-            } else {
-                r#"name: "blog-post""#
+            assert!(source.contains(match kind {
+                "route" => r#"get(path: "/blog-post") => "Hello BlogPost""#,
+                "migration" => r#"export migration blogPost {"#,
+                _ => r#"name: "blog-post""#,
             }));
             project.call(&project.0, &["check", file], false);
         } else {

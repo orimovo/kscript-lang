@@ -1,6 +1,6 @@
 # KScript shared scratch pad
 
-**17 December · F10 · catalogue pin `507e0f1` (stacks on #8).** `kscript/sql` 0.1.0-rc.3 adds `block`, `up` and `down` exports, so `sql { … }` is now a block in any file importing `kscript/sql` as `sql`. Block names cannot be dotted (`sql.migration v1` is `KS_SYNTAX`) and a package cannot be imported twice under two aliases (`KS_DUPLICATE_IMPORT`). Open: the PostgreSQL storage suite runs only in libraries CI, not locally. Owner: libraries.
+**17 December · F10 · catalogue pin `9545d94` (stacks on #8).** Adds `kscript/migration` and `sql.dialect()` in `kscript/sql` 0.1.0-rc.3. The SQLite service now allows `printf`, because ADD COLUMN calls it. Finding: nested blocks (`create("t") { … }` inside a block) need a `leaveCreate`-style hook and a group child needs `()` before the brace. A map field named `length` reads the map size, so use another name. The block name `sql v1 { … }` idea was dropped for this design. Open: PostgreSQL suite runs in libraries CI only. Owner: libraries.
 
 **17 December · catalogue pin `8568536`.** Libraries #2 and #3 bumped 30 package versions, including `kscript/run` 0.4.0 and `kscript/lsp` 0.3.1. Rebuild local catalogues at that ref. Older ones fail `lib add` and the lsp version checks. Open: Windows and Linux were checked by CI only.
 
