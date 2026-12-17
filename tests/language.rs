@@ -525,7 +525,7 @@ fn a_binding_cannot_take_the_spelling_of_a_money_literal() {
     assert_eq!(Script::new("let m = {USD5: 1}\necho m.USD5").run(), "1");
     // A class field is read through its owner, like a map key.
     assert_eq!(
-        Script::new("class P { USD1: int }\nlet p = P(USD1: 2)\necho p.USD1").run(),
+        Script::new("interface P { USD1: int }\nlet p = P(USD1: 2)\necho p.USD1").run(),
         "2"
     );
 }
@@ -1006,7 +1006,7 @@ fn a_lowercase_catch_word_naming_an_error_type_is_reported() {
     // A shared class handler is reported once, not once per method.
     assert_eq!(
         check_warnings(
-            "fn risky(): int { throw Custom \"x\" }\nclass Box {\n    fn a(): int => risky()\n    fn b(): int => risky()\n} catch custom => 0"
+            "fn risky(): int { throw Custom \"x\" }\ninterface Box {\n    fn a(): int => risky()\n    fn b(): int => risky()\n} catch custom => 0"
         ),
         pairs(&[("KS_CATCH", "custom")])
     );
@@ -1035,7 +1035,7 @@ fn g(): int {
 fn h() => risky()
 catch Other => 3
 catch => echo "logged"
-class Box {
+interface Box {
     fn open(): int => risky()
 } catch => 4
 echo f()
@@ -1114,7 +1114,7 @@ fn only_throw_and_method_type_failures_are_catchable() {
 
 #[test]
 fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
-    let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\nclass Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1\nenum Method { GET, HEAD, HTTP2 }";
+    let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\ninterface Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1\nenum Method { GET, HEAD, HTTP2 }";
     let s = Script::new(source);
     s.write("lib.kscript", "export const one = 1");
     let result = s.call("check", &[], 0);
@@ -1147,8 +1147,8 @@ fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
     // Warnings never stop a run.
     assert_eq!(s.run(), "1\n1\n1");
     for (source, word) in [
-        ("type user { name: string }", "user"),
-        ("class point { x: int }", "point"),
+        ("interface user { name: string }", "user"),
+        ("interface point { x: int }", "point"),
         ("enum colour { red }", "colour"),
         ("interface shape { area: int }", "shape"),
         ("type seats with [int] { min: 1 }", "seats"),
@@ -1161,7 +1161,27 @@ fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
             (Some(start as u64), Some((start + word.len()) as u64))
         );
     }
-    assert!(check_warnings("type User { name: string }\nenum Mode { site, worker }\nlet user = User(name: \"a\")\necho user.name").is_empty());
+    assert!(check_warnings("interface User { name: string }\nenum Mode { site, worker }\nlet user = User(name: \"a\")\necho user.name").is_empty());
+}
+
+#[test]
+fn retired_record_spellings_name_the_replacement_at_the_keyword() {
+    for (source, word) in [
+        ("type Point { x: int }", "type"),
+        ("class Point { x: int }", "class"),
+        (
+            "class Point { x: int\nfn double() => this.x * 2 } catch Network => 0",
+            "class",
+        ),
+    ] {
+        let e = Script::new(source).fails("check", "KS_RENAMED");
+        let start = source.find(word).unwrap();
+        assert_eq!(
+            (e["start"].as_u64(), e["end"].as_u64()),
+            (Some(start as u64), Some((start + word.len()) as u64))
+        );
+        assert_eq!(e["replacement"], "interface");
+    }
 }
 
 #[test]

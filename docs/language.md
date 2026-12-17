@@ -331,7 +331,7 @@ fn fetch(key: string) {
     if key == "" => throw NotFound "missing key"
     throw Network "offline"
 }
-type Reader {
+interface Reader {
     fallback: string
     fn read(key: string) => fetch(key)
     catch NotFound { return "missing" }

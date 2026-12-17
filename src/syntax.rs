@@ -747,10 +747,7 @@ impl<'a> Parser<'a> {
         while !self.text().is_empty() && (top || self.text() != "}") {
             self.tokens[self.at].statement = true;
             let attributed = top && self.attributes()?;
-            if top && matches!(self.text(), "class" | "type") && self.ahead(2) == "{" {
-                if attributed {
-                    return Err(self.attribute_error("Attributes cannot precede a class"));
-                }
+            if top && self.record_ahead() {
                 self.class(&mut result)?;
             } else {
                 let stmt = self.statement(top)?;
@@ -827,22 +824,50 @@ impl<'a> Parser<'a> {
         self.depth -= 1;
         Ok(())
     }
-    // Lower data classes to a typed record constructor and private methods.
-    // Method-level handlers are inside the common class handlers.
+    // `[export] interface Name {`, or the retired `type`/`class` spelling.
+    fn record_ahead(&self) -> bool {
+        let at = usize::from(self.text() == "export");
+        matches!(self.ahead(at), "class" | "type" | "interface")
+            && (at == 0 || self.ahead(at) == "interface")
+            && self.ahead(at + 2) == "{"
+            && self.tokens.get(self.at + at + 1).is_some_and(|name| {
+                name.word() && !name.newline && !matches!(name.text, "in" | "and" | "or")
+            })
+    }
+    // Lower a record to a declaration, a typed constructor and private
+    // `#Name.method` functions. Method-level handlers are inside the common
+    // record handlers.
     fn class(&mut self, output: &mut Vec<Stmt>) -> Result<()> {
-        let start = self.bump().start;
+        let export = self.take("export");
+        let keyword = self.bump();
+        if keyword.text != "interface" && !self.legacy {
+            let mut error = keyword.error("Use interface instead of type or class");
+            error["code"] = json!("KS_RENAMED");
+            error["replacement"] = json!("interface");
+            return Err(error);
+        }
+        let start = keyword.start;
         let name = self.type_name()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
         let mut fields = vec![];
+        let mut optional = vec![];
         let mut params = vec![];
         let mut values = vec![];
         let mut methods = vec![];
-        while self.text() != "}" {
+        let mut seen = std::collections::HashSet::new();
+        let mut defaults = false;
+        while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
+            if self.attributes()? {
+                self.tokens[self.at].statement = true;
+            }
             let token = self.peek();
             if self.text() == "fn" {
                 let mut method = self.function()?;
+                if !seen.insert(method.name.clone()) {
+                    return Err(token.error("Duplicate declaration member"));
+                }
                 method.name = format!("#{name}.{}", method.name);
                 method.params.insert(
                     0,
@@ -859,13 +884,27 @@ impl<'a> Parser<'a> {
                 methods.push((token.start, self.end(), method));
             } else {
                 let field = self.name()?;
+                if !seen.insert(field.clone()) {
+                    return Err(token.error("Duplicate declaration member"));
+                }
+                let marked = self.take("?");
+                if marked {
+                    self.tokens[self.at - 1].left = true;
+                    optional.push(field.clone());
+                }
                 self.need(":")?;
                 let ty = self.ty()?;
+                let default = if self.take("=") {
+                    defaults = true;
+                    Some(self.expr(0)?)
+                } else {
+                    None
+                };
                 params.push(Param {
                     name: field.clone(),
                     ty: ty.clone(),
-                    optional: false,
-                    default: None,
+                    optional: marked,
+                    default,
                     group: None,
                     start: token.start,
                     end: token.end,
@@ -880,16 +919,22 @@ impl<'a> Parser<'a> {
                     },
                 ));
             }
-            if fields.len() + methods.len() > 128 || name.len() > 128 {
-                return Err(token.error("Class exceeds member or name limit"));
+            if fields.len() + methods.len() > 256 || name.len() > 128 {
+                return Err(token.error("Record exceeds member or name limit"));
             }
             if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
                 return Err(self.peek().error("Expected member separator"));
             }
         }
+        if fields.is_empty() && methods.is_empty() {
+            return Err(self.peek().error("Expected at least one member"));
+        }
         self.tokens[self.at].block = true;
         self.need("}")?;
         let end = self.end();
+        // A plain data shape exports only its type. A record with behaviour
+        // also exports the constructor.
+        let public = export && (defaults || !methods.is_empty());
         if fields.is_empty() {
             fields.push(("#class".into(), "string".into()));
             values.push((
@@ -905,9 +950,9 @@ impl<'a> Parser<'a> {
             start,
             end,
             kind: S::Type(Refinement {
-                export: false,
+                export,
                 members: fields,
-                optional: vec![],
+                optional,
                 name: name.clone(),
                 base: "interface".into(),
                 min: None,
@@ -915,27 +960,6 @@ impl<'a> Parser<'a> {
                 one_of: false,
                 choices: vec![],
                 spans: vec![],
-            }),
-        });
-        let body = vec![Stmt {
-            start,
-            end,
-            kind: S::Return(Some(Expr {
-                start,
-                end,
-                kind: E::Map(values),
-            })),
-        }];
-        output.push(Stmt {
-            start,
-            end,
-            kind: S::Fn(Function {
-                builder: None,
-                name: name.clone(),
-                export: false,
-                params,
-                result: Some(name),
-                body,
             }),
         });
         let handlers = if self.text() == "catch" {
@@ -949,6 +973,29 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        {
+            let body = vec![Stmt {
+                start,
+                end,
+                kind: S::Return(Some(Expr {
+                    start,
+                    end,
+                    kind: E::Map(values),
+                })),
+            }];
+            output.push(Stmt {
+                start,
+                end,
+                kind: S::Fn(Function {
+                    builder: None,
+                    name: name.clone(),
+                    export: public,
+                    params,
+                    result: Some(name),
+                    body,
+                }),
+            });
+        }
         for (start, end, mut method) in methods {
             if let Some((catches, cleanup)) = &handlers {
                 method.body = vec![Stmt {
@@ -1375,13 +1422,12 @@ impl<'a> Parser<'a> {
         })
     }
     fn refinement(&mut self, export: bool) -> Result<Refinement> {
-        if matches!(self.text(), "enum" | "interface") {
+        if self.text() == "enum" {
             let base = self.bump().text.to_owned();
             let name = self.type_name()?;
             self.tokens[self.at].block = true;
             self.need("{")?;
             let mut members = vec![];
-            let mut optional = vec![];
             let mut seen = std::collections::HashSet::new();
             while !matches!(self.text(), "}" | "") {
                 self.tokens[self.at].statement = true;
@@ -1396,17 +1442,7 @@ impl<'a> Parser<'a> {
                 if members.len() >= 256 {
                     return Err(member.error("Too many declaration members"));
                 }
-                let ty = if base == "interface" {
-                    if self.take("?") {
-                        self.tokens[self.at - 1].left = true;
-                        optional.push(key.clone());
-                    }
-                    self.need(":")?;
-                    self.ty()?
-                } else {
-                    "string".to_owned()
-                };
-                members.push((key, ty));
+                members.push((key, "string".to_owned()));
                 if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}"
                 {
                     return Err(self.peek().error("Expected a separator between members"));
@@ -1422,7 +1458,7 @@ impl<'a> Parser<'a> {
                 name,
                 base,
                 members,
-                optional,
+                optional: vec![],
                 min: None,
                 max: None,
                 one_of: false,
@@ -2644,10 +2680,18 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
     }
     let mut declarations = vec![];
     while !parser.text().is_empty() {
-        let Ok(stmt) = parser.statement(true) else {
-            break;
-        };
-        declarations.push(stmt);
+        if parser.record_ahead() {
+            let mut lowered = vec![];
+            if parser.class(&mut lowered).is_err() {
+                break;
+            }
+            declarations.extend(lowered);
+        } else {
+            let Ok(stmt) = parser.statement(true) else {
+                break;
+            };
+            declarations.push(stmt);
+        }
         parser.take(";");
     }
     let tokens = parser
@@ -3004,9 +3048,12 @@ mod tests {
         assert!(output.ends_with("fn serve(req: api.Request): api.Status => req.status"));
         assert_eq!(format(&output).unwrap(), output);
         let declarations = parse(&output).unwrap();
-        for stmt in &declarations[..3] {
-            assert!(matches!(&stmt.kind, S::Type(t) if t.export));
-        }
+        let types = declarations.iter().filter_map(|stmt| match &stmt.kind {
+            S::Type(t) => Some(t),
+            _ => None,
+        });
+        assert_eq!(types.clone().count(), 3);
+        assert!(types.into_iter().all(|t| t.export));
         assert!(parse("enum = {}\ninterface = {}").is_ok());
     }
 
@@ -3187,7 +3234,7 @@ mod tests {
     fn attributes_parse_skip_and_format_canonically() {
         let source = "/// Doc\n@example(\"a\") {\nlet x=1\necho x\n}\n@deprecated(use:inc)\n@see(inc)\nexport fn inc(x:int):int=>x\nexport interface B {\n/// d\n@deprecated\nold?:string\nid:int }\n";
         let tree = parse(source).unwrap();
-        assert_eq!(tree.len(), 2, "attributes add no statements");
+        assert_eq!(tree.len(), 3, "attributes add no statements");
         let once = format(source).unwrap();
         assert_eq!(format(&once).unwrap(), once, "formatting is stable");
         let lines: Vec<&str> = once.lines().collect();

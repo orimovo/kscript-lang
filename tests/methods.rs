@@ -440,7 +440,7 @@ fn fetch(mode: string) {
     if mode == "missing" => throw NotFound "missing"
     return "online"
 }
-type Reader {
+interface Reader {
     fallback: string
     fn read(mode: string) => fetch(mode)
     catch NotFound { return "first" }
@@ -581,7 +581,7 @@ fn length_is_the_only_size_spelling() {
     // A stored key named length never hides the size of a map. A declared
     // record or class field named length is still read as that field.
     parity(
-        "let m = {length: 'x', a: 1}\necho m.length\necho m['length']\necho m->get('length')\ntype Box { length: int }\nlet b: Box = {length: 5}\necho b.length\nclass Rope { length: int }\nlet r = Rope(length: 7)\necho r.length",
+        "let m = {length: 'x', a: 1}\necho m.length\necho m['length']\necho m->get('length')\ninterface Box { length: int }\nlet b: Box = {length: 5}\necho b.length\ninterface Rope { length: int }\nlet r = Rope(length: 7)\necho r.length",
         "2\nx\nx\n5\n7",
     );
     for source in [
