@@ -36,7 +36,7 @@ Mark a test that runs real library code with `support::needs_released_catalogue!
 | --- | --- |
 | Model | One pinned constant, `gpt-6-luna` (OpenAI's cheapest current text model on 17 December 2026). No fallback to a larger model |
 | Cost | OpenAI Batch API (half price), many pieces per request, an identical system prompt on every request for prompt caching, reasoning off, `store: false` |
-| Dry run | The plan (counts, estimated tokens and dollars) is printed first. Over `--max-items` or `--max-usd` it stops with `KS_TRANSLATE_CAP` before anything is sent. `--dry-run` stops after the plan |
+| Dry run | The plan (counts, estimated tokens and dollars) is printed first. Over `--max-items` or `--max-usd` it stops with a `cap` diagnostic before anything is sent. `--dry-run` stops after the plan |
 | Retries | A rejected or missing piece is resubmitted once, in one later batch, and never again. Rerunning waits for a batch already paid for and never resubmits an exhausted piece |
 | Validation | Placeholders (tags and code) must match the source exactly. Empty, echoed English, the wrong script or an extra tag is rejected and never written. Accepted pieces are written atomically to `locales/<lang>/<group>.json` |
 | No key | Without `OPENAI_API_KEY` it prints the missing counts (`--report FILE` lists every key), exits 0 and the pages fall back to English |
