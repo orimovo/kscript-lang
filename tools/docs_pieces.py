@@ -237,6 +237,18 @@ def current_pages(root):
             yield path, relative
 
 
+def site_pages(root):
+    """The site's own pages (home, error, download...), not the docs, assets, archives or translated copies."""
+    root = Path(root)
+    for path in sorted(root.rglob("*.html")):
+        relative = path.relative_to(root)
+        top = relative.parts[0]
+        if (path.is_symlink() or len(relative.parts) > 2 or top in ("docs", "assets") or top in LANGUAGE_NAMES
+                or VERSION_DIR.match(top)):
+            continue
+        yield path, relative
+
+
 def search_texts(path):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -247,15 +259,15 @@ def search_texts(path):
     return [(entry, name) for entry in data if isinstance(entry, dict) for name in SEARCH_FIELDS if isinstance(entry.get(name), str)]
 
 
-def collect(root):
-    """{(kind, source): set of groups}. Search text has no group."""
+def collect(root, site=False):
+    """{(kind, source): set of groups}. Search text has no group. `site` reads the site's own pages."""
     pieces = {}
-    for path, relative in current_pages(root):
-        group = group_of(relative)
+    for path, relative in (site_pages(root) if site else current_pages(root)):
+        group = "site-" + group_of(relative) if site else group_of(relative)
         for unit in units(parse(path.read_text(encoding="utf-8"))):
             pieces.setdefault((unit.kind, unit.source), set()).add(group)
     index = Path(root) / "assets/search.json"
-    for entry, name in search_texts(index):
+    for entry, name in ([] if site else search_texts(index)):
         if has_words(entry[name]):
             pieces.setdefault(("text", entry[name]), set())
     return pieces
@@ -263,6 +275,8 @@ def collect(root):
 
 def pieces_command(args):
     pieces = collect(Path(args.docs))
+    for kind_source, groups in (collect(Path(args.site), site=True) if args.site else {}).items():
+        pieces.setdefault(kind_source, set()).update(groups)
     rows = [{"kind": kind, "source": source, "groups": sorted(groups)} for (kind, source), groups in sorted(pieces.items())]
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps(rows, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -399,14 +413,113 @@ def apply_command(args):
             shutil.rmtree(target)  # Mostly English: not offered, so nobody lands on it.
     for lang in offered:
         add_menu(out_root / lang, lang, offered)
+    site_report, site_coverage, site_offered = {}, {}, []
+    if args.site:
+        try:
+            site_report, site_coverage, site_offered = apply_site(args, langs, offered)
+        except ValueError:
+            print(json.dumps({"diagnostics": [{"code": "KS_PIECES_OUTPUT"}], "schemaVersion": 1}), file=sys.stderr)
+            return 2
     if args.english:
         shutil.copytree(root, out_root, ignore=shutil.ignore_patterns(*[p.name for p in Path(root).iterdir() if VERSION_DIR.match(p.name)] + list(langs)),
                         symlinks=True, dirs_exist_ok=True)
         add_menu(out_root, None, offered)
     if args.report:
-        Path(args.report).write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({"translated": offered, "notOffered": sorted(set(langs) - set(offered)), "coverage": coverage, "missingKeys": summary}))
+        merged = {lang: sorted(set(report.get(lang, [])) | set(site_report.get(lang, []))) for lang in langs}
+        Path(args.report).write_text(json.dumps(merged, indent=1) + "\n", encoding="utf-8")
+    result = {"translated": offered, "notOffered": sorted(set(langs) - set(offered)), "coverage": coverage, "missingKeys": summary}
+    if args.site:
+        result["site"] = {"translated": site_offered, "coverage": site_coverage, "missingKeys": {k: len(v) for k, v in site_report.items()}}
+    print(json.dumps(result))
     return 0
+
+
+SITE_PAGE_ROOTS = ("download", "releases", "benchmarks")
+MENU = re.compile(r'<details class="lang-menu">.*?</details>', re.S)
+
+
+def site_menu(path, current, offered):
+    """The language menu of a site page, with absolute links: /download/ here, /fr/download/ there."""
+    items = []
+    for code in ["en"] + [c for c in LANGUAGE_NAMES if c != "en" and c in offered]:
+        target = (f"/{code}" if code != "en" else "") + path
+        items.append(f'<li><a href="{escape(target, quote=True)}" hreflang="{code}" lang="{code}" data-lang="{code}"'
+                     + (' aria-current="true"' if code == (current or "en") else "") + f">{LANGUAGE_NAMES[code][0]}</a></li>")
+    name, label = LANGUAGE_NAMES[current or "en"]
+    code = (current or "en").split("-")[0].upper()
+    return (f'<details class="lang-menu"><summary aria-label="{label}: {name}">{GLOBE}<span class="lang-code">{code}</span>{CHEVRON}</summary>'
+            f'<div class="lang-panel glass"><p class="lang-head">{label}</p><ul>{"".join(items)}</ul></div></details>')
+
+
+def localise_links(text, lang, docs_offered):
+    """Keep a reader in their language: site links gain /<lang>, docs links /docs/<lang> when that copy exists."""
+    def fix(match):
+        url = match.group(2)
+        if url.startswith("/docs/") or url == "/docs":
+            if lang in docs_offered:
+                url = "/docs/" + lang + url[len("/docs"):]
+        elif url == "/" or url.startswith(("/#", "/?")) or any(url.startswith(f"/{name}/") or url == f"/{name}" for name in SITE_PAGE_ROOTS):
+            url = f"/{lang}" + url
+        return f'{match.group(1)}"{url}"'
+    return re.sub(r'(<a\b[^>]*?\shref=)"(/[^"/][^"]*|/)"', fix, text)
+
+
+def site_path(relative):
+    here = Path(relative)
+    if here.name == "index.html":
+        return "/" + "/".join(here.parent.parts) + ("/" if here.parent.parts else "")
+    return "/" + here.as_posix()
+
+
+def apply_site(args, langs, docs_offered):
+    """The site's own pages, translated: OUT/<lang>/index.html, OUT/<lang>/download/index.html and so on."""
+    if not args.site_output:
+        raise ValueError("--site needs --site-output")
+    root, out_root = Path(args.site).resolve(), Path(args.site_output).resolve()
+    if out_root == root or root in out_root.parents or out_root in root.parents:
+        raise ValueError("The site output must be outside the site")
+    report, coverage, offered = {}, {}, []
+    pages = list(site_pages(root))
+    for lang in langs:
+        target = out_root / lang
+        if target.exists():
+            shutil.rmtree(target)
+        have, missing, total = load_locales(args.locales, lang), set(), set()
+        for path, relative in pages:
+            tree = parse(path.read_text(encoding="utf-8"))
+            for unit in reversed(units(tree)):
+                k = key(lang, unit.kind, unit.source)
+                total.add(k)
+                if k in have and safe(unit.kind, unit.source, have[k]):
+                    unit.set(have[k])
+                else:
+                    missing.add(k)
+            text = serialize(tree)
+            text = re.sub(r"(<html\b[^>]*\blang=)([\"'])[^\"']*\2", lambda m: f'{m.group(1)}"{lang}"', text, count=1)
+            (target / relative).parent.mkdir(parents=True, exist_ok=True)
+            (target / relative).write_text(text, encoding="utf-8")
+        report[lang] = sorted(missing)
+        coverage[lang] = round(1 - len(missing) / len(total), 3) if total else 0.0
+        if coverage[lang] >= args.min_coverage:
+            offered.append(lang)
+        else:
+            shutil.rmtree(target)
+    for lang in offered:
+        for path, relative in pages:
+            page = out_root / lang / relative
+            text = localise_links(page.read_text(encoding="utf-8"), lang, docs_offered)
+            where = site_path(relative)
+            text = MENU.sub(lambda _m: site_menu(where, lang, offered), text, count=1)
+            origin = "https://kscript.orimovo.co.uk"
+            if relative.name != "404.html":
+                text = text.replace(f'"{origin}{where}"', f'"{origin}/{lang}{where}"')
+            page.write_text(text, encoding="utf-8")
+    if args.english:
+        for path, relative in pages:
+            text = MENU.sub(lambda _m: site_menu(site_path(relative), None, offered), path.read_text(encoding="utf-8"), count=1)
+            (out_root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (out_root / relative).write_text(text, encoding="utf-8")
+    return report, coverage, offered
 
 
 SAFE_NAME = re.compile(r"(?:[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?/[a-z0-9-]{1,80}\.json|denylist\.json|state\.json)")
@@ -521,6 +634,7 @@ def main(argv):
     one = sub.add_parser("pieces")
     one.add_argument("docs")
     one.add_argument("--output", required=True)
+    one.add_argument("--site", default="", help="Also list the text of the site's own pages in this built site")
     two = sub.add_parser("apply")
     two.add_argument("docs")
     two.add_argument("--locales", required=True)
@@ -528,6 +642,8 @@ def main(argv):
     two.add_argument("--output", required=True)
     two.add_argument("--report", default="")
     two.add_argument("--min-coverage", type=float, default=0.5, help="A language is offered (tree kept, menu entry) only above this share of translated pieces")
+    two.add_argument("--site", default="", help="The built site: also translate its own pages")
+    two.add_argument("--site-output", default="", help="Where the translated site pages go (with --site)")
     two.add_argument("--english", action="store_true", help="Also write the English pages, with the menu, to the output root")
     three = sub.add_parser("unzip")
     three.add_argument("zip")

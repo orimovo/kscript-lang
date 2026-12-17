@@ -124,7 +124,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           [ -d target/site/docs ] || { echo "::notice::The docs were not built, so nothing is translated."; exit 0; }
-          python3 -B tools/docs_pieces.py pieces target/site/docs --output target/pieces.json
+          python3 -B tools/docs_pieces.py pieces target/site/docs --site target/site --output target/pieces.json
           set +e
           python3 -B tools/docs_translate.py --pieces target/pieces.json --locales target/locales \
             --state target/locales/state.json --max-items 60000 --max-usd 5
@@ -136,7 +136,7 @@ jobs:
         run: |
           [ -d target/site/docs ] || exit 0
           langs=$(python3 -B tools/docs_pieces.py languages)
-          python3 -B tools/docs_pieces.py apply target/site/docs --locales target/locales --langs "$langs" --output target/i18n/docs --english --report target/i18n/missing.json
+          python3 -B tools/docs_pieces.py apply target/site/docs --locales target/locales --langs "$langs" --output target/i18n/docs --english --report target/i18n/missing.json --site target/site --site-output target/i18n/site
           version="${GITHUB_REF_NAME#v}"
           if [ -d "target/site/docs/$version" ]; then
             python3 -B tools/docs_pieces.py apply "target/site/docs/$version" --locales target/locales --langs "$langs" --output "target/i18n/docs/$version" --english --report "target/i18n/missing-$version.json"
