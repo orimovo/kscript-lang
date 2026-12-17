@@ -5,7 +5,12 @@ name: Catalogue compatibility
 # - main: a catalogue built from kscript-libraries main
 # A failure opens or updates one issue and blocks a release, not a PR.
 # When newest passes and is newer than the pin, a PR raises catalogue.json.
+# The ecosystem job also runs on every push to main and nightly, never on PRs:
+# it runs every kscript-libraries test and example against this compiler and
+# names each broken package, the failing check and its first diagnostic code.
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -27,6 +32,7 @@ concurrency:
 
 jobs:
   sources:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -107,7 +113,7 @@ jobs:
 
   report:
     needs: [sources, test]
-    if: always() && github.event_name != 'workflow_call' && !inputs.pinned-only
+    if: always() && github.event_name != 'workflow_call' && github.event_name != 'push' && !inputs.pinned-only
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -173,3 +179,80 @@ jobs:
           git push origin "HEAD:refs/heads/$branch"
           gh pr create --base main --head "$branch" --title "Raise the library catalogue to $NEWEST" \
             --body "The compatibility job passed against $NEWEST. This changes only catalogue.json (tag and SHA-256)."
+
+  # Every libraries test and example against this compiler, run to the end so
+  # the report is complete. Push: ubuntu only. Nightly and manual: all three.
+  ecosystem:
+    if: inputs.ref == '' && !inputs.pinned-only
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2022"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orimovo/kscript-libraries
+          ref: main
+          path: target/libraries-main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build a catalogue from libraries main for this compiler
+        run: |
+          set -euo pipefail
+          py=python3; if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          tools=target/libraries-main/tools
+          compiler=$($py -B tools/cut_release.py --current)
+          $py -B "$tools/builds.py" ide --output "$RUNNER_TEMP/editor"
+          $py -B "$tools/catalog.py" --editor "$RUNNER_TEMP/editor/kscript-ide.vsix" \
+            --compiler "$compiler" --output "$RUNNER_TEMP/catalog"
+          cp "$RUNNER_TEMP/catalog/kscript-libraries-v1.json" "$RUNNER_TEMP/catalog/kscript-ide.vsix" target/
+      - name: Build the host from this commit
+        run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
+      - name: Build the native service the libraries test against
+        if: runner.os == 'Linux'
+        env:
+          RUSTUP_TOOLCHAIN: 1.91.1
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
+      - name: Start a private PostgreSQL on a Unix socket
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          export PATH="$(pg_config --bindir):$PATH"
+          dir="$RUNNER_TEMP/pg"
+          mkdir -p "$dir"
+          initdb --auth-local=trust --auth-host=reject -D "$dir/data"
+          pg_ctl -D "$dir/data" -o "-k $dir -h ''" -l "$dir/log" -w start
+          createdb -h "$dir" kscript_test
+          socket=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$dir")
+          echo "ECOSYSTEM_POSTGRES=postgresql://$(id -un)@$socket/kscript_test?sslmode=disable" >> "$GITHUB_ENV"
+          echo "PATH=$PATH" >> "$GITHUB_ENV"
+      - name: Run every library test and example
+        run: |
+          set -euo pipefail
+          py=python3; ext=""; if [[ "$RUNNER_OS" == Windows ]]; then py=python; ext=.exe; fi
+          args=(--libraries target/libraries-main --kscript "target/release/kscript$ext"
+                --catalog "$KSCRIPT_CATALOG" --output target/ecosystem --platform "$RUNNER_OS")
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            args+=(--service target/native/release/kscript-services --postgres "$ECOSYSTEM_POSTGRES")
+          fi
+          $py -B tools/ecosystem.py run "${args[@]}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: ecosystem-${{ runner.os }}
+          path: target/ecosystem
+          if-no-files-found: ignore
