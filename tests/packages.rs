@@ -460,3 +460,58 @@ fn concurrent_refreshes_leave_one_valid_lock() {
         .count();
     assert_eq!(leftovers, 0);
 }
+
+// A package that moves or is replaced under the same name is a change
+// underneath the developer, even when it comes with a manifest edit.
+#[test]
+fn a_moved_or_replaced_package_is_never_refreshed() {
+    let project = Project::new();
+    project.lock();
+    let path = project.0.join("kscript.lock");
+    let lock = fs::read_to_string(&path).unwrap();
+    let copy = |from: &str, to: &str| {
+        fs::create_dir_all(project.0.join(to)).unwrap();
+        for name in ["kscript.json", "index.kscript", "helper.kscript"] {
+            if let Ok(text) = fs::read_to_string(project.0.join(from).join(name)) {
+                fs::write(project.0.join(to).join(name), text).unwrap();
+            }
+        }
+    };
+    copy("shop/vendor", "shop/vendor2");
+    fs::write(
+        project.0.join("shop/vendor2/helper.kscript"),
+        "export fn value() => 666",
+    )
+    .unwrap();
+    let manifest = project.0.join("shop/kscript.json");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        text.replace("\"path\":\"vendor\"", "\"path\":\"vendor2\""),
+    )
+    .unwrap();
+    let out = plain(&project, &[]);
+    assert_eq!(code(&out).as_deref(), Some("KS_LOCK_DRIFT"), "{out:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+}
+
+// A stub, minified or mismatched lock is not a review, so it is never refreshed.
+#[test]
+fn stub_and_reformatted_locks_are_not_refreshed() {
+    let project = Project::new();
+    unused_package(&project);
+    let data = project.lock();
+    let path = project.0.join("kscript.lock");
+    fs::write(
+        project.0.join("long.kscript"),
+        "import \"acme/unused\" as unused",
+    )
+    .unwrap();
+    let stub = json!({"schemaVersion":1,"entry":data["entry"],"files":{}}).to_string() + "\n";
+    for text in [stub, data.to_string(), format!("{data:#}")] {
+        fs::write(&path, &text).unwrap();
+        let out = plain(&project, &[]);
+        assert_eq!(code(&out).as_deref(), Some("KS_LOCK_DRIFT"), "{text}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+}

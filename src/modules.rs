@@ -3777,14 +3777,19 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
     } else {
         "kscript.lock"
     });
-    let stored: Value =
-        serde_json::from_str(&read(&path, &mut (4 * 1024 * 1024))?).map_err(|_| e.clone())?;
-    // Only a lock this tool wrote is refreshed. Anything else is not a review.
-    if stored["schemaVersion"] != 1 || !stored["files"].is_object() || !stored["entry"].is_string()
+    let raw = read(&path, &mut (4 * 1024 * 1024))?;
+    let stored: Value = serde_json::from_str(&raw).map_err(|_| e.clone())?;
+    let (fresh, _) = lock_data(modules)?;
+    // Only a canonical lock this tool wrote, with its entry listed, is
+    // refreshed. A stub, a minified copy or a foreign file is not a review.
+    let entry = fresh["entry"].as_str().unwrap_or_default();
+    if stored["schemaVersion"] != 1
+        || stored["entry"] != fresh["entry"]
+        || stored["files"].get(entry).is_none()
+        || serde_json::to_string_pretty(&stored).unwrap() + "\n" != raw
     {
         return found;
     }
-    let (fresh, _) = lock_data(modules)?;
     let pinned = |v: &Value| {
         let m = &v["manifest"];
         json!([
@@ -3798,15 +3803,33 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
     let empty = serde_json::Map::new();
     let old = stored["files"].as_object().unwrap_or(&empty);
     let new = fresh["files"].as_object().unwrap_or(&empty);
-    // Same file, same package, different bytes: the signal to stop.
-    if let Some(path) = new
+    // A package that is still present must keep its identity: the same files
+    // at the same paths with the same digests. Moving it or changing a byte is
+    // a change underneath the developer, not an edit by them.
+    let identity = |files: &serde_json::Map<String, Value>| {
+        let mut by_name: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+        for (path, file) in files.iter().filter(|(_, f)| f.get("sha256").is_some()) {
+            if let Some(name) = file["manifest"]["name"].as_str() {
+                by_name
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(path.clone(), pinned(file));
+            }
+        }
+        by_name
+    };
+    let (before_ids, after_ids) = (identity(old), identity(new));
+    if let Some((name, files)) = after_ids
         .iter()
-        .find(|(p, v)| {
-            v.get("sha256").is_some() && old.get(*p).is_some_and(|o| pinned(o) != pinned(v))
-        })
-        .map(|(p, _)| p)
+        .find(|(name, files)| before_ids.get(*name).is_some_and(|b| b != *files))
     {
-        return Err(drift("lock", "", &fresh, Some(path)));
+        let blocked = files.keys().next().map_or(name.as_str(), String::as_str);
+        let filename = if modules[0].dev {
+            "kscript.dev.lock"
+        } else {
+            "kscript.lock"
+        };
+        return Err(drift(filename, "", &fresh, Some(blocked)));
     }
     let names = |files: &serde_json::Map<String, Value>| -> BTreeSet<String> {
         files
