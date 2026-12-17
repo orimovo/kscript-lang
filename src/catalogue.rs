@@ -12,7 +12,92 @@ fn invalid() -> Value {
     )
 }
 
-pub(crate) struct Catalogue(Value);
+const INDEX: &str = "kscript-registry-v1.json";
+const SIGNATURE: &str = "kscript-registry-v1.sig";
+const REGISTRY: &str = "orimovo/kscript-libraries";
+/// The release build fixes the publisher's Ed25519 key. A build without one
+/// accepts an unsigned catalogue, as every release before signing did.
+/// An empty value, as Actions passes for an unset variable, means no key.
+const PUBLISHER: Option<&str> = match option_env!("KSCRIPT_CATALOGUE_PUBLIC_KEY") {
+    Some(key) if !key.is_empty() => Some(key),
+    _ => None,
+};
+
+fn unsigned() -> Value {
+    crate::diagnostic(
+        "KS_CATALOG_SIGNATURE",
+        "Reinstall a KScript library release signed by its publisher",
+    )
+}
+
+// Read the signed index and signature beside the catalogue. Links, other
+// file types and oversized files are refused like the catalogue itself.
+fn signed_tag(catalogue: &[u8], path: &std::path::Path, key: &str) -> Result<String> {
+    let sibling = |name: &str, limit: u64| {
+        let file = path.with_file_name(name);
+        fs::symlink_metadata(&file)
+            .ok()
+            .filter(|m| m.is_file() && (1..=limit).contains(&m.len()))
+            .and_then(|_| fs::read(file).ok())
+            .ok_or_else(unsigned)
+    };
+    verify_signed(
+        catalogue,
+        &sibling(INDEX, 16384)?,
+        &sibling(SIGNATURE, 64)?,
+        key,
+    )
+}
+
+/// Check a publisher signature over the release index, then the catalogue
+/// digest it lists. Returns the signed `catalog/N.M` tag.
+pub(crate) fn verify_signed(
+    catalogue: &[u8],
+    index: &[u8],
+    signature: &[u8],
+    key: &str,
+) -> Result<String> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    use sha2::{Digest, Sha256};
+    let mut bytes = [0u8; 32];
+    if key.len() != 64 || !key.is_ascii() {
+        return Err(unsigned());
+    }
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&key[2 * i..2 * i + 2], 16).map_err(|_| unsigned())?;
+    }
+    let publisher = VerifyingKey::from_bytes(&bytes)
+        .ok()
+        .filter(|k| !k.is_weak())
+        .ok_or_else(unsigned)?;
+    let signature = Signature::from_slice(signature).map_err(|_| unsigned())?;
+    publisher
+        .verify_strict(index, &signature)
+        .map_err(|_| unsigned())?;
+    let data: Value = serde_json::from_slice(index).map_err(|_| unsigned())?;
+    let tag = data["tag"].as_str().filter(|t| tag_number(t).is_some());
+    if data.as_object().is_none_or(|o| o.len() != 5)
+        || data["schemaVersion"] != 1
+        || data["registry"] != REGISTRY
+        || !matches!(data["channel"].as_str(), Some("stable" | "prerelease"))
+        || data["sha256"][FILE] != format!("{:x}", Sha256::digest(catalogue))
+    {
+        return Err(unsigned());
+    }
+    tag.map(str::to_owned).ok_or_else(unsigned)
+}
+
+/// `catalog/RUN.ATTEMPT` without leading zeros, as kscript-libraries tags it.
+pub(crate) fn tag_number(tag: &str) -> Option<(u64, u64)> {
+    let (run, attempt) = tag.strip_prefix("catalog/")?.split_once('.')?;
+    let pair = (run.parse().ok()?, attempt.parse().ok()?);
+    (pair.0 > 0 && pair.1 > 0 && format!("catalog/{}.{}", pair.0, pair.1) == tag).then_some(pair)
+}
+
+pub(crate) struct Catalogue(
+    Value,
+    #[cfg_attr(not(feature = "ide"), allow(dead_code))] Option<String>,
+);
 
 impl Catalogue {
     pub(crate) fn load() -> Result<Self> {
@@ -34,12 +119,22 @@ impl Catalogue {
         {
             return Err(invalid());
         }
-        let data: Value = serde_json::from_slice(&fs::read(&path).map_err(|_| invalid())?)
-            .map_err(|_| invalid())?;
+        let bytes = fs::read(&path).map_err(|_| invalid())?;
+        let tag = match PUBLISHER {
+            Some(key) => Some(signed_tag(&bytes, &path, key)?),
+            None => None,
+        };
+        let data: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         if data["schemaVersion"] != 1 || !data["files"].is_object() {
             return Err(invalid());
         }
-        Ok(Self(data))
+        Ok(Self(data, tag))
+    }
+
+    /// The verified `catalog/N.M` tag when this build requires signatures.
+    #[cfg(feature = "ide")]
+    pub(crate) fn signed(&self) -> Option<&str> {
+        self.1.as_deref()
     }
 
     pub(crate) fn file(&self, key: &str) -> Result<&str> {
@@ -155,5 +250,164 @@ impl Catalogue {
                 .map_err(|_| invalid())?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use sha2::{Digest, Sha256};
+
+    // A throwaway test key. Never a release key.
+    const SEED: [u8; 32] = [7; 32];
+    const CATALOGUE: &[u8] = br#"{"schemaVersion":1,"files":{}}"#;
+
+    fn key_hex(key: &SigningKey) -> String {
+        key.verifying_key()
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn index(tag: &str, catalogue: &[u8]) -> Vec<u8> {
+        json!({"schemaVersion":1,"registry":REGISTRY,"channel":"prerelease","tag":tag,
+            "sha256":{FILE: format!("{:x}", Sha256::digest(catalogue))}})
+        .to_string()
+        .into_bytes()
+    }
+
+    fn code(result: Result<String>) -> Value {
+        result.unwrap_err()["code"].clone()
+    }
+
+    #[test]
+    fn accepts_only_an_intact_index_signed_by_the_pinned_key() {
+        let key = SigningKey::from_bytes(&SEED);
+        let pin = key_hex(&key);
+        let signed = index("catalog/45.1", CATALOGUE);
+        let signature = key.sign(&signed).to_bytes();
+        assert_eq!(
+            verify_signed(CATALOGUE, &signed, &signature, &pin).unwrap(),
+            "catalog/45.1"
+        );
+
+        let failures = [
+            // Digest mismatch: a different catalogue under a valid signature.
+            verify_signed(
+                br#"{"schemaVersion":1,"files":{"x":""}}"#,
+                &signed,
+                &signature,
+                &pin,
+            ),
+            // Tampered tag: the index no longer matches its signature.
+            verify_signed(
+                CATALOGUE,
+                &index("catalog/46.1", CATALOGUE),
+                &signature,
+                &pin,
+            ),
+            // Missing, truncated or foreign signatures.
+            verify_signed(CATALOGUE, &signed, &[], &pin),
+            verify_signed(CATALOGUE, &signed, &signature[..63], &pin),
+            verify_signed(CATALOGUE, &signed, &[0; 64], &pin),
+            verify_signed(
+                CATALOGUE,
+                &signed,
+                &signature,
+                &key_hex(&SigningKey::from_bytes(&[8; 32])),
+            ),
+            // Malformed or weak pins.
+            verify_signed(CATALOGUE, &signed, &signature, "zz"),
+            verify_signed(CATALOGUE, &signed, &signature, &"0".repeat(64)),
+            verify_signed(
+                CATALOGUE,
+                &signed,
+                &signature,
+                &format!("{}€", "0".repeat(61)),
+            ),
+        ];
+        for result in failures {
+            assert_eq!(code(result), "KS_CATALOG_SIGNATURE");
+        }
+    }
+
+    #[test]
+    fn rejects_signed_documents_outside_the_schema() {
+        let key = SigningKey::from_bytes(&SEED);
+        let pin = key_hex(&key);
+        let good: Value = serde_json::from_slice(&index("catalog/2.1", CATALOGUE)).unwrap();
+        let mut cases = Vec::new();
+        for tag in [
+            "catalog/01.1",
+            "catalog/0.1",
+            "catalog/2",
+            "v2.1",
+            "catalog/2.1.1",
+        ] {
+            let mut doc = good.clone();
+            doc["tag"] = json!(tag);
+            cases.push(doc);
+        }
+        for (field, value) in [
+            ("registry", json!("someone/else")),
+            ("channel", json!("nightly")),
+            ("schemaVersion", json!(2)),
+            ("extra", json!(true)),
+        ] {
+            let mut doc = good.clone();
+            doc[field] = value;
+            cases.push(doc);
+        }
+        for doc in cases {
+            let bytes = doc.to_string().into_bytes();
+            let signature = key.sign(&bytes).to_bytes();
+            assert_eq!(
+                code(verify_signed(CATALOGUE, &bytes, &signature, &pin)),
+                "KS_CATALOG_SIGNATURE",
+                "{doc}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_or_linked_sibling_signature_fails() {
+        let key = SigningKey::from_bytes(&SEED);
+        let pin = key_hex(&key);
+        let dir = std::env::temp_dir().join(format!("ks-signed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        fs::write(&path, CATALOGUE).unwrap();
+        assert_eq!(
+            code(signed_tag(CATALOGUE, &path, &pin)),
+            "KS_CATALOG_SIGNATURE"
+        );
+        let signed = index("catalog/3.1", CATALOGUE);
+        fs::write(dir.join(INDEX), &signed).unwrap();
+        assert_eq!(
+            code(signed_tag(CATALOGUE, &path, &pin)),
+            "KS_CATALOG_SIGNATURE"
+        );
+        fs::write(dir.join(SIGNATURE), key.sign(&signed).to_bytes()).unwrap();
+        assert_eq!(signed_tag(CATALOGUE, &path, &pin).unwrap(), "catalog/3.1");
+        #[cfg(unix)]
+        {
+            let real = dir.join("real.sig");
+            fs::rename(dir.join(SIGNATURE), &real).unwrap();
+            std::os::unix::fs::symlink(&real, dir.join(SIGNATURE)).unwrap();
+            assert_eq!(
+                code(signed_tag(CATALOGUE, &path, &pin)),
+                "KS_CATALOG_SIGNATURE"
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tags_order_by_run_then_attempt() {
+        assert!(tag_number("catalog/10.1") > tag_number("catalog/9.3"));
+        assert!(tag_number("catalog/9.2") > tag_number("catalog/9.1"));
+        assert_eq!(tag_number("catalog/09.1"), None);
     }
 }

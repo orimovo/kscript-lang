@@ -18,12 +18,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  catalog:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - uses: orimovo/kscript-libraries/.github/actions/catalog@f8dea3ce67daff04f78d289ac067384fb37d5ff0
-
   quick:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -52,8 +46,8 @@ jobs:
       - run: python3 -B -m unittest discover -s benchmarks/build -p test_compare.py
 
   frontend:
-    needs: catalog
     env:
+      # The release named by catalogue.json, verified by tag and SHA-256.
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
     strategy:
@@ -67,16 +61,23 @@ jobs:
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: library-catalog
-          path: target
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - name: Build the offline fixture catalogue
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fixture --output target/fixture-catalogue
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --locked
-      - run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test agents --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test package_authority --test service_workers --test cli --test typed_blocks --test block_editor --test handler_params
+      - name: Run the catalogue tests offline with the fixture
+        shell: bash
+        env:
+          KSCRIPT_CATALOG: ${{ github.workspace }}/target/fixture-catalogue/kscript-libraries-v1.json
+        run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug
+      - env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+        run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test agents --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test package_authority --test service_workers --test cli --test typed_blocks --test block_editor --test handler_params
       - run: cargo test --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json

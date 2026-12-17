@@ -58,6 +58,7 @@ impl Drop for Project {
 
 #[test]
 fn only_the_reviewed_adapter_can_call_host_process() {
+    support::needs_released_catalogue!();
     let project = Project::new();
     if !cfg!(feature = "host") {
         project.check_error("KS_CALL");
@@ -74,6 +75,7 @@ fn only_the_reviewed_adapter_can_call_host_process() {
 #[cfg(feature = "host")]
 #[test]
 fn argument_types_and_transitive_access_are_checked_before_execution() {
+    support::needs_released_catalogue!();
     let project = Project::new();
     for args in [r#""one string""#, r#"["text", 42]"#] {
         project.write(
@@ -96,6 +98,7 @@ fn argument_types_and_transitive_access_are_checked_before_execution() {
 #[cfg(feature = "host")]
 #[test]
 fn standalone_includes_the_runner_only_for_process_operations() {
+    support::needs_released_catalogue!();
     let project = Project::new();
     for needs_process in [true, false] {
         if !needs_process {
@@ -118,6 +121,7 @@ fn standalone_includes_the_runner_only_for_process_operations() {
 #[cfg(feature = "host")]
 #[test]
 fn locked_vm_and_standalone_run_only_the_granted_program_with_bounded_io() {
+    support::needs_released_catalogue!();
     use std::{
         env::consts::EXE_SUFFIX,
         thread,

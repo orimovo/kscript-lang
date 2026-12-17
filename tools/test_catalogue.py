@@ -1,0 +1,120 @@
+"""Tag-and-digest catalogue selection refuses every mismatch offline."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import catalogue as c  # noqa: E402
+
+TAG = "catalog/45.1"
+
+
+def release(tag=TAG, signed=False, index_tag=None):
+    editor = b"vsix"
+    data = {"schemaVersion": 1, "ideSha256": sha256(editor).hexdigest(), "files": {"a": "b"},
+            "artifacts": {"chrome": {"tag": tag}}}
+    payload = json.dumps(data).encode()
+    files = {c.CATALOG: payload, c.EDITOR: editor}
+    if signed:
+        index = {"schemaVersion": 1, "registry": c.REGISTRY, "channel": "stable", "tag": index_tag or tag,
+                 "sha256": {c.CATALOG: sha256(payload).hexdigest()}}
+        files[c.INDEX] = json.dumps(index).encode()
+        files[c.SIGNATURE] = bytes(64)
+    files["SHA256SUMS"] = "".join(
+        f"{sha256(v).hexdigest()}  {k}\n" for k, v in files.items()).encode()
+    return {"tag": tag, "sha256": sha256(payload).hexdigest()}, files
+
+
+class Response:
+    def __init__(self, data, url="https://github.com/x"):
+        self.data, self.url = data, url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self, limit):
+        return self.data[:limit]
+
+    def geturl(self):
+        return self.url
+
+
+class CatalogueTest(unittest.TestCase):
+    def test_accepts_the_pinned_release_signed_or_not(self):
+        for signed in (False, True):
+            pin, files = release(signed=signed)
+            self.assertEqual(set(c.verify(pin, files)) >= {c.CATALOG, c.EDITOR}, True)
+
+    def test_refuses_mismatches(self):
+        pin, files = release()
+        cases = {
+            "digest": ({**pin, "sha256": "0" * 64}, files),
+            "editor": (pin, {**files, c.EDITOR: b"other"}),
+            "sums": (pin, {**files, "SHA256SUMS": files["SHA256SUMS"].replace(b"  kscript-ide", b"  other")}),
+        }
+        moved, moved_files = release(tag="catalog/46.1")
+        cases["artifact tag"] = ({**moved, "tag": TAG}, moved_files)
+        spin, sfiles = release(signed=True, index_tag="catalog/46.1")
+        cases["tampered signed tag"] = (spin, sfiles)
+        spin, sfiles = release(signed=True)
+        cases["missing signature"] = (spin, {k: v for k, v in sfiles.items() if k != c.SIGNATURE})
+        cases["short signature"] = (spin, {**sfiles, c.SIGNATURE: bytes(63)})
+        for name, (p, f) in cases.items():
+            with self.subTest(name), self.assertRaises((ValueError, KeyError)):
+                c.verify(p, f)
+
+    def test_a_signing_build_refuses_an_unsigned_release(self):
+        pin, files = release()
+        with mock.patch.dict(os.environ, {"KSCRIPT_CATALOGUE_PUBLIC_KEY": "ab" * 32}):
+            with self.assertRaises(ValueError):
+                c.verify(pin, files)
+
+    def test_pins_only_move_forward(self):
+        old = {"tag": "catalog/45.1", "sha256": "a" * 64}
+        c.check_not_older({"tag": "catalog/45.2", "sha256": "b" * 64}, old)
+        c.check_not_older(old, old)
+        for new in ({"tag": "catalog/44.9", "sha256": "b" * 64}, {"tag": "catalog/45.1", "sha256": "b" * 64}):
+            with self.assertRaises(ValueError):
+                c.check_not_older(new, old)
+
+    def test_pin_file_schema(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "catalogue.json"
+            for bad in ({"tag": "catalog/01.1", "sha256": "a" * 64}, {"tag": TAG, "sha256": "A" * 64},
+                        {"tag": TAG, "sha256": "a" * 64, "ref": "main"}, {"tag": "main", "sha256": "a" * 64}):
+                path.write_text(json.dumps(bad))
+                with self.subTest(bad), self.assertRaises(ValueError):
+                    c.load_pin(path)
+            c.write_pin(TAG, "a" * 64, path)
+            self.assertEqual(c.load_pin(path)["tag"], TAG)
+
+    def test_fetch_refuses_redirects_off_https_and_oversized_files(self):
+        pin, files = release()
+        with self.assertRaises(ValueError):
+            c.download(TAG, c.CATALOG, lambda *_a, **_k: Response(b"x", "http://evil"))
+        with self.assertRaises(ValueError):
+            c.download(TAG, c.SIGNATURE, lambda *_a, **_k: Response(bytes(65)))
+
+        def opener(request, timeout):
+            return Response(files[request.full_url.rsplit("/", 1)[1]])
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / c.SIGNATURE).write_bytes(bytes(64))  # stale from an older signed pin
+            c.fetch(pin, out, opener)
+            self.assertFalse((out / c.SIGNATURE).exists())
+            self.assertEqual((out / c.CATALOG).read_bytes(), files[c.CATALOG])
+
+    def test_repository_pin_is_valid(self):
+        c.load_pin()
+
+
+if __name__ == "__main__":
+    unittest.main()

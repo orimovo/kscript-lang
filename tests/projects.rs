@@ -1,5 +1,6 @@
 #![cfg(feature = "host")]
 
+mod support;
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -48,6 +49,7 @@ fn invoke(cmd: &mut Command, error: Option<&str>) -> Value {
 
 #[test]
 fn developers_can_check_test_build_and_run_every_starter_offline() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("offline");
     for (kind, entry, cases, dependency) in [
         ("app", "main.kscript", 1, "models/user.kscript"),
@@ -277,12 +279,10 @@ fn invalid_catalogue_paths_fail_before_creating_a_project() {
 
 #[test]
 fn invalid_source_keeps_target_available_for_retry() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("retry");
     let root = temp.0.join("fixture");
-    let Some(source) = std::env::var_os("KSCRIPT_CATALOG") else {
-        return;
-    };
-    let mut data: Value = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+    let (_, mut data) = support::catalogue().unwrap();
     data["files"]["kscript-router/src/index.kscript"] = json!("fn broken(");
     let invalid = temp.0.join("broken.json");
     fs::write(&invalid, data.to_string()).unwrap();
@@ -298,6 +298,7 @@ fn invalid_source_keeps_target_available_for_retry() {
 
 #[test]
 fn generated_blocks_serve_and_register_without_implicit_permissions() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("blocks");
     let root = temp.0.join("api");
     invoke(
@@ -337,6 +338,7 @@ fn generated_blocks_serve_and_register_without_implicit_permissions() {
 #[cfg(feature = "ide")]
 #[test]
 fn named_environment_preserves_the_docker_plan_and_requires_a_grant() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("named");
     let mut plans = Vec::new();
     for named in [false, true] {
@@ -383,6 +385,7 @@ fn named_environment_preserves_the_docker_plan_and_requires_a_grant() {
 #[cfg(feature = "ide")]
 #[test]
 fn a_locked_default_site_serves_the_api_on_loopback() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("default-site");
     let root = temp.0.join("api");
     invoke(
@@ -413,6 +416,7 @@ fn executable(path: &Path, source: &str) {
 #[cfg(all(unix, feature = "ide"))]
 #[test]
 fn managed_steps_validate_before_effects_and_clean_up() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("steps");
     let root = &temp.0;
     let log = root.join("trace");
@@ -512,6 +516,7 @@ environment local(default) {
 #[cfg(all(unix, feature = "ide"))]
 #[test]
 fn managed_site_swaps_valid_edits_and_stops_once() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("reload");
     let root = temp.0.join("api");
     invoke(

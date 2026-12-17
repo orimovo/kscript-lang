@@ -1,0 +1,112 @@
+// Test fixture: Language Server Protocol 3.17 shapes for the data the host
+// computes. It is not the kscript-libraries package. The compatibility job
+// runs the real one against the same tests.
+fn ok(id: any, result: any): map => {jsonrpc: "2.0", id: id, result: result}
+
+fn capabilities(editor: bool, options: any): map {
+    let sync = {
+        positionEncoding: "utf-16",
+        textDocumentSync: {openClose: true, change: 2},
+        completionProvider: {triggerCharacters: [".", ">", "(", ","]}
+    }
+    if not editor {
+        return sync
+    }
+    let tokens = ["type", "interface", "enum", "function", "parameter", "variable", "property", "method", "keyword", "comment", "string", "number", "enumMember"]
+    let rich = sync->merge({
+        hoverProvider: true,
+        signatureHelpProvider: {triggerCharacters: ["(", ",", ":"], retriggerCharacters: [",", ":", " "]},
+        definitionProvider: true,
+        typeDefinitionProvider: true,
+        referencesProvider: true,
+        documentHighlightProvider: true,
+        documentSymbolProvider: true,
+        foldingRangeProvider: true,
+        renameProvider: {prepareProvider: true},
+        inlayHintProvider: true,
+        semanticTokensProvider: {legend: {tokenTypes: tokens, tokenModifiers: ["declaration"]}, full: true},
+        workspaceSymbolProvider: true,
+        workspace: {fileOperations: {willRename: {filters: [{scheme: "file", pattern: {glob: "**/*.kscript", matches: "file"}}]}}},
+        documentLinkProvider: {resolveProvider: false},
+        codeActionProvider: {codeActionKinds: ["quickfix", "refactor.rewrite"]},
+        documentFormattingProvider: options.format,
+        experimental: {kscriptFormatWithFences: options.format, kscriptDocs: true}
+    })
+    return options.codeLens ? rich->set("codeLensProvider", {resolveProvider: false}) : rich
+}
+
+// CompletionItemKind and SymbolKind numbers from the specification.
+fn completionKind(category: any): int => {method: 2, function: 3, variable: 6, parameter: 6, type: 7, interface: 8, property: 10, enum: 13, enumMember: 20, constant: 21}->get(category, 1)
+fn symbolKind(category: any): int => {function: 12, variable: 13, parameter: 13, constant: 14, type: 23, enum: 10, interface: 11, property: 7, enumMember: 22}->get(category, 13)
+
+fn completions(data: map, rich: bool): map {
+    fn item(entry: any): map {
+        let label = rich ? entry.label : entry
+        let base = rich ? entry->remove("category")->set("kind", completionKind(entry.category)) : {label: label}
+        return base->set("textEdit", {range: data.range, newText: label})
+    }
+    return {isIncomplete: data.incomplete, items: data.items->map(item)}
+}
+
+fn symbols(items: list): list {
+    fn symbol(item: any): map {
+        let base = item->remove("category")->set("kind", symbolKind(item.category))
+        return item->has("children") ? base->set("children", symbols(item.children)) : base
+    }
+    return items->map(symbol)
+}
+
+fn editor(method: string, data: any): any {
+    if method == "textDocument/formatting" {
+        return data == null ? [] : [data]
+    }
+    if method == "kscript/runExample" or method == "kscript/convertExample" {
+        return {error: "The isolated language server only inspects source."}
+    }
+    if data == null {
+        return null
+    }
+    let shaped = {
+        "textDocument/hover": fn() => {contents: {kind: "plaintext", value: data.text}, range: data.range},
+        "workspace/willRenameFiles": fn() => {changes: data},
+        "textDocument/rename": fn() => {changes: {}->set(data.uri, data.edits)},
+        "textDocument/documentSymbol": fn() => symbols(data),
+        "workspace/symbol": fn() => symbols(data),
+        "textDocument/semanticTokens/full": fn() => {data: data},
+        "kscript/blocks": fn() => {blocks: data},
+        "kscript/manifestOptions": fn() => {types: data->reduce({}, fn(all, name) => all->set(name, ["min", "max", "not"])), requiredPackages: {}},
+        "kscript/tests": fn() => {tests: data->map(fn(t) => {name: t.name, fullName: t.name, group: false, range: t.range, children: []})},
+        "textDocument/documentHighlight": fn() => data->map(fn(o) => {range: o.range, kind: o.write ? 3 : 2}),
+        "textDocument/inlayHint": fn() => data->map(fn(h) => {position: h.position, label: h.label, kind: h.category == "parameter" ? 2 : 1, paddingRight: h.category == "parameter"}),
+        "textDocument/codeAction": fn() => data.actions->map(fn(a) => {kind: a.kind, title: "Declare {a.name} with {a.newText}", edit: {changes: {}->set(data.uri, [{range: a.range, newText: a.newText}])}}),
+        "textDocument/codeLens": fn() => data.lenses->map(fn(l) => {range: l.range, command: {title: l.references.length == 1 ? "1 reference" : "{l.references.length} references", command: "kscript.showReferences", arguments: [data.uri, l.range.start, l.references]}})
+    }
+    let make = shaped->get(method)
+    return make == null ? data : make()
+}
+
+export fn reply(id: any, method: string, data: any): map {
+    if method == "initialize" or method == "initializeEditor" {
+        let rich = method == "initializeEditor"
+        return ok(id, {capabilities: capabilities(editor: rich, options: data), serverInfo: {name: "kscript", version: rich ? data.version : data}})
+    }
+    if method == "shutdown" {
+        return ok(id, null)
+    }
+    if method == "textDocument/publishDiagnostics" {
+        var all = data->get("issue") == null ? [] : [data.issue]
+        for extra in (data->get("issues") ?? [])->take(255) {
+            all = all->push(extra)
+        }
+        let diagnostics = all->map(fn(i) => i->set("severity", i->get("severity") == "warning" ? 2 : 1)->set("source", "kscript"))
+        let params = {uri: data.uri, diagnostics: diagnostics}
+        return {jsonrpc: "2.0", method: method, params: data.version == null ? params : params->set("version", data.version)}
+    }
+    if method == "textDocument/completion" or method == "editorCompletion" {
+        return ok(id, completions(data, method == "editorCompletion"))
+    }
+    if method->startsWith("textDocument/") or method->startsWith("kscript/") or method->startsWith("workspace/") {
+        return ok(id, editor(method, data))
+    }
+    return {jsonrpc: "2.0", id: id, error: data}
+}

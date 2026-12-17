@@ -656,7 +656,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(feature = "ide")]
     if args == ["--verify-libraries"] {
-        catalogue::Catalogue::load()?.verify()?;
+        let libraries = catalogue::Catalogue::load()?;
+        libraries.verify()?;
+        // Setup compares this tag with the installed one to refuse a rollback.
+        if let Some(tag) = libraries.signed() {
+            println!("{tag}");
+        }
         return Ok(ExitCode::SUCCESS);
     }
     let human = terminal::interactive(&args);

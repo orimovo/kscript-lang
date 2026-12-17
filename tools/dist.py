@@ -21,6 +21,9 @@ FORMATTER = "kscript-fmt" + EXE
 VSIX = "kscript-ide.vsix"
 CATALOG = ROOT / "target" / "kscript-libraries-v1.json"
 EXTENSION = ROOT / "target" / VSIX
+# A signed catalogue release adds its index and signature (tools/catalogue.py).
+INDEX = ROOT / "target" / "kscript-registry-v1.json"
+SIGNATURE = ROOT / "target" / "kscript-registry-v1.sig"
 MAX_BYTES = 32 * 1024 * 1024
 
 
@@ -36,7 +39,27 @@ def archive_name(production):
 
 
 def binaries(production):
-    return (CLI,) if production else (CLI, FORMATTER, VSIX, CATALOG.name)
+    if production:
+        return (CLI,)
+    check_release_catalogue()
+    signed = (INDEX.name, SIGNATURE.name) if signed_catalogue() else ()
+    return (CLI, FORMATTER, VSIX, CATALOG.name, *signed)
+
+
+def check_release_catalogue():
+    # The offline test fixture must never ship. tools/catalogue.py marks it.
+    if json.loads(CATALOG.read_bytes()).get("fixture") is not None:
+        raise ValueError("Refusing to package the test fixture catalogue")
+
+
+def signed_catalogue():
+    present = [path.is_file() and not path.is_symlink() for path in (INDEX, SIGNATURE)]
+    if any(present) and not all(present):
+        raise ValueError("Catalogue index and signature must be packaged together")
+    return all(present)
+
+
+DATA = {VSIX: EXTENSION, CATALOG.name: CATALOG, INDEX.name: INDEX, SIGNATURE.name: SIGNATURE}
 
 
 def unpack(data, stage, production):
@@ -53,7 +76,7 @@ def unpack(data, stage, production):
         for name in expected:
             path = stage / name
             path.write_bytes(archive.read(name))
-            path.chmod(0o644 if name in (VSIX, CATALOG.name) else 0o755)
+            path.chmod(0o644 if name in DATA else 0o755)
 
 
 def verify_profile(stage, production):
@@ -89,13 +112,13 @@ def package(bin_dir, production):
     buffer = BytesIO()
     with ZipFile(buffer, "w") as archive:
         for name in binaries(production):
-            path = {VSIX: EXTENSION, CATALOG.name: CATALOG}.get(name, bin_dir / name)
+            path = DATA.get(name, bin_dir / name)
             if path.is_symlink() or not path.is_file():
                 raise ValueError(f"Expected a regular executable at {path}")
             # Fixed order, timestamp and permissions across builders.
             entry = ZipInfo(name)
             entry.create_system = 3
-            entry.external_attr = (stat.S_IFREG | (0o644 if name in (VSIX, CATALOG.name) else 0o755)) << 16
+            entry.external_attr = (stat.S_IFREG | (0o644 if name in DATA else 0o755)) << 16
             archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED)
     data = buffer.getvalue()
     with tempfile.TemporaryDirectory() as temp:
@@ -115,6 +138,9 @@ def setup(bin_dir, dest, production, target=None):
         flags.extend(["--cfg", "production"])
     env = dict(os.environ, KSCRIPT_RELEASE_CATALOG=str(CATALOG), KSCRIPT_IDE_VSIX=str(EXTENSION), KSCRIPT_CLI=str((bin_dir / CLI).resolve()),
                KSCRIPT_FMT=str((bin_dir / FORMATTER).resolve()), KSCRIPT_VERSION=VERSION)
+    if not production and signed_catalogue():
+        flags.extend(["--cfg", "signed_catalogue"])
+        env.update(KSCRIPT_RELEASE_INDEX=str(INDEX), KSCRIPT_RELEASE_SIGNATURE=str(SIGNATURE))
     with tempfile.TemporaryDirectory() as directory:
         test = Path(directory) / ("verify" + EXE)
         subprocess.run([*flags, "--test", "-o", test], env=env, check=True)
