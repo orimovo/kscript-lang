@@ -127,7 +127,6 @@ fn explanation_checks_the_entire_graph_and_never_refreshes_the_lock() {
         (HELPER, "42", "43"),
         (MANIFEST, "1.2.3", "1.2.4"),
         ("last.kscript", "as shop", "as changed"),
-        ("main.kscript", "as beta", "as another"),
     ] {
         let file = project.0.join(name);
         let original = fs::read_to_string(&file).unwrap();
@@ -141,6 +140,136 @@ fn explanation_checks_the_entire_graph_and_never_refreshes_the_lock() {
     fs::write(&path, &tampered).unwrap();
     project.fails(WHY, "KS_LOCK_DRIFT");
     assert_eq!(fs::read_to_string(path).unwrap(), tampered);
+}
+
+// The lock pins the dependency review, not the app's own code: reformatting
+// or rewiring app files must not demand a new lock.
+#[test]
+fn app_file_edits_never_drift() {
+    let project = Project::new();
+    project.lock();
+    let path = project.0.join("kscript.lock");
+    let lock = fs::read_to_string(&path).unwrap();
+    let edit = |name: &str, before: &str, after: &str| {
+        let file = project.0.join(name);
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains(before));
+        fs::write(&file, text.replace(before, after)).unwrap();
+    };
+    edit("main.kscript", "as beta", "as another");
+    edit("long.kscript", "import", "\n\nimport");
+    edit(
+        "first.kscript",
+        "as shop",
+        "as shop\nexport fn local() => 1",
+    );
+    fs::write(project.0.join("extra.kscript"), "export fn more() => 2").unwrap();
+    edit(
+        "long.kscript",
+        "as first",
+        "as first\nimport \"./extra.kscript\" as extra",
+    );
+    project.invoke("tree", WHY, 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+    let data: Value = serde_json::from_str(&lock).unwrap();
+    for (name, file) in data["files"].as_object().unwrap() {
+        let package = file["manifest"]["name"] != "acme/app";
+        assert_eq!(file.get("sha256").is_some(), package, "{name}");
+    }
+    assert!(data["files"].get("long.kscript").is_none());
+}
+
+// Anything a dependency review covers still drifts after an app edit.
+#[test]
+fn new_packages_grants_and_package_sources_still_drift() {
+    let project = Project::new();
+    let write = |name: &str, data: &str| fs::write(project.0.join(name), data).unwrap();
+    fs::create_dir(project.0.join("unused")).unwrap();
+    write(
+        "unused/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/unused","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+    );
+    write("unused/index.kscript", "export fn one() => 1");
+    fs::create_dir(project.0.join("shop/extra")).unwrap();
+    write(
+        "shop/extra/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/extra","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+    );
+    write("shop/extra/index.kscript", "export fn one() => 1");
+    project.lock();
+    let path = project.0.join("kscript.lock");
+    let lock = fs::read_to_string(&path).unwrap();
+    let app = r#""acme/shop":{"path":"shop"}"#;
+    for (name, before, after) in [
+        // A new package imported from a non-entry app file.
+        (
+            "long.kscript",
+            "as first",
+            "as first\nimport \"acme/unused\" as unused",
+        ),
+        // A new grant (listen delegation) in the app manifest.
+        (
+            "kscript.json",
+            app,
+            r#""acme/shop":{"path":"shop","listen":true}"#,
+        ),
+        // A new transitive package behind an existing one.
+        (
+            "shop/kscript.json",
+            r#""path":"vendor"}"#,
+            r#""path":"vendor"},"acme/extra":{"path":"extra"}"#,
+        ),
+        // Tampered package sources, direct and vendored.
+        (
+            "shop/index.kscript",
+            "as rates",
+            "as rates\nexport fn x() => 1",
+        ),
+        (ENTRY, "helper.value()", "helper.value()"),
+        (HELPER, "42", "41"),
+    ] {
+        let file = project.0.join(name);
+        let original = fs::read_to_string(&file).unwrap();
+        assert!(original.contains(before), "{name}");
+        let changed = if before == after {
+            format!("{original}\n")
+        } else {
+            original.replace(before, after)
+        };
+        fs::write(&file, changed).unwrap();
+        project.fails(WHY, "KS_LOCK_DRIFT");
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+        fs::write(&file, original).unwrap();
+    }
+}
+
+// An app file can never claim a package file as its own, so a package source
+// cannot escape its digest by being imported with a relative path.
+#[test]
+fn package_files_cannot_be_imported_as_app_files() {
+    let project = Project::new();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("shop", project.0.join("linked")).unwrap();
+    for spec in [
+        "./shop/index.kscript",
+        "./shop/vendor/helper.kscript",
+        "./SHOP/index.kscript",
+        "./first.kscript/../shop/index.kscript",
+        "./linked/index.kscript",
+    ] {
+        fs::write(
+            project.0.join("long.kscript"),
+            format!("import \"{spec}\" as stolen"),
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .args(["lock", "main.kscript"])
+            .output()
+            .unwrap();
+        assert_ne!(out.status.code(), Some(0), "{spec}: {out:?}");
+        assert!(!project.0.join("kscript.lock").exists(), "{spec}");
+    }
 }
 
 #[cfg(unix)]

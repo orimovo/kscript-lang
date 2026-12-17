@@ -220,8 +220,12 @@ fn block_completion_uses_checked_signatures_and_named_values_only() {
     ] {
         assert_eq!(p.complete(source)["items"], expected, "{source}");
     }
+    // The application's own module is not pinned by the lock.
     p.put("badge.kscript", &format!("{BADGE}\n// changed"));
-    assert_eq!(p.complete("echo tag { ti▏")["items"], json!([]));
+    assert_eq!(
+        p.complete("echo tag { ti▏")["items"],
+        json!(["title: ", "times: "])
+    );
 }
 
 #[cfg(feature = "host")]
@@ -709,7 +713,8 @@ echo Local->check(false)"#;
         "guards.kscript",
         &policies.replace("=> verified", "=> false"),
     );
-    p.invoke("run", &["--locked"], "KS_LOCK_DRIFT");
+    // An edit to the application's own policy file needs no lock refresh.
+    p.invoke("check", &["--locked"], "");
     p.put(
         "guards.kscript",
         &policies.replace("export policy", "policy"),
@@ -1047,9 +1052,8 @@ echo routes("root") {
     );
     p.parity(source, "root+auth+local:/api/home");
     p.put("routes.kscript", &ROUTES.replace("+deny", "+changed"));
-    p.invoke("run", &["--locked"], "KS_LOCK_DRIFT");
-    p.invoke("build", &["--out", "stale", "--locked"], "KS_LOCK_DRIFT");
-    assert!(!p.0.join("stale").exists());
+    // The routes file is the application's own, so the edit needs no new lock.
+    p.invoke("check", &["--locked"], "");
 }
 
 // F9: an optional fail hook maps a catchable handler failure to a result.

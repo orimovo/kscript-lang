@@ -395,7 +395,7 @@ fn command(
                                 dev,
                                 plan.reload,
                                 &compiled,
-                                &modules[0].source,
+                                fingerprint(&modules),
                                 _graph,
                             )
                         })
@@ -1040,18 +1040,23 @@ fn main() -> ExitCode {
     }
 }
 
+/// Every source in the graph, so an edit to any app file reloads.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn fingerprint(graph: &[modules::Module]) -> String {
+    graph.iter().map(|m| modules::digest(&m.source)).collect()
+}
+
 #[cfg(all(feature = "host", feature = "ide"))]
 fn managed_site(
     path: &Path,
     dev: bool,
     reload: bool,
     initial: &compiler::Compiled,
-    entry: &str,
+    mut current: String,
     mut graph: Value,
 ) -> Result<String> {
     use modules::commands::Lifecycle;
     let mut replacement = None;
-    let mut current = entry.to_owned();
     let mut last = None;
     system::managed(Lifecycle::stopped, || {
         if reload
@@ -1062,11 +1067,11 @@ fn managed_site(
             last = Some(std::time::Instant::now());
             let update =
                 || -> Result<_> {
-                    let mut next = modules::load(path, dev)?;
-                    // The lock covers manifests, imports and dependencies. The entry
-                    // itself is deliberately editable without updating the lock.
+                    let next = modules::load(path, dev)?;
+                    // The lock covers manifests, package imports and package sources.
+                    // The app's own files are editable without updating the lock.
                     let lock = modules::lock(&next, false, true)?;
-                    if lock == graph && current == next[0].source {
+                    if lock == graph && current == fingerprint(&next) {
                         return Ok(None);
                     }
                     let candidate = compiler::compile(&next)?;
@@ -1076,7 +1081,7 @@ fn managed_site(
                     ) {
                         return Err(diagnostic("KS_SERVE", "Missing listener"));
                     }
-                    Ok(Some((candidate, next.remove(0).source, lock)))
+                    Ok(Some((candidate, fingerprint(&next), lock)))
                 };
             match update() {
                 Ok(Some((candidate, source, lock))) => {
