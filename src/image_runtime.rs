@@ -94,6 +94,9 @@ impl Input {
                 min: r.bound()?,
                 max: r.bound()?,
                 one_of: r.bool()?,
+                fold: u8::try_from(r.usize()?)
+                    .ok()
+                    .filter(|f| f & 6 != 6 && *f < 8)?,
                 numbers: r.list(Self::i64)?,
                 text: r.list(|r| Some(r.text()?.to_owned()))?,
                 variants: r.list(|r| Some(r.text()?.to_owned()))?,
@@ -108,7 +111,12 @@ impl Input {
                 name: r.text()?.to_owned(),
             })
         })?;
-        (self.0.is_empty() && !bodies.is_empty()).then_some(Program {
+        // A mapping flag needs a string base and normalised rule values.
+        let mapped = rules.iter().all(|r: &Rule| {
+            r.fold == 0
+                || r.base == "string" && r.text.iter().all(|t| refinement::fold(r.fold, t) == *t)
+        });
+        (mapped && self.0.is_empty() && !bodies.is_empty()).then_some(Program {
             bodies,
             strings,
             slots,

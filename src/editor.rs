@@ -13,6 +13,28 @@ use std::{
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
 // recover the enclosing declarations even while the user is still typing.
+/// At a rule position of `type T with [base] { … }`: the base and the rule
+/// names already given.
+fn rule_keys<'a>(tokens: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
+    let mut depth = 0;
+    let open = tokens.iter().rposition(|t| match *t {
+        "}" => {
+            depth += 1;
+            false
+        }
+        "{" if depth > 0 => {
+            depth -= 1;
+            false
+        }
+        "{" => true,
+        _ => false,
+    })?;
+    let [.., "with", "[", base, "]"] = &tokens[..open] else {
+        return None;
+    };
+    Some((base, tokens[open + 1..].to_vec()))
+}
+
 /// At a key position of `let x: T = { … }`, the annotated type and the keys
 /// already given at that depth.
 fn literal_keys<'a>(tokens: &[&'a str]) -> Option<(String, Vec<&'a str>)> {
@@ -1077,6 +1099,30 @@ pub(crate) fn complete_with(
     if let Some(names) = handler_parameters(s, start, end, &tokens, &project) {
         for name in names {
             offer(&name, ": ");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
+    // Rules of a `type … with [base] { }` declaration.
+    if let Some((base, used)) = rule_keys(&tokens)
+        && (matches!(tokens.last(), Some(&("{" | "," | ";")))
+            || prefix[..start]
+                .trim_end_matches([' ', '\t'])
+                .ends_with('\n'))
+    {
+        let flags = if base == "string" {
+            &["trim", "lower", "upper"][..]
+        } else {
+            &[]
+        };
+        for name in ["min", "max", "oneOf", "not"] {
+            if !used.contains(&name) && (name != "not" || !used.contains(&"oneOf")) {
+                offer(name, ": ");
+            }
+        }
+        for name in flags {
+            if !used.contains(name) {
+                offer(name, "");
+            }
         }
         return Ok(json!({"items":items,"start":start,"end":end}));
     }

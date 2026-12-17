@@ -303,11 +303,15 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     {
         return Err(err("KS_REFINEMENT", at, "Invalid bounds"));
     }
+    if decl.fold != 0 && base != "string" {
+        return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
+    }
     let mut rule = Rule {
         base,
         min: decl.min,
         max: decl.max,
         one_of: decl.one_of,
+        fold: decl.fold,
         text: vec![],
         numbers: vec![],
         variants: vec![],
@@ -337,7 +341,17 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         match value {
             Val::Int(n) => rule.numbers.push(n),
             Val::Handle(s) => rule.text.push(s.to_string()),
-            Val::Str(s) => rule.text.push(s.to_string()),
+            Val::Str(s) => {
+                // A literal the mapping would change could never match.
+                if decl.fold != 0 && crate::refinement::fold(decl.fold, &s) != *s {
+                    return Err(err(
+                        "KS_REFINEMENT",
+                        span(item),
+                        "Rule value is not normalised",
+                    ));
+                }
+                rule.text.push(s.to_string())
+            }
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }

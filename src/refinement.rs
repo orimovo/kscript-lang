@@ -15,6 +15,7 @@ pub struct Rule {
     pub min: Option<i64>,
     pub max: Option<i64>,
     pub one_of: bool,
+    pub fold: u8,
     pub numbers: Vec<i64>,
     pub text: Vec<String>,
     pub variants: Vec<String>,
@@ -23,6 +24,16 @@ pub struct Rule {
     pub optional: BTreeSet<String>,
     /// The declared name, reported as `expected` by a catchable boundary.
     pub name: String,
+}
+
+/// Mapping flags in fixed order: trim, then lower or upper.
+pub fn fold(flags: u8, text: &str) -> String {
+    let text = if flags & 1 != 0 { text.trim() } else { text };
+    match flags {
+        f if f & 2 != 0 => text.to_lowercase(),
+        f if f & 4 != 0 => text.to_uppercase(),
+        _ => text.to_owned(),
+    }
 }
 
 impl Rule {
@@ -93,6 +104,17 @@ impl Rule {
                 .map(|_| value)
                 .map_err(|_| "KS_ENUM".into());
         }
+        let value = match &value {
+            Val::Str(s) if self.fold != 0 => {
+                let mapped = fold(self.fold, s);
+                if mapped == **s {
+                    value
+                } else {
+                    Val::Str(mapped.into())
+                }
+            }
+            _ => value,
+        };
         let (n, listed) = match &value {
             Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
             Val::Str(s) => (
