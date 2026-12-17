@@ -310,10 +310,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         variants: vec![],
         fields: BTreeMap::new(),
     };
-    for (key, kind) in &decl.members {
+    for (i, (key, kind)) in decl.members.iter().enumerate() {
         if decl.base == "enum" {
             rule.variants.push(key.clone());
         } else {
+            let at = decl.spans.get(i).copied().unwrap_or(at);
             let field = cx.checked_type(owner, kind, at)?;
             rule.fields.insert(key.clone(), field);
         }
@@ -343,7 +344,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
 fn type_owner<'a>(graph: &[Module], owner: usize, kind: &'a str) -> Option<(usize, &'a str)> {
     let name = kind.trim_end_matches('?');
     match name.split_once('.') {
-        Some((alias, name)) => Some((*graph[owner].imports.get(alias)?, name)),
+        Some((alias, rest)) => match graph[owner].imports.get(alias) {
+            Some(&module) => Some((module, rest)),
+            // A block-declared `Book.Field` is a local dotted name.
+            None => Some((owner, name)),
+        },
         None => Some((owner, name)),
     }
 }
@@ -588,7 +593,12 @@ impl<'a> Context<'a> {
                     return Ok(None);
                 };
                 let Some(&module) = self.modules[owner].imports.get(alias) else {
-                    return Ok(None);
+                    // `Book.Field.title` names a block-declared enum member.
+                    return self.declared_member(
+                        self.lookup(owner, &format!("{alias}.{name}")),
+                        member,
+                        *at,
+                    );
                 };
                 let id = self.type_ids[module].get(name.as_str()).copied();
                 if id.is_some_and(|id| !self.declarations[id].export) {
@@ -602,6 +612,14 @@ impl<'a> Context<'a> {
             }
             _ => None,
         };
+        self.declared_member(id, member, *at)
+    }
+    fn declared_member(
+        &self,
+        id: Option<usize>,
+        member: &String,
+        at: usize,
+    ) -> Result<Option<usize>> {
         let Some(id) = id else { return Ok(None) };
         let rule = &self.program.rules[id];
         if rule.variants.is_empty() {
@@ -610,7 +628,7 @@ impl<'a> Context<'a> {
         if rule.variants.binary_search(member).is_err() {
             return Err(err(
                 "KS_ENUM",
-                (*at, at + member.len()),
+                (at, at + member.len()),
                 "Unknown enum member",
             ));
         }
@@ -2097,9 +2115,20 @@ impl Compiler<'_, '_> {
                             ),
                         ));
                     }
-                    Some(Extension::Export(_, owner, _)) => {
+                    Some(Extension::Export(_alias, owner, _)) => {
                         let id = self.cx.names[*owner][name.as_str()];
                         self.check_access(*owner, id, self.at)?;
+                        // The editor follows `->verb` to the library export,
+                        // for navigation and query SQL on hover (F11).
+                        #[cfg(feature = "lsp")]
+                        if let Some(types) = &mut self.expression_types
+                            && types.deferred.len() < 8192
+                            && _alias.len() + name.len() <= 512
+                        {
+                            types
+                                .deferred
+                                .insert(span(e), ((*_alias).into(), name.clone()));
+                        }
                         return self.bind_call(*owner, id, args, Some((&t, v)));
                     }
                     None => {}

@@ -440,7 +440,7 @@ impl Dependency {
             if !application
                 || (value["version"] != TOOL_VERSION
                     && !(matches!(id, "kscript/lsp" | "kscript/ide")
-                        && matches!(value["version"].as_str(), Some("0.2.0" | "0.3.0"))))
+                        && matches!(value["version"].as_str(), Some("0.2.0" | "0.3.0" | "0.3.1"))))
             {
                 return Err(manifest_error());
             }
@@ -1288,6 +1288,7 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
 pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     link_builders(graph)?;
     index::link(graph)?;
+    link_block_types(graph);
     let results: Vec<_> = graph
         .iter()
         .map(|module| {
@@ -1327,6 +1328,106 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A top-level `alias Book(...) { id: int }` whose library has a typed
+/// `field` hook also declares `interface Book` and `enum Book.Field` in its
+/// module. Only names and type spellings are copied. The compiler checks
+/// the types and the library never sees them as code.
+fn link_block_types(graph: &mut [Module]) {
+    let typed: Vec<bool> = graph
+        .iter()
+        .map(|m| {
+            m.stmts
+                .iter()
+                .any(|s| matches!(&s.kind, S::Fn(f) if f.typed_field()))
+        })
+        .collect();
+    for module in graph {
+        let imports = &module.imports;
+        let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
+        let mut at = 0;
+        while at < module.stmts.len() {
+            at += 1;
+            let Some([record, field]) = block_type(&module.stmts[at - 1], &typed) else {
+                continue;
+            };
+            // Insert after the block so diagnostics keep the file of its part.
+            module.stmts.insert(at, field);
+            module.stmts.insert(at, record);
+            for (first, _) in &mut module.part_starts {
+                if *first >= at {
+                    *first += 2;
+                }
+            }
+            at += 2;
+        }
+    }
+}
+
+/// The interface and field enum a typed named block declares. The editor
+/// shares this lowering.
+pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<[Stmt; 2]> {
+    use syntax::{E, Refinement};
+    let (export, name, value) = match &stmt.kind {
+        S::Bind {
+            mode, name, value, ..
+        } if mode == "let" => (false, name, value),
+        S::Fn(f) if f.export && f.params.is_empty() => match f.body.as_slice() {
+            [
+                Stmt {
+                    kind: S::Return(Some(value)),
+                    ..
+                },
+            ] => (true, &f.name, value),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let E::Scope(target, args, children) = &value.kind else {
+        return None;
+    };
+    let E::Name(alias) = &target.kind else {
+        return None;
+    };
+    if !name.starts_with(|c: char| c.is_ascii_uppercase())
+        || args.first().and_then(syntax::Arg::implicit_name) != Some(name)
+        || !typed(alias)
+    {
+        return None;
+    }
+    let mut record = Refinement {
+        export,
+        members: vec![],
+        name: name.clone(),
+        base: "interface".into(),
+        min: None,
+        max: None,
+        one_of: false,
+        choices: vec![],
+        spans: vec![],
+    };
+    for child in children {
+        if let Some((start, ty)) = &child.property
+            && !record.members.iter().any(|(key, _)| key == &child.name)
+        {
+            record.members.push((child.name.clone(), ty.clone()));
+            record.spans.push((*start, start + ty.len()));
+        }
+    }
+    if record.members.is_empty() {
+        return None;
+    }
+    let mut field = record.clone();
+    field.name += ".Field";
+    field.base = "enum".into();
+    field.spans.clear();
+    let stmt = |kind| Stmt {
+        start: value.start,
+        end: value.end,
+        kind,
+    };
+    Some([stmt(S::Type(record)), stmt(S::Type(field))])
 }
 
 /// A top-level named block whose library has the builder contract

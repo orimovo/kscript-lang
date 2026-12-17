@@ -915,3 +915,290 @@ echo routes("root") {
     p.invoke("build", &["--out", "stale", "--locked"], "KS_LOCK_DRIFT");
     assert!(!p.0.join("stale").exists());
 }
+
+// F9: an optional fail hook maps a catchable handler failure to a result.
+const FAILING: &str = r#"
+export fn fail(self: Menu, err: map): string => "failed " + err.type
+"#;
+
+#[test]
+fn fail_hook_maps_catchable_handler_failures_on_both_backends() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    p.parity(
+        r#"import './badge.kscript' as tag
+fn find(id: int): string? => id == 1 ? "one" : null
+fn missing(): string => find(2) ?? throw NotFound "No book 2"
+fn route(path: string): string => tag(active: path) {
+    page("found") { return find(1) ?? throw NotFound "No book 1" }
+    page("absent") {
+        let local = "kept"
+        return find(2) ?? throw NotFound "No book {local}"
+    }
+    page("text") { return "x"->toInt()->toString() }
+    page("named", missing)
+    page("caught") {
+        try { throw Forbidden "inner" } catch Forbidden { return "recovered" }
+    }
+}
+for path in ["found", "absent", "text", "named", "caught", "none"] { echo route(path) }
+echo route("absent") + "!""#,
+        "selected one\nfailed NotFound\nfailed Type\nfailed NotFound\nselected recovered\nabsent\nfailed NotFound!",
+    );
+}
+
+#[test]
+fn fail_hook_keeps_fatal_codes_fatal_and_is_optional() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    let zero = "import './badge.kscript' as tag\nfn zero(): int => 0\necho tag { page('home') { return (1 / zero())->toString() } }";
+    p.put("main.test.kscript", zero);
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked"], "KS_DIV_ZERO");
+    assert!(!p.standalone("zero").status.success());
+    // A failure raised by fail itself is not caught again.
+    p.put(
+        "badge.kscript",
+        &format!("{MENU}export fn fail(self: Menu, err: map): string => throw Again \"x\""),
+    );
+    p.put(
+        "main.test.kscript",
+        "import './badge.kscript' as tag\necho tag { page('home') { throw NotFound 'x' } }",
+    );
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked"], "KS_THROW");
+    // Without the hook the failure still escapes the block.
+    p.put("badge.kscript", MENU);
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked"], "KS_THROW");
+}
+
+#[test]
+fn fail_hook_signature_is_checked() {
+    let p = Project::new();
+    for hook in [
+        "export fn fail(self: Menu, err: string): string => err",
+        "export fn fail(self: Menu, err: map): int => 1",
+        "export fn fail(self: Menu, err: map, x: int): string => ''",
+        "export fn fail(self: Menu): string => ''",
+        "export fn fail(self: Menu, err: map?): string => ''",
+    ] {
+        p.put("badge.kscript", &format!("{MENU}{hook}"));
+        p.reject(
+            "import './badge.kscript' as tag\necho tag { page('a') { return 'a' } }",
+            "KS_SIGNATURE",
+            "page",
+        );
+    }
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    assert_eq!(p.complete("echo tag { fa▏")["items"], json!([]));
+    p.reject(
+        "import './badge.kscript' as tag\necho tag { fail() }",
+        "KS_SIGNATURE",
+        "fail",
+    );
+}
+
+#[test]
+fn fail_hook_guards_stay_balanced_on_both_backends() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    p.put(
+        "plain.kscript",
+        &MENU.replace("\"selected \" + value", "\"plain \" + value"),
+    );
+    p.parity(
+        r#"import './badge.kscript' as tag
+import './plain.kscript' as plain
+fn route(path: string): string => tag(active: path) {
+    page("early") {
+        for i in 0..3 { if i == 1 { return "loop" } }
+        return "never"
+    }
+    page("finally") { try { return "tried" } finally { echo "cleanup" } }
+    page("inner") { return plain { page("home") { throw Inner "x" } } }
+}
+fn after(): string {
+    let first = route("inner")
+    throw Later "y"
+}
+var count = 0
+for i in 0..200 { if route("early") == "selected loop" { count += 1 } }
+echo count
+echo route("finally")
+echo route("inner")
+echo after() catch => err.type
+echo (tag { page("home") { return plain { page("home") { throw Deep "z" } } } }) catch => err.type"#,
+        "200\ncleanup\nselected tried\nfailed Inner\nLater\nfailed Deep",
+    );
+    // A failure raised by fail reaches an outer catch with its own type.
+    fs::remove_file(p.0.join(format!("contract{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    p.put(
+        "badge.kscript",
+        &format!("{MENU}export fn fail(self: Menu, err: map): string => throw Again \"x\""),
+    );
+    p.parity(
+        "import './badge.kscript' as tag\necho (tag { page('home') { throw NotFound 'x' } }) catch => err.type",
+        "Again",
+    );
+}
+
+const ORM: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Model { table: string, columns: map }
+export fn block(name: string, table: string = ""): Model => {table: table == "" ? name : table, columns: {}}
+export fn field(self: Model, name: string, type: FieldType): Model {
+    if self.columns->has(name) => throw SchemaError "Duplicate column {name}"
+    return {table: self.table, columns: self.columns->set(name, type)}
+}
+"#;
+
+const BOOK: &str = r#"import "./orm.kscript" as model
+type Title with [string] { max: 20 }
+enum Shelf { top, bottom }
+model Book(table: "books") {
+    id: int,
+    owner: string?,
+    title: Title,
+    shelf: Shelf = Shelf.top,
+    days: int = 0
+}
+"#;
+
+#[test]
+fn a_typed_field_block_declares_a_record_type_and_a_field_enum() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    let columns = |name: &str| format!("echo Book.columns[\"{name}\"]\n");
+    let source = format!(
+        "{BOOK}fn label(book: Book): string => \"{{book.title}}:{{book.days}}\"
+fn column(c: Book.Field): string => c
+let b: Book = {{id: 1, owner: null, title: \"Dune\", shelf: Shelf.top, days: 3}}
+echo label(b)
+echo column(title) + \" \" + Book.Field.days
+echo Book.table
+{}{}{}{}",
+        columns("id"),
+        columns("owner"),
+        columns("title"),
+        columns("shelf"),
+    );
+    p.parity(
+        &source,
+        "Dune:3\ntitle days\nbooks\n{default: null, name: int, nullable: false, refinement: null}\n{default: null, name: string, nullable: true, refinement: null}\n{default: null, name: string, nullable: false, refinement: Title}\n{default: top, name: string, nullable: false, refinement: Shelf}",
+    );
+    let described = p.invoke("describe", &[], "");
+    let types = described["types"].as_array().unwrap();
+    let book = types.iter().find(|t| t["name"] == "Book").unwrap();
+    assert_eq!(book["kind"], "interface");
+    assert_eq!(
+        book["fields"],
+        json!({"id": "int", "owner": "string?", "title": "Title", "shelf": "Shelf", "days": "int"})
+    );
+    let field = types.iter().find(|t| t["name"] == "Book.Field").unwrap();
+    assert_eq!(
+        field["members"],
+        json!(["id", "owner", "title", "shelf", "days"])
+    );
+    for (source, expected) in [
+        ("let b: Bo▏", json!(["Book", "Book.Field"])),
+        (
+            "fn f(c: Book.Field): string => c\necho f(ti▏",
+            json!(["title"]),
+        ),
+    ] {
+        let source = source.replace("▏", "");
+        p.put("main.test.kscript", &format!("{BOOK}{source}"));
+        let answer = p.invoke("complete", &[&(BOOK.len() + source.len()).to_string()], "");
+        assert_eq!(answer["items"], expected, "{source}");
+    }
+}
+
+#[test]
+fn block_declared_type_errors_point_at_the_field() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    let header = "import './orm.kscript' as model\ntype Title with [string] { max: 3 }\n// é\n";
+    for (body, code, offending) in [
+        (
+            "model Book { id: int, title: Missing }",
+            "KS_TYPE",
+            "Missing",
+        ),
+        ("model Book { id: int, id: string }", "KS_DUPLICATE", "id"),
+        ("model Book { id: int = \"x\" }", "KS_TYPE", "\"x\""),
+        (
+            "model Book { title: Title = \"long\" }",
+            "KS_REFINEMENT",
+            "\"long\"",
+        ),
+        ("model Book { id: int = 1 + 2 }", "KS_CONST", "1 + 2"),
+        ("model Book { id: int = null }", "KS_CONST", "null"),
+        (
+            "model Book { id: int }\nlet b: Book = {id: \"x\"}",
+            "KS_TYPE",
+            "\"x\"",
+        ),
+        (
+            "model Book { id: int }\necho Book.Field.nope",
+            "KS_ENUM",
+            "nope",
+        ),
+        (
+            "model Book { id: int }\nfn f(c: Book.Field): string => c\necho f(nope)",
+            "KS_NAME",
+            "nope",
+        ),
+        (
+            "interface Book { id: int }\nmodel Book { id: int }",
+            "KS_DUPLICATE",
+            "model Book { id: int }",
+        ),
+    ] {
+        p.reject(&format!("{header}{body}"), code, offending);
+    }
+    // The old type-word contract still takes no default.
+    p.put("model.kscript", MODEL);
+    p.reject(
+        "import './model.kscript' as model\nmodel User { username: handle = 1, fn onLazyLoad() { return 'x' } }",
+        "KS_SIGNATURE",
+        "1",
+    );
+}
+
+#[test]
+fn lowercase_or_nested_typed_blocks_declare_no_type() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    p.parity(
+        "import './orm.kscript' as model\nmodel book { id: int? = null }\nfn make(): string {\n    model Inner { id: int }\n    return Inner.table\n}\necho book.columns[\"id\"]\necho make()",
+        "{default: null, name: int, nullable: true, refinement: null}\nInner",
+    );
+    p.reject(
+        "import './orm.kscript' as model\nmodel book { id: int }\nlet b: book = {id: 1}",
+        "KS_TYPE",
+        "let b: book = {id: 1}",
+    );
+}
+
+#[test]
+fn a_typed_block_takes_at_most_256_fields() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    let fields = |n: usize| {
+        (0..n)
+            .map(|i| format!("f{i}: int"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let source = |n| {
+        format!(
+            "import './orm.kscript' as model\nmodel Big {{ {} }}",
+            fields(n)
+        )
+    };
+    p.put("main.test.kscript", &source(256));
+    p.invoke("check", &[], "");
+    p.put("main.test.kscript", &source(257));
+    p.invoke("check", &[], "KS_SYNTAX");
+}
