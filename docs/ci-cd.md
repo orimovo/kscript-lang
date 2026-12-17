@@ -25,6 +25,7 @@ For deployments use isolated build directories. Select with `kscript lib get --o
 | PR and main CI, offline | Stand-in packages each test builds for itself with [`Catalogue` and `stand_in`](../tests/support/builder.rs) | The catalogue tests with `KSCRIPT_CATALOG` unset. With a release named, the same tests run against it, which is how the compatibility job compares the stand-ins with the real libraries |
 | PR and main CI, full | The release in [catalogue.json](../catalogue.json) | `python3 -B tools/catalogue.py fetch --output target`, then `cargo test` with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1` |
 | [Compatibility](../.github/workflows/compatibility.yml), nightly, on demand and before a release | Pinned, newest `catalog/*` and libraries main | Opens or updates one issue on failure. Opens a PR that raises `catalogue.json` when it passes |
+| [Ecosystem](../.github/workflows/compatibility.yml) (`ecosystem` job), every push to `main` (ubuntu) and nightly (all three OSes), never a PR | This compiler and kscript-libraries main | Runs every libraries test and example to the end ([tools/ecosystem.py](../tools/ecosystem.py)), writes a table of broken packages with the failing check and first diagnostic code to the step summary, uploads `ecosystem.json` and fails the job |
 
 Mark a test that runs real library code with `support::needs_released_catalogue!()`. Never pin a kscript-libraries commit or action. `tools/check.py` refuses one.
 
