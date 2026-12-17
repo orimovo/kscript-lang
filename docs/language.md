@@ -297,7 +297,7 @@ A typed `let` or `var` whose value ends in a `catch` that admits `Type` (`catch 
 type Pages with [int] { min: 1, max: 5000 }
 interface NewBook { title: string, pages: Pages }
 
-fn parse(input: any): string {
+fn parse(input: map): string {
     let book: NewBook = input catch Type => return "{err.path} must be {err.expected}"
     return book.title
 }
