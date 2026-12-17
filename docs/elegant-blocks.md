@@ -26,7 +26,7 @@ Current native spellings come from `kscript-libraries` at `c69a243`. C# spelling
 | Validation | `fn store(json: NewPerson)`, where the record type validates | `ctx->validate([web.rule("title", maxLength: 128), web.rule("pages", web.Kind.positive)])` then `fields.pages` as `any` | `post("/books", create)` with `fn create(ctx: routes.Context, form: NewBook)` |
 | Model | `model Post(unique: [slug]) { title: string(max: 200) }` | `orm.model("books", {id: orm.Field.integer, ...})` next to a duplicate `interface Book` | `model Book(table: "books") { id: int, title: Title, pages: Pages }` gives the schema and the type |
 | Query | `Post->where(views: 3)->latest()->limit(10)->get()`, columns checked, SQL on hover | `sql.query("SELECT id, owner, title FROM books WHERE owner = $1 ORDER BY id DESC LIMIT 10", [owner])` | `Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()` with list verbs and checked column words |
-| Migration | `model Visit(auto_create)` and `$db->create_table(Note)` | `sql.migration(1, ["CREATE TABLE ..."], ["DROP TABLE books"])` | A `sql.migration v1 { … }` block whose `up` child takes a `sql` fence, or `createTable(Book)` |
+| Migration | `model Visit(auto_create)` and `$db->create_table(Note)` | `sql.migration(1, ["CREATE TABLE ..."], ["DROP TABLE books"])` | A `sql v1 { … }` block whose `up` child takes a `sql` fence (F10), or `createTable(Book)` |
 | Environment | `environment local(default) { fn build(setup: Setup) => $setup->run(as: site, reload)->provide([MySql]) }` | Same chain inside `fn build`, for example `setup->run(as: script, entry: "main.kscript")->provide([mailpit])` | `environment local(default) { run(as: site, port: 8080, reload) provide(mailpit) }` |
 | Provider | `MySql(version: '9.1')`, `Docker(image: ..., read_only)` and `type Redis extends Provider` | String constants plus side maps: `provide([mailpit], images: {mailpit: pin})` | `provide(mailpit(image: pin))`, where a provider is a typed value from an exported function |
 | Health check | `check(path: '/up', every: 30s)` | `check(path: "/up", every: 60)` in integer seconds | `check(path: "/up", every: 30s)` as a native duration |
@@ -67,7 +67,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
 | F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
-| F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
+| F10 | Migration blocks with `sql` fences | experiment, prototyped | library | raw lists |
 | F11 | Query SQL on hover | open | editor | C# `QuerySql` |
 | F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
 | F13 | Deploy target inside the environment block | open | library + CLI | split registrations |
@@ -253,7 +253,7 @@ Book->where(id: id)->update(days: plan)
 
 | ID | Sketch | Status and decision needed |
 | --- | --- | --- |
-| F10 | `sql.migration v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | Experiment, library only. Acceptance: `migrate`, `verify` and `rollback` results match the list form |
+| F10 | `sql v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | **Prototyped in `kscript/sql` 0.1.0-rc.3** ([kscript-libraries#4](https://github.com/orimovo/kscript-libraries/pull/4)). ⚠️ Spelling: `sql.migration v1` needs a dotted block alias in the parser, and a second alias of the same package is `KS_DUPLICATE_IMPORT`, so the library-only form is `sql v1`. The name gives the version (`v1`–`v256`). Each child adds one statement. A `sql` fence is plain text, so the provider's one-statement checks apply. Block and list plans share checksums: `tests/storage.py` migrates, verifies and rolls back both on the VM and standalone (SQLite). An independent security review found no bypass of the provider checks. Its two low findings are fixed or documented. Not yet: PostgreSQL locally, `createTable(Book)` (F7), the dotted spelling |
 | F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Open. The editor must not run library code. Either the library exports a declarative SQL template or the compiler owns a query IR. Decide after F8 |
 | F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
 | F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
@@ -276,7 +276,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | --- | --- | --- |
 | `kscript-run`, `kscript-providers` | No code change for F1. F2 in `kscript/run` 0.4.0. `kscript-providers` not yet | A |
 | `kscript-docker` and other command providers | Accept `Setup` from the children form | A |
-| `kscript-sql` | Migration block. `statement` and `query` stay | A |
+| `kscript-sql` | Migration block (prototyped, 0.1.0-rc.3). `statement`, `query` and `migration(...)` stay | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
 | `kscript-web` | `Response` builders stay. `rule` lists are deprecated after F6 | C |
 | `kscript-middleware` | `Guard` becomes `fn(Context): bool` plus a failure status. `pipeline` and `group` are deprecated | C |
