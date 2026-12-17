@@ -254,3 +254,17 @@ Independent reviewer, executed hostile projects plus static reading. No host acc
 | low | 64-dependency cap skipped the declared set | ✅ Checked first. Test |
 | info | Skipping the lock leaves dependency bytes unhashed in this mode | ⚠️ Open and documented. Same as any unlocked graph. Optional: check the project's own lock |
 | info | Missing cases: symlinked or absolute dependency path, id mismatch | Covered by the reviewer's executed runs (denied: `KS_IMPORT_PATH`, `KS_PACKAGE_ID`). No regression test of ours yet |
+
+## 17 December · named environment values in command plans (security review)
+Independent review of `src/command_env.rs` and `execute`. Static plus a scratch crate running `expand`; the full `kscript deploy --exec` path is covered by `tests/commands.rs::named_values_*`.
+
+| Finding | Severity | Resolution |
+| --- | --- | --- |
+| F1 a granted name can be sent anywhere the executable reaches | Medium, design | Plan must declare names in `values` (`declares`), `--plan` shows `passEnv`, docs say use a dedicated variable. Residual: the grant is per name, not per position |
+| F2 no list of needed names | Medium | `passEnv` in the plan output |
+| F3 a `file` secret survives a kill (`panic = "abort"`, signals) | Medium | Next run sweeps our `kscript-<pid>-<hex>` folders older than 10 minutes. Residual: up to 10 minutes on disk after a kill |
+| F4 unbounded expansion | Low | 1 MiB cap, unit test |
+| F5 values in argv visible via `ps` | Low | Documented: secrets go in `file` or `input` |
+| F6 file written before later checks | Low | Open, removed by Drop. Final newline documented |
+| F7 no literal marker | Low | Documented |
+| F8 `required` and marker overlap | Info | Refused with `KS_GRANT` |
