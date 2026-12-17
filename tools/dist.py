@@ -41,8 +41,15 @@ def archive_name(production):
 def binaries(production):
     if production:
         return (CLI,)
+    check_release_catalogue()
     signed = (INDEX.name, SIGNATURE.name) if signed_catalogue() else ()
     return (CLI, FORMATTER, VSIX, CATALOG.name, *signed)
+
+
+def check_release_catalogue():
+    # The offline test fixture must never ship. tools/catalogue.py marks it.
+    if json.loads(CATALOG.read_bytes()).get("fixture") is not None:
+        raise ValueError("Refusing to package the test fixture catalogue")
 
 
 def signed_catalogue():

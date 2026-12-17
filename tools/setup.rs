@@ -411,6 +411,16 @@ fn install_with(
     }
     let tag = verify(&stage)?;
     check_rollback(&bin, tag.as_deref())?;
+    // Keep an index only when the staged CLI verified it. An unverified one
+    // must never become the next install's rollback baseline.
+    if tag.is_none() {
+        for name in [INDEX, SIGNATURE] {
+            match fs::remove_file(stage.join(name)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+    }
     fs::write(stage.join(MARKER), format!("{VERSION}\n"))?;
     #[cfg(windows)]
     if upgrade_from.is_some() {

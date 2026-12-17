@@ -17,7 +17,11 @@ const SIGNATURE: &str = "kscript-registry-v1.sig";
 const REGISTRY: &str = "orimovo/kscript-libraries";
 /// The release build fixes the publisher's Ed25519 key. A build without one
 /// accepts an unsigned catalogue, as every release before signing did.
-const PUBLISHER: Option<&str> = option_env!("KSCRIPT_CATALOGUE_PUBLIC_KEY");
+/// An empty value, as Actions passes for an unset variable, means no key.
+const PUBLISHER: Option<&str> = match option_env!("KSCRIPT_CATALOGUE_PUBLIC_KEY") {
+    Some(key) if !key.is_empty() => Some(key),
+    _ => None,
+};
 
 fn unsigned() -> Value {
     crate::diagnostic(
@@ -56,7 +60,7 @@ pub(crate) fn verify_signed(
     use ed25519_dalek::{Signature, VerifyingKey};
     use sha2::{Digest, Sha256};
     let mut bytes = [0u8; 32];
-    if key.len() != 64 {
+    if key.len() != 64 || !key.is_ascii() {
         return Err(unsigned());
     }
     for (i, byte) in bytes.iter_mut().enumerate() {
@@ -317,6 +321,12 @@ mod tests {
             // Malformed or weak pins.
             verify_signed(CATALOGUE, &signed, &signature, "zz"),
             verify_signed(CATALOGUE, &signed, &signature, &"0".repeat(64)),
+            verify_signed(
+                CATALOGUE,
+                &signed,
+                &signature,
+                &format!("{}€", "0".repeat(61)),
+            ),
         ];
         for result in failures {
             assert_eq!(code(result), "KS_CATALOG_SIGNATURE");

@@ -74,6 +74,11 @@ jobs:
           # Once set, the developer CLI rejects an unsigned or foreign catalogue.
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
+      - name: Require a well-formed publisher key when one is configured
+        shell: bash
+        env:
+          KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+        run: test -z "$KEY" || [[ "$KEY" =~ ^[0-9a-f]{64}$ ]]
       - name: Fetch and verify the catalogue named by catalogue.json
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
