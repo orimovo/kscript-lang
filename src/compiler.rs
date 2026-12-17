@@ -306,12 +306,27 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     if decl.fold != 0 && base != "string" {
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
+    let pattern = match &decl.pattern {
+        Some((text, start, end)) if base == "string" => Some(Box::new(
+            crate::refinement::Pat::new(text)
+                .map_err(|_| err("KS_REFINEMENT", (*start, *end), "Invalid pattern"))?,
+        )),
+        Some((_, start, end)) => {
+            return Err(err(
+                "KS_REFINEMENT",
+                (*start, *end),
+                "Patterns need a string base",
+            ));
+        }
+        None => None,
+    };
     let mut rule = Rule {
         base,
         min: decl.min,
         max: decl.max,
         one_of: decl.one_of,
         fold: decl.fold,
+        pattern,
         text: vec![],
         numbers: vec![],
         variants: vec![],
@@ -2310,6 +2325,7 @@ impl Compiler<'_, '_> {
             }
             return self.value_call(target, args);
         }
+        let lifted: String;
         let (owner, name) = match &target.kind {
             #[cfg(feature = "host")]
             E::Name(n)
@@ -2367,12 +2383,21 @@ impl Compiler<'_, '_> {
                 if self.find(alias).is_ok() {
                     return self.value_call(target, args);
                 }
-                let m = self.cx.modules[self.module]
-                    .imports
-                    .get(alias)
-                    .copied()
-                    .ok_or_else(|| err("KS_IMPORT", span(receiver), "Unknown import alias"))?;
-                (m, n)
+                // `Book.update(ctx, book)` and `Counter.increment(state)` call
+                // the function a block lifted (F14 B, F16 B).
+                lifted = format!("{alias}.{n}");
+                if !self.cx.modules[self.module].imports.contains_key(alias)
+                    && self.cx.names[self.module].contains_key(lifted.as_str())
+                {
+                    (self.module, &lifted)
+                } else {
+                    let m = self.cx.modules[self.module]
+                        .imports
+                        .get(alias)
+                        .copied()
+                        .ok_or_else(|| err("KS_IMPORT", span(receiver), "Unknown import alias"))?;
+                    (m, n)
+                }
             }
             _ => return self.value_call(target, args),
         };

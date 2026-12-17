@@ -5,47 +5,24 @@
 use std::{env, path::PathBuf, process::Command};
 #[path = "src/image_codec.rs"]
 mod image_codec;
+#[path = "src/pack_codec.rs"]
+mod pack_codec;
 
-// Keep the standalone emitter's largest Rust source out of the CLI's
-// read-only data in plain text. Only the compiler build creates this stream.
-// Embedded runtime sources are stored with back-references. FF cannot occur
-// in UTF-8 text, so it marks a copy of `length` bytes from `distance` back.
+// Keep the standalone emitter's Rust sources out of the CLI's read-only
+// data in plain text. Only the compiler build creates this stream: comments
+// and blank lines are dropped, files are joined by NUL (never present in
+// source text) and the result is entropy coded by `pack_codec`.
 fn pack(out: &std::path::Path, name: &str, files: &[&str]) {
     let mut text = Vec::new();
     for (i, file) in files.iter().enumerate() {
         println!("cargo:rerun-if-changed={file}");
         if i > 0 {
-            // NUL separates files. It never occurs in compiler source text.
             text.push(0);
         }
-        text.extend(std::fs::read(file).unwrap());
+        let source = std::fs::read_to_string(file).unwrap();
+        text.extend(pack_codec::strip(&source).bytes());
     }
-    let bytes = &text[..];
-    let mut offsets = std::collections::HashMap::new();
-    let mut packed = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(key) = bytes.get(i..i + 5)
-            && let Some(previous) = offsets.insert(key, i)
-            && let Ok(distance) = u16::try_from(i - previous)
-        {
-            let length = bytes[previous..]
-                .iter()
-                .zip(&bytes[i..])
-                .take(usize::from(distance).min(255))
-                .take_while(|(a, b)| a == b)
-                .count();
-            if length >= 5 {
-                packed.extend([0xff, length as u8]);
-                packed.extend(distance.to_le_bytes());
-                i += length;
-                continue;
-            }
-        }
-        packed.push(bytes[i]);
-        i += 1;
-    }
-    std::fs::write(out.join(name), packed).unwrap();
+    std::fs::write(out.join(name), pack_codec::encode(&text)).unwrap();
 }
 
 // The error-code table for `kscript docs` comes from the code itself: every
@@ -120,11 +97,11 @@ fn error_table(out: &std::path::Path) {
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    pack(&out, "values.pack", &["src/values.rs"]);
     pack(
         &out,
         "runtime.pack",
         &[
+            "src/values.rs",
             "src/domain.rs",
             "src/version.rs",
             "src/email.rs",

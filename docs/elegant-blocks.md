@@ -601,6 +601,51 @@ routes { get("/books/:book", show) }
 | Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
 | Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
 
+### F14 B · Component blocks (phase 2)
+
+**Decided 17 December (user); phase 2 prototyped, `host` builds only.** State fields and members, with no `ctx`. The `html` view and the live lowering are phase 3.
+
+```text
+import "kscript/live" as component
+
+component Counter {
+    count: int = 0
+    label: string
+
+    fn increment() => {count: count + 1}
+    fn rename(label: string) => {label: label}
+}
+
+let next = Counter.increment(row)        // Counter, count + 1
+```
+
+| Rule | Detail |
+| --- | --- |
+| Library | Exports a typed `field` hook (F7) and `member(self: S, name: string): S`. It sees field descriptors and member **names**, never the functions |
+| State | The fields are the record `Counter` (F7, plain typed fields, so a blueprint can replace the block later) |
+| Member | `fn name(inputs…)`. Every field is a local, and `this` is the current state. A parameter with a field's name shadows that field |
+| Return | **Only the fields it changes**, as a record literal. The compiler merges it into the state: `Counter.increment(state, …): Counter`. An empty `{}` changes nothing |
+| Checks | An unknown key in a returned literal (also in a nested `if`) is `KS_FIELD`. A value of the wrong type is `KS_TYPE`. An unknown local is `KS_NAME` |
+| Call | `Counter.increment(state)` calls the lifted function (also `Book.update(ctx, book)` for a policy). A wrong arity is `KS_ARGUMENT` |
+| Actions | `Counter.Action` is an enum with one member per `fn`. A typo is `KS_ENUM` |
+| Names | A member name must be lower camelCase and not `Patch` or `Action` (`KS_DUPLICATE`) |
+| Literals only | The `KS_FIELD` check reads returned record literals. A patch built elsewhere is still merged field by field, so an extra key never reaches the state |
+| Limits | A field typed `T?` cannot be set back to `null` by a patch, because an absent key and `null` read the same. Return the whole field through a method that takes it as input |
+| Not yet | The `html` fence child (`{field}`, `on={method}`) and the lowering to the F14 A `live(...) { on(...) }` arms (phase 3), editor completion (phase 4) |
+
+**View reference checker.** `src/views.rs` checks the references of a fenced html view. The component view and a `view Name(...) { … }` declaration share it: `views::check(source, base, slots, handlers)` returns every `{name}` or `{name.field}` in order with a byte span, or the first rejection.
+
+| Written | Result |
+| --- | --- |
+| `{name}` in text or a quoted attribute | A slot. An unknown name is `KS_NAME` |
+| `on={method}` | A declared method. Elsewhere a method is `KS_VIEW`, and a slot in `on=` is `KS_VIEW` |
+| `\{` | A literal brace |
+| `<style>`, `<script>` (also `<script/>`), comments (`-->` or `--!>`) | Not scanned. `<textarea>` and `<title>` take slots but no markup. The attribute scanner follows the HTML tokenizer: spaces around `=`, quotes open only after `=`, any case |
+| A slot in any attribute except `class`, `id`, `title`, `alt`, `value`, `placeholder`, `name`, `for`, `lang`, `dir`, `role`, `aria-*`, `data-*`, or in an unquoted value other than `on=` (so URL, style, event, `srcdoc`, `poster`, `ping` and meta sinks never take a slot) | `KS_VIEW` |
+| `{count`, `{count + 1}` | `KS_VIEW` (a half-written reference). A `{` with no name after it is literal |
+
+The checker reads names and spans only. The html library escapes each slot for its context.
+
 ### F16 B · Policy blocks
 
 **Decided 17 December (user); phase 1 prototyped.** The block is naming and resolution on top of the F16 abilities, not a new runtime.
@@ -626,7 +671,7 @@ routes { put("/:book", save)->can(update) }   // resolves to Book.update
 | `strict: true` | Opt in, off by default. A route whose handler binds `Book` must carry one of its abilities (`->can(update)`, `->can(Book.update)` or `->can(policies.Book.update)`), or the compiler reports `KS_POLICY`. Strictness belongs to the **resolved model**, program-wide: a same-named model elsewhere is not affected, and a routes module that never imports the policy is still checked. A plain guard or none is refused. Group `use:` guards do not count |
 | Names | `policy Book` needs a capitalised model name. A lowercase name in an imported module is `KS_MODULE_BODY` |
 | Build | `host` builds only, like F17. The production CLI size is unchanged (2,091,016 bytes) |
-| Not yet | Group-level abilities, editor completion of `->can(` (phase 4), `component` (F14 B) |
+| Not yet | Group-level abilities, editor completion of `->can(` (phase 4) |
 
 Evidence: `tests/policy_block.rs` (VM and standalone parity, qualified and ambiguous names, duplicate ability, a library without `member`, strict, a listed policies file serving a listed routes file, an imported policy that cannot replace a local guard, strict across modules by model identity, lowercase names).
 
@@ -797,10 +842,10 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 | `trim`, `lower`, `upper` on `type … with [string]` | ✅ implemented, VM and native, image-encoded |
 | Field flags `username: Username(unique)` | ✅ implemented. Each flag is an optional `bool` member the library's `FieldType` declares (`unique?: bool`). Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE`, spans on the flag. The core knows no flag names |
 | Rule-key completion inside `type … with […] { }` | ✅ editor, by base type |
-| Rule data in `FieldType` (`rule?`) for `CHECK` | ❌ does not fit: +1,920 bytes compact, 808 over the budget |
+| Rule data in `FieldType` (`rule?: list`: `[min, max, oneOf, fold, pattern, ...values]`) for `CHECK` | ✅ on `feat/value-pattern` (see Size) |
 | ORM `UNIQUE`, 422 mapping with `path`, `CHECK` | libraries PR, after this one |
-| `pattern: "…"` | ❌ held: a bounded matcher is +8,992 bytes |
+| `pattern: '…'` | ✅ on `feat/value-pattern` (own bounded Pike VM, differential-tested against Python `re`, 22,384 cases, 0 mismatches). Fits after `panic = "abort"` (see Size) |
 
-**Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). Rule data would add about 1,920.
+**Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). With `pattern` and rule data (`feat/value-pattern`) after `panic = "abort"`: 1,948,680 against main 1,930,504 (+18,176, local rust-lld; CI reads 4–11 KB higher), 151,320 under. `pattern` alone is +18,144 against F21a: the matcher code plus its source packed for native builds. Rule data is +2,336. 
 
 **Errors.** A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key stays 409. The storage service reports the constraint kind and column only, never SQL text.

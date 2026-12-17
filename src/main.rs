@@ -40,6 +40,7 @@ mod make;
 mod modules;
 mod naming;
 mod native;
+mod pack_codec;
 #[cfg(feature = "host")]
 mod process;
 mod refinement;
@@ -59,6 +60,8 @@ mod test_runner;
 mod update;
 mod values;
 mod version;
+#[cfg(feature = "host")]
+mod views;
 mod vm;
 #[cfg(feature = "host")]
 mod web_starter;

@@ -456,6 +456,30 @@ impl Compiler<'_, '_> {
             .cx
             .lookup(owner, FIELD_TYPE)
             .map(|id| self.cx.declarations[id]);
+        // Value rules as data, for a library that can enforce them in storage.
+        if let (Some(id), true) = (
+            rule_id(&resolved),
+            declared.is_some_and(|d| d.optional.iter().any(|n| n == "rule")),
+        ) {
+            let r = &self.cx.program.rules[id];
+            let int = |n: Option<i64>| expr(n.map_or(E::Null, E::Int));
+            // [min, max, oneOf, fold, pattern, ...values]
+            let mut rule = vec![
+                int(r.min),
+                int(r.max),
+                expr(E::Bool(r.one_of || !r.variants.is_empty())),
+                int(Some(r.fold.into())),
+                expr(r.pattern.as_ref().map_or(E::Null, |p| E::Str(p.0.clone()))),
+            ];
+            rule.extend(r.numbers.iter().map(|&n| int(Some(n))));
+            rule.extend(
+                r.text
+                    .iter()
+                    .chain(&r.variants)
+                    .map(|t| expr(E::Str(t.clone()))),
+            );
+            fields.push(("rule".into(), expr(E::List(rule))));
+        }
         for flag in &child.modifiers {
             let at = (flag.start, flag.end);
             let known = declared.is_some_and(|d| {
