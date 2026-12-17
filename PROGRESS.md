@@ -2,18 +2,19 @@
 
 **16 December · elegant blocks design (proposal only).** The [elegant blocks chapter](docs/elegant-blocks.md) compares C# and native spellings for routes, environments, models and queries, lists nine root causes and proposes features F1–F13 with status labels and a phased order. Nothing is implemented. Run `python3 -B tools/check.py` for the doc checks.
 
-**16 December · language contradictions resolved (unreleased).** All 33 rows of the [contradictions chapter](docs/contradictions.md#resolution) take the first-listed proposal. Row 2 is partial and rows 22, 24 and 27 keep one open item each, as listed there. Run `cargo test --locked --no-fail-fast`, `cargo test --locked --features fmt --test formatter` and `python3 -B tools/check.py`.
+**16 December · language contradictions resolved (unreleased).** All 33 rows of the [contradictions chapter](docs/contradictions.md#resolution) take the first-listed proposal. Rows 22, 24 and 27 keep one open item each, as listed there. Run `cargo test --locked --no-fail-fast`, `cargo test --locked --features fmt --test formatter` and `python3 -B tools/check.py`.
 
 | Area | Verified change | Regression |
 | --- | --- | --- |
 | Lists and functions | `filter`, `map`, `sortBy` and `count(f)` take `fn` values, declared names and `.name` shorthand. The selection pipeline runs | [language](tests/language.rs), [methods](tests/methods.rs) |
+| Function values | A `function` value with copied captures works in lists, maps, `var`, returns, arguments and `echo`, on the VM, the native backend and bytecode images. Calls check argument count and types at run time. A library that calls one needs the delegations of every function value | [language](tests/language.rs) `function_values_work_wherever_an_expression_is_allowed` |
 | Syntax ⚠️ | `&&`, `\|\|` and `!` are rejected and `kscript fmt` rewrites them. `fn` keeps `=>` on the header line. `catch` and `finally` are reserved. `if … else` is an expression and `else if` chains are flat | [language](tests/language.rs), [formatter](tests/formatter.rs) |
 | Strings and loops ⚠️ | `\{` and `\u{…}` escapes. `for` iterates map keys, characters and `key, value` pairs. A reversed range is empty; count down with `by -1` | [language](tests/language.rs) |
 | Values ⚠️ | Floats print `3.0` and rounding returns `int`. Money prints `GBP19.99`. Lists compare elements like scalars. `string + number` is `KS_OPERATOR`. Durations need a unit. `text` and `number` are gone | [methods](tests/methods.rs) |
 | Methods ⚠️ | `.length` is the only size spelling. Native text search is `includes`. `modFloor`, checked `bump(minor)`, `money[]` literals and `KS_KEY` for a missing key. Negative counts are `KS_ARGUMENT` | [methods](tests/methods.rs) |
 | Errors and names ⚠️ | A function-level `catch => value` returns the value. `KS_CATCH` and `KS_NAMING` warnings, and a lowercase type name is an error. Money lexes only for known currency codes. Locals count live slots | [language](tests/language.rs) |
 
-Gaps: storing or returning function values (row 2), editor display of warnings, a catchable arithmetic decision, and libraries in kscript-libraries that use the removed spellings were not checked. The feature run and LSP tests fail identically at the unchanged revision with the stale local catalogue. `tools/test_pr_profile.py` fails at the unchanged revision on macOS.
+Gaps: editor display of warnings, a catchable arithmetic decision, and libraries in kscript-libraries that use the removed spellings were not checked. The feature run and LSP tests fail identically at the unchanged revision with the stale local catalogue. `tools/test_pr_profile.py` fails at the unchanged revision on macOS.
 
 **16 December · audit fixes and language contradictions (unreleased).** A full-language audit fixed the defects below and recorded 33 [language contradictions](docs/contradictions.md) with proposals, since resolved. Run `cargo test --locked --no-fail-fast` and the feature run in [CI](.github/workflows/ci.yml).
 

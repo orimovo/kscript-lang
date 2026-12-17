@@ -2,6 +2,7 @@
 // jump instructions, so the interpreter and standalone output share them.
 use super::*;
 use crate::syntax::ForLoop;
+use closures::Callback;
 use scoped::Lambda;
 use std::rc::Rc;
 
@@ -270,7 +271,8 @@ impl Compiler<'_, '_> {
     }
 
     // `items->map(f)`, `->filter(f)`, `->count(f)` and `->sortBy(f, descending?)` expand
-    // the callback once, inside a loop over the receiver on the stack.
+    // a resolved callback once, inside a loop over the receiver on the stack.
+    // Any other function value is applied through its own frame.
     pub(super) fn callback_method(&mut self, t: &str, name: &str, args: &[Arg]) -> Result<String> {
         let most = if name == "sortBy" { 2 } else { 1 };
         if args.is_empty() || args.len() > most {
@@ -287,13 +289,7 @@ impl Compiler<'_, '_> {
                 "Expected a positional function",
             ));
         }
-        let callback = self.function_value(&args[0].value)?.ok_or_else(|| {
-            err(
-                "KS_ARGUMENT",
-                (args[0].start, args[0].end),
-                "Expected a function, such as fn(x) => x or .name",
-            )
-        })?;
+        let inline = self.function_value(&args[0].value)?;
         let underlying = self.cx.underlying(t).into_owned();
         let base = underlying.trim_end_matches('?');
         let element = base.strip_suffix("[]").unwrap_or("any").to_owned();
@@ -308,6 +304,24 @@ impl Compiler<'_, '_> {
         self.cast(t, "list", None)?;
         let items = self.slot()?;
         self.emit(Op::Store(items));
+        // A function value held in a binding or returned by a call runs
+        // through its own frame. Check its kind before the loop.
+        let callback = match inline {
+            Some(lambda) => Callback::Inline(lambda),
+            None => {
+                let kind = self.expr(&args[0].value)?;
+                if !self.callable(&kind) {
+                    return Err(err(
+                        "KS_ARGUMENT",
+                        (args[0].start, args[0].end),
+                        "Expected a function, such as fn(x) => x or .name",
+                    ));
+                }
+                let slot = self.slot()?;
+                self.emit(Op::Store(slot));
+                Callback::Value(slot)
+            }
+        };
         let out = self.slot()?;
         self.emit(Op::List(0));
         self.emit(Op::Store(out));
@@ -327,8 +341,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Store(item));
         let mut skip = None;
         if name == "filter" || name == "count" {
-            self.emit(Op::Load(item));
-            let kind = self.apply(&callback, &element)?;
+            let kind = self.callback(&callback, item, &element)?;
             self.boolean(&kind, &args[0].value)?;
             skip = Some(self.emit(Op::BranchFalse(0)));
             self.emit(Op::Load(out));
@@ -336,8 +349,7 @@ impl Compiler<'_, '_> {
         } else {
             // Map collects results. sortBy collects one key per item.
             self.emit(Op::Load(out));
-            self.emit(Op::Load(item));
-            self.apply(&callback, &element)?;
+            self.callback(&callback, item, &element)?;
         }
         self.emit(Op::Method(push, 1));
         self.emit(Op::Store(out));
@@ -364,6 +376,22 @@ impl Compiler<'_, '_> {
         self.clear_from(start);
         self.live = start;
         Ok(result)
+    }
+
+    // Push the callback's result for the item in the given slot.
+    fn callback(&mut self, callback: &Callback, item: usize, element: &str) -> Result<String> {
+        match callback {
+            Callback::Inline(lambda) => {
+                self.emit(Op::Load(item));
+                self.apply(lambda, element)
+            }
+            Callback::Value(slot) => {
+                self.emit(Op::Load(*slot));
+                self.emit(Op::Load(item));
+                self.emit(Op::Apply(1));
+                Ok("any".into())
+            }
+        }
     }
 
     // The optional `descending` flag, a labelled bool or a positional bool.

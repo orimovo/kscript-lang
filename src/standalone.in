@@ -43,6 +43,13 @@ impl State {
         Ok(())
     }
 
+    // Charge the values a capture copy checked, as the VM does.
+    fn charge(&mut self, cost: usize) -> Result<(), &'static str> {
+        self.remaining = self.remaining.checked_sub(cost).ok_or("KS_STEP_LIMIT")?;
+        if cost >= Self::DEADLINE_INTERVAL { check_deadline()? }
+        Ok(())
+    }
+
     fn check_frame(&self, slots: usize) -> Result<(), &'static str> {
         if self.depth >= 256 || self.locals.len() + slots > 65_536 { return Err(LIMIT) }
         Ok(())

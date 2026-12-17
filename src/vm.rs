@@ -53,6 +53,10 @@ pub enum Op {
     Call(usize, usize),
     Attach(usize, usize, usize),
     Invoke(usize, usize, bool),
+    /// Create a function value: body, capture layout and parameter count.
+    Closure(usize, usize, usize),
+    /// Call the function value below the given number of arguments.
+    Apply(usize),
     Group(usize, bool),
     Guard(usize),
     Unguard,
@@ -254,6 +258,18 @@ impl Program {
                 exception
             }};
         }
+        // Copying captures checks every captured value. Charge that work
+        // as steps, so creating values in a loop stays within the budget.
+        macro_rules! charge {
+            ($cost:expr) => {{
+                let cost: usize = $cost;
+                remaining = remaining.checked_sub(cost).ok_or("KS_STEP_LIMIT")?;
+                #[cfg(feature = "host")]
+                if cost >= 1024 {
+                    crate::system::check_deadline()?;
+                }
+            }};
+        }
         while remaining > 0 {
             remaining -= 1;
             #[cfg(feature = "host")]
@@ -438,13 +454,14 @@ impl Program {
                     continue;
                 }
                 Attach(id, body, layout) => {
-                    methods.attach(
+                    let cost = methods.attach(
                         stack.last_mut().ok_or("KS_STACK")?,
                         id,
                         body,
                         &locals[f.base..],
                         self.slots.get(layout).ok_or("KS_STACK")?,
                     )?;
+                    charge!(cost);
                     continue;
                 }
                 Call(id, layout) | Invoke(id, layout, _) => {
@@ -468,6 +485,41 @@ impl Program {
                     if let Some(method) = method {
                         method.restore(&mut locals[base..])?;
                     }
+                    frames.push(std::mem::replace(
+                        f,
+                        Frame {
+                            body: id,
+                            pc: 0,
+                            base,
+                        },
+                    ));
+                    ops = &self.bodies[id].ops;
+                    continue;
+                }
+                Closure(body, layout, arity) => {
+                    let (value, cost) = methods.closure(
+                        body,
+                        arity,
+                        &locals[f.base..],
+                        self.slots.get(layout).ok_or("KS_STACK")?,
+                    )?;
+                    charge!(cost);
+                    value
+                }
+                Apply(count) => {
+                    let callee = methods.function(&stack, count)?;
+                    let id = callee.body;
+                    let base = locals.len();
+                    let slots = self.bodies.get(id).ok_or("KS_INSTRUCTION")?.slots;
+                    if frames.len() >= 256 || slots < count || slots > 65_536 - base {
+                        return Err(LIMIT.into());
+                    }
+                    locals.resize(base + slots, Val::Null);
+                    for slot in (0..count).rev() {
+                        locals[base + slot] = pop!();
+                    }
+                    pop!();
+                    callee.restore(&mut locals[base..])?;
                     frames.push(std::mem::replace(
                         f,
                         Frame {
