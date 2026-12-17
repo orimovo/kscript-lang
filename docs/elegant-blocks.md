@@ -26,7 +26,7 @@ Current native spellings come from `kscript-libraries` at `c69a243`. C# spelling
 | Validation | `fn store(json: NewPerson)`, where the record type validates | `ctx->validate([web.rule("title", maxLength: 128), web.rule("pages", web.Kind.positive)])` then `fields.pages` as `any` | `post("/books", create)` with `fn create(ctx: routes.Context, form: NewBook)` |
 | Model | `model Post(unique: [slug]) { title: string(max: 200) }` | `orm.model("books", {id: orm.Field.integer, ...})` next to a duplicate `interface Book` | `model Book(table: "books") { id: int, title: Title, pages: Pages }` gives the schema and the type |
 | Query | `Post->where(views: 3)->latest()->limit(10)->get()`, columns checked, SQL on hover | `sql.query("SELECT id, owner, title FROM books WHERE owner = $1 ORDER BY id DESC LIMIT 10", [owner])` | `Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()` with list verbs and checked column words |
-| Migration | `model Visit(auto_create)` and `$db->create_table(Note)` | `sql.migration(1, ["CREATE TABLE ..."], ["DROP TABLE books"])` | A `sql.migration v1 { … }` block whose `up` child takes a `sql` fence, or `createTable(Book)` |
+| Migration | `model Visit(auto_create)` and `$db->create_table(Note)` | `sql.migration(1, ["CREATE TABLE ..."], ["DROP TABLE books"])` | `export migration createBooks { create("books") { id() string("title")->unique() } }` from `kscript/migration` (F10) |
 | Environment | `environment local(default) { fn build(setup: Setup) => $setup->run(as: site, reload)->provide([MySql]) }` | Same chain inside `fn build`, for example `setup->run(as: script, entry: "main.kscript")->provide([mailpit])` | `environment local(default) { run(as: site, port: 8080, reload) provide(mailpit) }` |
 | Provider | `MySql(version: '9.1')`, `Docker(image: ..., read_only)` and `type Redis extends Provider` | String constants plus side maps: `provide([mailpit], images: {mailpit: pin})` | `provide(mailpit(image: pin))`, where a provider is a typed value from an exported function |
 | Health check | `check(path: '/up', every: 30s)` | `check(path: "/up", every: 60)` in integer seconds | `check(path: "/up", every: 30s)` as a native duration |
@@ -64,11 +64,11 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F4 | Typed handler parameters from a `param` hook | experiment, prototyped | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
-| F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
+| F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment, prototyped | compiler | R4, R9 in part |
 | F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
-| F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
-| F11 | Query SQL on hover | open | editor | C# `QuerySql` |
+| F10 | Laravel-style migration blocks | experiment, prototyped | library | raw lists |
+| F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
 | F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
 | F13 | Deploy target inside the environment block | open | library + CLI | split registrations |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
@@ -206,12 +206,14 @@ let book: NewBook = ctx->fields() catch Type as err => return ctx->invalid(err)
 
 ### F7 · Block-declared types
 
+**Prototyped (experiment).** See [block-declared types](language.md#block-declared-types).
+
 ```kscript
 import "kscript/orm" as model
 
 model Book(table: "books") {
     id: int,
-    owner: string,
+    owner: string?,
     title: Title,
     pages: Pages,
     days: int = 0
@@ -222,12 +224,14 @@ fn encode(book: Book): string => json.encode(book)
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change at the call site. The library opts in with `field(self: S, name: string, type: FieldType): S`, where `FieldType` is a compiler-supplied descriptor holding `name`, `nullable`, `refinement` and `default`. The named block then also declares an interface `Book` and an enum `Book.Field` |
-| Maps onto | The [library-defined contract](language.md#library-defined-contracts) `field` hook and named blocks. `Book.Field` reuses [contextual enum members](language.md#contextual-enum-members), so `id` and `title` become bare words wherever a `Book.Field` is expected |
-| Editor | `Book` appears in type completion, hover and go-to-definition, which points at the block |
-| Security | The descriptor is data. The library never sees source code or executes field types |
-| Experiment | Compiler branch with the local [model example](../examples/blocks/main.kscript), then `kscript/orm` |
-| Acceptance | `let b: Book = {...}` is checked. `Book.Field.title` exists. A field type that is not a type reports `KS_TYPE` at the field. A duplicate field still fails |
+| Grammar | A typed field may add `= literal`. A type annotation may name `alias.Book.Field`. The library opts in with `field(self: S, name: string, type: FieldType): S`. It exports `FieldType` as `{name, nullable, refinement, default}`, and the compiler fills one per field. The design said "compiler-supplied". A library-declared interface keeps the core free of a built-in record and gives the same checks |
+| Lowering | [`block_types`](../src/modules.rs) runs beside `link_builders`. A top-level block with a capitalised name adds `interface Book` and `enum Book.Field` after the block statement. The existing declaration, refinement and boundary checks then apply unchanged. `export model Book` exports both |
+| Editor | Type completion, hover and go-to-definition use the same lowering. Definition points at the name in the block header. `kscript describe` lists both types |
+| Security | The descriptor is data built from type names and checked literals. The library never sees source or executes field types. Defaults reuse the exported-constant check, so calls, interpolation and collections are refused. Locks, grants and host access are unchanged |
+| Limits | Records require every field, as other interfaces do. The default is library data, not a record default. `models.Book.Field.title` is not an expression yet. Lowercase or function-local blocks declare no type |
+| Evidence | [Block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs) on the VM and standalone. The [LSP test](../tests/lsp.rs) covers hover and definition. `kscript/orm` gains the block in kscript-libraries (paired draft PR) |
+| Acceptance | `let b: Book = {...}` is checked statically and at dynamic boundaries (`KS_FIELD`). `Book.Field.title` exists. A field type that is not a type reports `KS_TYPE` at the field. A duplicate field still fails with `KS_DUPLICATE` |
+| Next | F8 uses `Book.Field` for column words. F10 `createTable(Book)` can read the descriptors, including defaults |
 
 ### F8 · Field words and record-typed named arguments
 
@@ -260,12 +264,61 @@ Book->where(id: id)->update(days: plan)
 | Evidence | `fail_hook_*` tests in [typed blocks](../tests/typed_blocks.rs) (valid, fatal, absent hook, guard balance, nested blocks, five bad signatures, completion). An independent security review executed fatal codes and guard balance on both backends and found nothing blocking. The routes `failures` HTTP fixture answers 200, 404, 422, 403 and 500 with no message body on the locked VM and standalone (macOS). `KS_DIV_ZERO` closes the connection without a response on both |
 | Not yet checked | Linux and Windows. Interaction with F3 `handleText` and F4 `param`: both run inside the guard, so F4 must call `reject` before a conversion can throw |
 
+### F11 · Query SQL on hover
+
+```kscript
+let recent = Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()
+// hover on ->rows(): SELECT * FROM books WHERE owner = ? ORDER BY id DESC LIMIT ?
+```
+
+**How C# did it.** `KScript.Language/Features/QuerySql.cs` at `401e96c2` (242 lines) is a sketch in the language server. It walks the chain back to a model, then maps 25 hard-coded verb names (`where`, `latest`, `find`, `count`, …) to clauses. Values print as `?` and anything it cannot follow prints as `…`. Hover labels it "The SQL, roughly". Only calls whose metadata role is `Records` get it. `DataAnalysisTests.cs` pins the sketch's text, not the SQL that `KScript.Data` sends, so the two are maintained separately.
+
+| | A · Library-declared template | B · Compiler query IR |
+| --- | --- | --- |
+| Idea | Each query verb export declares a closed-form clause template as a string literal, for example `WHERE {match}` or `ORDER BY {column} {descending?DESC}`. The editor reads the literal without evaluating it and fills it from the call's syntax | The compiler knows the query verbs and builds an IR. Hover prints it. Either the runtime also lowers that IR to SQL, or hover alone uses it, as in C# |
+| Runs library code | No. A literal is data | No |
+| Matches the SQL sent | Only if the library's tests render each template and compare it with its own generated SQL. Drift stays the library's bug | Exact only if the runtime uses the IR. Otherwise it drifts like C# |
+| Core size and scope | A small template reader and a fixed placeholder set in the LSP. Verbs, dialect and table naming stay in `kscript/orm` | ORM verbs, clause order and dialect enter the core. This conflicts with [AGENTS.md](../AGENTS.md) "keep framework logic in libraries" and the 2,000,000-byte CLI budget |
+| Other ORMs | Any library can opt in | Only the verbs the compiler knows |
+| New verb | Library release only | Compiler release |
+| Security | Template text is untrusted. It is parsed with a closed grammar, length-bounded and shown as plain text, never interpreted. An unknown placeholder prints `…` | No new untrusted input |
+| F8 coupling | Needs the receiver's model and field words from F8 (`partial M`, `M.Field`) to fill `{match}` and `{column}` | Same, plus the compiler must own F8's verb list |
+
+**Decision (17 December): A.** The user chose library templates. ORM knowledge stays in the library and the core gains no runtime code. Hover shows a declared shape, not the exact statement. Library tests close that gap by rendering each template next to the SQL the library sends.
+
+**Prototype.** A library opts in with a single-quoted string constant per verb. Single quotes keep `{…}` literal.
+
+```kscript
+export fn where(self: Query, match: map): Query => ...
+export const whereSql: string = 'WHERE {match}'
+export fn sortBy(self: Query, column: string, descending: bool = false): Query => ...
+export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
+```
+
+| Rule | Prototype behaviour |
+| --- | --- |
+| Carrier | `export const <verb>Sql: string`. The compiler already accepts only literals there. The editor parses the declaration and takes the string. It never evaluates or calls library code |
+| Chain | Hover on any verb shows the chain from its root up to that verb. Links are calls that the compiler resolved to one library export: a qualified root such as `q.table('books')`, then `->verb` calls. A verb without a constant is skipped |
+| Clauses | A template starts with `SELECT`, `FROM`, `WHERE`, `ORDER BY`, `LIMIT` or `OFFSET`. Filters join with `AND`, orders with `,`. A later `SELECT` or `LIMIT` replaces an earlier one. Without a `FROM` there is no SQL |
+| `{match}` | Named arguments that are not declared parameters, or the keys of a map literal argument. Each becomes `name = ?`. A list becomes `IN (…)` and `null` becomes `IS NULL` |
+| `{param}` | A declared parameter. A bare unbound word, a `.field` shorthand or an identifier-shaped string literal prints as a word. Any other value prints `?` |
+| `{param?TEXT}` | `TEXT` when the flag is passed bare or as `param: true`. Otherwise nothing |
+| Bounds | Template up to 256 bytes, chain up to 48 links, up to 32 arguments, filters and orders, words up to 64 bytes, each clause up to 4,096 bytes. Each library module is analysed once per hover. Identifier-shaped string literals and bare words from the call print as written, so a token-shaped literal in an argument can appear in hover. All other values print `?`. Text outside placeholders allows only ASCII letters, digits, spaces and ` _,.*()=<>!?`. A template outside the grammar is ignored. An unknown placeholder prints `…` |
+| Compiler change | Under the `lsp` feature only, `->verb` calls resolved to an imported `self` export are recorded for the editor, as policy methods already were. Hover and go-to-definition now reach those exports. The production CLI does not include the `lsp` feature |
+| Tests | Renderer unit tests in `src/lsp/sql.rs`. The offline LSP test `query_chain_hover_shows_sql_from_library_templates` in `tests/lsp.rs` uses a local fixture library. It covers a full chain, a partial chain, a skipped verb, a forged template, an unknown placeholder, and that no value or backtick reaches hover |
+
+| Follow-up | Depends on |
+| --- | --- |
+| `Book->where(owner: owner)` with the table from the model, through `...match: Self` and `.field` words | F7 and the F8 decision (PR #9 recommends `Self` forms) |
+| `kscript/orm` declares `<verb>Sql` constants, and its tests compare the rendered templates with the SQL it sends | F8 query verbs in the library |
+| Lambda conditions (C# `where(fn(p) => …)`) | Out of scope. F8 starts with equality only |
+
 ### F10 to F13
 
 | ID | Sketch | Status and decision needed |
 | --- | --- | --- |
-| F10 | `sql.migration v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | Experiment, library only. Acceptance: `migrate`, `verify` and `rollback` results match the list form |
-| F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Open. The editor must not run library code. Either the library exports a declarative SQL template or the compiler owns a query IR. Decide after F8 |
+| F10 | `export migration createBooks { create("books") { id() string("title")->unique() } }` with nested `create`, `table`, `up` and `down` blocks, plus `createTable(Book)` after F7 | **Prototyped** in `kscript/migration` 0.1.0-rc.1 ([kscript-libraries#4](https://github.com/orimovo/kscript-libraries/pull/4)). Steps are recorded as data, and `migration.plan(list, dialect)` renders SQLite or PostgreSQL for `sql.migrate`, `sql.verify` and `sql.rollback`. Without `down()` the plan reverses `create`, added columns and renames. A hand-built `Migration` map is revalidated when the plan renders. `sql.dialect()` is new in `kscript/sql` 0.1.0-rc.3. SQLite `ADD COLUMN` needed `printf` on the service allowlist. Checks: `tests/migration.py` migrates, verifies and rolls back on the locked VM and standalone (SQLite). An independent review of the first draft found no bypass of the provider checks, and its findings are fixed. Not yet: PostgreSQL locally, `createTable(Book)` (F7), a `kscript migrate` command (overlaps F13) |
+| F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Agreed: library templates (A). Prototyped. See [F11](#f11--query-sql-on-hover) |
 | F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
 | F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
 
@@ -287,7 +340,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | --- | --- | --- |
 | `kscript-run`, `kscript-providers` | No code change for F1. F2 in `kscript/run` 0.4.0. `kscript-providers` not yet | A |
 | `kscript-docker` and other command providers | Accept `Setup` from the children form | A |
-| `kscript-sql` | Migration block. `statement` and `query` stay | A |
+| `kscript-sql`, `kscript-migration` | New `kscript/migration` package (prototyped). `kscript/sql` keeps `statement`, `query` and `migration(...)`, and gains `dialect()` | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
 | `kscript-web` | `Response` builders stay. `rule` lists are deprecated after F6 | C |
 | `kscript-middleware` | `Guard` becomes `fn(Context): bool` plus a failure status. `pipeline` and `group` are deprecated | C |

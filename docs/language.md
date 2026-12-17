@@ -429,6 +429,7 @@ For a block returning an exported interface `S`, the library controls the availa
 | Export | Meaning inside the block |
 | --- | --- |
 | `field(self: S, name: string, typeName: Kind): S` | Accept a field such as `username: handle`. Use an enum for either argument to restrict the names or type spellings. Use `string` for an open set. |
+| `field(self: S, name: string, type: FieldType): S` | Accept typed fields such as `title: Title`, `owner: string?` or `days: int = 0`, and declare a record type. See [block-declared types](#block-declared-types). |
 | `requiredPrimaryKey(self: S): string` | Require one `fn primaryKey()` that returns a string. |
 | `optionalOnLazyLoad(self: S)` | Accept a void `fn onLazyLoad()`. The library function supplies the fallback when omitted. |
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
@@ -480,6 +481,34 @@ routes {
 | Editor | In a handler's parameter list, completion offers the `:name` segments of every route that names it, including enclosing group prefixes. `kscript check` warns `KS_ROUTE_PARAM` for a required parameter that no such path names. Both ship in developer builds only, to keep the production CLI within its size budget |
 
 Only declared functions bind parameters. A local `fn` value with extra parameters fails to compile. Any parameter a path does not name can come from the query, including a defaulted one, so never use a defaulted parameter as an authorisation switch. Inline bodies and a library without `param` behave as before, so `ctx.params["id"]` keeps working. See the [handler parameter tests](../tests/handler_params.rs).
+
+### Block-declared types
+
+A named block can declare a record type. The library opts in when the third parameter of `field` has the type `FieldType`, an interface it exports as `{name: string, nullable: bool, refinement: string?, default: any}`. This is the F7 experiment of [elegant blocks](elegant-blocks.md#f7--block-declared-types).
+
+```kscript
+import "kscript/orm" as model
+
+type Title with [string] { max: 200 }
+
+model Book(table: "books") {
+    id: int,
+    owner: string?,
+    title: Title,
+    days: int = 0
+}
+
+fn label(book: Book): string => "{book.title} ({book.days})"
+fn column(c: Book.Field): string => c
+echo column(title) == Book.Field.title
+```
+
+- A top-level block with a capitalised name declares `interface Book` and `enum Book.Field` in its module. `Book` also remains the block value, so `Book->find(7)` still works. `export model Book` exports both types, spelled `models.Book` and `models.Book.Field` by an importer.
+- Each field type is an ordinary type annotation. An unknown type reports `KS_TYPE` at the field. A duplicate field reports `KS_DUPLICATE`. A name already used by a type reports `KS_DUPLICATE`.
+- A default must be a scalar literal or a qualified enum member of the field type, or `null` for a nullable field. Other expressions report `KS_CONST`. A library with the older `typeName` contract rejects a default with `KS_SIGNATURE`.
+- The library receives one descriptor per field: `name` is the base type (`int`, `string`, `map` and so on), `nullable`, `refinement` is the declared type as written (such as `Title`) or `null` for a core type, and `default` is the literal or `null`. The library never sees source text.
+- A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field, as other interfaces do. A default is data for the library, such as a column default, not a default for the record type. `models.Book.Field.title` is not yet an expression. Use the bare member where a `Book.Field` is expected.
+- Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).
 
 ### Named builders
 
