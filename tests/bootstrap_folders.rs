@@ -1,0 +1,181 @@
+//! F23: `bootstrap {}` is universal and a library's `folders` load by
+//! convention. Nothing here is a web application.
+#![cfg(feature = "host")]
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str, manifest_extra: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-folders-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let p = Self(root);
+        p.put(
+            "kscript.json",
+            &format!(
+                r#"{{"schemaVersion":1{manifest_extra},"dependencies":{{"acme/cmds":{{"path":"libs/cmds"}}}}}}"#
+            ),
+        );
+        p.put(
+            "libs/cmds/kscript.json",
+            r#"{"schemaVersion":1,"name":"acme/cmds","kind":"library","version":"1.0.0","exports":{".":"src/index.kscript"},"folders":["commands"],"dependencies":{},"capabilities":[]}"#,
+        );
+        p.put(
+            "libs/cmds/src/index.kscript",
+            "export fn name(): string => \"cmds\"",
+        );
+        p
+    }
+    fn put(&self, path: &str, source: &str) {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    fn check(&self) -> (Option<i32>, Value) {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(["check", "main.kscript"])
+            .output()
+            .unwrap();
+        let data = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (out.status.code(), data)
+    }
+    fn loaded(&self) -> Vec<String> {
+        let (code, data) = self.check();
+        assert_eq!(code, Some(0), "{data}");
+        data["result"]["loaded"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .map(|e| {
+                        let file = e["file"].as_str().unwrap();
+                        file.rsplit('/').next().unwrap().to_owned()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    fn code(&self) -> String {
+        let (code, data) = self.check();
+        assert_eq!(code, Some(3), "{data}");
+        data["diagnostics"][0]["code"].as_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const ENTRY: &str = "import \"acme/cmds\" as cmds\nfn main(): string => cmds.name()\n";
+
+#[test]
+fn a_non_web_bootstrap_lists_a_library_folder_file() {
+    let p = Project::new("listing", "");
+    p.put(
+        "main.kscript",
+        &format!("{ENTRY}bootstrap {{\n    commands(\"cli/hello.kscript\")\n}}\n"),
+    );
+    p.put("cli/hello.kscript", "export fn hello(): string => \"hi\"");
+    assert_eq!(p.loaded(), ["hello.kscript"]);
+    // An unlisted name is not a folder of any imported library.
+    p.put(
+        "main.kscript",
+        &format!("{ENTRY}bootstrap {{\n    workers(\"cli/hello.kscript\")\n}}\n"),
+    );
+    assert_eq!(p.code(), "KS_BOOTSTRAP");
+}
+
+#[test]
+fn default_folders_load_sorted_without_a_listing() {
+    let p = Project::new("convention", "");
+    p.put("main.kscript", ENTRY);
+    // A missing default folder is fine.
+    assert!(p.loaded().is_empty());
+    for name in ["b", "a", "c"] {
+        p.put(
+            &format!("commands/{name}.kscript"),
+            "export fn f(): int => 1",
+        );
+    }
+    p.put("commands/notes.txt", "ignored");
+    p.put("commands/x.test.kscript", "export fn t(): int => 1");
+    assert_eq!(p.loaded(), ["a.kscript", "b.kscript", "c.kscript"]);
+}
+
+#[test]
+fn paths_move_a_folder_and_a_missing_configured_folder_is_an_error() {
+    let p = Project::new("paths", r#","paths":{"commands":"tools/cli"}"#);
+    p.put("main.kscript", ENTRY);
+    assert_eq!(p.code(), "KS_FOLDER");
+    p.put("tools/cli/run.kscript", "export fn f(): int => 1");
+    p.put("commands/ignored.kscript", "export fn f(): int => 1");
+    assert_eq!(p.loaded(), ["run.kscript"]);
+}
+
+#[test]
+fn paths_cannot_leave_the_project_or_name_an_undeclared_folder() {
+    for paths in [
+        r#","paths":{"commands":"../outside"}"#,
+        r#","paths":{"commands":"/etc"}"#,
+        r#","paths":{"commands":"a/../b"}"#,
+    ] {
+        let p = Project::new("escape", paths);
+        p.put("main.kscript", ENTRY);
+        assert_eq!(p.code(), "KS_MANIFEST", "{paths}");
+    }
+    let p = Project::new("undeclared", r#","paths":{"queues":"q"}"#);
+    p.put("main.kscript", ENTRY);
+    p.put("q/a.kscript", "export fn f(): int => 1");
+    assert_eq!(p.code(), "KS_FOLDER");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_are_ignored_and_a_linked_configured_folder_is_refused() {
+    use std::os::unix::fs::symlink;
+    let outside = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ks-folders-outside-{}", std::process::id()));
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("evil.kscript"), "export fn f(): int => 1").unwrap();
+    let p = Project::new("links", "");
+    p.put("main.kscript", ENTRY);
+    p.put("commands/real.kscript", "export fn f(): int => 1");
+    symlink(
+        outside.join("evil.kscript"),
+        p.0.join("commands/link.kscript"),
+    )
+    .unwrap();
+    assert_eq!(p.loaded(), ["real.kscript"]);
+    // A linked default folder is skipped, never followed.
+    fs::remove_dir_all(p.0.join("commands")).unwrap();
+    symlink(&outside, p.0.join("commands")).unwrap();
+    assert!(p.loaded().is_empty());
+    // A configured one must be a plain directory.
+    let q = Project::new("linked", r#","paths":{"commands":"linked"}"#);
+    q.put("main.kscript", ENTRY);
+    symlink(&outside, q.0.join("linked")).unwrap();
+    assert_eq!(q.code(), "KS_FOLDER");
+    fs::remove_dir_all(outside).unwrap();
+}
+
+#[test]
+fn the_older_app_spellings_are_renamed() {
+    let p = Project::new("renamed", "");
+    p.put(
+        "main.kscript",
+        &format!("{ENTRY}app {{\n    commands(\"x.kscript\")\n}}\n"),
+    );
+    assert_eq!(p.code(), "KS_RENAMED");
+    let q = Project::new("manifest", r#","app":{"main":"main.kscript"}"#);
+    q.put("main.kscript", ENTRY);
+    assert_eq!(q.code(), "KS_RENAMED");
+}

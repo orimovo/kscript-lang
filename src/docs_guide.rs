@@ -236,7 +236,15 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     ("name", "The package name, such as kscript/html."),
     ("version", "The package version."),
     ("kind", "app or library."),
-    ("app", "The entry file of an application."),
+    ("main", "The entry file of a project, such as main.kscript."),
+    (
+        "paths",
+        "Folders of the project, by the names libraries declare, such as jobs.",
+    ),
+    (
+        "folders",
+        "Folder names a library asks the project to load, such as jobs.",
+    ),
     ("exports", "The files and names a library exports."),
     ("parts", "Contract parts of a library, with their digests."),
     ("dependencies", "Packages the code imports."),

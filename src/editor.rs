@@ -1498,11 +1498,11 @@ pub(crate) fn complete_with(
                     let top = tree.iter().any(|st| {
                         matches!(st.kind, S::Expr(_)) && st.start <= start && start <= st.end
                     });
-                    if alias == "app"
+                    if alias == "bootstrap"
                         && top
-                        && !tree
-                            .iter()
-                            .any(|s| matches!(&s.kind, S::Import { alias, .. } if alias == "app"))
+                        && !tree.iter().any(
+                            |s| matches!(&s.kind, S::Import { alias, .. } if alias == "bootstrap"),
+                        )
                     {
                         // The caret placeholder may parse as a field list.
                         if matches!(site, BlockSite::Members(_) | BlockSite::Fields)

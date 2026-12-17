@@ -318,7 +318,7 @@ pub(crate) fn app_listing(stmt: &Stmt) -> Option<Vec<(std::ops::Range<usize>, St
     let E::Scope(target, _, children) = &e.kind else {
         return None;
     };
-    if !matches!(&target.kind, E::Name(n) if n == "app") {
+    if !matches!(&target.kind, E::Name(n) if n == "bootstrap") {
         return None;
     }
     Some(
