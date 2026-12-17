@@ -143,7 +143,7 @@ fn authority_requires_a_lock_and_an_explicit_runtime_resource() {
         let msg = a.fail(args);
         assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
         if !args.contains(&"--locked") {
-            assert_eq!(msg["diagnostics"][0]["grant"], json!(["write"]));
+            assert_eq!(msg["diagnostics"][0]["grant"], json!(["host:write"]));
             assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
         }
     }
@@ -258,4 +258,43 @@ fn a_type_method_cannot_lend_authority_to_a_caller_without_the_grant() {
         "import 'acme/reader' as reader\nexport fn get(): string => reader.open()->load()",
     );
     a.cli(&["lock", "main.kscript"], "KS_GRANT");
+}
+
+// A host right and a delegation can share a name. Gaining the delegation
+// must still count as new authority.
+#[test]
+fn a_delegation_is_not_hidden_by_a_host_right_of_the_same_name() {
+    let a = App::new();
+    for (host, flag) in [("listen", "listen"), ("service", "service")] {
+        let call = if host == "listen" {
+            "hostReceive('x')"
+        } else {
+            "hostService(['x'])"
+        };
+        a.put(
+            "reader/index.kscript",
+            &format!("export fn load(): any => {call}"),
+        );
+        let manifest = |extra: Value| {
+            let mut dep = json!({"path":"reader","host":[host]});
+            for (k, v) in extra.as_object().unwrap() {
+                dep[k] = v.clone();
+            }
+            a.put(
+                "kscript.json",
+                &json!({"schemaVersion":1,"dependencies":{
+                    "acme/reader":dep,"acme/wrapper":{"path":"wrapper"}
+                }})
+                .to_string(),
+            );
+        };
+        manifest(json!({}));
+        a.cli(&["lock", "main.kscript"], "");
+        manifest(json!({flag: true}));
+        let msg = a.fail(&["check", "main.kscript"]);
+        assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
+        assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
+        a.cli(&["lock", "main.kscript"], "");
+        a.cli(&["check", "main.kscript", "--locked"], "");
+    }
 }

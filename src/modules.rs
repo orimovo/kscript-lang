@@ -3875,7 +3875,7 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
             };
             let set = by_name.entry(name.to_owned()).or_default();
             for host in m["hostDelegated"].as_array().into_iter().flatten() {
-                set.extend(host.as_str().map(str::to_owned));
+                set.extend(host.as_str().map(|h| format!("host:{h}")));
             }
             for (key, label) in [
                 ("serviceDelegated", "service"),
