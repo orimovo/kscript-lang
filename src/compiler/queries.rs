@@ -45,6 +45,49 @@ impl Compiler<'_, '_> {
             .then_some((record, fields))
     }
 
+    /// The model behind a block-declared record type `#id`, with the module
+    /// that declared it. Only a lowered declaration carries member spans.
+    #[inline(never)]
+    pub(super) fn record_model(&self, record: usize) -> Option<(usize, Model)> {
+        let decl = self.cx.declarations.get(record)?;
+        if decl.spans.is_empty() {
+            return None;
+        }
+        let module = (0..self.cx.type_ids.len())
+            .find(|&m| self.cx.type_ids[m].get(decl.name.as_str()) == Some(&record))?;
+        let fields = *self.cx.type_ids[module].get(format!("{}.Field", decl.name).as_str())?;
+        (!self.cx.program.rules[fields].variants.is_empty()).then_some((module, (record, fields)))
+    }
+
+    /// A model factory call, `Book()` in its own module or `models.Book()`
+    /// through an import, tags its value like the script-level binding.
+    #[inline(never)]
+    pub(super) fn factory_model(&self, owner: usize, name: &str) -> Option<Model> {
+        let record = *self.cx.type_ids[owner].get(name)?;
+        self.record_model(record).map(|(_, model)| model)
+    }
+
+    /// `Book()` or `models.Book()`: a zero-argument model factory.
+    #[inline(never)]
+    pub(super) fn call_model(&self, callee: &Expr) -> Option<Model> {
+        let (owner, name) = match &callee.kind {
+            E::Name(name) if self.find(name).is_err() => (self.module, name),
+            E::Property(alias, name, false, _) => match &alias.kind {
+                E::Name(a) if self.find(a).is_err() => {
+                    (*self.cx.modules[self.module].imports.get(a)?, name)
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let id = *self.cx.names[owner].get(name.as_str())?;
+        let f = self.cx.functions[id - 1].1;
+        if !f.params.is_empty() || (owner != self.module && !f.export) {
+            return None;
+        }
+        self.factory_model(owner, name)
+    }
+
     /// A query keeps its model while a verb returns a type of the verb's own
     /// library, such as `Query`. A record result such as `Self` ends it.
     #[inline(never)]

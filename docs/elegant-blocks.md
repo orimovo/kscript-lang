@@ -71,6 +71,9 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
 | F12 | Named routes and URL generation | experiment, prototyped | compiler + library + editor | C# `name:` and `@route` |
 | F13 | Deploy target inside the environment block | experiment, prototyped (option A chosen) | compiler lowering + library | split registrations |
+| F14 | Live component block (`live(...) { on("increment") { … } }`) | experiment, prototyped (option A) | library | Livewire lifecycle glue |
+| F15 | Route-model binding (`fn show(ctx, book: Book)`) | experiment, prototyped (option A) | compiler hook + library | `find(id) ?? throw NotFound` in every handler |
+| F16 | Abilities as functions, `->can(ability)` and `authorize` | experiment, prototyped (option A) | compiler + library | Gates and policies |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
 
@@ -517,7 +520,142 @@ environment staging(extends: production) {
 | Size | Production CLI (`x86_64-unknown-linux-musl`, local `rust-lld` build): 1,989,448 → 1,992,456 bytes (+3,008) |
 | Not yet checked | Linux CI. Standalone builds of a deploying environment. Libraries CI pins an older compiler, so `tests/destinations.py` is not wired into it yet |
 
-## 4. Delivery order
+## 4. Web layer: live components, routes and policies (F14–F16)
+
+**Experiment, prototyped 17 December.** Goal: a web layer as streamlined as Laravel's, reusing the selection-block hooks (F3, F4, F5, F9, F12) and adding no keyword. Laravel is the reference, not the template.
+
+| Area | Native before | Laravel | Recommended (prototyped) |
+| --- | --- | --- | --- |
+| Live component | `live.open` → `saved` → `refresh` → `reply`, plus a `ctx.name` ladder | `class Counter extends Component { public $count; function increment() {…} }` and `wire:click="increment"` | `live(ctx.request, component: ui(row), token: t, revision: row.revision) { on("increment") { … } on("rename", rename) }` |
+| Route-model binding | `let found = Book->find(id)` then `?? throw NotFound` in each handler | `Route::get('/books/{book}', …)` and `show(Book $book)` | `fn show(ctx: routes.Context, book: Book)` with `get("/books/:book", show)` |
+| Route policy | `->use(fn(ctx) => …)` without the model | `->can('update', 'book')` | `->can(canEdit)` with `fn canEdit(ctx: routes.Context, book: Book): bool` |
+| Handler authorisation | `if not … => return ctx->forbidden()` | `$this->authorize('update', $book)` | `policy.authorize(canEdit(ctx, book))` → `Forbidden` → bare 403 through F9 |
+
+### F14 · Live components
+
+Livewire keeps public properties in a signed client snapshot, maps `wire:click` to public methods and re-renders. Native `kscript/live` already keeps state on the server, checks CSRF, origin and revisions, and needs no JavaScript. What hurt was the request lifecycle around it.
+
+| Option | Spelling | Compiler | Tradeoff |
+| --- | --- | --- | --- |
+| **A · action selection block (recommended)** | `live(request, component:, token:, revision:) { on("increment") { … } on("rename", rename) }` | None. Reuses `matches`, `handle`, `finish`, `fail`, `context`, `param` and `reject` | One handler per action, typed inputs through F4, failures through F9. Actions are strings (`on("increment")`), checked at run time against the component's declared actions |
+| B · component declaration block | `component Counter { count: int = 0 \n fn increment() => … \n fn view(): string => … }` | Open method sets (any `fn` becomes an action), `Self`-typed method parameters (F7 state) | Closest to Livewire. Needs a contract change for methods whose names the library does not know. Revisit once A shows which actions apps write |
+| C · signed client snapshot (Livewire literally) | State round-trips in a hidden field with an HMAC | None, but `kscript/crypto` and a secret key | Stateless server, but a new secret, replay window and tamper surface. Contradicts the [live](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-live) rule that state stays on the server |
+| D · keep helpers | `live.open(...)` and four calls | None | No gain |
+
+**Prototype (A), `kscript/live` 0.1.0-rc.7.**
+
+```kscript
+fn rename(input: live.Input, label: Label): live.Component {
+    let row: Counter = input.state
+    return ui(store.rename(row, label))
+}
+
+fn counter(ctx: routes.Context, id: CounterId): web.Response {
+    let row = store.load(session(ctx), id) ?? throw NotFound "No counter"
+    return live(ctx.request, component: ui(row), token: session(ctx).token, revision: row.revision) {
+        on("increment") { return ui(store.bump(row)) }
+        on("rename", rename)
+    }
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Lifecycle | `block` runs `live.open` once: route status, POST only, `Sec-Fetch-Site`, CSRF token, revision and the action's own bindings. A rejected POST answers its status before any handler runs |
+| Handler | Writes and returns the fresh `live.Component`. With a revision, the reply renders `revision + 1`. A concurrent writer then makes that form stale (409), never silently lost |
+| Inputs | A named handler's parameters after `live.Input` read the validated field of that action through F4 (`label: Label`). Undeclared fields were already rejected |
+| Failures | `fail`: NotFound 404, Validation 422, Forbidden 403, Conflict 409, anything else 500. No message text. A declared action without an `on` handler answers 500 |
+| Review notes | Every reply renders `revision + 1`, so a handler that does not write leaves the next submit stale (409 until reload). Duplicate `on("x")` arms are accepted and the first wins |
+| Not yet | Rendering a fresh frame needs `components: true`, which routes' `handle` does not pass yet. Action names are strings, not checked at compile time (option B or an F12-style index would fix it) |
+
+### F15 · Routes after F3–F12
+
+| Pain left | Laravel | Options | Recommendation |
+| --- | --- | --- | --- |
+| Load-or-404 in every handler | Implicit model binding | **A** typed model parameter bound by a model-library hook. B a `->bind(book: Book)` modifier. C keep `find` | **A, prototyped.** Reuses F4 and F7, no new syntax |
+| Seven CRUD lines per resource | `Route::resource('books', BookController::class)` | **A** `resource("/books", books)` lowered to children from a module's exports (`index`, `show`, `store`, `update`, `destroy`). B library-only (impossible: a library cannot call function values, see F5). C a snippet | **A, next.** A link pass beside F12, so names come out as `books.show`. Not prototyped |
+| Controller grouping | Controller classes | A module per resource, imported as an alias, is the controller. `books.show` already works as a handler reference | No change needed |
+| Named-route redirects | `redirect()->route('books.show', $book)` | **A** `ctx->redirect(routes.url(bookPage, id: 7))`. Needs a `Location` field in `kscript/http` and `web.Response` | **A, next.** Header-injection surface, so it needs its own security review. Not prototyped |
+
+**Prototype (A).** A handler or guard parameter whose type is a [block-declared model](language.md#block-declared-types) binds through the model library:
+
+```kscript
+import "kscript/orm" as model
+model Book(table: "books") { id: int, owner: string, title: Title }
+
+fn show(ctx: routes.Context, book: Book): web.Response => ctx->json(json.encode(book))
+routes { get("/books/:book", show) }
+```
+
+| Rule | Detail |
+| --- | --- |
+| Hook | `bind(self: S, key: string): Self?` on the model's library. The compiler emits `Book->bind(text)` where it would parse text (F4). `kscript/orm` 0.1.0-rc.6 parses the key by its column kind and calls `find` |
+| Missing | `null` rejects like invalid text: 404 for a path segment, 422 for query input. The handler never runs. A nullable `book: Book?` receives `null` only when the input is absent |
+| Shape | The bound record is checked against `Book` at that boundary (`Refine`). A malformed record is fatal `KS_TYPE`, never a half-typed value |
+| Store failure | In a handler, `bind` throws `Unavailable` inside the F9 guard → bare 500. In a guard, a throwing `bind` or a malformed record closes the connection with no reply, as any throwing guard does (F5). Nothing leaks |
+| Reach | The model's module, or an import of it that exports the model (`export model Book`). The module holding the routes block must also import the model library. Otherwise `KS_TYPE` at the handler reference |
+| Diagnostics | No `bind` export: `KS_TYPE`. Wrong `bind` result: `KS_SIGNATURE`. Both at the handler reference. The check looks for `bind` on any import, so a `bind` only on another library reports `KS_METHOD` instead (follow-up) |
+| Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
+| Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
+
+### F16 · Guards and policies
+
+Laravel has Gates (closures by ability name), Policies (a class per model with `update(User, Post)`) and `can` middleware with implicit binding.
+
+| Option | Spelling | Compiler | Tradeoff |
+| --- | --- | --- | --- |
+| **A · abilities are functions (recommended)** | `fn canEdit(ctx: routes.Context, book: Book): bool` then `->can(canEdit)` or `policy.authorize(canEdit(ctx, book))` | Guards bind typed parameters like handlers (F4 + F15) | Typed and checked at compile time. A missing ability is `KS_NAME`, so there is no runtime "no policy" state. Group abilities in a module per model (`books.canEdit`), which is Laravel's policy class |
+| B · `policy Book { fn update(user, book) }` block | `->can(update, book)` | Open method sets plus an identity hook to supply `user` | Reads like Laravel. Needs both compiler features from F14 B. Same checks as A once built. Revisit with F14 B |
+| C · string Gate registry | `gate.define("update", fn …)` and `can("update", book)` | None | Abilities become strings and function values, which a library cannot call (F5 `KS_GRANT`). Typos surface at run time. Not recommended |
+| D · status quo | `->use(fn(ctx) => …)` plus loading the model again in the guard | None | Guard cannot see the bound model |
+
+**Prototype (A).**
+
+```kscript
+import "kscript/policy" as policy
+
+fn canEdit(ctx: routes.Context, book: Book): bool => book.owner == currentUser(ctx).id
+fn canRemove(ctx: routes.Context, book: Book): bool => currentUser(ctx).admin
+
+routes {
+    group("/books", use: signedIn) {
+        get("/:book", show)
+        put("/:book", update)->can(canEdit)
+        delete("/:book", remove)
+    }
+}
+
+fn remove(ctx: routes.Context, book: Book): web.Response {
+    policy.authorize(canRemove(ctx, book))
+    …
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| `->can` | `kscript/routes` 0.3.0-rc.5 exports `guardCan`, the same lazy guard as `->use` with 403 by default. The library never receives the function |
+| Guard parameters | A declared guard may take typed parameters after its context: text types and F15 models. They are filled before the guard runs by **`pathParam`**, which reads path segments only. Without that hook, guard parameters are `KS_SIGNATURE`. A query value can therefore never choose what a guard authorises. Missing input calls `reject` (404 for a path segment, 422 otherwise) and neither the guard nor the handler runs. An inline `fn` guard with extra parameters fails at run time with `KS_ARGUMENT` (follow-up: compile time) |
+| `authorize` | `kscript/policy` 0.2.0: `authorize(allowed: bool)` throws `Forbidden "Not authorized"`. The routes and live `fail` hooks answer a bare 403. The message never reaches the client |
+| Default deny | A guard must return `bool` (`KS_TYPE` otherwise, also at run time). A missing ability is a compile error (`KS_ARGUMENT` at `->can`). A throwing guard is uncaught and closes the request without a reply (F5) |
+| Identity | Guards read the user from `ctx` (an authenticated session), never from a parameter. Handlers still read unnamed parameters from the query (F4) |
+| Known costs | The guard and the handler each call `bind`, so a guarded route loads the model twice and could see two versions under a concurrent write. A guard's 404 for a missing model tells an unauthorised client that the ID does not exist, as in Laravel |
+
+**Decisions for the user**
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| 1 | F14: keep A (string actions) or invest in B (`component` declaration with open method sets)? | A now. B after real apps use A |
+| 2 | F16: plain ability functions (A) or a `policy Book { … }` block (B)? | A. B is sugar over A and needs the same compiler work as F14 B |
+| 3 | Resource routes and redirects: build next? | Yes, redirects first (needs an http `Location` review) |
+| 4 | Bind once and share between guard and handler? | Yes, before 1.0. Needs a per-request binding slot in the block lowering |
+
+**Security review (independent, executed on the VM and standalone).** One high finding, fixed: guard parameters fell back to the query, so `put("/a/:id", edit)->can(canEditBook)` authorised `?book=1` while the handler changed `:id`. Guards now read the path only (`pathParam`); the regression is the `/byid` case in `tests/model_binding.rs` and `PUT /by-id/2?book=1` → 422 in the routes `can` fixture. Also fixed: `kscript/orm` `bind` never bound `uuid` or `slug` keys (storage test added). Accepted and documented above: two binds per guarded route, no reply when a guard's bind fails, `revision + 1` after a no-write action, duplicate `on` arms, extra record fields, `bind` resolved from any import. Checked sound: hostile keys, ordering (no bind before a match or after a denial), no message, input or token in any 403/404/422/500, live CSRF, origin and revision checks, no new grant, lock drift on a changed model library. Not run: PostgreSQL, Linux, Windows, `--fast`, the LSP.
+
+**Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): 2,044,648 → 2,055,048 bytes (+10,400), 44,952 under the 2,100,000 budget. The libraries add no compiler code.
+
+**Evidence.** kscript-lang: [`tests/model_binding.rs`](../tests/model_binding.rs) (VM and standalone parity, a malformed record, missing hook, wrong hook, unreachable model, guard with a list parameter, guard reject reads its state). kscript-libraries: `kscript-routes/tests/plans.py` `can` fixture (HTTP 200/403/404, no message in a 403, invalid `->can` and `authorize` cases), `tests/live-block.test.kscript` (GET, actions, typed input, stale 409, bad token, cross-site, undeclared field, authorize 403, missing handler), `tests/storage-model.test.kscript` (`bind` on SQLite with hostile keys).
+
+## 5. Delivery order
 
 | Phase | Roadmap milestone | Work | Depends on | Exit evidence |
 | --- | --- | --- | --- | --- |
@@ -526,6 +664,7 @@ environment staging(extends: production) {
 | C | 1 · Language | F5 lazy guards, F6 catchable boundary | F5: PR #4 merged, its `KS_GRANT` limit resolved. F6: none | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
 | D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter |
 | E | 5 · Applications | F11, F12, F13 | D | Editor tests for hover and completion offline |
+| F | 5 · Applications | F14 live block, F15 model binding, F16 `->can` and `authorize`, then resource routes and redirects | B, C, D | HTTP fixtures on the VM and standalone, independent security review |
 
 Every compiler phase updates [language](language.md), its tests (`tests/typed_blocks.rs`, `tests/contracts.rs`), `kscript describe` and the LSP before the library release. Each phase needs a paired catalogue pin, as SCRATCHPAD requires.
 
