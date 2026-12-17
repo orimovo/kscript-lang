@@ -432,6 +432,7 @@ For a block returning an exported interface `S`, the library controls the availa
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
 | `modifyUse(self: S, guard: Guard): S` | Allow `->use(guard)` on a leaf. Apply modifiers in order before testing for a match. |
 | `context(self: S): Context` | Supply an argument to the selected handler when it accepts a context. |
+| `param(self: S, name: string): string?` and `reject(self: S, name: string): R` | Fill each named handler parameter after the context by name, then convert the text to the declared type. See [typed handler parameters](#typed-handler-parameters). |
 
 Use lower camelCase for method and modifier names. The compiler rejects `OnLazyLoad` and `->Use`, duplicate fields and methods, unknown members and missing required methods. A method receives the completed value as `self`. Declare its remaining parameters in order with the types from the signature. The result annotation can be inferred from the contract. Method parameters are required and typed. Defaults and flags belong on the block header. A method can call module functions and read immutable snapshots of enclosing values. Capturing a local function is unsupported. See [grant checks](security.md#grants-for-library-adapters).
 
@@ -451,6 +452,32 @@ export policy HasAnswer {
 Import the file as `policies` and use `policies.HasAnswer()` to construct a fresh value. With a direct import of `kscript/policy`, call `rule->allowed(request)` for a boolean. See [grouped routes](packages.md#grouped-routes) for passing a policy to a route.
 
 A selection block can pass a function as the last argument to a child, such as `get("/", home)`. The compiler checks the function's result against the library's `handle` parameter. Inline bodies and named handlers follow the same first-match rules. See [text routes](packages.md#text-routes) and the [contract tests](../tests/typed_blocks.rs).
+
+#### Typed handler parameters
+
+**Experiment ([F4](elegant-blocks.md#f4--typed-handler-parameters)).** When the library exports `param` and `reject`, a named handler can declare typed parameters after its context.
+
+```kscript
+fn show(ctx: routes.Context, id: int): string => "book " + id->toString()
+fn tagged(ctx: routes.Context, tag: slug, page: int = 1, note: string?): string { … }
+
+routes {
+    get("/books/:id", show)
+    get("/tags/:tag", tagged)
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Source | `param(self, name)` returns the text for each parameter. `kscript/routes` reads the path segment, then the query |
+| Types | `int`, `float`, `bool`, `string`, every text-compatible [native type](native-types.md) and refinements of `int`, `string` or `handle`. Integers are whole decimal text in 64-bit range. Booleans are `true` or `false`. Other types report `KS_TYPE` at the handler reference |
+| Absent | A default applies. A nullable or optional parameter receives `null`. A required parameter rejects |
+| Invalid | Text that fails conversion or a refinement rejects, even for a nullable parameter. It never raises `KS_TYPE` or `KS_OVERFLOW` |
+| Reject | `reject(self, name)` answers in place of `handle`. The handler does not run. `kscript/routes` answers 404 for a path parameter and 422 otherwise |
+| Signatures | `param` must return `string?`. `reject` takes `name: string` and returns the `handle` result. Otherwise `KS_SIGNATURE` at the handler reference |
+| Editor | In a handler's parameter list, completion offers the `:name` segments of every route that names it, including enclosing group prefixes. `kscript check` warns `KS_ROUTE_PARAM` for a required parameter that no such path names. Both ship in developer builds only, to keep the production CLI within its size budget |
+
+Inline bodies and a library without `param` behave as before, so `ctx.params["id"]` keeps working. See the [handler parameter tests](../tests/handler_params.rs).
 
 ### Named builders
 

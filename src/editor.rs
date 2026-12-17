@@ -884,7 +884,8 @@ fn shadowed(
 }
 
 // A parameter name in a handler declaration completes from the `:name`
-// segments of every route path that names the handler.
+// segments of every route path that names the handler. Developer builds only.
+#[cfg(feature = "lsp")]
 fn handler_parameters(
     s: &str,
     start: usize,
@@ -997,6 +998,7 @@ pub(crate) fn complete_with(
             return Ok(json!({"items":items,"start":start,"end":end}));
         }
     }
+    #[cfg(feature = "lsp")]
     if let Some(names) = handler_parameters(s, start, end, &tokens, &project) {
         for name in names {
             offer(&name, ": ");

@@ -6,20 +6,23 @@
 //! interface fields, named arguments and library block hooks.
 use crate::{
     modules::Module,
-    syntax::{Arg, Child, E, Expr, Function, S, Stmt},
+    syntax::{Child, E, Expr, Function, S, Stmt},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const NAMING: &str = "KS_NAMING";
 const CATCH: &str = "KS_CATCH";
+#[cfg(feature = "lsp")]
 const ROUTE_PARAM: &str = "KS_ROUTE_PARAM";
 
 /// A handler named by a block with a `param` hook: its name, how many
 /// leading parameters the block fills without the hook, and the `:name`
 /// segments of its own and enclosing children's text arguments.
+#[cfg(feature = "lsp")]
 pub type HandlerUse = (String, usize, BTreeSet<String>);
 
+#[cfg(feature = "lsp")]
 pub fn handler_uses(graph: &[Module]) -> Vec<HandlerUse> {
     let mut found = vec![];
     let Some(entry) = graph.first() else {
@@ -46,7 +49,8 @@ pub fn handler_uses(graph: &[Module]) -> Vec<HandlerUse> {
     found
 }
 
-fn segments(args: &[Arg]) -> BTreeSet<String> {
+#[cfg(feature = "lsp")]
+fn segments(args: &[crate::syntax::Arg]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for arg in args {
         if let E::Str(text) = &arg.value.kind {
@@ -64,6 +68,7 @@ fn segments(args: &[Arg]) -> BTreeSet<String> {
     names
 }
 
+#[cfg(feature = "lsp")]
 fn handlers(items: &[Child], skip: usize, outer: &BTreeSet<String>, found: &mut Vec<HandlerUse>) {
     for child in items {
         let mut names = outer.clone();
@@ -75,7 +80,7 @@ fn handlers(items: &[Child], skip: usize, outer: &BTreeSet<String>, found: &mut 
         };
         if let Some(nested) = nested {
             handlers(&nested, skip, &names, found);
-        } else if let Some(Arg {
+        } else if let Some(crate::syntax::Arg {
             value: Expr {
                 kind: E::Name(handler),
                 ..
@@ -123,6 +128,18 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
     lint.statements(&entry.stmts);
     // A required handler parameter that no route path names can never bind
     // from the path. Query input still reaches it, so this only warns.
+    // Developer builds only, like handler parameter completion.
+    #[cfg(feature = "lsp")]
+    route_params(&mut lint, graph, entry);
+    lint.found
+        .sort_by_key(|w| (w["start"].as_u64(), w["end"].as_u64()));
+    // Shared class handlers are copied into every method.
+    lint.found.dedup();
+    lint.found
+}
+
+#[cfg(feature = "lsp")]
+fn route_params(lint: &mut Lint, graph: &[Module], entry: &Module) {
     let uses = handler_uses(graph);
     for stmt in &entry.stmts {
         let S::Fn(function) = &stmt.kind else {
@@ -144,11 +161,6 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
             }
         }
     }
-    lint.found
-        .sort_by_key(|w| (w["start"].as_u64(), w["end"].as_u64()));
-    // Shared class handlers are copied into every method.
-    lint.found.dedup();
-    lint.found
 }
 
 enum Item<'a> {

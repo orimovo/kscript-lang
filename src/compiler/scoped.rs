@@ -103,7 +103,7 @@ struct Selection {
 
 // Jump sites that reject one handler parameter by name, and the hidden
 // locals to clear on that path.
-type Rejects = (Vec<usize>, String, (usize, usize));
+type Rejects = (Vec<usize>, String, (usize, usize), usize);
 
 // A return inside a handler must leave only that handler. The lexical
 // environment stays in the enclosing frame, even for nested scoped calls.
@@ -596,7 +596,7 @@ impl Compiler<'_, '_> {
         c.exits.push(self.emit(Op::Jump(0)));
         // A parameter that is absent or fails conversion skips the handler.
         // The block's reject hook answers in place of handle.
-        for (sites, name, clear) in rejects {
+        for (sites, name, clear, reject) in rejects {
             for site in sites {
                 self.patch(site);
             }
@@ -605,7 +605,6 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(s.slot));
             let key = self.key(&name);
             self.emit(Op::String(key));
-            let reject = self.reject_hook(c, s)?;
             self.emit(Op::Call(reject, s.two));
             c.exits.push(self.emit(Op::Jump(0)));
         }
@@ -625,26 +624,38 @@ impl Compiler<'_, '_> {
         let first = self.live;
         let mut args = vec![];
         self.scopes.push(HashMap::new());
-        let parameterless = match &target.kind {
+        // The handler's own module and parameters, when the compiler can
+        // see its declaration. Unknown names fail later at the call.
+        let signature = match &target.kind {
             E::Name(name) => {
                 if let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
                     if b.kind != "#lambda" {
                         return Err(err("KS_CALL", self.at, "Expected a handler function"));
                     }
-                    self.local_lambda(b.slot)?.function.params.is_empty()
+                    let slot = b.slot;
+                    Some((
+                        self.module,
+                        self.local_lambda(slot)?.function.params.clone(),
+                    ))
                 } else {
                     self.cx.names[self.module]
                         .get(name.as_str())
-                        .is_some_and(|id| self.cx.functions[id - 1].1.params.is_empty())
+                        .map(|id| (self.module, self.cx.functions[id - 1].1.params.clone()))
                 }
             }
-            E::Property(alias, name, false, _) => {
-                matches!(&alias.kind, E::Name(n) if self.cx.modules[self.module].imports.get(n)
-                    .and_then(|owner| self.cx.names[*owner].get(name.as_str()))
-                    .is_some_and(|id| self.cx.functions[id-1].1.params.is_empty()))
-            }
-            _ => false,
+            E::Property(alias, name, false, _) => match &alias.kind {
+                E::Name(n) => self.cx.modules[self.module]
+                    .imports
+                    .get(n)
+                    .and_then(|owner| {
+                        let id = self.cx.names[*owner].get(name.as_str())?;
+                        Some((*owner, self.cx.functions[id - 1].1.params.clone()))
+                    }),
+                _ => None,
+            },
+            _ => None,
         };
+        let parameterless = signature.as_ref().is_some_and(|(_, p)| p.is_empty());
         if !parameterless && self.exported(c.owner, "context") {
             let id = self.fixed_hook(c, "context", 1)?;
             self.emit(Op::Load(s.slot));
@@ -667,8 +678,19 @@ impl Compiler<'_, '_> {
             });
         }
         let mut rejects = vec![];
-        if self.exported(c.owner, "param") {
-            self.handler_params(c, target, &mut args, s, &mut rejects)?;
+        if let Some((owner, params)) = &signature
+            && params.len() > args.len()
+            && self.exported(c.owner, "param")
+        {
+            self.handler_params(
+                c,
+                target,
+                *owner,
+                &params[args.len()..],
+                &mut args,
+                s,
+                &mut rejects,
+            )?;
         }
         let end = self.live;
         for reject in &mut rejects {
@@ -682,76 +704,35 @@ impl Compiler<'_, '_> {
         Ok(rejects)
     }
 
-    fn reject_hook(&self, c: &Contract, s: Selection) -> Result<usize> {
-        let id = self.fixed_hook(c, "reject", 2)?;
-        let f = self.cx.functions[id - 1].1;
-        let hit = self.cx.functions[s.hit - 1].1;
-        if self.cx.resolve(c.owner, &f.params[1].ty) != "string" || f.result != hit.result {
-            return Err(err(
-                "KS_SIGNATURE",
-                self.at,
-                "Expected reject(self, name: string) returning the handle result",
-            ));
-        }
-        Ok(id)
-    }
-
     // Fill each handler parameter after the context from the param hook.
     // Text converts to the declared type. An absent required value or a
     // failed conversion jumps to the reject hook and the handler never runs.
+    #[allow(clippy::too_many_arguments)]
     fn handler_params(
         &mut self,
         c: &Contract,
         target: &Expr,
+        owner: usize,
+        rest: &[crate::syntax::Param],
         args: &mut Vec<Arg>,
         s: Selection,
         rejects: &mut Vec<Rejects>,
     ) -> Result<()> {
-        let (owner, params) = match &target.kind {
-            E::Name(name) => {
-                if let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
-                    let slot = b.slot;
-                    (
-                        self.module,
-                        self.local_lambda(slot)?.function.params.clone(),
-                    )
-                } else if let Some(id) = self.cx.names[self.module].get(name.as_str()) {
-                    (self.module, self.cx.functions[id - 1].1.params.clone())
-                } else {
-                    return Ok(());
-                }
-            }
-            E::Property(alias, name, false, _) => {
-                let E::Name(alias) = &alias.kind else {
-                    return Ok(());
-                };
-                let Some((owner, id)) = self.cx.modules[self.module]
-                    .imports
-                    .get(alias)
-                    .and_then(|owner| Some((*owner, *self.cx.names[*owner].get(name.as_str())?)))
-                else {
-                    return Ok(());
-                };
-                (owner, self.cx.functions[id - 1].1.params.clone())
-            }
-            _ => return Ok(()),
-        };
-        let rest = params.get(args.len()..).unwrap_or_default();
-        if rest.is_empty() {
-            return Ok(());
-        }
         let hook = self.fixed_hook(c, "param", 2)?;
-        let f = self.cx.functions[hook - 1].1;
-        if self.cx.resolve(c.owner, &f.params[1].ty) != "string"
-            || self.cx.resolve(c.owner, f.result.as_deref().unwrap()) != "string?"
+        let reject = self.fixed_hook(c, "reject", 2)?;
+        let [param, reject_fn] = [hook, reject].map(|id| self.cx.functions[id - 1].1);
+        let text = |f: &Function| self.cx.resolve(c.owner, &f.params[1].ty) == "string";
+        if !text(param)
+            || !text(reject_fn)
+            || self.cx.resolve(c.owner, param.result.as_deref().unwrap()) != "string?"
+            || reject_fn.result != self.cx.functions[s.hit - 1].1.result
         {
             return Err(err(
                 "KS_SIGNATURE",
                 self.at,
-                "Expected param(self, name: string): string?",
+                "Invalid block hook param or reject",
             ));
         }
-        self.reject_hook(c, s)?;
         for p in rest {
             let ty = self.cx.resolve(owner, &p.ty);
             let base = ty.trim_end_matches('?');
@@ -762,7 +743,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     self.at,
-                    &format!("Handler parameter {} cannot be read from text", p.name),
+                    "Handler parameter cannot be read from text",
                 ));
             }
             let nullable = p.optional && p.default.is_none() || ty.ends_with('?');
@@ -798,7 +779,7 @@ impl Compiler<'_, '_> {
             self.patch(valid);
             self.patch(stored);
             self.emit(Op::Store(slot));
-            rejects.push((sites, p.name.clone(), (0, 0)));
+            rejects.push((sites, p.name.clone(), (0, 0), reject));
             args.push(Arg {
                 label: Some(p.name.clone()),
                 start: target.start,

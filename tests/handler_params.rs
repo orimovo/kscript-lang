@@ -199,6 +199,8 @@ fn library_without_param_hook_keeps_context_handlers() {
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "old /a");
 }
 
+// Editor checks ship only in developer builds (`lsp`).
+#[cfg(feature = "lsp")]
 #[test]
 fn required_parameter_missing_from_every_path_warns() {
     let p = Project::new("warn");
@@ -220,6 +222,8 @@ echo routes('/a', {}) {
     assert_eq!(found, [(at, "warning".into())], "{result}");
 }
 
+// Editor checks ship only in developer builds (`lsp`).
+#[cfg(feature = "lsp")]
 #[test]
 fn handler_parameter_names_complete_from_route_paths() {
     let p = Project::new("complete");
