@@ -1444,6 +1444,12 @@ export fn requiredHandle(self: Spec, item: Self): bool => true\n",
         )
     };
     p.parity(&source("Greet"), "ok");
+    // A block named like a builtin type declares no record, so `Self` has none.
+    p.put(
+        "main.test.kscript",
+        "import './kind.kscript' as kind\nkind int {\n    who: string\n    fn handle(item: int): bool {\n        return true\n    }\n}",
+    );
+    p.invoke("check", &[], "KS_SIGNATURE");
     for wrong in ["Other", "int", "string"] {
         // The span covers the offending parameter's name.
         let text = source(wrong);

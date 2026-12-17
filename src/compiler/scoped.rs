@@ -733,7 +733,14 @@ impl Compiler<'_, '_> {
             let kind = child.cx.checked_type(self.module, &param.ty, at)?;
             // `Self` in a hook stands for the record the block declares.
             let want = match (expected.ty.as_str(), &c.record) {
-                ("Self", Some(record)) => child.cx.resolve(self.module, record),
+                ("Self", Some(record)) => {
+                    // Only a declared record, never a builtin type of the same name.
+                    let resolved = child.cx.resolve(self.module, record);
+                    if rule_id(&resolved).is_none() {
+                        return Err(err("KS_SIGNATURE", at, "Incorrect method parameter type"));
+                    }
+                    resolved
+                }
                 _ => child.cx.resolve(c.owner, &expected.ty),
             };
             if kind != want {
