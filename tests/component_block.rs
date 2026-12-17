@@ -12,6 +12,15 @@ export interface Comp { members: int }
 export fn block(name: string): Comp => {members: 0}
 export fn field(self: Comp, name: string, type: FieldType): Comp => self
 export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
+// The checked view arrives as data: the source and one entry per reference.
+export fn view(self: Comp, source: string, refs: list): Comp {
+    if refs.length != 2 => throw Unavailable "expected two references"
+    let first: map = refs[0]
+    let second: map = refs[1]
+    if first.name != "count" or first.kind != "text" or first.start != 3 or first.end != 10 => throw Unavailable "first"
+    if second.name != "up" or second.kind != "handler" => throw Unavailable "second"
+    return self
+}
 "#;
 
 const APP: &str = r#"import './comp.kscript' as component
@@ -155,4 +164,92 @@ fn a_parameter_shadows_a_field_of_the_same_name() {
         "import './comp.kscript' as component\ncomponent Counter {\n    count: int\n    fn set(count: int) => {count: count}\n}\nlet s: Counter = {count: 1}\necho Counter.set(s, 7).count\n",
     );
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "7");
+}
+
+const VIEW: &str = "import './comp.kscript' as component\ncomponent Counter {\n    count: int\n    note: string?\n    fn up() => {count: count + 1}\n    fn clear() => {note: null}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, note: \"x\"}\n";
+
+#[test]
+fn the_html_fence_reaches_the_library_as_checked_data() {
+    let p = Project::new("view");
+    p.put(
+        "main.test.kscript",
+        &format!("{VIEW}echo Counter.up(s).count\necho Counter.clear(s).note\n"),
+    );
+    // The view hook throws unless it received both references with spans.
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "2\nnull");
+}
+
+#[test]
+fn a_view_reference_is_checked_at_its_source_span() {
+    let p = Project::new("view-checks");
+    let cases = [
+        ("{count}", "{cnt}", "KS_NAME"),
+        ("{count}", "{up}", "KS_VIEW"),
+        ("on={up}", "on={count}", "KS_VIEW"),
+        ("on={up}", "on={upp}", "KS_NAME"),
+        ("<p>{count}</p>", "<a href=\"{count}\">x</a>", "KS_VIEW"),
+        ("<p>{count}</p>", "<a href = \"{count}\">x</a>", "KS_VIEW"),
+        ("<p>{count}</p>", "<p>{count</p>", "KS_VIEW"),
+    ];
+    for (from, to, code) in cases {
+        let source = VIEW.replace(from, to);
+        let d = p.code(&source);
+        assert_eq!(d["code"], code, "{to} {d}");
+        // The span names the reference in the file.
+        let (start, end) = (
+            d["start"].as_u64().unwrap() as usize,
+            d["end"].as_u64().unwrap() as usize,
+        );
+        assert!(
+            source[start..end].contains(&to[to.find('{').unwrap()..to.find('{').unwrap() + 2]),
+            "{to}: {:?}",
+            &source[start..end]
+        );
+    }
+}
+
+#[test]
+fn a_patch_can_set_a_nullable_field_to_null_but_not_a_required_one() {
+    let p = Project::new("null");
+    p.put(
+        "main.test.kscript",
+        "import './comp.kscript' as component\ncomponent Counter {\n    count: int\n    note: string?\n    fn clear() => {note: null}\n    fn bad() => {count: null}\n}\nlet s: Counter = {count: 1, note: \"x\"}\necho Counter.clear(s).note\necho Counter.bad(s).count\n",
+    );
+    let (status, data) = p.run(&["run", "main.test.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
+}
+
+#[test]
+fn a_fence_only_reaches_a_component_and_is_checked_once() {
+    let p = Project::new("fence-places");
+    // A library with an `html` hook but no typed fields never sees a fence.
+    p.put(
+        "raw.kscript",
+        "export interface R { n: int }\nexport fn block(name: string): R => {n: 0}\nexport fn html(self: R, offset: int, source: string): R => self\n",
+    );
+    let d = p.code(
+        "import './raw.kscript' as raw\nraw C {\n    ```html\n    <p>{nope}</p>\n    ```\n}\n",
+    );
+    assert_eq!(d["code"], "KS_VIEW", "{d}");
+    // Two views are one too many, and a method named html is no view.
+    let two = VIEW.replace(
+        "    ```html",
+        "    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n    ```html",
+    );
+    assert_eq!(p.code(&two)["code"], "KS_VIEW");
+    p.put(
+        "main.test.kscript",
+        &VIEW.replace("    fn up()", "    fn html() => {}\n    fn up()"),
+    );
+    assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(0));
+}
+
+#[test]
+fn an_exported_component_is_refused_until_it_can_be_called() {
+    let p = Project::new("export");
+    let d = p.code(
+        "import './comp.kscript' as component\nexport component Counter {\n    count: int\n    fn up() => {count: count + 1}\n}\n",
+    );
+    assert_eq!(d["code"], "KS_MODULE_BODY", "{d}");
 }

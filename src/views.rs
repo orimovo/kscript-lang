@@ -64,6 +64,7 @@ pub(crate) struct Rejection {
 
 const MAX_SOURCE: usize = 1 << 20;
 const MAX_ATTRIBUTE: usize = 64;
+const MAX_REFERENCES: usize = 4096;
 
 /// Attributes that may hold a slot. Anything else can reach a URL, style,
 /// script or navigation sink.
@@ -183,6 +184,9 @@ impl Scan<'_> {
                 });
             }
             _ => {}
+        }
+        if self.found.len() >= MAX_REFERENCES {
+            return Err(self.reject("KS_VIEW", "The view has too many references", at, end));
         }
         self.found.push(Reference {
             name: root.to_owned(),
@@ -591,5 +595,17 @@ mod review {
         assert_eq!(code(&format!("<a {name}=\"{{x}}\">")), Some("KS_VIEW"));
         let big = "x".repeat(MAX_SOURCE + 1);
         assert_eq!(code(&big), Some("KS_VIEW"));
+    }
+}
+
+#[cfg(test)]
+mod limits {
+    use super::*;
+
+    #[test]
+    fn the_number_of_references_is_bounded() {
+        let many = "{x}".repeat(MAX_REFERENCES + 1);
+        assert_eq!(check(&many, 0, &["x"], &[]).unwrap_err().code, "KS_VIEW");
+        assert!(check(&"{x}".repeat(MAX_REFERENCES), 0, &["x"], &[]).is_ok());
     }
 }

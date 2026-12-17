@@ -601,9 +601,9 @@ routes { get("/books/:book", show) }
 | Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
 | Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
 
-### F14 B · Component blocks (phase 2)
+### F14 B · Component blocks (phases 2 and 3a)
 
-**Decided 17 December (user); phase 2 prototyped, `host` builds only.** State fields and members, with no `ctx`. The `html` view and the live lowering are phase 3.
+**Decided 17 December (user); phases 2 and 3a prototyped, `host` builds only.** State fields, members and a checked `html` view, with no `ctx`. Dispatch, rendering and the live lowering are not built (see Not yet).
 
 ```text
 import "kscript/live" as component
@@ -630,8 +630,9 @@ let next = Counter.increment(row)        // Counter, count + 1
 | Actions | `Counter.Action` is an enum with one member per `fn`. A typo is `KS_ENUM` |
 | Names | A member name must be lower camelCase and not `Patch` or `Action` (`KS_DUPLICATE`) |
 | Literals only | The `KS_FIELD` check reads returned record literals. A patch built elsewhere is still merged field by field, so an extra key never reaches the state |
-| Limits | A field typed `T?` cannot be set back to `null` by a patch, because an absent key and `null` read the same. Return the whole field through a method that takes it as input |
-| Not yet | The `html` fence child (`{field}`, `on={method}`) and the lowering to the F14 A `live(...) { on(...) }` arms (phase 3), editor completion (phase 4) |
+| Null | A patch that **names** a key wins, even `{note: null}` for a `T?` field. A key it leaves out keeps the old value. `{count: null}` for a required field fails closed at run time (`KS_TYPE`) |
+| `html` view | A fenced ```` ```html ```` child of the block. Every `{field}` must be a field (`KS_NAME`), every `on={method}` a method, and the unsafe sites in the table below are `KS_VIEW`, all with the span of the reference in the file. The library receives `view(self, source: string, refs: list)`: the markup as data and one map per reference (`name`, `path`, `start`, `end` relative to the source, `kind` text, attribute or handler, `attribute`). It decides how to render and escape |
+| Not yet | Dispatching a posted action to a member with typed inputs, rendering, the lowering to the F14 A `live(...) { on(...) }` arms, the `kscript/live` library side (a library has one `block` hook, so components need their own package) and editor completion. Open questions are with the parent session |
 
 **View reference checker.** `src/views.rs` checks the references of a fenced html view. The component view and a `view Name(...) { … }` declaration share it: `views::check(source, base, slots, handlers)` returns every `{name}` or `{name.field}` in order with a byte span, or the first rejection.
 
@@ -877,3 +878,20 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 **Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). With `pattern` and rule data (`feat/value-pattern`) after `panic = "abort"`: 1,948,680 against main 1,930,504 (+18,176, local rust-lld; CI reads 4–11 KB higher), 151,320 under. `pattern` alone is +18,144 against F21a: the matcher code plus its source packed for native builds. Rule data is +2,336. 
 
 **Errors.** A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key stays 409. The storage service reports the constraint kind and column only, never SQL text.
+
+## F20 records, composition, generics and typed ORM results
+
+**Decision, 17 December (user): implement all.** One record keyword (`interface`), `with [A, B]` composition, generics, `is`, derived types and ORM results typed by model. Design note: `f20-design.md` in the shared notes. This change is phase 1.
+
+| Piece | Status |
+| --- | --- |
+| `interface` with fields, optional fields, defaults, methods, constructor and shared `catch` | ✅ phase 1a. `type Name { }` and `class Name { }` are `KS_RENAMED` |
+| `interface X with [A, B]` composition across modules, method dispatch, completion | ✅ phase 1b. `this` has the declaring interface's type (see below) |
+| `model User(…) with [Authable]` (trait fields become columns through `field()`) | ❌ phase 1c, not started |
+| Generics, `list<T>`, `is`, derived types (`with [User] { omit }`), typed ORM verbs | ❌ later phases |
+
+**Deviation from the design note.** Composed methods are called where they are declared instead of copied into the composing type. Their bodies then compile in their own module with their own imports, and no code crosses a module boundary. The cost is that `this` inside a trait method is the trait type, so `this->set(…)` does not return the composing type. Copying would need type-checking bodies against a type the trait module cannot name.
+
+**Contract files.** A contract file may declare only types. The generated constructor (returns its parameters, literal defaults) is accepted. Methods are code and stay `KS_MODULE_BODY`.
+
+**Size.** Production musl CLI (`--release --no-default-features`): base `9d9c8da` 2,093,768. Phase 1a +1,824 bytes. Phase 1b measured below in PROGRESS.md. Main moved to 2,101,128 with F21a, which is already over the 2,100,000 budget before F20.

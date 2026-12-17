@@ -212,3 +212,19 @@ fn host_operations_are_independent() {
         a.cli(&["lock", "main.kscript"], "KS_GRANT");
     }
 }
+
+#[test]
+fn a_type_method_cannot_lend_authority_to_a_caller_without_the_grant() {
+    let a = App::new();
+    a.grant(json!(["read"]));
+    a.put("main.kscript", "import 'acme/wrapper' as w\necho w.get()");
+    a.put(
+        "reader/index.kscript",
+        "export interface Source { path: string\nfn load() => hostRead(this.path) }\nexport fn open(): Source => {path: 'sample'}",
+    );
+    a.put(
+        "wrapper/index.kscript",
+        "import 'acme/reader' as reader\nexport fn get(): string => reader.open()->load()",
+    );
+    a.cli(&["lock", "main.kscript"], "KS_GRANT");
+}
