@@ -65,7 +65,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
-| F8 | Field words and record-typed named arguments for queries | open, decision requested (C recommended) | compiler | R5 |
+| F8 | Field words and record-typed named arguments for queries | experiment, option C decided | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
 | F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
 | F11 | Query SQL on hover | open | editor | C# `QuerySql` |
@@ -231,7 +231,7 @@ let recent = Book->where(owner: owner)->sortBy(.id, descending)->take(10)->rows(
 Book->where(id: id)->update(days: plan)
 ```
 
-**Open: decision requested.** The library needs a parameter whose type depends on the receiver. `where` takes the receiving model's fields as named arguments. `sortBy` takes one of its field words.
+**Decided 17 December: option C** (user choice), with `.field` words, list verbs and `rows()`. Status is now experiment. The library needs a parameter whose type depends on the receiver. `where` takes the receiving model's fields as named arguments. `sortBy` takes one of its field words.
 
 #### What C# did
 
@@ -265,7 +265,7 @@ With C the compiler binds `Self` to the F7 model that started the chain (`Book` 
 | Terminal | `rows()`, `get()`, `all()` or implicit | **`rows()`**. A query stays a value until read, as in C# |
 | Comparisons | Named-argument equality only, or lambda-to-SQL (`->where(.pages > 100)`) | **Equality, lists (`in`) and `null` first.** Lambda-to-SQL is a later experiment. It needs a compiler-owned expression subset and its own security review |
 
-#### Recommendation
+#### Decision
 
 **C, with `.field` words, list verbs and `rows()`.** It gives the C# reading with the least new language. It needs no user-visible generics and adds no per-model code. Revisit A only if a second library needs receiver-typed parameters that `Self` cannot express.
 
@@ -301,7 +301,7 @@ With C the compiler binds `Self` to the F7 model that started the chain (`Book` 
 | A | 5 · Applications | F1 lowering (prototyped), then F2 and F10 in libraries | — | Identical plans and locks. Ported `examples/run` and deploy examples |
 | B | 1 · Language | F3, F4, F9 hooks and a `kscript/routes` major bump | — | `notebook`, `browser-auth` and `fullstack` on routes blocks with identical HTTP fixtures on the VM and standalone |
 | C | 1 · Language | F5 lazy guards, F6 catchable boundary | PR #4 merged, its `KS_GRANT` limit resolved | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
-| D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter |
+| D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter (option C) |
 | E | 5 · Applications | F11, F12, F13 | D | Editor tests for hover and completion offline |
 
 Every compiler phase updates [language](language.md), its tests (`tests/typed_blocks.rs`, `tests/contracts.rs`), `kscript describe` and the LSP before the library release. Each phase needs a paired catalogue pin, as SCRATCHPAD requires.
