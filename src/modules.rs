@@ -1724,7 +1724,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     index::link(graph)?;
     link_block_types(graph);
     #[cfg(feature = "host")]
-    link_policies(graph);
+    link_policies(graph)?;
     let results: Vec<_> = graph
         .iter()
         .map(|module| {
@@ -1831,8 +1831,17 @@ fn member_hook(stmts: &[Stmt]) -> bool {
 }
 
 #[cfg(feature = "host")]
-fn link_policies(graph: &mut [Module]) {
+fn link_policies(graph: &mut [Module]) -> Result<()> {
     let open: Vec<bool> = graph.iter().map(|m| member_hook(&m.stmts)).collect();
+    // A library with typed fields and members declares components (F14 B).
+    let typed: Vec<bool> = graph
+        .iter()
+        .map(|m| {
+            m.stmts
+                .iter()
+                .any(|s| matches!(&s.kind, S::Fn(f) if f.typed_field()))
+        })
+        .collect();
     // The names each library exports as functions.
     let hooks: Vec<Vec<String>> = graph
         .iter()
@@ -1849,6 +1858,7 @@ fn link_policies(graph: &mut [Module]) {
     for module in graph {
         let imports = &module.imports;
         let mut lifted = vec![];
+        let mut unknown = None;
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
             // The block names a model, so it binds nothing of its own.
             // A block with a method the library names is a classic block and
@@ -1930,6 +1940,29 @@ fn link_policies(graph: &mut [Module]) {
                 ));
             }
             let library = &hooks[imports[alias]];
+            if typed[imports[alias]] {
+                let methods: Vec<&syntax::Child> = children
+                    .iter()
+                    .filter(|c| c.method.is_some() && !named_method(library, &c.name))
+                    .collect();
+                let fields: Vec<&str> = children
+                    .iter()
+                    .filter(|c| c.property.is_some())
+                    .map(|c| c.name.as_str())
+                    .collect();
+                for m in &methods {
+                    if let Some(body) = m.method.as_ref().map(|f| &f.body)
+                        && let Some(span) = unknown_patch_field(body, &fields)
+                        && unknown.is_none()
+                    {
+                        unknown = Some((at, span));
+                    }
+                }
+                for declared in lower_component(name, children, &methods, stmt.start, stmt.end) {
+                    lifted.push((at, declared));
+                }
+                continue;
+            }
             for child in children {
                 // A method the library names stays a block method.
                 if let Some(method) = &child.method
@@ -1949,6 +1982,13 @@ fn link_policies(graph: &mut [Module]) {
                 }
             }
         }
+        if let Some((at, span)) = unknown {
+            return Err(at_span(
+                error("KS_FIELD", "Unknown component field"),
+                module.statement_file(at),
+                Some(span),
+            ));
+        }
         for (shift, (at, stmt)) in lifted.into_iter().enumerate() {
             let at = at + shift + 1;
             module.stmts.insert(at, stmt);
@@ -1959,6 +1999,207 @@ fn link_policies(graph: &mut [Module]) {
             }
         }
     }
+    Ok(())
+}
+
+/// The span of a returned literal in a component method that names a key the
+/// component does not declare.
+#[cfg(feature = "host")]
+fn unknown_patch_field(body: &[Stmt], fields: &[&str]) -> Option<(usize, usize)> {
+    fn literal(e: &syntax::Expr, fields: &[&str]) -> Option<(usize, usize)> {
+        match &e.kind {
+            E::Map(entries) if entries.iter().any(|(k, _)| !fields.contains(&k.as_str())) => {
+                Some((e.start, e.end))
+            }
+            E::Ternary(_, a, b) => literal(a, fields).or_else(|| literal(b, fields)),
+            _ => None,
+        }
+    }
+    body.iter().find_map(|s| match &s.kind {
+        S::Return(Some(e)) => literal(e, fields),
+        S::If(branches, other) => branches
+            .iter()
+            .find_map(|(_, b)| unknown_patch_field(b, fields))
+            .or_else(|| unknown_patch_field(other, fields)),
+        S::While(_, b) => unknown_patch_field(b, fields),
+        S::For(l) => unknown_patch_field(&l.body, fields),
+        S::Try(a, catches, c) => unknown_patch_field(a, fields)
+            .or_else(|| {
+                catches
+                    .iter()
+                    .find_map(|k| unknown_patch_field(&k.body, fields))
+            })
+            .or_else(|| unknown_patch_field(c, fields)),
+        _ => None,
+    })
+}
+
+/// F14 B: `component Counter { count: int  fn increment() => {count: count + 1} }`.
+/// Each `fn` becomes `Counter.increment(this: Counter, …): Counter` over the
+/// state record. The body sees every field as a local and returns only the
+/// fields it changes. The patch is checked against `Counter.Patch`, whose
+/// fields are all optional, so an unknown field is `KS_FIELD`, and it is
+/// merged into `this`. `Counter.Action` names the methods. The library
+/// receives only the member names, never the functions.
+#[cfg(feature = "host")]
+fn lower_component(
+    name: &str,
+    children: &[syntax::Child],
+    methods: &[&syntax::Child],
+    start: usize,
+    end: usize,
+) -> Vec<Stmt> {
+    use syntax::{E, Expr, Param, Refinement};
+    let expr = |kind| Expr { kind, start, end };
+    let stmt = |kind| Stmt { kind, start, end };
+    let local = |text: &str| expr(E::Name(text.into()));
+    let fields: Vec<(String, String)> = children
+        .iter()
+        .filter_map(|c| {
+            c.property
+                .as_ref()
+                .map(|(_, ty)| (c.name.clone(), ty.clone()))
+        })
+        .collect();
+    let record = |suffix: &str, base: &str, members: Vec<(String, String)>, optional: bool| {
+        S::Type(Refinement {
+            export: false,
+            optional: if optional {
+                members.iter().map(|(k, _)| k.clone()).collect()
+            } else {
+                vec![]
+            },
+            members,
+            name: format!("{name}.{suffix}"),
+            base: base.into(),
+            min: None,
+            max: None,
+            one_of: false,
+            fold: 0,
+            choices: vec![],
+            spans: vec![],
+        })
+    };
+    let mut declared = vec![];
+    if methods.is_empty() {
+        return declared;
+    }
+    declared.push(stmt(record("Patch", "interface", fields.clone(), true)));
+    declared.push(stmt(record(
+        "Action",
+        "enum",
+        methods
+            .iter()
+            .map(|m| (m.name.clone(), "string".into()))
+            .collect(),
+        false,
+    )));
+    let patch = format!("{name}.Patch");
+    for child in methods {
+        let Some(method) = &child.method else {
+            continue;
+        };
+        let this = |ty: &str| Param {
+            name: "this".into(),
+            ty: ty.into(),
+            optional: false,
+            default: None,
+            group: None,
+            start: child.start,
+            end: child.end,
+        };
+        // The user's body, with every field it does not shadow as a local.
+        let mut inner = (**method).clone();
+        inner.name = format!("{name}.@{}", child.name);
+        inner.export = true;
+        inner.params.insert(0, this(name));
+        let written = inner.result.take().filter(|r| r != name);
+        inner.result = Some(written.unwrap_or_else(|| patch.clone()));
+        let mut body: Vec<Stmt> = fields
+            .iter()
+            .filter(|(field, _)| !method.params.iter().any(|p| &p.name == field))
+            .map(|(field, _)| {
+                stmt(S::Bind {
+                    mode: "let".into(),
+                    name: field.clone(),
+                    ty: None,
+                    value: expr(E::Property(
+                        Box::new(local("this")),
+                        field.clone(),
+                        false,
+                        start,
+                    )),
+                })
+            })
+            .collect();
+        body.append(&mut inner.body);
+        inner.body = body;
+        let wrapper_params: Vec<Param> = std::iter::once(this(name))
+            .chain(method.params.iter().cloned())
+            .collect();
+        let call = expr(E::Call(
+            Box::new(local(&format!("{name}.@{}", child.name))),
+            wrapper_params
+                .iter()
+                .map(|p| syntax::Arg {
+                    label: None,
+                    value: local(&p.name),
+                    start,
+                    end,
+                })
+                .collect(),
+        ));
+        let merged = expr(E::Map(
+            fields
+                .iter()
+                .map(|(field, _)| {
+                    let patched = expr(E::Property(
+                        Box::new(local("#patch")),
+                        field.clone(),
+                        false,
+                        start,
+                    ));
+                    let kept = expr(E::Property(
+                        Box::new(local("this")),
+                        field.clone(),
+                        false,
+                        start,
+                    ));
+                    (
+                        field.clone(),
+                        expr(E::Binary(Box::new(patched), "??".into(), Box::new(kept))),
+                    )
+                })
+                .collect(),
+        ));
+        let wrapper = syntax::Function {
+            builder: None,
+            name: format!("{name}.{}", child.name),
+            export: true,
+            params: wrapper_params,
+            result: Some(name.into()),
+            body: vec![
+                stmt(S::Bind {
+                    mode: "let".into(),
+                    name: "#patch".into(),
+                    ty: Some(patch.clone()),
+                    value: call,
+                }),
+                stmt(S::Return(Some(merged))),
+            ],
+        };
+        declared.push(Stmt {
+            kind: S::Fn(inner),
+            start: child.start,
+            end: child.end,
+        });
+        declared.push(Stmt {
+            kind: S::Fn(wrapper),
+            start: child.start,
+            end: child.end,
+        });
+    }
+    declared
 }
 
 /// The interface and field enum a typed named block declares. The editor

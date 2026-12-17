@@ -1,0 +1,155 @@
+//! F14 B phase 2: `component Counter { count: int  fn increment() => … }`.
+//! Each `fn` is a member over the state record. It sees every field as a
+//! local, returns only the fields it changes, and is merged into `this`.
+#![cfg(feature = "host")]
+
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+const LIB: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Comp { members: int }
+export fn block(name: string): Comp => {members: 0}
+export fn field(self: Comp, name: string, type: FieldType): Comp => self
+export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
+"#;
+
+const APP: &str = r#"import './comp.kscript' as component
+component Counter {
+    count: int = 0
+    label: string
+    fn increment() => {count: count + 1}
+    fn add(by: int) {
+        if by > 10 { return {count: 10} }
+        return {count: this.count + by}
+    }
+    fn rename(label: string) => {label: label}
+    fn nothing() => {}
+}
+let s: Counter = {count: 1, label: "tea"}
+let a = Counter.increment(s)
+let b = Counter.add(a, 50)
+let c = Counter.rename(b, "coffee")
+let d = Counter.nothing(c)
+echo "{a.count} {b.count} {c.label} {d.count} {d.label}"
+let action: Counter.Action = Counter.Action.rename
+echo action
+"#;
+
+const EXPECTED: &str = "2 10 coffee 10 coffee\nrename";
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-component-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let p = Self(root);
+        p.put("comp.kscript", LIB);
+        p
+    }
+    fn put(&self, path: &str, source: &str) {
+        fs::write(self.0.join(path), source).unwrap();
+    }
+    fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        let data = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        (output.status.code(), data)
+    }
+    fn ok(&self, args: &[&str]) -> Value {
+        let (code, mut data) = self.run(args);
+        assert_eq!(code, Some(0), "{data}");
+        data["result"].take()
+    }
+    fn code(&self, source: &str) -> Value {
+        self.put("main.test.kscript", source);
+        let (status, data) = self.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(3), "{data}");
+        data["diagnostics"][0].clone()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn members_merge_their_patch_on_both_backends() {
+    let p = Project::new("parity");
+    p.put("main.test.kscript", APP);
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], EXPECTED);
+    let exe = format!("component{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{EXPECTED}\n").as_bytes());
+}
+
+#[test]
+fn a_member_is_checked_against_the_state() {
+    let p = Project::new("checks");
+    let head = "import './comp.kscript' as component\ncomponent Counter {\n    count: int\n    label: string\n";
+    let tail = "}\nlet s: Counter = {count: 1, label: \"a\"}\n";
+    let case = |member: &str, after: &str| p.code(&format!("{head}{member}\n{tail}{after}"));
+    // An unknown field, also in a nested return.
+    assert_eq!(case("    fn bad() => {countt: 1}", "")["code"], "KS_FIELD");
+    assert_eq!(
+        case(
+            "    fn bad(n: int) {\n        if n > 1 { return {count: 1} }\n        return {nope: 2}\n    }",
+            ""
+        )["code"],
+        "KS_FIELD"
+    );
+    // A field of the wrong type, and an unknown local.
+    assert_eq!(
+        case("    fn bad() => {count: \"x\"}", "")["code"],
+        "KS_TYPE"
+    );
+    assert_eq!(
+        case("    fn bad() => {count: cnt + 1}", "")["code"],
+        "KS_NAME"
+    );
+    // Calls and actions are checked.
+    let ok = "    fn up() => {count: count + 1}";
+    assert_eq!(case(ok, "echo Counter.Action.nope")["code"], "KS_ENUM");
+    assert_eq!(case(ok, "echo Counter.up(s, 1)")["code"], "KS_ARGUMENT");
+    assert_eq!(case(ok, "echo Counter.missing(s)")["code"], "KS_IMPORT");
+}
+
+#[test]
+fn a_parameter_shadows_a_field_of_the_same_name() {
+    let p = Project::new("shadow");
+    p.put(
+        "main.test.kscript",
+        "import './comp.kscript' as component\ncomponent Counter {\n    count: int\n    fn set(count: int) => {count: count}\n}\nlet s: Counter = {count: 1}\necho Counter.set(s, 7).count\n",
+    );
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "7");
+}

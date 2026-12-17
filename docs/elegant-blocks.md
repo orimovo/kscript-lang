@@ -601,6 +601,49 @@ routes { get("/books/:book", show) }
 | Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
 | Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
 
+### F14 B · Component blocks (phase 2)
+
+**Decided 17 December (user); phase 2 prototyped, `host` builds only.** State fields and members, with no `ctx`. The `html` view and the live lowering are phase 3.
+
+```text
+import "kscript/live" as component
+
+component Counter {
+    count: int = 0
+    label: string
+
+    fn increment() => {count: count + 1}
+    fn rename(label: string) => {label: label}
+}
+
+let next = Counter.increment(row)        // Counter, count + 1
+```
+
+| Rule | Detail |
+| --- | --- |
+| Library | Exports a typed `field` hook (F7) and `member(self: S, name: string): S`. It sees field descriptors and member **names**, never the functions |
+| State | The fields are the record `Counter` (F7, plain typed fields, so a blueprint can replace the block later) |
+| Member | `fn name(inputs…)`. Every field is a local, and `this` is the current state. A parameter with a field's name shadows that field |
+| Return | **Only the fields it changes**, as a record literal. The compiler merges it into the state: `Counter.increment(state, …): Counter`. An empty `{}` changes nothing |
+| Checks | An unknown key in a returned literal (also in a nested `if`) is `KS_FIELD`. A value of the wrong type is `KS_TYPE`. An unknown local is `KS_NAME` |
+| Call | `Counter.increment(state)` calls the lifted function (also `Book.update(ctx, book)` for a policy). A wrong arity is `KS_ARGUMENT` |
+| Actions | `Counter.Action` is an enum with one member per `fn`. A typo is `KS_ENUM` |
+| Limits | A field typed `T?` cannot be set back to `null` by a patch, because an absent key and `null` read the same. Return the whole field through a method that takes it as input |
+| Not yet | The `html` fence child (`{field}`, `on={method}`) and the lowering to the F14 A `live(...) { on(...) }` arms (phase 3), editor completion (phase 4) |
+
+**View reference checker.** `src/views.rs` checks the references of a fenced html view. The component view and a `view Name(...) { … }` declaration share it: `views::check(source, base, slots, handlers)` returns every `{name}` or `{name.field}` in order with a byte span, or the first rejection.
+
+| Written | Result |
+| --- | --- |
+| `{name}` in text or a quoted attribute | A slot. An unknown name is `KS_NAME` |
+| `on={method}` | A declared method. Elsewhere a method is `KS_VIEW`, and a slot in `on=` is `KS_VIEW` |
+| `\{` | A literal brace |
+| `<style>`, `<script>`, comments | Not scanned |
+| A slot in `href`, `src`, `action`, `formaction`, `srcset`, `style`, an `on…` attribute or an unquoted value | `KS_VIEW` |
+| `{count`, `{count + 1}` | `KS_VIEW` (a half-written reference). A `{` with no name after it is literal |
+
+The checker reads names and spans only. The html library escapes each slot for its context.
+
 ### F16 B · Policy blocks
 
 **Decided 17 December (user); phase 1 prototyped.** The block is naming and resolution on top of the F16 abilities, not a new runtime.
@@ -626,7 +669,7 @@ routes { put("/:book", save)->can(update) }   // resolves to Book.update
 | `strict: true` | Opt in, off by default. A route whose handler binds `Book` must carry one of its abilities (`->can(update)`, `->can(Book.update)` or `->can(policies.Book.update)`), or the compiler reports `KS_POLICY`. Strictness belongs to the **resolved model**, program-wide: a same-named model elsewhere is not affected, and a routes module that never imports the policy is still checked. A plain guard or none is refused. Group `use:` guards do not count |
 | Names | `policy Book` needs a capitalised model name. A lowercase name in an imported module is `KS_MODULE_BODY` |
 | Build | `host` builds only, like F17. The production CLI size is unchanged (2,091,016 bytes) |
-| Not yet | Group-level abilities, editor completion of `->can(` (phase 4), `component` (F14 B) |
+| Not yet | Group-level abilities, editor completion of `->can(` (phase 4) |
 
 Evidence: `tests/policy_block.rs` (VM and standalone parity, qualified and ambiguous names, duplicate ability, a library without `member`, strict, a listed policies file serving a listed routes file, an imported policy that cannot replace a local guard, strict across modules by model identity, lowercase names).
 

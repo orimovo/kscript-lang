@@ -2310,6 +2310,7 @@ impl Compiler<'_, '_> {
             }
             return self.value_call(target, args);
         }
+        let lifted: String;
         let (owner, name) = match &target.kind {
             #[cfg(feature = "host")]
             E::Name(n)
@@ -2367,12 +2368,21 @@ impl Compiler<'_, '_> {
                 if self.find(alias).is_ok() {
                     return self.value_call(target, args);
                 }
-                let m = self.cx.modules[self.module]
-                    .imports
-                    .get(alias)
-                    .copied()
-                    .ok_or_else(|| err("KS_IMPORT", span(receiver), "Unknown import alias"))?;
-                (m, n)
+                // `Book.update(ctx, book)` and `Counter.increment(state)` call
+                // the function a block lifted (F14 B, F16 B).
+                lifted = format!("{alias}.{n}");
+                if !self.cx.modules[self.module].imports.contains_key(alias)
+                    && self.cx.names[self.module].contains_key(lifted.as_str())
+                {
+                    (self.module, &lifted)
+                } else {
+                    let m = self.cx.modules[self.module]
+                        .imports
+                        .get(alias)
+                        .copied()
+                        .ok_or_else(|| err("KS_IMPORT", span(receiver), "Unknown import alias"))?;
+                    (m, n)
+                }
             }
             _ => return self.value_call(target, args),
         };
