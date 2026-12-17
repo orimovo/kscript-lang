@@ -60,7 +60,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | --- | --- | --- | --- | --- |
 | F1 | Named builders accept children | experiment, prototyped | compiler lowering | R7 |
 | F2 | One-provider `provide`, inline `image:`, duration intervals | experiment, prototyped | library | R8 |
-| F3 | Handler result by static type (`handleText` / `handle`) | experiment | compiler hook | R1 |
+| F3 | Handler result by static type (`handleText` / `handle`) | experiment, prototyped | compiler hook | R1 |
 | F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
@@ -125,23 +125,26 @@ environment mail(extends: local) {
 
 ### F3 · Handler results by static type
 
+**Prototyped (experiment).** The compiler picks `handleText` or `handle` from each handler's static result. `kscript/routes` 0.3.0-rc.1 sets `V = web.Response`:
+
 ```kscript
 routes {
     get("/ping") { return "pong" }
     get("/books/:id", show)
 }
 
-fn show(ctx: routes.Context, id: int): web.Response => ctx->json(books.find(id)->encode())
+fn show(ctx: routes.Context): web.Response => ctx->json(books.find(id)->encode())
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change. A new optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. The compiler picks the hook from each handler's static result type. The choice is one static branch per handler |
-| Maps onto | The existing [selection protocol](language.md#blocks-with-children): `matches`, `handle` and `finish`. `kscript/routes` sets `V = web.Response` |
-| Editor | Hover on a handler shows the hook it binds to. A mismatch reports `KS_TYPE` at the handler's result, as today |
-| Security | Unchanged. `handle` still owns the response write. Cookies flow through `web.Response`, never through raw headers |
-| Experiment | Compiler branch plus a `kscript/routes` prerelease. Port `notebook` from the router table to a routes block |
-| Acceptance | The `notebook` HTTP fixtures return the same statuses, bodies, content types and `Allow` headers on the VM and standalone. [Conciseness](conciseness.md) ratio does not rise. A handler returning `int` reports `KS_TYPE` |
+| Grammar | No change. The optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. Each handler binds one hook by its static result. Without `handleText` the compiled code is byte-identical to before |
+| Rule | Text (`string`, a refinement of it or a native text type such as `email`) binds `handleText`. Anything else is checked against `V`. Mixing both in one handler is `KS_TYPE` at the return that disagrees, whichever comes first. A nullable or union result is not text and is checked against `V` |
+| Library | `kscript/routes` 0.3.0-rc.1: `handleText` keeps the 200 plain-text reply. `handle(value: web.Response)` replies with the response's status and content type and hides a server error's body. `routes.text`, `html` and `json` build the response from a `Context` |
+| Editor | Hover and completion do not yet show which hook a handler binds to (open). Mismatches report `KS_TYPE` at the return |
+| Security | The reply is still written by a library hook. A 5xx body is dropped, as in `kscript/web`. No new grant or host effect |
+| Evidence | `tests/typed_blocks.rs`: both hooks, refined text, return order, nested blocks and wrong hook signatures, on the VM and standalone. `kscript-routes/tests/plans.py` `responses`: text and `web.Response` routes return byte-identical replies, including HEAD. An independent review found no bypass |
+| Not yet | Port `notebook` to a routes block (needs F4 for typed parameters). `handle` and `handleText` hover. The release build size is checked against main in the PR |
 
 ### F4 · Typed handler parameters
 
