@@ -2197,6 +2197,7 @@ fn lower_component(
             members,
             name: format!("{name}.{suffix}"),
             base: base.into(),
+            pattern: None,
             min: None,
             max: None,
             one_of: false,
