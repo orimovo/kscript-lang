@@ -289,6 +289,8 @@ def pieces_command(args):
 def load_locales(folder, lang):
     found = {}
     for path in sorted((Path(folder) / lang).glob("*.json")) if (Path(folder) / lang).is_dir() else []:
+        if path.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError(f"Translation file too large: {path}")
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
             raise ValueError(f"Not a translation file: {path}")
@@ -300,14 +302,35 @@ def tag_signature(html):
     return sorted(ANY_TAG.findall(html))
 
 
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+OPEN_CLOSE = re.compile(r"<(/?)([a-zA-Z][\w-]*)\b[^>]*?(/?)>")
+
+
+def nested(html):
+    """Every opening tag is closed in order, so a stored value cannot swap or split a link or code span."""
+    stack = []
+    for closing, name, selfclosing in OPEN_CLOSE.findall(html):
+        name = name.lower()
+        if selfclosing or name in ("br", "img", "wbr", "hr"):
+            continue
+        if not closing:
+            stack.append(name)
+        elif not stack or stack.pop() != name:
+            return False
+    return not stack
+
+
 def safe(kind, source, value):
     """A stored translation is inserted only if it keeps the source's markup and code, and adds nothing.
     Files can come from an earlier run, so they are checked again here."""
     if not isinstance(value, str) or not value.strip():
         return False
+    if len(value) > 4 * len(source) + 200 or CONTROL.search(value):
+        return False
     words = ANY_TAG.sub("", value)
     if kind == "html":
-        return tag_signature(value) == tag_signature(source) and "<" not in words
+        return (tag_signature(value) == tag_signature(source) and "<" not in words and nested(value)
+                and sorted(m.group(0) for m in CODE.finditer(value)) == sorted(m.group(0) for m in CODE.finditer(source)))
     return not re.search(r"[<>]", value) and not docs_translate.UNSAFE.search(value) or value == source
 
 

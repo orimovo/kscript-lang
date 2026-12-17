@@ -431,5 +431,29 @@ class Provenance(Tree):
         self.assertFalse((self.root / "locales").exists())
 
 
+class StoredValues(unittest.TestCase):
+    """A stored translation is checked again when it is applied, so a tampered file adds nothing."""
+    SOURCE = 'Run <code>kscript run</code> and <a href="/download/">get it</a> now'
+
+    def test_code_text_must_match_the_source(self):
+        self.assertTrue(dp.safe("html", self.SOURCE, 'Lauf <code>kscript run</code> und <a href="/download/">hol</a> jetzt'))
+        self.assertFalse(dp.safe("html", self.SOURCE, 'Lauf <code>other command</code> und <a href="/download/">hol</a> jetzt'))
+
+    def test_size_and_control_characters_are_refused_for_every_kind(self):
+        for kind in ("html", "text"):
+            self.assertFalse(dp.safe(kind, "Short", "x" * 100000))
+            self.assertFalse(dp.safe(kind, "Short", "Kurz\x00"))
+
+    def test_tags_must_nest_as_opened(self):
+        self.assertFalse(dp.safe("html", self.SOURCE, 'Lauf <code>kscript run</code> und </a>hol<a href="/download/"> jetzt'))
+
+    def test_oversized_locale_files_are_refused(self):
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "fr").mkdir()
+            (Path(folder) / "fr/big.json").write_text('{"k": "' + "x" * (9 * 1024 * 1024) + '"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                dp.load_locales(folder, "fr")
+
+
 if __name__ == "__main__":
     unittest.main()
