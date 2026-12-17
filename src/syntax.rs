@@ -71,6 +71,8 @@ pub struct ForLoop {
 pub struct Refinement {
     pub export: bool,
     pub members: Vec<(String, String)>,
+    /// Interface fields declared `name?: T`, which a literal may omit.
+    pub optional: Vec<String>,
     pub name: String,
     pub base: String,
     pub min: Option<i64>,
@@ -755,6 +757,7 @@ impl<'a> Parser<'a> {
             kind: S::Type(Refinement {
                 export: false,
                 members: fields,
+                optional: vec![],
                 name: name.clone(),
                 base: "interface".into(),
                 min: None,
@@ -1228,6 +1231,7 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].block = true;
             self.need("{")?;
             let mut members = vec![];
+            let mut optional = vec![];
             let mut seen = std::collections::HashSet::new();
             while !matches!(self.text(), "}" | "") {
                 self.tokens[self.at].statement = true;
@@ -1240,6 +1244,10 @@ impl<'a> Parser<'a> {
                     return Err(member.error("Too many declaration members"));
                 }
                 let ty = if base == "interface" {
+                    if self.take("?") {
+                        self.tokens[self.at - 1].left = true;
+                        optional.push(key.clone());
+                    }
                     self.need(":")?;
                     self.ty()?
                 } else {
@@ -1261,6 +1269,7 @@ impl<'a> Parser<'a> {
                 name,
                 base,
                 members,
+                optional,
                 min: None,
                 max: None,
                 one_of: false,
@@ -1320,6 +1329,7 @@ impl<'a> Parser<'a> {
         Ok(Refinement {
             export,
             members: vec![],
+            optional: vec![],
             name,
             base,
             min,
@@ -2793,6 +2803,7 @@ mod tests {
             S::Type(Refinement {
                 export: false,
                 members: vec![],
+                optional: vec![],
                 name: "CompanyId".into(),
                 base: "int".into(),
                 min: Some(1),

@@ -312,6 +312,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         numbers: vec![],
         variants: vec![],
         fields: BTreeMap::new(),
+        optional: decl.optional.iter().cloned().collect(),
         name: decl.name.clone(),
     };
     for (i, (key, kind)) in decl.members.iter().enumerate() {
@@ -319,7 +320,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             rule.variants.push(key.clone());
         } else {
             let at = decl.spans.get(i).copied().unwrap_or(at);
-            let field = cx.checked_type(owner, kind, at)?;
+            let mut field = cx.checked_type(owner, kind, at)?;
+            // An optional field reads as `null` when absent, so its type is nullable.
+            if rule.optional.contains(key) && !field.ends_with('?') {
+                field.push('?');
+            }
             rule.fields.insert(key.clone(), field);
         }
     }
@@ -1002,6 +1007,9 @@ fn compile_with_root(
                             .map(|(k, v)| (k, v))
                             .collect::<BTreeMap<_, _>>()
                     );
+                    if !decl.optional.is_empty() {
+                        descriptor["optional"] = json!(decl.optional);
+                    }
                 }
                 _ => {
                     descriptor["kind"] = json!("type");
@@ -1738,19 +1746,27 @@ impl Compiler<'_, '_> {
                 self.expr(item)?;
             }
         }
-        if let Some(id) = interface
-            && let Some(missing) = self.cx.program.rules[id]
-                .fields
-                .keys()
-                .find(|k| !keys.contains(*k))
-        {
-            return Err(err(
-                "KS_FIELD",
-                self.at,
-                &format!("Missing required field {missing}"),
-            ));
+        let mut omitted = vec![];
+        if let Some(id) = interface {
+            let rule = &self.cx.program.rules[id];
+            for key in rule.fields.keys().filter(|k| !keys.contains(*k)) {
+                if !rule.optional.contains(key) {
+                    return Err(err(
+                        "KS_FIELD",
+                        self.at,
+                        &format!("Missing required field {key}"),
+                    ));
+                }
+                omitted.push(key.clone());
+            }
         }
-        self.emit(Op::Map(items.len()));
+        // An omitted optional field is stored as `null`, as the boundary does.
+        for key in &omitted {
+            let k = self.key(key);
+            self.emit(Op::String(k));
+            self.emit(Op::Null);
+        }
+        self.emit(Op::Map(items.len() + omitted.len()));
         Ok(())
     }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {

@@ -826,6 +826,25 @@ mod protocol {
     }
 
     #[test]
+    fn optional_interface_fields_keep_their_marker_in_details() {
+        let Some(mut client) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:optional";
+        let source = "interface User { name: string, nick?: string }\nlet user: User = {name: 'a'}\necho user.nick";
+        client.open(uri, source);
+        let data = client.request("textDocument/completion", point(uri, 2, 10));
+        let details: Vec<_> = data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["detail"].clone())
+            .collect();
+        assert!(details.contains(&"User.nick?: string".into()), "{data}");
+        assert!(details.contains(&"User.name: string".into()), "{data}");
+    }
+
+    #[test]
     fn member_details_and_inferred_types_survive_unfinished_lines() {
         let Some(mut client) = Client::editor() else {
             return;

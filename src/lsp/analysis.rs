@@ -440,7 +440,8 @@ impl<'a> Analysis<'a> {
                     let (kind, actual, signature) = if t.base == "enum" {
                         ("enumMember", &t.name, format!("{}.{field}", t.name))
                     } else {
-                        ("property", ty, format!("{}.{field}: {ty}", t.name))
+                        let mark = if t.optional.contains(field) { "?" } else { "" };
+                        ("property", ty, format!("{}.{field}{mark}: {ty}", t.name))
                     };
                     let member = self.declare(at.clone(), at, kind, actual, signature);
                     fields.insert(field.clone(), member);
@@ -448,6 +449,9 @@ impl<'a> Analysis<'a> {
                         // A field and the previous field's type can have the same name.
                         tokens.next();
                         tokens.next();
+                        if t.optional.contains(field) {
+                            tokens.next();
+                        }
                     }
                 }
                 self.members.insert(id, fields);

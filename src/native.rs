@@ -220,6 +220,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for (key, kind) in &rule.fields {
             write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
         }
+        source.push_str("]),optional:std::collections::BTreeSet::from([");
+        for key in &rule.optional {
+            write!(source, "{key:?}.to_owned(),").unwrap();
+        }
         write!(source, "]),name:{:?}.to_owned()}},", rule.name).unwrap();
     }
     source.push_str("] }\n");
