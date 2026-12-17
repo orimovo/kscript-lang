@@ -140,7 +140,7 @@ class InstallSmoke(unittest.TestCase):
         self.assertNotIn(b"KS_IMAGE", production)
         self.invoke(self.cli, "make", "app", "--fullstack", "site")
         app = self.home / ("site-app" + dist.EXE)
-        self.invoke(self.cli, "build", "main.kscript", "--out", app, "--locked",
+        self.invoke(self.cli, "build", "app.kscript", "--out", app, "--locked",
                     cwd=self.home / "site")
         standalone = app.read_bytes()
         # Register an unrelated package without importing it. Its source,
@@ -148,9 +148,9 @@ class InstallSmoke(unittest.TestCase):
         site = self.home / "site"
         self.invoke(self.cli, "lib", "add", "kscript/graph", cwd=site)
         self.assertTrue((site / "libraries/kscript-graph/src/index.kscript").is_file())
-        self.invoke(self.cli, "lock", "main.kscript", cwd=site)
+        self.invoke(self.cli, "lock", "app.kscript", cwd=site)
         app.unlink()
-        self.invoke(self.cli, "build", "main.kscript", "--out", app, "--locked", cwd=site)
+        self.invoke(self.cli, "build", "app.kscript", "--out", app, "--locked", cwd=site)
         self.assertEqual(app.stat().st_size, len(standalone))
         if sys.platform != "darwin":  # macOS signs the rebuilt image separately.
             self.assertEqual(sha256(app.read_bytes()).digest(), sha256(standalone).digest())
