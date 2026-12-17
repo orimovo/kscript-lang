@@ -1,43 +1,25 @@
 {
   "entry": "main.kscript",
   "files": {
-    "_components/benchmarks.kscript": {
-      "imports": {},
-      "manifest": {
-        "name": null,
-        "sha256": "0155100f57779c1924a2a2888421d34cde2230b43ce3dc1e298a17c18cd09c0c",
-        "version": null
-      },
-      "sha256": "b6aa44cd6566cd97c6ef82641ccaabf7e4cc12be5554066afd13704a4b698300"
-    },
     "_components/features.kscript": {
       "imports": {
-        "html": "kscript-html/src/index.kscript",
-        "window": "_components/window.kscript"
+        "html": "kscript-html/src/index.kscript"
       },
       "manifest": {
         "name": null,
         "sha256": "0155100f57779c1924a2a2888421d34cde2230b43ce3dc1e298a17c18cd09c0c",
         "version": null
-      },
-      "sha256": "2bb67ad4497fe03455a720b61b064693a1cc0e89da84bfb5bbe41fae0ca545b2"
+      }
     },
     "_components/home.kscript": {
       "imports": {
-        "benchmarks": "_components/benchmarks.kscript",
-        "features": "_components/features.kscript",
-        "html": "kscript-html/src/index.kscript",
-        "language": "_components/language.kscript",
-        "showcase": "_components/showcase.kscript",
-        "surfaces": "_components/surfaces.kscript",
-        "window": "_components/window.kscript"
+        "html": "kscript-html/src/index.kscript"
       },
       "manifest": {
         "name": null,
         "sha256": "0155100f57779c1924a2a2888421d34cde2230b43ce3dc1e298a17c18cd09c0c",
         "version": null
-      },
-      "sha256": "7962d446e344355780fc427fb50fcc5eecdc302fff8391c7ffc5329c537b0308"
+      }
     },
     "_components/language.kscript": {
       "imports": {
@@ -47,29 +29,17 @@
         "name": null,
         "sha256": "0155100f57779c1924a2a2888421d34cde2230b43ce3dc1e298a17c18cd09c0c",
         "version": null
-      },
-      "sha256": "154744e15918a23263501c553c74baa719d3255dcc9d5aab9c3a1bb01a4489dd"
+      }
     },
     "_components/showcase.kscript": {
       "imports": {
-        "html": "kscript-html/src/index.kscript",
-        "window": "_components/window.kscript"
+        "html": "kscript-html/src/index.kscript"
       },
       "manifest": {
         "name": null,
         "sha256": "0155100f57779c1924a2a2888421d34cde2230b43ce3dc1e298a17c18cd09c0c",
         "version": null
-      },
-      "sha256": "d07f48da1b5e26e2e42394082dffd9e5bc9e0e98fda39d8782efd5ab3979de8c"
-    },
-    "_components/surfaces.kscript": {
-      "imports": {},
-      "manifest": {
-        "name": null,
-        "sha256": "0155100f57779c1924a2a2888421d34cde2230b43ce3dc1e298a17c18cd09c0c",
-        "version": null
-      },
-      "sha256": "fea6ff0684ac7daed99ca5d367ce02b89a7786f559dfa4daceb51d376255e74b"
+      }
     },
     "_components/window.kscript": {
       "imports": {
@@ -79,8 +49,7 @@
         "name": null,
         "sha256": "0155100f57779c1924a2a2888421d34cde2230b43ce3dc1e298a17c18cd09c0c",
         "version": null
-      },
-      "sha256": "a856406ee7e846cd58bf4a789441a9522f1c6d2b6a61f9104a33b7984a03de37"
+      }
     },
     "kscript-html/src/index.kscript": {
       "imports": {},
@@ -102,7 +71,6 @@
     },
     "main.kscript": {
       "imports": {
-        "home": "_components/home.kscript",
         "io": "kscript-io/src/index.kscript"
       },
       "manifest": {

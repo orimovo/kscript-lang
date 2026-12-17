@@ -109,7 +109,7 @@ kscript tree main.kscript --why acme/math
 kscript run main.kscript --locked
 ```
 
-The output field is `42`. Review and commit the lockfile. Editing the library requires a deliberate lock refresh. Keep helpers private by omitting `export`. The compiler loads each reachable module once and binds calls to numeric function IDs before execution. A loop can call an imported function without resolving the package on every iteration. The [performance gate](performance.md) compares imported and local calls.
+The output field is `42`. Review and commit the lockfile. Editing the library requires a deliberate lock refresh. Editing `main.kscript` or other files of the application itself does not. Keep helpers private by omitting `export`. The compiler loads each reachable module once and binds calls to numeric function IDs before execution. A loop can call an imported function without resolving the package on every iteration. The [performance gate](performance.md) compares imported and local calls.
 
 Only local source packages and relative source imports work today. See the [shop](../examples/shop/main.kscript) for money, named parameters and flags. Read the [lockfile trust boundary](security.md) before using external code.
 
@@ -185,7 +185,7 @@ Three decisions stay independent.
 
 1. **Selection** filters dependencies and tools. Review the selected and omitted names in the command result.
 2. **Execution environment** defaults to `prod`. Use `--env dev`, `--env local`, `--env ci` or `KSCRIPT_ENV`. An explicit production setting blocks promotion. `build` and `emit-rust` require an explicit non-production flag to include developer code, even from a development shell. The labels `dev`, `local` and `ci` also mark source packages as development-only. Custom labels alone do not grant permissions.
-3. **Integrity** comes from reviewed graph locks. `kscript lock main.kscript` writes `kscript.lock`. `kscript lock main.kscript --env dev` writes `kscript.dev.lock` for non-production use. The files cannot substitute for each other. Both cover the root manifest, so refresh and review both after changing declarations. Use `--locked` when building or running.
+3. **Integrity** comes from reviewed graph locks. `kscript lock main.kscript` writes `kscript.lock`. `kscript lock main.kscript --env dev` writes `kscript.dev.lock` for non-production use. The files cannot substitute for each other. Both cover the root manifest, so refresh and review both after changing declarations. The lock lists every package file with its SHA-256 and each import that crosses from the application into a package. The application's own files are not pinned: editing or reformatting them, or adding imports between them, never needs a lock refresh. A new package import, a changed grant or delegation, or any changed package source still reports `KS_LOCK_DRIFT`. Use `--locked` when building or running.
 
 ```mermaid
 flowchart TD

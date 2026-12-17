@@ -5,7 +5,7 @@ use crate::syntax::E;
 use crate::syntax::{self, S, Stmt};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
@@ -28,6 +28,9 @@ pub struct Module {
     #[cfg(feature = "lsp")]
     pub(crate) listed: Vec<(String, String)>,
     manifest: Option<Rc<Value>>,
+    // The resolver placed this file in the application package itself, not
+    // in a dependency. Never derived from a path or the lockfile.
+    local: bool,
     dev: bool,
     pub source: String,
     pub imports: BTreeMap<String, usize>,
@@ -261,6 +264,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         listed: Vec::new(),
         part_starts: Vec::new(),
         manifest: None,
+        local: true,
         dev: false,
         #[cfg(feature = "host")]
         service_access: false,
@@ -400,6 +404,7 @@ fn catalogue_visit(
         #[cfg(feature = "lsp")]
         parts: part_texts,
         manifest: Some(Rc::new(manifest)),
+        local: false,
         dev: false,
         source: source.to_owned(),
         imports: BTreeMap::new(),
@@ -1517,6 +1522,7 @@ impl<'a> Graph<'a> {
             dev: self.dev,
             part_starts,
             manifest,
+            local: std::ptr::eq(package, self.app),
             #[cfg(feature = "lsp")]
             parts: package.parts.iter().cloned().zip(parts).collect(),
             #[cfg(feature = "lsp")]
@@ -3354,6 +3360,46 @@ fn commit_lock(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Locks written before app files left the lock carry a digest for each of
+/// them and the imports between them. Drop exactly those fields from the
+/// stored text, for paths the resolver itself placed in the application, so
+/// an old lock still verifies. Nothing a package review covers is dropped, and
+/// the result must still equal the lock computed from the graph, byte for byte.
+fn legacy_normalized(stored: &str, computed: &Value, local: &BTreeSet<String>) -> String {
+    let Ok(mut value) = serde_json::from_str::<Value>(stored) else {
+        return stored.to_owned();
+    };
+    // Only canonical text qualifies, so minified, reordered or duplicate-key
+    // text can never pass as a reviewed lock.
+    if serde_json::to_string_pretty(&value).unwrap() + "\n" != stored {
+        return stored.to_owned();
+    }
+    if let Some(files) = value["files"].as_object_mut() {
+        files.retain(|path, file| {
+            if !local.contains(path) {
+                return true;
+            }
+            let obj = file.as_object_mut();
+            if let Some(obj) = obj {
+                obj.remove("sha256");
+                if let Some(imports) = obj.get_mut("imports").and_then(Value::as_object_mut) {
+                    imports.retain(|_, to| !to.as_str().is_some_and(|t| local.contains(t)));
+                }
+            }
+            computed["files"].get(path).is_some()
+        });
+    }
+    serde_json::to_string_pretty(&value).unwrap() + "\n"
+}
+
+fn lock_path(root: &Path, p: &Path) -> Result<String> {
+    p.strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .map(|s| s.replace('\\', "/"))
+        .ok_or_else(denied)
+}
+
 // Pin the actual bytes parsed, not a second read of potentially changed files.
 pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     let root = modules[0].path.parent().ok_or_else(denied)?;
@@ -3375,24 +3421,32 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
         }
         return Ok(Value::Null);
     }
-    let relative = |p: &Path| {
-        p.strip_prefix(root)
-            .ok()
-            .and_then(Path::to_str)
-            .map(|s| s.replace('\\', "/"))
-            .ok_or_else(denied)
-    };
+    let relative = |p: &Path| lock_path(root, p);
+    // The lock pins what a dependency review covers: the app manifest, every
+    // package file with its digest, and each app file's imports of packages.
+    // The app's own sources and its internal imports stay editable. The entry
+    // is always listed so the app manifest (dependencies, grants) is pinned.
     let mut files = BTreeMap::new();
     for (i, m) in modules.iter().enumerate() {
         let mut edges = BTreeMap::new();
         for (alias, id) in &m.imports {
+            if m.local && modules[*id].local {
+                continue;
+            }
             edges.insert(alias, relative(&modules[*id].path)?);
         }
+        if m.local && i != 0 && edges.is_empty() {
+            continue;
+        }
         let mut file = json!({"imports":edges,"manifest":m.manifest.as_deref()});
-        if i != 0 {
+        if !m.local {
             file["sha256"] = json!(digest(&m.source));
         }
         files.insert(relative(&m.path)?, file);
+    }
+    let mut local = BTreeSet::new();
+    for m in modules.iter().filter(|m| m.local) {
+        local.insert(relative(&m.path)?);
     }
     let mut data = json!({"schemaVersion":1,"entry":relative(&modules[0].path)?,"files":files});
     if modules[0].dev {
@@ -3404,7 +3458,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     }
     if write {
         commit_lock(&path, &text)?;
-    } else if read(&path, &mut (4 * 1024 * 1024))? != text {
+    } else if legacy_normalized(&read(&path, &mut (4 * 1024 * 1024))?, &data, &local) != text {
         return Err(error(
             "KS_LOCK_DRIFT",
             &format!("Dependency graph or content changed. Review before regenerating {filename}"),
@@ -3441,40 +3495,49 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
         ));
     }
     let files = data["files"].as_object().unwrap();
-    let app = data["entry"].as_str().unwrap();
     let missing = || {
         error(
             "KS_PACKAGE_NOT_FOUND",
             "No reachable dependency with that name",
         )
     };
-    if files[app]["manifest"]["name"] == package {
+    let name = |m: &Module| {
+        m.manifest
+            .as_ref()
+            .map_or(Value::Null, |v| v["name"].clone())
+    };
+    if name(&modules[0]) == package {
         return Err(missing());
     }
 
     // Breadth-first traversal with sorted aliases gives one stable shortest
     // explanation even for shared modules with many possible import chains.
+    // Walk the parsed graph: the lock no longer lists the app's own imports,
+    // and the comparison above already pinned every package edge in it.
     let mut parents = BTreeMap::new();
-    let mut queue = VecDeque::from([app]);
-    let entry = loop {
-        let path = queue.pop_front().ok_or_else(missing)?;
-        if files[path]["manifest"]["name"] == package {
-            break path;
+    let mut seen = BTreeSet::from([0]);
+    let mut queue = VecDeque::from([0]);
+    let found = loop {
+        let id = queue.pop_front().ok_or_else(missing)?;
+        if name(&modules[id]) == package {
+            break id;
         }
-        for (alias, child) in files[path]["imports"].as_object().unwrap() {
-            let child = child.as_str().unwrap();
-            if let Entry::Vacant(edge) = parents.entry(child) {
-                edge.insert((path, alias));
+        for (alias, &child) in &modules[id].imports {
+            if seen.insert(child) {
+                parents.insert(child, (id, alias));
                 queue.push_back(child);
             }
         }
     };
-
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let entry = lock_path(root, &modules[found].path)?;
+    let entry = files.get_key_value(&entry).ok_or_else(missing)?.0.as_str();
     let mut chain = Vec::new();
-    let mut to = entry;
-    while let Some(&(from, alias)) = parents.get(to) {
+    let mut to = found;
+    while let Some(&(from, alias)) = parents.get(&to) {
         chain.push(json!({
-            "from":from, "alias":alias, "to":to, "package":files[to]["manifest"]["name"]
+            "from":lock_path(root, &modules[from].path)?, "alias":alias,
+            "to":lock_path(root, &modules[to].path)?, "package":name(&modules[to])
         }));
         to = from;
     }
