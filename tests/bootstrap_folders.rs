@@ -179,3 +179,32 @@ fn the_older_app_spellings_are_renamed() {
     q.put("main.kscript", ENTRY);
     assert_eq!(q.code(), "KS_RENAMED");
 }
+
+#[test]
+fn a_listed_file_and_a_folder_file_are_both_kept() {
+    let p = Project::new("collide", "");
+    p.put(
+        "main.kscript",
+        &format!("{ENTRY}bootstrap {{\n    commands(\"cli/z.kscript\")\n}}\n"),
+    );
+    p.put("cli/z.kscript", "export fn z(): int => 1");
+    p.put("commands/a.kscript", "export fn a(): int => 1");
+    let mut loaded = p.loaded();
+    loaded.sort();
+    assert_eq!(loaded, ["a.kscript", "z.kscript"]);
+}
+
+#[test]
+fn a_library_cannot_claim_a_reserved_folder_name() {
+    for name in ["routes", "policies", "bootstrap", "tests", "src"] {
+        let p = Project::new("reserved", "");
+        p.put("main.kscript", ENTRY);
+        p.put(
+            "libs/cmds/kscript.json",
+            &format!(
+                r#"{{"schemaVersion":1,"name":"acme/cmds","kind":"library","version":"1.0.0","exports":{{".":"src/index.kscript"}},"folders":["{name}"],"dependencies":{{}},"capabilities":[]}}"#
+            ),
+        );
+        assert_eq!(p.code(), "KS_MANIFEST", "{name}");
+    }
+}

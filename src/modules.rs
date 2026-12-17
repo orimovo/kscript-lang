@@ -919,7 +919,13 @@ impl Package {
                     .as_str()
                     .filter(|f| identifier_part(f) && f.len() <= 64)
                     .ok_or_else(manifest_error)?;
-                if self.folders.iter().any(|g| g == f) {
+                // These names already mean something to the project.
+                if self.folders.iter().any(|g| g == f)
+                    || matches!(
+                        f,
+                        "routes" | "policies" | "bootstrap" | "tests" | "src" | "libraries"
+                    )
+                {
                     return Err(manifest_error());
                 }
                 self.folders.push(f.to_owned());
@@ -1244,6 +1250,9 @@ struct Graph<'a> {
     // may hold one top-level block.
     #[cfg(feature = "host")]
     part: bool,
+    // The part is a listed routes file: only it may import one.
+    #[cfg(feature = "host")]
+    route_part: bool,
     // Listed routes files: only the application and other routes files import them.
     #[cfg(feature = "host")]
     routes: BTreeSet<usize>,
@@ -1267,6 +1276,8 @@ impl<'a> Graph<'a> {
             budget: MAX_BYTES,
             #[cfg(feature = "host")]
             part: false,
+            #[cfg(feature = "host")]
+            route_part: false,
             #[cfg(feature = "host")]
             routes: BTreeSet::new(),
         }
@@ -1382,6 +1393,8 @@ impl<'a> Graph<'a> {
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
         #[cfg(feature = "host")]
         let part = std::mem::take(&mut self.part);
+        #[cfg(feature = "host")]
+        let route_part = std::mem::take(&mut self.route_part);
         if let Some(id) = self.seen.get(&path) {
             return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
         }
@@ -1522,7 +1535,7 @@ impl<'a> Graph<'a> {
                     // Application rights never reach a listed routes file's
                     // callers, so a policies file cannot borrow them.
                     #[cfg(feature = "host")]
-                    if !part && self.routes.contains(&target) {
+                    if !route_part && self.routes.contains(&target) {
                         return Err(here(error("KS_BOOTSTRAP", "Invalid bootstrap block")));
                     }
                     if !targets.insert(target) {
@@ -1583,8 +1596,9 @@ impl<'a> Graph<'a> {
         let bad = |m: &str| error("KS_FOLDER", m);
         let mut names: Vec<String> = self
             .packages
-            .values()
-            .flat_map(|p| p.folders.iter().cloned())
+            .iter()
+            .filter(|(n, _)| package.dependencies.contains_key(*n))
+            .flat_map(|(_, p)| p.folders.iter().cloned())
             .collect();
         names.sort();
         names.dedup();
@@ -1618,7 +1632,13 @@ impl<'a> Graph<'a> {
                 return Err(bad("A folder must stay inside the project"));
             }
             let mut files: Vec<String> = vec![];
-            for entry in fs::read_dir(&real).map_err(|_| bad("Unreadable folder"))? {
+            for (seen, entry) in fs::read_dir(&real)
+                .map_err(|_| bad("Unreadable folder"))?
+                .enumerate()
+            {
+                if seen >= 4096 || files.len() > 256 {
+                    return Err(bad("A folder holds too many entries"));
+                }
                 let entry = entry.map_err(|_| bad("Unreadable folder"))?;
                 let kind = entry.file_type().map_err(|_| bad("Unreadable folder"))?;
                 let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
@@ -1644,7 +1664,14 @@ impl<'a> Graph<'a> {
                 self.part = false;
                 let target = target?;
                 test_only(path, &self.modules[target].path)?;
-                if targets.insert(target) {
+                // The same file under another spelling is still one file.
+                let real = self.modules[target].path.canonicalize().ok();
+                let again = imports.values().any(|&m| {
+                    m != target
+                        && real.is_some()
+                        && self.modules[m].path.canonicalize().ok() == real
+                });
+                if !again && targets.insert(target) {
                     imports.insert(format!("#folder:{name}:{i}"), target);
                 }
             }
@@ -1729,10 +1756,9 @@ impl<'a> Graph<'a> {
                 "routes" => true,
                 "policies" => false,
                 name if child.args.len() == 1
-                    && self
-                        .packages
-                        .values()
-                        .any(|p| p.folders.iter().any(|f| f == name)) =>
+                    && self.packages.iter().any(|(n, p)| {
+                        package.dependencies.contains_key(n) && p.folders.iter().any(|f| f == name)
+                    }) =>
                 {
                     let relative = if spec.starts_with("./") {
                         spec.clone()
@@ -1747,7 +1773,7 @@ impl<'a> Graph<'a> {
                     if !targets.insert(target) {
                         return Err(here(error("KS_DUPLICATE_IMPORT", "A file is listed twice")));
                     }
-                    imports.insert(format!("#folder:{name}:{i}"), target);
+                    imports.insert(format!("#listed:{name}:{i}"), target);
                     continue;
                 }
                 _ => return Err(here(bad())),
@@ -1758,6 +1784,7 @@ impl<'a> Graph<'a> {
                 format!("./{spec}")
             };
             self.part = routes;
+            self.route_part = routes;
             let target = self.import(package, path, &relative, 1);
             self.part = false;
             let target = target.map_err(here)?;

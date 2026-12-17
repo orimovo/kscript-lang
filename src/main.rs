@@ -437,7 +437,11 @@ fn command(
                 .imports
                 .iter()
                 .filter_map(|(a, &m)| {
-                    let folder = a.strip_prefix("#folder:")?.split(':').next()?;
+                    let folder = a
+                        .strip_prefix("#folder:")
+                        .or_else(|| a.strip_prefix("#listed:"))?
+                        .split(':')
+                        .next()?;
                     Some(json!({"folder":folder,"file":modules[m].path}))
                 })
                 .collect();
