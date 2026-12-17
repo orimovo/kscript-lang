@@ -126,6 +126,37 @@ fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
 }
 
+/// A plain run may listen only for the project's own web entry: the file is
+/// the manifest `main`, and the application manifest (the only place a
+/// delegation is read from) gives `listen` to a package the entry imports
+/// directly. Any other file runs as a plain script.
+#[cfg(feature = "host")]
+fn web_entry(modules: &[modules::Module]) -> bool {
+    let entry = &modules[0];
+    let Some(root) = entry.path.parent() else {
+        return false;
+    };
+    let main = fs::read(root.join("kscript.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|m| m["main"].as_str().map(str::to_owned));
+    main.is_some_and(|m| root.join(m) == entry.path)
+        && entry
+            .imports
+            .values()
+            .any(|&id| modules.get(id).is_some_and(modules::Module::may_listen))
+}
+
+/// Whether the program waits for an incoming connection.
+#[cfg(feature = "host")]
+fn receives(program: &vm::Program) -> bool {
+    program
+        .bodies
+        .iter()
+        .flat_map(|b| &b.ops)
+        .any(|op| matches!(*op, vm::Op::Host(k) if program.strings[k].as_ref() == "hostReceive"))
+}
+
 fn host_call(module: &modules::Module) -> bool {
     let [stmt] = module.stmts.as_slice() else {
         return false;
@@ -280,7 +311,7 @@ fn command(
         compiler::compile(&modules)?;
         return modules::lock(&modules, true, false);
     }
-    let _graph = modules::lock(&modules, false, locked)?;
+    let _graph = modules::lock_auto(&modules, locked)?;
     let module_info = || {
         modules
             .iter()
@@ -311,6 +342,16 @@ fn command(
     {
         return Err(error);
     }
+    // A web entry whose manifest delegates `listen` runs like `kscript serve`:
+    // the same loopback listener and announcement, no wider grant. A program
+    // that never calls receive still runs and exits as before.
+    #[cfg(feature = "host")]
+    let serves = action == "run"
+        && !extra
+            .iter()
+            .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
+        && receives(&compiled.program)
+        && web_entry(&modules);
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -320,7 +361,12 @@ fn command(
             .iter()
             .any(|body| body.ops.iter().any(|op| matches!(op, vm::Op::Host(_))))
     {
-        system::configure(extra).map_err(|code| failure(&code))?;
+        if serves {
+            system::configure_serve(extra)
+        } else {
+            system::configure(extra)
+        }
+        .map_err(|code| failure(&code))?;
         &extra[..0]
     } else {
         extra
@@ -518,7 +564,7 @@ fn build_session(
             .filter(|s| !s.is_empty())
             .ok_or_else(usage)?;
         let modules = modules::load(Path::new(file), environment != "prod")?;
-        modules::lock(&modules, false, locked)?;
+        modules::lock_auto(&modules, locked)?;
         let error = |message: String| diagnostic("KS_BUILD", &message);
         let target = Path::new(out);
         let reused = if fast {
@@ -850,7 +896,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return build_session(file, environment, locked, musl, fast);
         }
         let loaded = modules::load(Path::new(file), environment != "prod")?;
-        modules::lock(&loaded, false, locked)?;
+        modules::lock_auto(&loaded, locked)?;
         if let [flag, out] = flags
             && flag == "--out"
         {

@@ -110,6 +110,11 @@ impl Module {
         }
     }
 
+    /// The manifest gave this package the `listen` right or delegation.
+    pub(crate) fn may_listen(&self) -> bool {
+        self.listen_access || self.grants.listens()
+    }
+
     pub(crate) fn host_adapter(&self) -> bool {
         self.manifest.as_ref().is_some_and(|m| {
             m["name"]
@@ -2151,7 +2156,7 @@ fn link_block_types(graph: &mut [Module]) {
         .collect();
     // Exported zero-argument block factories: `export q Reading(...) {}`.
     let factories: Vec<Vec<String>> = graph.iter().map(block_factories).collect();
-    for module in graph {
+    for (index, module) in graph.iter_mut().enumerate() {
         let imports = module.imports.clone();
         let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
         let refs = BlockRefs::new(&module.stmts, &imports, &factories);
@@ -2176,6 +2181,13 @@ fn link_block_types(graph: &mut [Module]) {
             let Some(mut declared) = block_type(&module.stmts[at - 1], &typed) else {
                 continue;
             };
+            // A header list's enum remembers the module each block came from.
+            let source = module.stmts[at - 1].clone();
+            for stmt in &mut declared {
+                if let S::Type(decl) = &mut stmt.kind {
+                    header_origins(&source, decl, index, &imports);
+                }
+            }
             // The private factory is a function too.
             for stmt in &mut declared {
                 if let S::Fn(f) = &mut stmt.kind
@@ -2311,9 +2323,9 @@ impl BlockRefs<'_> {
         }
     }
 
-    /// The imported block factory an argument names, as `alias.Name`.
-    fn imported(&self, arg: &syntax::Arg) -> Option<String> {
-        let syntax::E::Property(target, member, false, _) = &arg.value.kind else {
+    /// The imported block factory an expression names, as `alias.Name`.
+    fn imported(&self, value: &syntax::Expr) -> Option<String> {
+        let syntax::E::Property(target, member, false, _) = &value.kind else {
             return None;
         };
         let syntax::E::Name(alias) = &target.kind else {
@@ -2325,7 +2337,8 @@ impl BlockRefs<'_> {
             .then(|| format!("{alias}.{member}"))
     }
 
-    /// Inside a function: inline same-module blocks, call imported ones.
+    /// Inside a function: inline same-module blocks, call imported ones. A
+    /// list such as `queues: [Reading, Mail]` rewrites each of its items.
     fn function(&self, value: &mut syntax::Expr, typed: &dyn Fn(&str) -> bool, depth: usize) {
         use syntax::E;
         let E::Scope(target, args, _) = &mut value.kind else {
@@ -2336,20 +2349,31 @@ impl BlockRefs<'_> {
         };
         let typed = typed(alias);
         for arg in args.iter_mut().skip(1) {
-            let (start, end) = (arg.value.start, arg.value.end);
-            if self.imported(arg).is_some() {
-                arg.value.kind = E::Call(Box::new(arg.value.clone()), vec![]);
-            } else if let E::Name(name) = &arg.value.kind
-                && typed
-                && depth < 4
-                && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
-            {
-                let mut block = block.clone();
-                self.function(&mut block, &|_| true, depth + 1);
-                block.start = start;
-                block.end = end;
-                arg.value = block;
+            if let E::List(items) = &mut arg.value.kind {
+                for item in items {
+                    self.inline(item, typed, depth);
+                }
+            } else {
+                self.inline(&mut arg.value, typed, depth);
             }
+        }
+    }
+
+    fn inline(&self, slot: &mut syntax::Expr, typed: bool, depth: usize) {
+        use syntax::E;
+        let (start, end) = (slot.start, slot.end);
+        if self.imported(slot).is_some() {
+            slot.kind = E::Call(Box::new(slot.clone()), vec![]);
+        } else if let E::Name(name) = &slot.kind
+            && typed
+            && depth < 4
+            && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
+        {
+            let mut block = block.clone();
+            self.function(&mut block, &|_| true, depth + 1);
+            block.start = start;
+            block.end = end;
+            *slot = block;
         }
     }
 
@@ -2364,23 +2388,39 @@ impl BlockRefs<'_> {
         let E::Scope(_, args, _) = &mut value.kind else {
             return;
         };
-        for index in 1..args.len() {
-            let Some(key) = self.imported(&args[index]) else {
-                continue;
-            };
-            let name = format!("#ref:{key}");
-            if !seen.contains(&key) {
-                seen.push(key);
-                hidden.push((
-                    name.clone(),
-                    syntax::Expr {
-                        kind: E::Call(Box::new(args[index].value.clone()), vec![]),
-                        ..args[index].value.clone()
-                    },
-                ));
+        for arg in args.iter_mut().skip(1) {
+            if let E::List(items) = &mut arg.value.kind {
+                for item in items {
+                    self.share(item, seen, hidden);
+                }
+            } else {
+                self.share(&mut arg.value, seen, hidden);
             }
-            args[index].value.kind = E::Name(name);
         }
+    }
+
+    fn share(
+        &self,
+        slot: &mut syntax::Expr,
+        seen: &mut Vec<String>,
+        hidden: &mut Vec<(String, syntax::Expr)>,
+    ) {
+        use syntax::E;
+        let Some(key) = self.imported(slot) else {
+            return;
+        };
+        let name = format!("#ref:{key}");
+        if !seen.contains(&key) {
+            seen.push(key);
+            hidden.push((
+                name.clone(),
+                syntax::Expr {
+                    kind: E::Call(Box::new(slot.clone()), vec![]),
+                    ..slot.clone()
+                },
+            ));
+        }
+        slot.kind = E::Name(name);
     }
 }
 
@@ -3593,7 +3633,15 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         end: value.end,
         kind,
     };
+    // A header list of blocks, `queues: [Reading, Mail]`, also declares an
+    // enum `Job.queues` of their names, so a verb can take `Self.queues`.
+    let lists: Vec<Refinement> = args
+        .iter()
+        .skip(1)
+        .filter_map(|arg| header_list(name, export, arg))
+        .collect();
     let mut declared = vec![stmt(S::Type(record)), stmt(S::Type(field))];
+    declared.extend(lists.into_iter().map(|list| stmt(S::Type(list))));
     if !export {
         // Functions cannot capture the script-level binding. A private
         // factory rebuilds the same value where the name is unbound.
@@ -3608,6 +3656,108 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         })));
     }
     Some(declared)
+}
+
+/// Record, as each member's type text, the module a listed block belongs to:
+/// the declaring module for a bare name, the import's module for `alias.Name`.
+/// Members of other enums keep their text.
+fn header_origins(
+    stmt: &Stmt,
+    decl: &mut syntax::Refinement,
+    index: usize,
+    imports: &BTreeMap<String, usize>,
+) {
+    use syntax::E;
+    let Some((_, label)) = decl.name.split_once('.') else {
+        return;
+    };
+    let value = match &stmt.kind {
+        S::Bind { value, .. } => value,
+        S::Fn(f) => match f.body.as_slice() {
+            [
+                Stmt {
+                    kind: S::Return(Some(value)),
+                    ..
+                },
+            ] => value,
+            _ => return,
+        },
+        _ => return,
+    };
+    let E::Scope(_, args, _) = &value.kind else {
+        return;
+    };
+    let Some(E::List(items)) = args
+        .iter()
+        .find(|a| a.label.as_deref() == Some(label))
+        .map(|a| &a.value.kind)
+    else {
+        return;
+    };
+    for item in items {
+        let (word, from) = match &item.kind {
+            E::Name(word) => (word, Some(index)),
+            E::Property(target, word, false, _) => match &target.kind {
+                E::Name(alias) => (word, imports.get(alias).copied()),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        if let (Some(from), Some(member)) = (from, decl.members.iter_mut().find(|m| &m.0 == word)) {
+            member.1 = from.to_string();
+        }
+    }
+}
+
+/// The enum of block names in a header argument such as `queues: [A, B]`.
+/// Each item is a capitalised name or `alias.Name`. Repeated names declare
+/// nothing, so a verb that needs the enum reports `KS_TYPE`.
+fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Refinement> {
+    use syntax::E;
+    // Host builds only, like the verbs that read the enum.
+    if !cfg!(feature = "host") {
+        return None;
+    }
+    let label = arg.label.as_ref()?;
+    let E::List(items) = &arg.value.kind else {
+        return None;
+    };
+    let mut members: Vec<(String, String)> = vec![];
+    for item in items {
+        let word = match &item.kind {
+            E::Name(word) => word,
+            E::Property(target, word, false, _) if matches!(target.kind, E::Name(_)) => word,
+            _ => return None,
+        };
+        if !word.starts_with(|c: char| c.is_ascii_uppercase())
+            || members.iter().any(|(m, _)| m == word)
+        {
+            return None;
+        }
+        members.push((word.clone(), "string".into()));
+    }
+    if members.is_empty()
+        || members.len() > 256
+        || !label.starts_with(|c: char| c.is_ascii_lowercase())
+        || !label.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    Some(syntax::Refinement {
+        export,
+        members,
+        optional: vec![],
+        name: format!("{name}.{label}"),
+        base: "enum".into(),
+        min: None,
+        max: None,
+        one_of: false,
+        fold: 0,
+        with: vec![],
+        pattern: None,
+        choices: vec![],
+        spans: vec![],
+    })
 }
 
 /// Placeholder result of a synthesized model factory. `link_factories`
@@ -3938,27 +4088,9 @@ fn lock_path(root: &Path, p: &Path) -> Result<String> {
         .ok_or_else(denied)
 }
 
-// Pin the actual bytes parsed, not a second read of potentially changed files.
-pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
+/// The lock the graph computes, and the app-local paths it left out.
+fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
     let root = modules[0].path.parent().ok_or_else(denied)?;
-    let filename = if modules[0].dev {
-        "kscript.dev.lock"
-    } else {
-        "kscript.lock"
-    };
-    let path = root.join(filename);
-    let exists = lock_exists(&path)?;
-    #[cfg(feature = "host")]
-    let required = required || modules.iter().any(|m| m.grants.any() || m.listen_access);
-    if !write && !exists {
-        if required {
-            return Err(error(
-                "KS_LOCK_MISSING",
-                &format!("Expected {filename} next to the entry point"),
-            ));
-        }
-        return Ok(Value::Null);
-    }
     let relative = |p: &Path| lock_path(root, p);
     // The lock pins what a dependency review covers: the app manifest, every
     // package file with its digest, and each app file's imports of packages.
@@ -3990,19 +4122,243 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     if modules[0].dev {
         data["environment"] = json!("dev");
     }
+    Ok((data, local))
+}
+
+// Pin the actual bytes parsed, not a second read of potentially changed files.
+pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let filename = if modules[0].dev {
+        "kscript.dev.lock"
+    } else {
+        "kscript.lock"
+    };
+    let path = root.join(filename);
+    let exists = lock_exists(&path)?;
+    #[cfg(feature = "host")]
+    let required = required || modules.iter().any(|m| m.grants.any() || m.listen_access);
+    if !write && !exists {
+        if required {
+            return Err(error(
+                "KS_LOCK_MISSING",
+                &format!("Expected {filename} next to the entry point"),
+            ));
+        }
+        return Ok(Value::Null);
+    }
+    let (data, local) = lock_data(modules)?;
     let text = serde_json::to_string_pretty(&data).unwrap() + "\n";
     if text.len() > 4 * 1024 * 1024 {
         return Err(error("KS_LOCK", "Lockfile too large"));
     }
     if write {
         commit_lock(&path, &text)?;
-    } else if legacy_normalized(&read(&path, &mut (4 * 1024 * 1024))?, &data, &local) != text {
-        return Err(error(
-            "KS_LOCK_DRIFT",
-            &format!("Dependency graph or content changed. Review before regenerating {filename}"),
-        ));
+    } else {
+        let stored = read(&path, &mut (4 * 1024 * 1024))?;
+        if legacy_normalized(&stored, &data, &local) != text {
+            return Err(drift(filename, &stored, &data, None));
+        }
     }
     Ok(data)
+}
+
+fn drift(filename: &str, stored: &str, data: &Value, blocked: Option<&str>) -> Value {
+    let mut e = error(
+        "KS_LOCK_DRIFT",
+        &format!("Dependency graph or content changed. Review before regenerating {filename}"),
+    );
+    // Name the first package file whose digest differs, so the fix is clear.
+    let changed = blocked.map(str::to_owned).or_else(|| {
+        let old: Value = serde_json::from_str(stored).ok()?;
+        data["files"].as_object()?.iter().find_map(|(path, file)| {
+            let before = old["files"].get(path)?;
+            (file.get("sha256").is_some() && before.get("sha256") != file.get("sha256"))
+                .then(|| path.clone())
+        })
+    });
+    if let Some(path) = changed {
+        e["package"] = json!(path);
+        e["fix"] = json!("package-changed");
+        e["help"] = json!(
+            "A package differs from the lock. Review the package change, then run kscript lib add NAME or kscript lock FILE to accept it."
+        );
+    } else {
+        e["help"] = json!(format!(
+            "The project changed since {filename} was written. Run kscript lock FILE to review and rewrite it."
+        ));
+    }
+    e
+}
+
+/// Cargo-style refresh (not `--locked`): a lock that differs only because the
+/// developer edited their own manifest or imports, such as a new dependency,
+/// a changed grant or a removed package, is rewritten and reported. A package
+/// whose manifest or source digest differs from its recorded one never is.
+/// Write failures, such as a read-only checkout, leave the original drift.
+/// Strict callers (`--locked`, deploy) never come here.
+pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
+    if locked {
+        return lock(modules, false, true);
+    }
+    let found = lock(modules, false, false);
+    let Err(e) = &found else { return found };
+    if e["code"] != "KS_LOCK_DRIFT" || e.get("package").is_some() {
+        return found;
+    }
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let path = root.join(if modules[0].dev {
+        "kscript.dev.lock"
+    } else {
+        "kscript.lock"
+    });
+    let raw = read(&path, &mut (4 * 1024 * 1024))?;
+    let stored: Value = serde_json::from_str(&raw).map_err(|_| e.clone())?;
+    let (fresh, _) = lock_data(modules)?;
+    // Only a canonical lock this tool wrote, with its entry listed, is
+    // refreshed. A stub, a minified copy or a foreign file is not a review.
+    let entry = fresh["entry"].as_str().unwrap_or_default();
+    if stored["schemaVersion"] != 1
+        || stored["entry"] != fresh["entry"]
+        || stored["files"].get(entry).is_none()
+        || serde_json::to_string_pretty(&stored).unwrap() + "\n" != raw
+    {
+        return found;
+    }
+    let pinned = |v: &Value| {
+        let m = &v["manifest"];
+        json!([
+            m["name"],
+            m["version"],
+            m["sha256"],
+            m["parts"],
+            v["sha256"]
+        ])
+    };
+    let empty = serde_json::Map::new();
+    let old = stored["files"].as_object().unwrap_or(&empty);
+    let new = fresh["files"].as_object().unwrap_or(&empty);
+    // A package that is still present must keep its identity: the same files
+    // at the same paths with the same digests. Moving it or changing a byte is
+    // a change underneath the developer, not an edit by them.
+    let identity = |files: &serde_json::Map<String, Value>| {
+        let mut by_name: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+        for (path, file) in files.iter().filter(|(_, f)| f.get("sha256").is_some()) {
+            if let Some(name) = file["manifest"]["name"].as_str() {
+                by_name
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(path.clone(), pinned(file));
+            }
+        }
+        by_name
+    };
+    let (before_ids, after_ids) = (identity(old), identity(new));
+    if let Some((name, files)) = after_ids
+        .iter()
+        .find(|(name, files)| before_ids.get(*name).is_some_and(|b| b != *files))
+    {
+        let blocked = files.keys().next().map_or(name.as_str(), String::as_str);
+        let filename = if modules[0].dev {
+            "kscript.dev.lock"
+        } else {
+            "kscript.lock"
+        };
+        return Err(drift(filename, "", &fresh, Some(blocked)));
+    }
+    let names = |files: &serde_json::Map<String, Value>| -> BTreeSet<String> {
+        files
+            .values()
+            .filter_map(|f| f["manifest"]["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let grants = |files: &serde_json::Map<String, Value>| -> BTreeMap<String, Value> {
+        files
+            .values()
+            .filter_map(|f| {
+                let m = &f["manifest"];
+                Some((
+                    m["name"].as_str()?.to_owned(),
+                    json!([
+                        m["hostDelegated"],
+                        m["serviceDelegated"],
+                        m["listenDelegated"]
+                    ]),
+                ))
+            })
+            .collect()
+    };
+    // Accepting more authority is always an explicit act: a widened or new
+    // grant stops here and is taken only by `kscript lock`.
+    let rights = |files: &serde_json::Map<String, Value>| -> BTreeMap<String, BTreeSet<String>> {
+        let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for file in files.values() {
+            let m = &file["manifest"];
+            let Some(name) = m["name"].as_str() else {
+                continue;
+            };
+            let set = by_name.entry(name.to_owned()).or_default();
+            for host in m["hostDelegated"].as_array().into_iter().flatten() {
+                set.extend(host.as_str().map(|h| format!("host:{h}")));
+            }
+            for (key, label) in [
+                ("serviceDelegated", "service"),
+                ("listenDelegated", "listen"),
+            ] {
+                if m[key] == true {
+                    set.insert(label.to_owned());
+                }
+            }
+        }
+        by_name
+    };
+    let (had, has) = (rights(old), rights(new));
+    for (name, set) in &has {
+        let empty = BTreeSet::new();
+        let added: Vec<_> = set.difference(had.get(name).unwrap_or(&empty)).collect();
+        if !added.is_empty() {
+            let mut e = drift(
+                if modules[0].dev {
+                    "kscript.dev.lock"
+                } else {
+                    "kscript.lock"
+                },
+                "",
+                &fresh,
+                None,
+            );
+            e["package"] = json!(name);
+            e["grant"] = json!(added);
+            e["fix"] = json!("grant-widened");
+            e["help"] = json!(format!(
+                "{name} gained {}. Run kscript lock FILE to accept the new authority, or remove the grant from kscript.json.",
+                added
+                    .iter()
+                    .map(|g| g.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            return Err(e);
+        }
+    }
+    let (before, after) = (names(old), names(new));
+    let changed: Vec<_> = grants(new)
+        .into_iter()
+        .filter(|(n, g)| grants(old).get(n) != Some(g))
+        .map(|(n, _)| n)
+        .collect();
+    let text = serde_json::to_string_pretty(&fresh).unwrap() + "\n";
+    if commit_lock(&path, &text).is_err() {
+        return found;
+    }
+    if after != before || !changed.is_empty() {
+        let added: Vec<_> = after.difference(&before).collect();
+        let removed: Vec<_> = before.difference(&after).collect();
+        eprintln!(
+            "{}",
+            json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED","added":added,"removed":removed,"grants":changed})
+        );
+    }
+    Ok(fresh)
 }
 
 /// An example runs with no host access, so a grant or a listener in the

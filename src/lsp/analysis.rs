@@ -39,6 +39,14 @@ pub(super) struct Link {
     pub args: Vec<super::sql::Arg>,
 }
 
+/// The text of an html fence and what its `{…}` may name: slots (view
+/// parameters or component fields) and actions (component methods).
+pub(super) struct Fence {
+    pub body: Span,
+    pub slots: Vec<usize>,
+    pub actions: Vec<usize>,
+}
+
 pub(super) struct Usage {
     pub span: Span,
     pub id: usize,
@@ -126,6 +134,8 @@ pub(super) struct Analysis<'a> {
     pub builtin: HashMap<usize, (Span, String)>,
     pub blocks: Vec<(Span, String)>,
     pub links: HashMap<(usize, usize), Link>,
+    /// Html fences of `view` and `component` blocks, for completion.
+    pub fences: Vec<Fence>,
     lines: Vec<usize>,
     utf16_prefix: Vec<usize>,
     scopes: Vec<Scope>,
@@ -207,6 +217,7 @@ impl<'a> Analysis<'a> {
             external: vec![],
             blocks: vec![],
             links: HashMap::new(),
+            fences: vec![],
             builtin: HashMap::new(),
             functions: Scope::new(),
             types: Scope::new(),
@@ -934,6 +945,133 @@ impl<'a> Analysis<'a> {
         }
     }
 
+    /// Names the slots and actions of a `view` or `component` block and reads
+    /// each `{slot.path}` and `on={action}` in its html fence as the
+    /// expression it stands for, so hover, definition, references and rename
+    /// use the same model as code.
+    fn fence(&mut self, args: &[Arg], children: &[syntax::Child]) {
+        let Some(fence) = children.iter().find(|c| c.name == "#html") else {
+            return;
+        };
+        let (mut base, mut text) = (0, "");
+        for arg in &fence.args {
+            match (arg.label.as_deref(), &arg.value.kind) {
+                (Some("offset"), E::Int(n)) => base = *n as usize,
+                (Some("source"), E::Str(t)) => text = t,
+                _ => {}
+            }
+        }
+        // The fence text must be the file's own bytes at its offset.
+        if text.is_empty() || self.source.get(base..base + text.len()) != Some(text) {
+            return;
+        }
+        let mut slots = vec![];
+        let mut actions = vec![];
+        let declare = |this: &mut Self,
+                       name: &str,
+                       at: usize,
+                       end: usize,
+                       kind,
+                       ty: &str,
+                       signature: String| {
+            let id = this.declare(at..end, at..at + name.len(), kind, ty, signature);
+            this.symbols[id].visible = 0..0;
+            id
+        };
+        // A view declares parameters, a component declares fields and methods.
+        for arg in args.iter().skip(1) {
+            if let (Some(label), Some(ty)) = (&arg.label, type_text(&arg.value)) {
+                let id = declare(
+                    self,
+                    label,
+                    arg.start,
+                    arg.end,
+                    "slot",
+                    &ty,
+                    format!("{label}: {ty}"),
+                );
+                slots.push(id);
+            }
+        }
+        for child in children {
+            if let Some((_, ty)) = &child.property {
+                let id = declare(
+                    self,
+                    &child.name,
+                    child.start,
+                    child.end,
+                    "slot",
+                    ty,
+                    format!("{}: {ty}", child.name),
+                );
+                slots.push(id);
+            } else if let Some(method) = &child.method {
+                let name_at = child.start
+                    + self.source[child.start..child.end]
+                        .find(&child.name)
+                        .unwrap_or(0);
+                let params: Vec<String> = method
+                    .params
+                    .iter()
+                    .map(|p| format!("{}: {}", p.name, p.ty))
+                    .collect();
+                let result = method
+                    .result
+                    .as_deref()
+                    .map_or(String::new(), |r| format!(": {r}"));
+                let signature = format!("action {}({}){result}", child.name, params.join(", "));
+                let id = declare(
+                    self,
+                    &child.name,
+                    name_at,
+                    child.end,
+                    "action",
+                    "action",
+                    signature,
+                );
+                actions.push(id);
+            }
+        }
+        let mut scope = Scope::new();
+        for &id in &slots {
+            scope.insert(self.symbols[id].name.clone(), id);
+        }
+        self.scopes.push(scope);
+        for r in fence_references(text) {
+            let at = base + r.start;
+            if r.handler {
+                let name = &text[r.start..r.start + r.names[0].len()];
+                if let Some(&id) = actions.iter().find(|&&id| self.symbols[id].name == name) {
+                    self.record(at..at + name.len(), id, false);
+                }
+                continue;
+            }
+            // `{a.b.c}` is the expression `a.b.c`, each part with its span.
+            let mut end = at + r.names[0].len();
+            let mut expr = Expr {
+                kind: E::Name(r.names[0].to_owned()),
+                start: at,
+                end,
+            };
+            for name in &r.names[1..] {
+                let name_at = end + 1;
+                end = name_at + name.len();
+                expr = Expr {
+                    kind: E::Property(Box::new(expr), (*name).to_owned(), false, name_at),
+                    start: at,
+                    end,
+                };
+            }
+            self.expr(&expr);
+        }
+        self.scopes.pop();
+        self.fences.push(Fence {
+            body: base..base + text.len(),
+            slots,
+            actions,
+        });
+    }
+
     fn link(
         &mut self,
         e: &Expr,
@@ -1040,6 +1178,7 @@ impl<'a> Analysis<'a> {
                 for child in children {
                     self.child(&alias, &contract, child);
                 }
+                self.fence(args, children);
             }
             E::Call(target, args) => {
                 let mut function = None;
@@ -1145,4 +1284,72 @@ impl<'a> Analysis<'a> {
             .cloned()
             .unwrap_or(ty)
     }
+}
+
+/// A type written as a name or `alias.Name`.
+fn type_text(e: &Expr) -> Option<String> {
+    match &e.kind {
+        E::Name(n) => Some(n.clone()),
+        E::Property(base, field, false, _) => Some(format!("{}.{field}", type_text(base)?)),
+        _ => None,
+    }
+}
+
+/// One `{name.path}` in fence text, with offsets into that text.
+pub(super) struct FenceRef<'t> {
+    /// Offset of the first name.
+    pub start: usize,
+    pub names: Vec<&'t str>,
+    /// The reference is the value of `on=`.
+    pub handler: bool,
+}
+
+/// The references in fence text, tolerant of an unfinished document: a brace
+/// that does not hold `name(.name)*}` is skipped. `\{` is literal. Script and
+/// style bodies are not references (the compiler refuses declared names there).
+pub(super) fn fence_references(text: &str) -> Vec<FenceRef<'_>> {
+    let bytes = text.as_bytes();
+    let ident = |at: usize| {
+        let len = text[at..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(text.len() - at);
+        (len > 0 && !bytes[at].is_ascii_digit()).then_some(len)
+    };
+    let mut found = vec![];
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
+            b'{' => {
+                let start = at + 1;
+                let mut end = start;
+                let mut names = vec![];
+                while let Some(len) = ident(end) {
+                    names.push(&text[end..end + len]);
+                    end += len;
+                    if bytes.get(end) == Some(&b'.') {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if !names.is_empty() && bytes.get(end) == Some(&b'}') {
+                    let before = text[..at].trim_end();
+                    let handler = before.ends_with('=')
+                        && before[..before.len() - 1].trim_end().ends_with("on")
+                        && names.len() == 1;
+                    found.push(FenceRef {
+                        start,
+                        names,
+                        handler,
+                    });
+                    at = end + 1;
+                } else {
+                    at += 1;
+                }
+            }
+            _ => at += 1,
+        }
+    }
+    found
 }
