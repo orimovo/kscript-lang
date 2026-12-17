@@ -3756,6 +3756,13 @@ fn drift(filename: &str, stored: &str, data: &Value, blocked: Option<&str>) -> V
     if let Some(path) = changed {
         e["package"] = json!(path);
         e["fix"] = json!("package-changed");
+        e["help"] = json!(
+            "A package differs from the lock. Review the package change, then run kscript lib add NAME or kscript lock FILE to accept it."
+        );
+    } else {
+        e["help"] = json!(format!(
+            "The project changed since {filename} was written. Run kscript lock FILE to review and rewrite it."
+        ));
     }
     e
 }
@@ -3899,6 +3906,14 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
             e["package"] = json!(name);
             e["grant"] = json!(added);
             e["fix"] = json!("grant-widened");
+            e["help"] = json!(format!(
+                "{name} gained {}. Run kscript lock FILE to accept the new authority, or remove the grant from kscript.json.",
+                added
+                    .iter()
+                    .map(|g| g.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
             return Err(e);
         }
     }
