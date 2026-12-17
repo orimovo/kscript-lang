@@ -111,7 +111,12 @@ impl Input {
                 name: r.text()?.to_owned(),
             })
         })?;
-        (self.0.is_empty() && !bodies.is_empty()).then_some(Program {
+        // A mapping flag needs a string base and normalised rule values.
+        let mapped = rules.iter().all(|r: &Rule| {
+            r.fold == 0
+                || r.base == "string" && r.text.iter().all(|t| refinement::fold(r.fold, t) == *t)
+        });
+        (mapped && self.0.is_empty() && !bodies.is_empty()).then_some(Program {
             bodies,
             strings,
             slots,
