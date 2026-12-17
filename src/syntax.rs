@@ -1619,6 +1619,19 @@ impl<'a> Parser<'a> {
                 ty.push('.');
                 ty += &self.name()?;
             }
+            if self.text() == "<" && !self.peek().newline && ty == "list" {
+                // `list<T>` is the canonical spelling; the checker keeps the
+                // element-first form `T[]` internally.
+                self.join();
+                let at = self.peek();
+                let item = self.ty()?;
+                if item.contains('|') || item.contains('?') || item.contains('<') {
+                    return Err(at.error("Expected one plain element type"));
+                }
+                self.tokens[self.at].left = true;
+                self.need(">")?;
+                ty = format!("{item}[]");
+            }
             while self.text() == "[" {
                 self.tokens[self.at].left = true;
                 self.bump();
@@ -3374,6 +3387,8 @@ mod tests {
             "for k, v in m {\n}",
             "for i in xs by -1 {\n}",
             "try => return catch => echo 1",
+            "let xs: list<int> = []",
+            "fn f(grid: list<list<int>>): list<string> {\n}",
         ] {
             assert_eq!(format(source).unwrap(), source);
             assert!(parse(source).is_ok(), "{source}");
