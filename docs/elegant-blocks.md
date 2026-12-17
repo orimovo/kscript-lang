@@ -833,6 +833,20 @@ routes {
 | Not yet | `routes` and `policies` are still known to the loader. Moving them behind the same hook needs a library-side registration form |
 | Evidence | [`tests/bootstrap_folders.rs`](../tests/bootstrap_folders.rs): non-web bootstrap, ordering, `paths`, traversal and symlink refusals, renames. [`tests/app_bootstrap.rs`](../tests/app_bootstrap.rs) |
 
+### F24 · View declarations
+
+**Prototyped (experiment), `host` builds.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)`. The compiler names no type. The function's result is `declare`'s result type, qualified by the alias.
+
+| Aspect | Detail |
+|---|---|
+| Lowering | `fn BookPage(book: Book): view.View { return view.declare(source, refs, {book: book}) }`. `export view` exports it |
+| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a URL, style or event sink or any handler is `KS_VIEW` |
+| Field paths | `{book.title}` also lowers to a field access with the reference's span, so an unknown field is `KS_FIELD` at the markup |
+| Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
+| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (offsets in `source`), `kind` (`text`, `attribute`), `attribute`. Rendering and context-aware escaping belong to the library |
+| Limits | Parameter types are a name or `alias.Name`. No `?`, generics or defaults yet |
+| Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
+
 ## 5. Delivery order
 
 | Phase | Roadmap milestone | Work | Depends on | Exit evidence |
