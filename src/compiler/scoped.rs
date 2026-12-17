@@ -572,6 +572,12 @@ impl Compiler<'_, '_> {
     fn block_child(&mut self, c: &mut Contract, child: &Child) -> Result<()> {
         self.at = (child.start, child.end);
         let member = (child.start, child.start + child.name.len());
+        if let Some(expanded) = self.expand_children(c, child, member)? {
+            for each in &expanded {
+                self.block_child(c, each)?;
+            }
+            return Ok(());
+        }
         let id = self.scoped_export(c.owner, &child.name, member)?;
         if !scope_child(c.block, self.cx.functions[id - 1].1) {
             return Err(err(
@@ -899,6 +905,146 @@ impl Compiler<'_, '_> {
         }
         out.retain(|(n, _)| !clash.contains(n));
         out
+    }
+
+    /// A child such as `resource("/books", books, key: "book")` that the
+    /// library declares as data: `export const resourceChildren: string`
+    /// lists comma-separated `action child suffix` entries such as
+    /// `show get /:key`. Each
+    /// action the module exports becomes that child with the joined path and
+    /// `books.show` as its handler. Nothing in the library runs.
+    fn expand_children(
+        &self,
+        c: &Contract,
+        child: &Child,
+        member: (usize, usize),
+    ) -> Result<Option<Vec<Child>>> {
+        if self.cx.names[c.owner].contains_key(child.name.as_str()) {
+            return Ok(None);
+        }
+        let table = format!("{}Children", child.name);
+        let Some(entries) =
+            self.cx.modules[c.owner]
+                .stmts
+                .iter()
+                .find_map(|stmt| match &stmt.kind {
+                    S::Constant { name, value, .. } if *name == table => match &value.kind {
+                        E::Str(text) if text.len() <= 1024 => Some(
+                            text.split(',')
+                                .map(|e| e.trim().to_string())
+                                .collect::<Vec<_>>(),
+                        ),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+        else {
+            return Ok(None);
+        };
+        let invalid = |at, message| Err(err("KS_SIGNATURE", at, message));
+        if child.body.is_some() || child.children.is_some() {
+            return invalid(member, "Expected resource(path, module) without a body");
+        }
+        if let Some(m) = child.modifiers.iter().find(|m| m.name == "name") {
+            return invalid((m.start, m.end), "Name each route of a resource separately");
+        }
+        let mut key = "id".to_string();
+        let mut positional = vec![];
+        for arg in &child.args {
+            match (arg.label.as_deref(), &arg.value.kind) {
+                (None, _) => positional.push(arg),
+                (Some("key"), E::Str(k))
+                    if k.len() <= 64
+                        && k.starts_with(|ch: char| ch.is_ascii_alphabetic())
+                        && k.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') =>
+                {
+                    key = k.clone()
+                }
+                _ => {
+                    return invalid(
+                        (arg.start, arg.end),
+                        "Expected key: a literal parameter name",
+                    );
+                }
+            }
+        }
+        let [path, module] = positional[..] else {
+            return invalid(member, "Expected resource(path, module)");
+        };
+        let E::Str(prefix) = &path.value.kind else {
+            return invalid((path.start, path.end), "Expected a literal path");
+        };
+        let local = |n: &str| self.scopes.iter().any(|scope| scope.contains_key(n));
+        let target = match &module.value.kind {
+            E::Name(alias) if !local(alias) => self.cx.modules[self.module].imports.get(alias),
+            _ => None,
+        };
+        let (Some(&target), E::Name(alias)) = (target, &module.value.kind) else {
+            return invalid((module.start, module.end), "Expected an imported module");
+        };
+        let node = |kind| Expr {
+            kind,
+            start: module.start,
+            end: module.end,
+        };
+        let mut out = vec![];
+        for entry in entries {
+            let parts: Vec<&str> = entry.split(' ').collect();
+            let (action, verb, suffix) = match parts[..] {
+                [action, verb] => (action, verb, ""),
+                [action, verb, suffix] if suffix.starts_with('/') => (action, verb, suffix),
+                _ => return invalid(member, "Invalid resource table in the library"),
+            };
+            if !self.exported(target, action) {
+                continue;
+            }
+            let route = format!(
+                "{}{}",
+                prefix.trim_end_matches('/'),
+                suffix.replace(":key", &format!(":{key}"))
+            );
+            let route = if route.is_empty() {
+                "/".to_string()
+            } else {
+                route
+            };
+            let arg = |value| Arg {
+                label: None,
+                start: path.start,
+                end: path.end,
+                value,
+            };
+            out.push(Child {
+                name: verb.to_string(),
+                args: vec![
+                    arg(Expr {
+                        kind: E::Str(route),
+                        start: path.start,
+                        end: path.end,
+                    }),
+                    Arg {
+                        label: None,
+                        start: module.start,
+                        end: module.end,
+                        value: node(E::Property(
+                            Box::new(node(E::Name(alias.clone()))),
+                            action.to_string(),
+                            false,
+                            module.start,
+                        )),
+                    },
+                ],
+                modifiers: child.modifiers.clone(),
+                ..child.clone()
+            });
+        }
+        if out.is_empty() {
+            return invalid(
+                (module.start, module.end),
+                "The module exports no resource action",
+            );
+        }
+        Ok(Some(out))
     }
 
     fn is_guard(&self, c: &Contract, name: &str) -> bool {
