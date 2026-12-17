@@ -74,6 +74,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F14 | Live component block (`live(...) { on("increment") { … } }`) | experiment, prototyped (option A) | library | Livewire lifecycle glue |
 | F15 | Route-model binding (`fn show(ctx, book: Book)`) | experiment, prototyped (option A) | compiler hook + library | `find(id) ?? throw NotFound` in every handler |
 | F16 | Abilities as functions, `->can(ability)` and `authorize` | experiment, prototyped (option A) | compiler + library | Gates and policies |
+| F19 | `///` docs and a closed attribute set (`@example`, `@deprecated(use:)`, …) | **Decided 17 December (user)**, prototyped | parser + dev tools + libraries | Prose "Deprecated:" notes, `//` comments |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
 
@@ -657,6 +658,26 @@ fn remove(ctx: routes.Context, book: Book): web.Response {
 **Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): 2,044,648 → 2,055,048 bytes (+10,400), 44,952 under the 2,100,000 budget. The libraries add no compiler code.
 
 **Evidence.** kscript-lang: [`tests/model_binding.rs`](../tests/model_binding.rs) (VM and standalone parity, a malformed record, missing hook, wrong hook, unreachable model, guard with a list parameter, guard reject reads its state). kscript-libraries: `kscript-routes/tests/plans.py` `can` fixture (HTTP 200/403/404, no message in a 403, invalid `->can` and `authorize` cases), `tests/live-block.test.kscript` (GET, actions, typed input, stale 409, bad token, cross-site, undeclared field, authorize 403, missing handler), `tests/storage-model.test.kscript` (`bind` on SQLite with hostile keys).
+
+### F19 · Doc comments and attributes
+
+**Decided 17 December (user), prototyped.** Rules and the attribute table are in [language](language.md#doc-comments-and-attributes).
+
+| Candidate | Decision | Reason |
+| --- | --- | --- |
+| `@example { … }` and `@example("title") { … }` | Adopt | Real code that is parsed with the module and run by `kscript test`, so docs cannot rot |
+| `@deprecated(use: name)` | Adopt | Warning, quick fix and docs badge from one fact. `use:` must resolve |
+| `@see(name, …)` | Adopt | A broken cross-link is an error |
+| `@category("…")` | Adopt | The only navigation grouping the docs need |
+| `@experimental` | Adopt | Information only, so it never fails `check` |
+| `@internal` | Adopt, no `@hidden` | One spelling for exported compiler hooks such as `guardUse` |
+| `@throws(Kind, …)` | Adopt | A direct `throw` is checked. Callees are not traced |
+| `@since` | Reject | Computed from release history, never written |
+| User-defined attributes and macros | Reject | Keeps one semantic model and a small core |
+
+**Open.** Use-site warnings resolve qualified names, local names and arrow methods whose name only one imported module deprecates. A call spelled as a block child, or an arrow method two libraries share, is not flagged until the compiler exposes resolved callees. Examples need the declaring file next to a writable folder, because `kscript test` writes a temporary sibling.
+
+**Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): main 2,088,904 → 2,091,304 bytes (+2,400), 8,696 under the 2,100,000 budget. The parser change is the only production code.
 
 ## 5. Delivery order
 

@@ -1,0 +1,183 @@
+//! F19: `///` docs and the closed attribute set.
+#![cfg(feature = "lsp")]
+use serde_json::Value;
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(files: &[(&str, &str)]) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "ks-doc-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        for (name, text) in files {
+            fs::write(root.join(name), text).unwrap();
+        }
+        Self(root)
+    }
+
+    fn run(&self, args: &[&str], file: &str) -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .arg(self.0.join(file))
+            .output()
+            .unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const LIBRARY: &str = r#"/// Adds one.
+/// - x: the number
+@example("basic") {
+    assert(lib.inc(1) == 2)
+}
+@category("Math")
+@see(older)
+@throws(Failure)
+export fn inc(x: int): int => x + 1
+@deprecated(use: inc)
+export fn older(x: int): int => x + 1
+@experimental
+export const limit = 3
+export interface Box {
+    /// the identifier
+    id: int,
+    @deprecated
+    old?: string
+}
+"#;
+
+fn codes(value: &Value) -> Vec<String> {
+    value["diagnostics"]
+        .as_array()
+        .or(value["result"]["diagnostics"].as_array())
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn describe_lists_docs_examples_and_attributes_as_data() {
+    let dir = Dir::new(&[("lib.kscript", LIBRARY)]);
+    let out = dir.run(&["describe"], "lib.kscript");
+    let docs = out["result"]["docs"].as_array().unwrap();
+    let find = |name: &str| docs.iter().find(|d| d["name"] == name).unwrap();
+    let inc = find("inc");
+    assert_eq!(inc["category"], "Math");
+    assert_eq!(inc["throws"][0], "Failure");
+    assert_eq!(inc["see"][0], "older");
+    assert_eq!(inc["parameters"][0]["name"], "x");
+    assert_eq!(inc["examples"][0]["title"], "basic");
+    assert!(!inc["examples"][0]["code"].as_str().unwrap().is_empty());
+    assert!(!inc["docs"].as_str().unwrap().contains("- x:"));
+    assert_eq!(find("older")["deprecated"]["use"], "inc");
+    assert_eq!(find("limit")["experimental"], true);
+    let members = find("Box")["members"].as_array().unwrap();
+    assert!(!members[0]["docs"].as_str().unwrap().is_empty());
+    assert!(members[1]["deprecated"].is_object());
+}
+
+#[test]
+fn deprecated_and_experimental_uses_warn_with_the_replacement() {
+    let dir = Dir::new(&[
+        ("lib.kscript", LIBRARY),
+        (
+            "main.kscript",
+            "import \"./lib.kscript\" as lib\necho lib.older(1)\necho lib.limit\n",
+        ),
+    ]);
+    let out = dir.run(&["check"], "main.kscript");
+    let found = out["result"]["diagnostics"].as_array().unwrap();
+    let old = found.iter().find(|d| d["code"] == "KS_DEPRECATED").unwrap();
+    assert_eq!(old["use"], "inc");
+    assert_eq!(old["severity"], "warning");
+    let experimental = found
+        .iter()
+        .find(|d| d["code"] == "KS_EXPERIMENTAL")
+        .unwrap();
+    assert_eq!(experimental["severity"], "information");
+    assert!(
+        dir.run(&["check"], "lib.kscript")["result"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn invalid_placement_names_and_links_are_errors_with_spans() {
+    for (source, code) in [
+        ("/// - nope: x\nexport fn f(a: int): int => a\n", "KS_DOC"),
+        (
+            "@deprecated(use: missing)\nexport fn f(a: int): int => a\n",
+            "KS_DOC_LINK",
+        ),
+        (
+            "@see(missing)\nexport fn f(a: int): int => a\n",
+            "KS_DOC_LINK",
+        ),
+        ("@throws(Oops)\nexport const c = 1\n", "KS_DOC"),
+        ("@internal\nfn f(a: int): int => a\n", "KS_DOC"),
+        (
+            "@experimental\n@experimental\nexport fn f(a: int): int => a\n",
+            "KS_DOC",
+        ),
+        ("@category(1, 2)\nexport fn f(a: int): int => a\n", "KS_DOC"),
+        ("@unknown\nexport fn f(a: int): int => a\n", "KS_ATTRIBUTE"),
+        ("export fn f(a: int): int => a\n@see(f)\n", "KS_ATTRIBUTE"),
+        (
+            "interface B {\n    @example {\n        echo 1\n    }\n    id: int\n}\n",
+            "KS_DOC",
+        ),
+    ] {
+        let dir = Dir::new(&[("bad.kscript", source)]);
+        let out = dir.run(&["check"], "bad.kscript");
+        assert_eq!(codes(&out), [code], "{source}");
+        let d = &out["diagnostics"][0];
+        assert!(d["end"].as_u64() > d["start"].as_u64(), "{source}");
+    }
+}
+
+#[test]
+fn undeclared_throws_warn() {
+    let dir = Dir::new(&[(
+        "t.kscript",
+        "@throws(Failure)\nexport fn f(a: int): int {\n    throw Other \"x\"\n}\n",
+    )]);
+    assert_eq!(codes(&dir.run(&["check"], "t.kscript")), ["KS_THROWS"]);
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn examples_run_in_kscript_test_and_report_failures() {
+    let passing = Dir::new(&[("lib.kscript", LIBRARY)]);
+    let out = passing.run(&["test"], "lib.kscript");
+    assert_eq!(out["result"]["passed"], 1, "{out}");
+    assert_eq!(out["result"]["failed"], 0);
+    let failing = Dir::new(&[(
+        "lib.kscript",
+        "@example {\n    assert(lib.f() == 2)\n}\nexport fn f(): int => 1\n",
+    )]);
+    let out = failing.run(&["test"], "lib.kscript");
+    assert_eq!(out["result"]["failed"], 1);
+    assert!(out["result"]["cases"][0]["diagnostic"]["code"].is_string());
+    let leftovers = fs::read_dir(&failing.0).unwrap().count();
+    assert_eq!(leftovers, 1, "no scratch file remains");
+}

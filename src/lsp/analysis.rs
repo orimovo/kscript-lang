@@ -307,7 +307,8 @@ impl<'a> Analysis<'a> {
             docs: if kind == "parameter" {
                 String::new()
             } else {
-                docs(self.source, span.start)
+                crate::doc::hover(self.source, span.start)
+                    .unwrap_or_else(|| docs(self.source, span.start))
             },
             visible: span.clone(),
             parent: self.parent,

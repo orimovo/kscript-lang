@@ -158,7 +158,13 @@ impl Document {
         if crate::host_call(&module) {
             frontend::parse(&self.text)?;
         } else {
-            compiler::check_editor(&[module], &mut self.types)?;
+            compiler::check_editor(std::slice::from_ref(&module), &mut self.types)?;
+            if let Some(error) = crate::doc::errors(&module, std::slice::from_ref(&module))
+                .into_iter()
+                .next()
+            {
+                return Err(error);
+            }
         }
         self.valid = true;
         Ok(())

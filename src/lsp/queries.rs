@@ -132,7 +132,7 @@ fn active_call<'a>(tokens: &[&'a str]) -> Option<Call<'a>> {
 }
 
 fn rich_item(name: &str, kind: &str, detail: &str, docs: &str) -> Value {
-    json!({"label":name,"category":kind,"detail":detail,"documentation":docs})
+    json!({"label":name,"category":kind,"detail":detail,"documentation":docs,"deprecated":docs.starts_with("**Deprecated**")})
 }
 
 impl Analysis<'_> {
@@ -216,7 +216,7 @@ impl Analysis<'_> {
                 .map(|p| {
                     let from = self.utf16(p.selection.start) - self.utf16(s.span.start);
                     let to = from + p.name.encode_utf16().count();
-                    json!({"label":[from,to],"documentation":p.signature})
+                    json!({"label":[from,to],"documentation":crate::doc::parameter_doc(self.source, s.span.start, &p.name).unwrap_or_else(|| p.signature.clone())})
                 })
                 .collect();
             signatures

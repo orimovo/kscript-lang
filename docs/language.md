@@ -539,6 +539,43 @@ In a [named environment](packages.md#named-run-environments), the imported alias
 
 A top-level named block can list its steps instead of declaring `build`. Each step is a call to a library export whose first parameter is the block interface, applied in order. `environment local(default) { run(as: site) provide([mailpit]) }` compiles to the same builder as `fn build(setup: Setup) => setup->run(as: site)->provide([mailpit])`. This applies only when the imported library has the builder `block(name: string, parent: map)`. The header accepts `default` and `extends: name` once each. A step cannot take a body, children or `->` modifiers. Write `fn build` for local bindings and use a top-level function for shared values. The [command tests](../tests/commands.rs) compare the lists, plans and locks of both forms. This is the F1 experiment of [elegant blocks](elegant-blocks.md#f1--children-for-kscriptrun).
 
+### Doc comments and attributes
+
+`///` lines above a declaration are Markdown documentation. A closed set of attributes can follow them. There are no user-defined attributes and no macros. This is [F19](elegant-blocks.md#f19--doc-comments-and-attributes), decided by the user on 17 December.
+
+```kscript
+/// Redirects to a named route. Values are percent-encoded.
+/// - route: the named route to send the client to
+/// - status: 303 by default; 302, 307 or 308 also allowed
+@example {
+    routes { get("/books/:id", show)->name(bookPage) }
+    fn store(ctx: routes.Context): web.Response => ctx->redirect(bookPage, id: 7)
+}
+@deprecated(use: group)
+export fn redirect(ctx: Context, route: RouteName, status: int = 303): web.Response
+```
+
+| Attribute | Meaning | Check |
+| --- | --- | --- |
+| `@example { … }`, `@example("title") { … }` | Code written as a consumer would, with the declaring file imported under its package name. It may `import` and `assert` | `kscript test` runs each one |
+| `@deprecated`, `@deprecated(use: name)` | Use sites warn `KS_DEPRECATED` and carry `use` for the quick fix | `use:` must resolve, else `KS_DOC_LINK` |
+| `@see(name, …)` | Cross-links | Each name must resolve, else `KS_DOC_LINK` |
+| `@category("Routing")` | Docs grouping | One string |
+| `@experimental` | Use sites report `KS_EXPERIMENTAL` as information | No arguments |
+| `@internal` | Exported but left out of docs and completion | Exports only |
+| `@throws(Kind, …)` | Documented failures of a function | A direct `throw` of an unlisted type is `KS_THROWS` (warning). Callees are not traced |
+
+| Rule | Detail |
+| --- | --- |
+| Where | Functions, `const`, `type`, `interface`, `enum`, exported named blocks, and the fields of an interface or members of an enum (`///` plus `@deprecated`, `@see`, `@experimental`, `@internal`). Block fields in `model` and similar blocks take `///` only |
+| Parameters | `- name: text` lines in a function's doc. A name that is not a parameter is `KS_DOC` |
+| Errors | An unknown attribute, or attributes with no declaration after them, is `KS_ATTRIBUTE` from the parser. A wrong target, bad arguments, a duplicate (only `@example` and `@see` repeat) or `@internal` without `export` is `KS_DOC` |
+| Not written | There is no `@since`. The docs command computes it from release history. Grants, signatures and results also come from the compiler |
+| Production | The parser checks the syntax and drops the data. Nothing reaches the compiler, image or VM. Checks, `describe`, hover and `kscript test` examples need a developer build |
+| Older libraries | A plain `//` run above an export still documents it when no `///` is present |
+
+`kscript describe FILE` adds a `docs` list: per symbol `docs`, `examples[{title, code}]`, and when present `deprecated{use}`, `see`, `category`, `experimental`, `internal`, `throws`, `parameters[{name, docs}]` and `members`. Hover shows the deprecation, the text and the first example. Signature help shows parameter docs, completion marks deprecated names, and a quick fix replaces a flagged local use with the `use:` name.
+
 ### Named children and a program index
 
 A library can name its children and let the compiler collect the names across the whole program. It exports `enum RouteName { unnamed }`, `modifyName(self: S, name: RouteName): S`, `index(): map => {}` and a function whose first parameter is `RouteName` and whose last is `values: map`. The compiler binds the modifier like `->use(...)`, and it replaces the placeholder members and the empty `index()` with what it finds in the entry's module graph, so no library code runs.
