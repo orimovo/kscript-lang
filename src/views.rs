@@ -38,6 +38,13 @@ pub(crate) enum Site {
     Text,
     /// A quoted attribute value, with the attribute name in lower case.
     Attribute(String),
+    /// The first slot of a URL attribute's value (`a href`, `img src`,
+    /// `form action`). The library allows only a safe scheme or a relative
+    /// URL.
+    Url(String),
+    /// Any later slot in such a value, or any slot after a literal path
+    /// prefix such as `/books/`. The library percent-encodes it.
+    Path(String),
     /// The value of `on=`.
     Handler,
 }
@@ -84,7 +91,40 @@ fn allowed(attribute: &str) -> bool {
             | "dir"
             | "role"
     ) || attribute.starts_with("aria-")
-        || attribute.starts_with("data-")
+        || attribute.starts_with("data-") && !script_gadget(attribute)
+}
+
+/// `data-*` attributes that libraries on the page read as code or as
+/// selectors: htmx, Knockout, Angular, Alpine, Stimulus, Turbo, Bootstrap and
+/// Vue scoped styles. A page may use others, so a view author must still not
+/// pass untrusted names.
+fn script_gadget(attribute: &str) -> bool {
+    [
+        "data-hx",
+        "data-bind",
+        "data-ng",
+        "data-x-",
+        "data-alpine",
+        "data-on",
+        "data-action",
+        "data-controller",
+        "data-turbo",
+        "data-bs-",
+        "data-target",
+        "data-toggle",
+        "data-dismiss",
+        "data-v-",
+        "data-vue",
+        "data-ember",
+        "data-sveltekit",
+        "data-script",
+        "data-src",
+        "data-href",
+        "data-url",
+        "data-template",
+    ]
+    .iter()
+    .any(|prefix| attribute.starts_with(prefix))
 }
 
 fn name_start(c: char) -> bool {
@@ -134,9 +174,10 @@ struct Scan<'a> {
     slots: &'a [&'a str],
     handlers: &'a [&'a str],
     found: Vec<Reference>,
-    /// Inside `<svg>` or `<math>`, where the parser's rules differ from
-    /// HTML's, so no reference is allowed.
-    foreign: bool,
+    /// Open `<svg>` and `<math>` elements, where the parser's rules differ
+    /// from HTML's, so no reference is allowed. A depth, not a flag: a nested
+    /// element's end tag must not end the outer one.
+    foreign: Vec<String>,
 }
 
 impl Scan<'_> {
@@ -169,7 +210,11 @@ impl Scan<'_> {
                 ));
             }
         };
-        if self.foreign {
+        // `<{x}` or `</{x}` lets a value open or end a tag.
+        if self.source[..at].ends_with('<') || self.source[..at].ends_with("</") {
+            return Err(self.reject("KS_VIEW", "A reference cannot follow <", at, end));
+        }
+        if !self.foreign.is_empty() {
             return Err(self.reject(
                 "KS_VIEW",
                 "A reference cannot appear inside svg or math",
@@ -191,7 +236,7 @@ impl Scan<'_> {
                     self.reject("KS_NAME", "Unknown method", at, end)
                 });
             }
-            Site::Text | Site::Attribute(_) if !is_slot => {
+            Site::Text | Site::Attribute(_) | Site::Url(_) | Site::Path(_) if !is_slot => {
                 return Err(if is_handler {
                     self.reject("KS_VIEW", "A method belongs in on=", at, end)
                 } else {
@@ -220,6 +265,21 @@ impl Scan<'_> {
             match bytes[at] {
                 b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
                 b'{' if close.is_none() => at = self.take(at, Site::Text)?,
+                // A script or style body is copied as written. A declared name
+                // there would read like a slot and never be filled.
+                b'{' => {
+                    if let Ok(Some((end, parts))) = reference(self.source, at)
+                        && (self.slots.contains(&parts[0]) || self.handlers.contains(&parts[0]))
+                    {
+                        return Err(self.reject(
+                            "KS_VIEW",
+                            "A script or style body takes no references",
+                            at,
+                            end,
+                        ));
+                    }
+                    at += 1;
+                }
                 b'<' => {
                     if let Some(name) = close {
                         if closes(self.source, at, name) {
@@ -248,20 +308,38 @@ impl Scan<'_> {
             let rest = &self.source[at..];
             if let Some(body) = rest.strip_prefix("<!--") {
                 at += 4 + comment_len(body);
+            } else if rest.starts_with("<![CDATA[") {
+                return Err(self.reject("KS_VIEW", "A view holds no CDATA section", at, at + 9));
             } else if rest.starts_with("<!") || rest.starts_with("<?") {
                 at += rest.find('>').map_or(rest.len(), |n| n + 1);
             } else if rest.starts_with("</")
                 && rest[2..].starts_with(|c: char| c.is_ascii_alphabetic())
             {
-                if closes(self.source, at, "svg") || closes(self.source, at, "math") {
-                    self.foreign = false;
+                // An end tag closes the innermost element only if it names it.
+                // Any other end tag leaves the content foreign, the safe side.
+                for name in ["svg", "math"] {
+                    if closes(self.source, at, name)
+                        && self.foreign.last().is_some_and(|open| open == name)
+                    {
+                        self.foreign.pop();
+                    }
                 }
                 at += rest.find('>').map_or(rest.len(), |n| n + 1);
             } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
                 let (next, name) = self.tag(at + 1)?;
                 at = next;
                 match name.as_str() {
-                    "svg" | "math" => self.foreign = true,
+                    "svg" | "math" => {
+                        if self.foreign.len() >= MAX_PATH {
+                            return Err(self.reject(
+                                "KS_VIEW",
+                                "svg and math nest too deeply",
+                                at,
+                                next,
+                            ));
+                        }
+                        self.foreign.push(name.clone());
+                    }
                     "script" | "style" => {
                         let body = at;
                         at = self.text(at, Some(&name))?;
@@ -349,11 +427,12 @@ impl Scan<'_> {
             match bytes.get(at) {
                 Some(&q @ (b'"' | b'\'')) => {
                     at += 1;
+                    let value = at;
                     while at < bytes.len() && bytes[at] != q {
                         match bytes[at] {
                             b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
                             b'{' => {
-                                let site = self.attribute_site(&attribute, at)?;
+                                let site = self.attribute_site(&name, &attribute, value, at, q)?;
                                 at = self.take(at, site)?;
                             }
                             _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
@@ -391,9 +470,61 @@ impl Scan<'_> {
         }
     }
 
-    fn attribute_site(&self, attribute: &str, at: usize) -> Result<Site, Rejection> {
+    fn attribute_site(
+        &self,
+        tag: &str,
+        attribute: &str,
+        value: usize,
+        at: usize,
+        quote: u8,
+    ) -> Result<Site, Rejection> {
         if allowed(attribute) {
             return Ok(Site::Attribute(attribute.to_owned()));
+        }
+        if matches!(
+            (tag, attribute),
+            ("a", "href") | ("img", "src") | ("form", "action")
+        ) {
+            let head = &self.source[value..];
+            // A slot that opens the value picks the scheme, so the library
+            // checks it. After that, or after a literal prefix that cannot
+            // hold a scheme, a slot is only a path part and is encoded.
+            if at == value {
+                // The literal text after the slot cannot add a scheme: the
+                // library checks the slot's value alone.
+                let (end, _) = reference(self.source, at)
+                    .ok()
+                    .flatten()
+                    .unwrap_or((at + 1, vec![]));
+                let mut i = end;
+                while i < self.source.len() && self.source.as_bytes()[i] != quote {
+                    let b = self.source.as_bytes()[i];
+                    if b == b'{'
+                        && let Ok(Some((next, _))) = reference(self.source, i)
+                    {
+                        i = next;
+                        continue;
+                    }
+                    match b {
+                        b'/' | b'?' | b'#' => break,
+                        b':' => {
+                            return Err(self.reject(
+                                "KS_VIEW",
+                                "A URL slot cannot be followed by a colon",
+                                at,
+                                i + 1,
+                            ));
+                        }
+                        _ => i += 1,
+                    }
+                }
+                return Ok(Site::Url(attribute.to_owned()));
+            }
+            let rooted = head.starts_with('/') && !head[1..].starts_with(['/', '\\']);
+            let opened = reference(self.source, value).is_ok_and(|r| r.is_some());
+            if rooted || head.starts_with(['#', '?']) || opened {
+                return Ok(Site::Path(attribute.to_owned()));
+            }
         }
         let end = self.source[at..].find('}').map_or(at + 1, |n| at + n + 1);
         Err(self.reject(
@@ -464,7 +595,7 @@ pub(crate) fn check(
         slots,
         handlers,
         found: vec![],
-        foreign: false,
+        foreign: vec![],
     };
     scan.run()?;
     Ok(scan.found)
@@ -523,9 +654,18 @@ mod tests {
     #[test]
     fn urls_scripts_events_and_unquoted_values_refuse_slots() {
         for source in [
-            "<a href=\"{label}\">x</a>",
-            "<img src=\"/a/{label}\">",
-            "<form action='{label}'></form>",
+            "<a href=\"x{label}\">x</a>",
+            "<a href=\"javascript:{label}\">x</a>",
+            "<a href=\" {label}\">x</a>",
+            "<img src=\"//{label}\">",
+            "<img src=\"/\\ {label}\">",
+            "<form action='a/{label}'></form>",
+            "<link href=\"{label}\">",
+            "<base href=\"{label}\">",
+            "<area href=\"{label}\">",
+            "<iframe src=\"{label}\"></iframe>",
+            "<img srcset=\"{label}\">",
+            "<button formaction=\"{label}\">x</button>",
             "<p onclick=\"{label}\">x</p>",
             "<p style=\"color: {label}\">x</p>",
             "<input value={label}>",
@@ -533,6 +673,73 @@ mod tests {
             assert_eq!(code(source), "KS_VIEW", "{source}");
         }
         assert_eq!(ok("<input name=\"label\" value=\"{label}\">").len(), 1);
+    }
+
+    #[test]
+    fn a_url_slot_is_a_url_first_and_a_path_part_after_a_literal_root() {
+        let sites =
+            |source: &str| -> Vec<Site> { ok(source).into_iter().map(|r| r.site).collect() };
+        let url = |a: &str| Site::Url(a.into());
+        let path = |a: &str| Site::Path(a.into());
+        assert_eq!(sites("<a href=\"{label}\">x</a>"), [url("href")]);
+        assert_eq!(
+            sites("<a href=\"{label}/{count}\">x</a>"),
+            [url("href"), path("href")]
+        );
+        assert_eq!(sites("<a href=\"/b/{label}\">x</a>"), [path("href")]);
+        assert_eq!(sites("<a href='#{label}'>x</a>"), [path("href")]);
+        assert_eq!(sites("<a href=\"?q={label}\">x</a>"), [path("href")]);
+        assert_eq!(sites("<img src=\"{label}\">"), [url("src")]);
+        assert_eq!(
+            sites("<form action=\"/go/{label}\"></form>"),
+            [path("action")]
+        );
+    }
+
+    #[test]
+    fn review_findings_are_refused() {
+        for source in [
+            // A slot right after `<` opens or ends a tag.
+            "<p>Price <{label}</p>",
+            "<p></{label}>",
+            // A nested svg cannot end the outer one early.
+            "<svg><svg></svg><script>//<![CDATA[</script>]]>alert(\"{label}\")</script>",
+            "<svg><svg></svg><p>{label}</p>",
+            "<math><svg></svg><p>{label}</p>",
+            "<svg><![CDATA[x]]></svg>",
+            // A scheme cannot be built across the slot.
+            "<a href=\"{label}:{count}\">x</a>",
+            "<a href=\"{label}x:y\">x</a>",
+            "<a href=\"{label}{count}:y\">x</a>",
+            // Code sinks behind data-*.
+            "<p data-hx-get=\"{label}\">x</p>",
+            "<p data-bind=\"{label}\">x</p>",
+            "<p data-ng-click=\"{label}\">x</p>",
+        ] {
+            assert_eq!(code(source), "KS_VIEW", "{source}");
+        }
+        assert_eq!(ok("<a href=\"{label}/x:y\">x</a>").len(), 1);
+        assert_eq!(ok("<a href=\"{label}?q=a:b\">x</a>").len(), 1);
+        assert_eq!(ok("<svg></svg><svg></svg><p>{label}</p>").len(), 1);
+        assert_eq!(ok("<svg><svg></svg></svg><p>{label}</p>").len(), 1);
+        assert_eq!(
+            ok("<p data-id=\"{label}\" data-k=\"{count}\">x</p>").len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_script_or_style_body_refuses_a_declared_name_and_keeps_other_braces() {
+        for source in [
+            "<script>var t = {label}</script>",
+            "<style>p::after { content: \"{count}\" }</style>",
+            "<script>go({book.title})</script>",
+            "<script>x = {increment}</script>",
+        ] {
+            assert_eq!(code(source), "KS_VIEW", "{source}");
+        }
+        assert!(ok("<script>if (a) {return} else {nope}</script>").is_empty());
+        assert!(ok("<script>var a = \\{label}</script>").is_empty());
     }
 
     #[test]
@@ -607,12 +814,6 @@ mod review {
     #[test]
     fn whitespace_quotes_and_slashes_cannot_hide_an_attribute() {
         for source in [
-            "<a href = \"{x}\">",
-            "<a href=\n\"{x}\">",
-            "<a href\t=\t'{x}'>",
-            "<a title=a\"b href='{x}'>",
-            "<a/href=\"{x}\">",
-            "<A HREF=\"{x}\">",
             "<a xlink:href=\"{x}\">",
             "<video poster=\"{x}\">",
             "<iframe srcdoc=\"{x}\">",
@@ -627,16 +828,33 @@ mod review {
             code("<a title = \"{x}\" data-k='{x}' aria-label=\"{x}\">"),
             None
         );
+        // Spelling around a URL attribute never hides it: each is a Url slot.
+        for source in [
+            "<a href = \"{x}\">",
+            "<a href=\n\"{x}\">",
+            "<a href\t=\t'{x}'>",
+            "<a title=a\"b href='{x}'>",
+            "<a/href=\"{x}\">",
+            "<A HREF=\"{x}\">",
+        ] {
+            let found = check(source, 0, SLOTS, &["go"]).unwrap();
+            assert_eq!(found[0].site, Site::Url("href".into()), "{source}");
+        }
     }
 
     #[test]
     fn raw_text_and_comment_forms_match_the_browser() {
         // `<script/>` still opens a script, so its body is not scanned.
-        assert_eq!(code("<script/>var a={x};</script>"), None);
-        assert_eq!(code("<SCRIPT>{x}</SCRIPT >{x}"), None);
+        assert_eq!(code("<script/>var a={y};</script>"), None);
+        assert_eq!(code("<script/>var a={x};</script>"), Some("KS_VIEW"));
+        assert_eq!(code("<SCRIPT>{y}</SCRIPT >{x}"), None);
         // `--!>` ends a comment, so the href after it is real.
-        assert_eq!(code("<!-- c --!><a href=\"{x}\">"), Some("KS_VIEW"));
-        assert_eq!(code("<!--> <a href=\"{x}\">"), Some("KS_VIEW"));
+        for source in ["<!-- c --!><a href=\"{x}\">", "<!--> <a href=\"{x}\">"] {
+            let found = check(source, 0, SLOTS, &["go"]).unwrap();
+            assert_eq!(found.len(), 1, "{source}");
+        }
+        assert_eq!(code("<!-- c --!><a href=\"x{x}\">"), Some("KS_VIEW"));
+        assert_eq!(code("<!--> <a href=\"x{x}\">"), Some("KS_VIEW"));
         // Textarea and title hold slots but not markup.
         assert_eq!(code("<title>{x}</title>"), None);
         assert_eq!(code("<textarea><a href=\"{x}\"></textarea>"), None);

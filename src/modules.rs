@@ -2648,6 +2648,19 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                             "Reserved component member",
                         ));
                     }
+                    // A method of a component with markup is a form action: the
+                    // view library writes its name into the page.
+                    if children.iter().any(|c| c.name == "#html")
+                        && (m.name.len() > 64 || !m.name.chars().all(|c| c.is_ascii_alphanumeric()))
+                        && unknown.is_none()
+                    {
+                        unknown = Some((
+                            at,
+                            (m.start, m.end),
+                            "KS_VIEW",
+                            "A component method with markup is a camelCase action name of at most 64 characters",
+                        ));
+                    }
                     if let Some(body) = m.method.as_ref().map(|f| &f.body)
                         && let Some(span) = unknown_patch_field(body, &fields)
                         && unknown.is_none()
@@ -2658,7 +2671,28 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 if children.iter().any(|c| c.name == "#html") {
                     views.push((at, name.to_string()));
                 }
-                for declared in lower_component(name, children, &methods, stmt.start, stmt.end) {
+                let plan = view_plan(children, imports, &declares);
+                if plan.is_some()
+                    && let Some(m) = methods
+                        .iter()
+                        .find(|m| matches!(m.name.as_str(), "view" | "dispatch"))
+                    && unknown.is_none()
+                {
+                    unknown = Some((
+                        at,
+                        (m.start, m.end),
+                        "KS_DUPLICATE",
+                        "Reserved component member",
+                    ));
+                }
+                for declared in lower_component(
+                    name,
+                    children,
+                    &methods,
+                    plan.as_ref(),
+                    stmt.start,
+                    stmt.end,
+                ) {
                     lifted.push((at, declared));
                 }
                 continue;
@@ -2993,6 +3027,8 @@ fn ref_literal(
     let (kind, attribute) = match &r.site {
         Site::Text => ("text", String::new()),
         Site::Attribute(name) => ("attribute", name.clone()),
+        Site::Url(name) => ("url", name.clone()),
+        Site::Path(name) => ("path", name.clone()),
         Site::Handler => ("handler", String::new()),
     };
     literal(E::Map(vec![
@@ -3115,6 +3151,7 @@ fn lower_component(
     name: &str,
     children: &[syntax::Child],
     methods: &[&syntax::Child],
+    plan: Option<&ViewPlan>,
     start: usize,
     end: usize,
 ) -> Vec<Stmt> {
@@ -3284,7 +3321,245 @@ fn lower_component(
             end: child.end,
         });
     }
+    if let Some(plan) = plan {
+        declared.extend(lower_dispatch(name, &fields, methods, plan, start, end));
+    }
     declared
+}
+
+/// A component's html fence with a view library imported in the same file.
+#[cfg(feature = "host")]
+struct ViewPlan {
+    alias: String,
+    result: String,
+    source: String,
+    offset: usize,
+    refs: Vec<crate::views::Reference>,
+}
+
+/// The checked fence of a component when the file imports a view library
+/// (one exporting `declare`). A fence the checker refuses plans nothing: the
+/// `view` hook lowering reports it at its span.
+#[cfg(feature = "host")]
+fn view_plan(
+    children: &[syntax::Child],
+    imports: &std::collections::BTreeMap<String, usize>,
+    declares: &[Option<String>],
+) -> Option<ViewPlan> {
+    use syntax::E;
+    let (alias, result) = imports.iter().find_map(|(alias, &owner)| {
+        let result = declares.get(owner)?.as_ref()?;
+        (alias == "view").then(|| (alias.clone(), result.clone()))
+    })?;
+    let fence = children.iter().find(|c| c.name == "#html")?;
+    let (mut offset, mut source) = (0, String::new());
+    for arg in &fence.args {
+        match (&arg.label.as_deref(), &arg.value.kind) {
+            (Some("offset"), E::Int(n)) => offset = *n as usize,
+            (Some("source"), E::Str(text)) => source = text.clone(),
+            _ => {}
+        }
+    }
+    let fields: Vec<&str> = children
+        .iter()
+        .filter(|c| c.property.is_some())
+        .map(|c| c.name.as_str())
+        .collect();
+    let handlers: Vec<&str> = children
+        .iter()
+        .filter(|c| c.method.is_some())
+        .map(|c| c.name.as_str())
+        .collect();
+    let refs = crate::views::check(&source, offset, &fields, &handlers).ok()?;
+    Some(ViewPlan {
+        alias,
+        result,
+        source,
+        offset,
+        refs,
+    })
+}
+
+/// `Counter.view(this)` builds the view value from the state, and
+/// `Counter.dispatch(this, action, input)` runs the member the action names
+/// and returns the view of the next state. Each member's inputs arrive as the
+/// map `input` and cross a typed boundary, so a missing or mistyped input is
+/// a `Validation` failure and the member never runs. The action is the
+/// closed enum `Counter.Action`.
+#[cfg(feature = "host")]
+fn lower_dispatch(
+    name: &str,
+    fields: &[(String, String)],
+    methods: &[&syntax::Child],
+    plan: &ViewPlan,
+    start: usize,
+    end: usize,
+) -> Vec<Stmt> {
+    use syntax::{Arg, E, Expr, Param, Refinement};
+    let expr = |kind| Expr { kind, start, end };
+    let stmt = |kind| Stmt { kind, start, end };
+    let local = |text: &str| expr(E::Name(text.into()));
+    let param = |name: &str, ty: &str| Param {
+        name: name.into(),
+        ty: ty.into(),
+        optional: false,
+        default: None,
+        group: None,
+        start,
+        end,
+    };
+    let arg = |value| Arg {
+        label: None,
+        value,
+        start,
+        end,
+    };
+    let property =
+        |base: Expr, field: &str| expr(E::Property(Box::new(base), field.into(), false, start));
+    let result = format!("{}.{}", plan.alias, plan.result);
+    let mut declared = vec![];
+    // `Counter.view(this)`: the field reads check every `{a.b}` path.
+    let mut body = vec![];
+    for r in &plan.refs {
+        if r.path.is_empty() || !fields.iter().any(|(f, _)| f == &r.name) {
+            continue;
+        }
+        let mut access = property(local("this"), &r.name);
+        for field in &r.path {
+            access = expr(E::Property(
+                Box::new(access),
+                field.clone(),
+                false,
+                r.span.0,
+            ));
+            access.start = r.span.0;
+            access.end = r.span.1;
+        }
+        body.push(Stmt {
+            kind: S::Expr(access),
+            start: r.span.0,
+            end: r.span.1,
+        });
+    }
+    let entries = plan
+        .refs
+        .iter()
+        .map(|r| ref_literal(r, &plan.source, plan.offset, start, end))
+        .collect();
+    let values = expr(E::Map(
+        fields
+            .iter()
+            .filter(|(f, _)| plan.refs.iter().any(|r| &r.name == f))
+            .map(|(f, _)| (f.clone(), property(local("this"), f)))
+            .collect(),
+    ));
+    let declare = expr(E::Call(
+        Box::new(property(local(&plan.alias), "declare")),
+        vec![
+            arg(expr(E::Str(plan.source.clone()))),
+            arg(expr(E::List(entries))),
+            arg(values),
+        ],
+    ));
+    body.push(stmt(S::Return(Some(declare))));
+    declared.push(stmt(S::Fn(syntax::Function {
+        builder: None,
+        generic: None,
+        name: format!("{name}.view"),
+        export: true,
+        params: vec![param("this", name)],
+        result: Some(result.clone()),
+        body,
+    })));
+    // `Counter.dispatch(this, action, input)`.
+    let mut arms = vec![];
+    for child in methods {
+        let Some(method) = &child.method else {
+            continue;
+        };
+        let mut arm = vec![];
+        let mut call_args = vec![arg(local("this"))];
+        if !method.params.is_empty() {
+            let input = format!("{name}.@in_{}", child.name);
+            declared.push(stmt(S::Type(Refinement {
+                export: false,
+                optional: vec![],
+                members: method
+                    .params
+                    .iter()
+                    .map(|p| (p.name.clone(), p.ty.clone()))
+                    .collect(),
+                name: input.clone(),
+                base: "interface".into(),
+                pattern: None,
+                min: None,
+                max: None,
+                one_of: false,
+                fold: 0,
+                with: vec![],
+                choices: vec![],
+                spans: vec![],
+            })));
+            let invalid = invalid_input(start, end);
+            arm.push(stmt(S::Bind {
+                mode: "let".into(),
+                name: "args".into(),
+                ty: Some(input),
+                value: expr(E::Catch(
+                    Box::new(local("input")),
+                    Some("Type".into()),
+                    Box::new(invalid),
+                )),
+            }));
+            for p in &method.params {
+                call_args.push(arg(property(local("args"), &p.name)));
+            }
+        }
+        let next = expr(E::Call(
+            Box::new(local(&format!("{name}.{}", child.name))),
+            call_args,
+        ));
+        arm.push(stmt(S::Return(Some(expr(E::Call(
+            Box::new(local(&format!("{name}.view"))),
+            vec![arg(next)],
+        ))))));
+        let selected = expr(E::Binary(
+            Box::new(local("action")),
+            "==".into(),
+            Box::new(property(property(local(name), "Action"), &child.name)),
+        ));
+        arms.push((selected, arm));
+    }
+    declared.push(stmt(S::Fn(syntax::Function {
+        builder: None,
+        generic: None,
+        name: format!("{name}.dispatch"),
+        export: true,
+        params: vec![
+            param("this", name),
+            param("action", &format!("{name}.Action")),
+            param("input", "map"),
+        ],
+        result: Some(result),
+        body: vec![
+            stmt(S::If(arms, vec![])),
+            stmt(S::Return(Some(expr(E::Call(
+                Box::new(local(&format!("{name}.view"))),
+                vec![arg(local("this"))],
+            ))))),
+        ],
+    })));
+    declared
+}
+
+#[cfg(feature = "host")]
+fn invalid_input(start: usize, end: usize) -> syntax::Expr {
+    use syntax::{E, Expr};
+    let expr = |kind| Expr { kind, start, end };
+    expr(E::Throw(Some(Box::new(expr(E::Map(vec![
+        ("type".into(), expr(E::Str("Validation".into()))),
+        ("message".into(), expr(E::Str("Invalid input".into()))),
+    ]))))))
 }
 
 /// The interface and field enum a typed named block declares. The editor

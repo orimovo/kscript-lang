@@ -187,8 +187,8 @@ fn a_view_reference_is_checked_at_its_source_span() {
         ("{count}", "{up}", "KS_VIEW"),
         ("on={up}", "on={count}", "KS_VIEW"),
         ("on={up}", "on={upp}", "KS_NAME"),
-        ("<p>{count}</p>", "<a href=\"{count}\">x</a>", "KS_VIEW"),
-        ("<p>{count}</p>", "<a href = \"{count}\">x</a>", "KS_VIEW"),
+        ("<p>{count}</p>", "<a href=\"x{count}\">x</a>", "KS_VIEW"),
+        ("<p>{count}</p>", "<a href = \"x{count}\">x</a>", "KS_VIEW"),
         ("<p>{count}</p>", "<p>{count</p>", "KS_VIEW"),
     ];
     for (from, to, code) in cases {

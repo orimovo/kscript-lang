@@ -707,6 +707,17 @@ echo column(title) == Book.Field.title
 - A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. `models.Book.Field.title` is not yet an expression. Use the bare member where a `Book.Field` is expected.
 - Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).
 
+### Component dispatch
+
+**Experiment, `host` builds.** A component with an html fence in a file that also imports a view library as `view` (one exporting `declare`, no `block`) gets two more functions. The block library still owns fields, members and the `view` hook.
+
+| Generated | Meaning |
+|---|---|
+| `Counter.view(this: Counter): view.View` | `view.declare(source, refs, {fields})`. `on={method}` refs have `kind` `handler`, and `{a.b}` paths are checked as field reads at the markup |
+| `Counter.dispatch(this: Counter, action: Counter.Action, input: map): view.View` | Runs the member the action names, then returns the view of the next state. `input` crosses a typed boundary per member, so a missing or mistyped input throws `Validation` (422 by F9) and the member never runs |
+
+An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as for any enum. `Counter.add(state, "x")` is `KS_TYPE` at the argument. The names `view` and `dispatch` are reserved members only when both generated functions exist (`KS_DUPLICATE`). A handler can return the `View` itself: when the program holds a view library and the block exports `handleHtml(self, value: string)`, a result whose type is exactly that library's `declare` result is rendered and sent to the hook. Text, `any`, `map` and other types never reach it, and a `View` (or `View?`) without `handleHtml` is `KS_TYPE`, so it can never fall through to `handleJson`. `Counter.view` carries only the fields the markup names. Members must be camelCase names of at most 64 characters (`KS_VIEW`), as the view library writes them into the page. ⚠️ The `input` map is checked against the member's parameters at run time, not at the call. Caller duties the compiler does not do: accept actions on POST only with a CSRF or Origin check; load `this` on the server (dispatch trusts it) and persist the next state; authorize each action (every member is callable); decode the action with `catch Type` and check `input` is a map; dispatch only methods the view references. ⚠️ A member whose own result breaks a field's refinement or type, or overflows, is a fatal code for that request, not `Validation`; a parameter with a default or flag must be sent. Evidence: [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
+
 ### View declarations
 
 **Experiment, `host` builds.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`. The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
@@ -714,11 +725,14 @@ echo column(title) == Book.Field.title
 | Aspect | Detail |
 |---|---|
 | Lowering | `fn BookPage(book: Book): view.View { return view.declare(source, refs, {book: book}) }` |
-| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a URL, style or event sink or any handler is `KS_VIEW` |
+| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a style, event, `srcdoc` or other URL sink or any handler is `KS_VIEW` |
 | Field paths | `{book.title}` also lowers to a field access with the reference's span, so an unknown field is `KS_FIELD` at the markup |
+| URL slots | A slot is allowed only in `a href`, `img src` and `form action`, and only when the value opens with the slot (`kind` `url`) or with a literal `/` (not `//` or `/\`), `#` or `?` (then every slot is `kind` `path`). The library allows only `http`, `https`, `mailto` and `tel` (`href`) or `http` and `https` (`src`, `action`) schemes or a relative URL for `url`, and percent-encodes `path` |
+| Markup shapes | A slot straight after `<` or `</` is `KS_VIEW`, as is `<![CDATA[`. Foreign content (`svg`, `math`) is tracked by depth, so a nested end tag never reopens HTML. A `url` slot followed by a literal `:` before `/`, `?` or `#` is `KS_VIEW` (no scheme built across slots). `data-*` names that libraries read as code (`data-hx-*`, `data-bind`, `data-ng-*`, …) are not slot attributes. The library also refuses an empty `path` value and an empty or `/` `url` value before a literal `/` or `\` |
+| Script and style | Bodies stay verbatim. A declared name or method in `{…}` there is `KS_VIEW`, so a slot never looks filled when it is not. Other braces are code |
 | Refused markup | A slot inside `<svg>` or `<math>` (the parser's rules differ there), a `<!--` inside `<script>`, and a reference path over 16 segments are `KS_VIEW` |
 | Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
-| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
+| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`, `url`, `path`; `handler` in a component), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
 | Limits | Parameter types are a name or `alias.Name`. No `?`, generics or defaults yet |
 | Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
 | Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
