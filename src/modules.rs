@@ -1300,7 +1300,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     for module in graph {
         for stmt in &mut module.stmts {
             let S::Fn(f) = &mut stmt.kind else { continue };
-            if f.export
+            if (f.export || f.result.as_deref() == Some(MODEL_FACTORY))
                 && let [
                     Stmt {
                         kind: S::Return(Some(value)),
@@ -1347,25 +1347,27 @@ fn link_block_types(graph: &mut [Module]) {
         let mut at = 0;
         while at < module.stmts.len() {
             at += 1;
-            let Some([record, field]) = block_type(&module.stmts[at - 1], &typed) else {
+            let Some(declared) = block_type(&module.stmts[at - 1], &typed) else {
                 continue;
             };
             // Insert after the block so diagnostics keep the file of its part.
-            module.stmts.insert(at, field);
-            module.stmts.insert(at, record);
+            let count = declared.len();
+            for stmt in declared.into_iter().rev() {
+                module.stmts.insert(at, stmt);
+            }
             for (first, _) in &mut module.part_starts {
                 if *first >= at {
-                    *first += 2;
+                    *first += count;
                 }
             }
-            at += 2;
+            at += count;
         }
     }
 }
 
 /// The interface and field enum a typed named block declares. The editor
 /// shares this lowering.
-pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<[Stmt; 2]> {
+pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Vec<Stmt>> {
     use syntax::{E, Refinement};
     let (export, name, value) = match &stmt.kind {
         S::Bind {
@@ -1425,8 +1427,25 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<[S
         end: value.end,
         kind,
     };
-    Some([stmt(S::Type(record)), stmt(S::Type(field))])
+    let mut declared = vec![stmt(S::Type(record)), stmt(S::Type(field))];
+    if !export {
+        // Functions cannot capture the script-level binding. A private
+        // factory rebuilds the same value where the name is unbound.
+        declared.push(stmt(S::Fn(syntax::Function {
+            builder: None,
+            name: name.clone(),
+            export: false,
+            params: vec![],
+            result: Some(MODEL_FACTORY.into()),
+            body: vec![stmt(S::Return(Some(value.clone())))],
+        })));
+    }
+    Some(declared)
 }
+
+/// Placeholder result of a synthesized model factory. `link_factories`
+/// replaces it with the library's block type.
+pub(crate) const MODEL_FACTORY: &str = "#model";
 
 /// A top-level named block whose library has the builder contract
 /// `block(name: string, parent: map)` can list its steps as children:
