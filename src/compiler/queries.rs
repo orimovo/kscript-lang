@@ -41,7 +41,7 @@ impl Compiler<'_, '_> {
         let record = self.cx.lookup(self.module, name)?;
         let fields = self.cx.lookup(self.module, &format!("{name}.Field"))?;
         let lowered = |id: usize| !self.cx.declarations[id].spans.is_empty();
-        (lowered(record) && self.cx.program.rules[fields].variants.len() > 0)
+        (lowered(record) && !self.cx.program.rules[fields].variants.is_empty())
             .then_some((record, fields))
     }
 
