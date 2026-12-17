@@ -390,6 +390,8 @@ Planning invokes the selected provider in a graph without host effects. Inspect 
 
 Execution requires a matching lock, an exact trusted executable via `--exec` and a `--pass-env NAME` grant for each required variable. Replace placeholder digests and verify target configuration first. See [command and process grants](security.md#command-and-process-grants) and [the 17 provider guides](https://github.com/orimovo/kscript-libraries#deploy-an-environment). The examples cover offline planning and mock dispatch. They do not certify a live deployment, registry publishing, custom hooks or cross-provider recovery.
 
+A plan can name a value without holding it. The marker `${env:NAME}` in an argument or in the JSON input, and `${file:NAME}` for a value that a program reads from a file (a key, a known-hosts line), are replaced only when `--exec` starts the process. Each name needs its own `--pass-env`, so a plan that uses a name you did not grant fails with `KS_GRANT`. A missing or empty value fails with `KS_ENV_MISSING` before anything starts. Values appear in no plan, log or error, and not in the child environment. An `env` value is escaped inside JSON, may not contain a line break and may not turn an argument into an option. A `file` value is written to a private file (mode 0600, in a private directory) that is removed when the command ends. At most 16 names, 16 KiB each. Scripts and plans never read the environment: only the library that builds the plan writes the marker.
+
 ### Deploy from a run environment
 
 A named run environment can also carry its deployment. See [blocks.kscript](../examples/deploy/blocks.kscript).
