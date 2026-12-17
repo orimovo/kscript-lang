@@ -59,7 +59,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | ID | Feature | Status | Kind | Fixes |
 | --- | --- | --- | --- | --- |
 | F1 | Named builders accept children | experiment, prototyped | compiler lowering | R7 |
-| F2 | Typed provider values and duration intervals | experiment | library | R8 |
+| F2 | One-provider `provide`, inline `image:`, duration intervals | experiment, prototyped | library | R8 |
 | F3 | Handler result by static type (`handleText` / `handle`) | experiment | compiler hook | R1 |
 | F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
@@ -104,21 +104,24 @@ environment test(extends: local) {
 
 ### F2 · Typed providers and durations
 
+**Prototyped (experiment), in `kscript/run` 0.4.0.** The design changed: `mailpit` is already an exported constant, so a `mailpit(...)` provider function would collide with it. `Provider[]` lists are also unsupported (R9). The step keeps one name and takes one provider:
+
 ```kscript
 environment mail(extends: local) {
-    provide(mailpit(image: pin))
-    provide(postgres(database: "shop"))
-    check(path: "/up", every: 30s)
+    provide(mailpit, image: pin())
+    check(path: "/up", every: 30s, timeout: 5s)
 }
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Maps onto | Exported functions that return a `Provider` interface. `provide(self: Setup, provider: Provider)`. The string constants stay one release as aliases |
-| Editor | Each provider gets its own signature help, such as `database:` for Postgres only. `every:` completes duration units |
-| Security | Unchanged. Image pins and required variable names flow into the same plan and lock. Secret values remain impossible to declare |
-| Experiment | Library prerelease. Compare the plans for all providers in `kscript-run/tests/plans.py` |
-| Acceptance | Identical plans. `every: 60` (no unit) fails with `KS_DURATION`. An unknown provider argument fails with `KS_ARGUMENT` at the call |
+| Library | `provide` and `without` take `string\|string[]`. `image:` pins one provider and is the same as `images: {name: pin}`. `check` takes `int\|duration` and converts it to whole seconds. Sub-second values such as `1500ms` throw `Validation` |
+| Compatibility | Lists, `images:` and integer seconds still work. Plans are byte-identical for both spellings |
+| Editor | An unknown provider word is `KS_NAME` at the call. A non-duration such as `every: "soon"` is `KS_TYPE` with a span |
+| Security | Unchanged. Inline images pass the same `checkImage` digest check. No new host effect |
+| Deferred | Per-provider options such as `postgres(database: ...)` need either a new step name or a typed `Provider` value. Revisit after R9 (arrays of user types) |
+| Evidence | [kscript-libraries#3](https://github.com/orimovo/kscript-libraries/pull/3). `libraries/kscript-run/tests/plans.py` adds equivalence assertions and 7 invalid cases. They pass on the VM and standalone with the CI-pinned compiler and this branch. An independent review found nothing blocking |
+| Next | Move this repository's catalogue pin to `kscript/run` 0.4.0, then switch [the managed example](../examples/run/managed/environments.kscript) to `provide(mailpit, image: ...)` |
 
 ### F3 · Handler results by static type
 
@@ -271,7 +274,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 
 | Package or example | Change | Phase |
 | --- | --- | --- |
-| `kscript-run`, `kscript-providers` | No code change for F1. Then `Provider` values and duration `every`. Keep string constants one release | A |
+| `kscript-run`, `kscript-providers` | No code change for F1. F2 in `kscript/run` 0.4.0. `kscript-providers` not yet | A |
 | `kscript-docker` and other command providers | Accept `Setup` from the children form | A |
 | `kscript-sql` | Migration block. `statement` and `query` stay | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
