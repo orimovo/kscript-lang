@@ -1319,6 +1319,7 @@ pub(crate) fn complete_with(
         let mut graph = Vec::new();
         let mut param_owner = 0;
         let mut members = None;
+        let mut app_children = false;
         let mut contract_tree = None;
         let params = match target {
             _ if contract.is_some() => {
@@ -1444,7 +1445,27 @@ pub(crate) fn complete_with(
                     let Some((alias, site)) = site else {
                         return Ok(empty);
                     };
-                    let Some(g) = project(tree.as_deref().unwrap()) else {
+                    // F17: the entry's `app { … }` block lists project files.
+                    let tree = tree.as_deref().unwrap();
+                    // Only a top-level statement can hold the app block.
+                    let top = tree.iter().any(|st| {
+                        matches!(st.kind, S::Expr(_)) && st.start <= start && start <= st.end
+                    });
+                    if alias == "app"
+                        && top
+                        && !tree.iter().any(|s| matches!(&s.kind, S::Import { alias, .. } if alias == "app"))
+                    {
+                        // The caret placeholder may parse as a field list.
+                        if matches!(site, BlockSite::Members(_) | BlockSite::Fields)
+                            && (!sibling || s[..start].trim_end_matches([' ', '\t']).ends_with('\n'))
+                        {
+                            app_children = true;
+                            Some(&[][..])
+                        } else {
+                            return Ok(empty);
+                        }
+                    } else {
+                    let Some(g) = project(tree) else {
                         return Ok(empty);
                     };
                     graph = g;
@@ -1504,6 +1525,7 @@ pub(crate) fn complete_with(
                             }
                             Some(init.params.as_slice())
                         }
+                    }
                     }
                 }
             }
@@ -1602,6 +1624,11 @@ pub(crate) fn complete_with(
         if let Some((library, init)) = members {
             for child in functions(library, true).filter(|f| compiler::scope_child(init, f)) {
                 offer(&child.name, parens);
+            }
+        }
+        if app_children {
+            for child in ["routes", "policies", "environments"] {
+                offer(child, parens);
             }
         }
     }

@@ -94,7 +94,33 @@ fn collect(
     Ok(())
 }
 
+/// F17: the `prefix:` an entry's `app` block gives each routes file, so
+/// `routes.url` includes it. The loader registered the files as `#appN`.
+fn app_prefixes(graph: &[Module]) -> std::collections::BTreeMap<usize, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(entry) = graph.first() else { return out };
+    for stmt in &entry.stmts {
+        let S::Expr(Expr { kind: E::Scope(target, _, children), .. }) = &stmt.kind else {
+            continue;
+        };
+        if !matches!(&target.kind, E::Name(n) if n == "app") || entry.imports.contains_key("app") {
+            continue;
+        }
+        for (i, child) in children.iter().enumerate() {
+            let prefix = child.args.iter().find_map(|a| match (&a.label, &a.value.kind) {
+                (Some(l), E::Str(p)) if l == "prefix" => Some(p.clone()),
+                _ => None,
+            });
+            if let (Some(p), Some(&m)) = (prefix, entry.imports.get(&format!("#app{i}"))) {
+                out.insert(m, p);
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn link(graph: &mut [Module]) -> Result<()> {
+    let prefixes = app_prefixes(graph);
     for lib in 0..graph.len() {
         let Some(name) = contract(&graph[lib]).map(str::to_owned) else {
             continue;
@@ -108,7 +134,8 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
             })
             .collect();
         let mut out = vec![];
-        for module in graph.iter() {
+        for (id, module) in graph.iter().enumerate() {
+            let base: Vec<Option<String>> = prefixes.get(&id).cloned().map(Some).into_iter().collect();
             for (i, stmt) in module.stmts.iter().enumerate() {
                 let mut failure = None;
                 visit(std::slice::from_ref(stmt), &mut |item| {
@@ -120,7 +147,7 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
                         && module.imports.get(alias) == Some(&lib)
                         && failure.is_none()
                     {
-                        failure = collect(items, &groups, &mut vec![], &mut out).err();
+                        failure = collect(items, &groups, &mut base.clone(), &mut out).err();
                     }
                 });
                 if let Some(mut diagnostic) = failure {

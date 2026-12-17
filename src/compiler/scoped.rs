@@ -103,6 +103,8 @@ struct Contract<'a> {
     // Lazy guards of the enclosing groups, outermost first. Each holds the
     // guard hook and the application expression the hook never receives.
     guards: Vec<(usize, Arg, Vec<Arg>)>,
+    // The module each group guard was written in (F17: an app entry).
+    guard_modules: Vec<usize>,
     // Models a leaf's guards bind, as (parameter, record, slot). The first
     // guard binds, later guards and the handler reuse that record.
     shared: Vec<(String, String, usize)>,
@@ -217,6 +219,12 @@ impl Compiler<'_, '_> {
         let E::Name(name) = &alias.kind else {
             unreachable!()
         };
+        if name == "app"
+            && self.module == 0
+            && !self.cx.modules[0].imports.contains_key("app")
+        {
+            return self.app_block(alias, children);
+        }
         let owner = *self.cx.modules[self.module]
             .imports
             .get(name)
@@ -265,6 +273,7 @@ impl Compiler<'_, '_> {
             selection: None,
             exits: vec![],
             guards: vec![],
+            guard_modules: vec![],
             shared: vec![],
             top: 0,
             paths: vec![],
@@ -578,6 +587,17 @@ impl Compiler<'_, '_> {
     }
 
     fn block_child(&mut self, c: &mut Contract, child: &Child) -> Result<()> {
+        // F17: an app routes file's children resolve names in its module.
+        if child.name == super::app::MODULE
+            && let Some(E::Int(module)) = child.args.first().map(|a| &a.value.kind)
+        {
+            let saved = std::mem::replace(&mut self.module, *module as usize);
+            for nested in child.children.iter().flatten() {
+                self.block_child(c, nested)?;
+            }
+            self.module = saved;
+            return Ok(());
+        }
         self.at = (child.start, child.end);
         let member = (child.start, child.start + child.name.len());
         let id = self.scoped_export(c.owner, &child.name, member)?;
@@ -675,6 +695,7 @@ impl Compiler<'_, '_> {
             }
             let end = self.fixed_hook(c, &leave, 1)?;
             let depth = c.guards.len();
+            c.guard_modules.extend(std::iter::repeat_n(self.module, lazy.len()));
             c.guards.extend(lazy);
             c.paths.push(literal_path(args));
             if !scope_hook(c.block, self.cx.functions[end - 1].1) {
@@ -703,6 +724,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_SIGNATURE", member, "Group requires children"));
             }
             c.guards.truncate(depth);
+            c.guard_modules.truncate(depth);
             c.paths.pop();
             self.at = member;
             self.bind_call(c.owner, end, &[], Some((&c.state, c.alias)))?;
@@ -722,17 +744,22 @@ impl Compiler<'_, '_> {
         }
         // F16: one shared slot per model the guards bind, null until bound.
         let base = self.live;
-        let mut checks: Vec<Expr> = c.guards.iter().map(|(_, a, _)| a.value.clone()).collect();
+        let mut checks: Vec<(Expr, usize)> = c
+            .guards
+            .iter()
+            .zip(&c.guard_modules)
+            .map(|((_, a, _), &m)| (a.value.clone(), m))
+            .collect();
         for m in &child.modifiers {
             self.at = (m.start, m.start + m.name.len());
             if self.is_guard(c, &m.name)
                 && let Some(check) = m.args.first()
             {
-                checks.push(check.value.clone());
+                checks.push((check.value.clone(), self.module));
             }
         }
-        let keyed = checks.iter().any(|check| {
-            self.declared_function(check)
+        let keyed = checks.iter().any(|(check, m)| {
+            self.declared_in(*m, check)
                 .is_some_and(|(_, id)| self.cx.functions[id - 1].1.params.len() > 1)
         });
         c.keyed = keyed.then(|| {
@@ -749,8 +776,11 @@ impl Compiler<'_, '_> {
         }
         c.top = c.top.max(self.live);
         self.clear_from(base);
-        for (hook, arg, rest) in c.guards.clone() {
-            self.lazy_guard(c, hook, &arg.value, &rest)?;
+        for ((hook, arg, rest), m) in c.guards.clone().into_iter().zip(c.guard_modules.clone()) {
+            let saved = std::mem::replace(&mut self.module, m);
+            let done = self.lazy_guard(c, hook, &arg.value, &rest);
+            self.module = saved;
+            done?;
         }
         for m in &child.modifiers {
             self.at = (m.start, m.start + m.name.len());
@@ -783,8 +813,8 @@ impl Compiler<'_, '_> {
         // After the guards compile, so a type error wins: a required guard parameter the literal path cannot fill would
         // reject every request.
         if let Some(Some(path)) = &c.keyed {
-            for check in &checks {
-                let Some((_, id)) = self.declared_function(check) else {
+            for (check, m) in &checks {
+                let Some((_, id)) = self.declared_in(*m, check) else {
                     continue;
                 };
                 let params = &self.cx.functions[id - 1].1.params;
@@ -919,11 +949,11 @@ impl Compiler<'_, '_> {
 
     /// The model parameters of the declared guard functions, by name. A name
     /// bound to two different models is never shared.
-    fn guard_models(&self, checks: &[Expr]) -> Vec<(String, String)> {
+    fn guard_models(&self, checks: &[(Expr, usize)]) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = vec![];
         let mut clash = vec![];
-        for check in checks {
-            let Some((owner, id)) = self.declared_function(check) else {
+        for (check, module) in checks {
+            let Some((owner, id)) = self.declared_in(*module, check) else {
                 continue;
             };
             for p in self.cx.functions[id - 1].1.params.iter().skip(1) {
@@ -1179,14 +1209,18 @@ impl Compiler<'_, '_> {
     /// `show` in this module or `books.show` through a direct import. A local
     /// binding of the same name hides the declaration.
     fn declared_function(&self, target: &Expr) -> Option<(usize, usize)> {
+        self.declared_in(self.module, target)
+    }
+
+    fn declared_in(&self, module: usize, target: &Expr) -> Option<(usize, usize)> {
         let local = |n: &str| self.scopes.iter().rev().any(|scope| scope.contains_key(n));
         match &target.kind {
-            E::Name(name) if !local(name) => self.cx.names[self.module]
+            E::Name(name) if !local(name) => self.cx.names[module]
                 .get(name.as_str())
-                .map(|&id| (self.module, id)),
+                .map(|&id| (module, id)),
             E::Property(alias, name, false, _) => match &alias.kind {
                 E::Name(n) if !local(n) => {
-                    let owner = *self.cx.modules[self.module].imports.get(n)?;
+                    let owner = *self.cx.modules[module].imports.get(n)?;
                     let id = *self.cx.names[owner].get(name.as_str())?;
                     self.cx.functions[id - 1].1.export.then_some((owner, id))
                 }

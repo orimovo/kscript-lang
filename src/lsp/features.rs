@@ -186,7 +186,10 @@ impl Analysis<'_> {
                     }
                     continue;
                 }
-                if let Some(path) = path.strip_prefix("./")
+                // F17 app listings are project-relative without "./".
+                if let Some(path) = path
+                    .strip_prefix("./")
+                    .or_else(|| alias.starts_with("#app").then_some(path.as_str()))
                     && script_path(path)
                 {
                     links.push(json!({"range":self.range(span),"target":format!("{base}/{path}")}));

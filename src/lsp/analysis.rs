@@ -367,6 +367,17 @@ impl<'a> Analysis<'a> {
                     },
                     t.name.as_str(),
                 ),
+                S::Expr(_) => {
+                    for (i, (at, spec)) in syntax::app_listing(s).into_iter().flatten().enumerate() {
+                        if let Some((j, t)) = syntax::editor_tokens(&self.source[at.clone()])
+                            .find(|(_, t)| t.starts_with(['\'', '"']))
+                        {
+                            let start = at.start + j + 1;
+                            self.imports.push((start..start + t.len() - 2, spec, format!("#app{i}")));
+                        }
+                    }
+                    continue;
+                }
                 S::Import { path, alias } => {
                     if let Some((i, t)) = syntax::editor_tokens(&self.source[span.clone()])
                         .find(|(_, t)| t.starts_with(['\'', '"']))

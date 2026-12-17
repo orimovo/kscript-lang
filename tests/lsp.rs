@@ -1681,6 +1681,44 @@ echo plain";
     }
 
     #[test]
+    fn app_listed_paths_navigate_to_their_files() {
+        use std::fs;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-app-lsp-{}", std::process::id()));
+        fs::create_dir_all(root.join("routes")).unwrap();
+        let path = root
+            .to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/")
+            .replace(' ', "%20");
+        let base = format!("file:///{}", path.trim_start_matches('/'));
+        let entry = format!("{base}/app.kscript");
+        let target = format!("{base}/routes/web.kscript");
+        fs::write(root.join("app.kscript"), "app {\n    policies(\"routes/web.kscript\")\n}\n").unwrap();
+        fs::write(root.join("routes/web.kscript"), "export fn home(): int => 1\n").unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            c.finish();
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        // On the path string inside `policies("…")`.
+        assert_eq!(
+            c.request("textDocument/definition", point(&entry, 1, 18))["uri"],
+            target
+        );
+        assert_eq!(
+            c.request("textDocument/documentLink", point(&entry, 0, 0))[0]["target"],
+            target
+        );
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn workspace_edits_follow_checked_aliases_and_refuse_stale_or_partial_changes() {
         use std::fs;
         let root = std::env::temp_dir()

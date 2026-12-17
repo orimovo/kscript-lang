@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
+mod app;
 mod arguments;
 pub(crate) use arguments::{method_flags, method_words};
 mod builders;

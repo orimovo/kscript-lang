@@ -1,0 +1,247 @@
+//! F17: an `app { … }` bootstrap lists route, policy and environment files.
+//! Route files keep their own `routes { … }` block; the compiler joins them
+//! into one program block, and F12 route names span every file.
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+// A routes library without a host: the request comes from `want.kscript`,
+// which each case rewrites, and the result is echoed.
+const LIB: &str = r#"import "./want.kscript" as request
+export enum RouteName { unnamed }
+export interface State { path: string, want: string, prefix: string, denied: int }
+export fn block(): State => {path: "", want: request.want(), prefix: "", denied: 0}
+export fn group(self: State, prefix: string): State => {path: "", want: self.want, prefix: self.prefix + prefix, denied: self.denied}
+export fn leaveGroup(self: State): State => {path: "", want: self.want, prefix: "", denied: self.denied}
+export fn get(self: State, path: string): State => {path: self.prefix + path, want: self.want, prefix: self.prefix, denied: self.denied}
+export fn modifyName(self: State, name: RouteName): State => self
+export fn matches(self: State): bool => self.path == self.want and self.denied == 0
+export fn context(self: State): string => self.path
+export fn guardUse(self: State, allowed: bool): State {
+    if allowed or not matches(self) { return self }
+    return {path: self.path, want: self.want, prefix: self.prefix, denied: 403}
+}
+export fn handle(self: State, value: string): string {
+    echo value
+    return value
+}
+export fn finish(self: State): string {
+    let out = self.denied > 0 ? "denied {self.denied}" : "miss"
+    echo out
+    return out
+}
+export fn index(): map => {}
+export fn url(name: RouteName): string => index()[name]->split("\n")->join("")
+"#;
+
+const WEB: &str = r#"import "../lib.kscript" as routes
+fn home(ctx: string): string => "home " + ctx
+routes {
+    get("/", home)->name(home)
+}
+"#;
+
+const API: &str = r#"import "../lib.kscript" as routes
+fn books(ctx: string): string => "books " + ctx
+routes {
+    get("/books", books)->name(apiBooks)
+}
+"#;
+
+const APP: &str = r#"import "./lib.kscript" as routes
+fn apiAuth(ctx: string): bool => ctx->endsWith("books")
+app {
+    routes("routes/web.kscript")
+    routes("routes/api.kscript", prefix: "/api", use: apiAuth)
+    policies("app/policies.kscript")
+}
+echo routes.url(apiBooks) + " " + routes.url(home)
+"#;
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-app-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("routes")).unwrap();
+        fs::create_dir_all(root.join("app")).unwrap();
+        let p = Self(root);
+        p.put("lib.kscript", LIB);
+        p.put("routes/web.kscript", WEB);
+        p.put("routes/api.kscript", API);
+        p.put("app/policies.kscript", "export const level: int = 1\n");
+        p.put("app.kscript", APP);
+        p.want("/");
+        p
+    }
+
+    fn put(&self, path: &str, source: &str) {
+        fs::write(self.0.join(path), source).unwrap();
+    }
+
+    fn want(&self, path: &str) {
+        self.put("want.kscript", &format!("export fn want(): string => \"{path}\"\n"));
+    }
+
+    fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        let data = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        (output.status.code(), data)
+    }
+
+    fn output(&self, args: &[&str]) -> Value {
+        let (code, data) = self.run(args);
+        assert_eq!(code, Some(0), "{data}");
+        data["result"]["output"].clone()
+    }
+
+    // The first diagnostic has this code, in this file, covering `offending`.
+    fn reject(&self, source: &str, code: &str, offending: &str) {
+        self.put("app.kscript", source);
+        let (status, data) = self.run(&["check", "app.kscript"]);
+        assert_eq!(status, Some(3), "{data}");
+        let d = &data["diagnostics"][0];
+        assert_eq!(d["code"], code, "{data}");
+        assert!(d["file"].as_str().unwrap().ends_with("app.kscript"), "{data}");
+        let start = source.rfind(offending).unwrap();
+        assert_eq!(d["start"], start, "{data}");
+        assert_eq!(d["end"], start + offending.len(), "{data}");
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn route_files_join_one_program_block_on_both_backends() {
+    let p = Project::new("join");
+    let names = "/api/books /";
+    for (path, expected) in [
+        ("/", "home /"),
+        ("/api/books", "books /api/books"),
+        ("/books", "miss"),
+        ("/nope", "miss"),
+    ] {
+        p.want(path);
+        assert_eq!(p.output(&["run", "app.kscript"]), format!("{expected}\n{names}"), "{path}");
+    }
+    // The file's group guard comes from the entry and denies its routes.
+    p.put("app.kscript", &APP.replace("ctx->endsWith(\"books\")", "false"));
+    p.want("/api/books");
+    assert_eq!(p.output(&["run", "app.kscript"]), format!("denied 403\n{names}"));
+    // With no file argument, `app.kscript` is the entry.
+    assert_eq!(p.output(&["run"]), format!("denied 403\n{names}"));
+    let exe = format!("server{}", std::env::consts::EXE_SUFFIX);
+    let (code, data) = p.run(&["build", "app.kscript", "--out", &exe]);
+    assert_eq!(code, Some(0), "{data}");
+    let out = Command::new(p.0.join(&exe)).current_dir(&p.0).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, format!("denied 403\n{names}\n").as_bytes());
+    // The lock covers every listed file.
+    let (code, data) = p.run(&["lock", "app.kscript"]);
+    assert_eq!(code, Some(0), "{data}");
+    let lock = fs::read_to_string(p.0.join("kscript.lock")).unwrap();
+    for file in ["routes/web.kscript", "routes/api.kscript", "app/policies.kscript"] {
+        assert!(lock.contains(file), "{file}: {lock}");
+    }
+}
+
+#[test]
+fn app_listings_are_checked() {
+    let p = Project::new("invalid");
+    let app = |body: &str| format!("fn apiAuth(ctx: string): bool => false\napp {{\n{body}\n}}\n");
+    let web = "    routes(\"routes/web.kscript\")";
+    // A file listed twice, even spelled differently.
+    p.reject(
+        &app(&format!("{web}\n    routes(\"./routes/web.kscript\")")),
+        "KS_DUPLICATE_IMPORT",
+        "routes(\"./routes/web.kscript\")",
+    );
+    // Paths stay inside the project: no parent, absolute, missing or computed path.
+    for listed in ["../outside.kscript", "/etc/passwd", "routes/none.kscript"] {
+        let listing = format!("routes(\"{listed}\")");
+        p.reject(&app(&format!("    {listing}")), "KS_IMPORT_PATH", &listing);
+    }
+    p.reject(
+        &format!("let file = \"routes/web.kscript\"\n{}", app("    routes(file)")),
+        "KS_APP",
+        "routes(file)",
+    );
+    for listing in ["models(\"routes/web.kscript\")", "environments(\"routes/web.kscript\")"] {
+        p.reject(&app(&format!("    {listing}")), "KS_APP", listing);
+    }
+    p.reject(
+        &format!("{}{}", app(web), app(web)),
+        "KS_APP",
+        &format!("app {{\n{web}\n}}"),
+    );
+    p.reject(
+        &format!("fn f() {{\n    {}}}\n", app(web).replace("fn apiAuth(ctx: string): bool => false\n", "")),
+        "KS_APP",
+        "app",
+    );
+    // A later file must not answer under another file's guarded prefix,
+    // since the first matching route wins and would skip the guard.
+    p.put(
+        "routes/open.kscript",
+        "import \"../lib.kscript\" as routes\nfn secret(ctx: string): string => \"secret\"\nroutes {\n    get(\"/api/books\", secret)\n}\n",
+    );
+    let api = "    routes(\"routes/api.kscript\", prefix: \"/api\", use: apiAuth)";
+    let open = "    routes(\"routes/open.kscript\")";
+    p.reject(&app(&format!("{api}\n{open}")), "KS_APP", open.trim());
+    p.reject(&app(&format!("{open}\n{api}")), "KS_APP", open.trim());
+    // Route names are program-wide: a duplicate across files fails.
+    p.put("routes/open.kscript", &WEB.replace("\"/\"", "\"/other\""));
+    let (_, data) = {
+        p.put("app.kscript", &app(&format!("{web}\n{open}")));
+        p.run(&["check", "app.kscript"])
+    };
+    assert_eq!(data["diagnostics"][0]["code"], "KS_DUPLICATE", "{data}");
+    // A routes file is not an ordinary module: importing it is refused.
+    p.put("app.kscript", "import \"./routes/web.kscript\" as web\necho 1\n");
+    let (_, data) = p.run(&["check", "app.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_MODULE_BODY", "{data}");
+    // One block per routes file.
+    p.put("routes/two.kscript", &format!("{WEB}routes {{\n}}\n"));
+    p.put("app.kscript", &app("    routes(\"routes/two.kscript\")"));
+    let (_, data) = p.run(&["check", "app.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_MODULE_BODY", "{data}");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("web.kscript", p.0.join("routes/link.kscript")).unwrap();
+        let listing = "routes(\"routes/link.kscript\")";
+        p.reject(&app(&format!("    {listing}")), "KS_IMPORT_PATH", listing);
+    }
+}
+
+#[test]
+fn the_editor_completes_app_children_and_every_files_route_names() {
+    let p = Project::new("editor");
+    let complete = |source: &str| {
+        p.put("edit.kscript", source);
+        let (code, data) = p.run(&["complete", "edit.kscript", &source.len().to_string()]);
+        assert_eq!(code, Some(0), "{data}");
+        data["result"]["items"].clone()
+    };
+    assert_eq!(
+        complete("app {\n    "),
+        serde_json::json!(["routes()", "policies()", "environments()"])
+    );
+    // Not inside a function, where an app block is an error.
+    assert_eq!(complete("fn f() {\n    app {\n        "), serde_json::json!([]));
+    let names = complete(&APP.replace("echo routes.url(apiBooks) + \" \" + routes.url(home)\n", "echo routes.url("));
+    for name in ["home", "apiBooks"] {
+        assert!(names.as_array().unwrap().iter().any(|n| n == name), "{name}: {names}");
+    }
+}

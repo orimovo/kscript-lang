@@ -39,7 +39,8 @@ pub(crate) fn resolve(dir: &Path, parents: bool) -> Result<Option<String>> {
     if let Some(path) = configured {
         return file(&path).map_err(|_| missing());
     }
-    for name in ["main.kscript", "index.kscript", "web.kscript"] {
+    // F17: an `app.kscript` bootstrap comes first.
+    for name in ["app.kscript", "main.kscript", "index.kscript", "web.kscript"] {
         let path = root.join(name);
         match path.symlink_metadata() {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,

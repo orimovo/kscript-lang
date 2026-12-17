@@ -290,6 +290,25 @@ pub(crate) const LIMIT: usize = 48;
 /// failure site to a call instead of an inlined JSON object.
 #[cold]
 #[inline(never)]
+/// F17: each child of a top-level `app { … }` block with its span and
+/// literal path, in order. The loader checks the listing itself.
+pub(crate) fn app_listing(stmt: &Stmt) -> Option<Vec<(std::ops::Range<usize>, String)>> {
+    let S::Expr(e) = &stmt.kind else { return None };
+    let E::Scope(target, _, children) = &e.kind else { return None };
+    if !matches!(&target.kind, E::Name(n) if n == "app") {
+        return None;
+    }
+    Some(
+        children
+            .iter()
+            .map(|c| match c.args.first().map(|a| &a.value.kind) {
+                Some(E::Str(s)) => (c.start..c.end, s.clone()),
+                _ => (c.start..c.end, String::new()),
+            })
+            .collect(),
+    )
+}
+
 pub(crate) fn diagnostic_at(code: &str, message: &str, start: usize, end: usize) -> Value {
     json!({"code":code,"message":message,"start":start,"end":end})
 }

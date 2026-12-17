@@ -1,6 +1,6 @@
 //! Resolve local source imports once, before binding. The entry's directory is
 //! the project root. Like the copy prototype, this assumes a stationary tree.
-use crate::syntax::{self, S, Stmt};
+use crate::syntax::{self, E, S, Stmt};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
@@ -1022,6 +1022,9 @@ struct Graph<'a> {
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
     budget: u64,
+    // The next module visited is a route file an `app` block lists, which
+    // may hold one top-level block.
+    part: bool,
 }
 
 impl<'a> Graph<'a> {
@@ -1039,6 +1042,7 @@ impl<'a> Graph<'a> {
             seen: BTreeMap::new(),
             packages,
             budget: MAX_BYTES,
+            part: false,
         }
     }
 
@@ -1150,6 +1154,7 @@ impl<'a> Graph<'a> {
     }
 
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
+        let part = std::mem::take(&mut self.part);
         if let Some(id) = self.seen.get(&path) {
             return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
         }
@@ -1259,6 +1264,7 @@ impl<'a> Graph<'a> {
         });
         let mut imports = BTreeMap::new();
         let mut targets = BTreeSet::new();
+        let mut block = false;
         for stmt in &stmts {
             let here = |e| at(e, &path, Some(stmt));
             match &stmt.kind {
@@ -1295,6 +1301,7 @@ impl<'a> Graph<'a> {
                     imports.insert(alias.clone(), target);
                 }
                 S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
+                S::Expr(e) if part && matches!(e.kind, E::Scope(..)) && !block => block = true,
                 _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
@@ -1304,10 +1311,93 @@ impl<'a> Graph<'a> {
                 _ => {}
             }
         }
+        if depth == 0 {
+            self.app_parts(package, &path, &stmts, &mut imports, &mut targets)?;
+        }
         self.modules[id].stmts = stmts;
         self.modules[id].imports = imports;
         self.seen.insert(path, Some(id));
         Ok(id)
+    }
+
+    /// F17: the files an entry's `app { … }` block lists join the program
+    /// as hidden imports `#app0`, `#app1`, … in order. Paths are literal and
+    /// resolve like `./` imports, so they stay inside the project.
+    fn app_parts(
+        &mut self,
+        package: &Package,
+        path: &Path,
+        stmts: &[Stmt],
+        imports: &mut BTreeMap<String, usize>,
+        targets: &mut BTreeSet<usize>,
+    ) -> Result<()> {
+        let mut apps = stmts.iter().filter_map(|stmt| match &stmt.kind {
+            S::Expr(e) => match &e.kind {
+                E::Scope(target, args, children)
+                    if matches!(&target.kind, E::Name(n) if n == "app")
+                        && !imports.contains_key("app") =>
+                {
+                    Some((stmt, args, children))
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        let Some((stmt, args, children)) = apps.next() else {
+            return Ok(());
+        };
+        let one = || error("KS_APP", "Expected one app { … } block without arguments");
+        if let Some((second, ..)) = apps.next() {
+            return Err(at(one(), path, Some(second)));
+        }
+        if !args.is_empty() {
+            return Err(at(one(), path, Some(stmt)));
+        }
+        for (i, child) in children.iter().enumerate() {
+            // Errors about one listing point at it.
+            let here = |mut e: Value| {
+                e = at(e, path, None);
+                if e.get("start").is_none() {
+                    e["start"] = json!(child.start);
+                    e["end"] = json!(child.end);
+                }
+                e
+            };
+            let spec = match child.args.first().map(|a| (&a.label, &a.value.kind)) {
+                Some((None, E::Str(s))) if child.children.is_none() && child.body.is_none() => s,
+                _ => return Err(here(error("KS_APP", "Expected a literal project file path"))),
+            };
+            let relative = if spec.starts_with("./") { spec.clone() } else { format!("./{spec}") };
+            match child.name.as_str() {
+                "routes" | "policies" => {
+                    self.part = child.name == "routes";
+                    let target = self.import(package, path, &relative, 1);
+                    self.part = false;
+                    let target = target.map_err(here)?;
+                    if !targets.insert(target) {
+                        return Err(here(error("KS_DUPLICATE_IMPORT", "A file is listed twice")));
+                    }
+                    imports.insert(format!("#app{i}"), target);
+                }
+                // Environments stay with `kscript run`; the app names the
+                // file it already discovers, so the listing cannot redirect it.
+                "environments" => {
+                    let file = resolve_path(package, path.parent().ok_or_else(denied)?, &relative, false)
+                        .map_err(here)?;
+                    let root = &self.app.root;
+                    let known = file == root.join("environments.kscript")
+                        || file.parent() == Some(&root.join("environments"));
+                    if !known || !regular(&file).map_err(here)?.is_file() {
+                        return Err(here(error(
+                            "KS_APP",
+                            "List environments.kscript or a file in environments/",
+                        )));
+                    }
+                }
+                _ => return Err(here(error("KS_APP", "Expected routes, policies or environments"))),
+            }
+        }
+        Ok(())
     }
 }
 
