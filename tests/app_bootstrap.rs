@@ -1,4 +1,4 @@
-//! F17: an `app { … }` bootstrap lists route and policy files.
+//! F17: an `bootstrap { … }` bootstrap lists route and policy files.
 //! Route files keep their own `routes { … }` block; the compiler joins them
 //! into one program block, and F12 route names span every file. The lowering
 //! is part of the `host` builds, which can serve.
@@ -53,7 +53,7 @@ routes {
 
 const APP: &str = r#"import "./lib.kscript" as routes
 fn apiAuth(ctx: string): bool => ctx->endsWith("books")
-app {
+bootstrap {
     routes("routes/web.kscript")
     routes("routes/api.kscript", prefix: "/api", use: apiAuth)
     policies("app/policies.kscript")
@@ -189,7 +189,8 @@ fn route_files_join_one_program_block_on_both_backends() {
 #[test]
 fn app_listings_are_checked() {
     let p = Project::new("invalid");
-    let app = |body: &str| format!("fn apiAuth(ctx: string): bool => false\napp {{\n{body}\n}}\n");
+    let app =
+        |body: &str| format!("fn apiAuth(ctx: string): bool => false\nbootstrap {{\n{body}\n}}\n");
     let web = "    routes(\"routes/web.kscript\")";
     // A file listed twice, even spelled differently.
     p.reject(
@@ -207,19 +208,19 @@ fn app_listings_are_checked() {
             "let file = \"routes/web.kscript\"\n{}",
             app("    routes(file)")
         ),
-        "KS_APP",
+        "KS_BOOTSTRAP",
         "routes(file)",
     );
     for listing in [
         "models(\"routes/web.kscript\")",
         "environments(\"routes/web.kscript\")",
     ] {
-        p.reject(&app(&format!("    {listing}")), "KS_APP", listing);
+        p.reject(&app(&format!("    {listing}")), "KS_BOOTSTRAP", listing);
     }
     p.reject(
         &format!("{}{}", app(web), app(web)),
-        "KS_APP",
-        &format!("app {{\n{web}\n}}"),
+        "KS_BOOTSTRAP",
+        &format!("bootstrap {{\n{web}\n}}"),
     );
     p.reject(
         &format!(
@@ -227,7 +228,7 @@ fn app_listings_are_checked() {
             app(web).replace("fn apiAuth(ctx: string): bool => false\n", "")
         ),
         "KS_IMPORT",
-        "app",
+        "bootstrap",
     );
     let open = "    routes(\"routes/open.kscript\")";
     // Route names are program-wide: a duplicate across files fails.
@@ -251,7 +252,7 @@ fn app_listings_are_checked() {
     // A nested block never reuses the top-level listing by position.
     p.put(
         "main.kscript",
-        &format!("{}fn later(): bool {{\n    return app {{\n        routes(\"none.kscript\")\n    }}\n}}\n", app(web)),
+        &format!("{}fn later(): bool {{\n    return bootstrap {{\n        routes(\"none.kscript\")\n    }}\n}}\n", app(web)),
     );
     let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_IMPORT", "{data}");
@@ -278,12 +279,12 @@ fn the_editor_completes_app_children_and_every_files_route_names() {
         data["result"]["items"].clone()
     };
     assert_eq!(
-        complete("app {\n    "),
+        complete("bootstrap {\n    "),
         serde_json::json!(["routes()", "policies()"])
     );
     // Not inside a function, where an app block is an error.
     assert_eq!(
-        complete("fn f() {\n    app {\n        "),
+        complete("fn f() {\n    bootstrap {\n        "),
         serde_json::json!([])
     );
     let names = complete(&APP.replace(
@@ -327,7 +328,7 @@ fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
         )
         .replace("\"home \" + ctx", "net.ping() + \" \" + ctx"),
     );
-    let app = "app {\n    routes(\"routes/web.kscript\")\n}\n";
+    let app = "bootstrap {\n    routes(\"routes/web.kscript\")\n}\n";
     p.put("main.kscript", app);
     assert_eq!(p.output(&["run", "main.kscript"]), "net /");
     p.put(
@@ -347,7 +348,7 @@ fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
     // Listing the helper as a policies file does not make it application code.
     p.put(
         "main.kscript",
-        "app {\n    routes(\"routes/web.kscript\")\n    policies(\"routes/helper.kscript\")\n}\n",
+        "bootstrap {\n    routes(\"routes/web.kscript\")\n    policies(\"routes/helper.kscript\")\n}\n",
     );
     let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
@@ -389,10 +390,10 @@ fn a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards() {
     );
     p.put(
         "main.kscript",
-        "app {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\")\n}\n",
+        "bootstrap {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\")\n}\n",
     );
     let (_, data) = p.run(&["check", "main.kscript"]);
-    assert_eq!(data["diagnostics"][0]["code"], "KS_APP", "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_BOOTSTRAP", "{data}");
     // A guard label on a policies listing guards nothing, so it is refused.
     p.put(
         "app/policies.kscript",
@@ -400,8 +401,8 @@ fn a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards() {
     );
     p.put(
         "main.kscript",
-        "app {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\", use: allowed)\n}\n",
+        "bootstrap {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\", use: allowed)\n}\n",
     );
     let (_, data) = p.run(&["check", "main.kscript"]);
-    assert_eq!(data["diagnostics"][0]["code"], "KS_APP", "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_BOOTSTRAP", "{data}");
 }
