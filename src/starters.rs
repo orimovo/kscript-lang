@@ -61,6 +61,10 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
                 if catalogue.file("kscript-policy/kscript.json").is_ok() {
                     packages.push("policy");
                 }
+                // Routes imports json from its 0.4 line on; earlier catalogues have none.
+                if catalogue.file("kscript-json/kscript.json").is_ok() {
+                    packages.push("json");
+                }
                 let web = if kind == "fullstack" {
                     "    routes(\"routes/web.kscript\")\n"
                 } else {

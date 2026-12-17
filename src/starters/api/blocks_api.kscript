@@ -4,11 +4,11 @@ import "kscript/web" as web
 import "../controllers/invoices.kscript" as controller
 import "../models/invoice.kscript" as invoices
 
-fn invoice(ctx: routes.Context): web.Response {
-    if ctx.params["id"] != "1" { return ctx->json('{"error":"Invoice not found"}', http.notFound) }
-    let seats = controller.seatCount(ctx.request.query) ?? 0
-    if seats == 0 { return ctx->json('{"error":"Use seats from 1 to 1000"}', http.unprocessableContent) }
-    return ctx->json(controller.json(invoices.quote(seats)))
+fn invoice(id: string, request: http.Request): web.Response {
+    if id != "1" { return routes.json('{"error":"Invoice not found"}', http.notFound) }
+    let seats = controller.seatCount(request.query) ?? 0
+    if seats == 0 { return routes.json('{"error":"Use seats from 1 to 1000"}', http.unprocessableContent) }
+    return routes.json(controller.json(invoices.quote(seats)))
 }
 
 // Mounted under /api by main.kscript.

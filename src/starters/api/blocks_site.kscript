@@ -3,7 +3,7 @@ import "kscript/routes" as routes
 import "kscript/web" as web
 
 fn ping(): string => "pong"
-fn health(ctx: routes.Context): web.Response => ctx->json('{"ok":true}')
+fn health(): web.Response => routes.json('{"ok":true}')
 
 routes {
     get("/ping", ping)->name(ping)

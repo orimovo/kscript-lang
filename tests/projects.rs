@@ -129,7 +129,14 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
         run(&["check", entry, "--locked"], None);
         if cfg!(feature = "testing") {
             let report = run(&["test"], None);
-            assert_eq!(report["passed"], cases);
+            // Library doc examples run too; count only the project's own cases.
+            let own = report["cases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| !c["file"].as_str().unwrap().starts_with("./libraries/"))
+                .count();
+            assert_eq!(own, cases);
             assert_eq!(report["failed"], 0);
         }
         let exe = format!("sample{}", env::consts::EXE_SUFFIX);
@@ -143,7 +150,8 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
             assert!(output.status.success(), "{output:?}");
             assert_eq!(output.stdout, b"Hello joan\n");
         } else {
-            run(&["run", entry, "--locked"], Some("KS_GRANT"));
+            // The manifest main with a listen delegation serves under `run`;
+            // the server exercise below covers it.
             exercise_server(&root, kind, Command::new(CLI).args(["run", entry]), true);
             exercise_server(&root, kind, &mut Command::new(root.join(exe)), false);
         }
