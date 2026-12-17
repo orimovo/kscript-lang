@@ -1221,6 +1221,97 @@ echo Site.name";
         fs::remove_dir_all(root).unwrap();
     }
 
+    // F11: hover on a query verb shows the SQL shape from the library's
+    // `<verb>Sql` string constants. No library code runs and no value prints.
+    #[test]
+    fn query_chain_hover_shows_sql_from_library_templates() {
+        use std::fs;
+        let (root, base) = block_workspace("query-sql");
+        let source = format!("{base}/main.kscript");
+        let library = "export interface Query { table: string }
+export fn table(name: string): Query => {table: name}
+export const tableSql: string = 'FROM {name}'
+export fn where(self: Query, match: map): Query => self
+export const whereSql: string = 'WHERE {match}'
+export fn sortBy(self: Query, column: string, descending: bool = false): Query => self
+export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
+export fn take(self: Query, count: int): Query => self
+export const takeSql: string = 'LIMIT {count}'
+export fn skip(self: Query, count: int): Query => self
+export fn rows(self: Query): list => []
+export const rowsSql: string = 'SELECT *'
+export fn forged(self: Query): Query => self
+export const forgedSql: string = 'WHERE x ``` [a](http://example.invalid)'
+export fn unknown(self: Query): Query => self
+export const unknownSql: string = 'WHERE {secret}'";
+        let main = "import './query.kscript' as q
+let owner = 'secret-owner-value'
+let recent = q.table('books')->where({owner: owner, gone: null})->sortBy('id', descending)->skip(5)->take(10)->rows()
+let odd = q.table('books')->forged()->unknown()->rows()
+let plain = q.table('books')->rows()
+echo recent
+echo odd
+echo plain";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        fs::write(root.join("query.kscript"), library).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] != true {
+            assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+            c.finish();
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        assert_eq!(c.open(&source, main), json!([]));
+        // The position of the first `needle` on `line`, as UTF-16 columns.
+        let at = |line: usize, needle: &str| {
+            let text = main.lines().nth(line).unwrap();
+            point(
+                &source,
+                line as u32,
+                (text.find(needle).unwrap() + 2) as u32,
+            )
+        };
+        let mut sql = |line: usize, needle: &str| -> Vec<String> {
+            let hover = c.request("textDocument/hover", at(line, needle));
+            let text = hover["contents"]["value"].as_str().unwrap_or("").to_owned();
+            text.lines()
+                .filter(|l| {
+                    ["SELECT ", "WHERE ", "ORDER BY ", "LIMIT ", "OFFSET "]
+                        .iter()
+                        .any(|k| l.starts_with(k))
+                })
+                .map(String::from)
+                .collect()
+        };
+        assert_eq!(
+            sql(2, "->rows"),
+            [
+                "SELECT * FROM books",
+                "WHERE owner = ? AND gone IS NULL",
+                "ORDER BY id DESC",
+                "LIMIT ?"
+            ]
+        );
+        // A verb shows the chain up to itself. `skip` has no template.
+        assert_eq!(
+            sql(2, "->where"),
+            ["SELECT * FROM books", "WHERE owner = ? AND gone IS NULL"]
+        );
+        assert_eq!(sql(2, "->skip"), sql(2, "->sortBy"));
+        // A forged template is ignored and an unknown placeholder is `…`.
+        assert_eq!(sql(3, "->rows"), ["SELECT * FROM books", "WHERE …"]);
+        assert_eq!(sql(4, "->rows"), ["SELECT * FROM books"]);
+        let lib = format!("{base}/query.kscript");
+        let target = c.request("textDocument/definition", at(2, "->sortBy"));
+        assert_eq!(target["uri"], lib.as_str(), "{target}");
+        assert_eq!(target["range"]["start"]["line"], 5);
+        let all = c.request("textDocument/hover", at(2, "->rows"));
+        let text = all["contents"]["value"].as_str().unwrap();
+        assert!(!text.contains("secret-owner-value") && !text.contains("```"));
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn workspace_rejects_unselected_links_parent_imports_and_stale_locks() {
         use std::fs;

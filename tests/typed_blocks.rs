@@ -517,6 +517,47 @@ echo tag {
     }
 }
 
+#[test]
+fn text_handlers_include_refined_text_and_agree_on_one_hook() {
+    let p = Project::new();
+    p.put("badge.kscript", REPLY);
+    p.main(
+        r#"
+fn contact(): email => "a@b.co"
+fn boom(): string { throw Validation "no" }
+echo tag { page("home") { let e: email = "a@b.co"; return e } }
+echo tag { page("home", contact) }
+echo tag { page("home") { return tag { page("home") { return tag.made("inner") } } } }
+echo tag { page("home") { return tag.made(tag { page("home") { return "inner" } }) } }
+echo tag { page("home") { try { return "t" } finally { echo "done" } } }
+"#,
+    );
+    p.invoke("lock", &[], "");
+    let expected = "selected a@b.co\nselected a@b.co\nselected reply 201 inner\nreply 201 selected inner\ndone\nselected t";
+    assert_eq!(p.invoke("run", &["--locked"], "")["output"], expected);
+    let output = p.standalone("refined");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+
+    // A `handle` that also accepts text must still see one hook per handler,
+    // whichever return comes first.
+    let any = REPLY.replace("value: Reply", "value: any").replace(
+        "\"reply \" + value.status->toString() + \" \" + value.body",
+        "\"any\"",
+    );
+    p.put("badge.kscript", &any);
+    fs::remove_file(p.0.join("kscript.lock")).unwrap();
+    for body in [
+        "if true { return 'x' }\nreturn tag.made('y')",
+        "if true { return tag.made('y') }\nreturn 'x'",
+    ] {
+        p.main(&format!("tag {{ page('a') {{\n{body}\n}} }}"));
+        p.invoke("check", &[], "KS_TYPE");
+    }
+    p.main("tag { page('a') { throw Validation 'no' } }");
+    p.invoke("check", &[], "");
+}
+
 const MODEL: &str = r#"
 export enum Trait { SoftDelete, Strict }
 export enum Mode { readOnly, edit }
@@ -1009,4 +1050,131 @@ echo routes("root") {
     p.invoke("run", &["--locked"], "KS_LOCK_DRIFT");
     p.invoke("build", &["--out", "stale", "--locked"], "KS_LOCK_DRIFT");
     assert!(!p.0.join("stale").exists());
+}
+
+// F9: an optional fail hook maps a catchable handler failure to a result.
+const FAILING: &str = r#"
+export fn fail(self: Menu, err: map): string => "failed " + err.type
+"#;
+
+#[test]
+fn fail_hook_maps_catchable_handler_failures_on_both_backends() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    p.parity(
+        r#"import './badge.kscript' as tag
+fn find(id: int): string? => id == 1 ? "one" : null
+fn missing(): string => find(2) ?? throw NotFound "No book 2"
+fn route(path: string): string => tag(active: path) {
+    page("found") { return find(1) ?? throw NotFound "No book 1" }
+    page("absent") {
+        let local = "kept"
+        return find(2) ?? throw NotFound "No book {local}"
+    }
+    page("text") { return "x"->toInt()->toString() }
+    page("named", missing)
+    page("caught") {
+        try { throw Forbidden "inner" } catch Forbidden { return "recovered" }
+    }
+}
+for path in ["found", "absent", "text", "named", "caught", "none"] { echo route(path) }
+echo route("absent") + "!""#,
+        "selected one\nfailed NotFound\nfailed Type\nfailed NotFound\nselected recovered\nabsent\nfailed NotFound!",
+    );
+}
+
+#[test]
+fn fail_hook_keeps_fatal_codes_fatal_and_is_optional() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    let zero = "import './badge.kscript' as tag\nfn zero(): int => 0\necho tag { page('home') { return (1 / zero())->toString() } }";
+    p.put("main.test.kscript", zero);
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked"], "KS_DIV_ZERO");
+    assert!(!p.standalone("zero").status.success());
+    // A failure raised by fail itself is not caught again.
+    p.put(
+        "badge.kscript",
+        &format!("{MENU}export fn fail(self: Menu, err: map): string => throw Again \"x\""),
+    );
+    p.put(
+        "main.test.kscript",
+        "import './badge.kscript' as tag\necho tag { page('home') { throw NotFound 'x' } }",
+    );
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked"], "KS_THROW");
+    // Without the hook the failure still escapes the block.
+    p.put("badge.kscript", MENU);
+    p.invoke("lock", &[], "");
+    p.invoke("run", &["--locked"], "KS_THROW");
+}
+
+#[test]
+fn fail_hook_signature_is_checked() {
+    let p = Project::new();
+    for hook in [
+        "export fn fail(self: Menu, err: string): string => err",
+        "export fn fail(self: Menu, err: map): int => 1",
+        "export fn fail(self: Menu, err: map, x: int): string => ''",
+        "export fn fail(self: Menu): string => ''",
+        "export fn fail(self: Menu, err: map?): string => ''",
+    ] {
+        p.put("badge.kscript", &format!("{MENU}{hook}"));
+        p.reject(
+            "import './badge.kscript' as tag\necho tag { page('a') { return 'a' } }",
+            "KS_SIGNATURE",
+            "page",
+        );
+    }
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    assert_eq!(p.complete("echo tag { fa▏")["items"], json!([]));
+    p.reject(
+        "import './badge.kscript' as tag\necho tag { fail() }",
+        "KS_SIGNATURE",
+        "fail",
+    );
+}
+
+#[test]
+fn fail_hook_guards_stay_balanced_on_both_backends() {
+    let p = Project::new();
+    p.put("badge.kscript", &format!("{MENU}{FAILING}"));
+    p.put(
+        "plain.kscript",
+        &MENU.replace("\"selected \" + value", "\"plain \" + value"),
+    );
+    p.parity(
+        r#"import './badge.kscript' as tag
+import './plain.kscript' as plain
+fn route(path: string): string => tag(active: path) {
+    page("early") {
+        for i in 0..3 { if i == 1 { return "loop" } }
+        return "never"
+    }
+    page("finally") { try { return "tried" } finally { echo "cleanup" } }
+    page("inner") { return plain { page("home") { throw Inner "x" } } }
+}
+fn after(): string {
+    let first = route("inner")
+    throw Later "y"
+}
+var count = 0
+for i in 0..200 { if route("early") == "selected loop" { count += 1 } }
+echo count
+echo route("finally")
+echo route("inner")
+echo after() catch => err.type
+echo (tag { page("home") { return plain { page("home") { throw Deep "z" } } } }) catch => err.type"#,
+        "200\ncleanup\nselected tried\nfailed Inner\nLater\nfailed Deep",
+    );
+    // A failure raised by fail reaches an outer catch with its own type.
+    fs::remove_file(p.0.join(format!("contract{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    p.put(
+        "badge.kscript",
+        &format!("{MENU}export fn fail(self: Menu, err: map): string => throw Again \"x\""),
+    );
+    p.parity(
+        "import './badge.kscript' as tag\necho (tag { page('home') { throw NotFound 'x' } }) catch => err.type",
+        "Again",
+    );
 }

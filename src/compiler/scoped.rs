@@ -33,7 +33,7 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
     scope_hook(block, child)
         && !matches!(
             child.name.as_str(),
-            "block" | "matches" | "finish" | "handle" | "handleText" | "context" | "field"
+            "block" | "matches" | "finish" | "handle" | "handleText" | "context" | "field" | "fail"
         )
         && !["leave", "modify", "optional", "required", "matches"]
             .iter()
@@ -98,19 +98,23 @@ struct Selection {
     // The optional `handleText(self, value: string)` hook.
     text: Option<usize>,
     miss: usize,
+    fail: Option<usize>,
     slot: usize,
     one: usize,
     two: usize,
 }
 
-/// Which selection hook a handler's returns feed. With a `handleText` hook
-/// the first return decides: text binds `handleText`, anything else is
-/// checked against `handle`'s value type. Every other handler is `Value`.
+/// Which selection hook a handler's returns feed. Without a `handleText`
+/// hook every return is `Value`, checked against `handle`'s value type. With
+/// one, every return must agree: text (a `string` or a refinement of it)
+/// binds `handleText`, anything else binds `handle`. Mixing them in one
+/// handler is `KS_TYPE`, whichever comes first.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Hook {
     Value,
     Open,
     Text,
+    Typed,
 }
 
 // A return inside a handler must leave only that handler. The lexical
@@ -587,11 +591,28 @@ impl Compiler<'_, '_> {
                     "Expected matches(self): bool, handle(self, value), an optional handleText(self, value: string) and finish(self) with matching results",
                 ));
             }
+            // F9: an optional fail(self, err: map) turns a catchable failure
+            // from a handler into a result of the same type as handle.
+            let fail = if self.exported(c.owner, "fail") {
+                let id = self.fixed_hook(c, "fail", 2)?;
+                let f = self.cx.functions[id - 1].1;
+                if f.params[1].ty != "map" || f.result != self.cx.functions[hit - 1].1.result {
+                    return Err(err(
+                        "KS_SIGNATURE",
+                        member,
+                        "Expected fail(self, err: map) with the result of handle",
+                    ));
+                }
+                Some(id)
+            } else {
+                None
+            };
             c.selection = Some(Selection {
                 test,
                 hit,
                 text,
                 miss,
+                fail,
                 slot: self.slot()?,
                 one: self.layout(vec![0]),
                 two: self.layout(vec![0, 1]),
@@ -606,6 +627,8 @@ impl Compiler<'_, '_> {
         let value = self
             .cx
             .resolve(c.owner, &self.cx.functions[s.hit - 1].1.params[1].ty);
+        let first = self.live;
+        let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
         let open = s.text.is_some();
         let hook = if let Some(target) = reference {
             self.handler_reference(c, target, &value, s)?
@@ -613,12 +636,25 @@ impl Compiler<'_, '_> {
             self.handler_hook(child.body.as_ref().unwrap(), value, open)?
         };
         self.at = member;
+        if guard.is_some() {
+            self.emit(Op::Unguard);
+        }
         let id = match (hook, s.text) {
             (Hook::Text, Some(text)) => text,
             _ => s.hit,
         };
         self.emit(Op::Call(id, s.two));
         c.exits.push(self.emit(Op::Jump(0)));
+        // The guard restores the stack to [self] and pushes the failure.
+        // Fatal codes never reach it, as for catch.
+        if let (Some(guard), Some(fail)) = (guard, s.fail) {
+            self.patch(guard);
+            if first < self.body.slots {
+                self.emit(Op::Clear(first, self.body.slots));
+            }
+            self.emit(Op::Call(fail, s.two));
+            c.exits.push(self.emit(Op::Jump(0)));
+        }
         self.patch(next);
         self.emit(Op::Load(s.slot));
         Ok(())
@@ -677,7 +713,7 @@ impl Compiler<'_, '_> {
             });
         }
         let actual = self.call(target, &args)?;
-        let hook = if s.text.is_some() && actual == "string" {
+        let hook = if s.text.is_some() && self.is_text(&actual) {
             Hook::Text
         } else {
             self.cast(&actual, value, None)?;
@@ -687,6 +723,15 @@ impl Compiler<'_, '_> {
         self.clear_from(first);
         self.live = first;
         Ok(hook)
+    }
+
+    /// Whether a static result type is text, by the same rule `cast` uses for
+    /// a `string` parameter: `string`, a refinement of it or a native text
+    /// type such as `email`. A nullable or union type is not, so it never
+    /// reaches `handleText`.
+    fn is_text(&self, actual: &str) -> bool {
+        let base = self.cx.underlying(actual);
+        !actual.ends_with('?') && (base == "string" || super::text_native(&base))
     }
 
     pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
@@ -737,19 +782,21 @@ impl Compiler<'_, '_> {
         let value = value.ok_or_else(|| err("KS_RETURN", self.at, "Expected a handler result"))?;
         let expected = self.handler.as_ref().unwrap().result.clone();
         let actual = self.expr_for(value, &expected)?;
+        let text = self.is_text(&actual);
         let hook = &mut self.handler.as_mut().unwrap().hook;
-        match *hook {
-            Hook::Open | Hook::Text if actual == "string" => *hook = Hook::Text,
-            Hook::Text => {
+        match (*hook, text) {
+            (Hook::Value, _) => self.cast(&actual, &expected, Some(value))?,
+            (Hook::Open | Hook::Text, true) => *hook = Hook::Text,
+            (Hook::Open | Hook::Typed, false) => {
+                *hook = Hook::Typed;
+                self.cast(&actual, &expected, Some(value))?;
+            }
+            _ => {
                 return Err(err(
                     "KS_TYPE",
                     span(value),
-                    "Return text from every path of a text handler",
+                    "Return text or a typed value from every path, not both",
                 ));
-            }
-            _ => {
-                *hook = Hook::Value;
-                self.cast(&actual, &expected, Some(value))?;
             }
         }
         self.finish_exit(Exit::Return)
