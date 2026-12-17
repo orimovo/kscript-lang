@@ -28,6 +28,7 @@ const HEAD: &str = r#"import './routes.kscript' as routes
 fn ownsId(ctx: string, id: int): bool => id == 1
 fn open(ctx: string): bool => true
 fn destroy(ctx: string, book: int): string => "destroyed " + book->toString()
+fn browse(ctx: string, book: int = 0): string => "browsed " + book->toString()
 fn remove(ctx: string, id: int): string => "removed " + id->toString()
 "#;
 
@@ -36,8 +37,8 @@ fn serve(url: string, values: map): string {
     return routes(url, values) {
         get("/b/:id", remove)->can(ownsId)
         get(dynamic() + "/:id", destroy)->can(ownsId)
-        get("/open", destroy)->can(open)
-        get("/free", destroy)
+        get("/open", browse)->can(open)
+        get("/free", browse)
         group("/g/:book") {
             get("/:id", destroy)->can(ownsId)
         }
@@ -52,7 +53,7 @@ echo serve("/g/:book/:id", {id: "1", book: "5"})"#;
 
 // The computed `/d/:id` route compiles; `book` is not a path segment there,
 // so it rejects and `destroy` never runs.
-const EXPECTED: &str = "removed 1\ndenied 403\nreject book\ndestroyed 2\ndestroyed 2\ndestroyed 5";
+const EXPECTED: &str = "removed 1\ndenied 403\nreject book\nbrowsed 2\nbrowsed 2\ndestroyed 5";
 
 struct Project(PathBuf);
 

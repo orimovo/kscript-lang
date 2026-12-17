@@ -39,17 +39,19 @@ pub(crate) fn resolve(dir: &Path, parents: bool) -> Result<Option<String>> {
     if let Some(path) = configured {
         return file(&path).map_err(|_| missing());
     }
-    // F17: an `app.kscript` bootstrap comes first.
-    for name in [
-        "app.kscript",
-        "main.kscript",
-        "index.kscript",
-        "web.kscript",
-    ] {
-        let path = root.join(name);
-        match path.symlink_metadata() {
-            Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            _ => return file(&path),
+    // F22: `main.kscript` is the entry and holds `app {}`. An older name is
+    // never picked up silently, so the rename is the user's decision.
+    let path = root.join("main.kscript");
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        _ => return file(&path),
+    }
+    for name in ["app.kscript", "index.kscript", "web.kscript"] {
+        if root.join(name).symlink_metadata().is_ok() {
+            return Err(crate::diagnostic(
+                "KS_ENTRY",
+                "Rename app.kscript, index.kscript or web.kscript to main.kscript, or set app.main in kscript.json.",
+            ));
         }
     }
     Ok(None)

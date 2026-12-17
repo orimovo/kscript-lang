@@ -206,27 +206,18 @@ fn library_without_param_hook_keeps_context_handlers() {
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "old /a");
 }
 
-// Editor checks ship only in developer builds (`lsp`).
-#[cfg(feature = "lsp")]
+// F22: a required parameter that the route's literal path does not name has
+// no source, so it is a compile error at the handler reference.
 #[test]
-fn required_parameter_missing_from_every_path_warns() {
-    let p = Project::new("warn");
+fn required_parameter_missing_from_the_path_is_an_error() {
+    let p = Project::new("missing");
     let source = "import './routes.kscript' as routes
-fn show(ctx: string, owner: int, id: int, slug: string, page: int = 1, note: string?): string => ctx
+fn show(ctx: string, owner: int, id: int, page: int = 1, note: string?): string => ctx
 echo routes('/a', {}) {
     group('/u/:owner') { get('/b/:id', show) }
     get('/c/:id', show)
 }";
-    p.put("main.test.kscript", source);
-    let result = p.ok(&["check", "main.test.kscript"]);
-    let warnings = result["diagnostics"].as_array().unwrap();
-    let found: Vec<_> = warnings
-        .iter()
-        .filter(|w| w["code"] == "KS_ROUTE_PARAM")
-        .map(|w| (w["start"].as_u64().unwrap() as usize, w["severity"].clone()))
-        .collect();
-    let at = source.find("slug").unwrap();
-    assert_eq!(found, [(at, "warning".into())], "{result}");
+    p.reject(source, "KS_ROUTE_PARAM", "show");
 }
 
 // Editor checks ship only in developer builds (`lsp`).

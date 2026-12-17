@@ -1078,6 +1078,64 @@ api {
     }
 
     #[test]
+    fn renamed_context_offers_a_fix_and_injectable_names_complete() {
+        use std::fs;
+        let (root, base) = block_workspace("injectable");
+        let uri = format!("{base}/main.kscript");
+        let library = "export interface State { path: string }
+export interface Context { path: string }
+export interface Request { path: string }
+export fn block(): State => {path: ''}
+export fn get(self: State, path: string): State => self
+export fn matches(self: State): bool => true
+export fn request(self: State): Request => {path: ''}
+export fn param(self: State, name: string): string? => null
+export fn reject(self: State, name: string): bool => true
+export fn handle(self: State, value: string): bool => true
+export fn finish(self: State): bool => false";
+        let old = "import './routes.kscript' as routes
+fn show(ctx: routes.Context): string => 'x'
+routes {
+    get('/books/:id', show)
+}";
+        // The workspace loads clean; the older shape arrives as an edit.
+        let good = old.replace("ctx: routes.Context", "id: string");
+        fs::write(root.join("main.kscript"), &good).unwrap();
+        fs::write(root.join("routes.kscript"), library).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] == true {
+            assert_eq!(c.open(&uri, &good), json!([]));
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":old}]}}));
+            let diagnostics = c.read()["params"]["diagnostics"].clone();
+            assert_eq!(diagnostics[0]["code"], "KS_RENAMED", "{diagnostics}");
+            let actions = c.request(
+                "textDocument/codeAction",
+                json!({"textDocument":{"uri":uri},"range":span(1, 9, 10),"context":{"only":["quickfix"]}}),
+            );
+            assert_eq!(
+                actions[0]["edit"]["changes"][&uri][0]["newText"], "request: http.Request",
+                "{actions}"
+            );
+            let typing = old.replace("ctx: routes.Context", "");
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":typing}]}}));
+            c.read();
+            let items = c.request("textDocument/completion", point(&uri, 1, 8));
+            let labels: Vec<_> = items["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|i| i["label"].as_str())
+                .collect();
+            assert!(labels.contains(&"id: "), "{items}");
+            assert!(labels.contains(&"request: "), "{items}");
+        } else {
+            assert!(!cfg!(feature = "ide"));
+        }
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn route_names_complete_offline_in_a_module_the_entry_imports() {
         use std::fs;
         let (root, base) = block_workspace("named-routes");

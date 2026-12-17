@@ -2,6 +2,8 @@
 //! are separate bodies attached to the completed interface value.
 use super::*;
 use crate::syntax::{Child, FIELD_TYPE};
+#[cfg(feature = "host")]
+mod inject;
 
 pub(crate) fn scope_member(name: &str, prefix: &str) -> Option<String> {
     let suffix = name.strip_prefix(prefix)?;
@@ -117,6 +119,8 @@ struct Contract<'a> {
     // segments only, so the guard and the handler see one record. Holds the
     // leaf's full literal path when every part is literal.
     keyed: Option<Option<String>>,
+    // The leaf's full literal path, `None` when any part is not literal.
+    leaf: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -141,6 +145,8 @@ struct Site {
     slot: usize,
     loaded: bool,
     guarded: bool,
+    #[cfg_attr(not(feature = "host"), allow(dead_code))]
+    one: usize,
     two: usize,
     hit: usize,
 }
@@ -156,6 +162,8 @@ pub(super) enum Hook {
     Open,
     Text,
     Typed,
+    // A hook picked by the handler's declared result type (F22).
+    Named(usize),
 }
 
 // A return inside a handler must leave only that handler. The lexical
@@ -174,6 +182,12 @@ impl Compiler<'_, '_> {
             .ok_or_else(|| err("KS_CALL", at, &format!("Missing block export {name}")))?;
         self.check_access(owner, id, at)?;
         Ok(id)
+    }
+
+    /// How many leading parameters the library fills itself: one when it
+    /// exports a `context` hook (the older handler shape), else none.
+    fn ctx_skip(&self, c: &Contract) -> usize {
+        usize::from(self.exported(c.owner, "context"))
     }
 
     fn exported(&self, owner: usize, name: &str) -> bool {
@@ -275,6 +289,7 @@ impl Compiler<'_, '_> {
             top: 0,
             paths: vec![],
             keyed: None,
+            leaf: None,
         };
         let mut declared = HashSet::new();
         let mut methods = HashSet::new();
@@ -849,10 +864,18 @@ impl Compiler<'_, '_> {
                 modules.push(self.module);
             }
         }
+        let lead = self.ctx_skip(c);
         let keyed = checks.iter().zip(&modules).any(|(check, m)| {
             self.declared_in(*m, check)
-                .is_some_and(|(_, id)| self.cx.functions[id - 1].1.params.len() > 1)
+                .is_some_and(|(_, id)| self.cx.functions[id - 1].1.params.len() > lead)
         });
+        c.leaf = c
+            .paths
+            .iter()
+            .cloned()
+            .chain([literal_path(args)])
+            .collect::<Option<Vec<_>>>()
+            .map(|p| p.concat());
         c.keyed = keyed.then(|| {
             let mut parts = c.paths.clone();
             parts.push(literal_path(args));
@@ -861,7 +884,7 @@ impl Compiler<'_, '_> {
                 .collect::<Option<Vec<_>>>()
                 .map(|p| p.concat())
         });
-        for (name, record) in self.guard_models(&checks, &modules) {
+        for (name, record) in self.guard_models(&checks, &modules, lead) {
             let slot = self.slot()?;
             c.shared.push((name, record, slot));
         }
@@ -909,8 +932,12 @@ impl Compiler<'_, '_> {
                     continue;
                 };
                 let params = &self.cx.functions[id - 1].1.params;
-                if let Some(p) = params.iter().skip(1).find(|p| {
-                    !p.optional && p.default.is_none() && !segments(path).contains(&p.name.as_str())
+                let owner = self.declared_in(*m, check).map_or(*m, |(o, _)| o);
+                if let Some(p) = params.iter().skip(lead).find(|p| {
+                    !p.optional
+                        && p.default.is_none()
+                        && !segments(path).contains(&p.name.as_str())
+                        && !self.injected(c, owner, p)
                 }) {
                     return Err(err(
                         "KS_ROUTE_PARAM",
@@ -957,6 +984,7 @@ impl Compiler<'_, '_> {
         }
         let id = match (hook, s.text) {
             (Hook::Text, Some(text)) => text,
+            (Hook::Named(id), _) => id,
             _ => s.hit,
         };
         self.emit(Op::Call(id, s.two));
@@ -976,6 +1004,7 @@ impl Compiler<'_, '_> {
         self.live = base;
         c.shared.clear();
         c.keyed = None;
+        c.leaf = None;
         self.emit(Op::Load(s.slot));
         Ok(())
     }
@@ -1040,17 +1069,24 @@ impl Compiler<'_, '_> {
 
     /// The model parameters of the declared guard functions, by name. A name
     /// bound to two different models is never shared.
-    fn guard_models(&self, checks: &[Expr], modules: &[usize]) -> Vec<(String, String)> {
+    fn guard_models(
+        &self,
+        checks: &[Expr],
+        modules: &[usize],
+        lead: usize,
+    ) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = vec![];
         let mut clash = vec![];
         for (check, module) in checks.iter().zip(modules) {
             let Some((owner, id)) = self.declared_in(*module, check) else {
                 continue;
             };
-            for p in self.cx.functions[id - 1].1.params.iter().skip(1) {
+            for p in self.cx.functions[id - 1].1.params.iter().skip(lead) {
                 let ty = self.cx.resolve(owner, &p.ty);
                 let base = ty.trim_end_matches('?');
-                if rule_id(base).and_then(|id| self.record_model(id)).is_none() {
+                if rule_id(base).and_then(|id| self.record_model(id)).is_none()
+                    && !self.provided(base)
+                {
                     continue;
                 }
                 match out.iter().find(|(n, _)| n == &p.name) {
@@ -1184,6 +1220,7 @@ impl Compiler<'_, '_> {
         // A keyed action's handler must name the key, so a guard and the
         // handler read the same path segment. Without `key:`, the first
         // keyed handler's first parameter after its context names it.
+        let lead = self.ctx_skip(c);
         let keyed = |suffix: &str| suffix.split('/').any(|s| s == ":key");
         let params = |action: &str| -> Vec<String> {
             self.cx.names[target]
@@ -1193,7 +1230,7 @@ impl Compiler<'_, '_> {
                         .1
                         .params
                         .iter()
-                        .skip(1)
+                        .skip(lead)
                         .map(|p| p.name.clone())
                         .collect()
                 })
@@ -1294,7 +1331,7 @@ impl Compiler<'_, '_> {
             if !self.is_guard(c, &m.name) {
                 continue;
             }
-            if let Some((found, types)) = self.ability(handler, &check.value)? {
+            if let Some((found, types)) = self.ability(handler, &check.value, self.ctx_skip(c))? {
                 out.get_or_insert_with(|| child.clone()).modifiers[i].args[0].value = found;
                 covered.extend(types);
             }
@@ -1302,9 +1339,10 @@ impl Compiler<'_, '_> {
         let Some((owner, id)) = handler.and_then(|h| self.declared_function(h)) else {
             return Ok(out);
         };
-        for p in self.cx.functions[id - 1].1.params.iter().skip(1) {
+        let lead = self.ctx_skip(c);
+        for p in self.cx.functions[id - 1].1.params.iter().skip(lead) {
             let wanted = self.cx.resolve(owner, &p.ty);
-            if self.strict(&wanted) && !covered.contains(&wanted) {
+            if self.strict(&wanted, lead) && !covered.contains(&wanted) {
                 return Err(err(
                     "KS_POLICY",
                     (child.start, child.start + child.name.len()),
@@ -1318,7 +1356,7 @@ impl Compiler<'_, '_> {
     /// Whether any module declares a strict policy whose abilities take `wanted`.
     /// Keyed by the resolved model type, across the whole program.
     #[cfg(feature = "host")]
-    fn strict(&self, wanted: &str) -> bool {
+    fn strict(&self, wanted: &str, lead: usize) -> bool {
         self.cx.names.iter().enumerate().any(|(m, names)| {
             names
                 .keys()
@@ -1331,7 +1369,7 @@ impl Compiler<'_, '_> {
                                 .1
                                 .params
                                 .iter()
-                                .skip(1)
+                                .skip(lead)
                                 .any(|a| self.cx.resolve(m, &a.ty) == wanted)
                     })
                 })
@@ -1339,7 +1377,12 @@ impl Compiler<'_, '_> {
     }
 
     #[cfg(feature = "host")]
-    fn ability(&self, handler: Option<&Expr>, check: &Expr) -> Result<Option<(Expr, Vec<String>)>> {
+    fn ability(
+        &self,
+        handler: Option<&Expr>,
+        check: &Expr,
+        lead: usize,
+    ) -> Result<Option<(Expr, Vec<String>)>> {
         let local = |n: &str| self.scopes.iter().rev().any(|scope| scope.contains_key(n));
         let imports = &self.cx.modules[self.module].imports;
         // Where to look. Unqualified and `Model.name` forms search this module
@@ -1374,7 +1417,7 @@ impl Compiler<'_, '_> {
         let mut found: Vec<(usize, String, Vec<String>)> = vec![];
         let params = declared.map_or(&[][..], |(_, id)| &self.cx.functions[id - 1].1.params[..]);
         let owner = declared.map_or(self.module, |(owner, _)| owner);
-        for p in params.iter().skip(1) {
+        for p in params.iter().skip(lead) {
             let model = p.ty.trim_end_matches('?').rsplit('.').next().unwrap_or("");
             if qualifier.is_some_and(|q| q != model) {
                 continue;
@@ -1389,7 +1432,7 @@ impl Compiler<'_, '_> {
                 let types: Vec<String> = f
                     .params
                     .iter()
-                    .skip(1)
+                    .skip(lead)
                     .map(|a| self.cx.resolve(m, &a.ty))
                     .collect();
                 if f.export
@@ -1406,7 +1449,7 @@ impl Compiler<'_, '_> {
             && let Some(model) = qualifier
             && !params
                 .iter()
-                .skip(1)
+                .skip(lead)
                 .any(|p| p.ty.trim_end_matches('?').rsplit('.').next() == Some(model))
         {
             let key = format!("{model}.{name}");
@@ -1418,7 +1461,7 @@ impl Compiler<'_, '_> {
                         let types = f
                             .params
                             .iter()
-                            .skip(1)
+                            .skip(lead)
                             .filter(|a| {
                                 a.ty.trim_end_matches('?').rsplit('.').next() == Some(model)
                             })
@@ -1500,14 +1543,17 @@ impl Compiler<'_, '_> {
         rest: &[Arg],
     ) -> Result<()> {
         let test = self.fixed_hook(c, "matches", 1)?;
-        let context = self.fixed_hook(c, "context", 1)?;
+        // F22: a library without `context` hands a guard only its own
+        // parameters, which the compiler supplies by kind.
+        let lead = self.ctx_skip(c);
+        let context = if lead == 1 {
+            Some(self.fixed_hook(c, "context", 1)?)
+        } else {
+            None
+        };
         if self.cx.functions[test - 1].1.result.as_deref() != Some("bool") {
             return Err(err("KS_SIGNATURE", self.at, "Expected matches(self): bool"));
         }
-        let ty = self.cx.resolve(
-            c.owner,
-            self.cx.functions[context - 1].1.result.as_deref().unwrap(),
-        );
         let one = self.layout(vec![0]);
         let first = self.live;
         self.scopes.push(HashMap::new());
@@ -1516,10 +1562,6 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(state));
         self.emit(Op::Call(test, one));
         let skip = self.emit(Op::BranchFalse(0));
-        self.emit(Op::Load(state));
-        self.emit(Op::Call(context, one));
-        let ctx = self.declare("#context", ty, false)?;
-        self.emit(Op::Store(ctx));
         let at = span(check);
         let name = |n: &str| Arg {
             label: None,
@@ -1535,11 +1577,22 @@ impl Compiler<'_, '_> {
         // F16: a declared guard can take typed parameters after the context,
         // filled like a handler's. Missing or invalid input rejects before
         // the guard runs, so `->can(canEdit)` sees a bound `book: Book`.
-        let mut args = vec![name("#context")];
+        let mut args = vec![];
+        if let Some(context) = context {
+            self.emit(Op::Load(state));
+            self.emit(Op::Call(context, one));
+            let ty = self.cx.resolve(
+                c.owner,
+                self.cx.functions[context - 1].1.result.as_deref().unwrap(),
+            );
+            let ctx = self.declare("#context", ty, false)?;
+            self.emit(Op::Store(ctx));
+            args.push(name("#context"));
+        }
         // A guard reads path segments only, through `pathParam`. A query
         // value could otherwise authorise a record the handler never touches.
         if let Some((owner, id)) = self.declared_function(check)
-            && self.cx.functions[id - 1].1.params.len() > 1
+            && self.cx.functions[id - 1].1.params.len() > lead
             && self.exported(c.owner, "param")
         {
             if !self.exported(c.owner, "pathParam") {
@@ -1550,12 +1603,13 @@ impl Compiler<'_, '_> {
                 ));
             }
             let guard = self.cx.functions[id - 1].1;
-            let params = &guard.params[1..];
+            let params = &guard.params[lead..];
             let site = Site {
                 hook: "pathParam",
                 slot: state,
                 loaded: false,
                 guarded: false,
+                one,
                 two: self.layout(vec![0, 1]),
                 hit: self.fixed_hook(c, "handle", 2)?,
             };
@@ -1619,6 +1673,7 @@ impl Compiler<'_, '_> {
             }
             _ => self.declared_function(target),
         };
+        let signature_owner = signature.map_or(self.module, |(owner, _)| owner);
         let signature = signature.map(|(owner, id)| (owner, &self.cx.functions[id - 1].1.params));
         parameterless |= signature.is_some_and(|(_, p)| p.is_empty());
         if !parameterless && self.exported(c.owner, "context") {
@@ -1650,7 +1705,27 @@ impl Compiler<'_, '_> {
             // Behind a keyed guard every handler parameter is a path segment.
             // A query value could otherwise name a record the guard never saw.
             let hook = match &c.keyed {
-                None => "param",
+                None => {
+                    // F22: a required parameter the literal path does not
+                    // name has no source, so it is an error, not a 422 at
+                    // run time. A default or nullable one reads the query.
+                    if let Some(path) = &c.leaf
+                        && let Some(p) = rest.iter().find(|p| {
+                            !p.optional
+                                && p.default.is_none()
+                                && !self.cx.resolve(owner, &p.ty).ends_with('?')
+                                && !segments(path).contains(&p.name.as_str())
+                                && !self.injected(c, owner, p)
+                        })
+                    {
+                        return Err(err(
+                            "KS_ROUTE_PARAM",
+                            self.at,
+                            &format!("The route has no :{} path segment", p.name),
+                        ));
+                    }
+                    "param"
+                }
                 Some(path) => {
                     if !self.exported(c.owner, "pathParam") {
                         return Err(err(
@@ -1660,9 +1735,10 @@ impl Compiler<'_, '_> {
                         ));
                     }
                     if let Some(path) = path
-                        && let Some(p) = rest
-                            .iter()
-                            .find(|p| !segments(path).contains(&p.name.as_str()))
+                        && let Some(p) = rest.iter().find(|p| {
+                            !segments(path).contains(&p.name.as_str())
+                                && !self.injected(c, signature_owner, p)
+                        })
                     {
                         return Err(err(
                             "KS_ROUTE_PARAM",
@@ -1678,13 +1754,21 @@ impl Compiler<'_, '_> {
                 slot: s.slot,
                 loaded: true,
                 guarded: s.fail.is_some(),
+                one: s.one,
                 two: s.two,
                 hit: s.hit,
             };
             self.handler_params(c, target, owner, rest, &mut args, site, first)?;
         }
         let actual = self.call(target, &args)?;
-        let hook = if s.text.is_some() && self.is_text(&actual) {
+        let text = s.text.is_some() && self.is_text(&actual);
+        #[cfg(feature = "host")]
+        let named = self.named_result(c, &actual, value, text)?;
+        #[cfg(not(feature = "host"))]
+        let named: Option<usize> = None;
+        let hook = if let Some(id) = named {
+            Hook::Named(id)
+        } else if text {
             Hook::Text
         } else {
             self.cast(&actual, value, None)?;
@@ -1725,6 +1809,16 @@ impl Compiler<'_, '_> {
     /// a `string` parameter: `string`, a refinement of it or a native text
     /// type such as `email`. A nullable or union type is not, so it never
     /// reaches `handleText`.
+    #[cfg(not(feature = "host"))]
+    fn injected(&self, _: &Contract, _: usize, _: &crate::syntax::Param) -> bool {
+        false
+    }
+
+    #[cfg(not(feature = "host"))]
+    fn provided(&self, _: &str) -> bool {
+        false
+    }
+
     fn is_text(&self, actual: &str) -> bool {
         let base = self.cx.underlying(actual);
         !actual.ends_with('?') && (base == "string" || super::text_native(&base))
@@ -1757,6 +1851,10 @@ impl Compiler<'_, '_> {
             return Err(err("KS_SIGNATURE", self.at, "Invalid block hook"));
         }
         for p in rest {
+            #[cfg(feature = "host")]
+            if self.inject(c, owner, p, args, s, first)? {
+                continue;
+            }
             let ty = self.cx.resolve(owner, &p.ty);
             let base = ty.trim_end_matches('?');
             // F15: a block-declared model such as `book: Book` binds through
