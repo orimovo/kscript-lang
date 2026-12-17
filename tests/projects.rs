@@ -66,7 +66,12 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
             3,
             "libraries/kscript-router/src/index.kscript",
         ),
-        ("fullstack", served, 4, "_components/invoice.kscript"),
+        (
+            "fullstack",
+            served,
+            4,
+            "libraries/kscript-html/src/index.kscript",
+        ),
     ] {
         let root = temp.0.join(format!("{kind} sample"));
         let mut create = Command::new(CLI);
@@ -115,9 +120,13 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
             )
         };
         run(&["check", entry, "--locked"], None);
+        // A starter lock from an older catalogue verifies, and refreshing it
+        // converges on the current format.
+        run(&["lock", entry], None);
         let lock = fs::read(root.join("kscript.lock")).unwrap();
         run(&["lock", entry], None);
         assert_eq!(fs::read(root.join("kscript.lock")).unwrap(), lock);
+        run(&["check", entry, "--locked"], None);
         if cfg!(feature = "testing") {
             let report = run(&["test"], None);
             assert_eq!(report["passed"], cases);
@@ -142,7 +151,12 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
         let path = root.join(dependency);
         let edited = fs::read_to_string(&path).unwrap() + "\n// Local edit\n";
         fs::write(&path, &edited).unwrap();
-        run(&["check", entry, "--locked"], Some("KS_LOCK_DRIFT"));
+        // The application's own files are not pinned. A vendored package is.
+        let vendored = dependency.starts_with("libraries/");
+        run(
+            &["check", entry, "--locked"],
+            vendored.then_some("KS_LOCK_DRIFT"),
+        );
         invoke(&mut create, Some("KS_CREATE"));
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
     }

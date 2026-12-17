@@ -173,7 +173,7 @@ fn route_files_join_one_program_block_on_both_backends() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, format!("denied 403\n{names}\n").as_bytes());
-    // The lock covers every listed file.
+    // Listed files are the application's own, so the lock does not pin them.
     let (code, data) = p.run(&["lock", "main.kscript"]);
     assert_eq!(code, Some(0), "{data}");
     let lock = fs::read_to_string(p.0.join("kscript.lock")).unwrap();
@@ -182,7 +182,7 @@ fn route_files_join_one_program_block_on_both_backends() {
         "routes/api.kscript",
         "app/policies.kscript",
     ] {
-        assert!(lock.contains(file), "{file}: {lock}");
+        assert!(!lock.contains(file), "{file}: {lock}");
     }
 }
 

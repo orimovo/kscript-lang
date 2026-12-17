@@ -176,9 +176,10 @@ echo cost.total(ship, row: {qty: 3, unit: "pc"})"#,
     project.verify(&first, Ok("6"));
 
     project.write("cost.kscript", &COST.replace("2 : 1", "2 : 3"));
-    assert_eq!(request(&second)["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
-    assert!(!project.0.join(&second).exists());
-    project.invoke("lock", &[], 0);
+    // The application's own files are not pinned, so the edit builds.
+    let edited = format!("edited{EXE_SUFFIX}");
+    assert!(request(&edited).get("result").is_some());
+    fs::remove_file(project.0.join(&edited)).unwrap();
     project.write(
         "main.test.kscript",
         "import './cost.kscript' as cost\necho cost.total(unknown: 1)",
