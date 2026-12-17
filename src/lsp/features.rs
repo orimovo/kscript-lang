@@ -266,6 +266,28 @@ impl Analysis<'_> {
                 edits.push(json!({"name":s.name,"kind":kind,"range":self.range(&(s.span.start..s.span.start+before.len())),"newText":after}));
             }
         }
+        // `@deprecated(use: name)`: replace a flagged use with the named one.
+        if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
+            && let Ok(module) = crate::modules::memory_source(self.source, false)
+        {
+            for w in crate::doc::warnings(std::slice::from_ref(&module)) {
+                let (Some(start), Some(end), Some(target)) = (
+                    w["start"].as_u64().map(|n| n as usize),
+                    w["end"].as_u64().map(|n| n as usize),
+                    w["use"].as_str(),
+                ) else {
+                    continue;
+                };
+                if w["code"] == "KS_DEPRECATED"
+                    && start <= selection.end
+                    && selection.start <= end
+                    && self.source.is_char_boundary(start)
+                    && self.source.is_char_boundary(end)
+                {
+                    edits.push(json!({"name":target,"kind":"quickfix","range":self.range(&(start..end)),"newText":target}));
+                }
+            }
+        }
         Some(json!({"uri":uri,"actions":edits}))
     }
 

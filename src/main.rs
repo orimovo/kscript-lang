@@ -10,6 +10,8 @@ mod compiler;
 mod connect;
 #[cfg(feature = "debug")]
 mod debug;
+#[cfg(any(feature = "lsp", feature = "testing"))]
+mod doc;
 #[cfg(feature = "docs")]
 mod docs;
 #[cfg(feature = "docs")]
@@ -297,6 +299,12 @@ fn command(
         };
     }
     let compiled = compiler::compile(&modules)?;
+    #[cfg(feature = "lsp")]
+    if matches!(action, "check" | "explain" | "describe")
+        && let Some(error) = doc::errors(&modules[0], &modules).into_iter().next()
+    {
+        return Err(error);
+    }
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -416,10 +424,22 @@ fn command(
         "run" if extra.is_empty() => {
             Ok(json!({"output":run()?.strip_suffix('\n').unwrap_or_default()}))
         }
-        "check" => Ok(json!({"diagnostics":naming::warnings(&modules)})),
-        "explain" | "describe" => Ok(
-            json!({"modules":module_info(),"functions":compiled.symbols,"types":compiled.types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()}),
-        ),
+        "check" => {
+            #[allow(unused_mut)]
+            let mut found = naming::warnings(&modules);
+            #[cfg(feature = "lsp")]
+            found.extend(doc::warnings(&modules));
+            Ok(json!({"diagnostics":found}))
+        }
+        "explain" | "describe" => {
+            #[allow(unused_mut)]
+            let mut result = json!({"modules":module_info(),"functions":compiled.symbols,"types":compiled.types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()});
+            #[cfg(feature = "lsp")]
+            {
+                result["docs"] = doc::describe(&modules);
+            }
+            Ok(result)
+        }
         "emit-rust" => Ok(json!({"source":native::emit(&compiled.program)?})),
         "bench" => {
             #[cfg(feature = "stats_alloc")]

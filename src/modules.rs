@@ -59,6 +59,14 @@ fn test_spelling(path: &Path) -> bool {
 }
 
 impl Module {
+    /// The entry file's own statements, without contract parts, whose
+    /// offsets point into other files.
+    #[cfg(any(feature = "lsp", feature = "testing"))]
+    pub(crate) fn own_statements(&self) -> &[Stmt] {
+        let end = self.part_starts.first().map_or(self.stmts.len(), |p| p.0);
+        &self.stmts[..end.min(self.stmts.len())]
+    }
+
     pub(crate) fn statement_file(&self, index: usize) -> &Path {
         self.part_starts
             .iter()
@@ -1171,6 +1179,8 @@ struct Graph<'a> {
     omit: Labels,
     dev: bool,
     partial: Option<Vec<Stmt>>,
+    /// Source text for an entry that is not a file (`kscript test` examples).
+    text: Option<String>,
     modules: Vec<Module>,
     // A pending index marks the current DFS chain, distinguishing cycles
     // from a shared dependency that has already been parsed.
@@ -1197,6 +1207,7 @@ impl<'a> Graph<'a> {
             omit,
             dev,
             partial,
+            text: None,
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
@@ -1328,7 +1339,10 @@ impl<'a> Graph<'a> {
                 "Too many modules or imports too deeply nested",
             ));
         }
-        let source = read(&path, &mut self.budget)?;
+        let source = match self.text.take() {
+            Some(text) => text,
+            None => read(&path, &mut self.budget)?,
+        };
         let mut parts = Vec::new();
         if path == package.entry {
             for file in &package.parts {
@@ -1653,6 +1667,30 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     entry.symlink_metadata().map_err(|_| input())?;
     let app = Rc::new(Package::load(root, None, entry)?);
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    graph.visit(&app, app.entry.clone(), 0)?;
+    link_factories(&mut graph.modules)?;
+    Ok(graph.modules)
+}
+
+/// Load source that has no file as a test module beside `sibling`, so that
+/// relative and package imports resolve as they do for a consumer. Nothing
+/// is written to disk.
+#[cfg(feature = "testing")]
+pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
+    let input = || error("KS_INPUT", "Cannot read source file");
+    if source.len() as u64 > MAX_BYTES {
+        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+    }
+    let dir = sibling
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let root = dir.canonicalize().map_err(|_| input())?;
+    let entry = root.join(".example.test.kscript");
+    let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
+    let app = Rc::new(Package::load(root, None, entry)?);
+    let mut graph = Graph::new(&app, app.selection(false)?, true, Some(stmts));
+    graph.text = Some(source.to_owned());
     graph.visit(&app, app.entry.clone(), 0)?;
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
