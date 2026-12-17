@@ -1,0 +1,16 @@
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "kscript/web" as web
+import "../controllers/invoices.kscript" as controller
+import "../models/invoice.kscript" as invoices
+import "../_components/invoice.kscript" as card
+
+fn home(ctx: routes.Context): web.Response {
+    let seats = controller.seatCount(ctx.request.query) ?? 0
+    if seats == 0 { return ctx->text("Use seats from 1 to 1000", http.unprocessableContent) }
+    return ctx->html(card.render(invoices.quote(seats)))
+}
+
+routes {
+    get("/", home)->name(home)
+}

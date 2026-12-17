@@ -51,6 +51,23 @@ fn collect(
     out: &mut Vec<(String, String)>,
 ) -> Result<()> {
     for child in items {
+        // F17: a routes file's children keep the app block's prefixes. A
+        // failure points at the listing, since the names are in another file.
+        #[cfg(feature = "host")]
+        if child.name == syntax::APP_MODULE {
+            collect(
+                child.children.as_deref().unwrap_or(&[]),
+                groups,
+                prefix,
+                out,
+            )
+            .map_err(|mut d| {
+                d["start"] = json!(child.start);
+                d["end"] = json!(child.end);
+                d
+            })?;
+            continue;
+        }
         if groups.contains(&child.name) {
             prefix.push(literal(child).map(str::to_owned));
             let nested: Vec<Child> = match (&child.children, &child.body) {

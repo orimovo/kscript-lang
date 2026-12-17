@@ -1,5 +1,7 @@
 //! Resolve local source imports once, before binding. The entry's directory is
 //! the project root. Like the copy prototype, this assumes a stationary tree.
+#[cfg(feature = "host")]
+use crate::syntax::E;
 use crate::syntax::{self, S, Stmt};
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +24,9 @@ pub struct Module {
     pub path: PathBuf,
     #[cfg(feature = "lsp")]
     pub(crate) parts: Vec<(PathBuf, String)>,
+    // F17: the literal path and hidden alias of each file an `app` block lists.
+    #[cfg(feature = "lsp")]
+    pub(crate) listed: Vec<(String, String)>,
     manifest: Option<Rc<Value>>,
     dev: bool,
     pub source: String,
@@ -233,6 +238,8 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         .into(),
         #[cfg(feature = "lsp")]
         parts: Vec::new(),
+        #[cfg(feature = "lsp")]
+        listed: Vec::new(),
         part_starts: Vec::new(),
         manifest: None,
         dev: false,
@@ -265,15 +272,32 @@ pub(crate) fn embedded(source: &str) -> Result<Module> {
 
 use crate::diagnostic as error;
 
-fn at(mut diagnostic: Value, path: &Path, stmt: Option<&Stmt>) -> Value {
+fn at(diagnostic: Value, path: &Path, stmt: Option<&Stmt>) -> Value {
+    at_span(diagnostic, path, stmt.map(|s| (s.start, s.end)))
+}
+
+fn at_span(mut diagnostic: Value, path: &Path, span: Option<(usize, usize)>) -> Value {
     if diagnostic.get("file").is_none() {
         diagnostic["file"] = json!(path.to_string_lossy());
-        if let Some(stmt) = stmt {
-            diagnostic["start"] = json!(stmt.start);
-            diagnostic["end"] = json!(stmt.end);
+        if let Some((start, end)) = span {
+            diagnostic["start"] = json!(start);
+            diagnostic["end"] = json!(end);
         }
     }
     diagnostic
+}
+
+/// Only test modules may import test modules.
+fn test_only(from: &Path, to: &Path) -> Result<()> {
+    if !is_test_source(from)
+        && (test_spelling(to) || to.canonicalize().is_ok_and(|p| test_spelling(&p)))
+    {
+        return Err(error(
+            "KS_TEST_ONLY",
+            "Only .test.kscript files can import test modules",
+        ));
+    }
+    Ok(())
 }
 
 fn denied() -> Value {
@@ -1016,12 +1040,21 @@ struct Graph<'a> {
     omit: Labels,
     dev: bool,
     partial: Option<Vec<Stmt>>,
+    /// Source text for an entry that is not a file (`kscript test` examples).
+    text: Option<String>,
     modules: Vec<Module>,
     // A pending index marks the current DFS chain, distinguishing cycles
     // from a shared dependency that has already been parsed.
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
     budget: u64,
+    // The next module visited is a route file an `app` block lists, which
+    // may hold one top-level block.
+    #[cfg(feature = "host")]
+    part: bool,
+    // Listed routes files: only the application and other routes files import them.
+    #[cfg(feature = "host")]
+    routes: BTreeSet<usize>,
 }
 
 impl<'a> Graph<'a> {
@@ -1035,10 +1068,15 @@ impl<'a> Graph<'a> {
             omit,
             dev,
             partial,
+            text: None,
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
             budget: MAX_BYTES,
+            #[cfg(feature = "host")]
+            part: false,
+            #[cfg(feature = "host")]
+            routes: BTreeSet::new(),
         }
     }
 
@@ -1150,6 +1188,8 @@ impl<'a> Graph<'a> {
     }
 
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
+        #[cfg(feature = "host")]
+        let part = std::mem::take(&mut self.part);
         if let Some(id) = self.seen.get(&path) {
             return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
         }
@@ -1160,7 +1200,10 @@ impl<'a> Graph<'a> {
                 "Too many modules or imports too deeply nested",
             ));
         }
-        let source = read(&path, &mut self.budget)?;
+        let source = match self.text.take() {
+            Some(text) => text,
+            None => read(&path, &mut self.budget)?,
+        };
         let mut parts = Vec::new();
         if path == package.entry {
             for file in &package.parts {
@@ -1246,6 +1289,8 @@ impl<'a> Graph<'a> {
             manifest,
             #[cfg(feature = "lsp")]
             parts: package.parts.iter().cloned().zip(parts).collect(),
+            #[cfg(feature = "lsp")]
+            listed: Vec::new(),
             #[cfg(feature = "host")]
             service_access,
             #[cfg(feature = "host")]
@@ -1259,6 +1304,8 @@ impl<'a> Graph<'a> {
         });
         let mut imports = BTreeMap::new();
         let mut targets = BTreeSet::new();
+        #[cfg(feature = "host")]
+        let mut block = false;
         for stmt in &stmts {
             let here = |e| at(e, &path, Some(stmt));
             match &stmt.kind {
@@ -1279,15 +1326,12 @@ impl<'a> Graph<'a> {
                     let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
                     // The file system may fold more than ASCII case, so also
                     // check the name the imported file has on disk.
-                    let resolved = &self.modules[target].path;
-                    if !is_test_source(&path)
-                        && (test_spelling(resolved)
-                            || resolved.canonicalize().is_ok_and(|p| test_spelling(&p)))
-                    {
-                        return Err(here(error(
-                            "KS_TEST_ONLY",
-                            "Only .test.kscript files can import test modules",
-                        )));
+                    test_only(&path, &self.modules[target].path).map_err(here)?;
+                    // Application rights never reach a listed routes file's
+                    // callers, so a policies file cannot borrow them.
+                    #[cfg(feature = "host")]
+                    if !part && self.routes.contains(&target) {
+                        return Err(here(error("KS_APP", "Invalid app block")));
                     }
                     if !targets.insert(target) {
                         return Err(duplicate());
@@ -1295,6 +1339,8 @@ impl<'a> Graph<'a> {
                     imports.insert(alias.clone(), target);
                 }
                 S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
+                #[cfg(feature = "host")]
+                S::Expr(e) if part && matches!(e.kind, E::Scope(..)) && !block => block = true,
                 _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
@@ -1304,10 +1350,151 @@ impl<'a> Graph<'a> {
                 _ => {}
             }
         }
+        #[cfg(feature = "host")]
+        if depth == 0 {
+            self.app_parts(package, id, &path, &mut stmts, &mut imports, &mut targets)?;
+        }
         self.modules[id].stmts = stmts;
         self.modules[id].imports = imports;
         self.seen.insert(path, Some(id));
         Ok(id)
+    }
+
+    /// F17 (`host` builds, which can serve): the files an entry's
+    /// `app { … }` block lists join the program
+    /// as hidden imports `#app0`, `#use1`, … in order. Paths are literal and
+    /// resolve like `./` imports, so they stay inside the project. The block
+    /// is rewritten into one `#routes { … }` block whose children compile in
+    /// each file's own module (`#module`); a `prefix:` or guard label wraps
+    /// the file in a `group` whose arguments compile in the entry. A guard
+    /// therefore covers its own file's routes only.
+    #[cfg(feature = "host")]
+    fn app_parts(
+        &mut self,
+        package: &Package,
+        id: usize,
+        path: &Path,
+        stmts: &mut Vec<Stmt>,
+        imports: &mut BTreeMap<String, usize>,
+        targets: &mut BTreeSet<usize>,
+    ) -> Result<()> {
+        let is_app = |s: &Stmt| {
+            matches!(&s.kind, S::Expr(e) if matches!(&e.kind, E::Scope(t, ..)
+                if matches!(&t.kind, E::Name(n) if n == "app")))
+                && !imports.contains_key("app")
+        };
+        let Some(pos) = stmts.iter().position(is_app) else {
+            return Ok(());
+        };
+        let bad = || error("KS_APP", "Invalid app block");
+        if let Some(second) = stmts[pos + 1..].iter().find(|s| is_app(s)) {
+            return Err(at(bad(), path, Some(second)));
+        }
+        let (start, end) = (stmts[pos].start, stmts[pos].end);
+        let S::Expr(syntax::Expr {
+            kind: E::Scope(_, args, children),
+            ..
+        }) = &mut stmts[pos].kind
+        else {
+            unreachable!()
+        };
+        if !args.is_empty() {
+            return Err(at_span(bad(), path, Some((start, end))));
+        }
+        let children = std::mem::take(children);
+        let mut library = None;
+        let mut joined = vec![];
+        for (i, child) in children.iter().enumerate() {
+            // Errors about one listing point at it.
+            let span = (child.start, child.end);
+            let here = |e| at_span(e, path, Some(span));
+            let spec = match child.args.first().map(|a| (&a.label, &a.value.kind)) {
+                Some((None, E::Str(s))) if child.children.is_none() && child.body.is_none() => s,
+                _ => return Err(here(bad())),
+            };
+            let routes = match child.name.as_str() {
+                "routes" => true,
+                "policies" => false,
+                _ => return Err(here(bad())),
+            };
+            let relative = if spec.starts_with("./") {
+                spec.clone()
+            } else {
+                format!("./{spec}")
+            };
+            self.part = routes;
+            let target = self.import(package, path, &relative, 1);
+            self.part = false;
+            let target = target.map_err(here)?;
+            test_only(path, &self.modules[target].path).map_err(here)?;
+            if !targets.insert(target) {
+                return Err(here(error("KS_DUPLICATE_IMPORT", "A file is listed twice")));
+            }
+            let alias = syntax::app_alias(&child.name, i);
+            #[cfg(feature = "lsp")]
+            self.modules[id].listed.push((spec.clone(), alias.clone()));
+            imports.insert(alias, target);
+            if !routes {
+                if child.args.len() > 1 {
+                    return Err(here(bad()));
+                }
+                continue;
+            }
+            self.routes.insert(target);
+            // The file's one block: its children move into the entry's block.
+            let module = &mut self.modules[target];
+            let block = module.stmts.iter().position(|s| {
+                matches!(&s.kind, S::Expr(e) if matches!(&e.kind, E::Scope(t, a, _)
+                    if a.is_empty() && matches!(&t.kind, E::Name(n) if module.imports.contains_key(n))))
+            });
+            let Some(S::Expr(syntax::Expr {
+                kind: E::Scope(t, _, kids),
+                ..
+            })) = block.map(|b| module.stmts.remove(b).kind)
+            else {
+                return Err(here(bad()));
+            };
+            let E::Name(name) = &t.kind else {
+                unreachable!()
+            };
+            let lib = module.imports[name];
+            if *library.get_or_insert(lib) != lib {
+                return Err(here(bad()));
+            }
+            // A prefix or guards wrap the file in `group(prefix, guards…)`,
+            // whose own arguments are entry expressions.
+            let mut args = child.args.clone();
+            args[0].value.kind = E::Str(String::new());
+            if let Some(i) = args
+                .iter()
+                .position(|a| a.label.as_deref() == Some("prefix"))
+            {
+                match args.remove(i).value.kind {
+                    E::Str(p) if p.starts_with('/') => args[0].value.kind = E::Str(p),
+                    _ => return Err(here(bad())),
+                }
+            }
+            let mut inner = syntax::module_child(target, kids, span);
+            if args.len() > 1 || matches!(&args[0].value.kind, E::Str(p) if !p.is_empty()) {
+                let mut group = syntax::module_child(id, vec![inner], span);
+                group.name = "group".into();
+                group.args = args;
+                inner = syntax::module_child(id, vec![group], span);
+            }
+            joined.push(inner);
+        }
+        let Some(lib) = library else {
+            stmts.remove(pos);
+            return Ok(());
+        };
+        imports.insert("#routes".into(), lib);
+        let at = |kind| syntax::Expr { kind, start, end };
+        stmts[pos].kind = S::Expr(at(E::Scope(
+            Box::new(at(E::Name("#routes".into()))),
+            vec![],
+            joined,
+        )));
+        Ok(())
     }
 }
 
@@ -1341,6 +1528,30 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     entry.symlink_metadata().map_err(|_| input())?;
     let app = Rc::new(Package::load(root, None, entry)?);
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    graph.visit(&app, app.entry.clone(), 0)?;
+    link_factories(&mut graph.modules)?;
+    Ok(graph.modules)
+}
+
+/// Load source that has no file as a test module beside `sibling`, so that
+/// relative and package imports resolve as they do for a consumer. Nothing
+/// is written to disk.
+#[cfg(feature = "testing")]
+pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
+    let input = || error("KS_INPUT", "Cannot read source file");
+    if source.len() as u64 > MAX_BYTES {
+        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+    }
+    let dir = sibling
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let root = dir.canonicalize().map_err(|_| input())?;
+    let entry = root.join(".example.test.kscript");
+    let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
+    let app = Rc::new(Package::load(root, None, entry)?);
+    let mut graph = Graph::new(&app, app.selection(false)?, true, Some(stmts));
+    graph.text = Some(source.to_owned());
     graph.visit(&app, app.entry.clone(), 0)?;
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)

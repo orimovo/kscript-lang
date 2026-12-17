@@ -178,6 +178,70 @@ fn examples_run_in_kscript_test_and_report_failures() {
     let out = failing.run(&["test"], "lib.kscript");
     assert_eq!(out["result"]["failed"], 1);
     assert!(out["result"]["cases"][0]["diagnostic"]["code"].is_string());
-    let leftovers = fs::read_dir(&failing.0).unwrap().count();
-    assert_eq!(leftovers, 1, "no scratch file remains");
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn examples_never_write_beside_the_source_even_when_it_is_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new(&[("lib.kscript", LIBRARY)]);
+    let before = fs::read_dir(&dir.0).unwrap().count();
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = dir.run(&["test"], "lib.kscript");
+    fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(out["result"]["passed"], 1, "{out}");
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), before);
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn examples_get_no_host_access() {
+    let dir = Dir::new(&[(
+        "lib.kscript",
+        "@example {\n    echo hostRead(\"/etc/hosts\")\n}\nexport fn f(): int => 1\n",
+    )]);
+    let out = dir.run(&["test"], "lib.kscript");
+    assert_eq!(out["result"]["failed"], 1, "{out}");
+}
+
+#[test]
+fn hostile_attribute_and_doc_input_fails_cheaply() {
+    let deep = "(".repeat(5000);
+    let many = "@see(a)\n".repeat(20_000);
+    let huge_doc = format!("/// {}\nexport fn f(): int => 1\n", "x".repeat(2_000_000));
+    for source in [
+        format!("@see{deep}\nexport fn f(): int => 1\n"),
+        format!(
+            "@example {{ {} }}\nexport fn f(): int => 1\n",
+            "{ ".repeat(5000)
+        ),
+        "@see(\nexport fn f(): int => 1\n".to_owned(),
+        "@example {\nexport fn f(): int => 1\n".to_owned(),
+        format!("{many}export fn f(): int => 1\n"),
+        "@deprecated(use: a.b.c.d.e)\nexport fn f(): int => 1\n".to_owned(),
+        "@internal\n".to_owned(),
+        "@@\nexport fn f(): int => 1\n".to_owned(),
+    ] {
+        let dir = Dir::new(&[("h.kscript", &source)]);
+        let out = dir.run(&["check"], "h.kscript");
+        assert!(
+            out["diagnostics"].is_array() || out["result"].is_object(),
+            "{out}"
+        );
+    }
+    let dir = Dir::new(&[("h.kscript", &huge_doc)]);
+    let out = dir.run(&["describe"], "h.kscript");
+    let docs = out["result"]["docs"][0]["docs"].as_str().unwrap();
+    assert!(docs.len() <= 16 * 1024);
+}
+
+#[test]
+fn control_characters_in_docs_are_dropped() {
+    let dir = Dir::new(&[(
+        "c.kscript",
+        "/// bad \u{1b}[2J <script>x</script>\nexport fn f(): int => 1\n",
+    )]);
+    let out = dir.run(&["describe"], "c.kscript");
+    let docs = out["result"]["docs"][0]["docs"].as_str().unwrap();
+    assert!(!docs.contains('\u{1b}'));
 }

@@ -114,11 +114,11 @@ fn leading(source: &str, from: usize, to: usize) -> (Vec<(usize, String)>, Vec<A
         {
             lines.push((
                 from + at + 3,
-                rest.strip_prefix(' ').unwrap_or(rest).trim_end().to_owned(),
+                clean(rest.strip_prefix(' ').unwrap_or(rest).trim_end()),
             ));
             plain.clear();
         } else if let Some(rest) = text.strip_prefix("//") {
-            plain.push((from + at + 2, rest.trim().to_owned()));
+            plain.push((from + at + 2, clean(rest.trim())));
         } else if let Some(name) = text.strip_prefix('@') {
             let mut attr = Attr {
                 name: name.to_owned(),
@@ -136,7 +136,7 @@ fn leading(source: &str, from: usize, to: usize) -> (Vec<(usize, String)>, Vec<A
             if name == "example" && tokens.get(i + 1).is_some_and(|t| t.1 == "{") {
                 i += 1;
                 if let Some((a, b)) = close(&mut i, "{", "}") {
-                    attr.body = Some(dedent(&region[a..b]));
+                    attr.body = Some(clean_body(&dedent(&region[a..b])));
                     attr.end = from + b + 1;
                 }
             }
@@ -149,6 +149,26 @@ fn leading(source: &str, from: usize, to: usize) -> (Vec<(usize, String)>, Vec<A
         lines = plain;
     }
     (lines, attrs)
+}
+
+/// Doc text is untrusted data. Control characters never reach a terminal,
+/// and one declaration's docs are capped so a hostile package stays cheap.
+const MAX_DOC: usize = 16 * 1024;
+
+fn clean(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\t')
+        .collect();
+    text[..text.floor_char_boundary(MAX_DOC)].to_owned()
+}
+
+fn clean_body(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\t' | '\n'))
+        .collect();
+    text[..text.floor_char_boundary(4 * MAX_DOC)].to_owned()
 }
 
 fn dedent(body: &str) -> String {
@@ -209,7 +229,7 @@ fn members(source: &str, stmt: &Stmt) -> Vec<Entry> {
                 let rest = &text[3..];
                 lines.push((
                     stmt.start + at + 3,
-                    rest.strip_prefix(' ').unwrap_or(rest).trim_end().to_owned(),
+                    clean(rest.strip_prefix(' ').unwrap_or(rest).trim_end()),
                 ));
             }
             _ if depth == 1 && text.starts_with('@') => {
@@ -330,8 +350,11 @@ fn parts(entry: &Entry) -> Parts {
             _ => prose.push(line.as_str()),
         }
     }
+    let prose = prose.join("\n");
     Parts {
-        prose: prose.join("\n").trim().to_owned(),
+        prose: prose[..prose.floor_char_boundary(MAX_DOC)]
+            .trim()
+            .to_owned(),
         parameters,
     }
 }

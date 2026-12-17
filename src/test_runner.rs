@@ -70,15 +70,6 @@ fn alias(file: &Path) -> String {
         .collect()
 }
 
-// A temporary sibling of the documented file, so relative and package
-// imports resolve exactly as they do for a consumer. Removed on drop.
-struct Scratch(PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 fn examples(
     file: &Path,
     filter: Option<&str>,
@@ -90,7 +81,7 @@ fn examples(
         "import \"./{}\" as {alias}\n",
         file.file_name().unwrap_or_default().to_string_lossy()
     );
-    for (n, example) in crate::doc::examples(&source).into_iter().enumerate() {
+    for example in crate::doc::examples(&source) {
         let name = match &example.title {
             Some(title) => format!("example:{}:{title}", example.name),
             None => format!("example:{}", example.name),
@@ -105,13 +96,8 @@ fn examples(
         } else {
             &import
         };
-        let scratch = Scratch(
-            file.with_file_name(format!(".example-{}-{n}.test.kscript", std::process::id())),
-        );
-        let outcome = fs::write(&scratch.0, format!("{prelude}{}\n", example.body))
-            .map_err(|_| json!({"code":"KS_TEST_PATH","file":file}))
-            .and_then(|()| {
-                let graph = modules::load(&scratch.0, true)?;
+        let outcome = modules::load_beside(file, &format!("{prelude}{}\n", example.body))
+            .and_then(|graph| {
                 modules::lock(&graph, false, false)?;
                 let code = compiler::compile(&graph)?;
                 code.program.run().map_err(|fault| code.diagnostic(fault))

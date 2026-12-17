@@ -228,6 +228,12 @@ impl Workspace {
                     imports.insert(alias, (path, target));
                 }
             }
+            // F17: the files an entry's app block lists.
+            for (spec, alias) in &module.listed {
+                if let Some(&id) = module.imports.get(alias) {
+                    imports.insert(alias.clone(), (spec.clone(), uris[id].clone()));
+                }
+            }
             let mut parts = vec![];
             for (path, text) in std::mem::take(&mut module.parts) {
                 let part = file_uri(&path)?;

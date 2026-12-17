@@ -306,6 +306,66 @@ fn documented(kind: &S) -> bool {
     }
 }
 
+/// F17: each child of a top-level `app { … }` block with its span, literal
+/// path and hidden import alias. The loader checks the listing itself.
+#[cfg(feature = "lsp")]
+pub(crate) fn app_listing(stmt: &Stmt) -> Option<Vec<(std::ops::Range<usize>, String, String)>> {
+    let S::Expr(e) = &stmt.kind else { return None };
+    let E::Scope(target, _, children) = &e.kind else {
+        return None;
+    };
+    if !matches!(&target.kind, E::Name(n) if n == "app") {
+        return None;
+    }
+    Some(
+        children
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let path = match c.args.first().map(|a| &a.value.kind) {
+                    Some(E::Str(s)) => s.clone(),
+                    _ => String::new(),
+                };
+                (c.start..c.end, path, app_alias(&c.name, i))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(feature = "host")]
+/// The pseudo-child an `app` block lowers each routes file to (F17): its
+/// children compile in the module named by its integer argument.
+pub(crate) const APP_MODULE: &str = "#module";
+
+#[cfg(feature = "host")]
+/// A child whose children compile in module `module` (F17 `app` blocks).
+pub(crate) fn module_child(
+    module: usize,
+    children: Vec<Child>,
+    (start, end): (usize, usize),
+) -> Child {
+    let mut child = Child::new(APP_MODULE.into(), start, end);
+    child.args = vec![Arg {
+        label: None,
+        start,
+        end,
+        value: Expr {
+            kind: E::Int(module as i64),
+            start,
+            end,
+        },
+    }];
+    child.children = Some(children);
+    child
+}
+
+#[cfg(any(feature = "host", feature = "lsp"))]
+/// The hidden import alias of the `i`th `app` child: routes files are the
+/// application (`#app`), policies files are ordinary modules (`#use`).
+pub(crate) fn app_alias(child: &str, i: usize) -> String {
+    format!("#{}{i}", if child == "routes" { "app" } else { "use" })
+}
+
 /// One shared constructor for diagnostics with a source span keeps each
 /// failure site to a call instead of an inlined JSON object.
 #[cold]
