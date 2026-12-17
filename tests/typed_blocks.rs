@@ -1425,3 +1425,38 @@ fn a_model_composes_interfaces_whose_fields_become_columns() {
         "model User with [Missing] { id: int }",
     );
 }
+
+// A method hook's `Self` parameter stands for the record the block declares.
+#[test]
+fn a_method_hook_self_parameter_is_the_blocks_record() {
+    let p = Project::new();
+    p.put(
+        "kind.kscript",
+        "export interface Spec { name: string }\n\
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\n\
+export fn block(name: string): Spec => {name: name}\n\
+export fn field(self: Spec, name: string, type: FieldType): Spec => self\n\
+export fn requiredHandle(self: Spec, item: Self): bool => true\n",
+    );
+    let source = |ty: &str| {
+        format!(
+            "import './kind.kscript' as kind\ninterface Other {{ n: int }}\nkind Greet {{\n    who: string\n    fn handle(item: {ty}): bool {{\n        return item.who == \"ann\"\n    }}\n}}\necho \"ok\""
+        )
+    };
+    p.parity(&source("Greet"), "ok");
+    // A block named like a builtin type declares no record, so `Self` has none.
+    p.put(
+        "main.test.kscript",
+        "import './kind.kscript' as kind\nkind int {\n    who: string\n    fn handle(item: int): bool {\n        return true\n    }\n}",
+    );
+    p.invoke("check", &[], "KS_SIGNATURE");
+    for wrong in ["Other", "int", "string"] {
+        // The span covers the offending parameter's name.
+        let text = source(wrong);
+        p.put("main.test.kscript", &text);
+        let diagnostic = p.invoke("check", &[], "KS_SIGNATURE");
+        let start = text.find("item: ").unwrap();
+        assert_eq!(diagnostic["start"], start, "{diagnostic}");
+        assert_eq!(diagnostic["end"], start + "item".len(), "{diagnostic}");
+    }
+}

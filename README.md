@@ -193,7 +193,6 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
 | [Cut a release](docs/ci-cd.md#cut-a-release) | How do I preview a version bump and publish the verified binaries? |
 | [Performance](docs/performance.md) | How do we measure speed, memory and executable size against Go and PHP? |
-| Example length audit | How much application code does each example require compared with the original KScript? |
 | [Delivery and migration](docs/roadmap.md) | What gets built first and when can an existing project switch? |
 | Site migration checks | Which checks must pass before Outcoded and the documentation site can move? |
 
