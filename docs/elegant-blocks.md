@@ -41,7 +41,7 @@ Counts come from `grep` over the three largest examples: [fullstack](https://git
 | # | Gap | Effect | Evidence |
 | --- | --- | --- | --- |
 | R1 | A selection block has one handler value type `V`. `kscript/routes` sets it to `string` | Real apps drop the routes block for `router.table`, an enum and `if ctx.name ==` ladders | 31 router calls and 28 name-branch lines across the three examples |
-| R2 | Function values cannot be stored or passed (row 2 of [contradictions](contradictions.md), PR #4 open) | Guards are eager `bool`s, so identity is resolved before routing and middleware cannot wrap a handler | `gate.signedIn(identity->isSignedIn())` |
+| R2 | Function values cannot be stored or passed (row 2 of contradictions, PR #4 open) | Guards are eager `bool`s, so identity is resolved before routing and middleware cannot wrap a handler | `gate.signedIn(identity->isSignedIn())` |
 | R3 | No binding from path parameters to typed handler parameters | `ctx.params["id"]` strings and `ctx->id()` helpers | `routes.Context.params: map` |
 | R4 | A block `field` contract takes a library enum for the type (`typeName: Kind`) | Models are maps of `orm.Field.*` and repeat the interface | [model example](../examples/blocks/model.kscript), `fullstack/books.kscript` |
 | R5 | No field words or named arguments typed by a declared record | Queries are raw SQL strings with positional `$1` | `sql.query(...)` |
@@ -76,7 +76,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F16 | Abilities as functions, `->can(ability)` and `authorize` | experiment, prototyped (option A) | compiler + library | Gates and policies |
 | F19 | `///` docs and a closed attribute set (`@example`, `@deprecated(use:)`, …) | **Decided 17 December (user)**, prototyped | parser + dev tools + libraries | Prose "Deprecated:" notes, `//` comments |
 
-| F17 | `app { routes(…) }` bootstrap across route files | experiment, prototyped (option A) | compiler + loader + editor | `bootstrap/app.php`, `routes/*.php` |
+| F17 | `bootstrap { routes(…) }` bootstrap across route files | experiment, prototyped (option A) | compiler + loader + editor | `bootstrap/app.php`, `routes/*.php` |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
 
@@ -486,7 +486,7 @@ environment staging(extends: production) {
 | | A · state-passing lowering (recommended) | B · function value | C · keep separate registrations |
 | --- | --- | --- | --- |
 | How | `link_builders` rewrites `deploy(to: docker(args))` to `let #to0:docker = state->…; #to0:docker->deploy(to: docker.destination(setup: #to0:docker, args))`. It applies only when `docker` is a direct import that declares the same `deploy` command. The provider adds one hook, `destination(setup: Setup, …): Plan` | `docker(image:)` returns `fn(Setup): Plan`. The `deploy` step calls it with `self` | Docker blocks gain `extends: local` to inherit a run setup. No run-side change |
-| Compiler | Small lowering in [`src/modules.rs`](../src/modules.rs) next to F1 | None, after [function values](contradictions.md) (PR #4) | Discovery reads `extends:` across providers |
+| Compiler | Small lowering in [`src/modules.rs`](../src/modules.rs) next to F1 | None, after function values (PR #4) | Discovery reads `extends:` across providers |
 | Libraries | `destination` hook in docker, fly, kubernetes, server and systemd | Same five, returning a function | Docker only |
 | Waits on | Nothing | PR #4 and its `KS_GRANT` limit (see F5). Typed function values across libraries | Nothing |
 | Equivalence | Same AST as hand-written `fn build` with `let`. Plans and lock registries match byte for byte, as in F1 | Plans match. A child whose parent was rendered needs its own `deploy` (already true) | Plans match. Not the target spelling |
@@ -758,7 +758,7 @@ fn remove(ctx: routes.Context, book: Book): web.Response {
 
 **Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): main 2,088,904 → 2,091,304 bytes (+2,400), 8,696 under the 2,100,000 budget. The parser change is the only production code.
 
-### F17 · App bootstrap across route files
+### F17 · Bootstrap across route files
 
 **Prototyped (experiment). Option A chosen by the user on 17 December.** Spelling:
 
@@ -766,7 +766,7 @@ fn remove(ctx: routes.Context, book: Book): web.Response {
 // app.kscript
 fn apiAuth(ctx: routes.Context): bool => …
 
-app {
+bootstrap {
     routes("routes/web.kscript")
     routes("routes/api.kscript", prefix: "/api", use: apiAuth)
     policies("app/policies.kscript")
@@ -786,16 +786,16 @@ routes {
 
 | Rule | Behaviour |
 | --- | --- |
-| Where | A top-level `app { … }` block in the entry, without arguments and only once. `app` is not a keyword: an import named `app` keeps its meaning |
+| Where | A top-level `bootstrap { … }` block in the entry, without arguments and only once. `bootstrap` is not a keyword: an import named `bootstrap` keeps its meaning |
 | Listing | Literal, project-relative `.kscript` paths. They resolve like `./` imports: no `..` above the project, no absolute path, no link, no missing file, no test module, no file listed twice (`KS_IMPORT_PATH`, `KS_TEST_ONLY`, `KS_DUPLICATE_IMPORT`, `KS_APP`). No globbing |
 | Route files | Imports, functions, types and exactly one `routes { … }` block without arguments. Every file uses the same routes library. Importing a route file elsewhere stays `KS_MODULE_BODY` |
 | Joining | The loader rewrites the block into one program `routes` block, in listed order, and moves each file's `routes { … }` children into it. Every file becomes `group(prefix, guards…) { … }`. Guard functions resolve in the entry, routes and handlers in their own file. They compose with F5 guards and F16 policies |
 | Guard scope | **Decided 17 December (user): per file.** `use:` and `prefix:` cover only the routes in their own file, like a Laravel middleware group. A guard is never a promise about a URL prefix: another file can answer under it, so protect those routes in their own file. The static bypass check was dropped because it could not be made sound (`prefix: "/"`, `:param` segments and computed paths slip through). Regression: `route_files_join_one_program_block_on_both_backends` denies every route in the guarded file and none in the others |
 | Names | F12 names are program-wide and include the file's prefix. A duplicate across files is `KS_DUPLICATE`. `routes.url(name)` works in every file |
 | Grants | The entry and its listed `routes` files are the application, so a route file may call a library the manifest delegates (`listen`, `service`). Their imports and `policies` files stay libraries and are still checked |
-| Entry | `kscript`, `run`, `serve`, `check`, `lock` and `build` without a file use `kscript.json` `app.main`, then `app.kscript`, `main.kscript`, `index.kscript`, `web.kscript`. Deploy keeps its entry from the environment |
+| Entry | `kscript`, `run`, `serve`, `check`, `lock` and `build` without a file use `kscript.json` `main`, then `app.kscript`, `main.kscript`, `index.kscript`, `web.kscript`. Deploy keeps its entry from the environment |
 | `policies` | `policies(file)` loads a declarations-only module into the program and lock. `environments(file)` was dropped: `kscript run` already discovers `environments.kscript`, so listing it added a path check and nothing else |
-| Builds | Part of the `host` builds, which can serve. The production CLI (`--no-default-features`) has no `app` block because it has no `serve`, `deploy` or `--serve` command (checked 17 December): it cannot serve source at all, so production runs a standalone program built by a `host` CLI. `tests/app_bootstrap.rs` and the starter test in `tests/projects.rs` build `app.kscript` with `build` and `deploy --lock` and serve the result. `app` is an unknown block library (`KS_IMPORT`) in the production CLI. CI runs `tests/app_bootstrap.rs` in the `host` matrix and `tests/app_omitted.rs` in the default one |
+| Builds | Part of the `host` builds, which can serve. The production CLI (`--no-default-features`) has no `bootstrap` block because it has no `serve`, `deploy` or `--serve` command (checked 17 December): it cannot serve source at all, so production runs a standalone program built by a `host` CLI. `tests/app_bootstrap.rs` and the starter test in `tests/projects.rs` build `app.kscript` with `build` and `deploy --lock` and serve the result. `app` is an unknown block library (`KS_IMPORT`) in the production CLI. CI runs `tests/app_bootstrap.rs` in the `host` matrix and `tests/app_omitted.rs` in the default one |
 | Lock | The lock lists every file as a hidden import of the entry (`#app0`, `#app1`, …) |
 | Editor | Completion offers `routes()` and `policies()` in the block, and route names from every file (with the file's prefix). Definition and document links follow each path |
 
@@ -814,10 +814,24 @@ routes {
 | Shape | No `ctx`. A handler declares a path name or model, a defaulted scalar (query, unguarded only), an interface (validated body), `request: Request`, or a provider type from an imported library. The return type picks the reply |
 | Provider hook | `export fn provide(request): T?` in the module that declares `T`. The application calls it, so the routes core knows nothing about auth and an app that imports no provider pays nothing |
 | Results | `handleX(self, value: T)` by exact type, then `handleText`, `handle`, `handleJson`. `Redirect` is a plain interface the routes library owns |
-| Entry | `main.kscript` is the only default entry. `app.kscript`, `index.kscript` and `web.kscript` give `KS_ENTRY` with a rename hint. `app.main` still overrides |
+| Entry | `main.kscript` is the only default entry. `app.kscript`, `index.kscript` and `web.kscript` give `KS_ENTRY` with a rename hint. `main` in `kscript.json` still overrides |
 | Not yet | `view Name(params) { … }` declarations (they reuse the `component` view checker, so they follow it), `Page<T>` (needs F20 generics) |
 | Evidence | [`tests/handler_injection.rs`](../tests/handler_injection.rs): VM and standalone parity, every parameter kind, failure hooks, `KS_RENAMED` and `KS_ROUTE_PARAM` with spans. [`tests/discovery.rs`](../tests/discovery.rs): entry rule |
 | Size | Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`): 2,093,768 → 2,096,264 bytes (+2,496), 3,736 under the 2,100,000 budget. The resolver sits behind `host` |
+
+### F23 · Bootstrap and project folders
+
+**Prototyped (experiment), `host` builds.** Decided by the user on 17 December: KScript is not tied to applications, so `app` becomes `bootstrap`.
+
+| Aspect | Detail |
+|---|---|
+| Block | `bootstrap { … }` lists files. `routes(…)` and `policies(…)` keep their F17 meaning. Any other child `name("file")` is accepted when a loaded library declares the folder `name`. A project that imports no routes library has no web code in its bootstrap |
+| Manifest | `kscript.json` takes a top-level `"main"` and `"paths": {"jobs": "jobs"}`. The old `"app": {"main": …}` and the `app { … }` block give `KS_RENAMED` (the block's fix replaces only the name) |
+| Library hook | A library's `kscript.json` lists `"folders": ["jobs"]`. Only the project's direct dependencies count, and `routes`, `policies`, `bootstrap`, `tests`, `src` and `libraries` are reserved (`KS_MANIFEST`). The compiler never names a folder itself. `paths` moves one, and a `paths` name no imported library declares is `KS_FOLDER` |
+| Loader | Compile time. Files are sorted by name, `.kscript` only, never `.test.kscript`, at most 256 per folder. Each joins as hidden import `#folder:<name>:<i>` (a listed file is `#listed:<name>:<i>`), and may hold one top-level block. Only a listed routes file may import another listed routes file, so a folder file cannot borrow its rights. A folder is read only inside the project root and symlinks are ignored. A missing default folder is fine, a missing or linked configured folder is `KS_FOLDER`. `kscript check` returns `loaded` with each folder and file |
+| Security review | Independent, executed (notes folder `bootstrap-security-review.md`). Fixed with regressions: a folder file could import a listed routes file, a listed file and a folder file could share an alias, a transitive dependency could claim folders, reserved names. Also fixed: same file under two spellings loads once, and a folder read stops at 4,096 entries. Not tested: Linux and Windows file-system behaviour, a live swap race |
+| Not yet | `routes` and `policies` are still known to the loader. Moving them behind the same hook needs a library-side registration form |
+| Evidence | [`tests/bootstrap_folders.rs`](../tests/bootstrap_folders.rs): non-web bootstrap, ordering, `paths`, traversal and symlink refusals, renames. [`tests/app_bootstrap.rs`](../tests/app_bootstrap.rs) |
 
 ## 5. Delivery order
 
@@ -872,11 +886,12 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 | Piece | Status |
 | --- | --- |
 | `interface` with fields, optional fields, defaults, methods, constructor and shared `catch` | ✅ phase 1a. `type Name { }` and `class Name { }` are `KS_RENAMED` |
-| `interface X with [A, B]` composition across modules, method dispatch, completion | ✅ phase 1b. `this` has the declaring interface's type (see below) |
-| `model User(…) with [Authable]` (trait fields become columns through `field()`) | ❌ phase 1c, not started |
+| `interface X with [A, B]` composition across modules, method dispatch, completion | ✅ phase 1b |
+| `this` in a composed method has the composing type; composed types get a constructor | ✅ phase 1c |
+| `model User(…) with [Authable]` (trait fields become columns through `field()`) | ✅ phase 1c |
 | Generics, `list<T>`, `is`, derived types (`with [User] { omit }`), typed ORM verbs | ❌ later phases |
 
-**Deviation from the design note.** Composed methods are called where they are declared instead of copied into the composing type. Their bodies then compile in their own module with their own imports, and no code crosses a module boundary. The cost is that `this` inside a trait method is the trait type, so `this->set(…)` does not return the composing type. Copying would need type-checking bodies against a type the trait module cannot name.
+**Dispatch.** A composed method is copied once per composing type (a stamp) and compiled in the declaring module, so its names resolve there and `this` has the composing type. A method that fails with `KS_FIELD` on the bare interface (it reads a field only a composing type has) is marked self-only: callable on composing types, `KS_METHOD` on the bare interface. A caller still needs the composing type's module as itself or a direct import, and the callee's grants. Phase 1b called the declaring module's copy directly with `this` typed as the trait. The `#with` pseudo-child of a model block carries the names, like `#html`.
 
 **Contract files.** A contract file may declare only types. The generated constructor (returns its parameters, literal defaults) is accepted. Methods are code and stay `KS_MODULE_BODY`.
 

@@ -1403,3 +1403,64 @@ echo Book->label()"#,
         "books\nbooks/2\nselected books/2:books\nabsent\nbooks/2",
     );
 }
+
+// F20 phase 1c: `with [Trait]` makes the trait's fields columns and methods.
+#[test]
+fn a_model_composes_interfaces_whose_fields_become_columns() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    p.put(
+        "auth.kscript",
+        "export interface Authable {\n    passwordHash: string\n    token?: string\n    fn signedIn(): bool => this.token != null\n    fn who(): string => \"user {this.name}\"\n}\n",
+    );
+    p.parity(
+        "import './orm.kscript' as model\nimport './auth.kscript' as auth\nmodel User(table: \"users\") with [auth.Authable] {\n    name: string\n}\nlet u: User = {name: \"ann\", passwordHash: \"x\", token: \"t\"}\necho u->signedIn()\necho u->who()\necho User.columns->keys().length\necho User.columns[\"passwordHash\"]\necho User.columns[\"token\"].nullable",
+        "true\nuser ann\n3\n{default: null, name: string, nullable: false, refinement: null}\ntrue",
+    );
+    // A column the model declares itself wins over the composed one.
+    p.reject(
+        "import './orm.kscript' as model\nimport './auth.kscript' as auth\nmodel User with [auth.Authable] { passwordHash: int }",
+        "KS_DUPLICATE",
+        "model User with [auth.Authable] { passwordHash: int }",
+    );
+    p.reject(
+        "import './orm.kscript' as model\nimport './auth.kscript' as auth\nmodel User with [Missing] { id: int }",
+        "KS_TYPE",
+        "model User with [Missing] { id: int }",
+    );
+}
+
+// A method hook's `Self` parameter stands for the record the block declares.
+#[test]
+fn a_method_hook_self_parameter_is_the_blocks_record() {
+    let p = Project::new();
+    p.put(
+        "kind.kscript",
+        "export interface Spec { name: string }\n\
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\n\
+export fn block(name: string): Spec => {name: name}\n\
+export fn field(self: Spec, name: string, type: FieldType): Spec => self\n\
+export fn requiredHandle(self: Spec, item: Self): bool => true\n",
+    );
+    let source = |ty: &str| {
+        format!(
+            "import './kind.kscript' as kind\ninterface Other {{ n: int }}\nkind Greet {{\n    who: string\n    fn handle(item: {ty}): bool {{\n        return item.who == \"ann\"\n    }}\n}}\necho \"ok\""
+        )
+    };
+    p.parity(&source("Greet"), "ok");
+    // A block named like a builtin type declares no record, so `Self` has none.
+    p.put(
+        "main.test.kscript",
+        "import './kind.kscript' as kind\nkind int {\n    who: string\n    fn handle(item: int): bool {\n        return true\n    }\n}",
+    );
+    p.invoke("check", &[], "KS_SIGNATURE");
+    for wrong in ["Other", "int", "string"] {
+        // The span covers the offending parameter's name.
+        let text = source(wrong);
+        p.put("main.test.kscript", &text);
+        let diagnostic = p.invoke("check", &[], "KS_SIGNATURE");
+        let start = text.find("item: ").unwrap();
+        assert_eq!(diagnostic["start"], start, "{diagnostic}");
+        assert_eq!(diagnostic["end"], start + "item".len(), "{diagnostic}");
+    }
+}

@@ -86,7 +86,7 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
             if root.join("libraries/kscript-routes").exists() {
                 // The entry lists route files; each holds one `routes` block.
                 let app = fs::read_to_string(root.join(entry)).unwrap();
-                assert!(app.contains("app {") && !root.join("app.kscript").exists());
+                assert!(app.contains("bootstrap {") && !root.join("app.kscript").exists());
                 for file in ["routes/site.kscript", "routes/api.kscript"] {
                     assert!(app.contains(file), "{file}");
                     let routes = fs::read_to_string(root.join(file)).unwrap();
@@ -95,7 +95,7 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
                 assert_eq!(app.contains("routes/web.kscript"), kind == "fullstack");
                 let config: Value =
                     serde_json::from_slice(&fs::read(root.join("kscript.json")).unwrap()).unwrap();
-                assert_eq!(config["app"]["main"], entry);
+                assert_eq!(config["main"], entry);
             }
             let named = root
                 .join("libraries/kscript-http/src/status.kscript")

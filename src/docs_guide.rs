@@ -113,46 +113,10 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "docs/performance.md"
     ),
     chapter!(
-        "performance-2026-12-16",
-        "Performance",
-        "Report · 2026-12-16",
-        "docs/performance-2026-12-16.md"
-    ),
-    chapter!(
-        "performance-2026-12-15",
-        "Performance",
-        "Report · 2026-12-15",
-        "docs/performance-2026-12-15.md"
-    ),
-    chapter!(
-        "performance-0.1.5",
-        "Performance",
-        "Report · 0.1.5",
-        "docs/performance-0.1.5.md"
-    ),
-    chapter!(
-        "performance-0.1.4",
-        "Performance",
-        "Report · 0.1.4",
-        "docs/performance-0.1.4.md"
-    ),
-    chapter!(
-        "application-benchmarks",
-        "More guides",
-        "HTTP issue report comparison, 16 December 2026",
-        "docs/application-benchmarks.md"
-    ),
-    chapter!(
         "conciseness",
         "More guides",
         "How much code does a migration take?",
         "docs/conciseness.md"
-    ),
-    chapter!(
-        "contradictions",
-        "More guides",
-        "Language contradictions",
-        "docs/contradictions.md"
     ),
     chapter!(
         "docs-parity",
@@ -236,7 +200,15 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     ("name", "The package name, such as kscript/html."),
     ("version", "The package version."),
     ("kind", "app or library."),
-    ("app", "The entry file of an application."),
+    ("main", "The entry file of a project, such as main.kscript."),
+    (
+        "paths",
+        "Folders of the project, by the names libraries declare, such as jobs.",
+    ),
+    (
+        "folders",
+        "Folder names a library asks the project to load, such as jobs.",
+    ),
     ("exports", "The files and names a library exports."),
     ("parts", "Contract parts of a library, with their digests."),
     ("dependencies", "Packages the code imports."),

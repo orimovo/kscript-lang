@@ -522,6 +522,9 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
+/// The manifest key that `main` and `paths` replaced.
+const RENAMED_ENTRY_KEY: &str = "app";
+
 fn local_path(path: &str) -> bool {
     path.len() <= 1024
         && path.split('/').all(|part| {
@@ -573,6 +576,10 @@ struct Package {
     dependency_roots: BTreeSet<PathBuf>,
     parts: Vec<PathBuf>,
     has_commands: bool,
+    // F23: `paths` names a folder for each folder a library declares.
+    paths: BTreeMap<String, String>,
+    // F23: the folders a library asks the application to load.
+    folders: Vec<String>,
 }
 
 type Labels = BTreeSet<String>;
@@ -858,6 +865,8 @@ impl Package {
             dependencies: BTreeMap::new(),
             dependency_roots: BTreeSet::new(),
             has_commands: false,
+            paths: BTreeMap::new(),
+            folders: Vec::new(),
             parts: Vec::new(),
         };
         if expected.is_none() {
@@ -883,6 +892,13 @@ impl Package {
     fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
         let data: Value = serde_json::from_str(text).map_err(|_| manifest_error())?;
         let fields = data.as_object().ok_or_else(manifest_error)?;
+        // The older entry key is renamed, never half-supported.
+        if fields.contains_key(RENAMED_ENTRY_KEY) {
+            return Err(error(
+                "KS_RENAMED",
+                "kscript.json no longer has app: use a top-level main and paths",
+            ));
+        }
         if data["schemaVersion"] != 1
             || fields.keys().any(|k| {
                 !matches!(
@@ -891,7 +907,9 @@ impl Package {
                         | "name"
                         | "version"
                         | "kind"
-                        | "app"
+                        | "main"
+                        | "paths"
+                        | "folders"
                         | "exports"
                         | "parts"
                         | "dependencies"
@@ -916,13 +934,54 @@ impl Package {
                 .ok_or_else(manifest_error)?;
             compiler_meets(range)?;
         }
-        if let Some(app) = fields.get("app") {
-            if expected.is_some() || app.as_object().is_none_or(|m| m.len() != 1) {
+        if let Some(main) = fields.get("main") {
+            if expected.is_some() {
                 return Err(manifest_error());
             }
-            let main = script_name(&app["main"]).ok_or_else(manifest_error)?;
+            let main = script_name(main).ok_or_else(manifest_error)?;
             if cfg!(feature = "host") && self.entry.as_os_str().is_empty() {
                 self.entry = self.root.join(main);
+            }
+        }
+        if let Some(folders) = fields.get("folders") {
+            let list = folders
+                .as_array()
+                .filter(|l| expected.is_some() && l.len() <= 8);
+            for f in list.ok_or_else(manifest_error)? {
+                let f = f
+                    .as_str()
+                    .filter(|f| identifier_part(f) && f.len() <= 64)
+                    .ok_or_else(manifest_error)?;
+                // These names already mean something to the project.
+                if self.folders.iter().any(|g| g == f)
+                    || matches!(
+                        f,
+                        "routes" | "policies" | "bootstrap" | "tests" | "src" | "libraries"
+                    )
+                {
+                    return Err(manifest_error());
+                }
+                self.folders.push(f.to_owned());
+            }
+        }
+        if let Some(paths) = fields.get("paths") {
+            let paths = paths.as_object().ok_or_else(manifest_error)?;
+            if expected.is_some() || paths.len() > 32 {
+                return Err(manifest_error());
+            }
+            for (name, dir) in paths {
+                let dir = dir.as_str().filter(|d| {
+                    local_path(d)
+                        && !d.starts_with("..")
+                        && !d.split('/').any(|p| p == ".." || p == ".")
+                });
+                let Some(dir) = dir else {
+                    return Err(manifest_error());
+                };
+                if !identifier_part(name) || name.len() > 64 {
+                    return Err(manifest_error());
+                }
+                self.paths.insert(name.clone(), dir.to_owned());
             }
         }
         self.has_commands = fields.contains_key("commands");
@@ -1224,6 +1283,9 @@ struct Graph<'a> {
     // may hold one top-level block.
     #[cfg(feature = "host")]
     part: bool,
+    // The part is a listed routes file: only it may import one.
+    #[cfg(feature = "host")]
+    route_part: bool,
     // Listed routes files: only the application and other routes files import them.
     #[cfg(feature = "host")]
     routes: BTreeSet<usize>,
@@ -1247,6 +1309,8 @@ impl<'a> Graph<'a> {
             budget: MAX_BYTES,
             #[cfg(feature = "host")]
             part: false,
+            #[cfg(feature = "host")]
+            route_part: false,
             #[cfg(feature = "host")]
             routes: BTreeSet::new(),
         }
@@ -1362,6 +1426,8 @@ impl<'a> Graph<'a> {
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
         #[cfg(feature = "host")]
         let part = std::mem::take(&mut self.part);
+        #[cfg(feature = "host")]
+        let route_part = std::mem::take(&mut self.route_part);
         if let Some(id) = self.seen.get(&path) {
             return id.ok_or_else(|| error("KS_IMPORT_CYCLE", "Cyclic module import"));
         }
@@ -1500,8 +1566,8 @@ impl<'a> Graph<'a> {
                     // Application rights never reach a listed routes file's
                     // callers, so a policies file cannot borrow them.
                     #[cfg(feature = "host")]
-                    if !part && self.routes.contains(&target) {
-                        return Err(here(error("KS_APP", "Invalid app block")));
+                    if !route_part && self.routes.contains(&target) {
+                        return Err(here(error("KS_BOOTSTRAP", "Invalid bootstrap block")));
                     }
                     if !targets.insert(target) {
                         return Err(duplicate());
@@ -1527,6 +1593,7 @@ impl<'a> Graph<'a> {
         #[cfg(feature = "host")]
         if depth == 0 {
             self.app_parts(package, id, &path, &mut stmts, &mut imports, &mut targets)?;
+            self.folder_parts(package, &path, &mut imports, &mut targets)?;
         }
         self.modules[id].stmts = stmts;
         self.modules[id].imports = imports;
@@ -1540,6 +1607,107 @@ impl<'a> Graph<'a> {
         matches!(&e.kind, E::Scope(t, args, _) if matches!(&t.kind, E::Name(n)
             if imports.get(n).is_some_and(|&owner| member_hook(&self.modules[owner].stmts)))
             && args.first().and_then(syntax::Arg::implicit_name).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase())))
+    }
+
+    /// F23 (`host` builds): a library's `folders` name folders of the
+    /// application. Each `.kscript` file of such a folder joins the program as
+    /// a hidden import `#folder:<name>:<i>`, so a job, queue or mail file
+    /// registers without a listing. The library chooses the name; the
+    /// application's `paths` may move the folder. Rules: compile time, sorted
+    /// by file name, inside the project root, symlinks ignored, a missing
+    /// default folder is fine and a missing configured one is `KS_FOLDER`.
+    #[cfg(feature = "host")]
+    fn folder_parts(
+        &mut self,
+        package: &Package,
+        path: &Path,
+        imports: &mut BTreeMap<String, usize>,
+        targets: &mut BTreeSet<usize>,
+    ) -> Result<()> {
+        let bad = |m: &str| error("KS_FOLDER", m);
+        let mut names: Vec<String> = self
+            .packages
+            .iter()
+            .filter(|(n, _)| package.dependencies.contains_key(*n))
+            .flat_map(|(_, p)| p.folders.iter().cloned())
+            .collect();
+        names.sort();
+        names.dedup();
+        if let Some(extra) = package.paths.keys().find(|k| !names.contains(k)) {
+            return Err(bad(&format!(
+                "paths names a folder that no imported library declares: {extra}"
+            )));
+        }
+        let root = package
+            .root
+            .canonicalize()
+            .map_err(|_| bad("Unreadable project root"))?;
+        for name in names {
+            let configured = package.paths.get(&name);
+            let dir = configured.map_or(name.as_str(), String::as_str);
+            let full = package.root.join(dir);
+            let found = full
+                .symlink_metadata()
+                .ok()
+                .filter(|m| m.is_dir() && !m.file_type().is_symlink());
+            let Some(_) = found else {
+                if configured.is_some() {
+                    return Err(bad(
+                        "A configured folder is missing or not a plain directory",
+                    ));
+                }
+                continue;
+            };
+            let real = full.canonicalize().map_err(|_| bad("Unreadable folder"))?;
+            if !real.starts_with(&root) {
+                return Err(bad("A folder must stay inside the project"));
+            }
+            let mut files: Vec<String> = vec![];
+            for (seen, entry) in fs::read_dir(&real)
+                .map_err(|_| bad("Unreadable folder"))?
+                .enumerate()
+            {
+                if seen >= 4096 || files.len() > 256 {
+                    return Err(bad("A folder holds too many entries"));
+                }
+                let entry = entry.map_err(|_| bad("Unreadable folder"))?;
+                let kind = entry.file_type().map_err(|_| bad("Unreadable folder"))?;
+                let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                if kind.is_file()
+                    && file.ends_with(".kscript")
+                    && !file.ends_with(".test.kscript")
+                    && local_path(&file)
+                {
+                    files.push(file);
+                }
+            }
+            files.sort();
+            if files.len() > 256 {
+                return Err(bad("A folder holds at most 256 files"));
+            }
+            for (i, file) in files.iter().enumerate() {
+                let spec = format!("./{dir}/{file}");
+                // A folder file may hold one top-level block, like a routes file.
+                self.part = true;
+                let target = self.import(package, path, &spec, 1);
+                self.part = false;
+                let target = target?;
+                test_only(path, &self.modules[target].path)?;
+                // The same file under another spelling is still one file.
+                let real = self.modules[target].path.canonicalize().ok();
+                let again = imports.values().any(|&m| {
+                    m != target
+                        && real.is_some()
+                        && self.modules[m].path.canonicalize().ok() == real
+                });
+                if !again && targets.insert(target) {
+                    imports.insert(format!("#folder:{name}:{i}"), target);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// F17 (`host` builds, which can serve): the files an entry's
@@ -1562,13 +1730,29 @@ impl<'a> Graph<'a> {
     ) -> Result<()> {
         let is_app = |s: &Stmt| {
             matches!(&s.kind, S::Expr(e) if matches!(&e.kind, E::Scope(t, ..)
+                if matches!(&t.kind, E::Name(n) if n == "bootstrap")))
+                && !imports.contains_key("bootstrap")
+        };
+        // The older name is renamed, never half-supported.
+        let is_old = |s: &Stmt| {
+            matches!(&s.kind, S::Expr(e) if matches!(&e.kind, E::Scope(t, ..)
                 if matches!(&t.kind, E::Name(n) if n == "app")))
                 && !imports.contains_key("app")
         };
+        if let Some(old) = stmts.iter().find(|s| is_old(s)) {
+            // The span is the name, so the editor fix replaces only `app`.
+            let mut e = at_span(
+                error("KS_RENAMED", "The app block is now bootstrap"),
+                path,
+                Some((old.start, old.start + "app".len())),
+            );
+            e["fix"] = json!("bootstrap");
+            return Err(e);
+        }
         let Some(pos) = stmts.iter().position(is_app) else {
             return Ok(());
         };
-        let bad = || error("KS_APP", "Invalid app block");
+        let bad = || error("KS_BOOTSTRAP", "Invalid bootstrap block");
         if let Some(second) = stmts[pos + 1..].iter().find(|s| is_app(s)) {
             return Err(at(bad(), path, Some(second)));
         }
@@ -1597,9 +1781,32 @@ impl<'a> Graph<'a> {
                 Some((None, E::Str(s))) if child.children.is_none() && child.body.is_none() => s,
                 _ => return Err(here(bad())),
             };
+            // F23: any other child is a folder a loaded library declares. The
+            // file registers like a folder file; the library gives it meaning.
             let routes = match child.name.as_str() {
                 "routes" => true,
                 "policies" => false,
+                name if child.args.len() == 1
+                    && self.packages.iter().any(|(n, p)| {
+                        package.dependencies.contains_key(n) && p.folders.iter().any(|f| f == name)
+                    }) =>
+                {
+                    let relative = if spec.starts_with("./") {
+                        spec.clone()
+                    } else {
+                        format!("./{spec}")
+                    };
+                    self.part = true;
+                    let target = self.import(package, path, &relative, 1);
+                    self.part = false;
+                    let target = target.map_err(here)?;
+                    test_only(path, &self.modules[target].path).map_err(here)?;
+                    if !targets.insert(target) {
+                        return Err(here(error("KS_DUPLICATE_IMPORT", "A file is listed twice")));
+                    }
+                    imports.insert(format!("#listed:{name}:{i}"), target);
+                    continue;
+                }
                 _ => return Err(here(bad())),
             };
             let relative = if spec.starts_with("./") {
@@ -1608,6 +1815,7 @@ impl<'a> Graph<'a> {
                 format!("./{spec}")
             };
             self.part = routes;
+            self.route_part = routes;
             let target = self.import(package, path, &relative, 1);
             self.part = false;
             let target = target.map_err(here)?;
@@ -2611,7 +2819,14 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
             record.spans.push((*start, start + ty.len()));
         }
     }
-    if record.members.is_empty() {
+    for child in children.iter().filter(|c| c.name == "#with") {
+        for arg in &child.args {
+            if let E::Str(path) = &arg.value.kind {
+                record.with.push(path.clone());
+            }
+        }
+    }
+    if record.members.is_empty() && record.with.is_empty() {
         return None;
     }
     let mut field = record.clone();
@@ -3361,10 +3576,7 @@ mod tests {
     #[test]
     fn application_main_must_be_a_single_sibling_script() {
         let project = Project::new();
-        project.write(
-            MANIFEST,
-            r#"{"schemaVersion":1,"app":{"main":"report.kscript"}}"#,
-        );
+        project.write(MANIFEST, r#"{"schemaVersion":1,"main":"report.kscript"}"#);
         // A missing configured entry does not replace an explicit script.
         project.parse("echo 1").unwrap();
         #[cfg(feature = "host")]
@@ -3373,17 +3585,20 @@ mod tests {
             Some(project.0.join("report.kscript"))
         );
         for value in [
-            r#"null"#,
-            r#"{}"#,
-            r#"{"main":false}"#,
-            r#"{"main":"../escape.kscript"}"#,
-            r#"{"main":"other/main.kscript"}"#,
-            r#"{"main":"C:\\root.kscript"}"#,
-            r#"{"main":"main.xml"}"#,
-            r#"{"main":"a.kscript","main":"b.kscript"}"#,
-            r#"{"main":"a.kscript","other":true}"#,
+            r#""main":false"#,
+            r#""main":"../escape.kscript""#,
+            r#""main":"other/main.kscript""#,
+            r#""main":"C:\\root.kscript""#,
+            r#""main":"main.xml""#,
+            r#""main":"a.kscript","main":"b.kscript""#,
+            r#""paths":null"#,
+            r#""paths":{"jobs":"../outside"}"#,
+            r#""paths":{"jobs":"/abs"}"#,
+            r#""paths":{"jobs":"a/../b"}"#,
+            r#""paths":{"jobs":false}"#,
+            r#""paths":{"bad name":"x"}"#,
         ] {
-            project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,"app":{value}}}"#));
+            project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,{value}}}"#));
             project.denied("echo 1", "KS_MANIFEST");
         }
     }
@@ -3405,10 +3620,7 @@ mod tests {
         project.write(MANIFEST, APP);
         project.write(INDEX, "fn foo() {}");
         for (library, expected) in [
-            (
-                LIB.replace("1,", r#"1,"app":{"main":"x.kscript"},"#),
-                "KS_MANIFEST",
-            ),
+            (LIB.replace("1,", r#"1,"main":"x.kscript","#), "KS_MANIFEST"),
             (LIB.replace("acme/math", "other/lib"), "KS_PACKAGE_ID"),
             (LIB.replace("1.0.0", "latest"), "KS_MANIFEST"),
             (LIB.replace("\".\"", "\"private\""), "KS_MANIFEST"),

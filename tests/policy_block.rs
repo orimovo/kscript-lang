@@ -264,7 +264,8 @@ fn a_listed_policies_file_serves_the_listed_routes_files() {
     );
     p.put(
         "app.kscript",
-        "import \"./lib.kscript\" as routes\nimport \"./orm.kscript\" as model\napp {\n    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\")\n}\n",
+        "import \"./lib.kscript\" as routes\nimport \"./orm.kscript\" as model\nbootstrap {
+    routes(\"routes/web.kscript\")\n    policies(\"app/policies.kscript\")\n}\n",
     );
     let want = |note: &str| {
         p.put(
@@ -281,7 +282,8 @@ fn a_listed_policies_file_serves_the_listed_routes_files() {
     // Without the listing the name is not an ability.
     p.put(
         "app.kscript",
-        "import \"./lib.kscript\" as routes\nimport \"./orm.kscript\" as model\napp {\n    routes(\"routes/web.kscript\")\n}\n",
+        "import \"./lib.kscript\" as routes\nimport \"./orm.kscript\" as model\nbootstrap {
+    routes(\"routes/web.kscript\")\n}\n",
     );
     let (status, data) = p.run(&["check", "app.kscript"]);
     assert_eq!(status, Some(3), "{data}");

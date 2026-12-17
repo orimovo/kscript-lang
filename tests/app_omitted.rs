@@ -13,7 +13,7 @@ fn an_app_block_is_not_available_in_the_production_build() {
     fs::create_dir_all(&root).unwrap();
     fs::write(
         root.join("app.kscript"),
-        "app {\n    routes(\"routes.kscript\")\n}\n",
+        "bootstrap {\n    routes(\"routes.kscript\")\n}\n",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_kscript"))

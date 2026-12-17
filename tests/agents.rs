@@ -71,7 +71,7 @@ mod developer {
             let app = Self(root.canonicalize().unwrap());
             app.write(
                 "kscript.json",
-                r#"{"schemaVersion":1,"app":{"main":"start.kscript"}}"#,
+                r#"{"schemaVersion":1,"main":"start.kscript"}"#,
             );
             app.write(
                 "start.kscript",
@@ -205,7 +205,7 @@ mod developer {
     #[test]
     fn checked_graph_uses_imports_and_contracts_without_leaking_literals_or_running_code() {
         let p = Project::new();
-        p.write("kscript.json", r#"{"schemaVersion":1,"app":{"main":"start.kscript"},"dependencies":{"sample/store":{"path":"vendor/store"}}}"#);
+        p.write("kscript.json", r#"{"schemaVersion":1,"main":"start.kscript","dependencies":{"sample/store":{"path":"vendor/store"}}}"#);
         p.write(
             "start.kscript",
             "import './model.kscript' as model\nfn main() { throw Unexpected 'Entry executed' }",

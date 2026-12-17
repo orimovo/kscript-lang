@@ -256,6 +256,11 @@ struct Context<'a> {
     entry: Option<usize>,
     blocks: Vec<Blocks<'a>>,
     functions: Vec<(usize, &'a Function)>,
+    // Trait methods compiled once per composing type, by (type id, method).
+    stamped: HashMap<(usize, String), (usize, usize)>,
+    // Methods of a composed interface that read fields only a composing type
+    // has. They are callable on the composing types, not on the interface.
+    self_only: Vec<usize>,
     names: Vec<HashMap<&'a str, usize>>,
     type_ids: Vec<HashMap<&'a str, usize>>,
     declarations: Vec<&'a Refinement>,
@@ -467,6 +472,8 @@ impl<'a> Context<'a> {
             modules,
             entry: None,
             functions: vec![],
+            stamped: HashMap::new(),
+            self_only: vec![],
             blocks: vec![],
             names: vec![],
             type_ids: vec![HashMap::new(); modules.len()],
@@ -710,19 +717,25 @@ impl<'a> Context<'a> {
             })
     }
     // A method of the type itself, else of an interface it composes. The
-    // function is compiled in its own module, so `this` has that interface's
-    // type and its names resolve there.
+    // latter is a copy compiled for this type, so `this` has the composing
+    // type, while its names resolve in the interface's own module.
     fn method_of(&self, caller: usize, id: usize, name: &str) -> Option<(usize, usize)> {
-        let traits = self.traits(id, (0, 0)).unwrap_or_default();
-        std::iter::once(id).chain(traits).find_map(|id| {
-            let module = self.owner_of(id);
-            // Only the caller's own module and its direct imports.
-            if module != caller && !self.modules[caller].imports.values().any(|&m| m == module) {
-                return None;
-            }
-            let key = format!("#{}.{name}", self.declarations[id].name);
-            Some((module, *self.names[module].get(key.as_str())?))
-        })
+        let stamp = self.stamped.get(&(id, name.to_owned())).copied();
+        // A composed method calling a sibling on `this` stays in its module.
+        if let Some((owner, _)) = stamp.filter(|&(owner, _)| owner == caller) {
+            return stamp.filter(|_| owner == caller);
+        }
+        let module = self.owner_of(id);
+        // Only the caller's own module and its direct imports.
+        if module != caller && !self.modules[caller].imports.values().any(|&m| m == module) {
+            return None;
+        }
+        let key = format!("#{}.{name}", self.declarations[id].name);
+        match self.names[module].get(key.as_str()) {
+            Some(method) if self.self_only.contains(method) => None,
+            Some(&method) => Some((module, method)),
+            None => stamp,
+        }
     }
     fn resolve(&self, owner: usize, t: &str) -> String {
         if let Some(id) = self.lookup(owner, t) {
@@ -1122,12 +1135,129 @@ fn command_program(compiled: Compiled) -> Result<Program> {
     Ok(compiled.program)
 }
 
+// Copies of composed methods for each composing type, and the constructor of
+// a composed type. A stamp is `(module compiled in, function, composing type)`.
+type Stamp = (usize, Function, Option<usize>);
+#[inline(never)]
+fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
+    let mut stamps: Vec<Stamp> = vec![];
+    for (id, decl) in cx.declarations.iter().enumerate() {
+        if decl.with.is_empty() || decl.base != "interface" {
+            continue;
+        }
+        let (module, traits) = (cx.owner_of(id), cx.traits(id, (0, 0))?);
+        let mut shared = vec![];
+        let own: Vec<&str> = cx.method_names(id).collect();
+        for &t in &traits {
+            let owner = cx.owner_of(t);
+            let prefix = format!("#{}.", cx.declarations[t].name);
+            for stmt in &cx.modules[owner].stmts {
+                let S::Fn(f) = &stmt.kind else { continue };
+                let Some(method) = f.name.strip_prefix(prefix.as_str()) else {
+                    continue;
+                };
+                if shared.contains(&method) || own.contains(&method) {
+                    continue;
+                }
+                shared.push(method);
+                if stamps.len() >= 2048 {
+                    return Err(err("KS_LIMIT", (0, 0), "Too many composed methods"));
+                }
+                let mut copy = f.clone();
+                copy.name = format!("#{}.{method}", decl.name);
+                copy.params[0].ty = format!("#{id}");
+                stamps.push((owner, copy, Some(id)));
+            }
+        }
+        let ctor = |m: usize, name: &str| {
+            cx.modules[m]
+                .stmts
+                .iter()
+                .find_map(|stmt| match &stmt.kind {
+                    S::Fn(f) if f.name == name => Some(f),
+                    _ => None,
+                })
+        };
+        let Some(own) = ctor(module, &decl.name) else {
+            continue;
+        };
+        let mut copy = own.clone();
+        copy.result = Some(decl.name.clone());
+        for p in &mut copy.params {
+            p.ty = cx.resolve(module, &p.ty);
+        }
+        let (start, end) = (copy.body[0].start, copy.body[0].end);
+        let S::Return(Some(Expr {
+            kind: E::Map(values),
+            ..
+        })) = &mut copy.body[0].kind
+        else {
+            continue;
+        };
+        for &t in &traits {
+            let owner = cx.owner_of(t);
+            for p in ctor(owner, &cx.declarations[t].name)
+                .iter()
+                .flat_map(|f| &f.params)
+            {
+                if copy.params.iter().any(|q| q.name == p.name) {
+                    continue;
+                }
+                let mut p = p.clone();
+                p.ty = cx.resolve(owner, &p.ty);
+                // A default is evaluated in the composing module, so only a
+                // literal keeps its meaning. Any other default becomes required.
+                if p.default.as_ref().is_some_and(|d| {
+                    !matches!(d.kind, E::Int(_) | E::Str(_) | E::Bool(_) | E::Null)
+                }) {
+                    p.default = None;
+                }
+                values.push((
+                    p.name.clone(),
+                    Expr {
+                        start,
+                        end,
+                        kind: E::Name(p.name.clone()),
+                    },
+                ));
+                copy.params.push(p);
+            }
+        }
+        stamps.push((module, copy, None));
+    }
+    Ok(stamps)
+}
+
+// The interface-level copies of methods that composing types reuse.
+#[inline(never)]
+fn trait_methods(cx: &Context<'_>) -> Vec<(usize, usize)> {
+    let mut found = vec![];
+    let mut seen: Vec<usize> = vec![];
+    for id in 0..cx.declarations.len() {
+        for &t in &cx.traits(id, (0, 0)).unwrap_or_default() {
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            let module = cx.owner_of(t);
+            let prefix = format!("#{}.", cx.declarations[t].name);
+            for (key, &fid) in &cx.names[module] {
+                if key.starts_with(prefix.as_str()) && !found.contains(&(module, fid)) {
+                    found.push((module, fid));
+                }
+            }
+        }
+    }
+    found
+}
+
 fn compile_with_root(
     modules: &[Module],
     #[cfg(feature = "debug")] mut debug: Option<&mut Vec<DebugInfo>>,
     #[cfg(feature = "lsp")] mut expression_types: Option<&mut ExpressionTypes>,
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
+    let arena = std::cell::OnceCell::new();
     let mut cx = Context::new(modules, 0)?;
     let mut symbols = vec![];
     let mut types = vec![Value::Null; cx.program.rules.len()];
@@ -1180,6 +1310,34 @@ fn compile_with_root(
         }
         cx.names.push(names)
     }
+    let built = stamp_all(&cx)?;
+    for (m, f, composer) in arena.get_or_init(|| built) {
+        let id = cx.functions.len() + 1;
+        cx.functions.push((*m, f));
+        match composer {
+            Some(c) => {
+                let method = f.name.split_once('.').map_or("", |(_, m)| m);
+                cx.stamped.insert((*c, method.to_owned()), (*m, id));
+            }
+            None => {
+                cx.names[*m].insert(&f.name, id);
+            }
+        }
+    }
+    // A composed method that reads a field of a composing type fails on the
+    // interface alone. Find those before any call is compiled.
+    for (module, fid) in trait_methods(&cx) {
+        let (m, f) = cx.functions[fid - 1];
+        let (deferred, closures) = (cx.deferred.len(), cx.closures.len());
+        let failed = Compiler::blank(&mut cx, module, Some(f))
+            .build_function(f)
+            .is_err_and(|e| e["code"] == "KS_FIELD");
+        cx.deferred.truncate(deferred);
+        cx.closures.truncate(closures);
+        if failed && m == module {
+            cx.self_only.push(fid);
+        }
+    }
     let mut sources = vec![];
     for id in 0..=cx.functions.len() {
         let (m, function) = if id == 0 {
@@ -1188,41 +1346,25 @@ fn compile_with_root(
             let (m, f) = cx.functions[id - 1];
             (m, Some(f))
         };
-        let mut c = Compiler {
-            #[cfg(feature = "lsp")]
+        let mut c = Compiler::blank(&mut cx, m, function);
+        #[cfg(feature = "lsp")]
+        {
             // Byte offsets are local to a single document.
-            expression_types: expression_types.as_deref_mut().filter(|_| m == 0),
-            #[cfg(feature = "debug")]
-            debug: debug.as_mut().map(|info| {
+            c.expression_types = expression_types.as_deref_mut().filter(|_| m == 0);
+        }
+        #[cfg(feature = "debug")]
+        {
+            c.debug = debug.as_mut().map(|info| {
                 info.push(DebugInfo {
                     module: m,
                     ..Default::default()
                 });
                 info.last_mut().unwrap()
-            }),
-            cx: &mut cx,
-            module: m,
-            scopes: vec![HashMap::new()],
-            model: None,
-            receiver_model: None,
-            result_model: None,
-            live: 0,
-            body: Body {
-                slots: 0,
-                ops: vec![],
-            },
-            lambdas: HashMap::new(),
-            lambda_work: 0,
-            lambda_depth: 0,
-            regions: vec![],
-            caught: vec![],
-            loops: vec![],
-            handler: None,
-            at: (0, 0),
-            spans: vec![],
-            function,
-        };
-        if let Some(f) = function {
+            });
+        }
+        if function.is_some() && c.cx.self_only.contains(&id) {
+            Ok(())
+        } else if let Some(f) = function {
             c.build_function(f)
         } else {
             root(&mut c)
@@ -1282,6 +1424,38 @@ struct Compiler<'a, 'b> {
     handler: Option<Box<scoped::Handler>>,
     at: Span,
     spans: Vec<Span>,
+}
+
+impl<'a, 'b> Compiler<'a, 'b> {
+    fn blank(cx: &'b mut Context<'a>, module: usize, function: Option<&'a Function>) -> Self {
+        Compiler {
+            #[cfg(feature = "lsp")]
+            expression_types: None,
+            #[cfg(feature = "debug")]
+            debug: None,
+            cx,
+            module,
+            scopes: vec![HashMap::new()],
+            model: None,
+            receiver_model: None,
+            result_model: None,
+            live: 0,
+            body: Body {
+                slots: 0,
+                ops: vec![],
+            },
+            lambdas: HashMap::new(),
+            lambda_work: 0,
+            lambda_depth: 0,
+            regions: vec![],
+            caught: vec![],
+            loops: vec![],
+            handler: None,
+            at: (0, 0),
+            spans: vec![],
+            function,
+        }
+    }
 }
 
 impl Compiler<'_, '_> {

@@ -11,7 +11,7 @@ fn invoice(ctx: routes.Context): web.Response {
     return ctx->json(controller.json(invoices.quote(seats)))
 }
 
-// Mounted under /api by app.kscript.
+// Mounted under /api by main.kscript.
 routes {
     get("/invoices/:id", invoice)->name(invoice)
 }

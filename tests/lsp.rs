@@ -1759,7 +1759,7 @@ echo plain";
         let target = format!("{base}/routes/web.kscript");
         fs::write(
             root.join("app.kscript"),
-            "app {\n    policies(\"routes/web.kscript\")\n}\n",
+            "bootstrap {\n    policies(\"routes/web.kscript\")\n}\n",
         )
         .unwrap();
         fs::write(

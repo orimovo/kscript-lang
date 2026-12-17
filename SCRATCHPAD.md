@@ -52,7 +52,7 @@ The reviewed design changed after this review: chapters are embedded in the CLI 
 
 **16 December · contradictions resolved.** All 33 rows landed on `fix/language-contradictions`. Row 2 closed on `feat/function-values` with a runtime `function` value. Independent review executed grant, arity, recursion and capture cases on the VM and natively. Open: the grant check treats every function value as reachable from every library `Apply`, so a granted closure anywhere makes a generic library `apply(f)` fail to lock (fails closed). A per-flow analysis would need value tracking. Owner: compiler. ⚠️ The libraries owner must migrate packages that use `->length()`, zero-argument `->count()`, `string + number`, `&&`/`\|\|`/`!`, native `->contains` text search, a reversed range or a lowercase type name, then rerun the paired catalogue tests. Libraries migrated in kscript-libraries#1 (`0d7a1a7`, pinned) and `kscript/lsp` 0.3.0 shows warnings. Owner: compiler and libraries.
 
-**16 December · AUDIT-1 · full-language audit.** Fixed and covered: symlinked grant roots and copy sources with a trailing separator, the stale periodic-loop sample after a caught exception, the DAP launch panic on deferred methods, formatter line breaks, member error spans, literal TAB, the minimum integer, money-shaped bindings, `.Test.kscript` imports and LSP positions past a line end. Regressions are listed in [progress](PROGRESS.md). Language decisions are resolved in [contradictions](docs/contradictions.md#resolution). Owner for the open items: compiler and tooling. An independent reviewer executed 41 grant-root spellings, a 360-script loop sweep and the native handler reset, and found five defects in the first draft. All five now have regressions.
+**16 December · AUDIT-1 · full-language audit.** Fixed and covered: symlinked grant roots and copy sources with a trailing separator, the stale periodic-loop sample after a caught exception, the DAP launch panic on deferred methods, formatter line breaks, member error spans, literal TAB, the minimum integer, money-shaped bindings, `.Test.kscript` imports and LSP positions past a line end. Regressions are listed in [progress](PROGRESS.md). Language decisions are resolved in contradictions. Owner for the open items: compiler and tooling. An independent reviewer executed 41 grant-root spellings, a 360-script loop sweep and the native handler reset, and found five defects in the first draft. All five now have regressions.
 
 | Open finding | Evidence | Next check |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ The reviewed design changed after this review: chapters are embedded in the CLI 
 
 **16 December · release ownership.** Use [Cut release](docs/ci-cd.md#cut-a-release) on main for the compiler. The version helper keeps six pins in five files aligned. A dry run changes only the runner checkout. If a live cut fails after tagging, inspect the release and both refs before choosing a new version. The catalogue is released independently.
 
-**16 December · paired release checks.** Build the libraries against compiler `f3aecfe`. Use the same catalogue in the mock installer download and in both archives' test environment. The earlier mock contained HTML 0.2.2 while the developer archive contained 0.2.3. The paired run passed. Use distinct `CARGO_TARGET_DIR` values for concurrent host and default suites. Both suites execute `debug/kscript` by path and a concurrent host rebuild replaced the default binary in the process permission test. It passed on its own and in the full isolated default run. Recheck the [application benchmarks](docs/application-benchmarks.md) with the performance owner before site migration.
+**16 December · paired release checks.** Build the libraries against compiler `f3aecfe`. Use the same catalogue in the mock installer download and in both archives' test environment. The earlier mock contained HTML 0.2.2 while the developer archive contained 0.2.3. The paired run passed. Use distinct `CARGO_TARGET_DIR` values for concurrent host and default suites. Both suites execute `debug/kscript` by path and a concurrent host rebuild replaced the default binary in the process permission test. It passed on its own and in the full isolated default run. Recheck the application benchmarks with the performance owner before site migration.
 
 **16 December · package and application review.** The independent Linux review checked all six [host delegations](src/modules/grants.rs), including ungranted calls, extension and block calls and changed locks. Run `cargo test --locked --features host --test package_authority --test typed_blocks` and the library adapter integrity test against the same catalogue. A host delegation requires a lock. The older service wrapper option alone still permits an unlocked run when the lock is absent. Use `--locked` for deployment. Packages with the same permission can access the same runtime resource. The application owner must review the selected provider and every wrapper. Keep the lock and the compiler's adapter hashes paired.
 
@@ -134,7 +134,7 @@ The [latest copy on GitHub](https://github.com/orimovo/kscript-lang/blob/main/SC
 
 ### STATIC-1 · Runtime and delivery · 15 December
 
-The formatting change at `4468821` cleared both prior VM timing misses on static Linux x64. The 49 existing ceilings passed on the dedicated host at `c461e22`. Two separate 30-round series led Go on all seven fresh-process workloads on each execution path, including p95. The application target for session timings there was the host default. The release runner now passes `--target` explicitly for all application builds. At `aad6c7d`, [two explicit static series](docs/performance-0.1.4.md) reproduced all 14 median and p95 leads. The build sessions won on operand edits in both. Recheck with `sh benchmarks/build/musl.sh`. First and structural builds still compile all generated functions. Future work on native build time must include those costs.
+The formatting change at `4468821` cleared both prior VM timing misses on static Linux x64. The 49 existing ceilings passed on the dedicated host at `c461e22`. Two separate 30-round series led Go on all seven fresh-process workloads on each execution path, including p95. The application target for session timings there was the host default. The release runner now passes `--target` explicitly for all application builds. At `aad6c7d`, two explicit static series reproduced all 14 median and p95 leads. The build sessions won on operand edits in both. Recheck with `sh benchmarks/build/musl.sh`. First and structural builds still compile all generated functions. Future work on native build time must include those costs.
 
 ### HOST-1 · Compiler and tooling · MCP verified at `b6ad34c`
 
@@ -225,11 +225,11 @@ The changing-index and dependent arithmetic controls found large gaps hidden by 
 
 For the independent HTTP library candidate, use [catalog/12.1](https://github.com/orimovo/kscript-libraries/releases/tag/catalog/12.1) and verify its checksum before a worker run. The ordinary install still selects the stable libraries. Performance follow-up belongs to the runtime and compiler maintainers. The next gap to investigate is dynamic refinement in a nested loop.
 
-The 0.1.3 candidate addresses the nested validation case. See [VM checks](src/vm/nested.rs) and [standalone tests](tests/native_text.rs). The clean release revision passed both dedicated series and the platform matrix. See the [report](docs/performance-2026-12-15.md). Treat cache research as a separate build experiment. The [integer-edit probe](evidence/2026-12-15/operands.py) is tied to the emitted code from `c5538c6` and deliberately rejects structural changes.
+The 0.1.3 candidate addresses the nested validation case. See [VM checks](src/vm/nested.rs) and [standalone tests](tests/native_text.rs). The clean release revision passed both dedicated series and the platform matrix. See the report. Treat cache research as a separate build experiment. The [integer-edit probe](evidence/2026-12-15/operands.py) is tied to the emitted code from `c5538c6` and deliberately rejects structural changes.
 
 ## Linux target decision · 15 December
 
-Keep the published GNU/Linux installers. The [static build experiment](benchmarks/build/musl.sh) passed the size check with ThinLTO and improved Linux peak RSS. VM interpolation and mixed formatting exceeded their budgets twice. Native interpolation exceeded its budget on the second run. The runtime owner should profile the join buffer, allocation and byte copies before reconsidering. Preserve the ceilings and error ordering. The [measurement record](docs/performance-2026-12-15.md) separates dedicated machine comparisons from the local budget checks.
+Keep the published GNU/Linux installers. The [static build experiment](benchmarks/build/musl.sh) passed the size check with ThinLTO and improved Linux peak RSS. VM interpolation and mixed formatting exceeded their budgets twice. Native interpolation exceeded its budget on the second run. The runtime owner should profile the join buffer, allocation and byte copies before reconsidering. Preserve the ceilings and error ordering. The measurement record separates dedicated machine comparisons from the local budget checks.
 
 ## 16 December · authorization checks
 
@@ -254,3 +254,20 @@ Independent reviewer, executed hostile projects plus static reading. No host acc
 | low | 64-dependency cap skipped the declared set | ✅ Checked first. Test |
 | info | Skipping the lock leaves dependency bytes unhashed in this mode | ⚠️ Open and documented. Same as any unlocked graph. Optional: check the project's own lock |
 | info | Missing cases: symlinked or absolute dependency path, id mismatch | Covered by the reviewer's executed runs (denied: `KS_IMPORT_PATH`, `KS_PACKAGE_ID`). No regression test of ours yet |
+
+## 17 December · docs translation step (`tools/docs_translate.py`), independent review done
+Findings S1–S13 fixed with a regression each in `tools/test_docs_translate.py` (S1 unterminated tag injection, S2 redirect, S3 key in traceback, S4 nesting, S5 text quotes, S6 length, S7 worst-case cap, S9 state, S10 symlink, S11 dry-run writes, S12 literal placeholders, S13 deadline, S14 uploaded files deleted). Open: S8 (state is per-run, so a piece the model always fails is paid twice again each release; the denylist belongs in the release hook). Original scope: secret handling (`OPENAI_API_KEY`), content sent (docs text only), prompt injection from docs text, validation of model output, atomic writes, spend controls. Findings go here before merge.
+
+## 17 December · named environment values in command plans (security review)
+Independent review of `src/command_env.rs` and `execute`. Static plus a scratch crate running `expand`; the full `kscript deploy --exec` path is covered by `tests/commands.rs::named_values_*`.
+
+| Finding | Severity | Resolution |
+| --- | --- | --- |
+| F1 a granted name can be sent anywhere the executable reaches | Medium, design | Plan must declare names in `values` (`declares`), `--plan` shows `passEnv`, docs say use a dedicated variable. Residual: the grant is per name, not per position |
+| F2 no list of needed names | Medium | `passEnv` in the plan output |
+| F3 a `file` secret survives a kill (`panic = "abort"`, signals) | Medium | Next run sweeps our `kscript-<pid>-<hex>` folders older than 10 minutes. Residual: up to 10 minutes on disk after a kill |
+| F4 unbounded expansion | Low | 1 MiB cap, unit test |
+| F5 values in argv visible via `ps` | Low | Documented: secrets go in `file` or `input` |
+| F6 file written before later checks | Low | Open, removed by Drop. Final newline documented |
+| F7 no literal marker | Low | Documented |
+| F8 `required` and marker overlap | Info | Refused with `KS_GRANT` |
