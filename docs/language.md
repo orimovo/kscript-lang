@@ -4,9 +4,9 @@
 
 ## Working helper examples
 
-The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. A nonempty list literal of money, such as `[GBP1, GBP2]`, is inferred as `money[]`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
+The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `list<money>` value also supports `->total()`. A nonempty list literal of money, such as `[GBP1, GBP2]`, is inferred as `list<money>`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
 
-Use `text->utf8Bytes()` for an `int[]` of UTF-8 bytes. The 10,000-item limit counts bytes here, so `'é'->utf8Bytes()` uses two items. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
+Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. The 10,000-item limit counts bytes here, so `'é'->utf8Bytes()` uses two items. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
 
 Use `n->divFloor(divisor)` for exact integer division rounded towards negative infinity. For example, `(-7)->divFloor(3)` returns −3. Zero and signed overflow produce `KS_DIV_ZERO` and `KS_OVERFLOW` respectively. `n->modFloor(divisor)` is its remainder and takes the sign of the divisor, so `(-7)->modFloor(3)` returns 2. The `%` operator pairs with truncating division instead: `-7 % 3` is −1.
 
@@ -65,7 +65,7 @@ A dot reads a property. An arrow calls a method. The example prints `[Ann, Cy]`.
 
 ### Function values and callbacks
 
-A list's `filter`, `map` and `sortBy` take a function of one value. `filter` keeps the items for which it returns `true`. `sortBy` orders the items by the key it returns, with a stable sort. Add the `descending` option to reverse the order. Keys must be comparable with each other, or the call fails with `KS_TYPE`. A typed list such as `int[]` keeps its type through `filter` and `sortBy`.
+A list's `filter`, `map` and `sortBy` take a function of one value. `filter` keeps the items for which it returns `true`. `sortBy` orders the items by the key it returns, with a stable sort. Add the `descending` option to reverse the order. Keys must be comparable with each other, or the call fails with `KS_TYPE`. A typed list such as `list<int>` keeps its type through `filter` and `sortBy`.
 
 Pass the function in any of these forms.
 
@@ -249,7 +249,7 @@ The output is `done`, `21`, `done`, then `Invalid age`. Expression recovery uses
 
 ### Lists and generic functions
 
-`list<T>` is the list type: `list<int>`, `list<Book>`, `list<list<int>>`. The item is one type (no `|`, `?` or generics inside). `T[]` is the same type and is being retired. A list of a declared type checks every element at each boundary.
+`list<T>` is the list type: `list<int>`, `list<Book>`, `list<list<int>>`. The item is one type (no `|`, `?` or generics inside). `T[]` is `KS_RENAMED`; the editor offers the `list<T>` fix. A list of a declared type checks every element at each boundary.
 
 A function declares type variables after its name. A bound after `:` limits the type and lets the body use its fields.
 
@@ -473,7 +473,7 @@ A library names the model's fields with receiver-bound forms. They are a closed 
 
 | Form | Meaning |
 | --- | --- |
-| `Self`, `Self?`, `Self[]` | The model whose block value starts the chain. Results are checked data |
+| `Self`, `Self?`, `list<Self>` | The model whose block value starts the chain. Results are checked data |
 | `column: Self.Field` | One field word, `.title` or a bare `title`. A local binding wins over a bare word |
 | `values: Self` | Named arguments that are model fields, each checked against its field type. `null` means `IS NULL`. Lists are not supported yet |
 

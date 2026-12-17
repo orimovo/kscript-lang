@@ -383,7 +383,7 @@ echo pick(add: a, remove: b)"#,
 #[test]
 fn typed_list_and_union_parameters() {
     let s = Script::new(
-        r#"fn total(items: int[]): int => items->sum()
+        r#"fn total(items: list<int>): int => items->sum()
 fn show(value: int|string) => value->toString()
 echo total([1, 2, 3])
 echo show("four")
@@ -392,7 +392,7 @@ echo show(5)"#,
     assert_eq!(s.run(), "6\nfour\n5");
     s.write(
         "main.test.kscript",
-        r#"fn total(items: int[]): int => items->sum()
+        r#"fn total(items: list<int>): int => items->sum()
 echo total([1, "wrong"])"#,
     );
     s.fails("check", "KS_TYPE");
@@ -556,7 +556,7 @@ echo [1, 2]->map(double)
 let short = fn(s: string) => s->trim()
 echo ["a ", " b"]->map(short)
 echo [" c"]->map(->trim()->upper())
-let evens: int[] = [1, 2, 3, 4]->filter(fn(n: int) => n % 2 == 0)
+let evens: list<int> = [1, 2, 3, 4]->filter(fn(n: int) => n % 2 == 0)
 echo evens
 echo []->map(.x)
 "#;

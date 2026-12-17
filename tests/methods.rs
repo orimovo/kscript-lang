@@ -188,7 +188,7 @@ assert((-7)->divFloor(-3) == 2)
 let min = -9223372036854775807 - 1
 assert(min->divFloor(1) == min)
 assert(9223372036854775807->divFloor(min) == -1)
-let bytes: int[] = 'Aé猫🎵'->utf8Bytes()
+let bytes: list<int> = 'Aé猫🎵'->utf8Bytes()
 assert(bytes == [65,195,169,231,140,171,240,159,142,181])
 assert(bytes->utf8Text() == 'Aé猫🎵')
 assert([0]->utf8Text()->utf8Bytes() == [0])
@@ -283,12 +283,12 @@ fn signatures_and_caret_edits_follow_the_receiver_and_arity() {
     for (kind, partial, suffix, expected) in [
         ("int", "divF", "", json!(["divFloor()"])),
         ("string", "utf", "", json!(["utf8Bytes()"])),
-        ("int[]", "utf", "", json!(["utf8Text()"])),
+        ("list<int>", "utf", "", json!(["utf8Text()"])),
         ("string", "isN", "", json!(["isNumeric()"])),
         ("list", "replaceA", "", json!(["replaceAt()"])),
-        ("int[]", "win", "()", json!(["window"])),
-        ("money[]", "tot", "", json!(["total()"])),
-        ("int[]", "tot", "", json!([])),
+        ("list<int>", "win", "()", json!(["window"])),
+        ("list<money>", "tot", "", json!(["total()"])),
+        ("list<int>", "tot", "", json!([])),
         ("map", "ge", "", json!(["get()"])),
         ("map", "win", "", json!([])),
     ] {
@@ -668,7 +668,7 @@ fn durations_need_a_unit() {
     for source in [
         "let d: duration = 5",
         "fn wait(d: duration) => d\necho wait(5)",
-        "let d: duration[] = [5]",
+        "let d: list<duration> = [5]",
     ] {
         assert_eq!(code(source, "check"), "KS_TYPE", "{source}");
     }
@@ -808,7 +808,7 @@ fn text_and_number_are_not_type_names() {
         "let y: number = 1",
         "fn f(x: text) => x",
         "fn f(): number => 1.5",
-        "let z: text[] = []",
+        "let z: list<text> = []",
     ] {
         assert_eq!(code(source, "check"), "KS_TYPE", "{source}");
     }

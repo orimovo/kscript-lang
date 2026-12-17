@@ -290,7 +290,7 @@ fn conflicting_extensions_need_explicit_qualification() {
 fn dispatch_distinguishes_receiver_types_and_preserves_boolean_arguments() {
     let p = Project::new(
         "export fn tagged(self: bool, other: bool): bool => self and other
-         export fn worth(self: int[]): int => self.length",
+         export fn worth(self: list<int>): int => self.length",
     );
     p.write(
         "other.kscript",
@@ -303,7 +303,7 @@ fn dispatch_distinguishes_receiver_types_and_preserves_boolean_arguments() {
             "{imports}fn check(self: bool): bool => true->tagged(self)
              echo check(false)
              echo 2->tagged()
-             let xs: int[] = [1, 2]
+             let xs: list<int> = [1, 2]
              echo xs->worth()"
         ),
     );
@@ -312,8 +312,8 @@ fn dispatch_distinguishes_receiver_types_and_preserves_boolean_arguments() {
         ("echo 2->tag▏", json!(["tagged()"])),
         ("echo true->tagged(▏", json!(["other"])),
         ("echo 'str'->tag▏", json!([])),
-        ("fn f(xs: int[]) => xs->wo▏", json!(["worth()"])),
-        ("fn f(xs: string[]) => xs->wo▏", json!([])),
+        ("fn f(xs: list<int>) => xs->wo▏", json!(["worth()"])),
+        ("fn f(xs: list<string>) => xs->wo▏", json!([])),
     ] {
         assert_eq!(
             p.complete(&format!("{imports}{tail}"))["items"],

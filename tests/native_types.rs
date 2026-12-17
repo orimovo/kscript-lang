@@ -62,7 +62,7 @@ let id: uuid = ' {3F2A8C1E-9B7D-4C2A-8E1F-0A9B8C7D6E5F} '
 let raw = 'UrN:Uuid:3F2A8C1E9B7D4C2A8E1F0A9B8C7D6E5F'
 let copy = parse(raw)
 let key: Key = copy
-let ids: uuid[] = ['00000000000000000000000000000000', 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF']
+let ids: list<uuid> = ['00000000000000000000000000000000', 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF']
 let absent: uuid? = null
 assert(id === copy)
 assert(id == raw and raw == id and id !== raw)

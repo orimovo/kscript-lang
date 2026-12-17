@@ -86,7 +86,7 @@ echo grid[1].length
 }
 
 #[test]
-fn list_element_types_are_checked_like_the_array_spelling() {
+fn list_element_types_are_checked() {
     fails("let xs: list<int> = [\"a\"]", "KS_TYPE");
     fails("let xs: list<Missing> = []", "KS_TYPE");
 }
@@ -199,5 +199,31 @@ fn a_boundary_accepts_a_valid_list_of_declared_types() {
     parity(
         "interface Named { name: string }\nfn raw(x: any): any => x\nfn go(): string {\n    let xs: list<Named> = raw([{name: \"a\"}]) catch Type => return \"bad\"\n    return \"ok {xs.length}\"\n}\necho go()\n",
         "ok 1",
+    );
+}
+
+#[test]
+fn the_bracket_spelling_is_renamed_with_a_fix_for_the_whole_type() {
+    for (source, fix) in [
+        ("let xs: int[] = []", "list<int>"),
+        ("fn f(a: string[][]?) => a", "list<list<string>>"),
+        ("fn f(a: int|text[]) => a", "list<text>"),
+        ("interface A { m: lib.Type[] }", "list<lib.Type>"),
+    ] {
+        let error = fails(source, "KS_RENAMED");
+        assert_eq!(error["fix"], fix, "{source}");
+        let (start, end) = (
+            error["start"].as_u64().unwrap() as usize,
+            error["end"].as_u64().unwrap() as usize,
+        );
+        assert!(source[start..end].ends_with("[]"), "{source}");
+    }
+}
+
+#[test]
+fn list_types_work_inside_unions() {
+    parity(
+        "fn count(x: string|list<string>): int => 1\nfn maybe(x: int|list<int>?): int => 2\necho count(\"a\")\necho count([\"a\"])\necho maybe(null)\n",
+        "1\n1\n2",
     );
 }
