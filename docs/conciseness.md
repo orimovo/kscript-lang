@@ -67,7 +67,7 @@ The application source snapshot in the generated report has SHA-256 `1b0b8751e47
 
 The [original route](../examples/compatibility/framework/ping/original/routes.kscript) comes from the [basic routing guide](https://github.com/orimovo/kscript/blob/6e7ff4127702ed66397373fea0394cd889768e38/docs/http.md#basic-routing).
 
-```kscript
+```kscript fragment
 import KScript.Http
 
 Routes {
@@ -79,7 +79,7 @@ Routes {
 
 The first native handler received each request, checked its status, path and method and sent one of four replies. Those branches pushed it 293 characters past its 60-character allowance. The [current application](../examples/compatibility/framework/ping/native/main.kscript) delegates those decisions to the routes package. The short import alias and positional path keep the handler within budget.
 
-```kscript
+```kscript fragment
 import "kscript/routes" as api
 
 api {
@@ -93,7 +93,7 @@ The three runtimes returned `pong` on GET and an empty body on HEAD. POST return
 
 The [original API extract](../examples/compatibility/framework/health/original/api.kscript) imports both a [health controller](../examples/compatibility/framework/health/original/controllers/people.kscript) and [response middleware](../examples/compatibility/framework/health/original/middleware/security.kscript). Together they cost 347 characters. In the [native version](../examples/compatibility/framework/health/native/main.kscript), the HTTP adapter sets the two headers by default. The application still owns the route and JSON response.
 
-```kscript
+```kscript fragment
 let request = http.receive()
 let context = web.dispatch(routes, request)
 let reply = context->json('{"ok":true}')
@@ -106,7 +106,7 @@ The comparison checks the status, GET body, empty HEAD body, JSON content type, 
 
 The [integer-math caller](../examples/mathlib/main.kscript) preserves the original decimal output through 170!. Its [local package](../examples/mathlib/packages/integer-math/src/index.kscript) uses 1,006 characters over 58 lines versus 608 over 29 lines in the [original package](https://github.com/orimovo/kscript/blob/6e7ff4127702ed66397373fea0394cd889768e38/libraries/integer-math/index.kscript). That implementation is **165.5%** of the original. Counting caller and package together gives 1,417 versus 1,030 characters.
 
-```kscript
+```kscript fragment
 echo integers.factorial(20)
 echo integers.factorialText(21)
 echo integers.factorialText(170)

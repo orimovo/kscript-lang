@@ -149,7 +149,7 @@ None of these exists yet. A binding such as `let d: date = "2026-01-01"` fails w
 
 The following extended validator remains a design example.
 
-```kscript
+```kscript fragment
 type Username with [handle] {
     min: 3
     max: 20

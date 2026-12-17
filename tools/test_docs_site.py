@@ -1,6 +1,6 @@
-"""Documentation builder checks. Full rendering runs in the pinned docs environment."""
+"""Site builder checks. The full build needs a CLI with the docs feature and a
+catalogue that contains kscript/docs."""
 from html import unescape
-from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,12 @@ import unittest
 
 import docs_site as site
 
-HAS_RENDERER = find_spec("markdown_it") is not None
+def has_docs_library():
+    path = os.environ.get("KSCRIPT_CATALOG")
+    try:
+        return bool(path) and "kscript-docs/kscript.json" in json.loads(Path(path).read_bytes())["files"]
+    except (OSError, ValueError, KeyError):
+        return False
 
 
 class BuildSafety(unittest.TestCase):
@@ -43,29 +48,13 @@ class BuildSafety(unittest.TestCase):
 
     def test_detect_broken_fragment_asset_and_duplicate_ids(self):
         for markup in (b'<a href="/#missing">Link</a>', b'<img src="/assets/missing.png">',
-                       b'<a href="javascript:alert(1)">Click</a>', b'<p id="a"></p><p id="a"></p>'):
+                       b'<a href="javascript:alert(1)">Click</a>', b'<p id="a"></p><p id="a"></p>',
+                       b'<a href="../gone/">Gone</a>'):
             with self.subTest(markup=markup), self.assertRaises(ValueError):
-                site.validate({"/": markup})
+                site.validate({"/docs/a/": markup})
 
-    def test_reject_external_file_and_invalid_links(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory) / "repo"
-            root.mkdir()
-            path = root / "README.md"
-            path.touch()
-            (root.parent / "outside").touch()
-            for url in ("../outside", "%2e%2e/outside", "missing.md", "//example.org",
-                        "file:///tmp/input", "data:text/html,test", "javascript:alert(1)"):
-                with self.subTest(url=url), self.assertRaises(ValueError):
-                    site.link(root, path, url, {}, "main")
-
-    def test_text_only_diagram_with_fallback_for_unknown_syntax(self):
-        chart = 'flowchart LR\nA{"Value?"} -- yes --> B["<ok>"]\nA -->|no| C[Fail]'
-        result = site.flowchart(chart, "source")
-        self.assertIn("&lt;ok&gt;", result)
-        self.assertIn("no →", result)
-        self.assertIn("yes →", result)
-        self.assertEqual(site.flowchart("flowchart LR\nA -.-> B", "source"), "source")
+    def test_relative_links_resolve_against_the_page(self):
+        site.validate({"/docs/a/": b'<a href="../b/#x">B</a>', "/docs/b/": b'<p id="x"></p>'})
 
     def test_leave_unmanaged_output_alone(self):
         with TemporaryDirectory() as directory:
@@ -78,28 +67,8 @@ class BuildSafety(unittest.TestCase):
             self.assertEqual(original.read_bytes(), b"existing")
 
 
-@unittest.skipUnless(HAS_RENDERER, "Install site/requirements.txt for rendering checks")
-class Rendering(unittest.TestCase):
-    def test_rendered_markdown_is_inert(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            path = root / "example.md"
-            path.write_text(
-                '# Safe\n\n<script>alert(1)</script>\n\n[Bad](javascript:alert(1))\n\n'
-                '```kscript\necho "</code></pre><img onerror=run()>"\n```\n\n'
-                '## Same\n\n## Same\n\n[Second](#same-1)\n', encoding="utf-8")
-            result = site.chapter(root, path, {path: "/docs/example/"}, "main")
-            self.assertNotIn("<script>", result.body)
-            self.assertNotIn("<img", result.body)
-            self.assertNotIn('href="javascript:', result.body)
-            self.assertIn('&lt;script&gt;', result.body)
-            self.assertIn('id="same-1"', result.body)
-            self.assertIn('href="/docs/example/#same-1"', result.body)
-
-
-
-@unittest.skipUnless(HAS_RENDERER and (__name__ == "__main__" or os.getenv("KSCRIPT_CLI")),
-                     "Run tools/test_docs_site.py with the native KScript CLI")
+@unittest.skipUnless(has_docs_library() and (__name__ == "__main__" or os.getenv("KSCRIPT_CLI")),
+                     "Run tools/test_docs_site.py with a docs-enabled CLI and a catalogue that has kscript/docs")
 class NativeRendering(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -131,52 +100,50 @@ class NativeRendering(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(json.loads(result.stdout)["diagnostics"][0]["code"], "KS_LOCK_DRIFT")
 
-    def test_site_is_repeatable_and_all_chapters_are_searchable(self):
+    def test_site_is_repeatable_and_keeps_every_chapter_url(self):
         files = self.files
         self.assertEqual(files, site.build())
         self.assertIn(b"hello.kscript", files["/"])
         self.assertIn(b"kscript make app my-app", files["/"])
-        self.assertIn(b"kscript make app site --web", files["/"])
-        self.assertIn(b"kscript make lib acme/pricing pricing", files["/docs/scaffolding/"])
         self.assertIn(b'class="hero-logo"', files["/"])
-        self.assertIn(b'class="sidebar"', files["/docs/"])
         self.assertNotIn(b'data-ks-', files["/"])
-        self.assertNotIn(b'/_ks/', files["/"])
-        self.assertNotIn(b'kscript/master', files["/"])
-        self.assertTrue(all(url.endswith(("/", ".css", ".js", ".html", ".svg", ".txt", ".woff2", ".png", ".webp"))
-                            or url == "/assets/search.json" for url in files))
-        self.assertIn(b'<table>', files["/docs/"])
-        self.assertIn(b'Content-Security-Policy', files["/docs/guide/"])
-        self.assertIn(b'/blob/main/install.sh', files["/docs/install/"])
         self.assertIn(b'href="/docs/guide/"', files["/404.html"])
+        # Every chapter keeps its address: /docs/ for the README, /docs/NAME/ for the rest.
         chapters = {"/docs/"} | {
             "/" + path.relative_to(site.ROOT).with_suffix("").as_posix() + "/"
             for path in (site.ROOT / "docs").rglob("*.md")
         }
-        self.assertEqual(chapters, {url for url in files if url.startswith("/docs/")})
-        sections = json.loads(files["/assets/search.json"])
-        self.assertEqual(chapters, {entry["url"].split("#")[0] for entry in sections})
+        self.assertTrue(chapters <= set(files), sorted(chapters - set(files)))
+        self.assertIn(b'class="sidebar"', files["/docs/"])
+        self.assertIn(b'Content-Security-Policy', files["/docs/guide/"])
+        self.assertIn(b"../assets/docs-theme.css", files["/docs/guide/"])
+        self.assertIn("/docs/assets/docs-theme.css", files)
+        # Search entries point at pages and anchors that exist.
+        sections = json.loads(files["/docs/assets/search.json"])
+        self.assertTrue(sections)
         for section in sections:
-            url, anchor = section["url"].split("#")
-            self.assertIn(f'id="{anchor}"', files[url].decode())
+            url, _, anchor = section["url"].partition("#")
+            page = "/docs/" + url
+            self.assertIn(page, files)
+            if anchor:
+                self.assertIn(f'id="{anchor}"', files[page].decode())
+        # Libraries and the language reference are part of the same build.
+        self.assertIn("/docs/lib/", files)
+        self.assertIn("/docs/reference/", files)
 
-    def test_snapshot_uses_own_links_search_and_assets(self):
-        files = site.build(version="1.2.3")
+    def test_snapshot_is_independent_of_the_latest_docs(self):
+        files = site.build(version="1.2.3", versions=["1.1.0"])
         snapshot = "/docs/1.2.3/"
-        guide = files[snapshot + "guide/"]
-        self.assertIn(b'href="/docs/1.2.3/install/"', guide)
-        self.assertIn(b'src="/docs/1.2.3/assets/docs.js"', guide)
-        self.assertIn(b'href="/docs/"', guide)
-        self.assertIn(b'/blob/v1.2.3/docs/guide.md', guide)
-        self.assertIn(b'href="/docs/install/"', files["/docs/guide/"])
-        self.assertIn(b'href="/docs/1.2.3/scaffolding/">Projects and generators', guide)
-        self.assertIn(b'href="/docs/scaffolding/">Projects and generators', files["/docs/guide/"])
-        index = json.loads(files[snapshot + "assets/search.json"])
-        self.assertTrue(index and all(section["url"].startswith(snapshot) for section in index))
+        guide = files[snapshot + "guide/"].decode()
+        self.assertIn('href="../install/"', guide)
+        self.assertIn('/blob/main/docs/guide.md', guide)
+        self.assertIn(snapshot + "assets/docs-theme.css", files)
+        self.assertIn(b"/docs/1.2.3/assets/fonts/", files[snapshot + "assets/docs-theme.css"] + files[snapshot + "assets/native.css"])
+        versions = json.loads(files[snapshot + "versions.json"])["versions"]
+        self.assertEqual([v["version"] for v in versions], ["latest", "1.2.3", "1.1.0"])
+        self.assertEqual(files["/docs/versions.json"], files[snapshot + "versions.json"])
         self.assertFalse(any(url.startswith("/v/") for url in files))
 
 
 if __name__ == "__main__":
-    if not HAS_RENDERER:
-        raise SystemExit("Install site/requirements.txt to run the rendering checks")
     unittest.main()

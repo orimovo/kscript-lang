@@ -77,7 +77,7 @@ jobs:
         run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug
       - env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test agents --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test package_authority --test service_workers --test cli --test typed_blocks --test block_editor --test handler_params
+        run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test agents --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test package_authority --test service_workers --test cli --test typed_blocks --test block_editor --test handler_params --test docs --test docs_drift
       - run: cargo test --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json

@@ -38,7 +38,7 @@ An input of `Jo & <friends>` renders as `Jo &amp; &lt;friends&gt;`. Use trusted 
 
 With the development CLI and matching catalogue, create a disposable project with `kscript make app ping --api`. In `ping/main.kscript`, replace the generated entry with this example.
 
-```kscript
+```kscript fragment
 import "kscript/routes" as routes
 
 routes {
@@ -56,7 +56,7 @@ Handlers run only after selection and a successful guard. Keep work inside the h
 
 With routes 0.1.2 and middleware 0.1.0-rc.2, use [library-defined blocks](language.md#library-defined-contracts) to share a prefix and guard. These sample decisions stand in for checks the application makes for the current request.
 
-```kscript
+```kscript fragment
 import "kscript/middleware" as gate
 import "kscript/routes" as routes
 
@@ -96,7 +96,7 @@ In the application directory beside `math/`, save this as `kscript.json`.
 
 Save this as `main.kscript`.
 
-```kscript
+```kscript fragment
 import "acme/math" as math
 echo math.double(21)
 ```
@@ -118,7 +118,7 @@ The `--why` query requires an intact lock even if you omit `--locked`. It walks 
 
 The host-enabled developer build can check a new adapter without a compiler release. For example, create a package with `kscript make lib acme/config config`. In `config/src/index.kscript`, export just the operation your application needs.
 
-```kscript
+```kscript fragment
 export fn greeting(): string => hostRead("welcome.txt")
 ```
 
@@ -130,7 +130,7 @@ Give the application this `kscript.json`. A library cannot add permissions to it
 
 Import it in `main.kscript`.
 
-```kscript
+```kscript fragment
 import "acme/config" as config
 echo config.greeting()
 ```
@@ -300,7 +300,7 @@ Each simple command uses one self-contained export. Imports, executable hooks an
 
 A direct import can offer a method using a required, typed first parameter named `self`. With `export fn doubled(self: int): int => self * 2` in `math.kscript`, the following compiles to a normal call.
 
-```kscript
+```kscript fragment
 import "./math.kscript" as math
 echo 21->doubled()
 ```
@@ -394,7 +394,7 @@ Execution requires a matching lock, an exact trusted executable via `--exec` and
 
 A named run environment can also carry its deployment. See [blocks.kscript](../examples/deploy/blocks.kscript).
 
-```kscript
+```kscript fragment
 environment staging(extends: production) {
     run(port: 8081)
     deploy(to: docker(image: worker()))

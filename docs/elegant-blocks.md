@@ -109,7 +109,7 @@ environment test(extends: local) {
 
 **Prototyped (experiment), in `kscript/run` 0.4.0.** The design changed: `mailpit` is already an exported constant, so a `mailpit(...)` provider function would collide with it. `Provider[]` lists are also unsupported (R9). The step keeps one name and takes one provider:
 
-```kscript
+```kscript fragment
 environment mail(extends: local) {
     provide(mailpit, image: pin())
     check(path: "/up", every: 30s, timeout: 5s)
@@ -130,7 +130,7 @@ environment mail(extends: local) {
 
 **Prototyped (experiment).** The compiler picks `handleText` or `handle` from each handler's static result. `kscript/routes` 0.3.0-rc.1 sets `V = web.Response`:
 
-```kscript
+```kscript fragment
 routes {
     get("/ping") { return "pong" }
     get("/books/:id", show)
@@ -153,7 +153,7 @@ fn show(ctx: routes.Context): web.Response => ctx->json(books.find(id)->encode()
 
 **Prototyped (experiment).** Rules are in [typed handler parameters](language.md#typed-handler-parameters).
 
-```kscript
+```kscript fragment
 fn show(ctx: routes.Context, id: int): string => "book " + id->toString()
 fn tagged(ctx: routes.Context, tag: slug, page: int = 1): string { … }
 ```
@@ -172,7 +172,7 @@ fn tagged(ctx: routes.Context, tag: slug, page: int = 1): string { … }
 
 ### F5 · Lazy guards
 
-```kscript
+```kscript fragment
 fn signedIn(ctx: routes.Context): bool => auth.authenticate(ctx.request)->isSignedIn()
 
 routes {
@@ -195,7 +195,7 @@ routes {
 
 ### F6 · Catchable typed boundary
 
-```kscript
+```kscript fragment
 interface NewBook { title: Title, pages: Pages }
 
 fn create(ctx: web.Context): web.Response {
@@ -222,7 +222,7 @@ fn create(ctx: web.Context): web.Response {
 
 **Prototyped (experiment).** See [block-declared types](language.md#block-declared-types).
 
-```kscript
+```kscript fragment
 import "kscript/orm" as model
 
 model Book(table: "books") {
@@ -250,7 +250,7 @@ fn encode(book: Book): string => json.encode(book)
 
 ### F8 · Field words and record-typed named arguments
 
-```kscript
+```kscript fragment
 let recent = Book->where(.owner == user)->sortBy(.id, descending)->take(10)->rows()
 Book->where(id: id)->update(days: plan)
 ```
@@ -347,7 +347,7 @@ With C, at run time the library receives ordinary data: a map of checked values,
 
 ### F11 · Query SQL on hover
 
-```kscript
+```kscript fragment
 let recent = Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()
 // hover on ->rows(): SELECT * FROM books WHERE owner = ? ORDER BY id DESC LIMIT ?
 ```
@@ -369,7 +369,7 @@ let recent = Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()
 
 **Prototype.** A library opts in with a single-quoted string constant per verb. Single quotes keep `{…}` literal.
 
-```kscript
+```kscript fragment
 export fn where(self: Query, match: map): Query => ...
 export const whereSql: string = 'WHERE {match}'
 export fn sortBy(self: Query, column: string, descending: bool = false): Query => ...
@@ -398,7 +398,7 @@ export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
 
 **Experiment, prototyped.** You chose option A with bare-word names. The compiler pass is `modules/index.rs`, the `url` lowering is `compiler/index.rs`, and the library side is `kscript/routes` 0.1.3. See [named children](language.md#named-children-and-a-program-index) for the rules. Not yet done: group name prefixes, a `kscript describe` listing, and indexes for more than one entry.
 
-```kscript
+```kscript fragment
 routes {
     get("/books/:id", show)->name(bookPage)
     group("/admin") { get("/books", manage)->name(adminBooks) }
@@ -544,7 +544,7 @@ Livewire keeps public properties in a signed client snapshot, maps `wire:click` 
 
 **Prototype (A), `kscript/live` 0.1.0-rc.7.**
 
-```kscript
+```kscript fragment
 fn rename(input: live.Input, label: Label): live.Component {
     let row: Counter = input.state
     return ui(store.rename(row, label))
@@ -579,7 +579,7 @@ fn counter(ctx: routes.Context, id: CounterId): web.Response {
 
 **Prototype (A).** A handler or guard parameter whose type is a [block-declared model](language.md#block-declared-types) binds through the model library:
 
-```kscript
+```kscript fragment
 import "kscript/orm" as model
 model Book(table: "books") { id: int, owner: string, title: Title }
 
@@ -611,7 +611,7 @@ Laravel has Gates (closures by ability name), Policies (a class per model with `
 
 **Prototype (A).**
 
-```kscript
+```kscript fragment
 import "kscript/policy" as policy
 
 fn canEdit(ctx: routes.Context, book: Book): bool => book.owner == currentUser(ctx).id

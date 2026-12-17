@@ -1,7 +1,6 @@
-"""Build the native documentation web root from repository Markdown."""
+"""Build the static web root: the home and error pages from the locked KScript
+site, and the documentation from `kscript docs --export`."""
 import argparse
-from dataclasses import dataclass
-from html import escape
 from html.parser import HTMLParser
 import json
 import os
@@ -11,19 +10,12 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = "https://github.com/orimovo/kscript-lang"
-GROUPS = {
-    "Get started": {"": "Overview", "install": "Install KScript", "guide": "Your first application",
-                    "scaffolding": "Projects and generators"},
-    "Language and tools": {"language": "Language and calls", "native-types": "Native types",
-                           "packages": "Packages and web", "security": "Security", "llm": "Editors and agents"},
-    "Project": {"status": "Development status", "compiler": "Compiler and platforms",
-                "roadmap": "Roadmap", "ci-cd": "CI/CD"},
-    "Performance": {"performance": "Measurement guide"},
-}
+# Site files the documentation links to. They are copied beside each docs tree
+# so an archived version keeps the styles and fonts it was released with.
+THEME = ("docs-theme.css", "native.css", "favicon.svg", "LICENSE.txt")
 
 
 def read(path):
@@ -37,145 +29,6 @@ def checked_file(root, path):
     if not resolved.is_relative_to(root) or not resolved.is_file():
         raise ValueError(f"Missing or outside the repository: {path}")
     return resolved
-
-
-def link(root, path, url, routes, ref):
-    parts = urlsplit(url)
-    if parts.scheme in ("https", "http") and parts.hostname:
-        return url
-    if parts.scheme or parts.netloc or url.startswith("/") or "\\" in url or parts.query:
-        raise ValueError(f"{path}: invalid link {url}")
-    target = checked_file(root, path.parent / unquote(parts.path) if parts.path else path)
-    destination = routes.get(target) or f"{REPO}/blob/{ref}/{quote(target.relative_to(root).as_posix())}"
-    return destination + ("#" + parts.fragment if parts.fragment else "")
-
-
-SYNTAX = re.compile(
-    r'(?P<str>"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\')|(?P<com>//[^\n]*)|'
-    r'(?P<kw>\b(?:echo|let|var|const|type|with|fn|if|else|for|in|return|true|false|null|import)\b)|'
-    r'(?P<num>\b(?:[A-Z]{3})?[0-9]+(?:\.[0-9]+)?\b)|(?P<cmd>\b\w+(?=\())'
-)
-
-
-def example(code, language):
-    # Only trusted token class names enter the markup. The source is always text.
-    body = escape(code)
-    if language == "kscript":
-        body = SYNTAX.sub(lambda m: f'<span class="hl-{m.lastgroup}">{m[0]}</span>', escape(code, quote=False))
-    name = {"sh": "Shell", "kscript": "KScript", "powershell": "PowerShell"}.get(language, language)
-    return (f'<div class="code"><div class="code-bar"><span class="code-lang">{escape(name or "Text")}</span>'
-            '<span class="code-actions"><button type="button" class="link copy" title="Copy to the clipboard">'
-            'Copy</button></span></div>'
-            f'<pre tabindex="0"><code>{body.rstrip(chr(10))}</code></pre></div>')
-
-
-# Present the chapters' simple Mermaid flowcharts as responsive decision lists.
-# Keep the complete source available, including any future unsupported syntax.
-NODE = r'(\w+)(?:\[([^\]]+)\]|\{([^}]+)\})?'
-EDGE = re.compile(NODE + r'\s+(?:-- (\w+) )?-->(?:\|(\w+)\|)?\s+' + NODE)
-
-
-def flowchart(code, source):
-    lines = code.strip().splitlines()
-    if not lines or lines[0] not in ("flowchart LR", "flowchart TD"):
-        return source
-    labels, steps = {}, {}
-    for line in lines[1:]:
-        match = EDGE.fullmatch(line.strip())
-        if not match:
-            return source
-        start, a, b, condition, alternative, end, c, d = match.groups()
-        for key, label in ((start, a or b), (end, c or d)):
-            if label:
-                labels[key] = escape(label.strip('"'))
-        steps.setdefault(start, []).append((condition or alternative or "", end))
-    rows = []
-    for start, outcomes in steps.items():
-        choices = "".join(f'<dd><b>{condition} →</b> {labels.get(end, end)}</dd>'
-                          for condition, end in outcomes)
-        rows.append(f'<div><dt>{labels.get(start, start)}</dt>{choices}</div>')
-    return ('<div class="flow"><dl>' + "".join(rows) + '</dl>'
-            '<details><summary>Diagram source</summary>' + source + '</details></div>')
-
-
-def fence(tokens, index, options, env):
-    token = tokens[index]
-    source = example(token.content, token.info.strip())
-    return flowchart(token.content, source) if token.info.strip() == "mermaid" else source
-
-
-@dataclass
-class Chapter:
-    title: str
-    url: str
-    source: str
-    body: str
-    sections: list
-
-
-def chapter(root, path, routes, ref):
-    from markdown_it import MarkdownIt
-
-    text = read(path)
-    if path == root / "README.md":
-        # The GitHub header contains remote badges and duplicate navigation.
-        body = text.partition("\n---\n")[2]
-        if not body:
-            raise ValueError(f"{path}: separate the GitHub header from the introductory text")
-        text = "# Getting started\n\n" + body
-    md = MarkdownIt("commonmark", {"html": False}).enable("table")
-    md.renderer.rules["fence"] = fence
-    tokens = md.parse(text)
-    ids, sections = set(), []
-    for index, token in enumerate(tokens):
-        if token.type in ("th_open", "td_open"):
-            align = token.attrs.pop("style", "")
-            if align in ("text-align:right", "text-align:center"):
-                token.attrSet("class", align.split(":")[1])
-        if token.type == "inline":
-            for child in token.children:
-                if child.type == "link_open":
-                    child.attrSet("href", link(root, path, child.attrGet("href"), routes, ref))
-                if child.type == "image":
-                    raise ValueError(f"{path}: use the site's reviewed local assets")
-            content = "".join(t.content for t in token.children)
-            if index and tokens[index - 1].type == "heading_open":
-                heading = tokens[index - 1]
-                slug = re.sub(r"[^\w -]", "", content.lower()).replace(" ", "-") or "section"
-                anchor, suffix = slug, 0
-                while anchor in ids:
-                    suffix += 1
-                    anchor = f"{slug}-{suffix}"
-                ids.add(anchor)
-                heading.attrSet("id", anchor)
-                sections.append(dict(heading=content, url=routes[path] + "#" + anchor, text="", level=heading.tag))
-            elif sections:
-                sections[-1]["text"] += content + " "
-        elif token.type in ("fence", "code_block") and sections:
-            sections[-1]["text"] += token.content + " "
-    if not sections or sections[0]["level"] != "h1" or any(s["level"] == "h1" for s in sections[1:]):
-        raise ValueError(f"{path}: expected one top-level heading")
-    body = md.renderer.render(tokens, md.options, {})
-    body = body.replace("<table>", '<div class="table"><table>').replace("</table>", "</table></div>")
-    source = f"{REPO}/blob/{ref}/{quote(path.relative_to(root).as_posix())}"
-    return Chapter(sections[0]["heading"], routes[path], source, body, sections)
-
-
-def grouped(chapters):
-    groups = {group: labels.copy() for group, labels in GROUPS.items()}
-    for key in sorted(chapters, reverse=True):
-        if key.startswith("performance-"):
-            groups["Performance"][key] = "Report · " + key.removeprefix("performance-")
-        elif not any(key in labels for labels in groups.values()):
-            groups.setdefault("More guides", {})[key] = chapters[key].title
-    return groups
-
-
-def row(*columns):
-    # The contents are data, never interpolated into a KScript source file.
-    if any("\n" in column or "\t" in column or "\r" in column for column in columns):
-        raise ValueError("Unexpected control character in heading or page path")
-    return "\t".join(columns)
 
 
 def stage(root, project):
@@ -213,46 +66,8 @@ def refresh_lock(root):
         shutil.copyfile(project / "kscript.lock", root / "site/kscript.lock")
 
 
-def render_pages(root, files, chapters, version, assets):
-    with TemporaryDirectory() as temp:
-        project = Path(temp).resolve()
-        cli = stage(root, project)
-        source, output = project / "input", project / "output"
-        source.mkdir()
-        output.mkdir()
-        (source / "edition.txt").write_bytes((version or "Preview").encode())
-        (source / "assets.txt").write_bytes(assets.encode())
-        pages, entries = [], []
-        for group, items in grouped(chapters).items():
-            for key, label in items.items():
-                page = chapters[key]
-                index = len(pages)
-                (source / f"{index}.html").write_bytes(page.body.encode())
-                headings = [
-                    row("l" + section["level"][1], "#" + section["url"].split("#")[1], section["heading"])
-                    for section in page.sections if section["level"] in ("h2", "h3")
-                ]
-                (source / f"{index}.tsv").write_bytes("\n".join(headings).encode())
-                pages.append(row(page.url, group, label, page.title, page.source))
-                entries.append(page.url)
-        (source / "pages.tsv").write_bytes("\n".join(pages).encode())
-        result = subprocess.run(
-            [cli, "run", "main.kscript", "--read", "input", "--write", "output", "--locked"],
-            cwd=project, capture_output=True, text=True, timeout=90,
-        )
-        if result.returncode:
-            raise ValueError(f"KScript site failed: {result.stdout} {result.stderr}")
-        for index, url in enumerate(entries):
-            files[url] = (output / f"{index}.html").read_bytes()
-        if not version:
-            files["/"] = (output / "index.html").read_bytes()
-            files["/404.html"] = (output / "404.html").read_bytes()
-
-
-def render(files, root, version=None):
-    docs = f"/docs/{version}/" if version else "/docs/"
-    assets = (docs if version else "/") + "assets/"
-    ref = f"v{version}" if version else "main"
+def site_assets(root, files, assets, version):
+    """The shared site files, served at /assets/."""
     directory = root / "site/assets"
     for path in sorted(directory.rglob("*")):
         if path.is_symlink() or path.name.startswith("."):
@@ -262,30 +77,79 @@ def render(files, root, version=None):
         if path.suffix not in {".css", ".js", ".svg", ".txt", ".woff2", ".png", ".webp"}:
             raise ValueError(f"Unexpected site asset: {path}")
         name = path.relative_to(directory).as_posix()
-        if version and name.startswith(("art/", "badge/", "site.", "orimovo.")):
-            continue
         data = checked_file(root, path).read_bytes()
         if version and path.suffix == ".css":
             data = data.replace(b"/assets/fonts/", (assets + "fonts/").encode())
         files[assets + name] = data
 
-    paths = {"": root / "README.md"}
-    for path in sorted((root / "docs").rglob("*.md")):
-        key = path.relative_to(root / "docs").with_suffix("").as_posix()
-        if (not re.fullmatch(r"[a-z][a-z0-9.-]*(?:/[a-z][a-z0-9.-]*)*", key)
-                or key.split("/")[0] in ("latest", "assets")):
-            raise ValueError(f"Unsafe or reserved chapter path: {key}")
-        checked_file(root, path)
-        paths[key] = path
-    routes = {path: docs + (key + "/" if key else "") for key, path in paths.items()}
-    chapters = {key: chapter(root, path, routes, ref) for key, path in paths.items()}
-    render_pages(root, files, chapters, version, assets)
-    search = [
-        dict(section, title=chapters[key].title, label=label)
-        for items in grouped(chapters).values() for key, label in items.items()
-        for section in chapters[key].sections
-    ]
-    files[assets + "search.json"] = json.dumps(search, ensure_ascii=False, separators=(",", ":")).encode()
+
+def docs_tree(root, files, version, versions):
+    """Run `kscript docs --export` and add its pages under /docs/ or /docs/X.Y.Z/."""
+    docs = f"/docs/{version}/" if version else "/docs/"
+    assets = docs + "assets/"
+    cli = Path(os.environ.get("KSCRIPT_CLI", root / "target/debug/kscript")).resolve()
+    with TemporaryDirectory() as temp:
+        temp = Path(temp).resolve()
+        overlay = temp / "files"
+        for name in sorted(p.relative_to(root / "site/assets").as_posix() for p in (root / "site/assets/fonts").rglob("*") if p.is_file()) + list(THEME):
+            source = checked_file(root, root / "site/assets" / name)
+            target = overlay / "assets" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = source.read_bytes()
+            if version and name.endswith(".css"):
+                data = data.replace(b"/assets/fonts/", (assets + "fonts/").encode())
+            target.write_bytes(data)
+        config = json.loads((root / "site/docs.json").read_text(encoding="utf-8"))
+        config["files"] = "files"
+        # Local paths are relative to the documentation root, /docs/ or /docs/X.Y.Z/.
+        config["stylesheet"] = ["/assets/docs-theme.css", "/assets/native.css"]
+        config["versions"] = "/versions.json"
+        (temp / "docs.json").write_text(json.dumps(config), encoding="utf-8")
+        out = temp / "out"
+        env = dict(os.environ, KSCRIPT_HOME=str(temp / "home"))
+        result = subprocess.run([cli, "docs", "--export", out, "--config", temp / "docs.json", "--env", "dev", "--json"],
+                                cwd=temp, capture_output=True, text=True, timeout=120, env=env)
+        if result.returncode:
+            raise ValueError(f"kscript docs failed: {result.stdout} {result.stderr}")
+        for path in sorted(out.rglob("*")):
+            if path.is_symlink():
+                raise ValueError(f"Unexpected link in the export: {path}")
+            if not path.is_file():
+                continue
+            relative = path.relative_to(out).as_posix()
+            url = docs + ("" if relative == "index.html" else relative.removesuffix("index.html"))
+            files[url] = path.read_bytes()
+    # Each tree has its own copy, so the picker works from any archived release.
+    files[docs + "versions.json"] = json.dumps(
+        {"versions": [{"version": "latest", "url": "/docs/"}] + [{"version": v, "url": f"/docs/{v}/"} for v in versions]},
+        separators=(",", ":")).encode()
+
+
+def home_pages(root, files):
+    """The homepage and error page, from the locked site graph."""
+    with TemporaryDirectory() as temp:
+        project = Path(temp).resolve()
+        cli = stage(root, project)
+        source, output = project / "input", project / "output"
+        source.mkdir()
+        output.mkdir()
+        (source / ".keep").write_bytes(b"")
+        result = subprocess.run(
+            [cli, "run", "main.kscript", "--read", "input", "--write", "output", "--locked"],
+            cwd=project, capture_output=True, text=True, timeout=90,
+        )
+        if result.returncode:
+            raise ValueError(f"KScript site failed: {result.stdout} {result.stderr}")
+        files["/"] = (output / "index.html").read_bytes()
+        files["/404.html"] = (output / "404.html").read_bytes()
+
+
+def render(files, root, version=None, versions=()):
+    if not version:
+        site_assets(root, files, "/assets/", None)
+    docs_tree(root, files, version, versions)
+    if not version:
+        home_pages(root, files)
 
 
 class Links(HTMLParser):
@@ -318,19 +182,22 @@ def validate(files):
             parts = urlsplit(target)
             if parts.scheme in ("https", "http") and parts.hostname:
                 continue
-            dest = parts.path or url
-            if parts.scheme or parts.netloc or dest not in files or (
+            if parts.scheme or parts.netloc:
+                raise ValueError(f"{url}: broken link {target}")
+            dest = urlsplit(urljoin(url, target)).path if parts.path else url
+            if dest not in files or (
                     parts.fragment and (dest not in pages or unquote(parts.fragment) not in pages[dest].ids)):
                 raise ValueError(f"{url}: broken link {target}")
 
 
-def build(root=ROOT, version=None):
+def build(root=ROOT, version=None, versions=()):
     if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Expected a numeric X.Y.Z version")
     files = {}
-    render(files, root)
+    known = sorted({*versions, *([version] if version else [])}, key=lambda v: tuple(map(int, v.split("."))), reverse=True)
+    render(files, root, versions=known)
     if version:
-        render(files, root, version)
+        render(files, root, version, known)
     validate(files)
     return files
 
@@ -371,13 +238,16 @@ def write(files, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Also stage a release snapshot at /docs/X.Y.Z/")
+    parser.add_argument("--versions-file", help="The previous /docs/versions.json, to keep earlier releases in the picker")
     parser.add_argument("--refresh-lock", action="store_true", help="Update the reviewed site graph before building")
     args = parser.parse_args()
     try:
         if args.refresh_lock:
             refresh_lock(ROOT)
-        write(build(version=args.version), ROOT / "target")
-    except ModuleNotFoundError:
-        sys.exit("Install the pinned dependencies from site/requirements.txt first")
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        earlier = []
+        if args.versions_file:
+            earlier = [item["version"] for item in json.loads(Path(args.versions_file).read_text())["versions"]
+                       if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])]
+        write(build(version=args.version, versions=earlier), ROOT / "target")
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

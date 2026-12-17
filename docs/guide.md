@@ -32,7 +32,7 @@ export fn total(price: money, seats: Seats, period: Period): money {
 
 Replace the contents of `main.kscript` with the following program.
 
-```kscript
+```kscript fragment
 import "./pricing.kscript" as pricing
 
 let buyer: email = "Joan@Example.COM"
@@ -59,7 +59,7 @@ Review dependency changes before regenerating a lock. Commit the source files, m
 
 Save this as `pricing.test.kscript` in the project root.
 
-```kscript
+```kscript fragment
 import "./pricing.kscript" as pricing
 
 fn testAnnualPrice() {

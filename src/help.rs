@@ -38,6 +38,7 @@ Developer tools
 Inspect
   context     Show the CLI version, environment and linked tools
   describe    List language features or describe a program
+  docs        Serve or export the offline guide and reference
   explain     Show functions, types and instruction counts
   complete    List completions at a UTF-8 byte offset
   bytecode    Show compiled instructions
@@ -213,7 +214,28 @@ Generators never install dependencies or grant permissions."#
         "context" => {
             "kscript context [--env NAME]\n\nInspect available commands and tool libraries."
         }
+        #[cfg(feature = "docs")]
+        "describe" => {
+            "kscript describe [FILE | kscript/NAME]\n\nOmit FILE for the language catalogue. Name an installed library for its exports."
+        }
+        #[cfg(not(feature = "docs"))]
         "describe" => "kscript describe [FILE]\n\nOmit FILE for the language catalogue.",
+        #[cfg(feature = "docs")]
+        "docs" => {
+            r#"kscript docs [--port N]
+  kscript docs --export DIR [--config FILE] [--published] [--hide LIST]
+                            [--versions URL] [--stylesheet URL]
+  kscript docs --quickstart
+  kscript docs --print [chapter | kscript/NAME]
+  kscript docs --reference
+
+Serve the offline guide, the reference and the installed library pages on
+127.0.0.1. The default port is 4180. Use --export for a static copy in a
+new or empty directory, --quickstart for a compact guide, --print for one
+page as text and --reference for the generated reference as JSON. Site
+options come from --config or their own flags. Each LIST entry names a page,
+a folder of pages, playground or edit-links."#
+        }
         "explain" => "kscript explain FILE [--locked]",
         "complete" => "kscript complete FILE BYTE_OFFSET\n\nUse a zero-based UTF-8 byte offset.",
         "bench" => {
@@ -295,4 +317,19 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         print!("{text}");
     }
     Ok(true)
+}
+
+/// Command names with their one-line summaries, read from the overview.
+#[cfg(feature = "docs")]
+pub(crate) fn summaries() -> Vec<(&'static str, &'static str)> {
+    OVERVIEW
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("  ")?;
+            let (name, summary) = rest.split_once("  ")?;
+            let summary = summary.trim();
+            (!name.contains(' ') && !name.starts_with('-') && !summary.is_empty())
+                .then_some((name, summary))
+        })
+        .collect()
 }

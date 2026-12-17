@@ -96,7 +96,8 @@ def verify_profile(stage, production):
             or tools["kscript/debug"]["linked"] is not dev
             or tools["kscript/mcp"]["linked"] is not dev
             or tools["kscript/lsp"]["linked"] is not dev
-            or tools["kscript/fmt"]["dispatch"] is not dev):
+            or tools["kscript/fmt"]["dispatch"] is not dev
+            or ("docs" in info["commands"]) is not dev):
         raise ValueError("Unexpected KScript build profile")
     if dev:
         run(CLI, "--verify-libraries")

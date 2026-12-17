@@ -132,7 +132,7 @@ impl Catalogue {
     }
 
     /// The verified `catalog/N.M` tag when this build requires signatures.
-    #[cfg(feature = "ide")]
+    #[cfg(any(feature = "ide", feature = "docs"))]
     pub(crate) fn signed(&self) -> Option<&str> {
         self.1.as_deref()
     }
@@ -142,6 +142,30 @@ impl Catalogue {
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or_else(invalid)
+    }
+
+    /// Every `kscript/*` library manifest in the catalogue, sorted.
+    #[cfg(feature = "docs")]
+    pub(crate) fn library_names(&self) -> Result<Vec<String>> {
+        let files = self.0["files"].as_object().ok_or_else(invalid)?;
+        let mut names = Vec::new();
+        for key in files.keys() {
+            if let Some(slug) = key
+                .strip_prefix("kscript-")
+                .and_then(|k| k.strip_suffix("/kscript.json"))
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                })
+                && let Ok((raw, _)) = self.package(&format!("kscript/{slug}"))
+                && serde_json::from_str::<Value>(raw).is_ok_and(|m| m["kind"] == "library")
+            {
+                names.push(format!("kscript/{slug}"));
+            }
+        }
+        names.sort();
+        Ok(names)
     }
 
     #[cfg(any(feature = "lsp", feature = "mcp"))]
