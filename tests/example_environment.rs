@@ -99,7 +99,8 @@ fn an_example_runs_against_its_own_package_and_the_dependencies_its_source_impor
 
 #[test]
 fn an_example_can_import_a_declared_dependency_itself() {
-    let source = "@example {\n    import \"acme/base\" as base\n    assert(base.one() + lib.two() == 3)\n}";
+    let source =
+        "@example {\n    import \"acme/base\" as base\n    assert(base.one() + lib.two() == 3)\n}";
     let out = project(source).examples("lib");
     assert_eq!(out["result"]["passed"], 1, "{out}");
 }
@@ -113,7 +114,8 @@ fn an_example_can_import_its_own_package_by_name() {
 
 #[test]
 fn a_package_the_library_does_not_declare_stays_denied_even_if_the_project_lists_it() {
-    let source = "@example {\n    import \"acme/other\" as other\n    assert(other.three() == 3)\n}";
+    let source =
+        "@example {\n    import \"acme/other\" as other\n    assert(other.three() == 3)\n}";
     let out = project(source).examples("lib");
     assert_eq!(out["result"]["failed"], 1, "{out}");
     assert_eq!(failure(&out), "KS_IMPORT", "{out}");
@@ -152,9 +154,17 @@ fn a_dependency_of_a_dependency_resolves_and_nothing_sideways_does() {
         env,
         &[
             ("base", library("acme/base", ""), BASE),
-            ("mid", library("acme/mid", r#""acme/base":{"shared":true}"#), mid),
+            (
+                "mid",
+                library("acme/mid", r#""acme/base":{"shared":true}"#),
+                mid,
+            ),
             ("other", library("acme/other", ""), OTHER),
-            ("lib", library("acme/lib", r#""acme/mid":{"shared":true}"#), lib),
+            (
+                "lib",
+                library("acme/lib", r#""acme/mid":{"shared":true}"#),
+                lib,
+            ),
         ],
     );
     let out = project.examples("lib");
