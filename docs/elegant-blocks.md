@@ -64,7 +64,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
-| F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
+| F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment, prototyped | compiler | R4, R9 in part |
 | F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
 | F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
@@ -201,12 +201,14 @@ let book: NewBook = ctx->fields() catch Type as err => return ctx->invalid(err)
 
 ### F7 · Block-declared types
 
+**Prototyped (experiment).** See [block-declared types](language.md#block-declared-types).
+
 ```kscript
 import "kscript/orm" as model
 
 model Book(table: "books") {
     id: int,
-    owner: string,
+    owner: string?,
     title: Title,
     pages: Pages,
     days: int = 0
@@ -217,12 +219,14 @@ fn encode(book: Book): string => json.encode(book)
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change at the call site. The library opts in with `field(self: S, name: string, type: FieldType): S`, where `FieldType` is a compiler-supplied descriptor holding `name`, `nullable`, `refinement` and `default`. The named block then also declares an interface `Book` and an enum `Book.Field` |
-| Maps onto | The [library-defined contract](language.md#library-defined-contracts) `field` hook and named blocks. `Book.Field` reuses [contextual enum members](language.md#contextual-enum-members), so `id` and `title` become bare words wherever a `Book.Field` is expected |
-| Editor | `Book` appears in type completion, hover and go-to-definition, which points at the block |
-| Security | The descriptor is data. The library never sees source code or executes field types |
-| Experiment | Compiler branch with the local [model example](../examples/blocks/main.kscript), then `kscript/orm` |
-| Acceptance | `let b: Book = {...}` is checked. `Book.Field.title` exists. A field type that is not a type reports `KS_TYPE` at the field. A duplicate field still fails |
+| Grammar | A typed field may add `= literal`. A type annotation may name `alias.Book.Field`. The library opts in with `field(self: S, name: string, type: FieldType): S`. It exports `FieldType` as `{name, nullable, refinement, default}`, and the compiler fills one per field. The design said "compiler-supplied". A library-declared interface keeps the core free of a built-in record and gives the same checks |
+| Lowering | [`block_types`](../src/modules.rs) runs beside `link_builders`. A top-level block with a capitalised name adds `interface Book` and `enum Book.Field` after the block statement. The existing declaration, refinement and boundary checks then apply unchanged. `export model Book` exports both |
+| Editor | Type completion, hover and go-to-definition use the same lowering. Definition points at the name in the block header. `kscript describe` lists both types |
+| Security | The descriptor is data built from type names and checked literals. The library never sees source or executes field types. Defaults reuse the exported-constant check, so calls, interpolation and collections are refused. Locks, grants and host access are unchanged |
+| Limits | Records require every field, as other interfaces do. The default is library data, not a record default. `models.Book.Field.title` is not an expression yet. Lowercase or function-local blocks declare no type |
+| Evidence | [Block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs) on the VM and standalone. The [LSP test](../tests/lsp.rs) covers hover and definition. `kscript/orm` gains the block in kscript-libraries (paired draft PR) |
+| Acceptance | `let b: Book = {...}` is checked statically and at dynamic boundaries (`KS_FIELD`). `Book.Field.title` exists. A field type that is not a type reports `KS_TYPE` at the field. A duplicate field still fails with `KS_DUPLICATE` |
+| Next | F8 uses `Book.Field` for column words. F10 `createTable(Book)` can read the descriptors, including defaults |
 
 ### F8 · Field words and record-typed named arguments
 
