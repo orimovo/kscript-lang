@@ -10,7 +10,7 @@ import docs_translate as tr
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="description" content="Learn the language">
 <title>Install KScript</title><style>p{color:red}</style></head>
-<body><nav><a href="../">Overview</a> <button title="Open the menu">Menu</button></nav>
+<body><header class="top"><nav><a href="../">Overview</a> <button title="Open the menu">Menu</button></nav></header>
 <main><h1 id="a">Install <code>kscript</code></h1><p>Run <code>kscript --version</code> and read the <a href="../x/">guide</a>.</p>
 <div class="code-bar"><span class="code-lang">Shell</span></div><pre><code>kscript make app</code></pre>
 <ul><li>First item<li>Second item</ul><p>42</p></main><script>var words = "ignore me";</script></body></html>
@@ -77,7 +77,7 @@ class Apply(Tree):
         out = self.root / "out"
         report = self.root / "missing.json"
         code = dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", langs,
-                        "--output", str(out), "--report", str(report), *extra])
+                        "--output", str(out), "--report", str(report), "--min-coverage", "0", *extra])
         return code, out, report
 
     def test_translated_pieces_replace_english_and_the_rest_falls_back_with_a_report(self):
@@ -149,6 +149,57 @@ class Apply(Tree):
         self.assertEqual(dp.serialize(dp.parse(page)), page)
 
 
+class Menu(Tree):
+    def tree(self, *extra, langs="fr,de", entries=None):
+        out = self.root / "out"
+        for lang in langs.split(","):
+            self.locales(lang, {dp.key(lang, "html", "Install KScript"): "T " + lang, **(entries or {})})
+        report = self.root / "m.json"
+        code = dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", langs, "--output", str(out),
+                        "--report", str(report), *extra])
+        return code, out
+
+    def test_menu_links_are_relative_to_each_page_in_every_tree_and_list_only_offered_languages(self):
+        code, out = self.tree("--min-coverage", "0", "--english")
+        self.assertEqual(code, 0)
+        deep = (out / "fr/guide/errors/index.html").read_text(encoding="utf-8")
+        self.assertEqual(deep.count('class="lang-menu"'), 1)
+        for expected in ('href="../../../guide/errors/" hreflang="en"', 'href="../../../de/guide/errors/" hreflang="de"',
+                         'href="../../../fr/guide/errors/" hreflang="fr" lang="fr" data-lang="fr" aria-current="true"'):
+            self.assertIn(expected, deep)
+        top = (out / "index.html").read_text(encoding="utf-8")
+        self.assertIn('href="./" hreflang="en" lang="en" data-lang="en" aria-current="true"', top)
+        self.assertIn('href="fr/" hreflang="fr"', top)
+        self.assertIn('<script src="../../assets/docs-menu.js" defer></script></body>', deep)
+        self.assertIn('<script src="assets/docs-menu.js" defer></script></body>', top)
+        self.assertEqual(deep.count("docs-menu.js"), 1)
+        english_deep = (out / "guide/errors/index.html").read_text(encoding="utf-8")
+        self.assertIn('href="../../fr/guide/errors/" hreflang="fr"', english_deep)
+        self.assertEqual(dp.serialize(dp.parse(english_deep)), english_deep)
+        # The menu is never a piece to translate.
+        self.assertFalse([s for _, s in dp.collect(out) if "Español" in s or "Deutsch" in s or "Français" in s])
+
+    def test_a_mostly_untranslated_language_is_not_offered_and_has_no_tree(self):
+        _, out = self.tree("--english", "--min-coverage", "0.5", langs="fr,de")
+        self.assertFalse((out / "fr").exists())
+        self.assertFalse((out / "de").exists())
+        self.assertNotIn("hreflang=\"fr\"", (out / "index.html").read_text(encoding="utf-8"))
+        # Everything translated: offered.
+        paragraph_keys = {}
+        for (kind, source) in dp.collect(self.docs):
+            for lang in ("fr", "de"):
+                paragraph_keys[(lang, kind, source)] = "x"
+        for lang in ("fr", "de"):
+            self.locales(lang, {dp.key(lang, kind, source): source for (lg, kind, source) in paragraph_keys if lg == lang})
+        shutil_out = self.root / "out2"
+        rc = dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", "fr", "--output", str(shutil_out), "--english"])
+        self.assertEqual(rc, 0)
+
+    def test_unknown_languages_and_english_are_refused(self):
+        for lang in ("xx", "en", "../x"):
+            self.assertEqual(dp.main(["apply", str(self.docs), "--locales", str(self.root), "--langs", lang, "--output", str(self.root / "o")]), 2)
+
+
 class Poisoned(Tree):
     """Locale files can come from an earlier run, so apply checks each value again."""
 
@@ -165,7 +216,7 @@ class Poisoned(Tree):
         tr.write_locale(self.root / "locales", "fr", "shared", evil)
         out = self.root / "out"
         report = self.root / "m.json"
-        self.assertEqual(dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", "fr", "--output", str(out), "--report", str(report)]), 0)
+        self.assertEqual(dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", "fr", "--output", str(out), "--report", str(report), "--min-coverage", "0"]), 0)
         page = (out / "fr/guide/errors/index.html").read_text(encoding="utf-8")
         for bad in ("onerror", "<script>fetch", "onmouseover", "<b>KScript</b>", "Apprendre <script>"):
             self.assertNotIn(bad, page)

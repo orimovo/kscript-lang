@@ -1665,7 +1665,10 @@ impl<'a> Parser<'a> {
                 // element-first form `T[]` internally.
                 self.join();
                 let at = self.peek();
-                let item = self.ty()?;
+                self.enter()?;
+                let item = self.ty();
+                self.depth -= 1;
+                let item = item?;
                 if item.contains('|') || item.contains('?') || item.contains('<') {
                     return Err(at.error("Expected one plain element type"));
                 }

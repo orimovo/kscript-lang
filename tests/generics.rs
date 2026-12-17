@@ -227,3 +227,18 @@ fn list_types_work_inside_unions() {
         "1\n1\n2",
     );
 }
+
+#[test]
+fn deeply_nested_list_types_are_a_syntax_error_not_a_crash() {
+    let source = format!(
+        "let xs: {}int{} = []",
+        "list<".repeat(10_000),
+        ">".repeat(10_000)
+    );
+    let script = Script::new(&source);
+    let out = script.invoke("check", &[], 3);
+    assert!(
+        out["code"].as_str().is_some_and(|c| c.starts_with("KS_")),
+        "{out}"
+    );
+}
