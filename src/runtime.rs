@@ -162,6 +162,26 @@ pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
         value.coerce(expected)
     }
 }
+/// The `Parse` instruction. A record a model library bound is checked against
+/// its declaration: one that breaks a refinement, enum or native text type
+/// answers as null, so the reject hook runs. A wrong shape or type stays
+/// fatal, because that is a defect in the library.
+pub fn parse_op(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
+    if let (Val::Map(_), Some(id)) = (&value, crate::refinement::rule_id(ty)) {
+        return match rules[id].check(value, false, false, rules) {
+            Err(code)
+                if matches!(
+                    code.as_str(),
+                    "KS_REFINEMENT" | "KS_ENUM" | "KS_EMAIL" | "KS_UUID"
+                ) =>
+            {
+                Ok(Val::Null)
+            }
+            other => other,
+        };
+    }
+    Ok(parse(value, ty, rules))
+}
 /// Convert handler parameter text to its declared type. Unlike a cast,
 /// absent or invalid text yields null so the block's reject hook answers.
 #[inline(never)]
