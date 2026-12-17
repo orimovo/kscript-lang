@@ -40,6 +40,8 @@ pub enum Op {
     RangeEnd(usize, usize, usize),
     Cast(usize),
     CastChoice(usize),
+    /// Convert handler parameter text, yielding null when invalid.
+    Parse(usize),
     Handle(usize),
     Refine(usize, bool, bool),
     /// Check a typed binding inside an attached `catch`. A value failure is
@@ -403,6 +405,7 @@ impl Program {
                     Err(failure) => raise!(failure, "KS_TYPE"),
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
+                Parse(k) => runtime::parse(pop!(), &strings[k], &self.rules),
                 Cast(k) => {
                     let val = pop!();
                     let ty = &strings[k];

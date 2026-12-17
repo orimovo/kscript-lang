@@ -61,7 +61,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F1 | Named builders accept children | experiment, prototyped | compiler lowering | R7 |
 | F2 | One-provider `provide`, inline `image:`, duration intervals | experiment, prototyped | library | R8 |
 | F3 | Handler result by static type (`handleText` / `handle`) | experiment, prototyped | compiler hook | R1 |
-| F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
+| F4 | Typed handler parameters from a `param` hook | experiment, prototyped | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment, prototyped | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment, prototyped | compiler | R4, R9 in part |
@@ -148,19 +148,24 @@ fn show(ctx: routes.Context): web.Response => ctx->json(books.find(id)->encode()
 
 ### F4 · Typed handler parameters
 
+**Prototyped (experiment).** Rules are in [typed handler parameters](language.md#typed-handler-parameters).
+
 ```kscript
-fn show(ctx: routes.Context, id: int): web.Response { … }
-fn tagged(ctx: routes.Context, tag: slug, page: int = 1): web.Response { … }
+fn show(ctx: routes.Context, id: int): string => "book " + id->toString()
+fn tagged(ctx: routes.Context, tag: slug, page: int = 1): string { … }
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change. A new optional hook `param(self: S, name: string): string?`. After `ctx`, each handler parameter is filled by `param(name)` and converted with the existing [native type](native-types.md) parsing |
-| Failure | A missing or invalid value calls a hook `reject(self: S, name: string): R`. Routes answers 404 for a path parameter and 422 for input. The handler never runs |
-| Editor | Completion offers parameter names that occur in the path literal. A handler parameter absent from every path that uses it warns (`KS_ROUTE_PARAM`, proposed) |
-| Security | Conversion uses the same checks and limits as typed boundaries. A refinement such as `slug` rejects traversal before the handler runs |
-| Experiment | Compiler branch. Route `fullstack` `/api/books/:id` through a routes block |
-| Acceptance | `/api/books/7` binds `7`. `/api/books/x` answers 404 without running the handler. `/api/books/99999999999999999999` answers 404 rather than `KS_OVERFLOW` |
+| Grammar | No change. Optional hooks `param(self: S, name: string): string?` and `reject(self: S, name: string): R`. Each named-handler parameter after `ctx` is filled by `param(name)` and converted to its declared type |
+| Conversion | One new instruction, `Parse`, shared by the VM and standalone. It yields `null` instead of failing, so overflow and malformed text reject. Refinements run the same rule check as a typed boundary |
+| Failure | Absent required or invalid text calls `reject`. `kscript/routes` answers 404 for a path parameter and 422 for query input. The handler never runs |
+| Editor | Completion in a handler's parameter list offers the `:name` segments of every route naming it, including group prefixes. `kscript check` warns `KS_ROUTE_PARAM` only for a **required** parameter that no path names. Defaulted and nullable parameters usually come from the query. Both need the `lsp` feature (developer builds). Production `check` and `complete` omit them to stay under the 2,000,000-byte budget |
+| Security | Conversion uses the typed-boundary checks and the 1 MiB text limit. `slug` rejects `../etc` before the handler. Hooks bind only from the directly imported block library. No grant or host change |
+| Compatibility | Inline bodies, parameterless handlers and `ctx.params` are unchanged. A library without `param` keeps the old behaviour |
+| Limits | Record and list parameters report `KS_TYPE` (they need F6). Only named handler references bind, not inline bodies. Hook binding with F3's `handleText` is independent: `reject` must return the `handle` result |
+| Evidence | [handler parameter tests](../tests/handler_params.rs) cover VM and standalone parity, 6 invalid hook or type cases with spans, the warning and completion. `kscript/routes` 0.2.0-rc.1 adds a `params` HTTP fixture on the locked VM and standalone |
+| Next | Port `fullstack` `/api/books/:id` once the catalogue pins `kscript/routes` 0.2.0-rc.1 |
 
 ### F5 · Lazy guards
 

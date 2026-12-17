@@ -2353,6 +2353,38 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
+    pub(super) fn default_argument(
+        &mut self,
+        owner: usize,
+        p: &crate::syntax::Param,
+        d: &Expr,
+    ) -> Result<()> {
+        // The declaration was checked in its own file. Instructions
+        // inserted here belong to the caller's whole call expression.
+        // Lower a checked enum member as text so a caller's local
+        // with the same name cannot shadow the defining enum.
+        if let Some(entry) = self.cx.exported_constant(owner, d) {
+            let kind = self.emit_constant(entry);
+            return self.cast(&kind, &self.cx.resolve(owner, &p.ty), None);
+        }
+        let member;
+        let d = if let E::Property(_, name, _, _) | E::Name(name) = &d.kind {
+            member = Expr {
+                kind: E::Str(name.clone()),
+                start: d.start,
+                end: d.end,
+            };
+            &member
+        } else {
+            d
+        };
+        // A plain fence in the default cannot bind a caller's import.
+        let caller = std::mem::replace(&mut self.module, owner);
+        let t = self.expression(d)?;
+        self.cast(&t, &self.cx.resolve(owner, &p.ty), Some(d))?;
+        self.module = caller;
+        Ok(())
+    }
     fn bind_call(
         &mut self,
         owner: usize,
@@ -2534,32 +2566,7 @@ impl Compiler<'_, '_> {
                 continue;
             }
             if let Some(d) = &p.default {
-                // The declaration was checked in its own file. Instructions
-                // inserted here belong to the caller's whole call expression.
-                // Lower a checked enum member as text so a caller's local
-                // with the same name cannot shadow the defining enum.
-                if let Some(entry) = self.cx.exported_constant(owner, d) {
-                    let kind = self.emit_constant(entry);
-                    self.cast(&kind, &self.cx.resolve(owner, &p.ty), None)?;
-                    layout.push(i);
-                    continue;
-                }
-                let member;
-                let d = if let E::Property(_, name, _, _) | E::Name(name) = &d.kind {
-                    member = Expr {
-                        kind: E::Str(name.clone()),
-                        start: d.start,
-                        end: d.end,
-                    };
-                    &member
-                } else {
-                    d
-                };
-                // A plain fence in the default cannot bind a caller's import.
-                let caller = std::mem::replace(&mut self.module, owner);
-                let t = self.expression(d)?;
-                self.cast(&t, &self.cx.resolve(owner, &p.ty), Some(d))?;
-                self.module = caller;
+                self.default_argument(owner, p, d)?;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err("KS_MISSING", self.at, &format!("Missing {}", p.name)));

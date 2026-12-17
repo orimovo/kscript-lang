@@ -453,6 +453,7 @@ For a block returning an exported interface `S`, the library controls the availa
 | `modifyUse(self: S, guard: Guard): S` | Allow `->use(guard)` on a leaf. Apply modifiers in order before testing for a match. |
 | `guardUse(self: S, allowed: bool, …options): S` | Make `->use(check, …)` on a leaf and `use: check` on a group lazy guards. The application calls `check(context(self))` only once `matches(self)` holds and passes the decision. Group labels such as `failure:` bind to the preceding guard. Requires `matches` and `context`. A library cannot export both `modifyUse` and `guardUse` |
 | `context(self: S): Context` | Supply an argument to the selected handler when it accepts a context. |
+| `param(self: S, name: string): string?` and `reject(self: S, name: string): R` | Fill each named handler parameter after the context by name, then convert the text to the declared type. See [typed handler parameters](#typed-handler-parameters). |
 
 **Guards stay in the application.** A guard hook never receives the function, so the library needs no delegation that the guard uses. Group guards run outermost first, then leaf modifiers in order. The first rejection skips later guards and the handler. Passing a precomputed `bool` reports `KS_ARGUMENT`. A non-`bool` result reports `KS_TYPE` at run time. A group parameter with a guard's label or option name reports `KS_SIGNATURE`, and a repeated guard label reports `KS_DUPLICATE`. A generic library `apply(f)` still needs every function value's delegations (see [function values](#function-values-and-callbacks)).
 
@@ -474,6 +475,32 @@ export policy HasAnswer {
 Import the file as `policies` and use `policies.HasAnswer()` to construct a fresh value. With a direct import of `kscript/policy`, call `rule->allowed(request)` for a boolean. See [grouped routes](packages.md#grouped-routes) for passing a policy to a route.
 
 A selection block can pass a function as the last argument to a child, such as `get("/", home)`. The compiler checks the function's result against the library's `handle` parameter. Inline bodies and named handlers follow the same first-match rules. See [text routes](packages.md#text-routes) and the [contract tests](../tests/typed_blocks.rs).
+
+#### Typed handler parameters
+
+**Experiment ([F4](elegant-blocks.md#f4--typed-handler-parameters)).** When the library exports `param` and `reject`, a named handler can declare typed parameters after its context.
+
+```kscript
+fn show(ctx: routes.Context, id: int): string => "book " + id->toString()
+fn tagged(ctx: routes.Context, tag: slug, page: int = 1, note: string?): string { … }
+
+routes {
+    get("/books/:id", show)
+    get("/tags/:tag", tagged)
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Source | `param(self, name)` returns the text for each parameter. `kscript/routes` reads the path segment, then the query |
+| Types | `int`, `float`, `bool`, `string`, every text-compatible [native type](native-types.md) and refinements of `int`, `string` or `handle`. Integers are canonical decimal text in 64-bit range, so `+7` and `007` reject. Booleans are `true` or `false`. Other types report `KS_TYPE` at the handler reference |
+| Absent | A default applies. A nullable or optional parameter receives `null`. A required parameter rejects |
+| Invalid | Text that fails conversion or a refinement rejects, even for a nullable parameter. It never raises `KS_TYPE` or `KS_OVERFLOW` |
+| Reject | `reject(self, name)` answers in place of `handle`, outside any `fail` guard. The handler does not run, and a rejected value never reaches `fail`. `kscript/routes` answers 404 for a path parameter and 422 otherwise |
+| Signatures | `param` must return `string?`. `reject` takes `name: string` and returns the `handle` result. Otherwise `KS_SIGNATURE` at the handler reference |
+| Editor | In a handler's parameter list, completion offers the `:name` segments of every route that names it, including enclosing group prefixes. `kscript check` warns `KS_ROUTE_PARAM` for a required parameter that no such path names. Both ship in developer builds only, to keep the production CLI within its size budget |
+
+Only declared functions bind parameters. A local `fn` value with extra parameters fails to compile. Any parameter a path does not name can come from the query, including a defaulted one, so never use a defaulted parameter as an authorisation switch. Inline bodies and a library without `param` behave as before, so `ctx.params["id"]` keeps working. See the [handler parameter tests](../tests/handler_params.rs).
 
 ### Block-declared types
 

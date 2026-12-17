@@ -33,7 +33,16 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
     scope_hook(block, child)
         && !matches!(
             child.name.as_str(),
-            "block" | "matches" | "finish" | "handle" | "handleText" | "context" | "field" | "fail"
+            "block"
+                | "matches"
+                | "finish"
+                | "handle"
+                | "handleText"
+                | "context"
+                | "field"
+                | "fail"
+                | "param"
+                | "reject"
         )
         && ![
             "leave", "modify", "guard", "optional", "required", "matches",
@@ -906,7 +915,7 @@ impl Compiler<'_, '_> {
 
     fn handler_reference(
         &mut self,
-        c: &Contract,
+        c: &mut Contract,
         target: &Expr,
         value: &str,
         s: Selection,
@@ -915,26 +924,38 @@ impl Compiler<'_, '_> {
         let first = self.live;
         let mut args = vec![];
         self.scopes.push(HashMap::new());
-        let parameterless = match &target.kind {
+        // The handler's own module and parameters, when the compiler can
+        // see a declared function. A local function value never takes
+        // typed parameters. Unknown names fail later at the call.
+        let mut parameterless = false;
+        let signature = match &target.kind {
             E::Name(name) => {
                 if let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
                     if b.kind != "#lambda" {
                         return Err(err("KS_CALL", self.at, "Expected a handler function"));
                     }
-                    self.local_lambda(b.slot)?.function.params.is_empty()
+                    let slot = b.slot;
+                    parameterless = self.local_lambda(slot)?.function.params.is_empty();
+                    None
                 } else {
                     self.cx.names[self.module]
                         .get(name.as_str())
-                        .is_some_and(|id| self.cx.functions[id - 1].1.params.is_empty())
+                        .map(|id| (self.module, &self.cx.functions[id - 1].1.params))
                 }
             }
-            E::Property(alias, name, false, _) => {
-                matches!(&alias.kind, E::Name(n) if self.cx.modules[self.module].imports.get(n)
-                    .and_then(|owner| self.cx.names[*owner].get(name.as_str()))
-                    .is_some_and(|id| self.cx.functions[id-1].1.params.is_empty()))
-            }
-            _ => false,
+            E::Property(alias, name, false, _) => match &alias.kind {
+                E::Name(n) => self.cx.modules[self.module]
+                    .imports
+                    .get(n)
+                    .and_then(|owner| {
+                        let id = self.cx.names[*owner].get(name.as_str())?;
+                        Some((*owner, &self.cx.functions[id - 1].1.params))
+                    }),
+                _ => None,
+            },
+            _ => None,
         };
+        parameterless |= signature.is_some_and(|(_, p)| p.is_empty());
         if !parameterless && self.exported(c.owner, "context") {
             let id = self.fixed_hook(c, "context", 1)?;
             self.emit(Op::Load(s.slot));
@@ -956,6 +977,13 @@ impl Compiler<'_, '_> {
                 },
             });
         }
+        if let Some((owner, params)) = signature
+            && params.len() > args.len()
+            && self.exported(c.owner, "param")
+        {
+            let rest = &params[args.len()..];
+            self.handler_params(c, target, owner, rest, &mut args, s, first)?;
+        }
         let actual = self.call(target, &args)?;
         let hook = if s.text.is_some() && self.is_text(&actual) {
             Hook::Text
@@ -976,6 +1004,100 @@ impl Compiler<'_, '_> {
     fn is_text(&self, actual: &str) -> bool {
         let base = self.cx.underlying(actual);
         !actual.ends_with('?') && (base == "string" || super::text_native(&base))
+    }
+
+    // Fill each handler parameter after the context from the param hook.
+    // Text converts to the declared type. An absent required value or a
+    // failed conversion jumps to the reject hook and the handler never runs.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn handler_params(
+        &mut self,
+        c: &mut Contract,
+        target: &Expr,
+        owner: usize,
+        rest: &[crate::syntax::Param],
+        args: &mut Vec<Arg>,
+        s: Selection,
+        first: usize,
+    ) -> Result<()> {
+        let hook = self.fixed_hook(c, "param", 2)?;
+        let reject = self.fixed_hook(c, "reject", 2)?;
+        let [param, reject_fn] = [hook, reject].map(|id| self.cx.functions[id - 1].1);
+        let text = |f: &Function| self.cx.resolve(c.owner, &f.params[1].ty) == "string";
+        if !text(param)
+            || !text(reject_fn)
+            || self.cx.resolve(c.owner, param.result.as_deref().unwrap()) != "string?"
+            || reject_fn.result != self.cx.functions[s.hit - 1].1.result
+        {
+            return Err(err("KS_SIGNATURE", self.at, "Invalid block hook"));
+        }
+        for p in rest {
+            let ty = self.cx.resolve(owner, &p.ty);
+            let base = ty.trim_end_matches('?');
+            let kind = rule_id(base).map_or(base, |id| self.cx.program.rules[id].base);
+            if p.group.is_some()
+                || !(matches!(kind, "int" | "float" | "bool" | "string") || text_native(kind))
+            {
+                return Err(err("KS_TYPE", self.at, "Expected a text type"));
+            }
+            let nullable = p.optional && p.default.is_none() || ty.ends_with('?');
+            let hidden = format!("#{}", p.name);
+            let slot = self.declare(
+                &hidden,
+                if nullable {
+                    format!("{base}?")
+                } else {
+                    ty.clone()
+                },
+                false,
+            )?;
+            self.emit(Op::Load(s.slot));
+            let key = self.key(&p.name);
+            self.emit(Op::String(key));
+            self.emit(Op::Call(hook, s.two));
+            let present = self.emit(Op::KeepValue(0));
+            let mut absent = None;
+            if let Some(d) = &p.default {
+                self.default_argument(owner, p, d)?;
+            } else if nullable {
+                self.emit(Op::Null);
+            } else {
+                absent = Some(self.emit(Op::Jump(0)));
+            }
+            let stored = self.emit(Op::Jump(0));
+            self.patch(present);
+            let key = self.key(base);
+            self.emit(Op::Parse(key));
+            let valid = self.emit(Op::KeepValue(0));
+            // An absent required value and invalid text answer through
+            // reject, outside the failure guard. The handler never runs.
+            if let Some(absent) = absent {
+                self.patch(absent);
+            }
+            if s.fail.is_some() {
+                self.emit(Op::Unguard);
+            }
+            self.clear_from(first);
+            let key = self.key(&p.name);
+            self.emit(Op::String(key));
+            self.emit(Op::Call(reject, s.two));
+            c.exits.push(self.emit(Op::Jump(0)));
+            self.patch(valid);
+            self.patch(stored);
+            self.emit(Op::Store(slot));
+            args.push(Arg {
+                label: Some(p.name.clone()),
+                start: target.start,
+                end: target.end,
+                value: Expr {
+                    kind: E::Name(hidden),
+                    start: target.start,
+                    end: target.end,
+                },
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
