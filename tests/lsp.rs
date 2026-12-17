@@ -1093,7 +1093,12 @@ routes {
             c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":links_uri,"version":2},"contentChanges":[{"text":edited}]}}));
             c.read();
             let items = c.request("textDocument/completion", point(&links_uri, 1, 47));
-            let labels: Vec<_> = items["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
+            let labels: Vec<_> = items["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|i| i["label"].as_str())
+                .collect();
             assert!(labels.contains(&"bookPage"), "{items}");
             assert!(!labels.contains(&"unnamed"), "{items}");
             let missing = links.replace("bookPage, id: id", "bookPage");

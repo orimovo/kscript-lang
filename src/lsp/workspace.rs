@@ -374,7 +374,12 @@ impl Server {
     /// naming a route (F12). Link the entry's graph so program-wide data is
     /// filled, then present this module in the entry's place. Only
     /// completion reads it; checks and edits keep the original identities.
-    pub(super) fn imported_graph(&self, uri: &str, source: &str, tree: &[Stmt]) -> Option<Vec<Module>> {
+    pub(super) fn imported_graph(
+        &self,
+        uri: &str,
+        source: &str,
+        tree: &[Stmt],
+    ) -> Option<Vec<Module>> {
         let file = self.workspace.files.get(uri)?;
         if file.owner != uri || file.entry == uri {
             return None;

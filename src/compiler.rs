@@ -17,9 +17,9 @@ mod closures;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
+mod index;
 mod iteration;
 mod scoped;
-mod index;
 use exceptions::Exit;
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
