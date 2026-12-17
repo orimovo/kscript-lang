@@ -868,7 +868,14 @@ impl<'a> Context<'a> {
             }
             let receiver = function.params.first().is_some_and(|p| p.name == "self");
             let self_type = |t: &str, at: Span| {
-                if receiver && queries::self_form(t) {
+                if receiver && queries::header_form(t) {
+                    Ok(if t.ends_with('?') {
+                        "string?"
+                    } else {
+                        "string"
+                    }
+                    .into())
+                } else if receiver && queries::self_form(t) {
                     Ok(String::new())
                 } else {
                     self.checked_type(owner, t, at)
@@ -2814,7 +2821,13 @@ impl Compiler<'_, '_> {
         // A plain fence in the default cannot bind a caller's import.
         let caller = std::mem::replace(&mut self.module, owner);
         let t = self.expression(d)?;
-        self.cast(&t, &self.cx.resolve(owner, &p.ty), Some(d))?;
+        // A header-list default is `null`: the word type is a string inside.
+        let ty = if queries::header_form(&p.ty) {
+            "string?".to_owned()
+        } else {
+            self.cx.resolve(owner, &p.ty)
+        };
+        self.cast(&t, &ty, Some(d))?;
         self.module = caller;
         Ok(())
     }
@@ -2975,6 +2988,8 @@ impl Compiler<'_, '_> {
                 let expected = self.bound_type(owner, model, &expected)?;
                 let word = if p.ty.starts_with("Self.Field") {
                     self.field_word(&arg.value, &expected)?
+                } else if queries::header_form(&p.ty) {
+                    self.header_word(&arg.value, &expected)?
                 } else {
                     None
                 };
