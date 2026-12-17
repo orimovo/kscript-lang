@@ -24,6 +24,8 @@ mod entry;
 mod frontend;
 mod gc;
 mod help;
+#[cfg(feature = "docs")]
+mod highlight;
 mod host;
 #[cfg(feature = "fast-build")]
 mod image;

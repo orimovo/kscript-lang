@@ -445,6 +445,27 @@ fn title(text: &str) -> String {
         .map_or_else(String::new, |(_, t)| t)
 }
 
+/// Token runs for every `kscript` block the pages will show, from the grammar
+/// the renderer exports. A library without `grammar` shows plain code.
+fn colours(graph: &[modules::Module], site: &Value) -> Value {
+    let Ok(export) = Handler::compile_graph(graph, "grammar") else {
+        return json!({});
+    };
+    let Some(grammar) = export
+        .call(vec![])
+        .ok()
+        .and_then(|v| stdio::to_json(&v).ok())
+    else {
+        return json!({});
+    };
+    let mut blocks = Vec::new();
+    for chapter in docs_guide::CHAPTERS {
+        blocks.extend(crate::highlight::kscript_blocks(&chapter.body()));
+    }
+    crate::highlight::examples_in(&site["libraries"], &mut blocks);
+    crate::highlight::highlight(&grammar, blocks)
+}
+
 impl Site {
     /// Render every route once. Routes, files and sizes are checked here.
     pub(crate) fn render(options: &Options, only: Option<&str>) -> Result<Self> {
@@ -482,6 +503,7 @@ impl Site {
             "hidden": [],
         });
         let fail = |code: String| crate::failure(&code);
+        site["highlight"] = colours(&graph, &site);
         let value =
             |site: &Value| stdio::from_json(site.clone()).map_err(|code| crate::failure(&code));
         let listed =
