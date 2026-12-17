@@ -2246,7 +2246,40 @@ impl<'a> Parser<'a> {
             if self.text().starts_with('@') {
                 return Err(self.attribute_error("Block fields take /// docs, not attributes"));
             }
-            let mut child = if typed && self.text() == "fn" {
+            let mut child = if typed && self.text().starts_with("```") {
+                // A fenced view (F14 B): `html` text the compiler checks. The
+                // child keeps the text and the byte offset where it starts.
+                let token = self.peek();
+                let value = self.expr(0)?;
+                let E::Fence { label, body, .. } = value.kind else {
+                    return Err(token.error("Expected an html view"));
+                };
+                if label != "html" {
+                    return Err(token.error("Expected an html view"));
+                }
+                let from = token.start + 3 + token.text[3..].find('\n').map_or(0, |n| n + 1);
+                let mut child = Child::new(label, start, self.end());
+                let source = |kind, text: &str| Expr {
+                    kind,
+                    start: from,
+                    end: from + text.len(),
+                };
+                child.args = vec![
+                    Arg {
+                        label: Some("offset".into()),
+                        start: from,
+                        end: from,
+                        value: source(E::Int(from as i64), ""),
+                    },
+                    Arg {
+                        label: Some("source".into()),
+                        start: from,
+                        end: from + body.len(),
+                        value: source(E::Str(body.clone()), &body),
+                    },
+                ];
+                child
+            } else if typed && self.text() == "fn" {
                 let method_start = self.tokens[self.at + 1].start;
                 let method = self.function()?;
                 let mut child = Child::new(method.name.clone(), method_start, self.end());

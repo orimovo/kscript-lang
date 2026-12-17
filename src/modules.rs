@@ -1984,6 +1984,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         let imports = &module.imports;
         let mut lifted = vec![];
         let mut unknown = None;
+        let mut views: Vec<(usize, String)> = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
             // The block names a model, so it binds nothing of its own.
             // A block with a method the library names is a classic block and
@@ -2095,6 +2096,9 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         unknown = Some((at, span, "KS_FIELD", "Unknown component field"));
                     }
                 }
+                if children.iter().any(|c| c.name == "html") {
+                    views.push((at, name.to_string()));
+                }
                 for declared in lower_component(name, children, &methods, stmt.start, stmt.end) {
                     lifted.push((at, declared));
                 }
@@ -2119,6 +2123,37 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
             }
         }
+        // The checked view becomes the library's `view(self, source, refs)` hook.
+        for (at, block) in &views {
+            let at = *at;
+            // The private factory of a `let` block holds a copy of the value.
+            for stmt in module.stmts.iter_mut() {
+                if let S::Fn(f) = &mut stmt.kind
+                    && f.name == *block
+                    && f.result.as_deref() == Some(MODEL_FACTORY)
+                    && let [
+                        Stmt {
+                            kind: S::Return(Some(value)),
+                            ..
+                        },
+                    ] = f.body.as_mut_slice()
+                {
+                    let _ = lower_view(value);
+                }
+            }
+            let stmt = &mut module.stmts[at];
+            let (S::Expr(scope) | S::Bind { value: scope, .. }) = &mut stmt.kind else {
+                continue;
+            };
+            if let Err(rejection) = lower_view(scope) {
+                unknown = unknown.or(Some((
+                    at,
+                    rejection.span,
+                    rejection.code,
+                    rejection.message,
+                )));
+            }
+        }
         if let Some((at, span, code, message)) = unknown {
             return Err(at_span(
                 error(code, message),
@@ -2136,6 +2171,81 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Replace a component's `html` fence child with the hook call
+/// `view(source, refs)`. Every `{slot}` must be a field and every `on={m}` a
+/// method (`KS_NAME`, `KS_VIEW`). The library receives the source and the
+/// checked references as data and never the markup's meaning.
+#[cfg(feature = "host")]
+fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views::Rejection> {
+    use crate::views::{Site, check};
+    use syntax::{Arg, E, Expr};
+    let E::Scope(_, _, children) = &mut scope.kind else {
+        return Ok(());
+    };
+    let fields: Vec<String> = children
+        .iter()
+        .filter(|c| c.property.is_some())
+        .map(|c| c.name.clone())
+        .collect();
+    let methods: Vec<String> = children
+        .iter()
+        .filter(|c| c.method.is_some())
+        .map(|c| c.name.clone())
+        .collect();
+    let Some(at) = children
+        .iter()
+        .position(|c| c.name == "html" && c.property.is_none())
+    else {
+        return Ok(());
+    };
+    let (mut offset, mut source) = (0, String::new());
+    for arg in &children[at].args {
+        match (&arg.label.as_deref(), &arg.value.kind) {
+            (Some("offset"), E::Int(n)) => offset = *n as usize,
+            (Some("source"), E::Str(text)) => source = text.clone(),
+            _ => {}
+        }
+    }
+    let slots: Vec<&str> = fields.iter().map(String::as_str).collect();
+    let handlers: Vec<&str> = methods.iter().map(String::as_str).collect();
+    let refs = check(&source, offset, &slots, &handlers)?;
+    let (start, end) = (children[at].start, children[at].end);
+    let literal = |kind| Expr { kind, start, end };
+    let entry = |r: &crate::views::Reference| {
+        let (kind, attribute) = match &r.site {
+            Site::Text => ("text", String::new()),
+            Site::Attribute(name) => ("attribute", name.clone()),
+            Site::Handler => ("handler", String::new()),
+        };
+        literal(E::Map(vec![
+            ("name".into(), literal(E::Str(r.name.clone()))),
+            (
+                "path".into(),
+                literal(E::List(
+                    r.path.iter().map(|p| literal(E::Str(p.clone()))).collect(),
+                )),
+            ),
+            ("start".into(), literal(E::Int((r.span.0 - offset) as i64))),
+            ("end".into(), literal(E::Int((r.span.1 - offset) as i64))),
+            ("kind".into(), literal(E::Str(kind.into()))),
+            ("attribute".into(), literal(E::Str(attribute))),
+        ]))
+    };
+    let arg = |value| Arg {
+        label: None,
+        value,
+        start,
+        end,
+    };
+    let child = &mut children[at];
+    child.name = "view".into();
+    child.args = vec![
+        arg(literal(E::Str(source))),
+        arg(literal(E::List(refs.iter().map(entry).collect()))),
+    ];
     Ok(())
 }
 
@@ -2303,9 +2413,19 @@ fn lower_component(
                         false,
                         start,
                     ));
+                    // A key the patch names wins, even `null` for a `T?` field.
+                    let named = expr(E::Binary(
+                        Box::new(expr(E::Str(field.clone()))),
+                        "in".into(),
+                        Box::new(local("#patch")),
+                    ));
                     (
                         field.clone(),
-                        expr(E::Binary(Box::new(patched), "??".into(), Box::new(kept))),
+                        expr(E::Ternary(
+                            Box::new(named),
+                            Box::new(patched),
+                            Box::new(kept),
+                        )),
                     )
                 })
                 .collect(),
