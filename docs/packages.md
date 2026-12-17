@@ -434,3 +434,47 @@ Each part has its own parser and shares the package namespace. Consumers import 
 A library can declare `"kscript/sql": {"shared": true}` under `dependencies`. The application chooses that dependency once, by path and pin, and determines its environment labels. Install shared dependencies first. A missing or omitted shared library causes resolution to fail. Libraries cannot choose a path outside their package using this feature.
 
 See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/examples/notebook) for the typed web, SQL, ORM and authentication APIs. Read the [service grant](security.md#optional-service-processes) before allowing libraries to call native services.
+
+## Proposal: release the catalogue apart from the compiler
+
+**Proposed (17 December). Not agreed.** It changes the [AGENTS.md](../AGENTS.md) rule "Pin the upstream catalogue action for offline releases". The rule stays in force until this proposal is decided.
+
+**Problem.** Every library change needs a second kscript-lang PR to move the catalogue pin, and every compiler feature needs a kscript-libraries PR to move the toolchain pin. During the F1 to F13 merges this caused stale locks, cancelled main runs and red library CI on main.
+
+| Pin today | Where | What it pins |
+| --- | --- | --- |
+| Catalogue action | `.github/workflows/ci.yml` and `release.yml` | One kscript-libraries commit for CI and the release archive |
+| Toolchain | kscript-libraries `.github/workflows/libraries.yml` | One kscript-lang commit for library CI |
+
+**What already works.** The installer fetches the catalogue on its own (`--libraries-tag catalog/25.1`). Block tests such as [typed blocks](../tests/typed_blocks.rs) use in-repo fixtures (`examples/blocks`). Only six test files need the real catalogue: `catalogue`, `projects`, `update`, `lsp`, `mcp` and `debug`.
+
+### Steps
+
+| Step | Change | Removes |
+| --- | --- | --- |
+| A · Fixture catalogue | A small catalogue built in-repo from test packages under `tests/fixtures/catalogue`. The six test files use it. The fixture packages exercise the catalogue format and the hooks. They are not copies of real libraries | The catalogue pin from PR CI |
+| B · Compatibility job | A kscript-lang job builds the newest `catalog/*` release and the newest library main, then runs the six tests and the guide against both. It runs nightly and as a release gate. A failure opens an issue and blocks a release, not a PR | Silent drift |
+| C · Catalogue by release tag | `catalogue.json` at the root records `{tag, sha256}` for the catalogue that the next compiler release bundles. A release reads that file instead of an action commit. A bot raises the tag when B passes | Commit pins in two workflows |
+| D · Library CI on kscript-lang main | kscript-libraries builds the compiler from kscript-lang main, which is already gated. A library that needs an unreleased compiler feature declares `"kscript": ">=0.5.0"` in its manifest. Catalogue releases include only packages whose range the bundled compiler meets | The toolchain pin |
+
+### What is kept
+
+| Guarantee | How |
+| --- | --- |
+| Offline install | Unchanged. The release archive and the installer still carry one catalogue |
+| Reviewed content with a known digest | `catalog/*` tags are immutable. `catalogue.json` records the SHA-256, and the release checks it |
+| Reproducible CI | PR CI uses only in-repo fixtures. B and C name exact tags |
+| No library sources in this repository | The fixture packages are minimal test data, as `examples/blocks` already is |
+
+### Open questions
+
+| Question | Proposal |
+| --- | --- |
+| Catalogue signing | Sign `catalog/*` releases with the release key and verify in the installer and `kscript lib`. Needs a security review |
+| A feature that spans both repositories | Land the compiler first. The library's `"kscript"` range keeps it out of a catalogue release until a compiler that meets the range ships |
+| How the CLI reads `"kscript"` ranges | `kscript lib add` reports `KS_PACKAGE_VERSION` with the required compiler range |
+| Who owns the compatibility job failure | The author of the change that broke it. Otherwise the release owner |
+
+**Acceptance.** A kscript-libraries PR that changes only library code merges with no kscript-lang PR. A compiler PR merges with no kscript-libraries PR. A release names one `catalog/*` tag and checks its digest. The six catalogue test files pass with the fixture catalogue, offline.
+
+**Security review.** Required for C and D, because they change the package resolver, the installer and release inputs ([AGENTS.md](../AGENTS.md#security-review)). Cover a tampered tag, a digest mismatch, an out-of-range package, a downgraded catalogue and a missing signature.
