@@ -301,6 +301,31 @@ impl Compiler<'_, '_> {
                 "A guard cannot read the request body",
             ));
         }
+        // A body interface that shares a name with an imported provider's
+        // type is almost certainly a missing qualifier, and would let the
+        // request choose the identity. Refuse it.
+        if let Some(id) = rule_id(ty)
+            && let Some(decl) = self.cx.declarations.get(id)
+        {
+            let shadows = self.cx.modules[self.module].imports.values().any(|&m| {
+                self.cx.names[m].get("provide").is_some_and(|&f| {
+                    let f = self.cx.functions[f - 1].1;
+                    f.export
+                        && f.result.as_deref().is_some_and(|r| {
+                            rule_id(&self.cx.resolve(m, r))
+                                .and_then(|pid| self.cx.declarations.get(pid))
+                                .is_some_and(|d| d.name == decl.name)
+                        })
+                })
+            });
+            if shadows {
+                return Err(err(
+                    "KS_TYPE",
+                    at,
+                    "A request body type shares the name of an imported provider's type: qualify the provider type",
+                ));
+            }
+        }
         if self
             .scopes
             .iter()

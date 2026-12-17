@@ -208,6 +208,12 @@ fn unsuppliable_and_old_parameters_are_compile_errors_with_spans() {
     // A local type named like the provider's never reaches `provide`.
     p.reject(
         &app("interface User { id: int, name: string }\nfn show(user: User, a: NewBook, b: NewBook): string => 'x'"),
+        "KS_TYPE",
+        "show",
+    );
+    // Two bodies are refused.
+    p.reject(
+        &app("fn show(a: NewBook, b: NewBook): string => 'x'"),
         "KS_ROUTE_PARAM",
         "show",
     );

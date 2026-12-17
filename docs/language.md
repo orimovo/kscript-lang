@@ -534,7 +534,7 @@ fn owns(user: auth.User, book: Book): bool => book.owner == user.id
 | Identity | A provider is chosen by the **declaration** of the parameter's type, never its name. A local `interface User` never reaches `auth.provide`. The routes module must import the provider's library itself, else `KS_TYPE`. The library never receives a function |
 | Shared | A model or provided value that a guard supplies is reused by later guards and the handler: one `bind`, one `provide` per request |
 | Guards | A guard takes the same kinds (`fn owns(user: User, book: Book)`), but never the body (`KS_ROUTE_PARAM`). Scalars are path only |
-| One body | A handler binds at most one body parameter. Extra fields in the body are kept, so copy named fields rather than spreading the input |
+| One body | A handler binds at most one body parameter. Fields the interface does not declare are dropped from a form body. A body type that shares a name with an imported provider's type is `KS_TYPE`: qualify the provider |
 | Results | The declared result picks the hook: an exact `handleX(self, value: T)` (such as `handleRedirect`), `handleText` for text, `handle` for the library's response type, else `handleJson(self, value: any)` for data. A hook must return the type `handle` returns, else `KS_SIGNATURE` |
 | Older handlers | A parameter whose type is the block library's own `Context` is `KS_RENAMED`. The diagnostic carries `fix`, and the editor offers it as a quick fix. A library that still exports `context` keeps the older shape |
 | Editor | In a handler's parameter list, completion offers the path names, `request` and the lowercase name of each imported provider's type |

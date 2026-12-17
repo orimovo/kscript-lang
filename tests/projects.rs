@@ -81,7 +81,7 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
             if root.join("libraries/kscript-routes").exists() {
                 // The entry lists route files; each holds one `routes` block.
                 let app = fs::read_to_string(root.join(entry)).unwrap();
-                assert!(app.contains("app {") && !root.join("main.kscript").exists());
+                assert!(app.contains("app {") && !root.join("app.kscript").exists());
                 for file in ["routes/site.kscript", "routes/api.kscript"] {
                     assert!(app.contains(file), "{file}");
                     let routes = fs::read_to_string(root.join(file)).unwrap();

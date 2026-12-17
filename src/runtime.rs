@@ -175,7 +175,10 @@ pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
         "int" => text
             .parse()
             .ok()
-            .filter(|_| !text.starts_with(['+', '0']) || &*text == "0")
+            .filter(|_| {
+                let digits = text.strip_prefix('-').unwrap_or(&text);
+                !text.starts_with('+') && (!digits.starts_with('0') || &*text == "0")
+            })
             .map(Val::Int),
         "float" => text
             .parse()
@@ -251,6 +254,7 @@ pub fn boundary(
     let (ty, text) = ty.strip_prefix('~').map_or((ty, false), |t| (t, true));
     let value = match (&value, crate::refinement::rule_id(ty)) {
         (Val::Map(fields), Some(id)) if text => {
+            // Undeclared fields are dropped, so a spread never carries `role=admin`.
             let converted = |(k, v): (&String, &Val)| {
                 let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
                 let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
@@ -261,7 +265,13 @@ pub fn boundary(
                         .unwrap_or_else(|| v.clone()),
                 )
             };
-            Val::Map(Shared::new(fields.iter().map(converted).collect()))
+            Val::Map(Shared::new(
+                fields
+                    .iter()
+                    .filter(|(k, _)| rules[id].fields.contains_key(*k))
+                    .map(converted)
+                    .collect(),
+            ))
         }
         _ => value,
     };
@@ -473,6 +483,16 @@ fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(),
 mod tests {
     use super::*;
     use Val::{Int, List, Money, Null, Str};
+
+    #[test]
+    fn integer_text_is_canonical() {
+        for text in ["+7", "007", "-07", "-0", "", "1e3"] {
+            assert_eq!(parse(Str(text.into()), "int", &[]), Null, "{text}");
+        }
+        for (text, n) in [("7", 7), ("0", 0), ("-7", -7), ("-10", -10)] {
+            assert_eq!(parse(Str(text.into()), "int", &[]), Int(n), "{text}");
+        }
+    }
 
     #[test]
     fn method_drops_only_its_own_operands() {
