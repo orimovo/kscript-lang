@@ -255,6 +255,9 @@ Independent reviewer, executed hostile projects plus static reading. No host acc
 | info | Skipping the lock leaves dependency bytes unhashed in this mode | ⚠️ Open and documented. Same as any unlocked graph. Optional: check the project's own lock |
 | info | Missing cases: symlinked or absolute dependency path, id mismatch | Covered by the reviewer's executed runs (denied: `KS_IMPORT_PATH`, `KS_PACKAGE_ID`). No regression test of ours yet |
 
+## 17 December · docs translation step (`tools/docs_translate.py`), independent review done
+Findings S1–S13 fixed with a regression each in `tools/test_docs_translate.py` (S1 unterminated tag injection, S2 redirect, S3 key in traceback, S4 nesting, S5 text quotes, S6 length, S7 worst-case cap, S9 state, S10 symlink, S11 dry-run writes, S12 literal placeholders, S13 deadline, S14 uploaded files deleted). Open: S8 (state is per-run, so a piece the model always fails is paid twice again each release; the denylist belongs in the release hook). Original scope: secret handling (`OPENAI_API_KEY`), content sent (docs text only), prompt injection from docs text, validation of model output, atomic writes, spend controls. Findings go here before merge.
+
 ## 17 December · named environment values in command plans (security review)
 Independent review of `src/command_env.rs` and `execute`. Static plus a scratch crate running `expand`; the full `kscript deploy --exec` path is covered by `tests/commands.rs::named_values_*`.
 
