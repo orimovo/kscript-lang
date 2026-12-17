@@ -390,6 +390,19 @@ Planning invokes the selected provider in a graph without host effects. Inspect 
 
 Execution requires a matching lock, an exact trusted executable via `--exec` and a `--pass-env NAME` grant for each required variable. Replace placeholder digests and verify target configuration first. See [command and process grants](security.md#command-and-process-grants) and [the 17 provider guides](https://github.com/orimovo/kscript-libraries#deploy-an-environment). The examples cover offline planning and mock dispatch. They do not certify a live deployment, registry publishing, custom hooks or cross-provider recovery.
 
+### Deploy from a run environment
+
+A named run environment can also carry its deployment. See [blocks.kscript](../examples/deploy/blocks.kscript).
+
+```kscript
+environment staging(extends: production) {
+    run(port: 8081)
+    deploy(to: docker(image: worker()))
+}
+```
+
+`docker(...)` passes the setup built so far to the provider's `destination` hook. The provider must be a directly imported `deploy` command provider, otherwise discovery fails with `KS_IMPORT`. The target still belongs to `kscript/run`, whose plan handler checks the program and arguments. The plan matches a Docker registration with the same settings. A child must repeat `deploy`. Grants, locks and `--exec` work as above. See [F13](elegant-blocks.md#f13--deploy-inside-the-environment-block).
+
 ## Select a package version
 
 `kscript lib add kscript/graph@latest` selects the stable version from your installed catalogue. Update the catalogue by running the installer again. The offline catalogue contains one version of each included library. `stable` is an alias for `latest`. Use `alpha`, `beta`, `rc` or `preview` to opt into the corresponding prereleases. A missing version fails. Exact versions, caret and tilde ranges, wildcard components, comparisons and alternatives such as `'>=0.2.0 <0.3.0 || ^1.0.0'` are supported. A range only admits a prerelease when its matching branch names a prerelease of that same major, minor and patch. Metadata has no precedence. Exact package pins include metadata.

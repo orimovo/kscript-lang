@@ -79,14 +79,59 @@ impl Compiler<'_, '_> {
         }
         self.emit(Op::BranchFalse(0))
     }
+    pub(super) fn return_value(&mut self, v: Option<&Expr>) -> Result<()> {
+        if self.handler.is_some() {
+            return self.handler_return(v);
+        }
+        let f = self
+            .function
+            .ok_or_else(|| err("KS_RETURN", self.at, "Return outside a function"))?;
+        let expected = f.result.as_ref().map(|t| self.own_type(t));
+        let actual = if let Some(e) = v {
+            self.expr_for(e, expected.as_deref().unwrap_or("any"))?
+        } else {
+            self.emit(Op::Null);
+            "null".into()
+        };
+        if let Some(t) = expected {
+            self.cast(&actual, &t, v)?
+        }
+        self.finish_exit(Exit::Return)
+    }
+    // A boundary inside the guard checks the input against the declared type
+    // and raises a catchable `Type` failure. The fallback is checked outside
+    // the guard, so a fallback of the wrong type stays fatal. `statement`
+    // allows `=> return value` when the recovery is a whole binding.
     pub(super) fn recover(
         &mut self,
         input: &Expr,
         kind: Option<&str>,
         fallback: &Expr,
+        boundary: Option<&str>,
+        statement: bool,
     ) -> Result<String> {
         let guard = self.emit(Op::Guard(0));
-        let normal = self.expr(input)?;
+        let mut normal = match boundary {
+            Some(expected) => {
+                // A literal map or list is checked as one value, so each
+                // of its fields fails at this boundary rather than fatally.
+                let actual = if matches!(input.kind, E::Map(_) | E::List(_)) {
+                    self.expr(input)?
+                } else {
+                    self.expr_for(input, expected)?
+                };
+                let before = self.body.ops.len();
+                self.cast(&actual, expected, Some(input))?;
+                if self.body.ops.len() > before
+                    && matches!(self.body.ops.last(), Some(Op::Refine(..) | Op::Cast(_)))
+                {
+                    let k = self.key(expected);
+                    *self.body.ops.last_mut().unwrap() = Op::Boundary(k);
+                }
+                expected.to_owned()
+            }
+            None => self.expr(input)?,
+        };
         self.emit(Op::Unguard);
         let end = self.emit(Op::Jump(0));
         self.patch(guard);
@@ -95,7 +140,23 @@ impl Compiler<'_, '_> {
         self.emit(Op::Store(slot));
         let skip = kind.map(|k| self.filter_error(slot, k));
         self.caught.push(slot);
-        let other = self.expr(fallback)?;
+        let other = match &fallback.kind {
+            E::Unary(op, value) if op == "return" && statement => {
+                self.return_value(Some(value))?;
+                None
+            }
+            _ => {
+                let t = match boundary {
+                    Some(expected) => {
+                        let t = self.expr_for(fallback, expected)?;
+                        self.cast(&t, expected, Some(fallback))?;
+                        expected.to_owned()
+                    }
+                    None => self.expr(fallback)?,
+                };
+                Some(t)
+            }
+        };
         self.caught.pop();
         self.clear_from(slot);
         self.live = slot;
@@ -108,11 +169,12 @@ impl Compiler<'_, '_> {
             self.patch(done);
         }
         self.patch(end);
-        Ok(if normal == other {
-            normal
-        } else {
-            "any".into()
-        })
+        if let Some(other) = other
+            && other != normal
+        {
+            normal = "any".into();
+        }
+        Ok(normal)
     }
     pub(super) fn protected(
         &mut self,

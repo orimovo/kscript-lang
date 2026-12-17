@@ -1,0 +1,14 @@
+import "kscript/run" as environment
+import "kscript/docker" as docker
+
+fn worker(): string => "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
+
+environment production(default) {
+    run(as: site, entry: "web.kscript", port: 8080, restart: "unless-stopped")
+    deploy(to: docker(image: worker()))
+}
+
+environment staging(extends: production) {
+    run(port: 8081)
+    deploy(to: docker(image: worker()))
+}

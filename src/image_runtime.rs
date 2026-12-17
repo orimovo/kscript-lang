@@ -101,6 +101,7 @@ impl Input {
                     .list(|r| Some((r.text()?.to_owned(), r.text()?.to_owned())))?
                     .into_iter()
                     .collect(),
+                name: r.text()?.to_owned(),
             })
         })?;
         (self.0.is_empty() && !bodies.is_empty()).then_some(Program {

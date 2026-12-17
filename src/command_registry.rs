@@ -35,6 +35,13 @@ fn target_error() -> Value {
     )
 }
 
+fn provider_error() -> Value {
+    error(
+        "KS_IMPORT",
+        "The block must be supplied by a direct command provider",
+    )
+}
+
 fn limit() -> Value {
     error("KS_MODULE_LIMIT", "Too many command inputs or targets")
 }
@@ -175,12 +182,26 @@ impl<'a> Registry<'a> {
                         let owner = *entry.imports.get(alias).ok_or_else(|| {
                             error("KS_IMPORT", "Import the target provider directly")
                         })?;
-                        let package = provider(alias, owner).ok_or_else(|| {
-                            error(
-                                "KS_IMPORT",
-                                "The block must be supplied by a direct command provider",
-                            )
-                        })?;
+                        let package = provider(alias, owner).ok_or_else(provider_error)?;
+                        // A lowered `to: alias(...)` must name a pinned command provider too.
+                        if let S::Fn(f) = &stmt.kind
+                            && f.builder.is_some()
+                            && f.body.iter().any(|s| match &s.kind {
+                                S::Bind { name, .. } => name
+                                    .strip_prefix("#to")
+                                    .and_then(|n| n.split_once(':'))
+                                    .is_some_and(|(_, to)| {
+                                        entry
+                                            .imports
+                                            .get(to)
+                                            .and_then(|&o| provider(to, o))
+                                            .is_none()
+                                    }),
+                                _ => false,
+                            })
+                        {
+                            return Err(at(provider_error(), &path, Some(stmt)));
+                        }
                         if result.targets.len() >= MAX_TARGETS {
                             return Err(limit());
                         }
