@@ -206,7 +206,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for (key, kind) in &rule.fields {
             write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
         }
-        source.push_str("])},");
+        write!(source, "]),name:{:?}.to_owned()}},", rule.name).unwrap();
     }
     source.push_str("] }\n");
     let targets: BTreeSet<_> = program
@@ -744,6 +744,10 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                 "{{let input=s.pop()?;s.rules[{k}].check(input,{nullable},{choice},&s.rules)?}}"
             )
         }
+        Boundary(k) => format!(
+            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{s.thrown=Some(e);return Err(\"KS_TYPE\".into())}}}}",
+            string(k)
+        ),
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Cast(k) => format!("s.pop()?.coerce({})?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),

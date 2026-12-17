@@ -308,6 +308,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         numbers: vec![],
         variants: vec![],
         fields: BTreeMap::new(),
+        name: decl.name.clone(),
     };
     for (key, kind) in &decl.members {
         if decl.base == "enum" {
@@ -1475,13 +1476,32 @@ impl Compiler<'_, '_> {
                             "Constant requires a pure constant expression",
                         ));
                     }
-                    let kind = if let Some(declared) = declared {
-                        let expected = self.cx.checked_type(self.module, declared, self.at)?;
-                        let actual = self.expr_for(value, &expected)?;
-                        self.cast(&actual, &expected, Some(value))?;
-                        expected
-                    } else {
-                        self.expr(value)?
+                    let kind = match (declared, &value.kind) {
+                        (Some(declared), E::Catch(input, filter, fallback)) => {
+                            let expected = self.cx.checked_type(self.module, declared, self.at)?;
+                            // The boundary is catchable only when the handler
+                            // admits `Type`. Otherwise it stays fatal.
+                            let typed = filter
+                                .as_deref()
+                                .is_none_or(|k| k.split('|').any(|k| k == "Type"));
+                            let boundary = typed.then_some(expected.as_str());
+                            let actual =
+                                self.recover(input, filter.as_deref(), fallback, boundary, true)?;
+                            if !typed {
+                                self.cast(&actual, &expected, Some(value))?;
+                            }
+                            expected
+                        }
+                        (Some(declared), _) => {
+                            let expected = self.cx.checked_type(self.module, declared, self.at)?;
+                            let actual = self.expr_for(value, &expected)?;
+                            self.cast(&actual, &expected, Some(value))?;
+                            expected
+                        }
+                        (None, E::Catch(input, filter, fallback)) => {
+                            self.recover(input, filter.as_deref(), fallback, None, true)?
+                        }
+                        (None, _) => self.expr(value)?,
                     };
                     let slot = self.declare(name, kind, mode == "var")?;
                     self.emit(Op::Store(slot));
@@ -1505,23 +1525,7 @@ impl Compiler<'_, '_> {
                     self.cast(&actual, &b.kind, if op == "=" { Some(value) } else { None })?;
                     self.emit(Op::Store(b.slot));
                 }
-                S::Return(v) if self.handler.is_some() => self.handler_return(v.as_ref())?,
-                S::Return(v) => {
-                    let f = self
-                        .function
-                        .ok_or_else(|| err("KS_RETURN", self.at, "Return outside a function"))?;
-                    let expected = f.result.as_ref().map(|t| self.cx.resolve(self.module, t));
-                    let actual = if let Some(e) = v {
-                        self.expr_for(e, expected.as_deref().unwrap_or("any"))?
-                    } else {
-                        self.emit(Op::Null);
-                        "null".into()
-                    };
-                    if let Some(t) = expected {
-                        self.cast(&actual, &t, v.as_ref())?
-                    }
-                    self.finish_exit(Exit::Return)?;
-                }
+                S::Return(v) => self.return_value(v.as_ref())?,
                 S::Echo(e) => {
                     self.expr(e)?;
                     self.emit(Op::Echo);
@@ -1857,7 +1861,7 @@ impl Compiler<'_, '_> {
                 "any"
             }
             E::Catch(input, kind, fallback) => {
-                return self.recover(input, kind.as_deref(), fallback);
+                return self.recover(input, kind.as_deref(), fallback, None, false);
             }
             E::Name(name) => {
                 let b = match self.find(name) {
@@ -1895,6 +1899,13 @@ impl Compiler<'_, '_> {
             E::Map(items) => {
                 self.map(items, None)?;
                 "map"
+            }
+            E::Unary(op, _) if op == "return" => {
+                return Err(err(
+                    "KS_RETURN",
+                    span(e),
+                    "Return in a recovery must end a let or var binding",
+                ));
             }
             E::Unary(op, a) => {
                 let t = self.expr(a)?;

@@ -198,6 +198,36 @@ pub fn type_error() -> Val {
     ])))
 }
 
+// A typed binding with an attached `catch`. A value failure becomes a `Type`
+// failure naming the first failing declared field and its declared type.
+// Both come from declarations, never from the input. Limits stay fatal.
+pub fn boundary(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+) -> Result<Result<Val, Val>, String> {
+    let nullable = ty.ends_with('?');
+    let checked = match crate::refinement::rule_id(ty) {
+        Some(id) => rules[id].check(value.clone(), nullable, false, rules),
+        None if nullable && value == Val::Null => Ok(Val::Null),
+        None => value.clone().coerce(ty.trim_end_matches('?')),
+    };
+    match checked {
+        Ok(v) => Ok(Ok(v)),
+        Err(code) if code.ends_with("LIMIT") => Err(code),
+        Err(code) => {
+            let (path, expected) = crate::refinement::locate(value, ty, rules);
+            Ok(Err(Val::Map(Shared::new(BTreeMap::from([
+                ("type".into(), Val::Str("Type".into())),
+                ("message".into(), Val::Str("Invalid value type".into())),
+                ("code".into(), Val::Str(code.as_str().into())),
+                ("path".into(), Val::Str(path.as_str().into())),
+                ("expected".into(), Val::Str(expected.as_str().into())),
+            ])))))
+        }
+    }
+}
+
 // Methods are private metadata on a map handle. Reading, rendering and
 // serialising fields cannot expose captures or manufacture an entry point.
 use std::{cell::Cell, rc::Rc};

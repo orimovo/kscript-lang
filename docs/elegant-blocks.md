@@ -63,7 +63,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F3 | Handler result by static type (`handleText` / `handle`) | experiment | compiler hook | R1 |
 | F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
-| F6 | Catchable typed boundary for input | experiment | compiler | R6 |
+| F6 | Catchable typed boundary for input | experiment, prototyped | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
 | F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
@@ -186,18 +186,25 @@ routes {
 ```kscript
 interface NewBook { title: Title, pages: Pages }
 
-fn create(ctx: routes.Context, form: NewBook): web.Response { … }
-let book: NewBook = ctx->fields() catch Type as err => return ctx->invalid(err)
+fn create(ctx: web.Context): web.Response {
+    let data = ctx->input()
+    if not data.ok => return ctx->error(data.status)
+    let book: NewBook = data.values catch Type => return ctx->unprocessable(err)
+    …
+}
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change. A typed `let` with an attached `catch` makes the boundary failure catchable as `Type`. Without a `catch` it stays fatal, so existing programs behave as before |
-| Detail | `err` gains `path` (such as `pages`) and `expected`. Routes uses them for a 422 body |
-| Maps onto | The [typed boundary](language.md#public-library-types) checks that already run on the VM and standalone. F4 uses the same path for a record parameter such as `form: NewBook` |
-| Editor | Hover on `form` shows the interface. Field completion works on the typed value, unlike `input.values` |
-| Security | Same limits (depth 48, value limits). Extra fields are kept today. Decide whether input binding drops them (**open**) |
-| Acceptance | Valid input yields a typed value. A missing field, a refinement breach and a wrong type each produce `err.path`. Without `catch`, the same input still fails with fatal `KS_TYPE` |
+| Status | **Prototyped** on `feat/f6-typed-input`. See [catchable typed boundary](language.md#catchable-typed-boundary) |
+| Grammar | A typed `let` or `var` with an attached `catch` that admits `Type` makes the boundary failure catchable. Without it the failure stays fatal. One addition: the handler of a whole binding may be `=> return value`. `err` stays implicit, as in every expression `catch`, so the sketch's `as err` is not needed |
+| Detail | `err` gains `code`, `path` (such as `author.name`) and `expected` (the declared type name). Both name declarations only. `kscript/web` `ctx->unprocessable(err)` answers 422 with them |
+| Maps onto | A `Boundary` instruction replaces `Refine` or `Cast` inside the guard on the VM, native and image backends. F4 can reuse `runtime::boundary` for a record parameter such as `form: NewBook` |
+| Editor | `book` hovers and completes as `NewBook`, as for any typed binding |
+| Security | Same checks and limits. Limits such as `KS_RESOURCE_LIMIT` at depth 48 stay fatal. The failure carries no input text. Extra fields are kept, as before (**open**: whether input binding drops them) |
+| Open | Form fields are text. `"12"` for an `int` field fails with `KS_TYPE`, so numeric form fields still need `web.Kind` or F4's text parsing applied per field. Decide with F4 |
+| Grant | No `KS_GRANT` dependency. F6 creates no function values, so the PR #4 limit does not apply |
+| Acceptance | ✅ Valid input yields a typed value. ✅ A missing field, a refinement breach and a wrong type each produce `err.path`. ✅ Without `catch`, the same input still fails with a fatal code (`KS_FIELD`, `KS_REFINEMENT` or `KS_TYPE`) |
 
 ### F7 · Block-declared types
 
@@ -264,7 +271,7 @@ Book->where(id: id)->update(days: plan)
 | --- | --- | --- | --- | --- |
 | A | 5 · Applications | F1 lowering (prototyped), then F2 and F10 in libraries | — | Identical plans and locks. Ported `examples/run` and deploy examples |
 | B | 1 · Language | F3, F4, F9 hooks and a `kscript/routes` major bump | — | `notebook`, `browser-auth` and `fullstack` on routes blocks with identical HTTP fixtures on the VM and standalone |
-| C | 1 · Language | F5 lazy guards, F6 catchable boundary | PR #4 merged, its `KS_GRANT` limit resolved | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
+| C | 1 · Language | F5 lazy guards, F6 catchable boundary | F5: PR #4 merged, its `KS_GRANT` limit resolved. F6: none | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
 | D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter |
 | E | 5 · Applications | F11, F12, F13 | D | Editor tests for hover and completion offline |
 
