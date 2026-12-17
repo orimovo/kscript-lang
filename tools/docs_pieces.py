@@ -23,6 +23,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import zipfile
 
@@ -375,6 +376,62 @@ def unzip_command(args):
     return 0
 
 
+TAG_NAME = re.compile(r"v\d+\.\d+\.\d+")
+WORKFLOW = ".github/workflows/docs.yml"
+
+
+def trusted_run(run, repo, tag_commit, on_main):
+    """True only for a release-tag push of this repository's own docs workflow, on a commit that is on main.
+    A branch named like a tag, another workflow file or a fork's run never qualifies."""
+    if not isinstance(run, dict):
+        return False
+    source = run.get("head_repository") or {}
+    branch = run.get("head_branch") or ""
+    sha = run.get("head_sha") or ""
+    path = (run.get("path") or "").split("@")[0]
+    return (run.get("event") == "push" and source.get("full_name") == repo and path == WORKFLOW
+            and TAG_NAME.fullmatch(branch) is not None and re.fullmatch(r"[0-9a-f]{40}", sha) is not None
+            and tag_commit(branch) == sha and on_main(sha))
+
+
+def git_tag_commit(tag):
+    done = subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/tags/{tag}^{{commit}}"], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def git_on_main(sha):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", sha, "origin/main"], capture_output=True).returncode == 0
+
+
+def gh_api(path):
+    return subprocess.run(["gh", "api", path], capture_output=True, check=True).stdout
+
+
+def restore_command(args, api=gh_api, tag_commit=git_tag_commit, on_main=git_on_main):
+    """Seed the translations from the newest artifact that a trusted release run uploaded. Nothing else is restored."""
+    try:
+        listing = json.loads(api(f"repos/{args.repo}/actions/artifacts?name=kscript-docs-locales&per_page=30"))["artifacts"]
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
+        print("no earlier translations could be listed")
+        return 0
+    for artifact in listing:
+        try:
+            if artifact["expired"] or not isinstance(artifact["id"], int) or not isinstance(artifact["workflow_run"]["id"], int):
+                continue
+            run = json.loads(api(f"repos/{args.repo}/actions/runs/{artifact['workflow_run']['id']}"))
+            if not trusted_run(run, args.repo, tag_commit, on_main):
+                continue
+            archive = Path(args.target).parent / "locales.zip"
+            archive.write_bytes(api(f"repos/{args.repo}/actions/artifacts/{artifact['id']}/zip"))
+        except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
+            continue
+        ns = argparse.Namespace(zip=str(archive), target=args.target)
+        print(f"restored translations from the artifact of {run['head_branch']}")
+        return unzip_command(ns)
+    print("no trusted earlier translations")
+    return 0
+
+
 def languages_command(_args):
     import docs_translate
     print(",".join(sorted(docs_translate.LANGUAGES)))
@@ -417,11 +474,14 @@ def main(argv):
     three.add_argument("zip")
     three.add_argument("target")
     sub.add_parser("languages")
+    five = sub.add_parser("restore")
+    five.add_argument("--repo", required=True)
+    five.add_argument("--target", required=True)
     four = sub.add_parser("summary")
     four.add_argument("report")
     four.add_argument("--pieces", default="")
     args = parser.parse_args(argv)
-    handler = {"pieces": pieces_command, "apply": apply_command, "unzip": unzip_command, "languages": languages_command, "summary": summary_command}
+    handler = {"pieces": pieces_command, "apply": apply_command, "unzip": unzip_command, "languages": languages_command, "restore": restore_command, "summary": summary_command}
     return handler[args.command](args)
 
 
