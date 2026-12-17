@@ -161,18 +161,11 @@ impl Compiler<'_, '_> {
         if decl.spans.is_empty() {
             return None;
         }
-        let id = (0..self.cx.type_ids.len()).find_map(|m| {
-            self.cx.type_ids[m]
-                .get(format!("{}.{label}", decl.name).as_str())
-                .copied()
-        })?;
-        (self
-            .cx
-            .type_ids
-            .iter()
-            .any(|ids| ids.get(decl.name.as_str()) == Some(&record))
-            && !self.cx.program.rules[id].variants.is_empty())
-        .then_some(id)
+        // Only the module that declared the record can own its enum.
+        let owner = (0..self.cx.type_ids.len())
+            .find(|&m| self.cx.type_ids[m].get(decl.name.as_str()) == Some(&record))?;
+        let id = *self.cx.type_ids[owner].get(format!("{}.{label}", decl.name).as_str())?;
+        (!self.cx.program.rules[id].variants.is_empty()).then_some(id)
     }
 
     /// `Reading` or `alias.Reading` where a header list's enum is expected
