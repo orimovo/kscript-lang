@@ -1709,12 +1709,137 @@ pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
     let root = dir.canonicalize().map_err(|_| input())?;
     let entry = root.join(".example.test.kscript");
     let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
-    let app = Rc::new(Package::load(root, None, entry)?);
-    let mut graph = Graph::new(&app, app.selection(false)?, true, Some(stmts));
+    let (app, omit, owner) = match example_environment(&root, &entry)? {
+        Some((app, omit, owner)) => (Rc::new(app), omit, Some(owner)),
+        None => {
+            let app = Rc::new(Package::load(root, None, entry)?);
+            let omit = app.selection(false)?;
+            (app, omit, None)
+        }
+    };
+    let mut graph = Graph::new(&app, omit, true, Some(stmts));
     graph.text = Some(source.to_owned());
     graph.visit(&app, app.entry.clone(), 0)?;
+    // The project root is only where dependencies are found. Relative
+    // imports stay inside the package under test or a dependency package.
+    if let Some(owner) = owner {
+        let inside = |path: &Path| {
+            path.starts_with(&owner) || graph.packages.values().any(|p| path.starts_with(&p.root))
+        };
+        if !graph.modules.iter().all(|m| inside(&m.path)) {
+            return Err(denied());
+        }
+    }
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
+}
+
+/// A library's own examples import what its source imports. A library
+/// cannot choose its shared dependencies, so they come from the nearest
+/// enclosing project that declares them. Only the libraries this package
+/// declares, and what those declare in turn, are visible. Nothing else in
+/// that project is. A library with no enclosing project, or whose
+/// dependencies are not declared there, resolves nothing and is denied as a
+/// consumer would be.
+#[cfg(feature = "testing")]
+fn example_owner(dir: &Path) -> Result<Option<(PathBuf, Value, PathBuf)>> {
+    let Some(owner) = [Some(dir), dir.parent()]
+        .into_iter()
+        .flatten()
+        .find(|d| has_manifest(d).unwrap_or(false))
+    else {
+        return Ok(None);
+    };
+    let path = owner.join(MANIFEST);
+    let text = read(&path, &mut (64 * 1024)).map_err(|e| at(e, &path, None))?;
+    let manifest: Value = serde_json::from_str(&text).map_err(|_| manifest_error())?;
+    if manifest["kind"] != "library" {
+        return Ok(None);
+    }
+    // The project is the nearest folder above the package with a manifest.
+    let Some(project) = owner
+        .ancestors()
+        .skip(1)
+        .take(8)
+        .find(|d| has_manifest(d).unwrap_or(false))
+    else {
+        return Ok(None);
+    };
+    // A library cannot be the environment of another.
+    let text = read(&project.join(MANIFEST), &mut (64 * 1024))?;
+    if serde_json::from_str::<Value>(&text).is_ok_and(|m| m["kind"] == "library") {
+        return Ok(None);
+    }
+    Ok(Some((owner.to_owned(), manifest, project.to_owned())))
+}
+
+#[cfg(feature = "testing")]
+fn example_environment(dir: &Path, entry: &Path) -> Result<Option<(Package, Labels, PathBuf)>> {
+    const LIMIT: usize = 64;
+    let Some((owner, manifest, project)) = example_owner(dir)? else {
+        return Ok(None);
+    };
+    let declared = |value: &Value| -> Vec<String> {
+        value["dependencies"]
+            .as_object()
+            .map(|d| d.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    let mut allowed: BTreeSet<String> = declared(&manifest).into_iter().collect();
+    if allowed.len() >= LIMIT {
+        return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
+    }
+    let own = manifest["name"].as_str().map(str::to_owned);
+    allowed.extend(own.clone());
+    let mut app = Package::load(project, None, entry.to_owned())?;
+    // The project must list this very package. Otherwise it is not the
+    // environment of this package.
+    let listed = own
+        .as_deref()
+        .and_then(|id| app.dependencies.get(id))
+        .and_then(|d| d.path.as_deref())
+        .and_then(|path| resolve_path(&app, &app.root, path, true).ok());
+    if listed.as_deref() != Some(owner.as_path()) {
+        return Ok(None);
+    }
+    let omit = app.selection(false)?;
+    let mut work: Vec<String> = allowed.iter().cloned().collect();
+    while let Some(id) = work.pop() {
+        let Some(path) = app.dependencies.get(&id).and_then(|d| d.path.as_deref()) else {
+            continue;
+        };
+        let root = resolve_path(&app, &app.root, path, true)?;
+        let library = Package::load(root, Some(&id), PathBuf::new())?;
+        for next in library.dependencies.keys() {
+            if allowed.len() >= LIMIT {
+                return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
+            }
+            if allowed.insert(next.clone()) {
+                work.push(next.clone());
+            }
+        }
+    }
+    app.dependencies.retain(|id, _| allowed.contains(id));
+    Ok(Some((app, omit, owner)))
+}
+
+/// The name a consumer imports `file` by, when it is the main export of a
+/// library its enclosing project declares. The example then runs against the
+/// package as a consumer loads it, parts included.
+#[cfg(feature = "testing")]
+pub(crate) fn example_import(file: &Path) -> Option<String> {
+    let dir = file.parent().filter(|p| !p.as_os_str().is_empty())?;
+    let dir = dir.canonicalize().ok()?;
+    let (owner, manifest, project) = example_owner(&dir).ok()??;
+    let id = manifest["name"].as_str()?;
+    let main = manifest["exports"]["."].as_str()?;
+    let file = dir.join(file.file_name()?);
+    if owner.join(main) != file {
+        return None;
+    }
+    let app = Package::load(project, None, PathBuf::new()).ok()?;
+    let path = app.dependencies.get(id)?.path.as_deref()?;
+    (resolve_path(&app, &app.root, path, true).ok()? == owner).then(|| id.to_owned())
 }
 
 /// An exported named block is a zero-argument factory. Use the same qualified
@@ -2386,6 +2511,23 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
         ));
     }
     Ok(data)
+}
+
+/// An example runs with no host access, so a grant or a listener in the
+/// graph cannot act, and the entry is synthetic and cannot be locked. Check
+/// an existing lock in full. Never demand one.
+#[cfg(feature = "testing")]
+pub(crate) fn lock_if_present(modules: &[Module]) -> Result<()> {
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let name = if modules[0].dev {
+        "kscript.dev.lock"
+    } else {
+        "kscript.lock"
+    };
+    if lock_exists(&root.join(name))? {
+        lock(modules, false, false)?;
+    }
+    Ok(())
 }
 
 /// Follow the graph generated from the parsed sources only after comparing
