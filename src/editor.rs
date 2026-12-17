@@ -741,6 +741,8 @@ fn contract_site(
                             check.name = label;
                             check.optional = true;
                             params.push(check);
+                            // Options such as `failure:` bind to that guard.
+                            params.extend(hook.params[2..].iter().cloned());
                         }
                     }
                 }

@@ -93,7 +93,7 @@ struct Contract<'a> {
     exits: Vec<usize>,
     // Lazy guards of the enclosing groups, outermost first. Each holds the
     // guard hook and the application expression the hook never receives.
-    guards: Vec<(usize, Arg)>,
+    guards: Vec<(usize, Arg, Vec<Arg>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -480,27 +480,37 @@ impl Compiler<'_, '_> {
         let group = self.exported(c.owner, &leave);
         let selection = self.exported(c.owner, "matches");
         // A group label naming a guard hook, such as `use:`, is a lazy guard
-        // for every leaf inside. The group hook itself never sees it.
-        let mut lazy = vec![];
+        // for every leaf inside. A later label naming one of that hook's
+        // options, such as `failure:`, belongs to it. The group never sees them.
+        let mut lazy: Vec<(usize, Arg, Vec<Arg>)> = vec![];
         let filtered: Vec<Arg>;
         let mut args = child.args.as_slice();
         if group {
             let params = &self.cx.functions[id - 1].1.params;
             let mut kept = vec![];
             for arg in args {
-                let hook = match &arg.label {
-                    Some(label) if !params.iter().any(|p| &p.name == label) => {
-                        let name = hook_name("guard", label, (arg.start, arg.end))?;
-                        self.exported(c.owner, &name).then_some(name)
-                    }
-                    _ => None,
+                let Some(label) = arg
+                    .label
+                    .as_ref()
+                    .filter(|l| !params.iter().any(|p| &p.name == *l))
+                else {
+                    kept.push(arg.clone());
+                    continue;
                 };
-                match hook {
-                    Some(name) => {
-                        self.at = (arg.start, arg.end);
-                        lazy.push((self.guard_hook(c, &name)?, arg.clone()));
-                    }
-                    None => kept.push(arg.clone()),
+                let hook = hook_name("guard", label, (arg.start, arg.end))
+                    .ok()
+                    .filter(|name| self.exported(c.owner, name));
+                if let Some(name) = hook {
+                    self.at = (arg.start, arg.end);
+                    lazy.push((self.guard_hook(c, &name)?, arg.clone(), vec![]));
+                } else if let Some((hook, _, rest)) = lazy.last_mut()
+                    && self.cx.functions[*hook - 1].1.params[2..]
+                        .iter()
+                        .any(|p| &p.name == label)
+                {
+                    rest.push(arg.clone());
+                } else {
+                    kept.push(arg.clone());
                 }
             }
             filtered = kept;
@@ -568,8 +578,8 @@ impl Compiler<'_, '_> {
                 ));
             }
         }
-        for (hook, arg) in c.guards.clone() {
-            self.lazy_guard(c, hook, &arg.value, &[])?;
+        for (hook, arg, rest) in c.guards.clone() {
+            self.lazy_guard(c, hook, &arg.value, &rest)?;
         }
         for m in &child.modifiers {
             self.at = (m.start, m.start + m.name.len());

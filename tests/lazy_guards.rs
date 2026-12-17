@@ -106,7 +106,7 @@ const SERVE: &str = r#"fn serve(path: string): string {
         group("/notes", use: signedIn) {
             get("/list", read)
             get("/denied", read)
-            group("/own", use: fn(ctx: string) => owner(ctx)) {
+            group("/own", use: fn(ctx: string) => owner(ctx), failure: 409) {
                 get("/mine", read)
                 get("/other", read)
             }
@@ -137,7 +137,7 @@ fn a_guard_runs_only_for_the_selected_route_and_in_order() {
         "/notes/own/mine => 200 read /notes/own/mine",
         "signedIn /notes/own/other",
         "owner /notes/own/other",
-        "/notes/own/other => 403",
+        "/notes/own/other => 409",
         "signedIn /notes/leaf",
         "owner /notes/leaf",
         "/notes/leaf => 404",
@@ -276,5 +276,5 @@ fn the_editor_offers_guard_modifiers_and_group_labels() {
         complete("get('/a', read)->use(owner, "),
         json!(["failure: "])
     );
-    assert_eq!(complete("group('/n', "), json!(["use: "]));
+    assert_eq!(complete("group('/n', "), json!(["use: ", "failure: "]));
 }
