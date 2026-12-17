@@ -3150,6 +3150,11 @@ fn legacy_normalized(stored: &str, computed: &Value, local: &BTreeSet<String>) -
     let Ok(mut value) = serde_json::from_str::<Value>(stored) else {
         return stored.to_owned();
     };
+    // Only canonical text qualifies, so minified, reordered or duplicate-key
+    // text can never pass as a reviewed lock.
+    if serde_json::to_string_pretty(&value).unwrap() + "\n" != stored {
+        return stored.to_owned();
+    }
     if let Some(files) = value["files"].as_object_mut() {
         files.retain(|path, file| {
             if !local.contains(path) {

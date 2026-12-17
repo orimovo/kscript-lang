@@ -243,6 +243,15 @@ fn new_packages_grants_and_package_sources_still_drift() {
     }
 }
 
+// Only a canonical lock is accepted, so a minified copy of it drifts.
+#[test]
+fn a_reformatted_lock_still_drifts() {
+    let project = Project::new();
+    let data = project.lock();
+    fs::write(project.0.join("kscript.lock"), data.to_string()).unwrap();
+    project.fails(WHY, "KS_LOCK_DRIFT");
+}
+
 // An app file can never claim a package file as its own, so a package source
 // cannot escape its digest by being imported with a relative path.
 #[test]

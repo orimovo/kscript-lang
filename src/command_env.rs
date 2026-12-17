@@ -78,7 +78,9 @@ pub(crate) fn names(request: &Value) -> Option<BTreeMap<String, BTreeSet<Kind>>>
 
 /// True when the plan's `values` list names exactly the names it uses, once.
 pub(crate) fn declares(request: &Value) -> bool {
-    let Some(used) = names(request) else { return false };
+    let Some(used) = names(request) else {
+        return false;
+    };
     let listed: Vec<&str> = request["values"]
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
@@ -97,7 +99,10 @@ pub(crate) struct Files {
 
 impl Files {
     pub(crate) fn none() -> Self {
-        Self { dir: None, paths: BTreeMap::new() }
+        Self {
+            dir: None,
+            paths: BTreeMap::new(),
+        }
     }
 
     fn write(&mut self, name: &str, value: &str) -> Result<(), &'static str> {
@@ -139,15 +144,23 @@ impl Drop for Files {
 /// folders older than ten minutes, and never through a link.
 fn sweep() {
     use std::time::{Duration, SystemTime};
-    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else { return };
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
         let mut parts = name.splitn(3, '-');
         let ours = parts.next() == Some("kscript")
-            && parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-            && parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_hexdigit()));
-        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+            && parts
+                .next()
+                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            && parts
+                .next()
+                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_hexdigit()));
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
         let old = meta
             .modified()
             .ok()
@@ -281,8 +294,18 @@ mod tests {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-                assert_eq!(fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+                assert_eq!(
+                    fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+                assert_eq!(
+                    fs::metadata(path.parent().unwrap())
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o700
+                );
             }
             drop(files);
         }
@@ -293,7 +316,10 @@ mod tests {
     fn a_value_is_escaped_in_json_and_never_becomes_an_option() {
         let request = json!({"args":[],"input":"{\"q\":\"${env:QUOTE}\"}"});
         let (_, input, _) = expand(&request, lookup).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&input).unwrap()["q"], "a\"b\\c");
+        assert_eq!(
+            serde_json::from_str::<Value>(&input).unwrap()["q"],
+            "a\"b\\c"
+        );
         let request = json!({"args":["${env:EVIL}"],"input":""});
         assert_eq!(expand(&request, lookup).err(), Some("KS_GRANT"));
         let request = json!({"args":["${env:MULTI}"],"input":""});
@@ -336,6 +362,10 @@ mod tests {
             let request = json!({"args":args,"input":input});
             assert_eq!(expand(&request, lookup).err(), Some(code), "{request}");
         }
-        assert!(names(&json!({"args":["${SECRET:?required}","$HOME"],"input":""})).unwrap().is_empty());
+        assert!(
+            names(&json!({"args":["${SECRET:?required}","$HOME"],"input":""}))
+                .unwrap()
+                .is_empty()
+        );
     }
 }
