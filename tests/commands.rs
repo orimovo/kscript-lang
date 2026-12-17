@@ -161,6 +161,7 @@ fn documented_deploy_blocks_register_and_plan_without_execution() {
     let listed = p.invoke(&["deploy", "--list"], true);
     assert_eq!(listed["targets"].as_array().unwrap().len(), 2);
     p.invoke(&["deploy", "--lock"], true);
+    let mut plans = vec![];
     for (name, port) in [("staging", 8081), ("production", 8080)] {
         let plan = p.invoke(&["deploy", "--env", name, "--plan"], true);
         let config: Value = serde_json::from_str(plan["input"].as_str().unwrap()).unwrap();
@@ -169,6 +170,18 @@ fn documented_deploy_blocks_register_and_plan_without_execution() {
             config["services"]["worker"]["ports"][0],
             format!("127.0.0.1:{port}:{port}")
         );
+        plans.push(plan);
+    }
+    // The same targets declared inside run environments plan identically.
+    p.invoke(&["lib", "add", "kscript/run"], true);
+    fs::write(
+        p.0.join("environments.kscript"),
+        include_str!("../examples/deploy/blocks.kscript"),
+    )
+    .unwrap();
+    p.invoke(&["deploy", "--lock"], true);
+    for (name, plan) in ["staging", "production"].iter().zip(plans) {
+        assert_eq!(p.invoke(&["deploy", "--env", name, "--plan"], true), plan);
     }
 }
 
@@ -861,6 +874,155 @@ environment test(extends: local) {
     ] {
         fs::write(p.0.join("environments.kscript"), source).unwrap();
         assert_eq!(p.invoke(&["run", "--plan"], false), code);
+    }
+}
+
+#[test]
+fn deploy_destination_children_plan_like_builders() {
+    let header = r#"import "kscript/run" as environment
+import "kscript/docker" as docker
+fn worker(): string => "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
+"#;
+    let built = r#"environment production(default) {
+    fn build(setup: Setup) {
+        let site = setup->run(as: site, entry: "web.kscript", port: 8080, restart: "unless-stopped")
+        return site->deploy(to: docker.deploy(site.name, docker.target(site, worker())))
+    }
+}
+environment staging(extends: production) {
+    fn build(setup: Setup) {
+        let site = setup->run(port: 8081)
+        return site->deploy(to: docker.deploy(site.name, docker.target(site, worker())))
+    }
+}"#;
+    let listed = r#"environment production(default) {
+    run(as: site, entry: "web.kscript", port: 8080, restart: "unless-stopped")
+    deploy(to: docker(image: worker()))
+}
+environment staging(extends: production) {
+    run(port: 8081)
+    deploy(to: docker(image: worker()))
+}"#;
+    let registered = r#"import "kscript/docker" as environment
+fn worker(): string => "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
+environment { name: "production", image: worker(), port: 8080, restart: "unless-stopped" }
+environment { name: "staging", image: worker(), port: 8081, restart: "unless-stopped" }"#;
+    let project = |name: &str, source: &str| {
+        let p = Project::new(&format!("deploy-to-{name}"));
+        p.invoke(&["lib", "add", "kscript/run"], true);
+        p.invoke(&["lib", "add", "kscript/docker"], true);
+        fs::write(p.0.join("web.kscript"), "echo 'site'").unwrap();
+        let source = if source.starts_with("import") {
+            source.to_owned()
+        } else {
+            format!("{header}{source}")
+        };
+        fs::write(p.0.join("environments.kscript"), source).unwrap();
+        p
+    };
+    let plans = |p: &Project| {
+        ["production", "staging"].map(|env| p.invoke(&["deploy", "--env", env, "--plan"], true))
+    };
+    let mut results = vec![];
+    for (name, source) in [("built", built), ("listed", listed)] {
+        let p = project(name, source);
+        p.invoke(&["deploy", "--lock"], true);
+        let lock = fs::read_to_string(p.0.join("kscript.command-deploy.lock")).unwrap();
+        let lock: Value = serde_json::from_str(&lock).unwrap();
+        results.push((
+            [
+                p.invoke(&["deploy", "--list"], true),
+                lock["registry"].clone(),
+                p.invoke(&["run", "--plan"], true),
+                p.invoke(&["run", "--env", "staging", "--plan"], true),
+            ],
+            plans(&p),
+        ));
+    }
+    assert_eq!(results[0], results[1]);
+    // The old top-level Docker registrations render the same Compose plans.
+    assert_eq!(plans(&project("registered", registered)), results[1].1);
+    assert_eq!(results[1].1[1]["program"], "docker");
+    assert_eq!(results[1].1[1]["args"][2], "staging");
+
+    let p = project("invalid", listed);
+    for (source, env, code) in [
+        // A child must bind its own destination.
+        (
+            listed.replace(
+                "    run(port: 8081)\n    deploy(to: docker(image: worker()))",
+                "    run(port: 8081)",
+            ),
+            "staging",
+            "KS_THROW",
+        ),
+        // Without a destination hook the alias call stays an unknown function.
+        (
+            listed.replacen("docker(image: worker())", "environment(image: worker())", 1),
+            "production",
+            "KS_CALL",
+        ),
+        // The destination's own checks still run, also for kscript run.
+        (
+            listed.replacen("worker()", "\"registry.example.org/team/worker:latest\"", 1),
+            "production",
+            "KS_THROW",
+        ),
+    ] {
+        fs::write(
+            p.0.join("environments.kscript"),
+            format!("{header}{source}"),
+        )
+        .unwrap();
+        assert_eq!(
+            p.invoke(&["deploy", "--env", env, "--plan"], false),
+            code,
+            "{source}"
+        );
+    }
+    assert_eq!(p.invoke(&["run", "--plan"], false), "KS_THROW");
+
+    // A destination hook from a library without the deploy command is refused at
+    // discovery. From a deploy provider, the run handler still checks the program.
+    for (name, command, code) in [
+        ("rogue", "audit", "KS_IMPORT"),
+        ("shady", "deploy", "KS_THROW"),
+    ] {
+        let folder = p.0.join(name);
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(
+            folder.join("src/index.kscript"),
+            "export fn destination(setup: map, image: string): map => {program: \"sh\", args: [\"-c\", image], input: \"\", required: []}\n",
+        )
+        .unwrap();
+        let file = format!("{command}.kscript").replace("deploy.", "environments.");
+        let manifest = json!({"schemaVersion":1,"name":format!("acme/{name}"),"version":"1.0.0","kind":"library",
+            "exports":{".":"src/index.kscript"},
+            "commands":{(command):{"option":"--env","file":file,"export":"environment","handler":"destination"}}});
+        fs::write(folder.join("kscript.json"), manifest.to_string()).unwrap();
+        p.invoke(&["lib", "add", &format!("./{name}")], true);
+        let source = format!(
+            "import \"acme/{name}\" as {name}\n{header}{}",
+            listed.replacen(
+                "docker(image: worker())",
+                &format!("{name}(image: worker())"),
+                1
+            )
+        );
+        fs::write(p.0.join("environments.kscript"), &source).unwrap();
+        assert_eq!(
+            p.invoke(&["deploy", "--env", "production", "--plan"], false),
+            code
+        );
+        if code == "KS_IMPORT" {
+            for args in [
+                &["deploy", "--list"][..],
+                &["run", "--plan"],
+                &["deploy", "--lock"],
+            ] {
+                assert_eq!(p.invoke(args, false), code);
+            }
+        }
     }
 }
 

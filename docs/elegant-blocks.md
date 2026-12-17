@@ -30,7 +30,7 @@ Current native spellings come from `kscript-libraries` at `c69a243`. C# spelling
 | Environment | `environment local(default) { fn build(setup: Setup) => $setup->run(as: site, reload)->provide([MySql]) }` | Same chain inside `fn build`, for example `setup->run(as: script, entry: "main.kscript")->provide([mailpit])` | `environment local(default) { run(as: site, port: 8080, reload) provide(mailpit) }` |
 | Provider | `MySql(version: '9.1')`, `Docker(image: ..., read_only)` and `type Redis extends Provider` | String constants plus side maps: `provide([mailpit], images: {mailpit: pin})` | `provide(mailpit(image: pin))`, where a provider is a typed value from an exported function |
 | Health check | `check(path: '/up', every: 30s)` | `check(path: "/up", every: 60)` in integer seconds | `check(path: "/up", every: 30s)` as a native duration |
-| Deploy | `->deploy(to: Server(host: @env('DEPLOY_HOST')))` | A separate `environment { name: "staging", image: ..., setup: providers {...} }` registration | Open. See F13 |
+| Deploy | `->deploy(to: Server(host: @env('DEPLOY_HOST')))` | A separate `environment { name: "staging", image: ..., setup: providers {...} }` registration | `deploy(to: docker(image: pin))` inside the run environment. See F13 |
 | Config | `->config({ app: { debug: false } })` | `config(settings: {app: {debug: false}})` | No change. It is already declarative |
 | Templates | `<if>`, `<match>` and `<layout>` HTML tags | Fenced `html` plus `html.render` text slots | No change. AGENTS.md forbids an XML script dialect |
 
@@ -70,7 +70,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F10 | Laravel-style migration blocks | experiment, prototyped | library | raw lists |
 | F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
 | F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
-| F13 | Deploy target inside the environment block | open | library + CLI | split registrations |
+| F13 | Deploy target inside the environment block | experiment, prototyped (option A chosen) | compiler lowering + library | split registrations |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
 
@@ -393,7 +393,78 @@ export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
 | F10 | `export migration createBooks { create("books") { id() string("title")->unique() } }` with nested `create`, `table`, `up` and `down` blocks, plus `createTable(Book)` after F7 | **Prototyped** in `kscript/migration` 0.1.0-rc.1 ([kscript-libraries#4](https://github.com/orimovo/kscript-libraries/pull/4)). Steps are recorded as data, and `migration.plan(list, dialect)` renders SQLite or PostgreSQL for `sql.migrate`, `sql.verify` and `sql.rollback`. Without `down()` the plan reverses `create`, added columns and renames. A hand-built `Migration` map is revalidated when the plan renders. `sql.dialect()` is new in `kscript/sql` 0.1.0-rc.3. SQLite `ADD COLUMN` needed `printf` on the service allowlist. Checks: `tests/migration.py` migrates, verifies and rolls back on the locked VM and standalone (SQLite). An independent review of the first draft found no bypass of the provider checks, and its findings are fixed. Not yet: PostgreSQL locally, `createTable(Book)` (F7), a `kscript migrate` command (overlaps F13) |
 | F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Agreed: library templates (A). Prototyped. See [F11](#f11--query-sql-on-hover) |
 | F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
-| F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
+| F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Prototyped. See [F13](#f13--deploy-inside-the-environment-block) below |
+
+### F13 · Deploy inside the environment block
+
+**Prototyped (experiment).** Option A was chosen on 17 December. Spelling, from [examples/deploy/blocks.kscript](../examples/deploy/blocks.kscript):
+
+```kscript
+import "kscript/run" as environment
+import "kscript/docker" as docker
+
+fn worker(): string => "registry.example.org/team/worker@sha256:" + "a"->repeat(64)
+
+environment production(default) {
+    run(as: site, entry: "web.kscript", port: 8080, restart: "unless-stopped")
+    deploy(to: docker(image: worker()))
+}
+
+environment staging(extends: production) {
+    run(port: 8081)
+    deploy(to: docker(image: worker()))
+}
+```
+
+**What exists today.** Most of the pieces are already in place:
+
+| Piece | Today |
+| --- | --- |
+| One block carries run and deploy | Already possible. `kscript/run` has a `deploy(self: Setup, to: Plan)` step, and its manifest handler `plan` serves `kscript deploy`. `kscript run` and `kscript deploy` read the same registry and the same `kscript.command-deploy.lock` |
+| Docker registrations | A second provider for the same `deploy` command and file. `environment { name: "staging", image: ..., port: ... }` registers a target with `kscript/docker` as its provider |
+| The blocker | `deploy(to:)` takes a **rendered** `Plan`, and Docker renders from the setup: `docker.deploy(name, docker.target(setup, image))`. A child step cannot name the setup being built, so the children form cannot write it. Only `fn build` with a `let` can |
+
+**Options**
+
+| | A · state-passing lowering (recommended) | B · function value | C · keep separate registrations |
+| --- | --- | --- | --- |
+| How | `link_builders` rewrites `deploy(to: docker(args))` to `let #to0:docker = state->…; #to0:docker->deploy(to: docker.destination(setup: #to0:docker, args))`. It applies only when `docker` is a direct import that declares the same `deploy` command. The provider adds one hook, `destination(setup: Setup, …): Plan` | `docker(image:)` returns `fn(Setup): Plan`. The `deploy` step calls it with `self` | Docker blocks gain `extends: local` to inherit a run setup. No run-side change |
+| Compiler | Small lowering in [`src/modules.rs`](../src/modules.rs) next to F1 | None, after [function values](contradictions.md) (PR #4) | Discovery reads `extends:` across providers |
+| Libraries | `destination` hook in docker, fly, kubernetes, server and systemd | Same five, returning a function | Docker only |
+| Waits on | Nothing | PR #4 and its `KS_GRANT` limit (see F5). Typed function values across libraries | Nothing |
+| Equivalence | Same AST as hand-written `fn build` with `let`. Plans and lock registries match byte for byte, as in F1 | Plans match. A child whose parent was rendered needs its own `deploy` (already true) | Plans match. Not the target spelling |
+| Risk | One more lowering rule. Inside `to:` the alias call means `destination`, not `block` | Runtime functions in plan state, which is serialised between chain links | Two ways to declare a target stay forever |
+
+**Why A (the user asked for the most extendible option, 17 December)**
+
+| Criterion | A | B | C |
+| --- | --- | --- | --- |
+| Third-party provider needs no compiler change | **Yes.** Any library that is a pinned `deploy` command provider and exports `destination(setup, …)` plugs in. The compiler knows no provider names | Yes, once function values are usable across libraries | Yes, but each provider re-implements inheritance |
+| Composes with run steps and inheritance | **Yes.** The hook sees the setup after every earlier step and after `extends:`. Later steps still run | Yes | Weak. Needs cross-provider `extends:` in discovery |
+| Future destinations (several `deploy` steps, new kinds) | Each `to:` alias lowers independently, so more destinations need only more providers | Same | Poor |
+| Blocked by | Nothing | PR #4 and its `KS_GRANT` limit: a generic `apply(f)` fails to lock once the app creates a function value that uses a granted library. Unblock by resolving that limit without widening grants (F5 has the same dependency) | Nothing |
+
+**Moving from A to B later is not breaking.** The user spelling `deploy(to: docker(image: pin))` is identical. Only the provider-side hook would change, from `destination(setup, …): map` to a function returning `fn(Setup): Plan`. The lowering can keep calling `destination` and treat a function result as B, so both can coexist for one prerelease.
+
+**Decisions for A (implemented)**
+
+| Question | Proposal |
+| --- | --- |
+| May one block carry run and deploy? | **Yes.** It already can. `kscript run` ignores `destination`. `kscript deploy --env NAME` uses the `kscript/run` handler `plan`, which re-checks the program allow-list (`docker`, `kubectl`, `flyctl`, `ssh`) and argument conventions |
+| Command-provider discovery | Unchanged for targets. A run block is still one target owned by `kscript/run`. The destination is **not** a second registration, and `--list` is unchanged. Discovery reads the alias from the lowered binding name |
+| Destination consistency | A lowered `to:` alias must be a direct import of a `deploy` command provider, otherwise `KS_IMPORT` (reported on the whole block). This keeps the children form consistent. It is **not** the security boundary: a hand-written `fn build` could already call any imported `destination`. The boundaries are the `kscript/run` program allow-list, pinned library sources and the command lock |
+| Old Docker registrations | Kept for one prerelease. A project may mix both forms. Names stay unique across the registry (`KS_COMMAND_CONFLICT`) |
+| Grants | No new host effect. Planning stays a pure graph under the plan deadline. Execution still needs a matching lock, `--exec ABSOLUTE_FILE` and one `--pass-env` per required name. `KSCRIPT_ENV=prod` and omitted development packages still disable the command |
+| Lock | The destination library's sources are already in the graph, so they are pinned in `kscript.command-deploy.lock`. Changing the destination version drifts the lock. The registry matches the `fn build` spelling. A switch from Docker registrations changes the target's `provider` to `kscript/run`, so it needs one `--lock` refresh |
+| `kscript run` | Evaluates the destination render, because it is part of the chain. Rendering is pure, but an invalid destination fails `kscript run --plan` too. Keep `deploy` last or move it to a child that only deploys |
+| Limits found in review | Several `deploy` steps in one block: the last wins, and every destination is still rendered and validated. The qualified form `kscript kscript/run --list` rejects a F13 block (`KS_IMPORT`), so use `kscript run` or `kscript deploy`. The editor path was not checked |
+| Inheritance | `block` resets `destination` for a child, as today. A child must repeat `deploy(to: …)`. This stops a parent's rendered paths from leaking into a child |
+| Security review | Required ([AGENTS.md](../AGENTS.md#security-review)). Cover: a `to:` alias that is not a direct provider, an unpinned or drifted destination manifest, a destination returning a program outside the allow-list, a child without `deploy`, and `kscript run` refusing a deploy-only target |
+| Hook | `destination(setup: S, …)` with a required first parameter `setup`. The lowering applies only to a `to:` argument whose value calls a directly imported alias that exports it. Otherwise `alias(...)` stays an unknown function (`KS_CALL`) |
+| Library | `kscript/docker` 0.3.0, `kscript/fly`, `kscript/kubernetes`, `kscript/server` and `kscript/systemd` 0.2.0 export `destination`. Each takes its registration settings without `name`. The setup supplies the name and, for sites, the port. `kscript/run` is unchanged |
+| Evidence | `deploy_destination_children_plan_like_builders` compares `--list`, the lock registry and both `run --plan` outputs with the `fn build` spelling, and both `deploy --plan` outputs with Docker registrations. All match. It also covers a child without `deploy`, an alias without the hook, an invalid image (also under `kscript run`), a hook from a non-`deploy` library (`KS_IMPORT` for `--list`, `--lock` and `run`) and a disallowed program. `documented_deploy_blocks_register_and_plan_without_execution` plans [blocks.kscript](../examples/deploy/blocks.kscript) identically to the registration example. In the libraries checkout, `tests/destinations.py` compares all five providers with their registrations and dispatches to mock executables. macOS only. Mock dispatch only, no real deployment |
+| Size | Production CLI (`x86_64-unknown-linux-musl`, local `rust-lld` build): 1,989,448 → 1,992,456 bytes (+3,008) |
+| Not yet checked | Linux CI. Standalone builds of a deploying environment. Libraries CI pins an older compiler, so `tests/destinations.py` is not wired into it yet |
 
 ## 4. Delivery order
 
