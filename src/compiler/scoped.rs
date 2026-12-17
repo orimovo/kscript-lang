@@ -122,6 +122,8 @@ struct Selection {
 /// inside the `fail` guard) or a lazy guard (state in a local slot).
 #[derive(Clone, Copy)]
 struct Site {
+    // The text hook: `param` for a handler, `pathParam` for a guard.
+    hook: &'static str,
     slot: usize,
     loaded: bool,
     guarded: bool,
@@ -907,13 +909,23 @@ impl Compiler<'_, '_> {
         // filled like a handler's. Missing or invalid input rejects before
         // the guard runs, so `->can(canEdit)` sees a bound `book: Book`.
         let mut args = vec![name("#context")];
+        // A guard reads path segments only, through `pathParam`. A query
+        // value could otherwise authorise a record the handler never touches.
         if let Some((owner, id)) = self.declared_function(check)
             && self.cx.functions[id - 1].1.params.len() > 1
             && self.exported(c.owner, "param")
         {
+            if !self.exported(c.owner, "pathParam") {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    at,
+                    "Guard parameters need a pathParam(self, name: string): string? hook",
+                ));
+            }
             let guard = self.cx.functions[id - 1].1;
             let params = &guard.params[1..];
             let site = Site {
+                hook: "pathParam",
                 slot: state,
                 loaded: false,
                 guarded: false,
@@ -1009,6 +1021,7 @@ impl Compiler<'_, '_> {
         {
             let rest = &params[args.len()..];
             let site = Site {
+                hook: "param",
                 slot: s.slot,
                 loaded: true,
                 guarded: s.fail.is_some(),
@@ -1075,7 +1088,7 @@ impl Compiler<'_, '_> {
         s: Site,
         first: usize,
     ) -> Result<()> {
-        let hook = self.fixed_hook(c, "param", 2)?;
+        let hook = self.fixed_hook(c, s.hook, 2)?;
         let reject = self.fixed_hook(c, "reject", 2)?;
         let [param, reject_fn] = [hook, reject].map(|id| self.cx.functions[id - 1].1);
         let text = |f: &Function| self.cx.resolve(c.owner, &f.params[1].ty) == "string";

@@ -26,6 +26,9 @@ export fn get(self: State, path: string): State => {path: path, url: self.url, v
 export fn matches(self: State): bool => self.path == self.url and self.denied == 0
 export fn context(self: State): string => self.path
 export fn param(self: State, name: string): string? => name in self.values ? self.values[name] : null
+// Guards read path segments only. Here a value counts as a path segment when
+// the route pattern names it.
+export fn pathParam(self: State, name: string): string? => self.path->contains(":" + name) ? param(self, name) : null
 export fn reject(self: State, name: string): string => "reject " + name + " at " + self.path
 export fn guardCan(self: State, allowed: bool, failure: int = 403): State {
     if allowed or not matches(self) { return self }
@@ -53,14 +56,17 @@ model Note(table: "notes") {
 fn show(ctx: string, note: Note): string => "show " + note.owner
 fn maybe(ctx: string, note: Note?): string => "maybe " + (note?.owner ?? "-")
 fn book(ctx: string, book: models.Book): string => "book " + book.id->toString()
-fn owns(ctx: string, note: Note, user: string): bool => note.owner == user
+fn owns(ctx: string, note: Note): bool => note.owner == "ann"
 fn edit(ctx: string, note: Note): string => "edit " + note.owner
+fn ownsNote(ctx: string, note: Note): bool => note.owner == "ann"
+fn byId(ctx: string, id: int): string => "byid " + id->toString()
 fn serve(url: string, values: map): string {
     return routes(url, values) {
         get("/notes/:note", show)
         get("/maybe", maybe)
         get("/books/:book", book)
         get("/edit/:note", edit)->can(owns)
+        get("/byid/:id", byId)->can(ownsNote)
     }
 }
 echo serve("/notes/:note", {note: "7"})
@@ -71,16 +77,17 @@ echo serve("/maybe", {})
 echo serve("/maybe", {note: "8"})
 echo serve("/maybe", {note: "5"})
 echo serve("/books/:book", {book: "8"})
-echo serve("/edit/:note", {note: "7", user: "ann"})
-echo serve("/edit/:note", {note: "7", user: "bob"})
-echo serve("/edit/:note", {note: "5", user: "ann"})
 echo serve("/edit/:note", {note: "7"})
+echo serve("/edit/:note", {note: "8"})
+echo serve("/edit/:note", {note: "5"})
+echo serve("/byid/:id", {id: "8", note: "7"})
 echo serve("/nope", {note: "7"})"#;
 
 // `reject` reads its state, so a guard's rejection must pass the live scope.
 const EXPECTED: &str = "show ann\nreject note at /notes/:note\nreject note at /notes/:note\nfail Unavailable\n\
 maybe -\nmaybe bob\nreject note at /maybe\nbook 8\nedit ann\ndenied 403\n\
-reject note at /edit/:note\nreject user at /edit/:note\nmiss";
+reject note at /edit/:note\n\
+reject note at /byid/:id\nmiss";
 
 struct Project(PathBuf);
 
@@ -205,6 +212,19 @@ fn model_parameters_need_a_bind_hook_and_a_reachable_model() {
         "KS_TYPE",
         "views.show",
     );
+    // Guard parameters need a path-only hook, so a query value can never
+    // choose what a guard authorises.
+    p.put(
+        "routes.kscript",
+        &ROUTES.replace("export fn pathParam(", "fn pathParam("),
+    );
+    p.reject(
+        &app("fn show(ctx: string, note: Note): string => ctx\nfn owns(ctx: string, note: Note): bool => true")
+            .replace("get('/a/:note', show)", "get('/a/:note', show)->can(owns)"),
+        "KS_SIGNATURE",
+        "owns",
+    );
+    p.put("routes.kscript", ROUTES);
     // Guards take the same parameter types as handlers.
     p.reject(
         &app("fn show(ctx: string, note: Note): string => ctx\nfn owns(ctx: string, notes: string[]): bool => true")

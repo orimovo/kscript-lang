@@ -565,6 +565,7 @@ fn counter(ctx: routes.Context, id: CounterId): web.Response {
 | Handler | Writes and returns the fresh `live.Component`. With a revision, the reply renders `revision + 1`. A concurrent writer then makes that form stale (409), never silently lost |
 | Inputs | A named handler's parameters after `live.Input` read the validated field of that action through F4 (`label: Label`). Undeclared fields were already rejected |
 | Failures | `fail`: NotFound 404, Validation 422, Forbidden 403, Conflict 409, anything else 500. No message text. A declared action without an `on` handler answers 500 |
+| Review notes | Every reply renders `revision + 1`, so a handler that does not write leaves the next submit stale (409 until reload). Duplicate `on("x")` arms are accepted and the first wins |
 | Not yet | Rendering a fresh frame needs `components: true`, which routes' `handle` does not pass yet. Action names are strings, not checked at compile time (option B or an F12-style index would fix it) |
 
 ### F15 · Routes after F3–F12
@@ -591,9 +592,10 @@ routes { get("/books/:book", show) }
 | Hook | `bind(self: S, key: string): Self?` on the model's library. The compiler emits `Book->bind(text)` where it would parse text (F4). `kscript/orm` 0.1.0-rc.6 parses the key by its column kind and calls `find` |
 | Missing | `null` rejects like invalid text: 404 for a path segment, 422 for query input. The handler never runs. A nullable `book: Book?` receives `null` only when the input is absent |
 | Shape | The bound record is checked against `Book` at that boundary (`Refine`). A malformed record is fatal `KS_TYPE`, never a half-typed value |
-| Store failure | `bind` throws `Unavailable` inside the F9 guard → 500 with no body |
+| Store failure | In a handler, `bind` throws `Unavailable` inside the F9 guard → bare 500. In a guard, a throwing `bind` or a malformed record closes the connection with no reply, as any throwing guard does (F5). Nothing leaks |
 | Reach | The model's module, or an import of it that exports the model (`export model Book`). The module holding the routes block must also import the model library. Otherwise `KS_TYPE` at the handler reference |
-| Diagnostics | No `bind` export: `KS_TYPE`. Wrong `bind` result: `KS_SIGNATURE`. Both at the handler reference |
+| Diagnostics | No `bind` export: `KS_TYPE`. Wrong `bind` result: `KS_SIGNATURE`. Both at the handler reference. The check looks for `bind` on any import, so a `bind` only on another library reports `KS_METHOD` instead (follow-up) |
+| Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
 | Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
 
 ### F16 · Guards and policies
@@ -632,10 +634,10 @@ fn remove(ctx: routes.Context, book: Book): web.Response {
 | Rule | Detail |
 | --- | --- |
 | `->can` | `kscript/routes` 0.3.0-rc.5 exports `guardCan`, the same lazy guard as `->use` with 403 by default. The library never receives the function |
-| Guard parameters | A declared guard may take typed parameters after its context: text types and F15 models. They are filled by `param` before the guard runs. Missing or invalid input calls `reject` (404/422) and neither the guard nor the handler runs |
+| Guard parameters | A declared guard may take typed parameters after its context: text types and F15 models. They are filled before the guard runs by **`pathParam`**, which reads path segments only. Without that hook, guard parameters are `KS_SIGNATURE`. A query value can therefore never choose what a guard authorises. Missing input calls `reject` (404 for a path segment, 422 otherwise) and neither the guard nor the handler runs. An inline `fn` guard with extra parameters fails at run time with `KS_ARGUMENT` (follow-up: compile time) |
 | `authorize` | `kscript/policy` 0.2.0: `authorize(allowed: bool)` throws `Forbidden "Not authorized"`. The routes and live `fail` hooks answer a bare 403. The message never reaches the client |
-| Default deny | A guard must return `bool` (`KS_TYPE` otherwise, also at run time). A missing ability is a compile error. A throwing guard is uncaught and closes the request without a reply (F5) |
-| Identity | Guards read the user from `ctx` (an authenticated session). A guard parameter not named by the path reads the query, so **never** take identity or a role as a guard parameter |
+| Default deny | A guard must return `bool` (`KS_TYPE` otherwise, also at run time). A missing ability is a compile error (`KS_ARGUMENT` at `->can`). A throwing guard is uncaught and closes the request without a reply (F5) |
+| Identity | Guards read the user from `ctx` (an authenticated session), never from a parameter. Handlers still read unnamed parameters from the query (F4) |
 | Known costs | The guard and the handler each call `bind`, so a guarded route loads the model twice and could see two versions under a concurrent write. A guard's 404 for a missing model tells an unauthorised client that the ID does not exist, as in Laravel |
 
 **Decisions for the user**
@@ -646,6 +648,10 @@ fn remove(ctx: routes.Context, book: Book): web.Response {
 | 2 | F16: plain ability functions (A) or a `policy Book { … }` block (B)? | A. B is sugar over A and needs the same compiler work as F14 B |
 | 3 | Resource routes and redirects: build next? | Yes, redirects first (needs an http `Location` review) |
 | 4 | Bind once and share between guard and handler? | Yes, before 1.0. Needs a per-request binding slot in the block lowering |
+
+**Security review (independent, executed on the VM and standalone).** One high finding, fixed: guard parameters fell back to the query, so `put("/a/:id", edit)->can(canEditBook)` authorised `?book=1` while the handler changed `:id`. Guards now read the path only (`pathParam`); the regression is the `/byid` case in `tests/model_binding.rs` and `PUT /by-id/2?book=1` → 422 in the routes `can` fixture. Also fixed: `kscript/orm` `bind` never bound `uuid` or `slug` keys (storage test added). Accepted and documented above: two binds per guarded route, no reply when a guard's bind fails, `revision + 1` after a no-write action, duplicate `on` arms, extra record fields, `bind` resolved from any import. Checked sound: hostile keys, ordering (no bind before a match or after a denial), no message, input or token in any 403/404/422/500, live CSRF, origin and revision checks, no new grant, lock drift on a changed model library. Not run: PostgreSQL, Linux, Windows, `--fast`, the LSP.
+
+**Size.** Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`, local rust-lld): 2,044,648 → 2,055,048 bytes (+10,400), 44,952 under the 2,100,000 budget. The libraries add no compiler code.
 
 **Evidence.** kscript-lang: [`tests/model_binding.rs`](../tests/model_binding.rs) (VM and standalone parity, a malformed record, missing hook, wrong hook, unreachable model, guard with a list parameter, guard reject reads its state). kscript-libraries: `kscript-routes/tests/plans.py` `can` fixture (HTTP 200/403/404, no message in a 403, invalid `->can` and `authorize` cases), `tests/live-block.test.kscript` (GET, actions, typed input, stale 409, bad token, cross-site, undeclared field, authorize 403, missing handler), `tests/storage-model.test.kscript` (`bind` on SQLite with hostile keys).
 
