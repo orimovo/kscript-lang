@@ -65,6 +65,7 @@ pub(crate) struct Rejection {
 const MAX_SOURCE: usize = 1 << 20;
 const MAX_ATTRIBUTE: usize = 64;
 const MAX_REFERENCES: usize = 4096;
+const MAX_PATH: usize = 16;
 
 /// Attributes that may hold a slot. Anything else can reach a URL, style,
 /// script or navigation sink.
@@ -133,6 +134,9 @@ struct Scan<'a> {
     slots: &'a [&'a str],
     handlers: &'a [&'a str],
     found: Vec<Reference>,
+    /// Inside `<svg>` or `<math>`, where the parser's rules differ from
+    /// HTML's, so no reference is allowed.
+    foreign: bool,
 }
 
 impl Scan<'_> {
@@ -165,6 +169,17 @@ impl Scan<'_> {
                 ));
             }
         };
+        if self.foreign {
+            return Err(self.reject(
+                "KS_VIEW",
+                "A reference cannot appear inside svg or math",
+                at,
+                end,
+            ));
+        }
+        if parts.len() > MAX_PATH {
+            return Err(self.reject("KS_VIEW", "A reference path is too long", at, end));
+        }
         let root = parts[0];
         let is_slot = self.slots.contains(&root);
         let is_handler = self.handlers.contains(&root);
@@ -238,12 +253,28 @@ impl Scan<'_> {
             } else if rest.starts_with("</")
                 && rest[2..].starts_with(|c: char| c.is_ascii_alphabetic())
             {
+                if closes(self.source, at, "svg") || closes(self.source, at, "math") {
+                    self.foreign = false;
+                }
                 at += rest.find('>').map_or(rest.len(), |n| n + 1);
             } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
                 let (next, name) = self.tag(at + 1)?;
                 at = next;
                 match name.as_str() {
-                    "script" | "style" => at = self.text(at, Some(&name))?,
+                    "svg" | "math" => self.foreign = true,
+                    "script" | "style" => {
+                        let body = at;
+                        at = self.text(at, Some(&name))?;
+                        // `<!--` changes where the parser thinks a script ends.
+                        if name == "script" && self.source[body..at].contains("<!--") {
+                            return Err(self.reject(
+                                "KS_VIEW",
+                                "A script holds no <!-- comment opener",
+                                body,
+                                at,
+                            ));
+                        }
+                    }
                     "textarea" | "title" => {
                         // Slots are text here, but tags are not markup.
                         at = self.rcdata(at, &name)?;
@@ -433,6 +464,7 @@ pub(crate) fn check(
         slots,
         handlers,
         found: vec![],
+        foreign: false,
     };
     scan.run()?;
     Ok(scan.found)
@@ -534,6 +566,31 @@ mod tests {
         for (end, _) in doc.char_indices().chain([(doc.len(), ' ')]) {
             let _ = check(&doc[..end], 3, SLOTS, HANDLERS);
         }
+    }
+    #[test]
+    fn foreign_content_and_script_escapes_refuse_slots() {
+        for source in [
+            "<svg><title><a href=\"{label}\">x</a></title></svg>",
+            "<svg><textarea><script>{label}</script></textarea></svg>",
+            "<math><p>{label}</p></math>",
+        ] {
+            assert_eq!(code(source), "KS_VIEW", "{source}");
+        }
+        assert_eq!(
+            code("<script><!--<script></script>{label}</script>"),
+            "KS_VIEW"
+        );
+        // Leaving the foreign element restores ordinary slots.
+        assert_eq!(ok("<svg></svg><p>{label}</p>").len(), 1);
+        assert_eq!(ok("<SVG></SVG><p>{label}</p>").len(), 1);
+    }
+
+    #[test]
+    fn a_long_path_is_refused_without_recursing() {
+        let long = format!("<p>{{book{}}}</p>", ".a".repeat(MAX_PATH + 1));
+        assert_eq!(code(&long), "KS_VIEW");
+        let fine = format!("<p>{{book{}}}</p>", ".a".repeat(MAX_PATH - 1));
+        assert_eq!(ok(&fine).len(), 1);
     }
 }
 

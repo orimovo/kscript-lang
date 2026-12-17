@@ -1566,10 +1566,12 @@ echo plain";
                 .status
                 .success()
         );
+        // The application's own files are not pinned, so an edit stays visible.
         fs::write(library, "export fn answer(): int => 1").unwrap();
         let mut c = Client::launch_with(&mut cli(), Some(&root));
         c.initialize();
-        assert_eq!(c.request("workspace/symbol", query), json!([]));
+        let edited = c.request("workspace/symbol", query);
+        assert_eq!(edited.as_array().unwrap().len(), 1, "{edited}");
         c.finish();
         fs::write(root.join("kscript.json"), r#"{"schemaVersion":1}"#).unwrap();
         assert!(

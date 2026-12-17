@@ -5,7 +5,7 @@ use crate::syntax::E;
 use crate::syntax::{self, S, Stmt};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
@@ -28,6 +28,9 @@ pub struct Module {
     #[cfg(feature = "lsp")]
     pub(crate) listed: Vec<(String, String)>,
     manifest: Option<Rc<Value>>,
+    // The resolver placed this file in the application package itself, not
+    // in a dependency. Never derived from a path or the lockfile.
+    local: bool,
     dev: bool,
     pub source: String,
     pub imports: BTreeMap<String, usize>,
@@ -261,6 +264,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         listed: Vec::new(),
         part_starts: Vec::new(),
         manifest: None,
+        local: true,
         dev: false,
         #[cfg(feature = "host")]
         service_access: false,
@@ -400,6 +404,7 @@ fn catalogue_visit(
         #[cfg(feature = "lsp")]
         parts: part_texts,
         manifest: Some(Rc::new(manifest)),
+        local: false,
         dev: false,
         source: source.to_owned(),
         imports: BTreeMap::new(),
@@ -1517,6 +1522,7 @@ impl<'a> Graph<'a> {
             dev: self.dev,
             part_starts,
             manifest,
+            local: std::ptr::eq(package, self.app),
             #[cfg(feature = "lsp")]
             parts: package.parts.iter().cloned().zip(parts).collect(),
             #[cfg(feature = "lsp")]
@@ -2138,15 +2144,46 @@ fn link_block_types(graph: &mut [Module]) {
                 .any(|s| matches!(&s.kind, S::Fn(f) if f.typed_field()))
         })
         .collect();
+    // Exported zero-argument block factories: `export q Reading(...) {}`.
+    let factories: Vec<Vec<String>> = graph.iter().map(block_factories).collect();
     for module in graph {
-        let imports = &module.imports;
+        let imports = module.imports.clone();
         let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
+        let refs = BlockRefs::new(&module.stmts, &imports, &factories);
+        // An exported block is a function: it rebuilds what it references.
+        for stmt in &mut module.stmts {
+            if let S::Fn(f) = &mut stmt.kind
+                && f.export
+                && f.params.is_empty()
+                && let [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] = f.body.as_mut_slice()
+            {
+                refs.function(value, &typed, 0);
+            }
+        }
         let mut at = 0;
         while at < module.stmts.len() {
             at += 1;
-            let Some(declared) = block_type(&module.stmts[at - 1], &typed) else {
+            let Some(mut declared) = block_type(&module.stmts[at - 1], &typed) else {
                 continue;
             };
+            // The private factory is a function too.
+            for stmt in &mut declared {
+                if let S::Fn(f) = &mut stmt.kind
+                    && let [
+                        Stmt {
+                            kind: S::Return(Some(value)),
+                            ..
+                        },
+                    ] = f.body.as_mut_slice()
+                {
+                    refs.function(value, &typed, 0);
+                }
+            }
             // Insert after the block so diagnostics keep the file of its part.
             let count = declared.len();
             for stmt in declared.into_iter().rev() {
@@ -2158,6 +2195,187 @@ fn link_block_types(graph: &mut [Module]) {
                 }
             }
             at += count;
+        }
+        // Script level: bind each imported block once, before its first use.
+        let mut seen = vec![];
+        let mut at = 0;
+        while at < module.stmts.len() {
+            let mut hidden = vec![];
+            let stmt = &mut module.stmts[at];
+            if let S::Bind { mode, value, .. } = &mut stmt.kind
+                && mode == "let"
+                && matches!(&value.kind, syntax::E::Scope(t, ..) if matches!(&t.kind, syntax::E::Name(_)))
+            {
+                refs.script(value, &mut seen, &mut hidden);
+            } else if let S::Expr(value) = &mut stmt.kind
+                && matches!(&value.kind, syntax::E::Scope(t, ..) if matches!(&t.kind, syntax::E::Name(_)))
+            {
+                refs.script(value, &mut seen, &mut hidden);
+            }
+            let (start, end) = (module.stmts[at].start, module.stmts[at].end);
+            for (name, value) in hidden {
+                module.stmts.insert(
+                    at,
+                    Stmt {
+                        kind: S::Bind {
+                            mode: "let".into(),
+                            name,
+                            ty: None,
+                            value,
+                        },
+                        start,
+                        end,
+                    },
+                );
+                for (first, _) in &mut module.part_starts {
+                    if *first > at {
+                        *first += 1;
+                    }
+                }
+                at += 1;
+            }
+            at += 1;
+        }
+    }
+}
+
+/// The exported functions of a module that build one named block.
+fn block_factories(module: &Module) -> Vec<String> {
+    module
+        .stmts
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            S::Fn(f) if f.export && f.params.is_empty() => match f.body.as_slice() {
+                [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] if matches!(&value.kind, syntax::E::Scope(_, args, _)
+                    if args.first().and_then(syntax::Arg::implicit_name) == Some(&f.name)) =>
+                {
+                    Some(f.name.clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// A typed block header may name another block: `job Plan(queue: Reading)`.
+/// A function cannot see script-level bindings, so a block's private factory
+/// (and an exported block, which is a function) rebuilds the block it names:
+/// a bare name that binds a block in this module becomes that block, and
+/// `alias.Name` of an exported block factory becomes a call. At the script
+/// level the binding is used as written, and `alias.Name` is bound once per
+/// module to a hidden value that every reference shares, so a referenced
+/// block is evaluated once there. A name that is not a block is left alone
+/// and fails as before (`KS_NAME`, `KS_TYPE`).
+struct BlockRefs<'a> {
+    blocks: Vec<(String, syntax::Expr)>,
+    imports: &'a BTreeMap<String, usize>,
+    factories: &'a [Vec<String>],
+}
+
+impl BlockRefs<'_> {
+    fn new<'a>(
+        stmts: &[Stmt],
+        imports: &'a BTreeMap<String, usize>,
+        factories: &'a [Vec<String>],
+    ) -> BlockRefs<'a> {
+        use syntax::E;
+        let blocks = stmts
+            .iter()
+            .filter_map(|stmt| match &stmt.kind {
+                S::Bind {
+                    mode, name, value, ..
+                } if mode == "let"
+                    && matches!(&value.kind, E::Scope(_, args, _)
+                        if args.first().and_then(syntax::Arg::implicit_name) == Some(name)) =>
+                {
+                    Some((name.clone(), value.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        BlockRefs {
+            blocks,
+            imports,
+            factories,
+        }
+    }
+
+    /// The imported block factory an argument names, as `alias.Name`.
+    fn imported(&self, arg: &syntax::Arg) -> Option<String> {
+        let syntax::E::Property(target, member, false, _) = &arg.value.kind else {
+            return None;
+        };
+        let syntax::E::Name(alias) = &target.kind else {
+            return None;
+        };
+        let owner = self.imports.get(alias)?;
+        self.factories[*owner]
+            .contains(member)
+            .then(|| format!("{alias}.{member}"))
+    }
+
+    /// Inside a function: inline same-module blocks, call imported ones.
+    fn function(&self, value: &mut syntax::Expr, typed: &dyn Fn(&str) -> bool, depth: usize) {
+        use syntax::E;
+        let E::Scope(target, args, _) = &mut value.kind else {
+            return;
+        };
+        let E::Name(alias) = &target.kind else {
+            return;
+        };
+        let typed = typed(alias);
+        for index in 1..args.len() {
+            let arg = &mut args[index];
+            let (start, end) = (arg.value.start, arg.value.end);
+            if self.imported(arg).is_some() {
+                arg.value.kind = E::Call(Box::new(arg.value.clone()), vec![]);
+            } else if let E::Name(name) = &arg.value.kind
+                && typed
+                && depth < 4
+                && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
+            {
+                let mut block = block.clone();
+                self.function(&mut block, &|_| true, depth + 1);
+                block.start = start;
+                block.end = end;
+                arg.value = block;
+            }
+        }
+    }
+
+    /// At the script level: share one hidden value per imported block.
+    fn script(
+        &self,
+        value: &mut syntax::Expr,
+        seen: &mut Vec<String>,
+        hidden: &mut Vec<(String, syntax::Expr)>,
+    ) {
+        use syntax::E;
+        let E::Scope(_, args, _) = &mut value.kind else {
+            return;
+        };
+        for index in 1..args.len() {
+            let Some(key) = self.imported(&args[index]) else {
+                continue;
+            };
+            let name = format!("#ref:{key}");
+            if !seen.contains(&key) {
+                seen.push(key);
+                hidden.push((
+                    name.clone(),
+                    syntax::Expr {
+                        kind: E::Call(Box::new(args[index].value.clone()), vec![]),
+                        ..args[index].value.clone()
+                    },
+                ));
+            }
+            args[index].value.kind = E::Name(name);
         }
     }
 }
@@ -2214,12 +2432,50 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 .collect()
         })
         .collect();
+    // A view library exports `declare(source, refs, values)`. Its result type
+    // names the value every `view Name(params) { … }` declaration builds.
+    let declares: Vec<Option<String>> = graph
+        .iter()
+        .map(|m| {
+            // A library that also exports `block` owns named blocks, so its
+            // `declare` is not taken for a view library's.
+            let blocks = m
+                .stmts
+                .iter()
+                .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == "block"));
+            if blocks {
+                return None;
+            }
+            m.stmts.iter().find_map(|s| match &s.kind {
+                S::Fn(f) if f.export && f.name == "declare" && f.params.len() == 3 => {
+                    f.result.clone()
+                }
+                _ => None,
+            })
+        })
+        .collect();
     for module in graph {
         let imports = &module.imports;
         let mut lifted = vec![];
         let mut unknown = None;
         let mut views: Vec<(usize, String)> = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
+            match lower_view_declaration(stmt, imports, &declares) {
+                Some(Ok(function)) => {
+                    stmt.kind = S::Fn(function);
+                    continue;
+                }
+                Some(Err(rejection)) => {
+                    unknown = unknown.or(Some((
+                        at,
+                        rejection.span,
+                        rejection.code,
+                        rejection.message,
+                    )));
+                    continue;
+                }
+                None => {}
+            }
             // An exported component is not supported yet: its members would
             // lift into a module nothing can call them through.
             if let S::Fn(f) = &stmt.kind
@@ -2469,13 +2725,255 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
     Ok(())
 }
 
+/// `view BookPage(book: Book) { ```html … ``` }` in a file that imports a view
+/// library (one exporting `declare(source, refs, values)`) as `view`. It
+/// becomes `fn BookPage(book: Book): view.View` that returns
+/// `view.declare(source, refs, {book: book})`. The checker sees the
+/// parameters as slots and no handlers, and every `{book.title}` becomes a
+/// field access with the reference's span, so the compiler checks the path
+/// against the parameter's type.
+#[cfg(feature = "host")]
+fn lower_view_declaration(
+    stmt: &Stmt,
+    imports: &std::collections::BTreeMap<String, usize>,
+    declares: &[Option<String>],
+) -> Option<std::result::Result<syntax::Function, crate::views::Rejection>> {
+    use crate::views::{Rejection, check};
+    use syntax::{Arg, E, Expr, Param};
+    let (export, scope) = match &stmt.kind {
+        S::Expr(e) => (false, e),
+        S::Bind {
+            mode, name, value, ..
+        } if mode == "let"
+            && matches!(&value.kind, E::Scope(_, a, _)
+                if a.first().and_then(Arg::implicit_name) == Some(name)) =>
+        {
+            (false, value)
+        }
+        S::Fn(f) if f.export && f.params.is_empty() => match f.body.as_slice() {
+            [
+                Stmt {
+                    kind: S::Return(Some(value)),
+                    ..
+                },
+            ] => (true, value),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let E::Scope(target, args, children) = &scope.kind else {
+        return None;
+    };
+    let E::Name(alias) = &target.kind else {
+        return None;
+    };
+    let result = imports
+        .get(alias)
+        .and_then(|&owner| declares.get(owner))?
+        .as_ref()?;
+    let name = args.first().and_then(Arg::implicit_name)?;
+    let (start, end) = (scope.start, scope.end);
+    let reject = |code, message, span| {
+        Some(Err(Rejection {
+            code,
+            message,
+            span,
+        }))
+    };
+    if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        return reject(
+            "KS_VIEW",
+            "A view name starts with an uppercase letter",
+            (start, end),
+        );
+    }
+    let mut params: Vec<Param> = vec![];
+    for arg in &args[1..] {
+        let span = (arg.start, arg.end);
+        fn type_name(e: &Expr) -> Option<String> {
+            match &e.kind {
+                E::Name(n) => Some(n.clone()),
+                E::Property(base, field, false, _) => Some(format!("{}.{field}", type_name(base)?)),
+                _ => None,
+            }
+        }
+        let (Some(label), Some(ty)) = (&arg.label, type_name(&arg.value)) else {
+            return reject("KS_VIEW", "Expected `name: Type` view parameters", span);
+        };
+        if params.iter().any(|p| &p.name == label) {
+            return reject("KS_DUPLICATE", "Duplicate view parameter", span);
+        }
+        params.push(Param {
+            name: label.clone(),
+            ty,
+            optional: false,
+            default: None,
+            group: None,
+            start: arg.start,
+            end: arg.end,
+        });
+    }
+    let mut html = children.iter().filter(|c| c.name == "#html");
+    let (Some(fence), None) = (html.next(), html.next()) else {
+        return reject(
+            "KS_VIEW",
+            "A view holds exactly one html fence",
+            (start, end),
+        );
+    };
+    if let Some(other) = children.iter().find(|c| c.name != "#html") {
+        return reject(
+            "KS_VIEW",
+            "A view holds only its html fence",
+            (other.start, other.end),
+        );
+    }
+    let (mut offset, mut source) = (0, String::new());
+    for arg in &fence.args {
+        match (&arg.label.as_deref(), &arg.value.kind) {
+            (Some("offset"), E::Int(n)) => offset = *n as usize,
+            (Some("source"), E::Str(text)) => source = text.clone(),
+            _ => {}
+        }
+    }
+    let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    let refs = match check(&source, offset, &slots, &[]) {
+        Ok(refs) => refs,
+        Err(rejection) => return Some(Err(rejection)),
+    };
+    let literal = |kind, start, end| Expr { kind, start, end };
+    let local = |text: &str, span: (usize, usize)| literal(E::Name(text.into()), span.0, span.1);
+    let mut body = vec![];
+    // `{book.title}` reads the field, so the compiler checks it. The value is
+    // unused and has no effect.
+    for r in &refs {
+        if r.path.is_empty() {
+            continue;
+        }
+        let mut access = local(&r.name, r.span);
+        for field in &r.path {
+            access = literal(
+                E::Property(Box::new(access), field.clone(), false, r.span.0),
+                r.span.0,
+                r.span.1,
+            );
+        }
+        body.push(Stmt {
+            kind: S::Expr(access),
+            start: r.span.0,
+            end: r.span.1,
+        });
+    }
+    let entries = refs
+        .iter()
+        .map(|r| ref_literal(r, &source, offset, start, end))
+        .collect();
+    let values = literal(
+        E::Map(
+            params
+                .iter()
+                .map(|p| (p.name.clone(), local(&p.name, (start, end))))
+                .collect(),
+        ),
+        start,
+        end,
+    );
+    let call = literal(
+        E::Call(
+            Box::new(literal(
+                E::Property(
+                    Box::new(local(alias, (start, end))),
+                    "declare".into(),
+                    false,
+                    start,
+                ),
+                start,
+                end,
+            )),
+            vec![
+                Arg {
+                    label: None,
+                    value: literal(E::Str(source), start, end),
+                    start,
+                    end,
+                },
+                Arg {
+                    label: None,
+                    value: literal(E::List(entries), start, end),
+                    start,
+                    end,
+                },
+                Arg {
+                    label: None,
+                    value: values,
+                    start,
+                    end,
+                },
+            ],
+        ),
+        start,
+        end,
+    );
+    body.push(Stmt {
+        kind: S::Return(Some(call)),
+        start,
+        end,
+    });
+    Some(Ok(syntax::Function {
+        builder: None,
+        name: name.to_string(),
+        export,
+        params,
+        result: Some(format!("{alias}.{result}")),
+        body,
+        generic: None,
+    }))
+}
+
+#[cfg(feature = "host")]
+fn ref_literal(
+    r: &crate::views::Reference,
+    source: &str,
+    offset: usize,
+    start: usize,
+    end: usize,
+) -> syntax::Expr {
+    use crate::views::Site;
+    use syntax::{E, Expr};
+    let literal = |kind| Expr { kind, start, end };
+    let chars = |at: usize| {
+        source
+            .get(..at - offset)
+            .map_or(at - offset, |head| head.chars().count())
+    };
+    let (kind, attribute) = match &r.site {
+        Site::Text => ("text", String::new()),
+        Site::Attribute(name) => ("attribute", name.clone()),
+        Site::Handler => ("handler", String::new()),
+    };
+    literal(E::Map(vec![
+        ("name".into(), literal(E::Str(r.name.clone()))),
+        (
+            "path".into(),
+            literal(E::List(
+                r.path.iter().map(|p| literal(E::Str(p.clone()))).collect(),
+            )),
+        ),
+        // Characters, like `slice` and `length`, not bytes.
+        ("start".into(), literal(E::Int(chars(r.span.0) as i64))),
+        ("end".into(), literal(E::Int(chars(r.span.1) as i64))),
+        ("kind".into(), literal(E::Str(kind.into()))),
+        ("attribute".into(), literal(E::Str(attribute))),
+    ]))
+}
+
 /// Replace a component's `html` fence child with the hook call
 /// `view(source, refs)`. Every `{slot}` must be a field and every `on={m}` a
 /// method (`KS_NAME`, `KS_VIEW`). The library receives the source and the
 /// checked references as data and never the markup's meaning.
 #[cfg(feature = "host")]
 fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views::Rejection> {
-    use crate::views::{Site, check};
+    use crate::views::check;
     use syntax::{Arg, E, Expr};
     let E::Scope(_, _, children) = &mut scope.kind else {
         return Ok(());
@@ -2513,26 +3011,7 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
     let refs = check(&source, offset, &slots, &handlers)?;
     let (start, end) = (children[at].start, children[at].end);
     let literal = |kind| Expr { kind, start, end };
-    let entry = |r: &crate::views::Reference| {
-        let (kind, attribute) = match &r.site {
-            Site::Text => ("text", String::new()),
-            Site::Attribute(name) => ("attribute", name.clone()),
-            Site::Handler => ("handler", String::new()),
-        };
-        literal(E::Map(vec![
-            ("name".into(), literal(E::Str(r.name.clone()))),
-            (
-                "path".into(),
-                literal(E::List(
-                    r.path.iter().map(|p| literal(E::Str(p.clone()))).collect(),
-                )),
-            ),
-            ("start".into(), literal(E::Int((r.span.0 - offset) as i64))),
-            ("end".into(), literal(E::Int((r.span.1 - offset) as i64))),
-            ("kind".into(), literal(E::Str(kind.into()))),
-            ("attribute".into(), literal(E::Str(attribute))),
-        ]))
-    };
+    let entry = |r: &crate::views::Reference| ref_literal(r, &source, offset, start, end);
     let arg = |value| Arg {
         label: None,
         value,
@@ -2542,7 +3021,7 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
     let child = &mut children[at];
     child.name = "view".into();
     child.args = vec![
-        arg(literal(E::Str(source))),
+        arg(literal(E::Str(source.clone()))),
         arg(literal(E::List(refs.iter().map(entry).collect()))),
     ];
     Ok(())
@@ -3142,6 +3621,46 @@ fn commit_lock(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Locks written before app files left the lock carry a digest for each of
+/// them and the imports between them. Drop exactly those fields from the
+/// stored text, for paths the resolver itself placed in the application, so
+/// an old lock still verifies. Nothing a package review covers is dropped, and
+/// the result must still equal the lock computed from the graph, byte for byte.
+fn legacy_normalized(stored: &str, computed: &Value, local: &BTreeSet<String>) -> String {
+    let Ok(mut value) = serde_json::from_str::<Value>(stored) else {
+        return stored.to_owned();
+    };
+    // Only canonical text qualifies, so minified, reordered or duplicate-key
+    // text can never pass as a reviewed lock.
+    if serde_json::to_string_pretty(&value).unwrap() + "\n" != stored {
+        return stored.to_owned();
+    }
+    if let Some(files) = value["files"].as_object_mut() {
+        files.retain(|path, file| {
+            if !local.contains(path) {
+                return true;
+            }
+            let obj = file.as_object_mut();
+            if let Some(obj) = obj {
+                obj.remove("sha256");
+                if let Some(imports) = obj.get_mut("imports").and_then(Value::as_object_mut) {
+                    imports.retain(|_, to| !to.as_str().is_some_and(|t| local.contains(t)));
+                }
+            }
+            computed["files"].get(path).is_some()
+        });
+    }
+    serde_json::to_string_pretty(&value).unwrap() + "\n"
+}
+
+fn lock_path(root: &Path, p: &Path) -> Result<String> {
+    p.strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .map(|s| s.replace('\\', "/"))
+        .ok_or_else(denied)
+}
+
 // Pin the actual bytes parsed, not a second read of potentially changed files.
 pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     let root = modules[0].path.parent().ok_or_else(denied)?;
@@ -3163,24 +3682,32 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
         }
         return Ok(Value::Null);
     }
-    let relative = |p: &Path| {
-        p.strip_prefix(root)
-            .ok()
-            .and_then(Path::to_str)
-            .map(|s| s.replace('\\', "/"))
-            .ok_or_else(denied)
-    };
+    let relative = |p: &Path| lock_path(root, p);
+    // The lock pins what a dependency review covers: the app manifest, every
+    // package file with its digest, and each app file's imports of packages.
+    // The app's own sources and its internal imports stay editable. The entry
+    // is always listed so the app manifest (dependencies, grants) is pinned.
     let mut files = BTreeMap::new();
     for (i, m) in modules.iter().enumerate() {
         let mut edges = BTreeMap::new();
         for (alias, id) in &m.imports {
+            if m.local && modules[*id].local {
+                continue;
+            }
             edges.insert(alias, relative(&modules[*id].path)?);
         }
+        if m.local && i != 0 && edges.is_empty() {
+            continue;
+        }
         let mut file = json!({"imports":edges,"manifest":m.manifest.as_deref()});
-        if i != 0 {
+        if !m.local {
             file["sha256"] = json!(digest(&m.source));
         }
         files.insert(relative(&m.path)?, file);
+    }
+    let mut local = BTreeSet::new();
+    for m in modules.iter().filter(|m| m.local) {
+        local.insert(relative(&m.path)?);
     }
     let mut data = json!({"schemaVersion":1,"entry":relative(&modules[0].path)?,"files":files});
     if modules[0].dev {
@@ -3192,7 +3719,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     }
     if write {
         commit_lock(&path, &text)?;
-    } else if read(&path, &mut (4 * 1024 * 1024))? != text {
+    } else if legacy_normalized(&read(&path, &mut (4 * 1024 * 1024))?, &data, &local) != text {
         return Err(error(
             "KS_LOCK_DRIFT",
             &format!("Dependency graph or content changed. Review before regenerating {filename}"),
@@ -3229,40 +3756,49 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
         ));
     }
     let files = data["files"].as_object().unwrap();
-    let app = data["entry"].as_str().unwrap();
     let missing = || {
         error(
             "KS_PACKAGE_NOT_FOUND",
             "No reachable dependency with that name",
         )
     };
-    if files[app]["manifest"]["name"] == package {
+    let name = |m: &Module| {
+        m.manifest
+            .as_ref()
+            .map_or(Value::Null, |v| v["name"].clone())
+    };
+    if name(&modules[0]) == package {
         return Err(missing());
     }
 
     // Breadth-first traversal with sorted aliases gives one stable shortest
     // explanation even for shared modules with many possible import chains.
+    // Walk the parsed graph: the lock no longer lists the app's own imports,
+    // and the comparison above already pinned every package edge in it.
     let mut parents = BTreeMap::new();
-    let mut queue = VecDeque::from([app]);
-    let entry = loop {
-        let path = queue.pop_front().ok_or_else(missing)?;
-        if files[path]["manifest"]["name"] == package {
-            break path;
+    let mut seen = BTreeSet::from([0]);
+    let mut queue = VecDeque::from([0]);
+    let found = loop {
+        let id = queue.pop_front().ok_or_else(missing)?;
+        if name(&modules[id]) == package {
+            break id;
         }
-        for (alias, child) in files[path]["imports"].as_object().unwrap() {
-            let child = child.as_str().unwrap();
-            if let Entry::Vacant(edge) = parents.entry(child) {
-                edge.insert((path, alias));
+        for (alias, &child) in &modules[id].imports {
+            if seen.insert(child) {
+                parents.insert(child, (id, alias));
                 queue.push_back(child);
             }
         }
     };
-
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let entry = lock_path(root, &modules[found].path)?;
+    let entry = files.get_key_value(&entry).ok_or_else(missing)?.0.as_str();
     let mut chain = Vec::new();
-    let mut to = entry;
-    while let Some(&(from, alias)) = parents.get(to) {
+    let mut to = found;
+    while let Some(&(from, alias)) = parents.get(&to) {
         chain.push(json!({
-            "from":from, "alias":alias, "to":to, "package":files[to]["manifest"]["name"]
+            "from":lock_path(root, &modules[from].path)?, "alias":alias,
+            "to":lock_path(root, &modules[to].path)?, "package":name(&modules[to])
         }));
         to = from;
     }

@@ -634,6 +634,7 @@ routes {
 | Reject | `reject(self, name)` answers in place of `handle`, outside any `fail` guard. The handler does not run, and a rejected value never reaches `fail`. `kscript/routes` answers 404 for a path parameter and 422 otherwise |
 | Signatures | `param` must return `string?`. `reject` takes `name: string` and returns the `handle` result. Otherwise `KS_SIGNATURE` at the handler reference |
 | Models | **Experiment (F15).** A [block-declared model](#block-declared-types) such as `book: Book` binds through its library's `bind(self, key: string): Self?`. `null` rejects. The record is checked against `Book`. The model must be declared in, or imported by, the module holding the block, which must also import the model's library. Otherwise `KS_TYPE`; a `bind` with another result is `KS_SIGNATURE` |
+| Block references | A typed block header may name another block: `job Plan(queue: Reading) { … }`, or `alias.Reading` for an exported one. A referenced block is evaluated once per script: the binding is used as written, and `alias.Reading` is bound once to a hidden value that every reference shares. Inside a function the block is rebuilt where it is used, as a function cannot see script bindings. An unknown name is `KS_NAME`, a non-block `KS_TYPE`. Not rewritten: blocks inside functions, same-module exported blocks and `alias.sub.Name` |
 | Guards | **Experiment (F16).** A declared lazy guard can take the same parameters after its context, as in `->can(canEdit)` with `fn canEdit(ctx: routes.Context, book: Book): bool`. They are filled before the guard runs, from path segments only, through the library's `pathParam(self, name: string): string?`. Without it, guard parameters are `KS_SIGNATURE`. A rejection skips both the guard and the handler. A model the guard binds is reused by later guards and the handler with the same parameter name, so `bind` runs once. Behind a guard that takes parameters, the handler's parameters also come from `pathParam`, never the query. When the route and its groups have literal paths, a handler parameter with no `:name` segment is `KS_ROUTE_PARAM` |
 | Bootstrap | **Experiment (F17), `host` builds.** A top-level `bootstrap { routes("routes/api.kscript", prefix: "/api", use: auth) }` in the entry joins each listed file's single `routes { … }` block into one program block. Paths are literal and project-relative and names are program-wide. A `use:` guard and a `prefix:` cover the routes of their own file only, like a Laravel middleware group, so protect a path in every file that answers it |
 | Resource children | **Experiment (F15).** When a library exports no function named like the child but has `export const <child>Children: string`, the child expands from that table. `resource("/books", books, key: "book")` adds one route per `action verb suffix` entry whose action `books` exports, with the `:key` segment replaced by `:book`. Without `key:`, the key is the first parameter after the context of the first keyed handler, and every keyed handler with parameters must declare it. The path and `key:` must be literals, the module must be an import, and `->name` is refused. Other modifiers apply to every route |
@@ -703,6 +704,21 @@ echo column(title) == Book.Field.title
 - The library receives one descriptor per field: `name` is the base type (`int`, `string`, `map` and so on), `nullable`, `refinement` is the declared type as written (such as `Title`) or `null` for a core type, and `default` is the literal or `null`. The library never sees source text.
 - A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. `models.Book.Field.title` is not yet an expression. Use the bare member where a `Book.Field` is expected.
 - Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).
+
+### View declarations
+
+**Experiment, `host` builds.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`. The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
+
+| Aspect | Detail |
+|---|---|
+| Lowering | `fn BookPage(book: Book): view.View { return view.declare(source, refs, {book: book}) }` |
+| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a URL, style or event sink or any handler is `KS_VIEW` |
+| Field paths | `{book.title}` also lowers to a field access with the reference's span, so an unknown field is `KS_FIELD` at the markup |
+| Refused markup | A slot inside `<svg>` or `<math>` (the parser's rules differ there), a `<!--` inside `<script>`, and a reference path over 16 segments are `KS_VIEW` |
+| Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
+| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
+| Limits | Parameter types are a name or `alias.Name`. No `?`, generics or defaults yet |
+| Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
 
 ### Named builders
 
