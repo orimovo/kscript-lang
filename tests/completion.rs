@@ -42,7 +42,7 @@ fn members_in_incomplete_functions_use_parameters_and_prior_locals() {
             "fn f(names: list) { for name in names->fi▏",
             json!(["first()", "filter()"]),
         ),
-        ("fn f(rows: int[]) { echo rows->jo▏", json!(["join()"])),
+        ("fn f(rows: list<int>) { echo rows->jo▏", json!(["join()"])),
         ("fn f() { var id = @Joan; echo id.▏", json!(["name"])),
         ("fn f() { const delay = 2h; echo delay.h▏", json!(["hours"])),
         (

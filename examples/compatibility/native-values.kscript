@@ -2,5 +2,5 @@ let address: email = ' Jo@EXAMPLE.com '
 echo address.local
 echo address.domain
 echo address->lower()->split('@')->join(' at ')
-let amounts: money[] = ['GBP 9.50', 'GBP 0.50']
+let amounts: list<money> = ['GBP 9.50', 'GBP 0.50']
 echo amounts->total()->toString()

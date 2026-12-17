@@ -231,7 +231,7 @@ fn model_parameters_need_a_bind_hook_and_a_reachable_model() {
     p.put("routes.kscript", ROUTES);
     // Guards take the same parameter types as handlers.
     p.reject(
-        &app("fn show(ctx: string, note: Note): string => ctx\nfn owns(ctx: string, notes: string[]): bool => true")
+        &app("fn show(ctx: string, note: Note): string => ctx\nfn owns(ctx: string, notes: list<string>): bool => true")
             .replace("get('/a/:note', show)", "get('/a/:note', show)->can(owns)"),
         "KS_TYPE",
         "owns",

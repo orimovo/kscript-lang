@@ -86,7 +86,7 @@ echo grid[1].length
 }
 
 #[test]
-fn list_element_types_are_checked_like_the_array_spelling() {
+fn list_element_types_are_checked() {
     fails("let xs: list<int> = [\"a\"]", "KS_TYPE");
     fails("let xs: list<Missing> = []", "KS_TYPE");
 }
@@ -203,9 +203,42 @@ fn a_boundary_accepts_a_valid_list_of_declared_types() {
 }
 
 #[test]
+fn the_bracket_spelling_is_renamed_with_a_fix_for_the_whole_type() {
+    for (source, fix) in [
+        ("let xs: int[] = []", "list<int>"),
+        ("fn f(a: string[][]?) => a", "list<list<string>>"),
+        ("fn f(a: int|text[]) => a", "list<text>"),
+        ("interface A { m: lib.Type[] }", "list<lib.Type>"),
+    ] {
+        let error = fails(source, "KS_RENAMED");
+        assert_eq!(error["fix"], fix, "{source}");
+        let (start, end) = (
+            error["start"].as_u64().unwrap() as usize,
+            error["end"].as_u64().unwrap() as usize,
+        );
+        assert!(source[start..end].ends_with("[]"), "{source}");
+    }
+}
+
+#[test]
 fn list_types_work_inside_unions() {
     parity(
         "fn count(x: string|list<string>): int => 1\nfn maybe(x: int|list<int>?): int => 2\necho count(\"a\")\necho count([\"a\"])\necho maybe(null)\n",
         "1\n1\n2",
+    );
+}
+
+#[test]
+fn deeply_nested_list_types_are_a_syntax_error_not_a_crash() {
+    let source = format!(
+        "let xs: {}int{} = []",
+        "list<".repeat(10_000),
+        ">".repeat(10_000)
+    );
+    let script = Script::new(&source);
+    let out = script.invoke("check", &[], 3);
+    assert!(
+        out["code"].as_str().is_some_and(|c| c.starts_with("KS_")),
+        "{out}"
     );
 }
