@@ -107,19 +107,8 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name "kscript-docs-$GITHUB_REF_NAME" --dir target/site
           # Seed: reviewed translations in the repository, then the last release's.
           [ -d site/locales ] && cp -R site/locales/. target/locales/
-          # Only an unexpired artifact from a release-tag push of this repository: never one
-          # a pull request or another repository's run uploaded under the same name.
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=kscript-docs-locales&per_page=30" \
-            --jq '.artifacts[] | select(.expired == false) | "\(.id) \(.workflow_run.id)"' > target/candidates.txt
-          while read -r artifact run_id; do
-            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '[.event, .head_branch, .head_repository.full_name] | @tsv')
-            event=$(printf '%s' "$info" | cut -f1); branch=$(printf '%s' "$info" | cut -f2); repo=$(printf '%s' "$info" | cut -f3)
-            if [ "$event" = push ] && [ "$repo" = "$GITHUB_REPOSITORY" ] && printf '%s' "$branch" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > target/locales.zip
-              python3 -B tools/docs_pieces.py unzip target/locales.zip target/locales
-              break
-            fi
-          done < target/candidates.txt
+          # Only an artifact a release-tag push of this workflow uploaded, on a commit that is on main.
+          python3 -B tools/docs_pieces.py restore --repo "$GITHUB_REPOSITORY" --target target/locales
       - name: Translate the missing pieces
         if: steps.guard.outputs.ok == 'true'
         env:

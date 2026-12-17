@@ -234,11 +234,74 @@ class Release(Tree):
         self.assertNotIn("pull_request", job)
         self.assertIn("contents: read", job)
         self.assertNotIn("write", job.split("steps:")[0])
-        self.assertIn("expired == false", job)
-        self.assertIn('"$event" = push', job)
+        self.assertIn("docs_pieces.py restore", job)
         self.assertEqual(text.count("secrets.OPENAI_API_KEY"), 1)
         triggers = text[:text.index("jobs:")]
         self.assertNotIn("pull_request_target", triggers)
+
+
+class Provenance(Tree):
+    SHA = "a" * 40
+    GOOD = {"event": "push", "head_branch": "v1.2.3", "head_sha": SHA, "path": ".github/workflows/docs.yml",
+            "head_repository": {"full_name": "o/r"}}
+
+    def trusted(self, **changes):
+        run = {**self.GOOD, **changes}
+        return dp.trusted_run(run, "o/r", lambda tag: self.SHA if tag == "v1.2.3" else "b" * 40, lambda sha: sha == self.SHA)
+
+    def test_only_a_release_tag_push_of_the_docs_workflow_on_main_is_trusted(self):
+        self.assertTrue(self.trusted())
+        self.assertTrue(self.trusted(path=".github/workflows/docs.yml@refs/tags/v1.2.3"))
+        for change in ({"event": "pull_request"}, {"event": "workflow_dispatch"}, {"path": ".github/workflows/evil.yml"},
+                       {"head_branch": "v9.9.9"},  # A branch named like a tag: no such tag at that commit.
+                       {"head_branch": "main"}, {"head_branch": "v1.2.3-x"}, {"head_sha": "c" * 40},
+                       {"head_sha": "short"}, {"head_repository": {"full_name": "fork/r"}}, {"head_repository": None}):
+            self.assertFalse(self.trusted(**change), change)
+        self.assertFalse(dp.trusted_run(self.GOOD, "o/r", lambda tag: self.SHA, lambda sha: False))
+        self.assertFalse(dp.trusted_run(None, "o/r", lambda tag: self.SHA, lambda sha: True))
+
+    def test_restore_uses_the_first_trusted_artifact_and_skips_poisoned_and_expired_ones(self):
+        import io
+        import zipfile
+        import argparse
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            z.writestr("fr/guide.json", '{"k":"v"}')
+        calls = []
+
+        def api(path):
+            calls.append(path)
+            if "artifacts?name" in path:
+                return json.dumps({"artifacts": [
+                    {"id": 1, "expired": True, "workflow_run": {"id": 10}},
+                    {"id": 2, "expired": False, "workflow_run": {"id": 20}},
+                    {"id": 3, "expired": False, "workflow_run": {"id": 30}}]}).encode()
+            if path.endswith("/runs/20"):
+                return json.dumps({**self.GOOD, "event": "pull_request"}).encode()
+            if path.endswith("/runs/30"):
+                return json.dumps(self.GOOD).encode()
+            if path.endswith("/artifacts/3/zip"):
+                return buffer.getvalue()
+            raise AssertionError(path)
+
+        args = argparse.Namespace(repo="o/r", target=str(self.root / "L" / "locales"))
+        (self.root / "L").mkdir()
+        rc = dp.restore_command(args, api=api, tag_commit=lambda t: self.SHA, on_main=lambda s: True)
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.root / "L/locales/fr/guide.json").is_file())
+        self.assertFalse([c for c in calls if "/runs/10" in c or "/artifacts/2/zip" in c])
+
+    def test_restore_with_nothing_trusted_restores_nothing_and_does_not_fail(self):
+        import argparse
+
+        def api(path):
+            if "artifacts?name" in path:
+                return json.dumps({"artifacts": [{"id": 2, "expired": False, "workflow_run": {"id": 20}}]}).encode()
+            return json.dumps({**self.GOOD, "head_repository": {"full_name": "fork/r"}}).encode()
+
+        args = argparse.Namespace(repo="o/r", target=str(self.root / "locales"))
+        self.assertEqual(dp.restore_command(args, api=api, tag_commit=lambda t: self.SHA, on_main=lambda s: True), 0)
+        self.assertFalse((self.root / "locales").exists())
 
 
 if __name__ == "__main__":
