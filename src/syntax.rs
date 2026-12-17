@@ -2210,7 +2210,20 @@ impl<'a> Parser<'a> {
                         Some(self.name()?)
                     };
                     self.need("=>")?;
-                    E::Catch(left, ty, Box::new(self.expr(0)?))
+                    // `=> return value` ends the enclosing function. The
+                    // compiler accepts it only as the recovery of a binding.
+                    let fallback = if self.text() == "return" {
+                        let start = self.bump().start;
+                        let value = self.expr(0)?;
+                        Expr {
+                            start,
+                            end: value.end,
+                            kind: E::Unary("return".into(), Box::new(value)),
+                        }
+                    } else {
+                        self.expr(0)?
+                    };
+                    E::Catch(left, ty, Box::new(fallback))
                 }
                 "(" => {
                     let args = self.args(false)?;

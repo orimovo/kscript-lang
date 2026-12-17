@@ -60,12 +60,12 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | --- | --- | --- | --- | --- |
 | F1 | Named builders accept children | experiment, prototyped | compiler lowering | R7 |
 | F2 | One-provider `provide`, inline `image:`, duration intervals | experiment, prototyped | library | R8 |
-| F3 | Handler result by static type (`handleText` / `handle`) | experiment | compiler hook | R1 |
+| F3 | Handler result by static type (`handleText` / `handle`) | experiment, prototyped | compiler hook | R1 |
 | F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
-| F6 | Catchable typed boundary for input | experiment | compiler | R6 |
+| F6 | Catchable typed boundary for input | experiment, prototyped | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment, prototyped | compiler | R4, R9 in part |
-| F8 | Field words and record-typed named arguments for queries | open | compiler | R5 |
+| F8 | Field words and record-typed named arguments for queries | experiment, C + D + G prototyped, E next | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
 | F10 | Laravel-style migration blocks | experiment, prototyped | library | raw lists |
 | F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
@@ -125,23 +125,26 @@ environment mail(extends: local) {
 
 ### F3 · Handler results by static type
 
+**Prototyped (experiment).** The compiler picks `handleText` or `handle` from each handler's static result. `kscript/routes` 0.3.0-rc.1 sets `V = web.Response`:
+
 ```kscript
 routes {
     get("/ping") { return "pong" }
     get("/books/:id", show)
 }
 
-fn show(ctx: routes.Context, id: int): web.Response => ctx->json(books.find(id)->encode())
+fn show(ctx: routes.Context): web.Response => ctx->json(books.find(id)->encode())
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change. A new optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. The compiler picks the hook from each handler's static result type. The choice is one static branch per handler |
-| Maps onto | The existing [selection protocol](language.md#blocks-with-children): `matches`, `handle` and `finish`. `kscript/routes` sets `V = web.Response` |
-| Editor | Hover on a handler shows the hook it binds to. A mismatch reports `KS_TYPE` at the handler's result, as today |
-| Security | Unchanged. `handle` still owns the response write. Cookies flow through `web.Response`, never through raw headers |
-| Experiment | Compiler branch plus a `kscript/routes` prerelease. Port `notebook` from the router table to a routes block |
-| Acceptance | The `notebook` HTTP fixtures return the same statuses, bodies, content types and `Allow` headers on the VM and standalone. [Conciseness](conciseness.md) ratio does not rise. A handler returning `int` reports `KS_TYPE` |
+| Grammar | No change. The optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. Each handler binds one hook by its static result. Without `handleText` the compiled code is byte-identical to before |
+| Rule | Text (`string`, a refinement of it or a native text type such as `email`) binds `handleText`. Anything else is checked against `V`. Mixing both in one handler is `KS_TYPE` at the return that disagrees, whichever comes first. A nullable or union result is not text and is checked against `V` |
+| Library | `kscript/routes` 0.3.0-rc.1: `handleText` keeps the 200 plain-text reply. `handle(value: web.Response)` replies with the response's status and content type and hides a server error's body. `routes.text`, `html` and `json` build the response from a `Context` |
+| Editor | Hover and completion do not yet show which hook a handler binds to (open). Mismatches report `KS_TYPE` at the return |
+| Security | The reply is still written by a library hook. A 5xx body is dropped, as in `kscript/web`. No new grant or host effect |
+| Evidence | `tests/typed_blocks.rs`: both hooks, refined text, return order, nested blocks and wrong hook signatures, on the VM and standalone. `kscript-routes/tests/plans.py` `responses`: text and `web.Response` routes return byte-identical replies, including HEAD. An independent review found no bypass |
+| Not yet | Port `notebook` to a routes block (needs F4 for typed parameters). `handle` and `handleText` hover. The release build size is checked against main in the PR |
 
 ### F4 · Typed handler parameters
 
@@ -175,10 +178,11 @@ routes {
 
 | Aspect | Detail |
 | --- | --- |
-| Status | Function values are **agreed** (contradiction row 2, implemented in PR #4, open). Passing them to `group` and `modifyUse` is the experiment |
-| Maps onto | `group(self: Scope, prefix: string, use: fn(Context): bool)` and `modifyUse`. A guard runs only for a matching route, so `/health` never opens the identity store |
-| Editor | Signature help shows the function type. Passing a `bool` reports `KS_ARGUMENT` with a quick fix that wraps it in `fn(ctx) =>` |
-| Security | PR #4 records a known limit: a generic library `apply(f)` fails to lock with `KS_GRANT` once the app creates a function value that uses a granted library. Guards calling `kscript/auth` hit this. Resolve it before the library ships, without widening grants |
+| Status | **Implemented** (compiler lowering, `kscript/routes` 0.3.0). Decision 17 December: the application calls the guard, as for handler references. Options considered: creator authority (weakens a tested grant rule) and a manifest callback delegation (schema change) |
+| Maps onto | A `guardUse(self: Scope, allowed: bool, failure = 403)` hook. `group(prefix, use: check, failure: …)` and `->use(check, failure: …)` lower to `if matches(s) { s = guardUse(s, check(context(s)), …) }` in the application. A guard runs only for a matching route, so `/health` never opens the identity store |
+| Editor | Completion offers `use()`, `use:` and the guard's options. Signature help shows `check: function`. Passing a `bool` reports `KS_ARGUMENT`. The `fn(ctx) =>` quick fix is not implemented yet |
+| Security | The `KS_GRANT` limit stays for a generic library `apply(f)`: any library `Apply` needs every function value's delegations (fails closed). Guards avoid it because the library never holds or calls the function. The library still decides whether a rejection blocks the handler, as before F5. Independent review: no authority gain. A group parameter that shadows a guard label is rejected |
+| Deviation | The middleware `Guard` record stays the decision type. A function guard carries its failure status on the hook (`failure:`), not in a record, because a library cannot call the function |
 | Acceptance | A rejected guard answers its failure status and skips the handler. An unmatched path never calls the guard (count calls in a fixture). A guard calling an ungranted adapter fails at lock time |
 
 ### F6 · Catchable typed boundary
@@ -186,18 +190,25 @@ routes {
 ```kscript
 interface NewBook { title: Title, pages: Pages }
 
-fn create(ctx: routes.Context, form: NewBook): web.Response { … }
-let book: NewBook = ctx->fields() catch Type as err => return ctx->invalid(err)
+fn create(ctx: web.Context): web.Response {
+    let data = ctx->input()
+    if not data.ok => return ctx->error(data.status)
+    let book: NewBook = data.values catch Type => return ctx->unprocessable(err)
+    …
+}
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change. A typed `let` with an attached `catch` makes the boundary failure catchable as `Type`. Without a `catch` it stays fatal, so existing programs behave as before |
-| Detail | `err` gains `path` (such as `pages`) and `expected`. Routes uses them for a 422 body |
-| Maps onto | The [typed boundary](language.md#public-library-types) checks that already run on the VM and standalone. F4 uses the same path for a record parameter such as `form: NewBook` |
-| Editor | Hover on `form` shows the interface. Field completion works on the typed value, unlike `input.values` |
-| Security | Same limits (depth 48, value limits). Extra fields are kept today. Decide whether input binding drops them (**open**) |
-| Acceptance | Valid input yields a typed value. A missing field, a refinement breach and a wrong type each produce `err.path`. Without `catch`, the same input still fails with fatal `KS_TYPE` |
+| Status | **Prototyped** on `feat/f6-typed-input`. See [catchable typed boundary](language.md#catchable-typed-boundary) |
+| Grammar | A typed `let` or `var` with an attached `catch` that admits `Type` makes the boundary failure catchable. Without it the failure stays fatal. One addition: the handler of a whole binding may be `=> return value`. `err` stays implicit, as in every expression `catch`, so the sketch's `as err` is not needed |
+| Detail | `err` gains `code`, `path` (such as `author.name`) and `expected` (the declared type name). Both name declarations only. `kscript/web` `ctx->unprocessable(err)` answers 422 with them |
+| Maps onto | A `Boundary` instruction replaces `Refine` or `Cast` inside the guard on the VM, native and image backends. F4 can reuse `runtime::boundary` for a record parameter such as `form: NewBook` |
+| Editor | `book` hovers and completes as `NewBook`, as for any typed binding |
+| Security | Same checks and limits. Limits such as `KS_RESOURCE_LIMIT` at depth 48 stay fatal. The failure carries no input text. Extra fields are kept, as before (**open**: whether input binding drops them) |
+| Open | Form fields are text. `"12"` for an `int` field fails with `KS_TYPE`, so numeric form fields still need `web.Kind` or F4's text parsing applied per field. Decide with F4 |
+| Grant | No `KS_GRANT` dependency. F6 creates no function values, so the PR #4 limit does not apply |
+| Acceptance | ✅ Valid input yields a typed value. ✅ A missing field, a refinement breach and a wrong type each produce `err.path`. ✅ Without `catch`, the same input still fails with a fatal code (`KS_FIELD`, `KS_REFINEMENT` or `KS_TYPE`) |
 
 ### F7 · Block-declared types
 
@@ -221,6 +232,7 @@ fn encode(book: Book): string => json.encode(book)
 | --- | --- |
 | Grammar | A typed field may add `= literal`. A type annotation may name `alias.Book.Field`. The library opts in with `field(self: S, name: string, type: FieldType): S`. It exports `FieldType` as `{name, nullable, refinement, default}`, and the compiler fills one per field. The design said "compiler-supplied". A library-declared interface keeps the core free of a built-in record and gives the same checks |
 | Lowering | [`block_types`](../src/modules.rs) runs beside `link_builders`. A top-level block with a capitalised name adds `interface Book` and `enum Book.Field` after the block statement. The existing declaration, refinement and boundary checks then apply unchanged. `export model Book` exports both |
+| Model value in functions | Functions cannot capture script-level bindings, so a non-exported block also lowers to a private factory `fn Book()`. An unbound `Book` in a function body calls it. Route handlers and `fn route()` can run `Book->…` |
 | Editor | Type completion, hover and go-to-definition use the same lowering. Definition points at the name in the block header. `kscript describe` lists both types |
 | Security | The descriptor is data built from type names and checked literals. The library never sees source or executes field types. Defaults reuse the exported-constant check, so calls, interpolation and collections are refused. Locks, grants and host access are unchanged |
 | Limits | Records require every field, as other interfaces do. The default is library data, not a record default. `models.Book.Field.title` is not an expression yet. Lowercase or function-local blocks declare no type |
@@ -231,18 +243,84 @@ fn encode(book: Book): string => json.encode(book)
 ### F8 · Field words and record-typed named arguments
 
 ```kscript
-let recent = Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()
+let recent = Book->where(.owner == user)->sortBy(.id, descending)->take(10)->rows()
 Book->where(id: id)->update(days: plan)
 ```
 
+**Decided 17 December: mechanism C with spellings D and G now, and E (dot predicates) next.** The user first chose C, then asked for dot notation and more options, then confirmed this order. C, D and G are prototyped on `feat/f8-on-f7` (separate PR, after F7). The section below keeps the options that were weighed.
+
+#### What C# did
+
+C# declared query methods with four receiver-bound type forms. They were metadata strings that the analyser read, not general generics ([`SelfType.cs`](https://github.com/orimovo/kscript/blob/master/KScript.Syntax/Metadata/SelfType.cs), [`DataColumns.cs`](https://github.com/orimovo/kscript/blob/master/KScript.Language/Analysis/DataColumns.cs)).
+
+| C# form | Meaning | Example |
+| --- | --- | --- |
+| `Self` / `Self?` / `Self[]` | The receiver's record type | `->find(id): Self?`, `->get(): Self[]` |
+| `column: Self.fields` | One field name, written bare | `->order_by(total: desc)`, `->sum(total)` |
+| `values...: Self` | Field names and values, each checked against its field | `->where(status: 'paid')` gives `KS5012` for `total: 'lots'` |
+| `Self[column]` | The type of the field that `column` names | `Order->value(total)` is a `number` |
+
+It also turned lambdas into SQL (`->where(fn(o) => $o.total > $big)`). Values became parameters. Unsupported parts were a `Query` error.
+
+#### Two layers
+
+A **mechanism** decides how the model's type reaches a library parameter (A, B, C). A **spelling** decides what the caller writes (D to J). Every spelling needs one mechanism.
+
+| Mechanism | Library signature | Gain | Cost |
+| --- | --- | --- | --- |
+| **A** · light generics | `fn where(self: Query<M>, match: partial M): Query<M>` | General. Other libraries (cache, search, forms) can reuse it | User-visible generics, `partial` and inference in every chain. The largest type-system change. Editor and diagnostics must explain `M` |
+| **B** · per-model specialisation | Unchanged `self: Query`. The compiler clones each verb per model | No new syntax for library authors | Binary grows with models × verbs. The library still needs a marker saying which parameter takes fields. Diagnostics point at clones |
+| **C** · receiver-bound `Self` forms (C# port) | `fn where(self: Query, values: Self): Query`, `fn sortBy(self: Query, column: Self.Field, descending?: bool)`, `fn rows(self: Query): Self[]` | A closed set of forms, not generics. One compiled function per verb. The chain stays statically readable for F11 | **Prototyped and measured:** +9,504 bytes on the production musl CLI. A query value carries a static model tag through verbs that return the library's own types |
+
+With C, at run time the library receives ordinary data: a map of checked values, and `Book.Field` members for columns. No library code runs in the editor.
+
+#### Spellings
+
+| Option | Example | Compiler cost and size | Editor | F11 hover |
+| --- | --- | --- | --- | --- |
+| **D** · leading-dot field word | `Book->where(owner: user)->sortBy(.title)` | No grammar change: `.title` already parses as a shorthand callback. Where a `Self.Field` is expected, the compiler reads it as a word and never compiles it. It resolves against the receiver's model (F7 `Book.Field`). A local `title` cannot capture it, unlike a bare `title`. **Prototyped** inside C | `.▏` completes the model's fields | Static column: `ORDER BY title` |
+| **E** · dot predicates | `Book->where(.owner == user and .pages > 100)` | Grammar change. Today the shorthand covers only a property chain, so `.owner == user` parses as `(.owner) == user` and is `KS_ARGUMENT`. Extend it to the whole argument expression, where every leading `.x` reads the same item. For a `Self.Where` parameter, the compiler lowers a closed subset to a predicate data tree: comparisons, `and`, `or`, `not`, `in`, `null` and `??`. Anything else is a compile error. Values become bound parameters. Medium cost, unmeasured, likely several KB | `.▏` completes fields. Operators are checked against field types | Best fit. The tree is static, so hover prints `WHERE owner = ? AND pages > ?` exactly |
+| **F** · implicit member for any enum (Swift `.site`) | `mode(as: .site)`, `sortBy(.title)` | Generalises D to every enum-typed parameter, which fixes the bare word versus local clash for the whole language. Small. Needs its own language decision | Members complete after `.` | Same as D |
+| **G** · record-typed named arguments | `Book->where(owner: user, pages: 3)` | C's `values: Self` collector. **Prototyped.** Equality and `null` only | Field labels complete | Static: `owner = ? AND pages = ?` |
+| **H** · `it` lambdas | `Book->where(fn(b) => b.owner == user)` | The same lowering as E, with a named parameter. Function values exist, but a database cannot run a KScript function, so the compiler must still lower the body to data. E is sugar for H | Fields complete after `b.` | Same as E |
+| **I** · symbol keys | `sortBy(:title)` | A new token kind, checked against the model only through C. Small grammar cost, no gain over D | Needs a new completion trigger | Same as D. Not recommended |
+| **J** · typed field projection | `sortBy(Book.Field.title)` | Works after F7 with no new code, because it is an ordinary enum member | Existing enum completion | Same as D. Verbose, so best as a fallback spelling |
+
+**Outside a query**, D is today's list shorthand (`users->sortBy(.createdAt)`). E would make `xs->filter(.a > 1 and .b == user)` valid for lists too, running as an ordinary function. Today that is `KS_ARGUMENT`, so no valid program changes meaning.
+
+#### Sub-decisions
+
+| Question | Options | Recommendation |
+| --- | --- | --- |
+| Verbs | List verbs (`sortBy`, `take`, `skip`, `first`, `count`), SQL-style `orderBy`, or C# names (`order_by`, `limit`, `get`) | **List verbs.** They already exist on lists, so a query and a list read the same |
+| Terminal | `rows()`, `get()`, `all()` or implicit | **`rows()`.** A query stays a value until read, as in C# |
+| Receiver | The model `Book` or a lowercase table value `books` | **`Book`**, the F7 model value. A function cannot read a top-level model today (`KS_NAME`), so handlers need `export model Book` and `models.Book()` until a module-level model constant exists |
+
+#### Decision
+
+**Mechanism C with spellings D and G now, and E next for comparisons.** The query then reads `Book->where(.owner == user)->sortBy(.title)->take(10)->rows()`. D and G are already prototyped. E brings the C# lambda reach with dot notation and gives F11 an exact `WHERE` clause. It needs its own grammar change, predicate lowering and security review. H is the explicit form of E. F is a language-wide follow-up. I is not recommended.
+
+**Next step: E.** It is a separate change after the C, D and G PR. It needs a grammar change so a leading `.x` in an argument expression reads the same item, a compiler step that lowers a closed predicate subset to data, an `IN` list and `null` rule, and its own security review. F11 hover can then print an exact `WHERE`. Size is measured against the 2,100,000-byte budget.
+
 | Aspect | Detail |
 | --- | --- |
-| Status | **Open.** It needs a type that depends on the receiver. For example, `where` accepts named arguments typed by the fields of the receiving model |
-| Candidate A | Light generics: `fn where(self: Query<M>, ...match: partial M): Query<M>` and `fn sortBy(self: Query<M>, column: M.Field, descending?: bool)` |
-| Candidate B | Per-model specialisation. The compiler instantiates the library's `self` functions for each declared model, with no user-visible generics |
-| Verbs | Reuse list verbs (`sortBy`, `take`, `skip`, `count`, `first`) so that queries read like [list pipelines](language.md#keep-the-distinction-between-data-and-operations). Prefer this over a `query { … }` block. A block would only rename the chain |
-| Security | Values are always bound parameters. Columns come from the declared model and are never text. Raw `sql.query` remains for reviewed statements |
-| Decide with | A prototype of A and B on `fullstack` comparing compiler size, diagnostics quality, completion and the [conciseness](conciseness.md) ratio |
+| Security | Values are always bound parameters. Columns are model `Field` members, never text. An E predicate is data built by the compiler from a closed subset, never a function run by the database. Raw `sql.query` remains for reviewed statements |
+| Prototype evidence | Branch `feat/f8-on-f7`: `tests/queries.rs` (VM and standalone). An independent review executed nine cases. The six defects it found are fixed with regressions |
+| Depends on | F7 (`Book` and `Book.Field`) |
+
+**Prototyped (experiment)** for C, D and G, on top of F7 (PR after F7). E is next.
+
+| Aspect | Prototype |
+| --- | --- |
+| Library forms | `values: Self` collects the named arguments that are model fields into one map. There is no rest syntax, because `match` is a keyword and a collector needs no new grammar. `column: Self.Field` takes a field word. Results are `Self`, `Self?` or `Self[]`, which is `list` until R9. Only exports whose first parameter is `self` may use them. A default on a `Self` parameter is `KS_DEFAULT` |
+| Binding | `Self` binds to the model whose block value starts the chain. The model survives verbs that return an interface of the same library (`Query`) and `let q = …` bindings. Inside the library body, `Self` is `map` and `Self.Field` is `string` |
+| Values | Each field is checked against its declared type. `null` is always allowed for `IS NULL`. Lists (`IN`) are not supported yet |
+| Field words | `.id` or a bare `id`. A local binding wins over the bare word, and its type must then match the enum |
+| Diagnostics | A wrong value is `KS_TYPE` at the value. An unknown field is `KS_LABEL`. An unknown `.word` is `KS_ENUM`. Fields split by the verb's own parameters are `KS_ARGUMENT`. A receiver without a model rejects field labels with `KS_LABEL` |
+| Security | Values are always data. A column reaching the library is a member of the model's `Field` enum. The library never sees source code. Grants and locks are unchanged. Raw `sql.query` remains for reviewed statements. An independent review executed nine cases on the VM and standalone. Fixed with regressions: extra keys through an explicit `values:` (now `KS_ARGUMENT`), a stale model after `var` reassignment, a function-local block taking the top-level model's name, a field named like a verb parameter (`KS_ARGUMENT`), duplicate field labels (`KS_DUPLICATE`), a library type named `Self`. Known and kept: `Self` and `Self[]` results are unchecked data until R9, and a `Self` collector inside a choice group is `KS_MISSING`. Not run: fast build, Windows, the LSP path |
+| Size | Production musl CLI (`--release --no-default-features`, x86_64 musl, rust-lld). Main `0539c6b` (with F7): 1,999,176 bytes. With F8: 2,008,808 (F8 +9,632, `.text` about +7,800). The budget is 2,100,000 |
+| Evidence | [`tests/queries.rs`](../tests/queries.rs) runs valid chains on the VM and a standalone build, and checks the codes and spans above |
+| Gaps | A declared function cannot read the model value yet (`KS_NAME`). F7 owns the fix. Also missing: exported models, editor completion for `where(▏` and `.▏`, lists and comparisons, `kscript/orm` verbs and the `fullstack` port |
 
 ### F9 · `fail` hook
 
@@ -394,7 +472,7 @@ environment staging(extends: production) {
 | --- | --- | --- | --- | --- |
 | A | 5 · Applications | F1 lowering (prototyped), then F2 and F10 in libraries | — | Identical plans and locks. Ported `examples/run` and deploy examples |
 | B | 1 · Language | F3, F4, F9 hooks and a `kscript/routes` major bump | — | `notebook`, `browser-auth` and `fullstack` on routes blocks with identical HTTP fixtures on the VM and standalone |
-| C | 1 · Language | F5 lazy guards, F6 catchable boundary | PR #4 merged, its `KS_GRANT` limit resolved | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
+| C | 1 · Language | F5 lazy guards, F6 catchable boundary | F5: PR #4 merged, its `KS_GRANT` limit resolved. F6: none | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
 | D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter |
 | E | 5 · Applications | F11, F12, F13 | D | Editor tests for hover and completion offline |
 
@@ -409,7 +487,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | `kscript-sql`, `kscript-migration` | New `kscript/migration` package (prototyped). `kscript/sql` keeps `statement`, `query` and `migration(...)`, and gains `dialect()` | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
 | `kscript-web` | `Response` builders stay. `rule` lists are deprecated after F6 | C |
-| `kscript-middleware` | `Guard` becomes `fn(Context): bool` plus a failure status. `pipeline` and `group` are deprecated | C |
+| `kscript-middleware` | Function guards pass to routes with a `failure:` status (F5). `pipeline` and `group` are deprecated | C |
 | `kscript-orm` | `model` block with `field(type: FieldType)`, then F8 query verbs | D |
 | `examples/fullstack`, `notebook`, `browser-auth` | Replace `router.table`, enum and `ctx.name` ladders with a routes block | B |
 | `examples/route-groups` | Lazy guards replace the eager `version` gate | C |

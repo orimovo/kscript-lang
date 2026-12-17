@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: orimovo/kscript-libraries
-          ref: de13ac77310ee4e87c210896f7da14d042189713
+          ref: 98d4477d0a97c01028c70763597ec21179a711ae
           path: target/docs-libraries
           persist-credentials: false
       - run: cargo build --locked --features host --bin kscript
