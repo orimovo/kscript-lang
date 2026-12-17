@@ -2,7 +2,6 @@
 // Branches target basic blocks. Program data is emitted only as quoted
 // literals, numeric IDs and compiler-owned instructions.
 use crate::vm::{Op, Program};
-use serde_json::json;
 use std::{collections::BTreeSet, fmt::Write};
 mod scalar_text;
 
@@ -77,7 +76,10 @@ pub fn start(numbers: Numbers, strings: Strings) {{
     for k in operands.strings {
         write!(entry, "{:?},", program.strings[k]).unwrap();
         if entry.len() + image.len() > 16 * 1024 * 1024 {
-            return Err(json!({"code":"KS_NATIVE_LIMIT","message":"Generated program too large"}));
+            return Err(crate::diagnostic(
+                "KS_NATIVE_LIMIT",
+                "Generated program too large",
+            ));
         }
     }
     entry.push_str("]); }\n");
@@ -370,9 +372,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pc += 1;
             }
             if source.len() > 16 * 1024 * 1024 {
-                return Err(
-                    json!({"code":"KS_NATIVE_LIMIT","message":"Generated program too large"}),
-                );
+                return Err(crate::diagnostic(
+                    "KS_NATIVE_LIMIT",
+                    "Generated program too large",
+                ));
             }
         }
         source.push_str("}\n_=>return Err(\"KS_BRANCH\".into())}}");

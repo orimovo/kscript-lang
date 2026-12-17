@@ -1,11 +1,14 @@
 // Developer CLI project discovery. Help, updates, explicit scripts and package
 // commands never cause a scan. Do not search for loose scripts above the cwd.
 use crate::{Result, modules};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{env, io::ErrorKind, path::Path};
 
 fn missing() -> Value {
-    json!({"code":"KS_ENTRY","message":"No application entry found. Set app.main in kscript.json or provide a .kscript file."})
+    crate::diagnostic(
+        "KS_ENTRY",
+        "No application entry found. Set app.main in kscript.json or provide a .kscript file.",
+    )
 }
 
 pub(crate) use modules::directory;

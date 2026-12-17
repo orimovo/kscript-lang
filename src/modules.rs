@@ -183,9 +183,12 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
     }
     let stmts = syntax::parse_source(source, test)?;
     if let Some(stmt) = stmts.iter().find(|s| matches!(s.kind, S::Import { .. })) {
-        return Err(
-            json!({"code":"KS_IMPORT","message":"Imports are disabled for isolated sources","start":stmt.start,"end":stmt.end}),
-        );
+        return Err(syntax::diagnostic_at(
+            "KS_IMPORT",
+            "Imports are disabled for isolated sources",
+            stmt.start,
+            stmt.end,
+        ));
     }
     Ok(Module {
         path: if test {
@@ -1330,12 +1333,11 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
 /// equivalent private builder, `fn build(state: S) => state->run(as: site)`,
 /// so discovery, inheritance and planning stay unchanged.
 fn link_builders(graph: &mut [Module]) -> Result<()> {
-    let contracts: Vec<Option<String>> = graph.iter().map(builder_contract).collect();
-    let Some(module) = graph.first_mut() else {
+    let Some((entry, libraries)) = graph.split_first_mut() else {
         return Ok(());
     };
-    for stmt in &mut module.stmts {
-        if let Some(function) = listed_builder(stmt, &module.imports, &contracts)? {
+    for stmt in &mut entry.stmts {
+        if let Some(function) = listed_builder(stmt, &entry.imports, libraries)? {
             stmt.kind = S::Fn(function);
         }
     }
@@ -1344,7 +1346,7 @@ fn link_builders(graph: &mut [Module]) -> Result<()> {
 
 /// The block interface of a library whose `block` is exactly
 /// `block(name: string, parent: map)`.
-fn builder_contract(module: &Module) -> Option<String> {
+fn builder_contract(module: &Module) -> Option<&str> {
     let required = |p: &syntax::Param, name: &str, ty: &str| {
         p.name == name && p.ty == ty && p.default.is_none() && !p.optional
     };
@@ -1355,14 +1357,10 @@ fn builder_contract(module: &Module) -> Option<String> {
                 && matches!(&f.params[..], [n, p]
                     if required(n, "name", "string") && required(p, "parent", "map")) =>
         {
-            f.result.clone()
+            f.result.as_deref()
         }
         _ => None,
     })
-}
-
-fn span_error(code: &str, message: &str, start: usize, end: usize) -> Value {
-    json!({"code": code, "message": message, "start": start, "end": end})
 }
 
 /// Rewrite `let name = alias(name, ...) { ... }` when the alias imports a
@@ -1370,7 +1368,7 @@ fn span_error(code: &str, message: &str, start: usize, end: usize) -> Value {
 fn listed_builder(
     stmt: &Stmt,
     imports: &BTreeMap<String, usize>,
-    contracts: &[Option<String>],
+    libraries: &[Module],
 ) -> Result<Option<syntax::Function>> {
     use syntax::{Arg, Builder, E, Function, Param};
     let S::Bind {
@@ -1391,9 +1389,11 @@ fn listed_builder(
     if mode != "let" || args.first().and_then(Arg::implicit_name) != Some(name) {
         return Ok(None);
     }
+    // The entry module is index 0 and never a library.
     let Some(result) = imports
         .get(alias)
-        .and_then(|&owner| contracts.get(owner).cloned().flatten())
+        .and_then(|&owner| libraries.get(owner.checked_sub(1)?))
+        .and_then(builder_contract)
     else {
         return Ok(None);
     };
@@ -1401,7 +1401,7 @@ fn listed_builder(
     let state = "#state";
     let chain = builder_steps(children, state, value.start, value.end)?;
     let ty = if result.contains('.') {
-        result
+        result.to_owned()
     } else {
         format!("{alias}.{result}")
     };
@@ -1444,8 +1444,8 @@ fn builder_header(args: &[syntax::Arg]) -> Result<(bool, Option<String>)> {
                 parent = Some(base.clone());
             }
             _ => {
-                return Err(span_error(
-                    "KS_SIGNATURE",
+                return Err(syntax::diagnostic_at(
+                    "KS_SYNTAX",
                     "Expected default or extends: name once",
                     arg.start,
                     arg.end,
@@ -1465,7 +1465,7 @@ fn builder_steps(
 ) -> Result<syntax::Expr> {
     use syntax::{E, Expr};
     if children.len() > syntax::LIMIT {
-        return Err(span_error(
+        return Err(syntax::diagnostic_at(
             "KS_SYNTAX",
             "Expression chain exceeds nesting limit",
             start,
@@ -1484,7 +1484,7 @@ fn builder_steps(
             && child.body.is_none()
             && child.modifiers.is_empty();
         if !plain {
-            return Err(span_error(
+            return Err(syntax::diagnostic_at(
                 "KS_SYNTAX",
                 "A builder step is a call such as run(as: site)",
                 child.start,

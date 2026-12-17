@@ -271,6 +271,14 @@ type Result<T> = std::result::Result<T, Value>;
 
 pub(crate) const LIMIT: usize = 48;
 
+/// One shared constructor for diagnostics with a source span keeps each
+/// failure site to a call instead of an inlined JSON object.
+#[cold]
+#[inline(never)]
+pub(crate) fn diagnostic_at(code: &str, message: &str, start: usize, end: usize) -> Value {
+    json!({"code":code,"message":message,"start":start,"end":end})
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Token<'a> {
     text: &'a str,
@@ -286,7 +294,7 @@ struct Token<'a> {
 
 impl Token<'_> {
     fn error(self, message: &str) -> Value {
-        json!({"code":"KS_SYNTAX","message":message,"start":self.start,"end":self.end})
+        diagnostic_at("KS_SYNTAX", message, self.start, self.end)
     }
     fn word(self) -> bool {
         self.text
@@ -367,7 +375,14 @@ impl<'a> Lexer<'a> {
     // read as part of the expression, so report the brace that opened it.
     fn interpolation(&mut self, level: usize) -> Result<usize> {
         let open = self.pos - 1;
-        let unclosed = || json!({"code":"KS_SYNTAX","message":"Unclosed interpolation. Write \\{ for a literal brace","start":open,"end":open + 1});
+        let unclosed = || {
+            diagnostic_at(
+                "KS_SYNTAX",
+                "Unclosed interpolation. Write \\{ for a literal brace",
+                open,
+                open + 1,
+            )
+        };
         let mut braces = 0;
         loop {
             let token = match self.next(level) {
@@ -616,9 +631,12 @@ impl<'a> Parser<'a> {
         let token = self.peek();
         let name = self.name()?;
         if !name.starts_with(char::is_uppercase) {
-            return Err(
-                json!({"code":"KS_NAMING","message":"Start a type name with a capital letter","start":token.start,"end":token.end}),
-            );
+            return Err(diagnostic_at(
+                "KS_NAMING",
+                "Start a type name with a capital letter",
+                token.start,
+                token.end,
+            ));
         }
         Ok(name)
     }
@@ -2330,7 +2348,12 @@ pub fn parse(source: &str) -> Result<Vec<Stmt>> {
 }
 
 pub(crate) fn assertion_error(start: usize, end: usize) -> Value {
-    json!({"code":"KS_TEST_ONLY","message":"assert() is only available in .test.kscript files. Use a refined type or throw a descriptive error.","start":start,"end":end})
+    diagnostic_at(
+        "KS_TEST_ONLY",
+        "assert() is only available in .test.kscript files. Use a refined type or throw a descriptive error.",
+        start,
+        end,
+    )
 }
 
 pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>> {

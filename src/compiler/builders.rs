@@ -216,8 +216,8 @@ tag unused {{ fn build(item: Card) {{ assert(false); return item }} }}"
             "mark(); ".repeat(crate::syntax::LIMIT + 1)
         );
         for (source, code) in [
-            ("tag base(default, default) { mark() }", "KS_SIGNATURE"),
-            ("tag base(port: 1) { mark() }", "KS_SIGNATURE"),
+            ("tag base(default, default) { mark() }", "KS_SYNTAX"),
+            ("tag base(port: 1) { mark() }", "KS_SYNTAX"),
             ("tag base { mark() { return 1 } }", "KS_SYNTAX"),
             ("tag base { mark()->use(1) }", "KS_SYNTAX"),
             ("tag base { missing() }", "KS_METHOD"),

@@ -1,6 +1,5 @@
 // Only the embedded bootstrap is interpreted. The remote version pin is data.
 use crate::Result;
-use serde_json::json;
 use std::{
     env,
     process::{Command, ExitCode},
@@ -10,7 +9,10 @@ use std::{
 pub fn run(human: bool) -> Result<ExitCode> {
     #[cold]
     fn failure() -> serde_json::Value {
-        json!({"code":"KS_UPDATE","message":"Update failed. Use a managed KScript installation and check the installer output."})
+        crate::diagnostic(
+            "KS_UPDATE",
+            "Update failed. Use a managed KScript installation and check the installer output.",
+        )
     }
     let exe = env::current_exe().map_err(|_| failure())?;
     let profile = if cfg!(feature = "ide") { "dev" } else { "prod" };

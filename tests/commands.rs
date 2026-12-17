@@ -848,7 +848,7 @@ environment test(extends: local) {
     for (source, code) in [
         (
             listed.replace("(default)", "(default, port: 1)"),
-            "KS_SIGNATURE",
+            "KS_SYNTAX",
         ),
         (
             listed.replace("provide([mySql])", "provide([mySql]) { }"),
