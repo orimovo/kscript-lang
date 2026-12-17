@@ -367,3 +367,94 @@ fn a_policy_block_needs_a_capitalised_model_name() {
     let d = p.code("import './evil.kscript' as evil\necho 1\n");
     assert_eq!(d["code"], "KS_MODULE_BODY", "{d}");
 }
+
+#[test]
+fn classic_and_ability_policies_coexist() {
+    let p = Project::new("classic");
+    // `optionalAllowed` names `allowed`, so `Gate` is a classic block.
+    p.put(
+        "policy.kscript",
+        &format!(
+            "{POLICY}export fn optionalAllowed(self: Abilities, request: string): bool => false\n"
+        ),
+    );
+    let both = APP.replace(
+        "fn owns",
+        "policy Gate {\n    fn allowed(request: string): bool => true\n}\nfn owns",
+    );
+    p.put("main.test.kscript", &both);
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+}
+
+#[test]
+fn a_classic_policy_block_keeps_its_binding_and_method() {
+    let p = Project::new("classic-bind");
+    p.put(
+        "policy.kscript",
+        &format!(
+            "{POLICY}export fn optionalAllowed(self: Abilities, request: string): bool => false\n"
+        ),
+    );
+    p.put(
+        "main.test.kscript",
+        "import './policy.kscript' as policy\npolicy Gate {\n    fn allowed(request: string): bool => request == \"ok\"\n}\necho Gate->allowed(\"ok\")\necho Gate->allowed(\"no\")\n",
+    );
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "true\nfalse");
+}
+
+#[test]
+fn a_qualified_ability_guards_a_handler_that_binds_no_model() {
+    let p = Project::new("qualified");
+    let by_id = APP.replace(
+        "        get(\"/plain/:note\", edit)->can(owns)",
+        "        get(\"/by-id/:note\", byId)->can(Note.edit)",
+    );
+    let by_id = by_id.replace(
+        "fn owns",
+        "fn byId(ctx: string, note: string): string => \"by \" + note\nfn owns",
+    );
+    p.put("main.test.kscript", &by_id);
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    // The bare name needs a bound model to resolve.
+    let d = p.code(&by_id.replace("->can(Note.edit)", "->can(edit)"));
+    assert_ne!(d["code"], serde_json::Value::Null, "{d}");
+}
+
+#[test]
+fn a_name_only_ability_never_covers_another_models_strict_policy() {
+    let p = shared("fallback-strict");
+    p.put(
+        "other.kscript",
+        "import './orm.kscript' as model\nexport model Note(table: \"o\") { id: int, owner: string }\n",
+    );
+    p.put(
+        "main.test.kscript",
+        "import './orm.kscript' as model\nimport './routes.kscript' as routes\nimport './policy.kscript' as policy\nimport './models.kscript' as models\nimport './other.kscript' as other\n\
+policy Note(strict: true) { fn edit(ctx: string, n: models.Note): bool => true }\n\
+policy Other { fn view(ctx: string, o: other.Note, n: models.Note): bool => true }\n\
+fn show(ctx: string, n: models.Note): string => \"show\"\n\
+echo routes(\"/n/:n\", {n: \"8\"}) { get(\"/n/:n\", show)->can(Other.view) }\n",
+    );
+    let d = p.code(&std::fs::read_to_string(p.0.join("main.test.kscript")).unwrap());
+    assert_eq!(d["code"], "KS_POLICY", "{d}");
+}
+
+#[test]
+fn a_classic_block_still_lifts_its_other_methods_and_strict() {
+    let p = Project::new("mixed");
+    p.put(
+        "policy.kscript",
+        &format!(
+            "{POLICY}export fn optionalAllowed(self: Abilities, request: string): bool => false\n"
+        ),
+    );
+    let mixed = APP.replace(
+        "fn owns",
+        "policy Gate(strict: true) {\n    fn allowed(request: string): bool => true\n    fn edit(ctx: string, note: Note): bool => true\n}\nfn owns",
+    );
+    // `Gate` is strict for `Note`'s route: an unguarded route is refused.
+    let d = p.code(&mixed.replace("->can(owns)", ""));
+    assert_eq!(d["code"], "KS_POLICY", "{d}");
+}
