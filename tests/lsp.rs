@@ -272,10 +272,10 @@ mod protocol {
     fn a_lowercase_type_name_is_an_editor_error() {
         let mut client = Client::start();
         client.initialize();
-        let diagnostics = client.open("untitled:types.kscript", "type user { name: string }");
+        let diagnostics = client.open("untitled:types.kscript", "interface user { name: string }");
         let issue = &diagnostics[0];
         assert_eq!(issue["code"], "KS_NAMING");
-        assert_eq!(issue["range"], span(0, 5, 9));
+        assert_eq!(issue["range"], span(0, 10, 14));
         assert_eq!(issue["severity"], 1);
         client.finish();
     }
@@ -858,7 +858,7 @@ mod protocol {
         );
         assert_eq!(
             client.request("textDocument/typeDefinition", point(uri, 3, 12))["range"],
-            span(0, 5, 9)
+            span(0, 10, 14)
         );
         assert_eq!(
             client.request("textDocument/hover", point(uri, 2, 41))["contents"]["value"],

@@ -262,6 +262,26 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         stmts,
     })
 }
+// The first statement of a contract file that is not a declaration. The
+// constructor a record generates is one: it returns its parameters, whose
+// defaults are literals, so it runs nothing.
+fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
+    use syntax::E;
+    declarations.iter().find(|stmt| match &stmt.kind {
+        S::Type(_) | S::Constant { .. } => false,
+        S::Fn(f) => !(declarations
+            .iter()
+            .any(|d| matches!(&d.kind, S::Type(t) if t.name == f.name))
+            && f.params.iter().all(|p| {
+                p.default.as_ref().is_none_or(|d| {
+                    matches!(d.kind, E::Null | E::Bool(_) | E::Int(_) | E::Float(_) | E::Str(_))
+                })
+            })
+            && matches!(f.body.as_slice(), [Stmt { kind: S::Return(Some(syntax::Expr { kind: E::Map(items), .. })), .. }]
+                if items.iter().all(|(_, v)| matches!(v.kind, E::Name(_) | E::Str(_))))),
+        _ => true,
+    })
+}
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 pub(crate) fn embedded(source: &str) -> Result<Module> {
     let module = memory(source)?;
@@ -340,10 +360,7 @@ fn catalogue_visit(
             let file = PathBuf::from(format!("{folder}/{part}"));
             let text = catalogue.file(&format!("{folder}/{part}"))?;
             let declarations = syntax::parse_source(text, false).map_err(|e| at(e, &file, None))?;
-            if let Some(stmt) = declarations
-                .iter()
-                .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
-            {
+            if let Some(stmt) = code_in(&declarations) {
                 return Err(at(
                     error(
                         "KS_MODULE_BODY",
@@ -1374,10 +1391,7 @@ impl<'a> Graph<'a> {
             for (file, text) in package.parts.iter().zip(&parts) {
                 let declarations =
                     syntax::parse_source(text, false).map_err(|e| at(e, file, None))?;
-                if let Some(stmt) = declarations
-                    .iter()
-                    .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
-                {
+                if let Some(stmt) = code_in(&declarations) {
                     return Err(at(
                         error(
                             "KS_MODULE_BODY",
