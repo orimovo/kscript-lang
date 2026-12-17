@@ -278,3 +278,35 @@ fn the_editor_offers_guard_modifiers_and_group_labels() {
     );
     assert_eq!(complete("group('/n', "), json!(["use: ", "failure: "]));
 }
+
+#[test]
+fn a_group_parameter_never_takes_a_guard_silently() {
+    let p = Project::new();
+    let group =
+        |source: &str| format!("echo routes('/a') {{\n    {source} {{ get('/a', read) }}\n}}\n");
+    // Two guard labels on one group are ambiguous. Combine them instead.
+    p.reject(
+        &group("group('', use: owner, use: owner)"),
+        "KS_DUPLICATE",
+        "use: owner",
+    );
+    for (param, source, arg) in [
+        (
+            "use: function? = null",
+            "group('', use: owner)",
+            "use: owner",
+        ),
+        (
+            "failure: int = 0",
+            "group('', use: owner, failure: 409)",
+            "failure: 409",
+        ),
+    ] {
+        let shadowed = format!("group(self: State, prefix: string, {param})");
+        p.put(
+            "routes.kscript",
+            &ROUTES.replace("group(self: State, prefix: string)", &shadowed),
+        );
+        p.reject(&group(source), "KS_SIGNATURE", arg);
+    }
+}

@@ -488,15 +488,40 @@ impl Compiler<'_, '_> {
         if group {
             let params = &self.cx.functions[id - 1].1.params;
             let mut kept = vec![];
+            // Never let a group parameter silently take a guard or its option.
+            let guards: Vec<_> = self.cx.names[c.owner]
+                .iter()
+                .filter(|(name, id)| {
+                    scope_member(name, "guard").is_some() && self.cx.functions[*id - 1].1.export
+                })
+                .map(|(_, &id)| self.cx.functions[id - 1].1)
+                .collect();
             for arg in args {
-                let Some(label) = arg
-                    .label
-                    .as_ref()
-                    .filter(|l| !params.iter().any(|p| &p.name == *l))
-                else {
+                let Some(label) = &arg.label else {
                     kept.push(arg.clone());
                     continue;
                 };
+                if params.iter().any(|p| &p.name == label) {
+                    if guards.iter().any(|g| {
+                        scope_member(&g.name, "guard").as_ref() == Some(label)
+                            || g.params.iter().skip(2).any(|p| &p.name == label)
+                    }) {
+                        return Err(err(
+                            "KS_SIGNATURE",
+                            (arg.start, arg.end),
+                            "A group parameter shadows a guard label",
+                        ));
+                    }
+                    kept.push(arg.clone());
+                    continue;
+                }
+                if lazy.iter().any(|(_, a, _)| a.label.as_ref() == Some(label)) {
+                    return Err(err(
+                        "KS_DUPLICATE",
+                        (arg.start, arg.end),
+                        "Combine the guards into one function",
+                    ));
+                }
                 let hook = hook_name("guard", label, (arg.start, arg.end))
                     .ok()
                     .filter(|name| self.exported(c.owner, name));
@@ -569,14 +594,14 @@ impl Compiler<'_, '_> {
             self.bind_call(c.owner, end, &[], Some((&c.state, c.alias)))?;
             return Ok(());
         }
-        if !c.guards.is_empty() || child.modifiers.iter().any(|m| self.is_guard(c, &m.name)) {
-            if !selection {
-                return Err(err(
-                    "KS_SIGNATURE",
-                    member,
-                    "Lazy guards require a selection block",
-                ));
-            }
+        if (!c.guards.is_empty() || child.modifiers.iter().any(|m| self.is_guard(c, &m.name)))
+            && !selection
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                member,
+                "Lazy guards require a selection block",
+            ));
         }
         for (hook, arg, rest) in c.guards.clone() {
             self.lazy_guard(c, hook, &arg.value, &rest)?;
