@@ -69,7 +69,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
 | F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
 | F11 | Query SQL on hover | open | editor | C# `QuerySql` |
-| F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
+| F12 | Named routes and URL generation | experiment, prototyped | compiler + library + editor | C# `name:` and `@route` |
 | F13 | Deploy target inside the environment block | open | library + CLI | split registrations |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
@@ -249,7 +249,9 @@ Book->where(id: id)->update(days: plan)
 | Security | The response body never echoes `err.message` by default. Fatal codes such as `KS_GRANT` stay fatal |
 | Acceptance | `?? throw NotFound` answers 404. An uncaught `KS_DIV_ZERO` still stops the worker, as [fatal failures](language.md#fatal-failures) require |
 
-### F12 · Route index (decision needed)
+### F12 · Route index (decided: A, bare words)
+
+**Experiment, prototyped.** You chose option A with bare-word names. The compiler pass is `modules/index.rs`, the `url` lowering is `compiler/index.rs`, and the library side is `kscript/routes` 0.1.3. See [named children](language.md#named-children-and-a-program-index) for the rules. Not yet done: group name prefixes, a `kscript describe` listing, and indexes for more than one entry.
 
 ```kscript
 routes {
@@ -292,7 +294,6 @@ fn card(book: Book): string => "<a href=\"{routes.url(bookPage, id: book.id)}\">
 | Security | The index is data from source. No library code runs during check or in the editor. `url` builds a relative path only and never takes a host, so it cannot create an open redirect |
 | Acceptance | `url(bookPage, id: 7)` gives `/books/7` on the VM and standalone. Unknown name, duplicate name and missing `id` each fail at compile time with a span. Offline LSP test: completion after `routes.url(` lists `bookPage` and `adminBooks` from another module, with no network and no library execution |
 
-**Decision needed:** A, B or C. Under A, also confirm bare-word names (`bookPage`) rather than C#'s dotted text (`'people.page'`).
 
 ### F10 to F13
 
@@ -300,7 +301,7 @@ fn card(book: Book): string => "<a href=\"{routes.url(bookPage, id: book.id)}\">
 | --- | --- | --- |
 | F10 | `sql.migration v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | Experiment, library only. Acceptance: `migrate`, `verify` and `rollback` results match the list form |
 | F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Open. The editor must not run library code. Either the library exports a declarative SQL template or the compiler owns a query IR. Decide after F8 |
-| F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Decision below in [F12 · Route index](#f12--route-index-decision-needed) |
+| F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Experiment, prototyped. See [F12](#f12--route-index-decided-a-bare-words) |
 | F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
 
 ## 4. Delivery order

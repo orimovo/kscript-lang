@@ -19,6 +19,7 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 mod iteration;
 mod scoped;
+mod index;
 use exceptions::Exit;
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
@@ -2231,6 +2232,9 @@ impl Compiler<'_, '_> {
             .get(name.as_str())
             .ok_or_else(|| err("KS_CALL", span(target), "Unknown function"))?;
         self.check_access(owner, id, span(target))?;
+        if let Some(args) = self.index_values(owner, id, args)? {
+            return self.bind_call(owner, id, &args, None);
+        }
         if let Some(alias) = target.block_alias()
             && let Some(result) = self.declaration_block(owner, id, alias, target.end, args)
         {

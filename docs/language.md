@@ -458,6 +458,28 @@ In a [named environment](packages.md#named-run-environments), the imported alias
 
 A top-level named block can list its steps instead of declaring `build`. Each step is a call to a library export whose first parameter is the block interface, applied in order. `environment local(default) { run(as: site) provide([mailpit]) }` compiles to the same builder as `fn build(setup: Setup) => setup->run(as: site)->provide([mailpit])`. This applies only when the imported library has the builder `block(name: string, parent: map)`. The header accepts `default` and `extends: name` once each. A step cannot take a body, children or `->` modifiers. Write `fn build` for local bindings and use a top-level function for shared values. The [command tests](../tests/commands.rs) compare the lists, plans and locks of both forms. This is the F1 experiment of [elegant blocks](elegant-blocks.md#f1--children-for-kscriptrun).
 
+### Named children and a program index
+
+A library can name its children and let the compiler collect the names across the whole program. It exports `enum RouteName { unnamed }`, `modifyName(self: S, name: RouteName): S`, `index(): map => {}` and a function whose first parameter is `RouteName` and whose last is `values: map`. The compiler binds the modifier like `->use(...)`, and it replaces the placeholder members and the empty `index()` with what it finds in the entry's module graph, so no library code runs.
+
+```kscript
+routes {
+    get("/books/:id", show)->name(bookPage)
+    group("/admin") { get("/books", manage)->name(adminBooks) }
+}
+echo routes.url(bookPage, id: 7)     // /books/7
+```
+
+| Rule | Detail |
+| --- | --- |
+| Names | A bare word in `->name(word)`. Each becomes a member of the library's enum, so any module in the program can write `routes.url(bookPage, ...)` with completion |
+| Index | `index()` returns `{word: {call, args}}`. `args` holds the literal arguments of each enclosing `group` and then the child. A non-literal argument reports `KS_ROUTE_NAME` at the name. A repeated word reports `KS_DUPLICATE` |
+| Calls | Labels the function does not declare become its `values` map: `url(bookPage, id: 7)` is `url(bookPage, values: {id: 7})`. Passing both reports `KS_ARGUMENT` |
+| Checks | An unknown word is `KS_NAME`. With a literal word, a `:param` segment missing from the labels or a literal `values` map is `KS_ROUTE_PARAM`. A `values` held in a variable is checked when the call runs |
+| Editor | Completion reads the same graph without running the library. In a module the entry imports, the editor links through that entry |
+
+[F12](elegant-blocks.md#f12--route-index-decided-a-bare-words) is the experiment. The [tests](../tests/named_routes.rs) cover both backends, diagnostics with spans and offline completion.
+
 ## Reading text blocks
 
 Install `kscript/csv` and `kscript/convert` with `kscript lib add`. The fence label describes the text. Calling `convert` parses it using the format you select. This [runnable example](../examples/convert/main.kscript) reads settings, prices and an order.

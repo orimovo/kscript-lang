@@ -370,6 +370,21 @@ impl Server {
         )
     }
 
+    /// Completion in a module that only an entry imports, such as a view
+    /// naming a route (F12). Link the entry's graph so program-wide data is
+    /// filled, then present this module in the entry's place. Only
+    /// completion reads it; checks and edits keep the original identities.
+    pub(super) fn imported_graph(&self, uri: &str, source: &str, tree: &[Stmt]) -> Option<Vec<Module>> {
+        let file = self.workspace.files.get(uri)?;
+        if file.owner != uri || file.entry == uri {
+            return None;
+        }
+        let mut graph = self.graph(&file.entry, uri, source, tree)?;
+        let own = graph.iter().position(|m| m.path == file.path)?;
+        graph[0] = graph[own].clone();
+        Some(graph)
+    }
+
     // The same module can participate in multiple entry graphs. Reject the
     // whole change if one importer has drifted, fails to bind, or exceeds the
     // aggregate source budget. An open overlay takes precedence over disk.
