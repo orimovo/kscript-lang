@@ -1437,7 +1437,7 @@ impl Compiler<'_, '_> {
                         let types = f
                             .params
                             .iter()
-                            .skip(1)
+                            .skip(lead)
                             .filter(|a| {
                                 a.ty.trim_end_matches('?').rsplit('.').next() == Some(model)
                             })
