@@ -447,7 +447,7 @@ For a block returning an exported interface `S`, the library controls the availa
 | --- | --- |
 | `field(self: S, name: string, typeName: Kind): S` | Accept a field such as `username: handle`. Use an enum for either argument to restrict the names or type spellings. Use `string` for an open set. |
 | `field(self: S, name: string, type: FieldType): S` | Accept typed fields such as `title: Title`, `owner: string?` or `days: int = 0`, and declare a record type. See [block-declared types](#block-declared-types). |
-| `member(self: S, name: string): S` | **Experiment ([F16 B](elegant-blocks.md#f16-b--policy-blocks)), `host` builds.** Accept any `fn` child as a member, an open method set. The compiler lifts each method to the exported module function `Block.name` and calls `member` with the name only, so the library never receives a function. A block whose library has this hook binds no name of its own, and an imported module may hold it |
+| `member(self: S, name: string): S` | **Experiment ([F16 B](elegant-blocks.md#f16-b--policy-blocks)), `host` builds.** Accept any `fn` child as a member, an open method set. The compiler lifts each method to the exported module function `Block.name` and calls `member` with the name only, so the library never receives a function. A block whose library has this hook binds no name of its own, and an imported module may hold it. With a typed `field` hook too, the block is a [component](elegant-blocks.md#f14-b--component-blocks-phase-2): each method sees the fields as locals, returns only the fields it changes and is merged into the state |
 | `requiredPrimaryKey(self: S): string` | Require one `fn primaryKey()` that returns a string. |
 | `optionalOnLazyLoad(self: S)` | Accept a void `fn onLazyLoad()`. The library function supplies the fallback when omitted. |
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
@@ -559,7 +559,7 @@ export fn plusOne(x: int): int => x + 1
 
 | Attribute | Meaning | Check |
 | --- | --- | --- |
-| `@example { … }`, `@example("title") { … }` | Code written as a consumer would, with the declaring file imported under its package name. It may `import` and `assert` | `kscript test` runs each one |
+| `@example { … }`, `@example("title") { … }` | Code written as a consumer would, with the declaring file imported under its package name. It may `import` and `assert` | `kscript test` runs each one. In a library, an example resolves imports as the library's source does: its own package, the libraries it declares and what those declare, from the nearest enclosing project that lists them. Other libraries in that project stay denied. An example has no host access and needs no lock |
 | `@deprecated`, `@deprecated(use: name)` | Use sites warn `KS_DEPRECATED` and carry `use` for the quick fix | `use:` must resolve, else `KS_DOC_LINK` |
 | `@see(name, …)` | Cross-links | Each name must resolve, else `KS_DOC_LINK` |
 | `@category("Routing")` | Docs grouping | One string |

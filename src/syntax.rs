@@ -80,6 +80,8 @@ pub struct Refinement {
     pub one_of: bool,
     /// Mapping flags run before the checks: 1 trim, 2 lower, 4 upper.
     pub fold: u8,
+    /// `pattern: "…"` with the literal's span.
+    pub pattern: Option<(String, usize, usize)>,
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
@@ -916,6 +918,7 @@ impl<'a> Parser<'a> {
                 max: None,
                 one_of: false,
                 fold: 0,
+                pattern: None,
                 choices: vec![],
                 spans: vec![],
             }),
@@ -1430,6 +1433,7 @@ impl<'a> Parser<'a> {
                 max: None,
                 one_of: false,
                 fold: 0,
+                pattern: None,
                 choices: vec![],
                 spans: vec![],
             });
@@ -1445,12 +1449,28 @@ impl<'a> Parser<'a> {
         let (mut min, mut max, mut choices) = (None, None, None);
         let mut one_of = false;
         let mut fold = 0u8;
+        let mut pattern = None;
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             let rule = self.bump();
             match rule.text {
                 "min" if min.is_some() => return Err(rule.error("Duplicate min rule")),
                 "max" if max.is_some() => return Err(rule.error("Duplicate max rule")),
+                "pattern" if pattern.is_some() => {
+                    return Err(rule.error("Duplicate pattern rule"));
+                }
+                "pattern" => {
+                    self.need(":")?;
+                    let t = self.bump();
+                    let text = if t.text.starts_with(['\'', '"'])
+                        && let E::Str(text) = self.string(t)?
+                    {
+                        text
+                    } else {
+                        return Err(t.error("Expected a literal pattern"));
+                    };
+                    pattern = Some((text, t.start, t.end));
+                }
                 "trim" | "lower" | "upper" => {
                     let bit = match rule.text {
                         "trim" => 1,
@@ -1486,7 +1506,7 @@ impl<'a> Parser<'a> {
                     }
                     choices = Some(items);
                 }
-                _ => return Err(rule.error("Expected min, max, not, oneOf, trim, lower or upper")),
+                _ => return Err(rule.error("Expected a type rule")),
             }
             if !self.take(",")
                 && !self.take(";")
@@ -1508,6 +1528,7 @@ impl<'a> Parser<'a> {
             max,
             one_of,
             fold,
+            pattern,
             choices: choices.unwrap_or_default(),
             spans: vec![],
         })
@@ -2573,7 +2594,7 @@ pub fn read(file: &Path) -> Result<String> {
 
 /// Expose spans for punctuation and names omitted from the AST. Keep
 /// comments, strings and fences as whole tokens, even in incomplete buffers.
-#[cfg(feature = "lsp")]
+#[cfg(any(feature = "lsp", feature = "testing"))]
 pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut lexer = Lexer { source, pos: 0 };
     std::iter::from_fn(move || {
@@ -3007,6 +3028,7 @@ mod tests {
                 max: None,
                 one_of: false,
                 fold: 0,
+                pattern: None,
                 choices: vec![],
                 spans: vec![],
             })
