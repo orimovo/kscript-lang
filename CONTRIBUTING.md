@@ -1,51 +1,37 @@
 # Contributing to KScript
 
-Read [the project guidance](AGENTS.md), [delivery plan](docs/roadmap.md) and [current progress](PROGRESS.md) before making changes. Follow the [quality gates](docs/ci-cd.md) and use [development checks](docs/status.md) for the area you change.
+Read [AGENTS.md](AGENTS.md), the [roadmap](docs/roadmap.md) and [current progress](PROGRESS.md) first. Each fact has one owning chapter. Change that chapter and link to it elsewhere.
 
-## Adding a performance suggestion
+## Workflow
 
-Use [SUGGESTIONS.md](SUGGESTIONS.md) to record a specific experiment another contributor or coding agent can evaluate. Check for an existing entry first. Extend the same entry when a result changes. Keep the [implementation status table](SUGGESTIONS.md#implementation-status) and its count in sync. Link adopted changes to implementation, tests and evidence. Keep earlier findings and explain any contradiction. A suggestion does not authorise a language change or override the design and security rules.
+| Step | Rule |
+| --- | --- |
+| Scope | Name the milestone, rule and acceptance case. Keep the change small enough to verify against it |
+| Branch | `feat/…`, `fix/…`, `docs/…` or `chore/…` |
+| Tests | Add a failing regression for each defect. Language changes cover valid and invalid input, spans, editor suggestions and an executable example |
+| Checks | `python3 -B tools/check.py`, the [Rust checks](docs/status.md) for compiler changes, `git diff --check` |
+| Review | Compiler, permission, resolver, installer and host-service changes get an independent [security review](AGENTS.md#security-review) |
+| Notes | Record verified changes in [PROGRESS.md](PROGRESS.md) and open cross-cutting findings in [SCRATCHPAD.md](SCRATCHPAD.md). Close a finding with its regression test |
+| Docs | State the current behaviour only. No history, no duplicated explanations. In GitHub Markdown write ≈ for "approximately", never a bare `~` pair |
 
-### Required entry structure
+## Performance suggestions
 
-Copy this template for each new entry. Keep all fields. For an unmeasured proposal, say **unmeasured**, state what prompted it, and give the smallest test that could disprove it. For a measurement made elsewhere, name the original implementation and identify what remains untested here.
+Record an experiment in [SUGGESTIONS.md](SUGGESTIONS.md). Extend an existing entry when its result changes, and keep the [status table](SUGGESTIONS.md#implementation-status) and count in sync. An **Implemented** row links code or tests plus a benchmark or evidence file.
 
-```markdown
-## Short action and affected operation
+Each entry has these fields. For an unmeasured idea say **unmeasured** and give the smallest test that could disprove it.
 
-**Status and scope** — Proposed, measured, adopted, rejected or superseded.
-Give the date, milestone, affected backends and exact baseline revision.
+| Field | Content |
+| --- | --- |
+| Status and scope | Proposed, in progress, implemented, rejected or superseded. Date, milestone, backends, baseline revision |
+| Problem | Minimal input, observable cost, links to the code and owning chapter |
+| Change and hypothesis | One reversible change, expected metric, what must stay unchanged |
+| Evidence and reproduction | Raw samples, commands, versions, warm-up, sample count and ordering. Say what setup cost is included |
+| Results and limits | Units, spread, relative change, errors and confounders |
+| Decision | What justifies adoption or rejection, and which platforms remain untested |
 
-**Problem** — Give a minimal input, the observable cost or failure, and
-links to the current code and owning design chapter.
+Evidence rules:
 
-**Change and hypothesis** — Describe one reversible change, why it might
-help, the expected metric and what must remain unchanged.
-
-**Evidence** — Link the baseline and trial source or patch, workload,
-raw observations and analysis. State whether the result is local or
-transferred from another implementation.
-
-**Reproduction** — List prerequisites, platform, versions, flags,
-commands, data, warm-up, concurrency, sample count and ordering.
-Identify which setup and compilation costs are included.
-
-**Results and limits** — Give units, baseline and candidate measurements,
-spread, relative change, errors, regressions and confounders.
-For an unmeasured proposal, describe the data still needed.
-
-**Decision and next test** — State what would justify adoption or rejection,
-which regression cases must pass and which platforms still need testing.
-```
-
-### Evidence rules
-
-- Put small, reviewable files under `evidence/YYYY-MM-DD/` with descriptive names. Link them from the entry. For large captures, link an immutable artifact and give its digest. Provide a portable input or generator, a patch or revision and an analysis command. A private path, dashboard screenshot or percentage alone is insufficient.
-- Follow the [measurement protocol](docs/performance.md). Compare the same inputs and observable work on the same host. Separate build time, startup, warm VM, native and server results. State whether a percentage compares medians or is the median of paired changes. Identify the direction of improvement.
-- Include raw samples, units, failed runs and reasons for exclusions. Verify output, errors, resource limits and side effects before scoring speed. For servers also record load shape, SQL counts where relevant, tail latency, CPU and memory. Record missing data explicitly.
-- Keep credentials, personal data, private host details and executable binaries out of the evidence. Use synthetic data. Review scripts and patches before running them. Preserve existing authorization, isolation and resource bounds.
-- Update [PROGRESS.md](PROGRESS.md) when verified evidence changes project status. Mark exploratory findings separately from shipped changes. The [interpolation evidence](evidence/README.md) demonstrates a replayable trial and a separate analysis of external measurements.
-
-### Before submitting
-
-Run `python3 -B tools/check.py` and `git diff --check`. Verify links in new Markdown files and run the evidence analysis from a fresh checkout. Include the commands and any skipped checks in the change description. For runtime changes, also run the relevant Rust and compatibility tests from [development status](docs/status.md).
+- Follow the [measurement protocol](docs/performance.md). Compare identical inputs and observable work on one host. State whether a percentage compares medians or is the median of paired changes.
+- Keep small files under `evidence/YYYY-MM-DD/` and index them in the [evidence README](evidence/README.md). Link large captures by immutable artifact and digest.
+- Verify output, errors and resource limits before scoring speed. Record failed runs and exclusions.
+- Use synthetic data. Keep credentials, private host details and binaries out of evidence.

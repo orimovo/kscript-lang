@@ -2,7 +2,7 @@
 
 [Roadmap](roadmap.md) · [Design](../README.md)
 
-## Milestone 0 in progress
+## Checks
 
 Run `python3 -B tools/check.py` from the repository root with Python 3.10 or newer. It checks local Markdown file links, fenced JSON, chapter indexing, fixture inventory and negative tests offline. Run `actionlint` for workflow validation.
 
