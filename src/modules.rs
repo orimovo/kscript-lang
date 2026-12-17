@@ -3225,6 +3225,7 @@ fn lower_component(
             g.params.insert(0, name.to_owned());
         }
         let written = inner.result.take().filter(|r| r != name);
+        let unwritten = written.is_none();
         // An unwritten result is checked once, at the wrapper's catchable
         // `Patch` binding, so a breach is a `Validation` and not a fatal code.
         inner.result = Some(written.unwrap_or_else(|| "map".into()));
@@ -3316,6 +3317,18 @@ fn lower_component(
                 stmt(S::Return(Some(merged))),
             ],
         };
+        if unwritten {
+            // The unwritten result is checked at run time by the wrapper; this
+            // copy keeps the compile-time check of the returned literals.
+            let mut check = inner.clone();
+            check.name = format!("{name}.@check_{}", child.name);
+            check.result = Some(patch.clone());
+            declared.push(Stmt {
+                kind: S::Fn(check),
+                start: child.start,
+                end: child.end,
+            });
+        }
         declared.push(Stmt {
             kind: S::Fn(inner),
             start: child.start,
