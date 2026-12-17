@@ -889,7 +889,11 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 | `interface X with [A, B]` composition across modules, method dispatch, completion | ✅ phase 1b |
 | `this` in a composed method has the composing type; composed types get a constructor | ✅ phase 1c |
 | `model User(…) with [Authable]` (trait fields become columns through `field()`) | ✅ phase 1c |
-| Generics, `list<T>`, `is`, derived types (`with [User] { omit }`), typed ORM verbs | ❌ later phases |
+| `list<T>` is the list type; lists of declared types (`list<Book>`) are checked element by element | ✅ phase 2 (`T[]` still accepted; `KS_RENAMED` follows the libraries migration) |
+| Generic functions and methods: `fn first<T>(xs: list<T>): T?`, bounds `<T: Named>`, inference from arguments | ✅ phase 2 |
+| Generic interfaces (`Page<T>`), typed `map<K, V>`, `is`, derived types (`with [User] { omit }`), typed ORM verbs | ❌ later phases |
+
+**Generics (phase 2).** Type variables are erased: inside the body a variable is its bound, or `any`. The caller infers each variable from its arguments (and receiver), substitutes it into the result, and re-checks the returned value against that result, so a refinement or record is never trusted unchecked. A variable no argument fixes is `any`; two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
 **Dispatch.** A composed method is copied once per composing type (a stamp) and compiled in the declaring module, so its names resolve there and `this` has the composing type. A method that fails with `KS_FIELD` on the bare interface (it reads a field only a composing type has) is marked self-only: callable on composing types, `KS_METHOD` on the bare interface. A caller still needs the composing type's module as itself or a direct import, and the callee's grants. Phase 1b called the declaring module's copy directly with `this` typed as the trait. The `#with` pseudo-child of a model block carries the names, like `#html`.
 
