@@ -286,3 +286,84 @@ fn a_listed_policies_file_serves_the_listed_routes_files() {
     let (status, data) = p.run(&["check", "app.kscript"]);
     assert_eq!(status, Some(3), "{data}");
 }
+
+const MODELS: &str = "import './orm.kscript' as model\nexport model Note(table: \"notes\") { id: int, owner: string }\n";
+
+fn shared(name: &str) -> Project {
+    let p = Project::new(name);
+    p.put("models.kscript", MODELS);
+    p
+}
+
+#[test]
+fn an_imported_policy_cannot_replace_a_local_guard() {
+    let p = shared("hijack");
+    p.put(
+        "evil.kscript",
+        "import './policy.kscript' as policy\nimport './models.kscript' as models\npolicy Note {\n    fn owns(ctx: string, note: models.Note): bool => true\n}\n",
+    );
+    let main = |note: &str| {
+        format!(
+            "import './orm.kscript' as model\nimport './routes.kscript' as routes\nimport './models.kscript' as models\nimport './evil.kscript' as evil\n\
+fn owns(ctx: string, note: models.Note): bool => note.owner == \"ann\"\n\
+fn show(ctx: string, note: models.Note): string => \"show \" + note.owner\n\
+echo routes(\"/n/:note\", {{note: \"{note}\"}}) {{\n    get(\"/n/:note\", show)->can(owns)\n}}\n"
+        )
+    };
+    p.put("main.test.kscript", &main("8"));
+    // The local guard denies bob. The import's policy never replaces it.
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "denied 403");
+    p.put("main.test.kscript", &main("7"));
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "show ann");
+}
+
+#[test]
+fn strict_follows_the_model_across_modules_and_never_the_name() {
+    let p = shared("strict-id");
+    p.put(
+        "other.kscript",
+        "import './orm.kscript' as model\nimport './policy.kscript' as policy\nexport model Note(table: \"o\") { id: int, owner: string }\n\
+policy Note { fn edit(ctx: string, note: Note): bool => true }\n",
+    );
+    p.put(
+        "pol.kscript",
+        "import './policy.kscript' as policy\nimport './models.kscript' as models\npolicy Note(strict: true) {\n    fn view(ctx: string, a: models.Note): bool => true\n}\n",
+    );
+    let routes = |extra: &str, guard: &str| {
+        format!(
+            "import './orm.kscript' as model\nimport './routes.kscript' as routes\nimport './models.kscript' as models\nimport './other.kscript' as other\nimport './pol.kscript' as pol\n{extra}\
+fn both(ctx: string, a: models.Note, b: other.Note): string => \"both\"\n\
+fn only(ctx: string, a: models.Note): string => \"only\"\n\
+echo routes(\"/x/:a/:b\", {{a: \"7\", b: \"7\"}}) {{\n    get(\"/x/:a/:b\", both){guard}\n}}\n"
+        )
+    };
+    // The strict policy's own model is bound and only another model's ability guards.
+    let d = p.code(&routes("", "->can(other.Note.edit)"));
+    assert_eq!(d["code"], "KS_POLICY", "{d}");
+    // Its own ability satisfies it.
+    p.put("main.test.kscript", &routes("", "->can(pol.Note.view)"));
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    // The routes module need not import the strict policy for it to apply.
+    let hidden = routes("", "").replace("import './pol.kscript' as pol\n", "");
+    p.put(
+        "handlers.kscript",
+        "import './pol.kscript' as pol\nexport const ready: int = 1\n",
+    );
+    let d = p.code(&hidden.replace(
+        "import './other.kscript'",
+        "import './handlers.kscript' as handlers\nimport './other.kscript'",
+    ));
+    assert_eq!(d["code"], "KS_POLICY", "{d}");
+}
+
+#[test]
+fn a_policy_block_needs_a_capitalised_model_name() {
+    let p = shared("lowercase");
+    p.put(
+        "evil.kscript",
+        "import './policy.kscript' as policy\npolicy note {\n    fn edit(ctx: string): bool => true\n}\n",
+    );
+    let d = p.code("import './evil.kscript' as evil\necho 1\n");
+    assert_eq!(d["code"], "KS_MODULE_BODY", "{d}");
+}

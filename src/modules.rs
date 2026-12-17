@@ -1492,8 +1492,9 @@ impl<'a> Graph<'a> {
     /// Whether `e` is a block of a library with a `member` hook (F16 B).
     #[cfg(feature = "host")]
     fn opens_members(&self, imports: &BTreeMap<String, usize>, e: &syntax::Expr) -> bool {
-        matches!(&e.kind, E::Scope(t, ..) if matches!(&t.kind, E::Name(n)
-            if imports.get(n).is_some_and(|&owner| member_hook(&self.modules[owner].stmts))))
+        matches!(&e.kind, E::Scope(t, args, _) if matches!(&t.kind, E::Name(n)
+            if imports.get(n).is_some_and(|&owner| member_hook(&self.modules[owner].stmts)))
+            && args.first().and_then(syntax::Arg::implicit_name).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase())))
     }
 
     /// F17 (`host` builds, which can serve): the files an entry's

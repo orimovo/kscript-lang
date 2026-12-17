@@ -1217,12 +1217,17 @@ impl Compiler<'_, '_> {
         Ok(Some(out))
     }
 
-    /// F16 B: a guard written as a bare ability name or `Model.name` resolves in
-    /// the policy of a model the handler binds, so `->can(update)` finds
-    /// `policy Book { fn update … }`. The name becomes the lifted function.
+    /// F16 B: a guard written as a bare ability name, `Model.name` or
+    /// `alias.Model.name` resolves in the policy of a model the handler binds,
+    /// so `->can(update)` finds `policy Book { fn update … }`. The name becomes
+    /// the lifted function. `policy Book(strict: true)` fails closed: a route
+    /// that binds `Book` needs one of its abilities.
     #[cfg(feature = "host")]
     fn abilities(&mut self, c: &Contract, child: &Child) -> Result<Option<Child>> {
         let mut out: Option<Child> = None;
+        // The resolved model types the route's abilities cover.
+        let mut covered: Vec<String> = vec![];
+        let handler = child.args.get(1).map(|a| &a.value);
         for (i, m) in child.modifiers.iter().enumerate() {
             let Some(check) = m.args.first() else {
                 continue;
@@ -1230,57 +1235,76 @@ impl Compiler<'_, '_> {
             if !self.is_guard(c, &m.name) {
                 continue;
             }
-            let handler = child.args.get(1).map(|a| &a.value);
-            if let Some(found) = self.ability(handler, &check.value)? {
+            if let Some((found, types)) = self.ability(handler, &check.value)? {
                 out.get_or_insert_with(|| child.clone()).modifiers[i].args[0].value = found;
+                covered.extend(types);
             }
         }
-        // `policy Book(strict: true)` fails closed: a route that binds `Book`
-        // needs one of its abilities.
-        let modifiers = out.as_ref().map_or(&child.modifiers, |o| &o.modifiers);
-        let guards: Vec<&str> = modifiers
-            .iter()
-            .filter(|m| self.is_guard(c, &m.name))
-            .filter_map(|m| match &m.args.first()?.value.kind {
-                E::Name(n) | E::Property(_, n, false, _) => Some(n.as_str()),
-                _ => None,
-            })
-            .collect();
-        if let Some((_, id)) = child
-            .args
-            .get(1)
-            .and_then(|h| self.declared_function(&h.value))
-        {
-            let imports = &self.cx.modules[self.module].imports;
-            for p in self.cx.functions[id - 1].1.params.iter().skip(1) {
-                let model = p.ty.trim_end_matches('?').rsplit('.').next().unwrap_or("");
-                let strict = format!("{model}.@strict");
-                if std::iter::once(self.module)
-                    .chain(imports.values().copied())
-                    .any(|m| self.cx.names[m].contains_key(strict.as_str()))
-                    && !guards.iter().any(|g| {
-                        g.strip_prefix(model)
-                            .is_some_and(|rest| rest.starts_with('.'))
-                    })
-                {
-                    return Err(err(
-                        "KS_POLICY",
-                        (child.start, child.start + child.name.len()),
-                        "This model's policy is strict: guard the route with one of its abilities",
-                    ));
-                }
+        let Some((owner, id)) = handler.and_then(|h| self.declared_function(h)) else {
+            return Ok(out);
+        };
+        for p in self.cx.functions[id - 1].1.params.iter().skip(1) {
+            let wanted = self.cx.resolve(owner, &p.ty);
+            if self.strict(&wanted) && !covered.contains(&wanted) {
+                return Err(err(
+                    "KS_POLICY",
+                    (child.start, child.start + child.name.len()),
+                    "This model's policy is strict: guard the route with one of its abilities",
+                ));
             }
         }
         Ok(out)
     }
 
+    /// Whether any module declares a strict policy whose abilities take `wanted`.
+    /// Keyed by the resolved model type, across the whole program.
     #[cfg(feature = "host")]
-    fn ability(&self, handler: Option<&Expr>, check: &Expr) -> Result<Option<Expr>> {
+    fn strict(&self, wanted: &str) -> bool {
+        self.cx.names.iter().enumerate().any(|(m, names)| {
+            names
+                .keys()
+                .filter_map(|k| k.strip_suffix(".@strict"))
+                .any(|model| {
+                    let prefix = format!("{model}.");
+                    names.iter().any(|(key, &ability)| {
+                        key.starts_with(&prefix)
+                            && self.cx.functions[ability - 1]
+                                .1
+                                .params
+                                .iter()
+                                .skip(1)
+                                .any(|a| self.cx.resolve(m, &a.ty) == wanted)
+                    })
+                })
+        })
+    }
+
+    #[cfg(feature = "host")]
+    fn ability(&self, handler: Option<&Expr>, check: &Expr) -> Result<Option<(Expr, Vec<String>)>> {
         let local = |n: &str| self.scopes.iter().rev().any(|scope| scope.contains_key(n));
-        let (qualifier, name) = match &check.kind {
-            E::Name(n) if !local(n) => (None, n),
+        let imports = &self.cx.modules[self.module].imports;
+        // Where to look. Unqualified and `Model.name` forms search this module
+        // and the listed `policies(...)` files only: a direct import never
+        // gains a guard's name. `alias.Model.name` names its module outright.
+        let listed = || {
+            std::iter::once(self.module).chain(
+                imports
+                    .iter()
+                    .filter(|(a, _)| a.starts_with("#use"))
+                    .map(|(_, &m)| m),
+            )
+        };
+        let (scope, qualifier, name): (Vec<usize>, Option<&str>, &String) = match &check.kind {
+            E::Name(n) if !local(n) => (listed().collect(), None, n),
             E::Property(m, n, false, _) => match &m.kind {
-                E::Name(model) if !local(model) => (Some(model.as_str()), n),
+                E::Name(model) if !local(model) => (listed().collect(), Some(model.as_str()), n),
+                E::Property(a, model, false, _) => match &a.kind {
+                    E::Name(alias) if !local(alias) => match imports.get(alias) {
+                        Some(&module) => (vec![module], Some(model.as_str()), n),
+                        None => return Ok(None),
+                    },
+                    _ => return Ok(None),
+                },
                 _ => return Ok(None),
             },
             _ => return Ok(None),
@@ -1288,8 +1312,7 @@ impl Compiler<'_, '_> {
         let Some((owner, id)) = handler.and_then(|h| self.declared_function(h)) else {
             return Ok(None);
         };
-        let imports = &self.cx.modules[self.module].imports;
-        let mut found: Vec<(usize, String)> = vec![];
+        let mut found: Vec<(usize, String, Vec<String>)> = vec![];
         for p in self.cx.functions[id - 1].1.params.iter().skip(1) {
             let model = p.ty.trim_end_matches('?').rsplit('.').next().unwrap_or("");
             if qualifier.is_some_and(|q| q != model) {
@@ -1297,19 +1320,22 @@ impl Compiler<'_, '_> {
             }
             let key = format!("{model}.{name}");
             let wanted = self.cx.resolve(owner, &p.ty);
-            for m in std::iter::once(self.module).chain(imports.values().copied()) {
+            for &m in &scope {
                 let Some(&ability) = self.cx.names[m].get(key.as_str()) else {
                     continue;
                 };
                 let f = self.cx.functions[ability - 1].1;
+                let types: Vec<String> = f
+                    .params
+                    .iter()
+                    .skip(1)
+                    .map(|a| self.cx.resolve(m, &a.ty))
+                    .collect();
                 if f.export
-                    && f.params
-                        .iter()
-                        .skip(1)
-                        .any(|a| self.cx.resolve(m, &a.ty) == wanted)
-                    && !found.contains(&(m, key.clone()))
+                    && types.contains(&wanted)
+                    && !found.iter().any(|(fm, fk, _)| *fm == m && *fk == key)
                 {
-                    found.push((m, key.clone()));
+                    found.push((m, key.clone(), types));
                 }
             }
         }
@@ -1320,19 +1346,24 @@ impl Compiler<'_, '_> {
         };
         match found.as_slice() {
             [] => Ok(None),
-            [(m, key)] if *m == self.module => Ok(Some(expr(E::Name(key.clone())))),
-            [(m, key)] => {
+            [(m, key, types)] if *m == self.module => {
+                Ok(Some((expr(E::Name(key.clone())), types.clone())))
+            }
+            [(m, key, types)] => {
                 let alias = imports
                     .iter()
                     .find(|(_, to)| *to == m)
                     .map(|(a, _)| a.clone());
                 Ok(alias.map(|a| {
-                    expr(E::Property(
-                        Box::new(expr(E::Name(a))),
-                        key.clone(),
-                        false,
-                        check.start,
-                    ))
+                    (
+                        expr(E::Property(
+                            Box::new(expr(E::Name(a))),
+                            key.clone(),
+                            false,
+                            check.start,
+                        )),
+                        types.clone(),
+                    )
                 }))
             }
             _ => Err(err(
