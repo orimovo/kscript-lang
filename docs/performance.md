@@ -330,6 +330,40 @@ Linux x86-64, existing [benchmark runner](https://github.com/orimovo/kscript/tre
 
 Publish results by platform and workload including losses. Revisit targets after baseline measurement. Security checks, numeric correctness and API behaviour remain enabled.
 
+## Production CLI size: opt-level and panic strategy
+
+17 December, macOS arm64 host builds for speed, `x86_64-unknown-linux-musl` (`rust-lld`, `--no-default-features`) for bytes. Runs alternate order; ratios are candidate / current (`opt-level = "s"`). The host was loaded (load average 17–22), so read ratios within about ±5% as noise. Raw data: [all variants](../evidence/2026-12-17/opt-level-panic.json) and [31-round abort vs unwind](../evidence/2026-12-17/vm-abort-vs-unwind.json). Re-run with [opt_compare.py](../benchmarks/build/opt_compare.py).
+
+| Profile | CLI bytes | VM geomean | VM worst | `check` | Peak RSS | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `s` (before) | 2,093,768 | 1.00 | 1.00 | 1.00 | 1.00 | |
+| **`s` + `panic = "abort"`** | **1,923,880** | **0.95** | **1.01** | 0.99 | 0.97–0.98 | **Adopted** (−169,888) |
+| `z` | 1,987,432 | 1.65 | 3.07 | 1.01 | 0.95–0.97 | Rejected: VM 1.1–3.1× slower |
+| `s`, dependencies at `z` | 2,093,864 | n/a | n/a | n/a | n/a | No saving |
+| `s` + abort + dependencies at `z` | 1,922,984 | n/a | n/a | n/a | n/a | −896 over abort alone |
+| `3` | 2,543,912 | 0.94 | 1.20 | 0.97 | 1.02–1.06 | +450 KB for about 6% VM |
+
+The 2,093,768 baseline is main at `9d9c8da`. Main `d826163` measures 2,101,448 before and 1,930,504 after (−170,944).
+
+Native standalone programs are built by `rustc` from emitted source, so the CLI profile does not change them (identical bytes, timings within noise).
+
+⚠️ A panic now aborts the process. Before, a panic in one `--serve` worker thread unwound that thread only. Nothing in `src` calls `catch_unwind`, and standalone programs (`profile.image`) already abort.
+
+Not measured: HTTP requests per second. `hostReceive` runs only on Linux, so the [HTTP benchmark](../benchmarks/http/bench.py) cannot run on this host. Repeat it on Linux before treating request latency as unchanged. The VM `interpolate`, `mixed` and `types` cases exercise the same hot path.
+
+### Unused library functions in applications
+
+An app that imports a library but calls one function:
+
+| Path | Unused exports shipped? | Evidence |
+| --- | --- | --- |
+| Native build (prod CLI, `rustc`) | No | 400 unused functions: byte-identical executable (SHA-256 equal) |
+| Fast image build (developer CLI) | **Yes** | 400 unused functions: 724,416 → 980,928 bytes (+256,512, about 640 per function) |
+| `kscript run` (VM bytecode) | Loaded, not shipped | `bytecode` output 3,279 → 583,342 bytes |
+| Real app ([issues](../benchmarks/application/issues.kscript) with `kscript/http`) | Yes, fast image | 15 of 32 function bodies, 39% of instructions, unreachable from the entry by `Call` edges (upper bound) |
+
+Smallest fix: before `image::emit`, keep only bodies reachable from body 0 through `Call` (and any function-value) operands and renumber the call targets. Test with the synthetic library above and a function reached only through a handler value. Not implemented here: production bytes are unaffected and F20 will change the call encoding.
+
 ## Prebuilt CLI profiles
 
 On Linux x64 with Rust 1.91.1 the initial prebuilt candidate measured 2,000,000 bytes for the production CLI and 2,245,168 bytes for the developer CLI plus 735,664 for the formatter. The earlier production CLI at `36b6585` was 1,989,832 bytes. The difference includes method dispatch, tool discovery and general fenced literals. These are executable sizes. Measure memory and concurrent web traffic separately. Reproduce with `cargo build --locked --release --no-default-features --bin kscript`, record the size, then repeat with `--features host,fmt,lsp,mcp --bins`.

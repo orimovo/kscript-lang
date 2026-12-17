@@ -2,7 +2,7 @@
 
 ## Implementation status
 
-Updated 16 December 2026. **1 of 5 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
+Updated 17 December 2026. **2 of 7 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
 
 | ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
 | --- | --- | --- | --- | --- |
@@ -11,6 +11,8 @@ Updated 16 December 2026. **1 of 5 implemented** in this repository. An experime
 | 3 | [Escaped rows](#3-render-simple-rows-directly-into-escaped-output) | Proposed | 5 | Verify byte-for-byte escaping, layouts, cancellation and backpressure in the template renderer. |
 | 4 | [Connection reuse and request verification](#4-reuse-outbound-connections-and-verify-every-signed-request) | In progress | 5 | The [outbound client](https://github.com/orimovo/kscript-libraries/blob/main/services/src/client.rs) reuses connections per worker. Test signed request verification and pool isolation. The token optimisation has inconclusive results. |
 | 5 | [Interrupted writes](#5-treat-interrupted-writes-as-a-correctness-gate) | Proposed | 4, 5 | Exercise disconnects and rollback against the future database host. Verify rows and pool recovery after every burst. |
+| 6 | [Abort on panic](#6-abort-on-panic-in-the-production-cli) | Implemented | 4 | −169,888 CLI bytes, VM geomean 0.95. [Measurements](docs/performance.md#production-cli-size-opt-level-and-panic-strategy) |
+| 7 | [Prune unreachable library functions from fast images](#7-prune-unreachable-library-functions-from-fast-images) | Proposed | 4 | Unused exports add about 640 bytes each to developer fast builds. Native builds already drop them. |
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
 
@@ -110,6 +112,29 @@ Reusing HMAC working state and reducing parsing changed JWT throughput by **−6
 The first Go field run reported zero HTTP errors but left 55 rows. A separate three-burst test found eight new rows in that build, 29 in the second build and zero in a revised build. The revision let an already-started mutation sequence finish within a bounded deadline after client disconnect. A timeout or statement failure can still leave partial effects.
 
 Define cancellation at the host interface. Preserve cancellation before work starts. Use explicit transactions when atomicity is required and verify rollback. Do not silently change a script's commit boundaries or detach arbitrary tasks. Check row counts before and after **each** server's load, including abrupt disconnects. Verify all five CRUD statements per completed request, pool recovery and isolation of the next borrower.
+
+## 6. Abort on panic in the production CLI
+
+**Status:** Implemented.
+
+| Question | Result |
+| --- | --- |
+| Hypothesis | Unwind tables are 8% of the CLI and the speed cost of `opt-level = "z"` is avoidable |
+| Measured | `panic = "abort"`: 2,093,768 → 1,923,880 bytes, VM geomean 0.95, worst 1.01 |
+| Rejected | `z`: −106 KB but VM 1.1–3.1× slower. Dependencies at `z`: no saving |
+| Limit | A panic kills the whole process. HTTP requests per second unmeasured (Linux only) |
+| Reproduce | [opt_compare.py](benchmarks/build/opt_compare.py), [evidence](evidence/2026-12-17/opt-level-panic.json) |
+
+## 7. Prune unreachable library functions from fast images
+
+**Status:** Proposed. Measured gap, no change yet.
+
+| Question | Result |
+| --- | --- |
+| Problem | The developer fast image encodes every body of every imported module. 400 unused functions add 256,512 bytes |
+| Native builds | Unaffected: `rustc` removes them (equal SHA-256) |
+| Fix | Keep bodies reachable from the entry, renumber `Call` targets in [image.rs](src/image.rs) |
+| Next test | Synthetic library, a function reached only by a handler value, and the issues app size before and after |
 
 ## How to decide whether Rust beats the competition
 
