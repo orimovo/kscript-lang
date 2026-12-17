@@ -22,7 +22,7 @@ For deployments use isolated build directories. Select with `kscript lib get --o
 
 | Run | Catalogue | Command |
 | --- | --- | --- |
-| PR and main CI, offline | The [fixture](../tests/fixtures/catalogue/README.md) | `python3 -B tools/catalogue.py fixture --output target/fixture-catalogue`, then the six catalogue tests with `KSCRIPT_CATALOG` set to it |
+| PR and main CI, offline | Stand-in packages each test builds for itself with [`Catalogue` and `stand_in`](../tests/support/builder.rs) | The catalogue tests with `KSCRIPT_CATALOG` unset. With a release named, the same tests run against it, which is how the compatibility job compares the stand-ins with the real libraries |
 | PR and main CI, full | The release in [catalogue.json](../catalogue.json) | `python3 -B tools/catalogue.py fetch --output target`, then `cargo test` with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1` |
 | [Compatibility](../.github/workflows/compatibility.yml), nightly, on demand and before a release | Pinned, newest `catalog/*` and libraries main | Opens or updates one issue on failure. Opens a PR that raises `catalogue.json` when it passes |
 
