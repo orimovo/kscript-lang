@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -58,7 +59,6 @@ MAX_SOURCE = 4000
 DEFAULT_MAX_ITEMS = 5000
 DEFAULT_MAX_USD = 5.0
 POLL_SECONDS = 30
-POLL_LIMIT = 24 * 60 * 2  # 24 hours of polling.
 RETRIES = 1  # Resubmissions per piece.
 
 SYSTEM = (
@@ -157,14 +157,39 @@ def placeholders(text):
     return sorted(PLACEHOLDER.findall(text))
 
 
+TOKEN = re.compile(r"<(/?)(c?)(\d+)(/?)>")
+UNSAFE = re.compile(r"[\"'`\\\x00-\x08\x0b-\x1f\x7f\uff1c\uff1e\u2028\u2029]|javascript:|data:", re.I)
+
+
+def balanced(translation):
+    """Numbered tags nest like the source: each close ends the latest open, and nothing is left open."""
+    stack = []
+    for m in TOKEN.finditer(translation):
+        close, code, number, selfclose = m.groups()
+        if code or selfclose:
+            continue
+        if close:
+            if not stack or stack.pop() != number:
+                return False
+        else:
+            stack.append(number)
+    return not stack
+
+
 def unmask(kind, translation, source):
     """The translation with the original markup and code put back, or None when it does not match."""
     masked, saved = shown(kind, source)
     if placeholders(masked) != placeholders(translation):
         return None
-    if re.search(r"<(?!/?c?\d+/?>)", re.sub(r"<[^>]*$", "", translation)):
+    # Every < is a placeholder, with no unterminated tail, and no bare > anywhere.
+    rest = PLACEHOLDER.sub("", translation)
+    if "<" in rest or (">" in rest and ">" not in PLACEHOLDER.sub("", masked)):
         return None
-    if kind == "text" and re.search(r"[<>]", PLACEHOLDER.sub("", translation)) and not re.search(r"[<>]", source):
+    if kind == "html" and not balanced(translation):
+        return None
+    if kind == "text" and UNSAFE.search(rest) and not UNSAFE.search(PLACEHOLDER.sub("", masked)):
+        return None
+    if len(translation) > 4 * len(masked) + 200:
         return None
 
     def at(i):
@@ -175,10 +200,14 @@ def unmask(kind, translation, source):
         found = re.match(r"<([a-z][a-z0-9-]*)", at(i) or "", re.I)
         return found.group(1) if found else None
 
-    out = re.sub(r"<c(\d+)/>", lambda m: at(m.group(1)) or "\0", translation)
-    out = re.sub(r"<(\d+)/>", lambda m: at(m.group(1)) or "\0", out)
-    out = re.sub(r"<(\d+)>", lambda m: at(m.group(1)) or "\0", out)
-    out = re.sub(r"</(\d+)>", lambda m: f"</{name(m.group(1)) or chr(0)}>", out)
+    def one(m):  # One pass, so restored code is never rescanned.
+        close, code, number, selfclose = m.groups()
+        if close:
+            tag = name(number)
+            return f"</{tag}>" if tag and not code and not selfclose else "\0"
+        return at(number) or "\0"
+
+    out = TOKEN.sub(one, translation)
     return None if "\0" in out else out
 
 
@@ -235,9 +264,16 @@ def write_locale(folder, lang, group, entries):
     current.update(entries)
     lines = ",\n".join(f"{json.dumps(k, ensure_ascii=False)}:{json.dumps(current[k], ensure_ascii=False)}" for k in sorted(current))
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + ".tmp")
-    temp.write_text("{\n" + lines + "\n}\n", encoding="utf-8")
-    os.replace(temp, path)
+    if path.is_symlink():
+        raise Stop("KS_TRANSLATE_LOCALE")
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("{\n" + lines + "\n}\n")
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
 
 
 # ---- The plan ---------------------------------------------------------------------------------------------------
@@ -269,7 +305,7 @@ def plan(pieces, langs, cache):
             if k in have:
                 continue
             target = (lang, group_of(sorted(groups)))
-            if not has_words(source) or len(source) > MAX_SOURCE:
+            if not has_words(source) or len(source) > MAX_SOURCE or (kind == "text" and PLACEHOLDER.search(source)):
                 free.setdefault(target, {})[k] = source
             else:
                 todo.setdefault(lang, {})[k] = (kind, source, target[1])
@@ -281,7 +317,9 @@ def estimate(todo):
     chars = sum(len(shown(kind, source)[0]) + 24 for items in todo.values() for kind, source, _ in items.values())
     tokens_in = chars // 4 + len(SYSTEM) // 4 * sum(1 for _ in chunks(todo))
     tokens_out = int(chars / 4 * 1.4)
-    usd = tokens_in / 1e6 * BATCH_INPUT_USD + tokens_out / 1e6 * BATCH_OUTPUT_USD
+    # Worst case: the request limit on output, and one resubmission of everything.
+    ceiling = sum(request_line("x", lang, items)["body"]["max_output_tokens"] for lang, items in chunks(todo))
+    usd = (tokens_in * BATCH_INPUT_USD + max(tokens_out, ceiling) * BATCH_OUTPUT_USD) / 1e6 * (RETRIES + 1)
     return tokens_in, tokens_out, usd
 
 
@@ -313,7 +351,7 @@ def request_line(custom_id, lang, items):
             "input": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
             "text": {"format": {"type": "json_schema", "name": "translations", "strict": True, "schema": SCHEMA}},
             "reasoning": {"effort": "none"},
-            "max_output_tokens": min(32000, 400 + len(items) * 40 + int(sum(len(i["text"]) for i in payload["items"]) * 1.2) + longest),
+            "max_output_tokens": min(32000, 200 + len(items) * 20 + int(sum(len(i["text"]) for i in payload["items"]) * 0.6) + longest // 2),
             "store": False,
         },
     }
@@ -321,13 +359,23 @@ def request_line(custom_id, lang, items):
 
 # ---- The provider: the only place that knows OpenAI ---------------------------------------------------------
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise Stop("KS_TRANSLATE_REDIRECT")
+
+
 class OpenAIBatch:
     """Batch API over HTTPS with the standard library. The key comes from the environment."""
 
     def __init__(self, token, base=API):
-        if not token:
+        token = (token or "").strip()
+        if not token or re.search(r"[^\x21-\x7e]", token):
+            raise Stop("KS_TRANSLATE_KEY")
+        if not base.startswith("https://"):
             raise Stop("KS_TRANSLATE_KEY")
         self.token, self.base = token, base
+        # No redirects (the key must not follow one) and no proxies from the environment.
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def call(self, method, path, body=None, headers=None):
         request = urllib.request.Request(self.base + path, data=body, method=method)
@@ -335,11 +383,13 @@ class OpenAIBatch:
         for name, value in (headers or {}).items():
             request.add_header(name, value)
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with self.opener.open(request, timeout=120) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
             raise Stop(f"KS_TRANSLATE_HTTP_{error.code}")
-        except (urllib.error.URLError, OSError):
+        except Stop:
+            raise
+        except (urllib.error.URLError, OSError, ValueError):
             raise Stop("KS_TRANSLATE_NETWORK")
 
     def submit(self, lines):
@@ -363,7 +413,8 @@ class OpenAIBatch:
         """{custom_id: text or None}. A request that failed is None."""
         info = json.loads(self.call("GET", f"/batches/{batch}"))
         out = {}
-        for file_id in (info.get("output_file_id"), info.get("error_file_id")):
+        files = [info.get("output_file_id"), info.get("error_file_id")]
+        for file_id in files:
             if not file_id:
                 continue
             for line in self.call("GET", f"/files/{file_id}/content").decode().splitlines():
@@ -378,6 +429,13 @@ class OpenAIBatch:
                     out[custom] = next(p["text"] for p in message if p.get("type") == "output_text")
                 except (KeyError, TypeError, StopIteration):
                     out[custom] = None
+        # The uploaded input and the results are removed once read.
+        for file_id in files + [info.get("input_file_id")]:
+            if file_id:
+                try:
+                    self.call("DELETE", f"/files/{file_id}")
+                except Stop:
+                    pass
         return out
 
 
@@ -400,8 +458,9 @@ def run(args, provider, environ, out=sys.stdout):
         raise Stop("KS_TRANSLATE_LANGUAGE")
     cache = load_locales(args.locales)
     free, todo = plan(pieces, langs, cache)
-    for (lang, group), entries in sorted(free.items()):
-        write_locale(args.locales, lang, group, entries)
+    if not args.dry_run:
+        for (lang, group), entries in sorted(free.items()):
+            write_locale(args.locales, lang, group, {k: v for k, v in entries.items() if len(v) <= MAX_SOURCE})
     missing = {lang: sorted(items) for lang, items in todo.items()}
     count = sum(len(v) for v in missing.values())
     tokens_in, tokens_out, usd = estimate(todo)
@@ -418,7 +477,13 @@ def run(args, provider, environ, out=sys.stdout):
         return 0
     provider = provider() if callable(provider) else provider
     state_path = Path(args.state)
-    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {"attempts": {}, "batches": {}}
+    state = {"attempts": {}, "batches": {}}
+    if state_path.is_file():
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            assert isinstance(state["attempts"], dict) and isinstance(state["batches"], dict)
+        except (OSError, ValueError, KeyError, TypeError, AssertionError):
+            raise Stop("KS_TRANSLATE_STATE")
     saved = rejected = 0
     attempts = state["attempts"]
     for round_number in range(RETRIES + 1):
@@ -444,13 +509,14 @@ def run(args, provider, environ, out=sys.stdout):
             state["batches"][str(round_number)] = {"id": batch, "manifest": manifest}
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(json.dumps(state), encoding="utf-8")
-        for _ in range(POLL_LIMIT):
+        deadline = time.monotonic() + 24 * 3600 + 600
+        while True:
             status, _info = provider.status(batch)
             if status in ("completed", "failed", "expired", "cancelled"):
                 break
-            time.sleep(args.poll)
-        else:
-            raise Stop("KS_TRANSLATE_TIMEOUT")
+            if time.monotonic() > deadline:
+                raise Stop("KS_TRANSLATE_TIMEOUT")
+            time.sleep(max(args.poll, 0))
         replies = provider.results(batch) if status in ("completed", "expired", "cancelled") else {}
         by_file = {}
         for custom, entry in manifest.items():
@@ -494,6 +560,9 @@ def main(argv, environ=None, provider=None, out=sys.stdout, err=sys.stderr):
         return code
     except Stop as stop:
         print(json.dumps({"diagnostics": [{"code": stop.code}], "schemaVersion": 1}), file=err)
+        return 2
+    except Exception as error:  # Never a traceback: it could carry request headers.
+        print(json.dumps({"diagnostics": [{"code": "KS_TRANSLATE_INTERNAL", "type": type(error).__name__}], "schemaVersion": 1}), file=err)
         return 2
 
 

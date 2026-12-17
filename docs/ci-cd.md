@@ -40,6 +40,8 @@ Mark a test that runs real library code with `support::needs_released_catalogue!
 | Retries | A rejected or missing piece is resubmitted once, in one later batch, and never again. Rerunning waits for a batch already paid for and never resubmits an exhausted piece |
 | Validation | Placeholders (tags and code) must match the source exactly. Empty, echoed English, the wrong script or an extra tag is rejected and never written. Accepted pieces are written atomically to `locales/<lang>/<group>.json` |
 | No key | Without `OPENAI_API_KEY` it prints the missing counts (`--report FILE` lists every key), exits 0 and the pages fall back to English |
+| Where it runs | Only from the release workflow on a release or tag push to main, never on `pull_request`, `pull_request_target` or fork code, with a minimal `permissions:` block. The org-level `OPENAI_API_KEY` is not visible to forks; without it the step skips cleanly |
+| Output safety | Every `<` must be a placeholder, numbered tags must nest as in the source, `text` pieces refuse quotes, backslashes, control characters and script URLs, and output over 4x the source plus 200 characters is refused. Redirects and environment proxies are off, so the key goes only to `api.openai.com`. Uploaded batch files are deleted after reading |
 | Privacy | Only docs text, with markup and code replaced by placeholders, is sent. The key goes only to `api.openai.com` and is never printed. Counts only in logs. Model output is data and goes only to the locale JSON |
 
 `python3 -B tools/test_docs_translate.py` covers the plan, dedupe, the cap, partial results, retries and validation with a fake provider. The real API is never called in tests.

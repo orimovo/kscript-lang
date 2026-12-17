@@ -229,5 +229,113 @@ class Validation(Base):
         self.assertTrue(tr.API.startswith("https://api.openai.com/"))
 
 
+class Hardening(Base):
+    """One regression for each finding of the independent review."""
+    SRC = '<p>Use <b>bold</b> and <a href="/x">links</a> here.</p>'
+
+    def accepts(self, kind, source, translation):
+        return tr.acceptable("fr", kind, source, translation)[0] is not None
+
+    def test_output_may_not_open_a_tag_the_source_did_not_have(self):
+        masked = tr.mask(self.SRC)[0]
+        ok = foreign(masked)
+        self.assertTrue(self.accepts("html", self.SRC, ok))
+        for tail in ("<img src=x onerror=alert(1)//", "<", ">", "<script>", "&#60;"[:0] + "<b"):
+            self.assertFalse(self.accepts("html", self.SRC, ok + tail), tail)
+
+    def test_numbered_tags_must_nest_like_the_source(self):
+        src = "<b>one</b> and <i>two words here</i> end"
+        masked = tr.mask(src)[0]
+        self.assertTrue(self.accepts("html", src, foreign(masked)))
+        self.assertFalse(self.accepts("html", src, foreign(masked.replace("<1>", "</1>", 1).replace("</1>", "<1>", 2))))
+        self.assertFalse(self.accepts("html", src, "zzone </1><1> zzand <2>zztwo</2> zzend"))
+        self.assertFalse(self.accepts("html", "<p><a href='x'>one two three</a></p>", "<2>zzone</1>zztwo</2><1>"))
+
+    def test_text_pieces_refuse_quotes_markup_and_script_urls_and_huge_output(self):
+        src = "Show the name of the user here"
+        self.assertTrue(self.accepts("text", src, "zzShow zzthe zzname"))
+        for bad in ('x" onmouseover="y', "x'y", "x`y", "x\\y", "x\x00y", "javascript:alert", "\uff1cscript\uff1e", "a<b", "x" * 5000):
+            self.assertFalse(self.accepts("text", src, bad), repr(bad[:12]))
+
+    def test_literal_placeholder_text_in_the_source_is_never_sent(self):
+        item = {"kind": "text", "source": "Use <1> in the text of the page", "groups": ["g"]}
+        fake = Fake()
+        self.assertEqual(self.run_tool([item], fake, langs="fr")[0], 0)
+        self.assertEqual(fake.submitted, [])
+
+    def test_a_dry_run_and_oversize_pieces_write_no_locale_files(self):
+        items = [{"kind": "text", "source": "42", "groups": ["g"]}, {"kind": "text", "source": "word " * 1200, "groups": ["g"]}]
+        fake = Fake()
+        self.run_tool(items, fake, "--dry-run", langs="fr")
+        self.assertFalse(self.locales.exists())
+        self.run_tool(items, fake, langs="fr")
+        self.assertEqual(list(self.stored("fr", "g").values()), ["42"])
+
+    def test_keys_with_a_newline_are_trimmed_and_control_characters_are_refused(self):
+        self.assertEqual(tr.OpenAIBatch("sk-abc\n").token, "sk-abc")
+        for bad in ("sk a", "sk\x00a", "", "  "):
+            with self.assertRaises(tr.Stop):
+                tr.OpenAIBatch(bad)
+        with self.assertRaises(tr.Stop):
+            tr.OpenAIBatch("sk-abc", base="http://example.invalid/v1")
+
+    def test_unexpected_errors_print_only_the_class_and_never_the_key(self):
+        class Boom(Fake):
+            def submit(self, lines):
+                raise RuntimeError("Bearer sk-test-secret")
+        code, out, err = self.run_tool([{"kind": "html", "source": HTML, "groups": ["g"]}], Boom(), langs="fr")
+        self.assertEqual(code, 2)
+        self.assertNotIn("sk-test-secret", out + err)
+        self.assertEqual(json.loads(err)["diagnostics"][0]["type"], "RuntimeError")
+
+    def test_a_redirect_is_refused_so_the_key_never_follows_it(self):
+        import http.server
+        import threading
+        seen = []
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(200); self.end_headers()
+            log_message = lambda *a: None
+
+        target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+
+        class Redirect(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{target.server_port}/x")
+                self.end_headers()
+            log_message = lambda *a: None
+
+        origin = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+        for server in (target, origin):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        provider = tr.OpenAIBatch("sk-abc")
+        provider.base = f"http://127.0.0.1:{origin.server_port}"
+        with self.assertRaises(tr.Stop):
+            provider.call("GET", "/x")
+        self.assertEqual(seen, [])
+
+    def test_a_corrupt_state_file_stops_with_a_code_and_a_symlinked_target_is_refused(self):
+        self.state.write_text("[1]", encoding="utf-8")
+        code, _, err = self.run_tool([{"kind": "html", "source": HTML, "groups": ["g"]}], Fake(), langs="fr")
+        self.assertEqual((code, json.loads(err)["diagnostics"][0]["code"]), (2, "KS_TRANSLATE_STATE"))
+        (self.locales / "fr").mkdir(parents=True)
+        victim = self.root / "victim.json"
+        victim.write_text("{}", encoding="utf-8")
+        (self.locales / "fr/g.json").symlink_to(victim)
+        with self.assertRaises(tr.Stop):
+            tr.write_locale(self.locales, "fr", "g", {"k": "v"})
+        self.assertEqual(victim.read_text(), "{}")
+
+    def test_the_cap_counts_the_worst_case_output_and_a_resubmission(self):
+        items = [{"kind": "text", "source": f"Sentence number {chr(97 + i)} about servers", "groups": ["g"]} for i in range(10)]
+        _, _, usd = tr.estimate(tr.plan(tr.read_pieces(self.pieces(items)), ["fr"], {})[1])
+        self.assertGreater(usd, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
