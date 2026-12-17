@@ -125,6 +125,16 @@ fn usage() -> Value {
     json!({"code":"KS_USAGE","commands":COMMANDS,"message":"Run 'kscript help' or 'kscript help COMMAND' for usage."})
 }
 
+/// Whether the program waits for an incoming connection.
+#[cfg(feature = "host")]
+fn receives(program: &vm::Program) -> bool {
+    program
+        .bodies
+        .iter()
+        .flat_map(|b| &b.ops)
+        .any(|op| matches!(*op, vm::Op::Host(k) if program.strings[k].as_ref() == "hostReceive"))
+}
+
 fn host_call(module: &modules::Module) -> bool {
     let [stmt] = module.stmts.as_slice() else {
         return false;
@@ -310,6 +320,16 @@ fn command(
     {
         return Err(error);
     }
+    // A web entry whose manifest delegates `listen` runs like `kscript serve`:
+    // the same loopback listener and announcement, no wider grant. A program
+    // that never calls receive still runs and exits as before.
+    #[cfg(feature = "host")]
+    let serves = action == "run"
+        && !extra
+            .iter()
+            .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
+        && receives(&compiled.program)
+        && modules.iter().any(|m| m.listen_access);
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -319,7 +339,12 @@ fn command(
             .iter()
             .any(|body| body.ops.iter().any(|op| matches!(op, vm::Op::Host(_))))
     {
-        system::configure(extra).map_err(|code| failure(&code))?;
+        if serves {
+            system::configure_serve(extra)
+        } else {
+            system::configure(extra)
+        }
+        .map_err(|code| failure(&code))?;
         &extra[..0]
     } else {
         extra
@@ -357,7 +382,20 @@ fn command(
         };
         #[cfg(not(feature = "host"))]
         let result = execute();
-        result.map_err(|fault| compiled.diagnostic(fault))
+        result.map_err(|fault| {
+            let mut diag = compiled.diagnostic(fault);
+            // A listener denied to a program with no listen delegation.
+            #[cfg(feature = "host")]
+            if diag["code"] == "KS_GRANT"
+                && receives(&compiled.program)
+                && !modules.iter().any(|m| m.listen_access)
+            {
+                diag["message"] =
+                    json!("The program accepts connections, but no package has the listen grant.");
+                diag["grant"] = json!("listen");
+            }
+            diag
+        })
     };
     #[cfg(all(feature = "host", feature = "ide"))]
     let run = || match lifecycle.as_ref() {
