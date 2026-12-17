@@ -1648,6 +1648,7 @@ impl<'a> Parser<'a> {
     fn ty(&mut self) -> Result<String> {
         let mut ty = String::new();
         loop {
+            let first = self.peek();
             let from = ty.len();
             ty += &self.name()?;
             // `models.Book.Field` names a block-declared enum in an import.
@@ -1664,7 +1665,10 @@ impl<'a> Parser<'a> {
                 // element-first form `T[]` internally.
                 self.join();
                 let at = self.peek();
-                let item = self.ty()?;
+                self.enter()?;
+                let item = self.ty();
+                self.depth -= 1;
+                let item = item?;
                 if item.contains('|') || item.contains('?') || item.contains('<') {
                     return Err(at.error("Expected one plain element type"));
                 }
@@ -1673,12 +1677,36 @@ impl<'a> Parser<'a> {
                 ty.truncate(from);
                 ty += &format!("{item}[]");
             }
+            let brackets = self.peek();
+            let mut depth = 0;
             while self.text() == "[" {
                 self.tokens[self.at].left = true;
                 self.bump();
                 self.need("]")?;
-                ty += "[]";
+                depth += 1;
             }
+            if depth > 0 && !self.legacy {
+                // `list<T>` is the only spelling. Offer the replacement text
+                // for the whole type so an editor can apply it.
+                let mut error = brackets.error("Use list<T> instead of T[]");
+                error["code"] = json!("KS_RENAMED");
+                error["replacement"] = json!("list<T>");
+                error["start"] = json!(first.start);
+                error["end"] = json!(self.tokens[self.at - 1].end);
+                let mut item = format!("{}{}", &ty[from..], "[]".repeat(depth));
+                let mut wrap = 0;
+                while let Some(rest) = item.strip_suffix("[]") {
+                    item = rest.to_owned();
+                    wrap += 1;
+                }
+                error["fix"] = json!(format!(
+                    "{}{item}{}",
+                    "list<".repeat(wrap),
+                    ">".repeat(wrap)
+                ));
+                return Err(error);
+            }
+            ty += &"[]".repeat(depth);
             if self.take("?") {
                 self.tokens[self.at - 1].left = true;
                 ty.push('?')
@@ -2996,7 +3024,7 @@ mod tests {
         for source in [
             source,
             "model(readOnly) { username: handle, fn load() {} }",
-            "model Config { field: lib.Type[]? }",
+            "model Config { field: list<lib.Type>? }",
             "model Config { fn build(s: Setup) { return s } }",
             "model Config { fn build() => 7 }",
             "model user { fn load() => 7 }",

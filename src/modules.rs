@@ -137,8 +137,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         }
         let (entry, types) = match name {
             "kscript/service" => (
-                "fc04626ae888e833ebc3805440e66b1102f698497042978eea68dd10055561be",
-                "ca68adb000015887a61452e64672a429889465b436821edf5d8667fcc6894294",
+                "53f51991cbfd33f810dc3cf212dfe71553fc7328e5321d5da221a32aebfdc9d0",
+                "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c",
             ),
             "kscript/http" => (
                 "804729d6e5d9cdc47ea4f326abb93b132c616a9e0f8ffe12320467ac8fc160a9",
@@ -154,8 +154,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
     let expected = match name {
         "kscript/io" => "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7",
         "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
-        "kscript/redis" => "4f9aed09504d00f9109dcee39a6958bccc5f63f0230173ee709228a1dc091424",
-        "kscript/process" => "2fa25693359cc57222d475e6748c94082b98b9292d897754bf553526c564c89f",
+        "kscript/redis" => "1f9cfd6ea0b1e80f0cbae55d6b23e6b59383765d3cc36c5de75b3a0555806b27",
+        "kscript/process" => "f6cf0508d14f329db0e210b42fe89fae6123ce05565a0d08450ca1586fccb62a",
         // Preserve existing 0.2.0 project locks alongside the reviewed
         // character validation changes in 0.2.1-rc.1.
         "kscript/http" => {

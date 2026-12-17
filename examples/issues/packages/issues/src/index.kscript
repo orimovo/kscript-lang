@@ -26,7 +26,7 @@ export fn read(ticket: map, viewerTeam: TeamId): string? {
 }
 
 // IDs are local to a team. The worker supplies its history of delivered keys.
-export fn pendingNotification(ticket: map, workerTeam: TeamId, delivered: string[]): string? {
+export fn pendingNotification(ticket: map, workerTeam: TeamId, delivered: list<string>): string? {
     if not belongsTo(ticket, workerTeam) {
         return null
     }

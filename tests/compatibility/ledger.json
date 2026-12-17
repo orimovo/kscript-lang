@@ -92,7 +92,7 @@
   "Typed money total": {
     "status": "preserved",
     "fixture": "samples/scripts/tests/language/native-values.test.kscript",
-    "migration": "The checked money list preserves GBP decimals. Retain the explicit money[] annotation."
+    "migration": "The checked money list preserves GBP decimals. Retain the explicit list<money> annotation."
   },
   "Text and list helpers": {
     "status": "changed",

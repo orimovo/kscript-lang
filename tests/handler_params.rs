@@ -152,7 +152,7 @@ fn param_hooks_and_handler_types_are_checked_at_the_reference() {
         "show",
     );
     p.reject(
-        &app("fn show(ctx: string, id: string[]): string => ctx"),
+        &app("fn show(ctx: string, id: list<string>): string => ctx"),
         "KS_TYPE",
         "show",
     );
