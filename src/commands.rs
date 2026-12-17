@@ -307,7 +307,7 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
             if (!valid(command) && command != "fmt") || (command == "ide" && id != IDE) {
                 return Err(manifest_error());
             }
-            Handler::compile(&source, export).map_err(|code| json!({"code":code}))?;
+            Handler::compile(&source, export).map_err(|code| crate::failure(&code))?;
             (command.as_str(), export)
         };
         installed["command"] = json!(command);
@@ -390,11 +390,11 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
             ));
         }
     }
-    let payload = stdio::from_json(json!(args)).map_err(|code| json!({"code":code}))?;
+    let payload = stdio::from_json(json!(args)).map_err(|code| crate::failure(&code))?;
     let result = Handler::compile(source, export)
         .and_then(|h| h.call(vec![payload]))
         .and_then(|v| stdio::to_json(&v))
-        .map_err(|code| json!({"code":code}))?;
+        .map_err(|code| crate::failure(&code))?;
     if command == "ide" {
         if args != ["install"] || result != json!({"action":"installEditor","editor":"vscode"}) {
             return Err(error("KS_IDE_USAGE", "Use kscript ide install"));

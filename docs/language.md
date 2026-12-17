@@ -396,7 +396,7 @@ let site = environment(name: "staging", kind: site) {
 echo site.port == 8081 and site.health.every == 60
 ```
 
-For a selection block such as [routes](packages.md#text-routes), the library also exports three functions. Given a state type `S`, a handler value type `V` and a result type `R`, their signatures are `matches(self: S): bool`, `handle(self: S, value: V): R` and `finish(self: S): R`. These hook names and `block` are reserved for the protocol within this scope.
+For a selection block such as [routes](packages.md#text-routes), the library also exports three functions. Given a state type `S`, a handler value type `V` and a result type `R`, their signatures are `matches(self: S): bool`, `handle(self: S, value: V): R` and `finish(self: S): R`. A library can add an optional `handleText(self: S, value: string): R` beside `handle`. The compiler then picks one hook for each handler from its static result: text (`string`, a refinement of it or a native text type such as `email`) binds `handleText`, anything else is checked against `V` and binds `handle`. A handler cannot mix the two, whichever return comes first, and a nullable or union result is never text. Without `handleText` every handler binds `handle`, exactly as before. These hook names and `block` are reserved for the protocol within this scope.
 
 The compiler calls each child in order and tests its returned state with `matches`. On the first match it executes that handler body and passes its return value to `handle`. A handler's `return` leaves only that handler. Later children and their arguments are skipped. If no child matches, `finish` receives the last state. Handlers can use enclosing locals. The compiler emits direct calls and branches for both backends. See [the scoped call tests](../tests/typed_blocks.rs).
 
@@ -479,7 +479,7 @@ fn column(c: Book.Field): string => c
 echo column(title) == Book.Field.title
 ```
 
-- A top-level block with a capitalised name declares `interface Book` and `enum Book.Field` in its module. `Book` also remains the block value, so `Book->find(7)` still works. `export model Book` exports both types, spelled `models.Book` and `models.Book.Field` by an importer.
+- A top-level block with a capitalised name declares `interface Book` and `enum Book.Field` in its module. `Book` also remains the block value, so `Book->find(7)` still works. A function or route handler can read `Book` too: the lowering adds a private zero-argument factory that rebuilds the same value wherever the name is not a local binding. `export model Book` exports both types, spelled `models.Book` and `models.Book.Field` by an importer.
 - Each field type is an ordinary type annotation. An unknown type reports `KS_TYPE` at the field. A duplicate field reports `KS_DUPLICATE`. A name already used by a type reports `KS_DUPLICATE`.
 - A default must be a scalar literal or a qualified enum member of the field type, or `null` for a nullable field. Other expressions report `KS_CONST`. A library with the older `typeName` contract rejects a default with `KS_SIGNATURE`.
 - The library receives one descriptor per field: `name` is the base type (`int`, `string`, `map` and so on), `nullable`, `refinement` is the declared type as written (such as `Title`) or `null` for a core type, and `default` is the literal or `null`. The library never sees source text.
