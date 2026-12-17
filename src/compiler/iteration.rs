@@ -159,6 +159,7 @@ impl Compiler<'_, '_> {
                 slot: counter,
                 kind: "int".into(),
                 mutable: false,
+                model: None,
                 #[cfg(feature = "debug")]
                 start_pc: self.body.ops.len(),
             },

@@ -480,6 +480,9 @@ impl Compiler<'_, '_> {
             module: self.module,
             function: None,
             scopes: vec![HashMap::new(), HashMap::new()],
+            model: None,
+            receiver_model: None,
+            result_model: None,
             live: 0,
             body: Body {
                 slots: 0,
