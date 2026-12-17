@@ -1648,6 +1648,7 @@ impl<'a> Parser<'a> {
     fn ty(&mut self) -> Result<String> {
         let mut ty = String::new();
         loop {
+            let from = ty.len();
             ty += &self.name()?;
             // `models.Book.Field` names a block-declared enum in an import.
             for _ in 0..2 {
@@ -1658,7 +1659,7 @@ impl<'a> Parser<'a> {
                 ty.push('.');
                 ty += &self.name()?;
             }
-            if self.text() == "<" && !self.peek().newline && ty == "list" {
+            if self.text() == "<" && !self.peek().newline && &ty[from..] == "list" {
                 // `list<T>` is the canonical spelling; the checker keeps the
                 // element-first form `T[]` internally.
                 self.join();
@@ -1669,7 +1670,8 @@ impl<'a> Parser<'a> {
                 }
                 self.tokens[self.at].left = true;
                 self.need(">")?;
-                ty = format!("{item}[]");
+                ty.truncate(from);
+                ty += &format!("{item}[]");
             }
             while self.text() == "[" {
                 self.tokens[self.at].left = true;
