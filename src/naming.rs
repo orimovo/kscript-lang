@@ -13,14 +13,12 @@ use std::collections::BTreeSet;
 
 const NAMING: &str = "KS_NAMING";
 const CATCH: &str = "KS_CATCH";
-#[cfg(feature = "lsp")]
-const ROUTE_PARAM: &str = "KS_ROUTE_PARAM";
 
 /// A handler named by a block with a `param` hook: its name, how many
 /// leading parameters the block fills without the hook, and the `:name`
 /// segments of its own and enclosing children's text arguments.
 #[cfg(feature = "lsp")]
-pub type HandlerUse = (String, usize, BTreeSet<String>);
+pub type HandlerUse = (String, usize, BTreeSet<String>, Vec<String>);
 
 #[cfg(feature = "lsp")]
 pub fn handler_uses(graph: &[Module]) -> Vec<HandlerUse> {
@@ -42,7 +40,27 @@ pub fn handler_uses(graph: &[Module]) -> Vec<HandlerUse> {
             };
             if exported("param") {
                 let skip = usize::from(exported("context"));
-                handlers(items, skip, &segments(args), &mut found);
+                // F22: names the compiler also supplies by kind.
+                let mut by_kind = vec![];
+                if exported("request") {
+                    by_kind.push("request".to_owned());
+                }
+                for &m in entry.imports.values() {
+                    for s in &graph[m].stmts {
+                        if let S::Fn(f) = &s.kind
+                            && f.export
+                            && f.name == "provide"
+                            && let Some(t) = f.result.as_deref().and_then(|r| r.strip_suffix('?'))
+                            && let Some(c) = t.rsplit('.').next().and_then(|n| {
+                                let mut c = n.chars();
+                                Some(c.next()?.to_lowercase().chain(c).collect::<String>())
+                            })
+                        {
+                            by_kind.push(c);
+                        }
+                    }
+                }
+                handlers(items, skip, &segments(args), &by_kind, &mut found);
             }
         }
     });
@@ -69,7 +87,13 @@ fn segments(args: &[crate::syntax::Arg]) -> BTreeSet<String> {
 }
 
 #[cfg(feature = "lsp")]
-fn handlers(items: &[Child], skip: usize, outer: &BTreeSet<String>, found: &mut Vec<HandlerUse>) {
+fn handlers(
+    items: &[Child],
+    skip: usize,
+    outer: &BTreeSet<String>,
+    by_kind: &[String],
+    found: &mut Vec<HandlerUse>,
+) {
     for child in items {
         let mut names = outer.clone();
         names.extend(segments(&child.args));
@@ -79,7 +103,7 @@ fn handlers(items: &[Child], skip: usize, outer: &BTreeSet<String>, found: &mut 
             _ => None,
         };
         if let Some(nested) = nested {
-            handlers(&nested, skip, &names, found);
+            handlers(&nested, skip, &names, by_kind, found);
         } else if let Some(crate::syntax::Arg {
             value: Expr {
                 kind: E::Name(handler),
@@ -88,7 +112,7 @@ fn handlers(items: &[Child], skip: usize, outer: &BTreeSet<String>, found: &mut 
             ..
         }) = child.args.last()
         {
-            found.push((handler.clone(), skip, names));
+            found.push((handler.clone(), skip, names, by_kind.to_vec()));
         }
     }
 }
@@ -126,41 +150,11 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
         found: vec![],
     };
     lint.statements(&entry.stmts);
-    // A required handler parameter that no route path names can never bind
-    // from the path. Query input still reaches it, so this only warns.
-    // Developer builds only, like handler parameter completion.
-    #[cfg(feature = "lsp")]
-    route_params(&mut lint, graph, entry);
     lint.found
         .sort_by_key(|w| (w["start"].as_u64(), w["end"].as_u64()));
     // Shared class handlers are copied into every method.
     lint.found.dedup();
     lint.found
-}
-
-#[cfg(feature = "lsp")]
-fn route_params(lint: &mut Lint, graph: &[Module], entry: &Module) {
-    let uses = handler_uses(graph);
-    for stmt in &entry.stmts {
-        let S::Fn(function) = &stmt.kind else {
-            continue;
-        };
-        let mut paths = uses.iter().filter(|u| u.0 == function.name).peekable();
-        let Some(&(_, skip, _)) = paths.peek() else {
-            continue;
-        };
-        let paths: Vec<_> = paths.collect();
-        for p in function.params.iter().skip(*skip) {
-            if p.default.is_none()
-                && !p.optional
-                && !p.ty.ends_with('?')
-                && !paths.iter().any(|u| u.2.contains(&p.name))
-            {
-                let span = lint.word(&p.name, p.start, p.end, None);
-                lint.warn(ROUTE_PARAM, span, "No route path names this parameter");
-            }
-        }
-    }
 }
 
 pub(crate) enum Item<'a> {

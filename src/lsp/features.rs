@@ -266,6 +266,21 @@ impl Analysis<'_> {
                 edits.push(json!({"name":s.name,"kind":kind,"range":self.range(&(s.span.start..s.span.start+before.len())),"newText":after}));
             }
         }
+        // `KS_RENAMED`: replace the old handler context with the `fix` text.
+        if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
+            && self.doc.issue["code"] == "KS_RENAMED"
+            && let (Some(start), Some(end), Some(fix)) = (
+                self.doc.issue["start"].as_u64().map(|n| n as usize),
+                self.doc.issue["end"].as_u64().map(|n| n as usize),
+                self.doc.issue["fix"].as_str(),
+            )
+            && start <= selection.end
+            && selection.start <= end
+            && self.source.is_char_boundary(start)
+            && self.source.is_char_boundary(end)
+        {
+            edits.push(json!({"name":fix,"kind":"quickfix","range":self.range(&(start..end)),"newText":fix}));
+        }
         // `@deprecated(use: name)`: replace a flagged use with the named one.
         if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
             && let Ok(module) = crate::modules::memory_source(self.source, false)

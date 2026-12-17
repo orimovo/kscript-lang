@@ -256,6 +256,10 @@ Independent reviewer (separate agent, static review plus the offline tests). It 
 | info | No Permissions-Policy, HSTS (belongs on the TLS proxy) or timeouts | Open |
 
 Not verified: the real-CLI denied-grant checks (needs a catalogue with kscript/docs-site, run locally and pass), the Docker build and read-only run, GitHub environment rules, the base-image digest (read from Docker Hub metadata, not pulled).
+
+**17 December · F22 handler injection (handoff).** Compiler branch `feat/handler-injection-ecec14`, libraries branch `feat/handler-injection`. Merge compiler first, then raise the catalogue tag. Open: `view Name(params) {}` (needs live-components `component`), `Page<T>` (needs F20), the `policy` fixture (needs the policy-block library work). Overlaps: `src/compiler/scoped.rs` (`lead` parameter threaded through guard and ability lookups), `tests/handler_params.rs`. Security review findings go in the notes folder file `handlers-security-review.md` until covered by a regression.
+
+F22 security review (static + executed, notes folder `handlers-security-review.md`): fixed a local body interface shadowing a provider's type name (now `KS_TYPE`), undeclared form fields (now dropped), `-07`/`-0` integer text (now rejected), `auth.guest` treating a bad token as anonymous. Open info: an uncaught `Type` failure in handler code answers 422 (filtered path and type) rather than 500.
 ## 17 December · Library example environment security review (#47)
 
 Independent reviewer, executed hostile projects plus static reading. No host access or out-of-project read found (grants, listen and service flags all failed `KS_GRANT` at runtime; nothing written).
