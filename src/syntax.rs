@@ -1462,7 +1462,11 @@ impl<'a> Parser<'a> {
                 "pattern" => {
                     self.need(":")?;
                     let t = self.bump();
-                    let E::Str(text) = self.string(t)? else {
+                    let text = if t.text.starts_with(['\'', '"'])
+                        && let E::Str(text) = self.string(t)?
+                    {
+                        text
+                    } else {
                         return Err(t.error("Expected a literal pattern"));
                     };
                     pattern = Some((text, t.start, t.end));

@@ -766,10 +766,10 @@ Migrations are explicit per [delivery and migration](roadmap.md#application-migr
 | `trim`, `lower`, `upper` on `type … with [string]` | ✅ implemented, VM and native, image-encoded |
 | Field flags `username: Username(unique)` | ✅ implemented. Each flag is an optional `bool` member the library's `FieldType` declares (`unique?: bool`). Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE`, spans on the flag. The core knows no flag names |
 | Rule-key completion inside `type … with […] { }` | ✅ editor, by base type |
-| Rule data in `FieldType` (`rule?`) for `CHECK` | ❌ does not fit: +1,920 bytes compact, 808 over the budget |
+| Rule data in `FieldType` (`rule?: list`: `[min, max, oneOf, fold, pattern, ...values]`) for `CHECK` | ✅ on `feat/value-pattern`, over budget (see Size) |
 | ORM `UNIQUE`, 422 mapping with `path`, `CHECK` | libraries PR, after this one |
-| `pattern: "…"` | ❌ held: a bounded matcher is +8,992 bytes |
+| `pattern: '…'` | ✅ on `feat/value-pattern` (own bounded Pike VM, differential-tested against Python `re`, 22,384 cases, 0 mismatches). Over budget (see Size) |
 
-**Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). Rule data would add about 1,920.
+**Size.** Production musl CLI (`--release --no-default-features`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`): main `93f5fc3` 2,093,736. With F21a mapping flags and field flags 2,098,888 (+5,152, 1,112 under 2,100,000). With `pattern` and rule data (`feat/value-pattern`): 2,119,368 (+25,632, 19,368 over). `pattern` alone is +18,144 against F21a: the matcher code plus its source packed for native builds. Rule data is +2,336. The budget is not raised.
 
 **Errors.** A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key stays 409. The storage service reports the constraint kind and column only, never SQL text.

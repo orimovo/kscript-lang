@@ -312,7 +312,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
                 .map_err(|_| err("KS_REFINEMENT", (*start, *end), "Invalid pattern"))?,
         )),
         Some((_, start, end)) => {
-            return Err(err("KS_REFINEMENT", (*start, *end), "Patterns need a string base"));
+            return Err(err(
+                "KS_REFINEMENT",
+                (*start, *end),
+                "Patterns need a string base",
+            ));
         }
         None => None,
     };
