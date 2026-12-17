@@ -1,0 +1,27 @@
+{
+  "clients": {},
+  "detected": {
+    "conventions": [
+      ".github/workflows",
+      "AGENTS.md",
+      "CONTRIBUTING.md",
+      "src",
+      "tests"
+    ],
+    "markers": [
+      ".github/workflows",
+      "AGENTS.md",
+      "CONTRIBUTING.md",
+      "Cargo.toml",
+      "src",
+      "tests"
+    ],
+    "stack": [
+      "Rust"
+    ],
+    "tests": [
+      "Cargo test"
+    ]
+  },
+  "version": 1
+}

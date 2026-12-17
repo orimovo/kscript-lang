@@ -66,9 +66,9 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment | compiler | R4, R9 in part |
 | F8 | Field words and record-typed named arguments for queries | open, options revised | compiler | R5 |
-| F9 | `fail` hook maps thrown types to a result | experiment | compiler hook | `@abort` |
+| F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
 | F10 | Migration blocks with `sql` fences | experiment | library | raw lists |
-| F11 | Query SQL on hover | open | editor | C# `QuerySql` |
+| F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
 | F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
 | F13 | Deploy target inside the environment block | open | library + CLI | split registrations |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
@@ -121,7 +121,7 @@ environment mail(extends: local) {
 | Security | Unchanged. Inline images pass the same `checkImage` digest check. No new host effect |
 | Deferred | Per-provider options such as `postgres(database: ...)` need either a new step name or a typed `Provider` value. Revisit after R9 (arrays of user types) |
 | Evidence | [kscript-libraries#3](https://github.com/orimovo/kscript-libraries/pull/3). `libraries/kscript-run/tests/plans.py` adds equivalence assertions and 7 invalid cases. They pass on the VM and standalone with the CI-pinned compiler and this branch. An independent review found nothing blocking |
-| Next | Move this repository's catalogue pin to `kscript/run` 0.4.0, then switch [the managed example](../examples/run/managed/environments.kscript) to `provide(mailpit, image: ...)` |
+| Adopted | The catalogue pin includes `kscript/run` 0.4.0. [The managed example](../examples/run/managed/environments.kscript) uses `provide(mailpit, image: ...)` |
 
 ### F3 · Handler results by static type
 
@@ -292,19 +292,74 @@ With C, at run time the library receives ordinary data: a map of checked values,
 
 ### F9 · `fail` hook
 
+**Prototyped (experiment).** The hook takes `err: map`, the value `catch as err` binds, because there is no `Failure` type.
+
 | Aspect | Detail |
 | --- | --- |
-| Grammar | Optional hook `fail(self: S, err: Failure): R`. A catchable failure thrown by a handler goes to `fail` instead of stopping the program |
+| Grammar | Optional hook `fail(self: S, err: map): R`, with `R` from `handle`. A catchable failure thrown by a handler goes to `fail` instead of stopping the program |
+| Lowering | One `Guard` around each selected handler, including a named handler's call, in [`block_child`](../src/compiler/scoped.rs). The failure path clears handler locals and calls `fail(state, err)`. Without the hook nothing is emitted |
 | Routes | `NotFound` → 404, `Validation` → 422, `Forbidden` → 403. Anything else → 500 with no message body |
 | Security | The response body never echoes `err.message` by default. Fatal codes such as `KS_GRANT` stay fatal |
 | Acceptance | `?? throw NotFound` answers 404. An uncaught `KS_DIV_ZERO` still stops the worker, as [fatal failures](language.md#fatal-failures) require |
+| Library | [kscript-libraries#5](https://github.com/orimovo/kscript-libraries/pull/5): `kscript/routes` 0.2.0 adds `fail` and the F4 `reject(self, name)`: 404 for a path parameter, 422 otherwise. Old compilers ignore both, because neither returns `Scope` |
+| Evidence | `fail_hook_*` tests in [typed blocks](../tests/typed_blocks.rs) (valid, fatal, absent hook, guard balance, nested blocks, five bad signatures, completion). An independent security review executed fatal codes and guard balance on both backends and found nothing blocking. The routes `failures` HTTP fixture answers 200, 404, 422, 403 and 500 with no message body on the locked VM and standalone (macOS). `KS_DIV_ZERO` closes the connection without a response on both |
+| Not yet checked | Linux and Windows. Interaction with F3 `handleText` and F4 `param`: both run inside the guard, so F4 must call `reject` before a conversion can throw |
+
+### F11 · Query SQL on hover
+
+```kscript
+let recent = Book->where(owner: owner)->sortBy(id, descending)->take(10)->rows()
+// hover on ->rows(): SELECT * FROM books WHERE owner = ? ORDER BY id DESC LIMIT ?
+```
+
+**How C# did it.** `KScript.Language/Features/QuerySql.cs` at `401e96c2` (242 lines) is a sketch in the language server. It walks the chain back to a model, then maps 25 hard-coded verb names (`where`, `latest`, `find`, `count`, …) to clauses. Values print as `?` and anything it cannot follow prints as `…`. Hover labels it "The SQL, roughly". Only calls whose metadata role is `Records` get it. `DataAnalysisTests.cs` pins the sketch's text, not the SQL that `KScript.Data` sends, so the two are maintained separately.
+
+| | A · Library-declared template | B · Compiler query IR |
+| --- | --- | --- |
+| Idea | Each query verb export declares a closed-form clause template as a string literal, for example `WHERE {match}` or `ORDER BY {column} {descending?DESC}`. The editor reads the literal without evaluating it and fills it from the call's syntax | The compiler knows the query verbs and builds an IR. Hover prints it. Either the runtime also lowers that IR to SQL, or hover alone uses it, as in C# |
+| Runs library code | No. A literal is data | No |
+| Matches the SQL sent | Only if the library's tests render each template and compare it with its own generated SQL. Drift stays the library's bug | Exact only if the runtime uses the IR. Otherwise it drifts like C# |
+| Core size and scope | A small template reader and a fixed placeholder set in the LSP. Verbs, dialect and table naming stay in `kscript/orm` | ORM verbs, clause order and dialect enter the core. This conflicts with [AGENTS.md](../AGENTS.md) "keep framework logic in libraries" and the 2,000,000-byte CLI budget |
+| Other ORMs | Any library can opt in | Only the verbs the compiler knows |
+| New verb | Library release only | Compiler release |
+| Security | Template text is untrusted. It is parsed with a closed grammar, length-bounded and shown as plain text, never interpreted. An unknown placeholder prints `…` | No new untrusted input |
+| F8 coupling | Needs the receiver's model and field words from F8 (`partial M`, `M.Field`) to fill `{match}` and `{column}` | Same, plus the compiler must own F8's verb list |
+
+**Decision (17 December): A.** The user chose library templates. ORM knowledge stays in the library and the core gains no runtime code. Hover shows a declared shape, not the exact statement. Library tests close that gap by rendering each template next to the SQL the library sends.
+
+**Prototype.** A library opts in with a single-quoted string constant per verb. Single quotes keep `{…}` literal.
+
+```kscript
+export fn where(self: Query, match: map): Query => ...
+export const whereSql: string = 'WHERE {match}'
+export fn sortBy(self: Query, column: string, descending: bool = false): Query => ...
+export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
+```
+
+| Rule | Prototype behaviour |
+| --- | --- |
+| Carrier | `export const <verb>Sql: string`. The compiler already accepts only literals there. The editor parses the declaration and takes the string. It never evaluates or calls library code |
+| Chain | Hover on any verb shows the chain from its root up to that verb. Links are calls that the compiler resolved to one library export: a qualified root such as `q.table('books')`, then `->verb` calls. A verb without a constant is skipped |
+| Clauses | A template starts with `SELECT`, `FROM`, `WHERE`, `ORDER BY`, `LIMIT` or `OFFSET`. Filters join with `AND`, orders with `,`. A later `SELECT` or `LIMIT` replaces an earlier one. Without a `FROM` there is no SQL |
+| `{match}` | Named arguments that are not declared parameters, or the keys of a map literal argument. Each becomes `name = ?`. A list becomes `IN (…)` and `null` becomes `IS NULL` |
+| `{param}` | A declared parameter. A bare unbound word, a `.field` shorthand or an identifier-shaped string literal prints as a word. Any other value prints `?` |
+| `{param?TEXT}` | `TEXT` when the flag is passed bare or as `param: true`. Otherwise nothing |
+| Bounds | Template up to 256 bytes, chain up to 48 links, up to 32 arguments, filters and orders, words up to 64 bytes, each clause up to 4,096 bytes. Each library module is analysed once per hover. Identifier-shaped string literals and bare words from the call print as written, so a token-shaped literal in an argument can appear in hover. All other values print `?`. Text outside placeholders allows only ASCII letters, digits, spaces and ` _,.*()=<>!?`. A template outside the grammar is ignored. An unknown placeholder prints `…` |
+| Compiler change | Under the `lsp` feature only, `->verb` calls resolved to an imported `self` export are recorded for the editor, as policy methods already were. Hover and go-to-definition now reach those exports. The production CLI does not include the `lsp` feature |
+| Tests | Renderer unit tests in `src/lsp/sql.rs`. The offline LSP test `query_chain_hover_shows_sql_from_library_templates` in `tests/lsp.rs` uses a local fixture library. It covers a full chain, a partial chain, a skipped verb, a forged template, an unknown placeholder, and that no value or backtick reaches hover |
+
+| Follow-up | Depends on |
+| --- | --- |
+| `Book->where(owner: owner)` with the table from the model, through `...match: Self` and `.field` words | F7 and the F8 decision (PR #9 recommends `Self` forms) |
+| `kscript/orm` declares `<verb>Sql` constants, and its tests compare the rendered templates with the SQL it sends | F8 query verbs in the library |
+| Lambda conditions (C# `where(fn(p) => …)`) | Out of scope. F8 starts with equality only |
 
 ### F10 to F13
 
 | ID | Sketch | Status and decision needed |
 | --- | --- | --- |
 | F10 | `sql.migration v1 { up(…) down("DROP TABLE books") }`, where `up` takes a `sql` fence, plus a `createTable(Book)` child after F7 | Experiment, library only. Acceptance: `migrate`, `verify` and `rollback` results match the list form |
-| F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Open. The editor must not run library code. Either the library exports a declarative SQL template or the compiler owns a query IR. Decide after F8 |
+| F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Agreed: library templates (A). Prototyped. See [F11](#f11--query-sql-on-hover) |
 | F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
 | F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Open. Today command providers register separate top-level blocks. Decide whether one block may carry both run and deploy, and how the command lock covers it |
 
