@@ -1053,3 +1053,25 @@ fn lowercase_or_nested_typed_blocks_declare_no_type() {
         "let b: book = {id: 1}",
     );
 }
+
+#[test]
+fn a_typed_block_takes_at_most_256_fields() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    let fields = |n: usize| {
+        (0..n)
+            .map(|i| format!("f{i}: int"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let source = |n| {
+        format!(
+            "import './orm.kscript' as model\nmodel Big {{ {} }}",
+            fields(n)
+        )
+    };
+    p.put("main.test.kscript", &source(256));
+    p.invoke("check", &[], "");
+    p.put("main.test.kscript", &source(257));
+    p.invoke("check", &[], "KS_SYNTAX");
+}

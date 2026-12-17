@@ -1335,7 +1335,11 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
 fn link_block_types(graph: &mut [Module]) {
     let typed: Vec<bool> = graph
         .iter()
-        .map(|m| m.stmts.iter().any(|s| matches!(&s.kind, S::Fn(f) if f.typed_field())))
+        .map(|m| {
+            m.stmts
+                .iter()
+                .any(|s| matches!(&s.kind, S::Fn(f) if f.typed_field()))
+        })
         .collect();
     for module in graph {
         let imports = &module.imports;
@@ -1368,10 +1372,12 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<[S
             mode, name, value, ..
         } if mode == "let" => (false, name, value),
         S::Fn(f) if f.export && f.params.is_empty() => match f.body.as_slice() {
-            [Stmt {
-                kind: S::Return(Some(value)),
-                ..
-            }] => (true, &f.name, value),
+            [
+                Stmt {
+                    kind: S::Return(Some(value)),
+                    ..
+                },
+            ] => (true, &f.name, value),
             _ => return None,
         },
         _ => return None,
