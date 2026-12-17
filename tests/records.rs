@@ -283,3 +283,133 @@ fn methods_of_imported_types_respect_imports_and_builtins() {
     );
     assert_eq!(script.invoke("check", &[], 3)["code"], "KS_METHOD");
 }
+
+const SIGNED_IN: &str = r#"
+export interface Authable {
+    token: string = "none"
+    fn signedIn(): bool => this.token != "none"
+    fn greeting(): string => "hi {this.name}"
+}
+"#;
+
+#[test]
+fn a_trait_method_sees_the_fields_of_the_composing_type() {
+    let script = Script::new(
+        r#"
+import "./auth.kscript" as auth
+interface User with [auth.Authable] {
+    name: string
+}
+let anon = User(name: "ann")
+let user = User(name: "bob", token: "t")
+echo anon->signedIn()
+echo user->signedIn()
+echo user->greeting()
+"#,
+    );
+    script.write("auth.kscript", SIGNED_IN);
+    let expected = "false\ntrue\nhi bob";
+    assert_eq!(script.invoke("run", &[], 0)["output"], expected);
+    let native = script.native();
+    assert_eq!(String::from_utf8_lossy(&native.stdout).trim_end(), expected);
+}
+
+#[test]
+fn a_trait_method_that_needs_a_missing_field_is_rejected_for_that_type() {
+    // `Authable` reads `this.name`, which this type does not have.
+    let script = Script::new(
+        r#"
+import "./auth.kscript" as auth
+interface Guest with [auth.Authable] {
+    id: int
+}
+echo Guest(id: 1)->signedIn()
+"#,
+    );
+    script.write("auth.kscript", SIGNED_IN);
+    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_FIELD");
+}
+
+#[test]
+fn a_composed_type_has_a_constructor_with_all_fields() {
+    parity(
+        r#"
+interface A { a: int = 1 }
+interface B with [A] { b: string }
+let x = B(b: "q")
+echo x.a
+echo x.b
+echo B(a: 5, b: "z").a
+"#,
+        "1\nq\n5",
+    );
+}
+
+#[test]
+fn a_self_typed_trait_method_is_callable_on_composing_types_only() {
+    let script = Script::new(
+        r#"
+import "./auth.kscript" as auth
+interface User with [auth.Authable] {
+    name: string
+}
+fn bare(a: auth.Authable): string => a->greeting()
+echo bare(User(name: "ann"))
+"#,
+    );
+    script.write("auth.kscript", SIGNED_IN);
+    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_METHOD");
+}
+
+#[test]
+fn a_trait_method_can_call_a_sibling_on_this() {
+    let script = Script::new(
+        r#"
+import "./auth.kscript" as auth
+interface User with [auth.Authable] {
+    name: string
+}
+echo User(name: "ann", token: "t")->welcome()
+"#,
+    );
+    script.write(
+        "auth.kscript",
+        r#"
+export interface Authable {
+    token: string = "none"
+    fn signedIn(): bool => this.token != "none"
+    fn welcome(): string => "{this.name} {this->signedIn()}"
+}
+"#,
+    );
+    assert_eq!(script.invoke("run", &[], 0)["output"], "ann true");
+}
+
+#[test]
+fn a_trial_compile_leaves_no_closure_behind_and_composed_defaults_stay_literal() {
+    let script = Script::new(
+        r#"
+import "./auth.kscript" as auth
+interface User with [auth.Authable] {
+    n: int
+}
+fn keep(f: function): function => f
+let z = keep(fn(x: int) => x - 1)
+echo z(5)
+echo User(n: 5)->apply()(5)
+"#,
+    );
+    script.write(
+        "auth.kscript",
+        r#"
+export fn twice(x: int): int => x * 2
+export interface Authable {
+    token: string = "none"
+    fn apply(): function => twice
+    fn label(): string => "{this.n}"
+}
+"#,
+    );
+    let expected = "4\n10";
+    assert_eq!(script.invoke("run", &[], 0)["output"], expected);
+}

@@ -407,7 +407,7 @@ impl Program {
                     Err(failure) => raise!(failure, "KS_TYPE"),
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
-                Parse(k) => runtime::parse(pop!(), &strings[k], &self.rules),
+                Parse(k) => runtime::parse_op(pop!(), &strings[k], &self.rules)?,
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
                 Cast(k) => {
                     let val = pop!();

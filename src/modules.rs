@@ -2605,7 +2605,14 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
             record.spans.push((*start, start + ty.len()));
         }
     }
-    if record.members.is_empty() {
+    for child in children.iter().filter(|c| c.name == "#with") {
+        for arg in &child.args {
+            if let E::Str(path) = &arg.value.kind {
+                record.with.push(path.clone());
+            }
+        }
+    }
+    if record.members.is_empty() && record.with.is_empty() {
         return None;
     }
     let mut field = record.clone();

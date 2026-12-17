@@ -22,6 +22,7 @@ The [entry point](https://github.com/orimovo/kscript-libraries/blob/main/librari
 ````kscript
 import "kscript/html" as html
 
+// The fenced literal is passed to the renderer unchanged.
 export fn render(name: string): string {
     let card = ```html
 <article class="hello-card">

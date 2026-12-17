@@ -435,3 +435,51 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         "examples drifted from the compiler: {failures:#?}"
     );
 }
+
+/// Code is coloured on the server with the editor's grammar. A block with no
+/// coloured token means the grammar was not applied.
+#[test]
+fn kscript_blocks_are_coloured_from_the_editor_grammar() {
+    let Some((path, data)) = support::catalogue() else {
+        return;
+    };
+    let library = data["files"]["kscript-docs/src/index.kscript"]
+        .as_str()
+        .unwrap_or("");
+    if !library.contains("export fn grammar") {
+        eprintln!("skipped: the catalogue predates the docs grammar");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("kscript-drift-colour-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let output = cli()
+        .args([
+            "docs",
+            "--export",
+            dir.to_str().unwrap(),
+            "--env",
+            "dev",
+            "--json",
+        ])
+        .env("KSCRIPT_CATALOG", path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let mut blocks = 0;
+    for page in ["language", "quickstart", "guide", "packages", "lib/html"] {
+        let text = fs::read_to_string(dir.join(page).join("index.html")).unwrap();
+        for part in text
+            .split("<div class=\"code\" data-lang=\"kscript\">")
+            .skip(1)
+        {
+            let code = &part[..part.find("</code>").unwrap()];
+            blocks += 1;
+            assert!(
+                code.contains("class=\"hl-"),
+                "{page}: an uncoloured kscript block"
+            );
+        }
+    }
+    assert!(blocks > 10, "{blocks}");
+    let _ = fs::remove_dir_all(&dir);
+}
