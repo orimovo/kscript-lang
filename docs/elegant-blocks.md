@@ -60,7 +60,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | --- | --- | --- | --- | --- |
 | F1 | Named builders accept children | experiment, prototyped | compiler lowering | R7 |
 | F2 | One-provider `provide`, inline `image:`, duration intervals | experiment, prototyped | library | R8 |
-| F3 | Handler result by static type (`handleText` / `handle`) | experiment | compiler hook | R1 |
+| F3 | Handler result by static type (`handleText` / `handle`) | experiment, prototyped | compiler hook | R1 |
 | F4 | Typed handler parameters from a `param` hook | experiment | compiler hook | R3 |
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
@@ -125,23 +125,26 @@ environment mail(extends: local) {
 
 ### F3 · Handler results by static type
 
+**Prototyped (experiment).** The compiler picks `handleText` or `handle` from each handler's static result. `kscript/routes` 0.3.0-rc.1 sets `V = web.Response`:
+
 ```kscript
 routes {
     get("/ping") { return "pong" }
     get("/books/:id", show)
 }
 
-fn show(ctx: routes.Context, id: int): web.Response => ctx->json(books.find(id)->encode())
+fn show(ctx: routes.Context): web.Response => ctx->json(books.find(id)->encode())
 ```
 
 | Aspect | Detail |
 | --- | --- |
-| Grammar | No change. A new optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. The compiler picks the hook from each handler's static result type. The choice is one static branch per handler |
-| Maps onto | The existing [selection protocol](language.md#blocks-with-children): `matches`, `handle` and `finish`. `kscript/routes` sets `V = web.Response` |
-| Editor | Hover on a handler shows the hook it binds to. A mismatch reports `KS_TYPE` at the handler's result, as today |
-| Security | Unchanged. `handle` still owns the response write. Cookies flow through `web.Response`, never through raw headers |
-| Experiment | Compiler branch plus a `kscript/routes` prerelease. Port `notebook` from the router table to a routes block |
-| Acceptance | The `notebook` HTTP fixtures return the same statuses, bodies, content types and `Allow` headers on the VM and standalone. [Conciseness](conciseness.md) ratio does not rise. A handler returning `int` reports `KS_TYPE` |
+| Grammar | No change. The optional hook `handleText(self: S, value: string): R` sits beside `handle(self: S, value: V): R`. Each handler binds one hook by its static result. Without `handleText` the compiled code is byte-identical to before |
+| Rule | Text (`string`, a refinement of it or a native text type such as `email`) binds `handleText`. Anything else is checked against `V`. Mixing both in one handler is `KS_TYPE` at the return that disagrees, whichever comes first. A nullable or union result is not text and is checked against `V` |
+| Library | `kscript/routes` 0.3.0-rc.1: `handleText` keeps the 200 plain-text reply. `handle(value: web.Response)` replies with the response's status and content type and hides a server error's body. `routes.text`, `html` and `json` build the response from a `Context` |
+| Editor | Hover and completion do not yet show which hook a handler binds to (open). Mismatches report `KS_TYPE` at the return |
+| Security | The reply is still written by a library hook. A 5xx body is dropped, as in `kscript/web`. No new grant or host effect |
+| Evidence | `tests/typed_blocks.rs`: both hooks, refined text, return order, nested blocks and wrong hook signatures, on the VM and standalone. `kscript-routes/tests/plans.py` `responses`: text and `web.Response` routes return byte-identical replies, including HEAD. An independent review found no bypass |
+| Not yet | Port `notebook` to a routes block (needs F4 for typed parameters). `handle` and `handleText` hover. The release build size is checked against main in the PR |
 
 ### F4 · Typed handler parameters
 
@@ -175,10 +178,11 @@ routes {
 
 | Aspect | Detail |
 | --- | --- |
-| Status | Function values are **agreed** (contradiction row 2, implemented in PR #4, open). Passing them to `group` and `modifyUse` is the experiment |
-| Maps onto | `group(self: Scope, prefix: string, use: fn(Context): bool)` and `modifyUse`. A guard runs only for a matching route, so `/health` never opens the identity store |
-| Editor | Signature help shows the function type. Passing a `bool` reports `KS_ARGUMENT` with a quick fix that wraps it in `fn(ctx) =>` |
-| Security | PR #4 records a known limit: a generic library `apply(f)` fails to lock with `KS_GRANT` once the app creates a function value that uses a granted library. Guards calling `kscript/auth` hit this. Resolve it before the library ships, without widening grants |
+| Status | **Implemented** (compiler lowering, `kscript/routes` 0.3.0). Decision 17 December: the application calls the guard, as for handler references. Options considered: creator authority (weakens a tested grant rule) and a manifest callback delegation (schema change) |
+| Maps onto | A `guardUse(self: Scope, allowed: bool, failure = 403)` hook. `group(prefix, use: check, failure: …)` and `->use(check, failure: …)` lower to `if matches(s) { s = guardUse(s, check(context(s)), …) }` in the application. A guard runs only for a matching route, so `/health` never opens the identity store |
+| Editor | Completion offers `use()`, `use:` and the guard's options. Signature help shows `check: function`. Passing a `bool` reports `KS_ARGUMENT`. The `fn(ctx) =>` quick fix is not implemented yet |
+| Security | The `KS_GRANT` limit stays for a generic library `apply(f)`: any library `Apply` needs every function value's delegations (fails closed). Guards avoid it because the library never holds or calls the function. The library still decides whether a rejection blocks the handler, as before F5. Independent review: no authority gain. A group parameter that shadows a guard label is rejected |
+| Deviation | The middleware `Guard` record stays the decision type. A function guard carries its failure status on the hook (`failure:`), not in a record, because a library cannot call the function |
 | Acceptance | A rejected guard answers its failure status and skips the handler. An unmatched path never calls the guard (count calls in a fixture). A guard calling an ungranted adapter fails at lock time |
 
 ### F6 · Catchable typed boundary
@@ -221,6 +225,7 @@ fn encode(book: Book): string => json.encode(book)
 | --- | --- |
 | Grammar | A typed field may add `= literal`. A type annotation may name `alias.Book.Field`. The library opts in with `field(self: S, name: string, type: FieldType): S`. It exports `FieldType` as `{name, nullable, refinement, default}`, and the compiler fills one per field. The design said "compiler-supplied". A library-declared interface keeps the core free of a built-in record and gives the same checks |
 | Lowering | [`block_types`](../src/modules.rs) runs beside `link_builders`. A top-level block with a capitalised name adds `interface Book` and `enum Book.Field` after the block statement. The existing declaration, refinement and boundary checks then apply unchanged. `export model Book` exports both |
+| Model value in functions | Functions cannot capture script-level bindings, so a non-exported block also lowers to a private factory `fn Book()`. An unbound `Book` in a function body calls it. Route handlers and `fn route()` can run `Book->…` |
 | Editor | Type completion, hover and go-to-definition use the same lowering. Definition points at the name in the block header. `kscript describe` lists both types |
 | Security | The descriptor is data built from type names and checked literals. The library never sees source or executes field types. Defaults reuse the exported-constant check, so calls, interpolation and collections are refused. Locks, grants and host access are unchanged |
 | Limits | Records require every field, as other interfaces do. The default is library data, not a record default. `models.Book.Field.title` is not an expression yet. Lowercase or function-local blocks declare no type |
@@ -450,7 +455,7 @@ Every compiler phase updates [language](language.md), its tests (`tests/typed_bl
 | `kscript-sql`, `kscript-migration` | New `kscript/migration` package (prototyped). `kscript/sql` keeps `statement`, `query` and `migration(...)`, and gains `dialect()` | A |
 | `kscript-routes` | `V = web.Response`, `handleText`, `param`, `reject`, `fail`, function guards | B, C |
 | `kscript-web` | `Response` builders stay. `rule` lists are deprecated after F6 | C |
-| `kscript-middleware` | `Guard` becomes `fn(Context): bool` plus a failure status. `pipeline` and `group` are deprecated | C |
+| `kscript-middleware` | Function guards pass to routes with a `failure:` status (F5). `pipeline` and `group` are deprecated | C |
 | `kscript-orm` | `model` block with `field(type: FieldType)`, then F8 query verbs | D |
 | `examples/fullstack`, `notebook`, `browser-auth` | Replace `router.table`, enum and `ctx.name` ladders with a routes block | B |
 | `examples/route-groups` | Lazy guards replace the eager `version` gate | C |

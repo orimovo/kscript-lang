@@ -101,6 +101,8 @@ impl<'a> Contract<'a> {
                 result.groups.insert(name);
             } else if let Some(name) = compiler::scope_member(export, "modify") {
                 result.modifiers.insert(name, export);
+            } else if let Some(name) = compiler::scope_member(export, "guard") {
+                result.modifiers.insert(name, export);
             }
         }
         Some(result)
@@ -236,7 +238,8 @@ impl<'a> Analysis<'a> {
                 .filter_map(|stmt| crate::modules::block_type(stmt, &typed))
                 .collect();
             for stmts in declared {
-                this.declarations(&stmts);
+                // The factory function has no source name of its own.
+                this.declarations(&stmts[..2]);
             }
         }
         this.statements(&tree, source.len());

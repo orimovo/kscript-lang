@@ -1296,6 +1296,16 @@ impl Compiler<'_, '_> {
         }
         Ok(slot)
     }
+    // A script-level `model Book` is unreachable from a function, so its
+    // lowering adds a private zero-argument factory beside the declared type.
+    fn model_factory(&self, name: &str) -> bool {
+        self.cx.names[self.module]
+            .get(name)
+            .is_some_and(|&id| self.cx.functions[id - 1].1.params.is_empty())
+            && self.cx.type_ids[self.module]
+                .get(name)
+                .is_some_and(|&t| !self.cx.declarations[t].spans.is_empty())
+    }
     fn find(&self, name: &str) -> Result<Binding> {
         self.scopes
             .iter()
@@ -1927,6 +1937,15 @@ impl Compiler<'_, '_> {
                     Ok(b) => b,
                     // A declared function's name is a function value.
                     Err(unknown) => {
+                        // A script-level model is unreachable from a function.
+                        // Call its private factory, which builds the same value.
+                        if self.model_factory(name) {
+                            return self.expr(&Expr {
+                                kind: E::Call(Box::new(e.clone()), vec![]),
+                                start: e.start,
+                                end: e.end,
+                            });
+                        }
                         return self.function_expression(e)?.ok_or(unknown);
                     }
                 };
@@ -2038,7 +2057,9 @@ impl Compiler<'_, '_> {
                 {
                     return Ok(kind);
                 }
-                let t = if let E::Name(local) = &v.kind {
+                let t = if let E::Name(local) = &v.kind
+                    && (self.find(local).is_ok() || !self.model_factory(local))
+                {
                     let field = self.at;
                     self.at = span(v);
                     let binding = self.find(local)?;
