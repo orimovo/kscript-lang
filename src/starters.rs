@@ -119,7 +119,7 @@ pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
         }
         _ => return Err(crate::usage()),
     }
-    manifest["app"] = json!({"main":entry});
+    manifest["main"] = json!(entry);
     let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     files.push(("kscript.json".into(), manifest.into()));
     write(root, files, entry)
