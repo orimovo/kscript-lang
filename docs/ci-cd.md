@@ -8,7 +8,7 @@ Prevent known failures from reaching users and make new failures cheap to diagno
 
 Run `python3 -B tools/conciseness.py --check --report target/conciseness-ci.md` to reproduce the [application length check](conciseness.md). The quick job fails when any paired native application exceeds 110% of its original source length. Download the `example-comparison` artifact for the two sources and the excess count. Additions to the library inventory and unpaired applications need separate review.
 
-The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests and merge groups. Its `required` job checks the results of quick checks, pinned library verification, Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). Failed, skipped and cancelled dependencies cannot produce a successful aggregate. Repository rules must separately require this status before merge. A check on a direct push reports a failure after the push.
+The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests and merge groups. Its `required` job checks the results of quick checks, Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). Failed, skipped and cancelled dependencies cannot produce a successful aggregate. Repository rules must separately require this status before merge. A check on a direct push reports a failure after the push.
 
 The [profile job](performance.md#pull-request-profiles) compares compiler and VM instruction counts with the PR base. It runs alongside both Linux performance jobs and feeds the same `required` result. Its summary shows the functions that account for the largest increases. Download the `instruction-profiles` artifact to inspect either side of a regression.
 
@@ -17,6 +17,16 @@ Linux x64 runs the same budgets in parallel for the GNU host and static producti
 The [optional C# workflow](../.github/workflows/reference.yml) preserves the original inventory and selected comparisons for manual use. Required CI verifies the pinned KScript packages and the VM and standalone behaviours. The [installer tests](../tests/installer/smoke.py) run on prebuilt ZIPs with an isolated PATH. They exercise upgrades, rollback, invalid archives and integrity checks.
 
 For deployments use isolated build directories. Select with `kscript lib get --omit=local` in CI when formatting is required. Use `kscript lib get --omit=dev,local,ci` in a separate production staging directory and compile with `--env prod --locked`. Never copy an entire Cargo target directory into a release. A previous build may have left developer executables in it.
+
+### Library catalogue
+
+| Run | Catalogue | Command |
+| --- | --- | --- |
+| PR and main CI, offline | The [fixture](../tests/fixtures/catalogue/README.md) | `python3 -B tools/catalogue.py fixture --output target/fixture-catalogue`, then the six catalogue tests with `KSCRIPT_CATALOG` set to it |
+| PR and main CI, full | The release in [catalogue.json](../catalogue.json) | `python3 -B tools/catalogue.py fetch --output target`, then `cargo test` with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1` |
+| [Compatibility](../.github/workflows/compatibility.yml), nightly, on demand and before a release | Pinned, newest `catalog/*` and libraries main | Opens or updates one issue on failure. Opens a PR that raises `catalogue.json` when it passes |
+
+Mark a test that runs real library code with `support::needs_released_catalogue!()`. Never pin a kscript-libraries commit or action. `tools/check.py` refuses one.
 
 ## Cut a release
 
