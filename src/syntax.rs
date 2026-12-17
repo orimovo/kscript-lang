@@ -2035,6 +2035,7 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].block = true;
         self.need("{")?;
         let mut children = vec![];
+        let mut properties = 0;
         while self.text() != "}" {
             self.tokens[self.at].statement = true;
             let start = self.peek().start;
@@ -2047,6 +2048,10 @@ impl<'a> Parser<'a> {
             } else {
                 let mut child = Child::new(self.name()?, start, self.end());
                 if typed && self.take(":") {
+                    properties += 1;
+                    if properties > 256 {
+                        return Err(self.peek().error("Too many declaration members"));
+                    }
                     child.property = Some((self.peek().start, self.ty()?));
                     // A typed field contract receives the default as data.
                     if self.take("=") {

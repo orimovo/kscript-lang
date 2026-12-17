@@ -2160,10 +2160,21 @@ impl Compiler<'_, '_> {
                             ),
                         ));
                     }
-                    Some(Extension::Export(_, owner, _)) => {
+                    Some(Extension::Export(_alias, owner, _)) => {
                         let owner = *owner;
                         let id = self.cx.names[owner][name.as_str()];
                         self.check_access(owner, id, self.at)?;
+                        // The editor follows `->verb` to the library export,
+                        // for navigation and query SQL on hover (F11).
+                        #[cfg(feature = "lsp")]
+                        if let Some(types) = &mut self.expression_types
+                            && types.deferred.len() < 8192
+                            && _alias.len() + name.len() <= 512
+                        {
+                            types
+                                .deferred
+                                .insert(span(e), ((*_alias).into(), name.clone()));
+                        }
                         self.receiver_model = model;
                         let result = self.bind_call(owner, id, args, Some((&t, v)))?;
                         self.result_model = model.filter(|_| self.keeps_model(owner, &result));
