@@ -18,6 +18,7 @@ mod closures;
 pub(crate) use builders::compile_builder;
 mod exceptions;
 mod iteration;
+mod queries;
 mod scoped;
 use exceptions::Exit;
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
@@ -212,6 +213,8 @@ struct Binding {
     slot: usize,
     kind: String,
     mutable: bool,
+    // A block-declared model carried by this value (F8).
+    model: Option<queries::Model>,
     #[cfg(feature = "debug")]
     start_pc: usize,
 }
@@ -675,8 +678,16 @@ impl<'a> Context<'a> {
             {
                 return Err(err("KS_DUPLICATE", at, "Duplicate or reserved function"));
             }
+            let receiver = function.params.first().is_some_and(|p| p.name == "self");
+            let self_type = |t: &str, at: Span| {
+                if receiver && queries::self_form(t) {
+                    Ok(String::new())
+                } else {
+                    self.checked_type(owner, t, at)
+                }
+            };
             if let Some(t) = &function.result {
-                self.checked_type(owner, t, at)?;
+                self_type(t, at)?;
             }
             let mut parameters = HashSet::new();
             for p in &function.params {
@@ -684,8 +695,15 @@ impl<'a> Context<'a> {
                 if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
                     return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
                 }
-                let expected = self.checked_type(owner, &p.ty, at)?;
+                let expected = self_type(&p.ty, at)?;
                 if let Some(default) = &p.default {
+                    if expected.is_empty() {
+                        return Err(err(
+                            "KS_DEFAULT",
+                            at,
+                            "A Self parameter cannot have a default",
+                        ));
+                    }
                     if p.group.is_some() {
                         return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
                     }
@@ -1029,6 +1047,9 @@ fn compile_with_root(
             cx: &mut cx,
             module: m,
             scopes: vec![HashMap::new()],
+            model: None,
+            receiver_model: None,
+            result_model: None,
             live: 0,
             body: Body {
                 slots: 0,
@@ -1087,6 +1108,11 @@ struct Compiler<'a, 'b> {
     module: usize,
     function: Option<&'a Function>,
     scopes: Vec<HashMap<String, Binding>>,
+    // The model of the last expression, the receiver of the next `Self`
+    // call and the model a method result keeps (F8).
+    model: Option<queries::Model>,
+    receiver_model: Option<queries::Model>,
+    result_model: Option<queries::Model>,
     // Nested scopes use the live prefix of a frame. The locals budget
     // limits this peak, so slots of ended blocks are reused.
     live: usize,
@@ -1156,7 +1182,7 @@ impl Compiler<'_, '_> {
                 entry.0.push(i);
                 entry.1 &= !p.optional;
             }
-            let mut kind = self.cx.resolve(self.module, &p.ty);
+            let mut kind = self.own_type(&p.ty);
             if (p.group.is_some() || p.optional && p.default.is_none()) && !kind.ends_with('?') {
                 kind.push('?')
             }
@@ -1257,6 +1283,7 @@ impl Compiler<'_, '_> {
                         slot,
                         kind,
                         mutable,
+                        model: None,
                         #[cfg(feature = "debug")]
                         start_pc: self.body.ops.len(),
                     },
@@ -1501,7 +1528,11 @@ impl Compiler<'_, '_> {
                     } else {
                         self.expr(value)?
                     };
+                    let model = self.declared_model(name, value).or(self.model.take());
                     let slot = self.declare(name, kind, mode == "var")?;
+                    if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
+                        b.model = model;
+                    }
                     self.emit(Op::Store(slot));
                 }
                 S::Assign { name, op, value } => {
@@ -1528,7 +1559,7 @@ impl Compiler<'_, '_> {
                     let f = self
                         .function
                         .ok_or_else(|| err("KS_RETURN", self.at, "Return outside a function"))?;
-                    let expected = f.result.as_ref().map(|t| self.cx.resolve(self.module, t));
+                    let expected = f.result.as_ref().map(|t| self.own_type(t));
                     let actual = if let Some(e) = v {
                         self.expr_for(e, expected.as_deref().unwrap_or("any"))?
                     } else {
@@ -1780,6 +1811,11 @@ impl Compiler<'_, '_> {
         let saved = self.at;
         self.at = span(e);
         let t = self.expression(e)?;
+        self.model = match e.kind {
+            E::Name(_) => self.model,
+            E::Method(..) => self.result_model.take(),
+            _ => None,
+        };
         #[cfg(feature = "lsp")]
         if let Some(types) = &mut self.expression_types
             && types.values.len() < 8192
@@ -1890,6 +1926,7 @@ impl Compiler<'_, '_> {
                     return self.closure(&lambda);
                 }
                 self.emit(Op::Load(b.slot));
+                self.model = b.model;
                 return Ok(b.kind);
             }
             E::List(items) | E::Interpolate(items) => {
@@ -2060,6 +2097,7 @@ impl Compiler<'_, '_> {
             }
             E::Method(v, name, args, _) => {
                 let t = self.expr(v)?;
+                let model = self.model.take();
                 let base = self.cx.underlying(&t);
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
@@ -2115,9 +2153,13 @@ impl Compiler<'_, '_> {
                         ));
                     }
                     Some(Extension::Export(_, owner, _)) => {
-                        let id = self.cx.names[*owner][name.as_str()];
-                        self.check_access(*owner, id, self.at)?;
-                        return self.bind_call(*owner, id, args, Some((&t, v)));
+                        let owner = *owner;
+                        let id = self.cx.names[owner][name.as_str()];
+                        self.check_access(owner, id, self.at)?;
+                        self.receiver_model = model;
+                        let result = self.bind_call(owner, id, args, Some((&t, v)))?;
+                        self.result_model = model.filter(|_| self.keeps_model(owner, &result));
+                        return Ok(result);
                     }
                     None => {}
                 }
@@ -2264,8 +2306,12 @@ impl Compiler<'_, '_> {
         receiver: Option<(&str, &Expr)>,
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
+        let model = self.receiver_model.take();
         let mut layout = vec![];
         let mut seen = HashSet::new();
+        // `match: Self` collects the named arguments that are model fields.
+        let collector = model.and_then(|_| f.params.iter().position(|p| p.ty == "Self"));
+        let mut collected: Option<std::ops::Range<usize>> = None;
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
         if let Some((actual, value)) = receiver {
@@ -2281,8 +2327,34 @@ impl Compiler<'_, '_> {
         let mut groups = HashSet::new();
         let mut definite = HashMap::new();
         let mut named = false;
-        for (position, arg) in args.iter().enumerate() {
-            let position = position + offset;
+        for (index, arg) in args.iter().enumerate() {
+            if collected.as_ref().is_some_and(|run| run.contains(&index)) {
+                continue;
+            }
+            if let (Some(c), Some(label)) = (collector, &arg.label)
+                && !f.params.iter().any(|p| p.name == *label)
+            {
+                let range = (arg.start, arg.end);
+                if collected.is_some() {
+                    return Err(err("KS_ARGUMENT", range, "Keep the model fields together"));
+                }
+                let end = args[index..]
+                    .iter()
+                    .position(|a| {
+                        a.label
+                            .as_ref()
+                            .is_none_or(|l| f.params.iter().any(|p| p.name == *l))
+                    })
+                    .map_or(args.len(), |n| index + n);
+                let run: Vec<&Arg> = args[index..end].iter().collect();
+                seen.insert(c);
+                self.model_fields(model.unwrap().0, &run)?;
+                layout.push(c);
+                named = true;
+                collected = Some(index..end);
+                continue;
+            }
+            let position = index + offset;
             let flag = if arg.label.is_some() {
                 None
             } else {
@@ -2377,8 +2449,11 @@ impl Compiler<'_, '_> {
                 } else {
                     p.ty.clone()
                 };
-                let expected = self.cx.resolve(owner, &expected);
-                let actual = self.expr_for(&arg.value, &expected)?;
+                let expected = self.bound_type(owner, model, &expected)?;
+                let actual = match self.field_word(&arg.value, &expected)? {
+                    Some(kind) if p.ty.starts_with("Self.Field") => kind,
+                    _ => self.expr_for(&arg.value, &expected)?,
+                };
                 // A computed false is absent even when the choice expects a
                 // non-boolean value. Keep literal type errors at compile time.
                 let may_be_false = actual
@@ -2439,7 +2514,7 @@ impl Compiler<'_, '_> {
         }
         let key = self.layout(layout);
         self.emit(Op::Call(id, key));
-        Ok(self.cx.resolve(owner, f.result.as_deref().unwrap_or("any")))
+        self.bound_type(owner, model, f.result.as_deref().unwrap_or("any"))
     }
 }
 fn returns(stmts: &[Stmt]) -> bool {
