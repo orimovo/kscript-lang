@@ -254,3 +254,6 @@ Independent reviewer, executed hostile projects plus static reading. No host acc
 | low | 64-dependency cap skipped the declared set | ✅ Checked first. Test |
 | info | Skipping the lock leaves dependency bytes unhashed in this mode | ⚠️ Open and documented. Same as any unlocked graph. Optional: check the project's own lock |
 | info | Missing cases: symlinked or absolute dependency path, id mismatch | Covered by the reviewer's executed runs (denied: `KS_IMPORT_PATH`, `KS_PACKAGE_ID`). No regression test of ours yet |
+
+## 17 December · docs translation step (`tools/docs_translate.py`), pending independent review
+Scope: secret handling (`OPENAI_API_KEY`), content sent (docs text only), prompt injection from docs text, validation of model output, atomic writes, spend controls. Findings go here before merge.

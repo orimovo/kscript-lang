@@ -28,6 +28,22 @@ For deployments use isolated build directories. Select with `kscript lib get --o
 
 Mark a test that runs real library code with `support::needs_released_catalogue!()`. Never pin a kscript-libraries commit or action. `tools/check.py` refuses one.
 
+## Translate the docs
+
+`python3 -B tools/docs_translate.py --pieces FILE --locales site/locales` fills in the docs translations that are missing, in the release job after the docs are generated and before `docs/<version>` is published. It reads the pieces the docs build found, keys each by the SHA-256 of its language, kind and English text (the key the existing `locales/<lang>/<group>.json` files use), and sends only the pieces with no translation, each English text once.
+
+| Control | Rule |
+| --- | --- |
+| Model | One pinned constant, `gpt-6-luna` (OpenAI's cheapest current text model on 17 December 2026). No fallback to a larger model |
+| Cost | OpenAI Batch API (half price), many pieces per request, an identical system prompt on every request for prompt caching, reasoning off, `store: false` |
+| Dry run | The plan (counts, estimated tokens and dollars) is printed first. Over `--max-items` or `--max-usd` it stops with `KS_TRANSLATE_CAP` before anything is sent. `--dry-run` stops after the plan |
+| Retries | A rejected or missing piece is resubmitted once, in one later batch, and never again. Rerunning waits for a batch already paid for and never resubmits an exhausted piece |
+| Validation | Placeholders (tags and code) must match the source exactly. Empty, echoed English, the wrong script or an extra tag is rejected and never written. Accepted pieces are written atomically to `locales/<lang>/<group>.json` |
+| No key | Without `OPENAI_API_KEY` it prints the missing counts (`--report FILE` lists every key), exits 0 and the pages fall back to English |
+| Privacy | Only docs text, with markup and code replaced by placeholders, is sent. The key goes only to `api.openai.com` and is never printed. Counts only in logs. Model output is data and goes only to the locale JSON |
+
+`python3 -B tools/test_docs_translate.py` covers the plan, dedupe, the cap, partial results, retries and validation with a fake provider. The real API is never called in tests.
+
 ## Cut a release
 
 1. Open [Actions → Cut release](https://github.com/orimovo/kscript-lang/actions/workflows/cut-release.yml) and select **Run workflow** on `main`. Choose `patch`, `minor`, `major` or a higher version without the `v` prefix. Explicit versions can end in `-alpha.1`, `-beta.2` or `-rc.3`. A patch after `0.2.0-rc.3` selects `0.2.0`.
