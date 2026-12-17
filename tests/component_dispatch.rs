@@ -165,3 +165,17 @@ fn a_method_name_the_view_library_would_refuse_is_a_compile_error() {
     );
     assert_eq!(d["code"], "KS_VIEW");
 }
+
+#[test]
+fn a_member_result_that_breaks_a_field_is_a_validation_failure() {
+    let p = Project::new("limits");
+    let head = format!(
+        "type Small with [int] {{ max: 2 }}\n{LIMITED}let s: Counter = {{count: 2, secret: \"k\"}}\n"
+    );
+    p.put(&format!(
+        "{head}let a = Counter.dispatch(s, Counter.Action.up, {{}}) catch => Counter.view(s)\necho a.values.count\nlet b = Counter.up(s) catch => s\necho b.count\n"
+    ));
+    let (code, data) = p.run(&["run", "main.test.kscript"]);
+    assert_eq!(code, Some(0), "{data}");
+    assert_eq!(data["result"]["output"], "2\n2");
+}
