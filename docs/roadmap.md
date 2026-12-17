@@ -44,7 +44,7 @@ Treat migrations as explicit application projects. Inventory current behaviour a
 | Query predicates: `Book->where(.owner == user and .pages > 100)` lowered to a closed data tree (F8 E), `in` lists | Next after the C, D and G forms. Needs a grammar change, security review and size check |
 | Implicit enum members for any enum-typed parameter (`mode(as: .site)`) | Language-wide follow-up to the leading-dot field word |
 | Unquoted route paths such as `/people/:id` | Open grammar decision |
-| `list<T>`, `is`, derived types (`with [User] { omit }`) and ORM results typed by model | In progress (F20 later phases) |
+| Generic interfaces (`Page<T>`), `map<K, V>`, `is`, derived types (`with [User] { omit }`) and ORM results typed by model | In progress (F20 later phases). `T[]` becomes `KS_RENAMED` after the libraries move to `list<T>` |
 | `view Name(params) { … }` declarations and `Page<T>` | Follow the `component` view checker and generics |
 | `routes` and `policies` loaded through the library folder hook instead of the loader | Needs a library-side registration form |
 | ORM `UNIQUE` and `CHECK` mapping from value rules | Libraries change |

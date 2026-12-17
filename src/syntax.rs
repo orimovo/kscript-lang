@@ -97,9 +97,44 @@ pub struct Builder {
     pub parent: Option<String>,
 }
 
+/// What a generic function declared before its type variables were erased.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Generic {
+    pub vars: Vec<String>,
+    pub params: Vec<String>,
+    pub result: Option<String>,
+}
+
+/// Replace whole type-variable words in a type spelling.
+pub(crate) fn substitute(ty: &str, map: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if let Some((_, to)) = map.iter().find(|(from, _)| from == word) {
+            out.push_str(to);
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for c in ty.chars() {
+        if c.is_alphanumeric() || c == '_' || c == '.' {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            if !(c == '?' && out.ends_with('?')) {
+                out.push(c);
+            }
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Function {
     pub builder: Option<Builder>,
+    pub generic: Option<Box<Generic>>,
     pub name: String,
     pub export: bool,
     pub params: Vec<Param>,
@@ -878,6 +913,9 @@ impl<'a> Parser<'a> {
                 }
                 seen.push(method.name.clone());
                 method.name = format!("#{name}.{}", method.name);
+                if let Some(g) = method.generic.as_mut() {
+                    g.params.insert(0, name.clone());
+                }
                 method.params.insert(
                     0,
                     Param {
@@ -1005,6 +1043,7 @@ impl<'a> Parser<'a> {
                 end,
                 kind: S::Fn(Function {
                     builder: None,
+                    generic: None,
                     name: name.clone(),
                     export: public,
                     params,
@@ -1619,6 +1658,19 @@ impl<'a> Parser<'a> {
                 ty.push('.');
                 ty += &self.name()?;
             }
+            if self.text() == "<" && !self.peek().newline && ty == "list" {
+                // `list<T>` is the canonical spelling; the checker keeps the
+                // element-first form `T[]` internally.
+                self.join();
+                let at = self.peek();
+                let item = self.ty()?;
+                if item.contains('|') || item.contains('?') || item.contains('<') {
+                    return Err(at.error("Expected one plain element type"));
+                }
+                self.tokens[self.at].left = true;
+                self.need(">")?;
+                ty = format!("{item}[]");
+            }
             while self.text() == "[" {
                 self.tokens[self.at].left = true;
                 self.bump();
@@ -1750,6 +1802,7 @@ impl<'a> Parser<'a> {
             // value per call. The loader links its result to the block type.
             return Ok(S::Fn(Function {
                 builder: None,
+                generic: None,
                 name,
                 export,
                 params: vec![],
@@ -1841,6 +1894,27 @@ impl<'a> Parser<'a> {
         let lambda = std::mem::take(&mut self.anonymous)
             || self.text() == "(" && self.at >= 4 && self.tokens[self.at - 2].text == "=";
         let name = if lambda { String::new() } else { self.name()? };
+        let mut vars: Vec<(String, Option<String>)> = vec![];
+        if !lambda && self.text() == "<" {
+            self.join();
+            loop {
+                let var = self.type_name()?;
+                let bound = if self.take(":") {
+                    Some(self.ty()?)
+                } else {
+                    None
+                };
+                if vars.iter().any(|(v, _)| *v == var) || vars.len() >= 8 {
+                    return Err(self.peek().error("Duplicate or too many type parameters"));
+                }
+                vars.push((var, bound));
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.tokens[self.at].left = true;
+            self.need(">")?;
+        }
         self.tokens[self.at].left = true;
         self.need("(")?;
         let mut params = vec![];
@@ -1927,6 +2001,33 @@ impl<'a> Parser<'a> {
         } else {
             self.result_type()?
         };
+        let generic = (!vars.is_empty()).then(|| {
+            // The body and the callee's casts see each variable as its bound,
+            // or `any`. Call sites read the original spellings to infer.
+            let erased: Vec<_> = vars
+                .iter()
+                .map(|(v, b)| (v.clone(), b.clone().unwrap_or_else(|| "any".into())))
+                .collect();
+            let original = Generic {
+                vars: vars.iter().map(|(v, _)| v.clone()).collect(),
+                params: params.iter().map(|p: &Param| p.ty.clone()).collect(),
+                result: result.clone(),
+            };
+            for p in &mut params {
+                p.ty = substitute(&p.ty, &erased);
+            }
+            Box::new(original)
+        });
+        let result = match (&generic, result) {
+            (Some(g), Some(_)) => Some(substitute(
+                g.result.as_deref().unwrap_or("any"),
+                &vars
+                    .iter()
+                    .map(|(v, b)| (v.clone(), b.clone().unwrap_or_else(|| "any".into())))
+                    .collect::<Vec<_>>(),
+            )),
+            (_, result) => result,
+        };
         let body = if self.text() == "=>" {
             // The formatter joins a split arrow. Everything else keeps the
             // arrow and the start of the body on the header line, as loops do.
@@ -1961,6 +2062,7 @@ impl<'a> Parser<'a> {
         };
         Ok(Function {
             builder: None,
+            generic,
             name,
             export,
             params,
@@ -2091,6 +2193,7 @@ impl<'a> Parser<'a> {
                 let body = self.expr(13)?;
                 Ok(E::Fn(Box::new(Function {
                     builder: None,
+                    generic: None,
                     name: String::new(),
                     export: false,
                     params: vec![Param {
@@ -3374,6 +3477,8 @@ mod tests {
             "for k, v in m {\n}",
             "for i in xs by -1 {\n}",
             "try => return catch => echo 1",
+            "let xs: list<int> = []",
+            "fn f(grid: list<list<int>>): list<string> {\n}",
         ] {
             assert_eq!(format(source).unwrap(), source);
             assert!(parse(source).is_ok(), "{source}");
