@@ -2414,6 +2414,7 @@ fn lower_component(
             max: None,
             one_of: false,
             fold: 0,
+            with: vec![],
             choices: vec![],
             spans: vec![],
         })
