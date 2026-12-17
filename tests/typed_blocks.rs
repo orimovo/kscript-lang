@@ -1338,3 +1338,30 @@ fn a_typed_block_takes_at_most_256_fields() {
     p.put("main.test.kscript", &source(257));
     p.invoke("check", &[], "KS_SYNTAX");
 }
+
+#[test]
+fn functions_and_route_handlers_can_read_a_script_level_model() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    p.put("badge.kscript", MENU);
+    p.put(
+        "orm.kscript",
+        &format!("{ORM}\nexport fn label(self: Model): string => self.table + '/' + self.columns->keys().length->toString()"),
+    );
+    p.parity(
+        r#"import './orm.kscript' as model
+import './badge.kscript' as tag
+model Book(table: 'books') { id: int, title: string }
+fn table(): string => Book.table
+fn described(): string => Book->label()
+fn route(path: string): string => tag(active: path) {
+    page("books") { return Book->label() + ":" + Book.table }
+}
+echo table()
+echo described()
+echo route("books")
+echo route("other")
+echo Book->label()"#,
+        "books\nbooks/2\nselected books/2:books\nabsent\nbooks/2",
+    );
+}
