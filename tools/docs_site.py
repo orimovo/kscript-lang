@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # so an archived version keeps the styles and fonts it was released with.
 # The pages main.kscript writes beside the homepage, each written as <name>.html (the write grant is one flat folder).
 PAGES = ("download", "releases", "benchmarks")
-THEME = ("docs-theme.css", "docs-menu.js", "native.css", "favicon.svg", "LICENSE.txt")
+THEME = ("docs-base.css", "docs-theme.css", "docs-menu.js", "native.css", "favicon.svg", "LICENSE.txt")
 
 
 def read(path):
@@ -104,7 +104,7 @@ def docs_tree(root, files, version, versions):
         config = json.loads((root / "site/docs.json").read_text(encoding="utf-8"))
         config["files"] = "files"
         # Local paths are relative to the documentation root, /docs/ or /docs/X.Y.Z/.
-        config["stylesheet"] = ["/assets/docs-theme.css", "/assets/native.css"]
+        config["stylesheet"] = ["/assets/docs-base.css", "/assets/docs-theme.css", "/assets/native.css"]
         config["versions"] = "/versions.json"
         (temp / "docs.json").write_text(json.dumps(config), encoding="utf-8")
         out = temp / "out"

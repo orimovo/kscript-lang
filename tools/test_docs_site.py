@@ -119,6 +119,10 @@ class NativeRendering(unittest.TestCase):
         self.assertIn(b"../assets/docs-theme.css", files["/docs/guide/"])
         self.assertIn("/docs/assets/docs-theme.css", files)
         self.assertIn("/docs/assets/docs-menu.js", files)
+        # The original base styles come first, then the theme and the additions, so the later ones win.
+        page = files["/docs/guide/"].decode()
+        order = [page.index(name) for name in ("docs.css", "docs-base.css", "docs-theme.css", "native.css")]
+        self.assertEqual(order, sorted(order))
         # Search entries point at pages and anchors that exist.
         sections = json.loads(files["/docs/assets/search.json"])
         self.assertTrue(sections)

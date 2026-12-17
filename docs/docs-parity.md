@@ -50,6 +50,7 @@ C# sources: `DocsSite*.cs`, `Html.cs`, `MethodGuides.cs`, `ErrorExamples.cs`.
 | Home page with hero and cards | DocsSite.Pages.cs | Website home page | site + library | ✅ site: `site/main.kscript` |
 | 404 page | DocsSite.Pages.cs | `404.html`, served with status 404 | library + core | ✅ site: `404.html`. The host serves it with status 404 |
 | Layout: header, search, sidebar, prev/next, edit link, "On this page" | DocsSite.Pages.cs | Same | library | ✅ done |
+| Header, sidebar and page base styles | docs.css | `site/assets/docs-base.css` (the original file, loaded before the theme), version pill in `native.css` | site | ✅ done. The library's own stylesheet stays first, so a page without the site assets still works |
 | Theme toggle | docs.js | Same | library | ⛔ gap. The page follows the system colour scheme, as the old site did |
 | Version picker | docs.js, `--versions` | Same | library | ✅ done. Reads `versions.json` |
 | Copy button on code | docs.js | Same | library | ✅ done |
