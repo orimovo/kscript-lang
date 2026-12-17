@@ -54,6 +54,10 @@ The site ships as one read-only nginx image: the verified web root, the frozen `
 
 A missing, empty or invalid variable stops with `KS_DOCS_ENV_MISSING` or `KS_DOCS_ENV_INVALID` before any connection, and there is no default host. Plans, `site/deploy/*.lock` and logs hold the names only.
 
+Destination values print in Actions step headers when they are variables. In a public repository store `KSCRIPT_DOCS_HOST`, `_USER`, `_FOLDER` and `_DOMAIN` as environment secrets instead, which the workflow reads first.
+
+Restrict `docs-staging` and `docs-production` to `main` and protected `v*` tags, add a tag ruleset and disable self-review. A tag run uses the tagged workflow file.
+
 Secrets (GitHub environment secrets): `DOCS_SSH_KEY`, `DOCS_SSH_KNOWN_HOSTS` and, for `docs-staging`, `DOCS_REGISTRY_TOKEN`. Also set the variable `DOCS_REGISTRY_USERNAME` and the repository variable `DOCS_DEPLOY` to `true` to switch the jobs on.
 
 Flow, on a push to main or a release tag:

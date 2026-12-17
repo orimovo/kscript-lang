@@ -46,17 +46,17 @@ jobs:
         run: cargo build --locked --features docs --bin kscript
       - name: Earlier releases, for the version picker
         if: steps.library.outputs.present == 'true' && github.event_name == 'push'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p target/previous
-          run=$(gh run list --workflow docs.yml --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          gh run download "$run" --pattern 'kscript-docs-*' --dir target/previous
-          find target/previous -path '*/docs/versions.json' | head -n 1 | xargs -I{} cp {} target/previous.json
-          # Earlier releases come from their frozen archives, never from a rebuild.
-          mkdir -p target/archives
-          if [ -f target/previous.json ]; then
+          set -euo pipefail
+          mkdir -p target/previous target/archives
+          run=$(gh run list --workflow docs.yml --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          # With an earlier successful run, a failed download fails the build. Releases are never dropped silently.
+          if [ -n "$run" ]; then
+            gh run download "$run" --pattern 'kscript-docs-*' --dir target/previous
+            find target/previous -path '*/docs/versions.json' | head -n 1 | xargs -I{} cp {} target/previous.json
+            test -f target/previous.json
             jq -r '.versions[] | select(.sha256) | .version' target/previous.json | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | while read -r v; do
               gh release download "v$v" --pattern "kscript-docs-$v.tar.gz" --dir target/archives
             done
@@ -118,6 +118,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: docs-staging
+    concurrency:
+      group: docs-deploy-staging
+      cancel-in-progress: false
     permissions:
       contents: read
     outputs:
@@ -127,16 +130,25 @@ jobs:
     env:
       KSCRIPT_CLI: ${{ github.workspace }}/target/debug/kscript
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
-      KSCRIPT_DOCS_HOST: ${{ vars.KSCRIPT_DOCS_HOST }}
-      KSCRIPT_DOCS_USER: ${{ vars.KSCRIPT_DOCS_USER }}
-      KSCRIPT_DOCS_FOLDER: ${{ vars.KSCRIPT_DOCS_FOLDER }}
-      KSCRIPT_DOCS_DOMAIN: ${{ vars.KSCRIPT_DOCS_DOMAIN }}
+      KSCRIPT_DOCS_HOST: ${{ secrets.KSCRIPT_DOCS_HOST || vars.KSCRIPT_DOCS_HOST }}
+      KSCRIPT_DOCS_USER: ${{ secrets.KSCRIPT_DOCS_USER || vars.KSCRIPT_DOCS_USER }}
+      KSCRIPT_DOCS_FOLDER: ${{ secrets.KSCRIPT_DOCS_FOLDER || vars.KSCRIPT_DOCS_FOLDER }}
+      KSCRIPT_DOCS_DOMAIN: ${{ secrets.KSCRIPT_DOCS_DOMAIN || vars.KSCRIPT_DOCS_DOMAIN }}
       KSCRIPT_DOCS_REGISTRY: ${{ vars.KSCRIPT_DOCS_REGISTRY }}
       KSCRIPT_DOCS_IMAGE: ${{ vars.KSCRIPT_DOCS_IMAGE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check every setting before anything is built or pushed
+        env:
+          KSCRIPT_DOCS_DIGEST: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          SSH_KEY: ${{ secrets.DOCS_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DOCS_SSH_KNOWN_HOSTS }}
+          REGISTRY_USER: ${{ vars.DOCS_REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.DOCS_REGISTRY_TOKEN }}
+          NEED_REGISTRY: '1'
+        run: python3 -B tools/docs_deploy.py preflight
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: kscript-docs-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
@@ -152,7 +164,7 @@ jobs:
           mkdir -p target/image
           cp site/Dockerfile site/nginx.conf target/image/
           cp -R target/site target/image/site
-          docker build --pull=false -t kscript-docs:candidate target/image
+          docker build --pull=false --build-arg BUILD_ID="$GITHUB_SHA" -t kscript-docs:candidate target/image
           docker run --rm -d --name docs-candidate --read-only --user 65532:65532 --cap-drop ALL \
             --security-opt no-new-privileges:true -p 127.0.0.1:8080:8080 kscript-docs:candidate
           for _ in $(seq 1 20); do curl -fsS --noproxy '*' http://127.0.0.1:8080/ >/dev/null 2>&1 && break; sleep 1; done
@@ -169,10 +181,10 @@ jobs:
           printf '%s' "$REGISTRY_TOKEN" | docker login "$KSCRIPT_DOCS_REGISTRY" --username "$REGISTRY_USER" --password-stdin
           ref="$KSCRIPT_DOCS_REGISTRY/$KSCRIPT_DOCS_IMAGE:${GITHUB_SHA}"
           docker tag kscript-docs:candidate "$ref"
+          trap 'docker logout "$KSCRIPT_DOCS_REGISTRY" >/dev/null 2>&1 || true' EXIT
           docker push "$ref"
           digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$ref" | sed 's/.*@//')
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          docker logout "$KSCRIPT_DOCS_REGISTRY"
       - name: Install the SSH identity and the expected host key
         env:
           SSH_KEY: ${{ secrets.DOCS_SSH_KEY }}
@@ -180,15 +192,20 @@ jobs:
         run: |
           set -euo pipefail
           : "${SSH_KEY:?}" "${SSH_KNOWN_HOSTS:?}"
-          sudo install -d -m 0700 /etc/kscript/ssh/staging
-          printf '%s\n' "$SSH_KEY" | sudo install -m 0600 /dev/stdin /etc/kscript/ssh/staging/identity
-          printf '%s\n' "$SSH_KNOWN_HOSTS" | sudo install -m 0644 /dev/stdin /etc/kscript/ssh/staging/known_hosts
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /etc/kscript/ssh/staging
+          printf '%s\n' "$SSH_KEY" | install -m 0600 /dev/stdin /etc/kscript/ssh/staging/identity
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | install -m 0644 /dev/stdin /etc/kscript/ssh/staging/known_hosts
       - name: Deploy to staging
         env:
           KSCRIPT_DOCS_DIGEST: ${{ steps.push.outputs.digest }}
         run: python3 -B tools/docs_deploy.py run --env staging --executable target/bin/kscript-docs-deploy
       - name: Smoke test and link check against staging
+        env:
+          KSCRIPT_DOCS_BUILD: ${{ github.sha }}
         run: python3 -B tools/docs_smoke.py
+      - name: Remove the SSH identity
+        if: always()
+        run: sudo rm -rf /etc/kscript/ssh/staging
 
   # The same image digest, promoted by hand. The docs-production environment
   # lists its required reviewers, so the run waits here for their approval.
@@ -198,15 +215,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: docs-production
+    concurrency:
+      group: docs-deploy-production
+      cancel-in-progress: false
     permissions:
       contents: read
     env:
       KSCRIPT_CLI: ${{ github.workspace }}/target/debug/kscript
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
-      KSCRIPT_DOCS_HOST: ${{ vars.KSCRIPT_DOCS_HOST }}
-      KSCRIPT_DOCS_USER: ${{ vars.KSCRIPT_DOCS_USER }}
-      KSCRIPT_DOCS_FOLDER: ${{ vars.KSCRIPT_DOCS_FOLDER }}
-      KSCRIPT_DOCS_DOMAIN: ${{ vars.KSCRIPT_DOCS_DOMAIN }}
+      KSCRIPT_DOCS_HOST: ${{ secrets.KSCRIPT_DOCS_HOST || vars.KSCRIPT_DOCS_HOST }}
+      KSCRIPT_DOCS_USER: ${{ secrets.KSCRIPT_DOCS_USER || vars.KSCRIPT_DOCS_USER }}
+      KSCRIPT_DOCS_FOLDER: ${{ secrets.KSCRIPT_DOCS_FOLDER || vars.KSCRIPT_DOCS_FOLDER }}
+      KSCRIPT_DOCS_DOMAIN: ${{ secrets.KSCRIPT_DOCS_DOMAIN || vars.KSCRIPT_DOCS_DOMAIN }}
       KSCRIPT_DOCS_REGISTRY: ${{ vars.KSCRIPT_DOCS_REGISTRY }}
       KSCRIPT_DOCS_IMAGE: ${{ vars.KSCRIPT_DOCS_IMAGE }}
       KSCRIPT_DOCS_DIGEST: ${{ needs.docs-staging.outputs.digest }}
@@ -221,6 +241,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check every setting before anything is built or pushed
+        env:
+          KSCRIPT_DOCS_DIGEST: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          SSH_KEY: ${{ secrets.DOCS_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DOCS_SSH_KNOWN_HOSTS }}
+          REGISTRY_USER: ${{ vars.DOCS_REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.DOCS_REGISTRY_TOKEN }}
+          NEED_REGISTRY: '0'
+        run: python3 -B tools/docs_deploy.py preflight
       - name: Tools from the pinned catalogue
         run: |
           python3 -B tools/catalogue.py fetch --output target
@@ -233,10 +262,15 @@ jobs:
         run: |
           set -euo pipefail
           : "${SSH_KEY:?}" "${SSH_KNOWN_HOSTS:?}"
-          sudo install -d -m 0700 /etc/kscript/ssh/production
-          printf '%s\n' "$SSH_KEY" | sudo install -m 0600 /dev/stdin /etc/kscript/ssh/production/identity
-          printf '%s\n' "$SSH_KNOWN_HOSTS" | sudo install -m 0644 /dev/stdin /etc/kscript/ssh/production/known_hosts
+          sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /etc/kscript/ssh/production
+          printf '%s\n' "$SSH_KEY" | install -m 0600 /dev/stdin /etc/kscript/ssh/production/identity
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | install -m 0644 /dev/stdin /etc/kscript/ssh/production/known_hosts
       - name: Deploy to production
         run: python3 -B tools/docs_deploy.py run --env production --executable target/bin/kscript-docs-deploy
       - name: Smoke test and link check against production
+        env:
+          KSCRIPT_DOCS_BUILD: ${{ github.sha }}
         run: python3 -B tools/docs_smoke.py
+      - name: Remove the SSH identity
+        if: always()
+        run: sudo rm -rf /etc/kscript/ssh/production

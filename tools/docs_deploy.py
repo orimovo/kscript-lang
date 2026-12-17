@@ -111,6 +111,25 @@ def execute(env, executable, root=ROOT, environ=None, run=command):
         return done.returncode, done.stdout
 
 
+def preflight(environ):
+    """Everything a deploy needs, checked before a build, a login or a push."""
+    import docs_smoke
+    checked_environment(environ)
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+", environ["KSCRIPT_DOCS_HOST"]) \
+            or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", environ["KSCRIPT_DOCS_USER"]) or environ["KSCRIPT_DOCS_USER"] == "root" \
+            or not re.fullmatch(r"(/[a-z0-9_-]{1,63}){1,20}", environ["KSCRIPT_DOCS_FOLDER"]) \
+            or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+", environ["KSCRIPT_DOCS_REGISTRY"]) \
+            or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*", environ["KSCRIPT_DOCS_IMAGE"]):
+        raise Refused("KS_DOCS_ENV_INVALID")
+    try:
+        docs_smoke.base_from(environ)
+    except docs_smoke.Failure as error:
+        raise Refused(error.code)
+    needed = ["SSH_KEY", "SSH_KNOWN_HOSTS"] + (["REGISTRY_USER", "REGISTRY_TOKEN"] if environ.get("NEED_REGISTRY") == "1" else [])
+    if not all(environ.get(name) for name in needed):
+        raise Refused("KS_DOCS_SECRET_MISSING")
+
+
 def fetch(output, root=ROOT, opener=urllib.request.urlopen):
     tag = json.loads((root / "catalogue.json").read_text(encoding="utf-8"))["tag"]
     if not re.fullmatch(r"catalog/[0-9]+\.[0-9]+", tag):
@@ -163,6 +182,7 @@ def main(argv, environ=None):
         item.add_argument("--env", required=True, choices=("staging", "production"))
         if name == "run":
             item.add_argument("--executable", required=True)
+    sub.add_parser("preflight")
     sub.add_parser("fetch").add_argument("--output", required=True)
     sub.add_parser("refresh")
     args = parser.parse_args(argv)
@@ -175,6 +195,9 @@ def main(argv, environ=None):
             code, out = execute(args.env, args.executable, environ=environ)
             sys.stdout.buffer.write(out)
             return code
+        if args.action == "preflight":
+            preflight(environ if environ is not None else os.environ)
+            return 0
         if args.action == "fetch":
             fetch(args.output)
             return 0

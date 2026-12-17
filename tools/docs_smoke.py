@@ -71,7 +71,7 @@ def get(opener, url):
         raise Failure("KS_DOCS_SMOKE_UNREACHABLE")
 
 
-def smoke(base, fetch=None):
+def smoke(base, fetch=None, environ=None):
     opener = build_opener(Straight)
     fetch = fetch or (lambda path: get(opener, base + path))
     for path in ("/", "/docs/", "/404.html", "/docs/assets/search.json", "/docs/versions.json"):
@@ -85,6 +85,12 @@ def smoke(base, fetch=None):
         raise Failure("KS_DOCS_SMOKE_SEARCH")
     if not isinstance(entries, list) or not entries:
         raise Failure("KS_DOCS_SMOKE_SEARCH")
+    # The image that answers is the one just deployed.
+    build = environ.get("KSCRIPT_DOCS_BUILD", "") if environ is not None else ""
+    if build:
+        status, body, _ = fetch("/build-id.txt")
+        if status != 200 or body.decode("utf-8", "replace").strip() != build:
+            raise Failure("KS_DOCS_SMOKE_BUILD")
     # An unknown path is a real 404 that serves the site's own error page.
     status, body, _ = fetch("/no-such-page-" + "x" * 8 + "/")
     _, page, _ = fetch("/404.html")
@@ -132,7 +138,7 @@ def main(argv, environ, out=sys.stdout):
     args = parser.parse_args(argv)
     try:
         base = base_from(environ, args.base)
-        smoke(base)
+        smoke(base, environ=environ)
         count = links(base)
     except Failure as error:
         print(json.dumps({"diagnostics": [{"code": error.code}], "schemaVersion": 1}), file=sys.stderr)

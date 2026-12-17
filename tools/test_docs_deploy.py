@@ -45,6 +45,27 @@ class Environment(unittest.TestCase):
                     self.assertFalse(ran)
                     stage.assert_not_called()
 
+    def test_preflight_fails_closed_before_anything_is_built_or_pushed(self):
+        good = {**VALUES, "KSCRIPT_DOCS_DOMAIN": "docs.example.org", "SSH_KEY": "k", "SSH_KNOWN_HOSTS": "h",
+                "REGISTRY_USER": "u", "REGISTRY_TOKEN": "t", "NEED_REGISTRY": "1"}
+        deploy.preflight(good)
+        for name in (*deploy.NAMES, "KSCRIPT_DOCS_DOMAIN"):
+            if name == "KSCRIPT_DOCS_DIGEST":
+                continue
+            with self.assertRaises(deploy.Refused) as caught:
+                deploy.preflight({k: v for k, v in good.items() if k != name})
+            self.assertIn(caught.exception.code, {"KS_DOCS_ENV_MISSING"})
+        for name in ("SSH_KEY", "SSH_KNOWN_HOSTS", "REGISTRY_TOKEN", "REGISTRY_USER"):
+            with self.assertRaises(deploy.Refused) as caught:
+                deploy.preflight({**good, name: ""})
+            self.assertEqual(caught.exception.code, "KS_DOCS_SECRET_MISSING")
+        deploy.preflight({**good, "NEED_REGISTRY": "0", "REGISTRY_TOKEN": ""})
+        for name, bad in (("KSCRIPT_DOCS_HOST", "a b.example.org"), ("KSCRIPT_DOCS_REGISTRY", "r.example.org/x"),
+                          ("KSCRIPT_DOCS_IMAGE", "Site"), ("KSCRIPT_DOCS_DOMAIN", "x/y.example.org"), ("KSCRIPT_DOCS_USER", "root"),
+                          ("KSCRIPT_DOCS_FOLDER", "/a/../b")):
+            with self.assertRaises(deploy.Refused):
+                deploy.preflight({**good, name: bad})
+
     def test_invalid_digest_fails_with_a_code(self):
         for bad in ("a" * 64, "sha256:" + "a" * 63, "sha256:" + "A" * 64, "sha256:" + "a" * 64 + "\n"):
             with self.subTest(bad=bad), self.assertRaises(deploy.Refused) as caught:
@@ -221,6 +242,13 @@ class Smoke(unittest.TestCase):
         with patch("sys.stderr", err):
             code = smoke.main(["--base", base] if base else [], environ or {}, out=io.StringIO())
         return code, err.getvalue()
+
+    def test_the_serving_build_must_be_the_deployed_one(self):
+        base = self.serve({**self.GOOD, "build-id.txt": b"abc123\n"})
+        smoke.smoke(base, environ={"KSCRIPT_DOCS_BUILD": "abc123"})
+        with self.assertRaises(smoke.Failure) as caught:
+            smoke.smoke(base, environ={"KSCRIPT_DOCS_BUILD": "other"})
+        self.assertEqual(caught.exception.code, "KS_DOCS_SMOKE_BUILD")
 
     def test_a_healthy_site_passes(self):
         code, err = self.run_main(self.serve(self.GOOD))

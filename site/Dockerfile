@@ -7,6 +7,9 @@ USER root
 RUN apk add --no-cache curl && rm -f /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY site/ /srv/site/
+# The commit this image was built from, so a smoke test can tell it is the one serving.
+ARG BUILD_ID=unknown
+RUN printf '%s\n' "$BUILD_ID" > /srv/site/build-id.txt
 RUN find /srv/site -type d -exec chmod 0755 {} + && find /srv/site -type f -exec chmod 0644 {} + \
     && chown -R root:root /srv/site /etc/nginx/nginx.conf && nginx -t
 USER 65532:65532

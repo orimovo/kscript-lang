@@ -232,3 +232,23 @@ Keep the published GNU/Linux installers. The [static build experiment](benchmark
 The security review caught a false local binding being compiled as a true flag. The [language](tests/language.rs) and [LSP](tests/lsp.rs) regressions cover the binding and rename, and the HTTP suite exercises a denied private route on the VM and standalone. The [service](src/service.rs) test covers a stalled provider and fresh channel without replay. Authenticated notebook tests now replace and restore the identity store while retaining application data. Keep the compiler and library CI pins paired when changing reviewed contract digests. Signing requires an independently pinned tool.
 
 **17 December · F11 query SQL on hover.** Decision A (library templates, `export const <verb>Sql: string = 'WHERE {match}'`) is prototyped in the [LSP](src/lsp/sql.rs). ⚠️ Under `lsp` only, the compiler now records `->verb` calls resolved to an imported `self` export, so hover and definition reach them. F8 owner: `{match}` reads named arguments that are not declared parameters, so `...match: Self` needs no change here. `.field` shorthand already prints as a word. Open: `kscript/orm` templates after F8, table from the F7 model. Owner: F11.
+## 17 December · F18 docs deploy security review
+
+Independent reviewer (separate agent, static review plus the offline tests). It found no way to widen grants or inject ssh options. Everything below was fixed unless noted.
+
+| Sev | Finding | Result |
+| --- | --- | --- |
+| high | Destination variables print in Actions step headers | ✅ The four destination values may be environment secrets (masked), read as `secrets.X \|\| vars.X`. Use secrets in a public repo. Documented in site/README.md |
+| med | Tag push runs the tagged workflow with the environment's secrets | ❌ Needs the user: restrict `docs-staging` and `docs-production` to `main` and protected tags, add a tag ruleset, disable self-review, keep these secrets at environment scope |
+| med | Root-owned SSH key unreadable by the deploy, and left on disk | ✅ Owned by the runner user, removed in an `if: always()` step |
+| med | Login and push happened before the settings were validated | ✅ `tools/docs_deploy.py preflight` runs first. Test: `test_preflight_fails_closed_before_anything_is_built_or_pushed` |
+| med | Smoke test could pass against an old deployment | ✅ The image serves `/build-id.txt` (commit). The smoke test compares it |
+| med | Earlier releases could drop silently when the previous artifact was missing | ✅ With an earlier successful run, a failed download or restore fails the build. The first ever run has nothing to restore |
+| low | A ssh timeout printed a traceback with the host | ✅ Reported as `KS_DOCS_SSH` (libraries) |
+| low | `docker logout` skipped on a failed push | ✅ Runs from an exit trap |
+| low | `main` and tag runs deploy at once | ✅ Per-environment concurrency group, never cancelled |
+| low | Redirects built from the Host header | ✅ `absolute_redirect off` |
+| low | `apk add curl` unpinned. The checked executable is run from its path, not a private copy | ⚠️ Open, low. Pin curl or use busybox `wget` in the receiver check. Run from a private copy |
+| info | No Permissions-Policy, HSTS (belongs on the TLS proxy) or timeouts | Open |
+
+Not verified: the real-CLI denied-grant checks (needs a catalogue with kscript/docs-site, run locally and pass), the Docker build and read-only run, GitHub environment rules, the base-image digest (read from Docker Hub metadata, not pulled).
