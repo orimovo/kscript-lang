@@ -697,10 +697,14 @@ impl<'a> Context<'a> {
     // A method of the type itself, else of an interface it composes. The
     // function is compiled in its own module, so `this` has that interface's
     // type and its names resolve there.
-    fn method_of(&self, id: usize, name: &str) -> Option<(usize, usize)> {
+    fn method_of(&self, caller: usize, id: usize, name: &str) -> Option<(usize, usize)> {
         let traits = self.traits(id, (0, 0)).unwrap_or_default();
         std::iter::once(id).chain(traits).find_map(|id| {
             let module = self.owner_of(id);
+            // Only the caller's own module and its direct imports.
+            if module != caller && !self.modules[caller].imports.values().any(|&m| m == module) {
+                return None;
+            }
             let key = format!("#{}.{name}", self.declarations[id].name);
             Some((module, *self.names[module].get(key.as_str())?))
         })
@@ -2287,6 +2291,7 @@ impl Compiler<'_, '_> {
                 let t = self.expr(v)?;
                 let model = self.model.take();
                 let base = self.cx.underlying(&t);
+                let mut foreign = None;
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
                         self.check_access(owner, signature, self.at)?;
@@ -2316,8 +2321,17 @@ impl Compiler<'_, '_> {
                         }
                         return Ok(result);
                     }
-                    if let Some((owner, method)) = self.cx.method_of(id, name) {
-                        return self.bind_call(owner, method, args, Some((&t, v)));
+                    if let Some((owner, method)) = self.cx.method_of(self.module, id, name) {
+                        if owner == self.module {
+                            return self.bind_call(owner, method, args, Some((&t, v)));
+                        }
+                        // A method of an imported type is the type's own
+                        // behaviour, so it follows the type's visibility, but
+                        // the call still needs the callee's host delegations.
+                        // Imported extensions and built-ins keep priority.
+                        #[cfg(feature = "host")]
+                        self.cx.check_grants(self.module, owner, self.at)?;
+                        foreign = Some((owner, method));
                     }
                 }
                 let imports = self.cx.modules[self.module].imports.iter();
@@ -2364,6 +2378,12 @@ impl Compiler<'_, '_> {
                     && matches!(receiver(&base), "list" | "any")
                 {
                     return self.callback_method(&t, name, args);
+                }
+                if let Some((owner, method)) = foreign
+                    && !crate::domain::methods()
+                        .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name)
+                {
+                    return self.bind_call(owner, method, args, Some((&t, v)));
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {

@@ -858,7 +858,7 @@ mod protocol {
         );
         assert_eq!(
             client.request("textDocument/typeDefinition", point(uri, 3, 12))["range"],
-            span(0, 10, 14)
+            span(0, 5, 9)
         );
         assert_eq!(
             client.request("textDocument/hover", point(uri, 2, 41))["contents"]["value"],

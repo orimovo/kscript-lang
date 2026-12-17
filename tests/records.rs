@@ -250,3 +250,36 @@ fn completion_offers_methods_from_composed_interfaces() {
         assert!(items.contains(&method), "{method} in {items:?}");
     }
 }
+
+#[test]
+fn methods_of_imported_types_respect_imports_and_builtins() {
+    // A method of an imported type works through a direct import.
+    let script = Script::new(
+        "import \"./shapes.kscript\" as shapes\nlet s: shapes.Shape = {side: 3}\necho s->area()",
+    );
+    script.write(
+        "shapes.kscript",
+        "export interface Shape { side: int\nfn area() => this.side * this.side }",
+    );
+    assert_eq!(script.invoke("run", &[], 0)["output"], "9");
+    // A built-in operation keeps priority over an imported type's method.
+    let script = Script::new(
+        "import \"./shapes.kscript\" as shapes\nlet s: shapes.Shape = {side: 3}\necho s->keys()",
+    );
+    script.write(
+        "shapes.kscript",
+        "export interface Shape { side: int\nfn keys() => 0 }",
+    );
+    assert_eq!(script.invoke("run", &[], 0)["output"], "[side]");
+    // A type from a module the caller does not import cannot be called into.
+    let script = Script::new("import \"./mid.kscript\" as mid\nlet s = mid.make()\necho s->area()");
+    script.write(
+        "mid.kscript",
+        "import \"./shapes.kscript\" as shapes\nexport fn make(): shapes.Shape => {side: 2}",
+    );
+    script.write(
+        "shapes.kscript",
+        "export interface Shape { side: int\nfn area() => this.side * this.side }",
+    );
+    assert_eq!(script.invoke("check", &[], 3)["code"], "KS_METHOD");
+}
