@@ -180,7 +180,7 @@ fn examples_run_in_kscript_test_and_report_failures() {
     assert!(out["result"]["cases"][0]["diagnostic"]["code"].is_string());
 }
 
-#[cfg(feature = "testing")]
+#[cfg(all(feature = "testing", unix))]
 #[test]
 fn examples_never_write_beside_the_source_even_when_it_is_read_only() {
     use std::os::unix::fs::PermissionsExt;

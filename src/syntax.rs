@@ -3193,7 +3193,7 @@ mod tests {
         let lines: Vec<&str> = once.lines().collect();
         assert!(lines.iter().any(|l| l.starts_with("@deprecated(use:")));
         assert!(lines.iter().any(|l| l.starts_with("export fn inc")));
-        assert!(lines.iter().any(|l| *l == "    @deprecated"));
+        assert!(lines.contains(&"    @deprecated"));
     }
 
     #[test]
