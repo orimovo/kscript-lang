@@ -257,3 +257,17 @@ Independent reviewer, executed hostile projects plus static reading. No host acc
 
 ## 17 December · docs translation step (`tools/docs_translate.py`), independent review done
 Findings S1–S13 fixed with a regression each in `tools/test_docs_translate.py` (S1 unterminated tag injection, S2 redirect, S3 key in traceback, S4 nesting, S5 text quotes, S6 length, S7 worst-case cap, S9 state, S10 symlink, S11 dry-run writes, S12 literal placeholders, S13 deadline, S14 uploaded files deleted). Open: S8 (state is per-run, so a piece the model always fails is paid twice again each release; the denylist belongs in the release hook). Original scope: secret handling (`OPENAI_API_KEY`), content sent (docs text only), prompt injection from docs text, validation of model output, atomic writes, spend controls. Findings go here before merge.
+
+## 17 December · named environment values in command plans (security review)
+Independent review of `src/command_env.rs` and `execute`. Static plus a scratch crate running `expand`; the full `kscript deploy --exec` path is covered by `tests/commands.rs::named_values_*`.
+
+| Finding | Severity | Resolution |
+| --- | --- | --- |
+| F1 a granted name can be sent anywhere the executable reaches | Medium, design | Plan must declare names in `values` (`declares`), `--plan` shows `passEnv`, docs say use a dedicated variable. Residual: the grant is per name, not per position |
+| F2 no list of needed names | Medium | `passEnv` in the plan output |
+| F3 a `file` secret survives a kill (`panic = "abort"`, signals) | Medium | Next run sweeps our `kscript-<pid>-<hex>` folders older than 10 minutes. Residual: up to 10 minutes on disk after a kill |
+| F4 unbounded expansion | Low | 1 MiB cap, unit test |
+| F5 values in argv visible via `ps` | Low | Documented: secrets go in `file` or `input` |
+| F6 file written before later checks | Low | Open, removed by Drop. Final newline documented |
+| F7 no literal marker | Low | Documented |
+| F8 `required` and marker overlap | Info | Refused with `KS_GRANT` |

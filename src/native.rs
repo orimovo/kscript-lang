@@ -773,7 +773,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
             string(k)
         ),
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
-        Parse(k) => format!("runtime::parse(s.pop()?,{},&s.rules)", string(k)),
+        Parse(k) => format!("runtime::parse_op(s.pop()?,{},&s.rules)?", string(k)),
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("s.pop()?.coerce({})?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
