@@ -66,7 +66,6 @@ fn serve(url: string, values: map): string {
         get("/maybe", maybe)
         get("/books/:book", book)
         get("/edit/:note", edit)->can(owns)
-        get("/byid/:id", byId)->can(ownsNote)
     }
 }
 echo serve("/notes/:note", {note: "7"})
@@ -80,14 +79,12 @@ echo serve("/books/:book", {book: "8"})
 echo serve("/edit/:note", {note: "7"})
 echo serve("/edit/:note", {note: "8"})
 echo serve("/edit/:note", {note: "5"})
-echo serve("/byid/:id", {id: "8", note: "7"})
 echo serve("/nope", {note: "7"})"#;
 
 // `reject` reads its state, so a guard's rejection must pass the live scope.
 const EXPECTED: &str = "show ann\nreject note at /notes/:note\nreject note at /notes/:note\nfail Unavailable\n\
 maybe -\nmaybe bob\nreject note at /maybe\nbook 8\nedit ann\ndenied 403\n\
-reject note at /edit/:note\n\
-reject note at /byid/:id\nmiss";
+reject note at /edit/:note\nmiss";
 
 struct Project(PathBuf);
 
@@ -192,6 +189,13 @@ fn model_parameters_need_a_bind_hook_and_a_reachable_model() {
         )
     };
     let good = app("fn show(ctx: string, note: Note): string => ctx");
+    // A guard reads the path only, so a guard model with no segment is
+    // refused rather than filled from the query (`?note=`).
+    p.reject(
+        "import './orm.kscript' as model\nimport './routes.kscript' as routes\nmodel Note(table: \"notes\") { id: int, owner: string }\nfn owns(ctx: string, note: Note): bool => true\nfn byId(ctx: string, id: int): string => ctx\necho routes('/a', {}) { get('/byid/:id', byId)->can(owns) }",
+        "KS_ROUTE_PARAM",
+        "owns",
+    );
     // A model library without the hook cannot bind.
     p.put("orm.kscript", &ORM.replace("export fn bind(", "fn bind("));
     p.reject(&good, "KS_TYPE", "show");
