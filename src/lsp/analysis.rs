@@ -219,7 +219,11 @@ impl<'a> Analysis<'a> {
             this.contracts = contracts;
             // `model Book { … }` also declares the type `Book`.
             let typed = |alias: &str| this.contracts.get(alias).is_some_and(|c| c.typed);
-            for (_, stmts) in crate::modules::block_types(&tree, typed) {
+            let declared: Vec<_> = tree
+                .iter()
+                .filter_map(|stmt| crate::modules::block_type(stmt, &typed))
+                .collect();
+            for stmts in declared {
                 this.declarations(&stmts);
             }
         }
