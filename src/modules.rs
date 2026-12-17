@@ -1822,6 +1822,20 @@ fn link_block_types(graph: &mut [Module]) {
 /// method also becomes the exported module function `Book.update`, a name no
 /// source can spell, which `->can(update)` and `Book.update` resolve. The
 /// library receives only the member names.
+/// Whether the library names `method` with a `requiredX` or `optionalX` hook.
+#[cfg(feature = "host")]
+fn named_method(hooks: &[String], method: &str) -> bool {
+    // The same rule as the compiler's hook names: a lower camelCase method.
+    let mut chars = method.chars();
+    let Some(first) = chars.next().filter(char::is_ascii_lowercase) else {
+        return false;
+    };
+    let rest = format!("{}{}", first.to_ascii_uppercase(), chars.as_str());
+    ["required", "optional"]
+        .iter()
+        .any(|prefix| hooks.contains(&format!("{prefix}{rest}")))
+}
+
 #[cfg(feature = "host")]
 fn member_hook(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| {
@@ -1833,27 +1847,55 @@ fn member_hook(stmts: &[Stmt]) -> bool {
 #[cfg(feature = "host")]
 fn link_policies(graph: &mut [Module]) {
     let open: Vec<bool> = graph.iter().map(|m| member_hook(&m.stmts)).collect();
+    // The names each library exports as functions.
+    let hooks: Vec<Vec<String>> = graph
+        .iter()
+        .map(|m| {
+            m.stmts
+                .iter()
+                .filter_map(|s| match &s.kind {
+                    S::Fn(f) if f.export => Some(f.name.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
     for module in graph {
         let imports = &module.imports;
         let mut lifted = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
             // The block names a model, so it binds nothing of its own.
+            // A block with a method the library names is a classic block and
+            // keeps its binding.
             if let S::Bind {
                 mode, name, value, ..
             } = &stmt.kind
                 && mode == "let"
-                && let E::Scope(target, args, _) = &value.kind
+                && let E::Scope(target, args, kids) = &value.kind
                 && let E::Name(alias) = &target.kind
                 && args.first().and_then(syntax::Arg::implicit_name) == Some(name)
                 && imports.get(alias).is_some_and(|&owner| open[owner])
+                && !kids
+                    .iter()
+                    .any(|k| k.method.is_some() && named_method(&hooks[imports[alias]], &k.name))
             {
                 stmt.kind = S::Expr(value.clone());
             }
-            let S::Expr(syntax::Expr {
-                kind: E::Scope(target, args, children),
-                ..
-            }) = &stmt.kind
-            else {
+            // A classic block keeps its binding, and its other methods and
+            // `strict` still lift.
+            let scope = match &stmt.kind {
+                S::Expr(e) => e,
+                S::Bind {
+                    mode, name, value, ..
+                } if mode == "let"
+                    && matches!(&value.kind, E::Scope(_, a, _)
+                        if a.first().and_then(syntax::Arg::implicit_name) == Some(name)) =>
+                {
+                    value
+                }
+                _ => continue,
+            };
+            let E::Scope(target, args, children) = &scope.kind else {
                 continue;
             };
             let E::Name(alias) = &target.kind else {
@@ -1901,8 +1943,12 @@ fn link_policies(graph: &mut [Module]) {
                     },
                 ));
             }
+            let library = &hooks[imports[alias]];
             for child in children {
-                if let Some(method) = &child.method {
+                // A method the library names stays a block method.
+                if let Some(method) = &child.method
+                    && !named_method(library, &child.name)
+                {
                     let mut f = (**method).clone();
                     f.name = format!("{name}.{}", child.name);
                     f.export = true;
