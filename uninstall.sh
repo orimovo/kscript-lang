@@ -67,7 +67,8 @@ uninstall_kscript() (
     if [ -e "$bin" ] && [ ! -d "$bin" ]; then fail "Invalid directory $bin"; fi
 
     marker=$bin/.kscript-install
-    set -- "$bin/kscript" "$bin/kscript-fmt" "$bin/kscript-libraries-v1.json" "$bin/kscript-ide.vsix"
+    set -- "$bin/kscript" "$bin/kscript-fmt" "$bin/kscript-libraries-v1.json" "$bin/kscript-ide.vsix" \
+        "$bin/kscript-registry-v1.json" "$bin/kscript-registry-v1.sig"
     for file in "$marker" "$@"; do
         if [ -e "$file" ] || [ -L "$file" ]; then
             regular "$file" || fail "Refusing linked or invalid file $file"

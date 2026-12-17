@@ -181,6 +181,11 @@ try {
         Get-KScriptAsset SHA256SUMS 65536
         Get-VerifiedAsset kscript-libraries-v1.json 4194304
         Get-VerifiedAsset kscript-ide.vsix 131072
+        # A signed catalogue lists its index and signature. The CLI verifies them.
+        if (Select-String -LiteralPath (Join-Path $temp 'SHA256SUMS') -Pattern '  kscript-registry-v1\.json$' -Quiet) {
+            Get-VerifiedAsset kscript-registry-v1.json 16384
+            Get-VerifiedAsset kscript-registry-v1.sig 64
+        }
         $options += @('--catalog', (Join-Path $temp 'kscript-libraries-v1.json'),
                       '--editor', (Join-Path $temp 'kscript-ide.vsix'))
         if ($Developer) { $options += '--developer' }
