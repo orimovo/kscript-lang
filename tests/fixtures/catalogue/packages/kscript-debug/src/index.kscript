@@ -1,0 +1,26 @@
+// Test fixture: Debug Adapter Protocol envelopes written from the DAP spec.
+// It is not the kscript-libraries package.
+fn body(command: string, data: any): map {
+    let bodies = {
+        initialize: fn() => {supportsConfigurationDoneRequest: true},
+        threads: fn() => {threads: [{id: 1, name: "KScript VM"}]},
+        setBreakpoints: fn() => {breakpoints: data},
+        stackTrace: fn() => {stackFrames: data.frames, totalFrames: data.total},
+        scopes: fn() => {scopes: [{name: "Locals", presentationHint: "locals", variablesReference: data, expensive: false}]},
+        variables: fn() => {variables: data},
+        continue: fn() => {allThreadsContinued: true},
+        stopped: fn() => {reason: data, threadId: 1, allThreadsStopped: true},
+        exited: fn() => {exitCode: data},
+        output: fn() => {category: data.category, output: data.text}
+    }
+    let make = bodies->get(command)
+    return make == null ? {} : make()
+}
+
+export fn reply(seq: int, request: int?, command: string, data: any, failure: string?): map {
+    if request == null {
+        return {seq: seq, type: "event", event: command, body: body(command, data)}
+    }
+    let base = {seq: seq, type: "response", request_seq: request, command: command, success: failure == null}
+    return failure == null ? base->set("body", body(command, data)) : base->set("message", failure)
+}

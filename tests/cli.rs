@@ -1,3 +1,4 @@
+mod support;
 use serde_json::Value;
 use std::{env, fs, process::Command};
 
@@ -46,6 +47,7 @@ fn installed_command_preserves_plain_output_and_uses_its_own_global_root() {
 #[cfg(feature = "host")]
 #[test]
 fn web_starter_is_offline_locked_and_refuses_replacement() {
+    support::needs_released_catalogue!();
     // macOS may expose its private temporary directory through /var.
     // Resolve the test harness root while keeping the starter's refusal
     // of linked destination directories intact.
@@ -80,6 +82,7 @@ fn web_starter_is_offline_locked_and_refuses_replacement() {
 #[cfg(feature = "host")]
 #[test]
 fn serve_checks_locks_and_grants_before_listening() {
+    support::needs_released_catalogue!();
     let root = env::temp_dir()
         .canonicalize()
         .unwrap()

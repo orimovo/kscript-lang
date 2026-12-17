@@ -123,6 +123,10 @@ impl Encoder {
                 self.text(key)?;
                 self.text(value)?;
             }
+            self.usize(rule.optional.len())?;
+            for key in &rule.optional {
+                self.text(key)?;
+            }
             self.text(&rule.name)?;
         }
         (self.0.len() <= LIMIT).then_some(self.0)

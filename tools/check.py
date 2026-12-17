@@ -62,18 +62,24 @@ def check_suggestions(body):
         raise ValueError("Stale suggestion count")
 
 
-def check_catalogue_pins(workflows):
-    """Release installers must contain the exact library snapshot exercised by CI."""
-    action = "orimovo/kscript-libraries/.github/actions/catalog@"
-    pins = set()
-    for name in ("ci.yml", "release.yml"):
-        text = (workflows / name).read_text(encoding="utf-8")
-        refs = re.findall(r"^ *- +uses: +" + re.escape(action) + r"([^\s]+)", text, re.M)
-        if len(refs) != 1 or not re.fullmatch("[0-9a-f]{40}", refs[0]):
-            raise ValueError(f"{name} needs one immutable library catalogue pin")
-        pins.add(refs[0])
-    if len(pins) != 1:
-        raise ValueError("CI and release library catalogue pins differ")
+def check_catalogue_pins(workflows, pin=ROOT / "catalogue.json"):
+    """Workflows select the catalogue by catalogue.json's tag and digest only.
+
+    No commit pin and no kscript-libraries action. Only the compatibility
+    job checks out the libraries' main branch, never a commit.
+    """
+    import catalogue
+    catalogue.load_pin(pin)
+    for path in sorted(workflows.glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        if "kscript-libraries/.github/actions/" in text:
+            raise ValueError(f"{path.name} uses a kscript-libraries action")
+        refs = re.findall(r"repository: *orimovo/kscript-libraries\s+ref: *([^\s]+)", text)
+        if any(ref != "main" for ref in refs) or (refs and path.name != "compatibility.yml"):
+            raise ValueError(f"{path.name} checks out kscript-libraries outside the compatibility job")
+    for name in ("ci.yml", "release.yml", "docs.yml"):
+        if "tools/catalogue.py" not in (workflows / name).read_text(encoding="utf-8"):
+            raise ValueError(f"{name} must fetch the catalogue named by catalogue.json")
 
 
 def check_reference(binary):

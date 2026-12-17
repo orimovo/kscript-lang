@@ -1,5 +1,6 @@
 #![cfg(feature = "host")]
 
+mod support;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -45,6 +46,7 @@ fn check(mut stream: TcpStream, body: &str) {
 
 #[test]
 fn two_workers_share_one_listener_and_isolate_requests_on_both_backends() {
+    support::needs_released_catalogue!();
     let cli = env!("CARGO_BIN_EXE_kscript");
     let root = std::env::temp_dir()
         .canonicalize()

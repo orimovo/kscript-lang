@@ -29,6 +29,9 @@ const FORMATTER: &str = if cfg!(windows) {
 };
 const CATALOG: &str = "kscript-libraries-v1.json";
 const EXTENSION: &str = "kscript-ide.vsix";
+// A signed catalogue release adds its index and signature beside it.
+const INDEX: &str = "kscript-registry-v1.json";
+const SIGNATURE: &str = "kscript-registry-v1.sig";
 const MARKER: &str = ".kscript-install";
 const PRODUCTION: bool = cfg!(production);
 
@@ -64,7 +67,7 @@ fn check_destination(bin: &Path) -> Result<bool> {
         let name = entry.file_name();
         if linked(&meta)
             || !meta.is_file()
-            || ![MARKER, CLI, FORMATTER, EXTENSION, CATALOG]
+            || ![MARKER, CLI, FORMATTER, EXTENSION, CATALOG, INDEX, SIGNATURE]
                 .iter()
                 .any(|n| name == *n)
         {
@@ -170,7 +173,37 @@ fn expected_profile(context: &str) -> bool {
         && tools.contains(&format!(r#""kscript/mcp":{{"linked":{dev}}}"#))
 }
 
-fn verify(stage: &Path) -> Result<()> {
+/// The signed `catalog/RUN.ATTEMPT` tag from an index the CLI verified.
+/// The signer writes compact JSON with one `"tag"` member.
+fn catalogue_tag(index: &str) -> Option<(u64, u64)> {
+    let tag = index.split_once(r#""tag":"catalog/"#)?.1.split_once('"')?.0;
+    let (run, attempt) = tag.split_once('.')?;
+    let pair: (u64, u64) = (run.parse().ok()?, attempt.parse().ok()?);
+    (pair.0 > 0 && pair.1 > 0 && format!("{}.{}", pair.0, pair.1) == tag).then_some(pair)
+}
+
+/// Refuse a lower signed tag than the installed one, or an unsigned
+/// catalogue in place of a signed one. The same tag may be reinstalled.
+fn check_rollback(bin: &Path, verified: Option<&str>) -> Result<()> {
+    let installed = match fs::read_to_string(bin.join(INDEX)) {
+        Ok(text) => Some(catalogue_tag(&text).ok_or("Invalid installed catalogue index")?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let staged = match verified {
+        Some(tag) => Some(
+            catalogue_tag(&format!(r#""tag":"{tag}""#)).ok_or("Unexpected catalogue tag")?,
+        ),
+        None => None,
+    };
+    match (installed, staged) {
+        (Some(old), Some(new)) if new < old => Err("Refusing an older library catalogue".into()),
+        (Some(_), None) => Err("Refusing an unsigned library catalogue".into()),
+        _ => Ok(()),
+    }
+}
+
+fn verify(stage: &Path) -> Result<Option<String>> {
     if probe(stage, CLI, "--version", "prod")?.trim() != format!("kscript {VERSION}") {
         return Err("Unexpected KScript version".into());
     }
@@ -191,9 +224,12 @@ fn verify(stage: &Path) -> Result<()> {
         return Err("Unexpected KScript formatter result".into());
     }
     #[cfg(not(production))]
-    probe(stage, CLI, "--verify-libraries", "dev")?;
+    let tag = probe(stage, CLI, "--verify-libraries", "dev")?;
+    #[cfg(production)]
+    let tag = String::new();
     fs::remove_file(stage.join(sample))?;
-    Ok(())
+    let tag = tag.trim();
+    Ok((!tag.is_empty()).then(|| tag.to_owned()))
 }
 
 fn replace(bin: &Path, stage: &Path) -> Result<()> {
@@ -346,7 +382,24 @@ fn install_with(
     if let Some((catalog, editor)) = assets {
         copy_asset(&catalog, &stage.join(CATALOG), 4 * 1024 * 1024)?;
         copy_asset(&editor, &stage.join(EXTENSION), 131072)?;
+        // The signed index and signature travel together beside the catalogue.
+        let index = catalog.with_file_name(INDEX);
+        let signature = catalog.with_file_name(SIGNATURE);
+        match (index.symlink_metadata(), signature.symlink_metadata()) {
+            (Ok(_), Ok(_)) => {
+                copy_asset(&index, &stage.join(INDEX), 16384)?;
+                copy_asset(&signature, &stage.join(SIGNATURE), 64)?;
+            }
+            (Err(a), Err(b))
+                if a.kind() == io::ErrorKind::NotFound && b.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err("Catalogue index and signature must be provided together".into()),
+        }
     } else {
+        #[cfg(signed_catalogue)]
+        {
+            fs::write(stage.join(INDEX), include_bytes!(env!("KSCRIPT_RELEASE_INDEX")))?;
+            fs::write(stage.join(SIGNATURE), include_bytes!(env!("KSCRIPT_RELEASE_SIGNATURE")))?;
+        }
         fs::write(
             stage.join(CATALOG),
             include_bytes!(env!("KSCRIPT_RELEASE_CATALOG")),
@@ -356,7 +409,18 @@ fn install_with(
             include_bytes!(env!("KSCRIPT_IDE_VSIX")),
         )?;
     }
-    verify(&stage)?;
+    let tag = verify(&stage)?;
+    check_rollback(&bin, tag.as_deref())?;
+    // Keep an index only when the staged CLI verified it. An unverified one
+    // must never become the next install's rollback baseline.
+    if tag.is_none() {
+        for name in [INDEX, SIGNATURE] {
+            match fs::remove_file(stage.join(name)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+    }
     fs::write(stage.join(MARKER), format!("{VERSION}\n"))?;
     #[cfg(windows)]
     if upgrade_from.is_some() {
@@ -618,6 +682,29 @@ mod tests {
         drop(work);
         assert!(previous.is_dir());
         assert!(!root.0.join("bin").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn signed_catalogue_tags_never_move_backwards() -> Result<()> {
+        let root = Root::new();
+        let index = |tag: &str| format!(r#"{{"schemaVersion":1,"registry":"r","channel":"stable","tag":"{tag}","sha256":{{}}}}"#);
+        assert_eq!(catalogue_tag(&index("catalog/45.1")), Some((45, 1)));
+        for bad in ["catalog/045.1", "catalog/0.1", "catalog/4", "catalog/4.1x"] {
+            assert_eq!(catalogue_tag(&index(bad)), None, "{bad}");
+        }
+        // Nothing installed: any verified or unsigned catalogue is accepted.
+        check_rollback(&root.0, None)?;
+        check_rollback(&root.0, Some("catalog/45.1"))?;
+        fs::write(root.0.join(INDEX), index("catalog/45.1"))?;
+        check_rollback(&root.0, Some("catalog/45.1"))?;
+        check_rollback(&root.0, Some("catalog/45.2"))?;
+        check_rollback(&root.0, Some("catalog/46.1"))?;
+        assert!(check_rollback(&root.0, Some("catalog/44.9")).is_err());
+        assert!(check_rollback(&root.0, Some("catalog/45.0")).is_err());
+        assert!(check_rollback(&root.0, None).is_err());
+        fs::write(root.0.join(INDEX), "{}")?;
+        assert!(check_rollback(&root.0, Some("catalog/46.1")).is_err());
         Ok(())
     }
 

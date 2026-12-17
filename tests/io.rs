@@ -58,6 +58,7 @@ impl Drop for Project {
 
 #[test]
 fn raw_effects_reject_an_application_and_a_changed_adapter() {
+    support::needs_released_catalogue!();
     let project = Project::new();
     if !cfg!(feature = "host") {
         project.error("KS_CALL");
@@ -74,6 +75,7 @@ fn raw_effects_reject_an_application_and_a_changed_adapter() {
 #[cfg(feature = "host")]
 #[test]
 fn a_dependency_cannot_call_the_approved_adapter() {
+    support::needs_released_catalogue!();
     let project = Project::new();
     fs::create_dir(project.0.join("wrapper")).unwrap();
     fs::rename(project.0.join("io"), project.0.join("wrapper/io")).unwrap();
@@ -102,6 +104,7 @@ echo wrapper.inspect()"#,
 #[cfg(feature = "host")]
 #[test]
 fn vm_and_standalone_require_explicit_roots_and_create_once() {
+    support::needs_released_catalogue!();
     let project = Project::new();
     let app = project
         .0
@@ -182,6 +185,7 @@ fn vm_and_standalone_require_explicit_roots_and_create_once() {
 #[cfg(feature = "host")]
 #[test]
 fn vm_and_standalone_serve_each_connection_with_a_fresh_handler() {
+    support::needs_released_catalogue!();
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{Shutdown, SocketAddr, TcpStream},

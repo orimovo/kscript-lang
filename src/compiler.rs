@@ -312,6 +312,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         numbers: vec![],
         variants: vec![],
         fields: BTreeMap::new(),
+        optional: decl.optional.iter().cloned().collect(),
         name: decl.name.clone(),
     };
     for (i, (key, kind)) in decl.members.iter().enumerate() {
@@ -319,7 +320,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             rule.variants.push(key.clone());
         } else {
             let at = decl.spans.get(i).copied().unwrap_or(at);
-            let field = cx.checked_type(owner, kind, at)?;
+            let mut field = cx.checked_type(owner, kind, at)?;
+            // An optional field reads as `null` when absent, so its type is nullable.
+            if rule.optional.contains(key) && !field.ends_with('?') {
+                field.push('?');
+            }
             rule.fields.insert(key.clone(), field);
         }
     }
@@ -1002,6 +1007,9 @@ fn compile_with_root(
                             .map(|(k, v)| (k, v))
                             .collect::<BTreeMap<_, _>>()
                     );
+                    if !decl.optional.is_empty() {
+                        descriptor["optional"] = json!(decl.optional);
+                    }
                 }
                 _ => {
                     descriptor["kind"] = json!("type");
@@ -1738,17 +1746,19 @@ impl Compiler<'_, '_> {
                 self.expr(item)?;
             }
         }
-        if let Some(id) = interface
-            && let Some(missing) = self.cx.program.rules[id]
+        if let Some(id) = interface {
+            let rule = &self.cx.program.rules[id];
+            if let Some(missing) = rule
                 .fields
                 .keys()
-                .find(|k| !keys.contains(*k))
-        {
-            return Err(err(
-                "KS_FIELD",
-                self.at,
-                &format!("Missing required field {missing}"),
-            ));
+                .find(|k| !keys.contains(*k) && !rule.optional.contains(*k))
+            {
+                return Err(err(
+                    "KS_FIELD",
+                    self.at,
+                    &format!("Missing required field {missing}"),
+                ));
+            }
         }
         self.emit(Op::Map(items.len()));
         Ok(())
@@ -1821,6 +1831,11 @@ impl Compiler<'_, '_> {
     }
     // A declared record or class field named `length` is read as a key,
     // since `.length` on a map value is its entry count.
+    /// Whether `name` is an optional field of the interface `kind`.
+    fn optional_field(&self, kind: &str, name: &str) -> bool {
+        rule_id(kind).is_some_and(|id| self.cx.program.rules[id].optional.contains(name))
+    }
+
     fn declared_length(&self, name: &str, kind: &str) -> bool {
         name == "length"
             && rule_id(kind).is_some_and(|id| {
@@ -2080,6 +2095,9 @@ impl Compiler<'_, '_> {
                         self.emit(Op::Load(binding.slot));
                         self.emit(Op::String(key));
                         self.emit(Op::Index);
+                    } else if self.optional_field(&binding.kind, name) {
+                        self.emit(Op::Load(binding.slot));
+                        self.emit(Op::OptionalField(key));
                     } else {
                         self.emit(Op::LocalField(binding.slot, key, *optional));
                     }
@@ -2089,6 +2107,8 @@ impl Compiler<'_, '_> {
                     if !*optional && self.declared_length(name, &t) {
                         self.emit(Op::String(key));
                         self.emit(Op::Index);
+                    } else if self.optional_field(&t, name) {
+                        self.emit(Op::OptionalField(key));
                     } else {
                         self.emit(Op::Field(key, *optional));
                     }

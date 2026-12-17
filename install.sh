@@ -103,6 +103,11 @@ install_kscript() (
         download SHA256SUMS 65536
         verified kscript-libraries-v1.json 4194304
         verified kscript-ide.vsix 131072
+        # A signed catalogue lists its index and signature. The CLI verifies them.
+        if grep -q '  kscript-registry-v1.json$' "$temp/SHA256SUMS"; then
+            verified kscript-registry-v1.json 16384
+            verified kscript-registry-v1.sig 64
+        fi
         set -- --catalog "$temp/kscript-libraries-v1.json" --editor "$temp/kscript-ide.vsix"
         if [ -n "$developer" ]; then set -- "$@" --developer; fi
     fi
