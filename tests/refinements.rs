@@ -546,3 +546,48 @@ fn invalid_mapping_flags_are_compile_errors_with_spans() {
     }
     Script::new("type A with [handle] { lower }").invoke("check", &[], 3);
 }
+
+#[test]
+fn rule_keys_complete_inside_type_declarations_by_base() {
+    for (source, word, expected) in [
+        (
+            "type A with [string] {\n    ZZ",
+            "ZZ",
+            vec![
+                "min: ", "max: ", "oneOf: ", "not: ", "trim", "lower", "upper",
+            ],
+        ),
+        (
+            "type A with [int] { ZZ",
+            "ZZ",
+            vec!["min: ", "max: ", "oneOf: ", "not: "],
+        ),
+        (
+            "type A with [string] { trim, min: 3\n    lZZ",
+            "lZZ",
+            vec!["lower"],
+        ),
+        (
+            "type A with [string] { oneOf: [\"a\"]\n    nZZ",
+            "nZZ",
+            vec![],
+        ),
+        ("type A with [string] { min: ZZ", "ZZ", vec![]),
+    ] {
+        let start = source.rfind(word).unwrap();
+        let prefix = &word[..word.len() - 2];
+        let result =
+            Script::new(source).invoke("complete", &[&(start + prefix.len()).to_string()], 0);
+        let mut items: Vec<_> = result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        items.retain(|i| i.starts_with(prefix));
+        let mut want: Vec<_> = expected.iter().map(|s| s.to_string()).collect();
+        want.sort();
+        items.sort();
+        assert_eq!(items, want, "{source}");
+    }
+}
