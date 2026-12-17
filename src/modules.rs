@@ -1286,6 +1286,7 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
 /// result as an explicit function returning the imported builder's interface.
 pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     link_builders(graph)?;
+    link_block_types(graph);
     let results: Vec<_> = graph
         .iter()
         .map(|module| {
@@ -1325,6 +1326,111 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A top-level `alias Book(...) { id: int }` whose library has a typed
+/// `field` hook also declares `interface Book` and `enum Book.Field` in its
+/// module. Only names and type spellings are copied. The compiler checks
+/// the types and the library never sees them as code.
+fn link_block_types(graph: &mut [Module]) {
+    let typed = |owner: usize| {
+        graph[owner]
+            .stmts
+            .iter()
+            .any(|stmt| matches!(&stmt.kind, S::Fn(f) if f.typed_field()))
+    };
+    let found: Vec<_> = graph
+        .iter()
+        .enumerate()
+        .flat_map(|(index, module)| {
+            block_types(&module.stmts, |alias| {
+                module.imports.get(alias).is_some_and(|&owner| typed(owner))
+            })
+            .into_iter()
+            .map(move |(at, stmts)| (index, at, stmts))
+        })
+        .collect();
+    // Insert after the block so diagnostics keep the file of its part.
+    for (index, at, stmts) in found.into_iter().rev() {
+        let module = &mut graph[index];
+        module.stmts.splice(at..at, stmts);
+        for (first, _) in &mut module.part_starts {
+            if *first >= at {
+                *first += 2;
+            }
+        }
+    }
+}
+
+/// The interface and field enum each typed named block declares, with the
+/// statement index to insert them at. The editor shares this lowering.
+pub(crate) fn block_types(stmts: &[Stmt], typed: impl Fn(&str) -> bool) -> Vec<(usize, [Stmt; 2])> {
+    use syntax::{E, Refinement};
+    let mut found = vec![];
+    for (at, stmt) in stmts.iter().enumerate() {
+        let (export, name, value) = match &stmt.kind {
+            S::Bind {
+                mode, name, value, ..
+            } if mode == "let" => (false, name, value),
+            S::Fn(f) if f.export && f.params.is_empty() => match f.body.as_slice() {
+                [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] => (true, &f.name, value),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        let E::Scope(target, args, children) = &value.kind else {
+            continue;
+        };
+        let E::Name(alias) = &target.kind else {
+            continue;
+        };
+        if !name.starts_with(|c: char| c.is_ascii_uppercase())
+            || args.first().and_then(syntax::Arg::implicit_name) != Some(name)
+            || !typed(alias)
+        {
+            continue;
+        }
+        let mut members = vec![];
+        let mut spans = vec![];
+        for child in children {
+            if let Some((start, ty)) = &child.property
+                && !members.iter().any(|(key, _)| key == &child.name)
+            {
+                members.push((child.name.clone(), ty.clone()));
+                spans.push((*start, start + ty.len()));
+            }
+        }
+        if members.is_empty() {
+            continue;
+        }
+        let declare = |name: String, base: &str, members, spans| Stmt {
+            start: value.start,
+            end: value.end,
+            kind: S::Type(Refinement {
+                export,
+                members,
+                name,
+                base: base.into(),
+                min: None,
+                max: None,
+                one_of: false,
+                choices: vec![],
+                spans,
+            }),
+        };
+        let words = members
+            .iter()
+            .map(|(key, _)| (key.clone(), "string".into()));
+        let field = declare(format!("{name}.Field"), "enum", words.collect(), vec![]);
+        let record = declare(name.clone(), "interface", members, spans);
+        found.push((at + 1, [record, field]));
+    }
+    found
 }
 
 /// A top-level named block whose library has the builder contract

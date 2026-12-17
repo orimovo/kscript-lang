@@ -77,6 +77,8 @@ pub struct Refinement {
     pub max: Option<i64>,
     pub one_of: bool,
     pub choices: Vec<Expr>,
+    /// Member spans for a declaration a block lowered. Empty when parsed.
+    pub spans: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,7 +106,18 @@ impl Function {
             .first()
             .filter(|p| p.name == "name" && p.ty == "string" && p.group.is_none() && !p.optional)
     }
+
+    /// `field(self: S, name: string, type: FieldType)` makes a named block
+    /// declare a record type from its fields.
+    pub(crate) fn typed_field(&self) -> bool {
+        self.export
+            && self.name == "field"
+            && self.params.get(2).is_some_and(|p| p.ty == FIELD_TYPE)
+    }
 }
+
+/// The descriptor a typed `field` hook receives for each block field.
+pub const FIELD_TYPE: &str = "FieldType";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
@@ -748,6 +761,7 @@ impl<'a> Parser<'a> {
                 max: None,
                 one_of: false,
                 choices: vec![],
+                spans: vec![],
             }),
         });
         let body = vec![Stmt {
@@ -1251,6 +1265,7 @@ impl<'a> Parser<'a> {
                 max: None,
                 one_of: false,
                 choices: vec![],
+                spans: vec![],
             });
         }
         self.need("type")?;
@@ -1311,6 +1326,7 @@ impl<'a> Parser<'a> {
             max,
             one_of,
             choices: choices.unwrap_or_default(),
+            spans: vec![],
         })
     }
     fn integer_bound(&mut self) -> Result<i64> {
@@ -1338,7 +1354,11 @@ impl<'a> Parser<'a> {
         let mut ty = String::new();
         loop {
             ty += &self.name()?;
-            if self.text() == "." {
+            // `models.Book.Field` names a block-declared enum in an import.
+            for _ in 0..2 {
+                if self.text() != "." {
+                    break;
+                }
                 self.join();
                 ty.push('.');
                 ty += &self.name()?;
@@ -2028,6 +2048,16 @@ impl<'a> Parser<'a> {
                 let mut child = Child::new(self.name()?, start, self.end());
                 if typed && self.take(":") {
                     child.property = Some((self.peek().start, self.ty()?));
+                    // A typed field contract receives the default as data.
+                    if self.take("=") {
+                        let value = self.expr(0)?;
+                        child.args.push(Arg {
+                            label: Some("default".into()),
+                            start: value.start,
+                            end: value.end,
+                            value,
+                        });
+                    }
                 } else {
                     child.args = self.args(false)?;
                     while self.text() == "->" {
@@ -2751,6 +2781,7 @@ mod tests {
                 max: None,
                 one_of: false,
                 choices: vec![],
+                spans: vec![],
             })
         );
         let S::Type(user) = &nodes[1].kind else {

@@ -863,6 +863,34 @@ mod protocol {
     }
 
     #[test]
+    fn block_declared_types_hover_and_navigate_to_the_block() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let lib = "file:///folder/orm.kscript";
+        let main = "file:///folder/app.kscript";
+        let library = "export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Model { columns: map }\nexport fn block(name: string): Model => {columns: {}}\nexport fn field(self: Model, name: string, type: FieldType): Model => {columns: self.columns->set(name, type)}";
+        assert_eq!(c.open(lib, library), json!([]));
+        let source = "import './orm.kscript' as model\nmodel Book {\n    id: int,\n    title: string\n}\nfn show(book: Book): string => book.title\n";
+        assert_eq!(c.open(main, source)[0]["code"], "KS_IMPORT");
+        let p = point(main, 5, 15);
+        assert_eq!(
+            c.request("textDocument/definition", p.clone()),
+            json!({"uri":main,"range":span(1,6,10)})
+        );
+        assert!(
+            c.request("textDocument/hover", p)["contents"]["value"]
+                .as_str()
+                .is_some_and(|text| text.contains("model Book")),
+        );
+        assert_eq!(
+            c.request("textDocument/definition", point(main, 5, 37))["range"],
+            span(3, 4, 9)
+        );
+        c.finish();
+    }
+
+    #[test]
     fn navigation_uses_only_open_same_directory_exports_without_resolving_imports() {
         let Some(mut c) = Client::editor() else {
             return;

@@ -915,3 +915,141 @@ echo routes("root") {
     p.invoke("build", &["--out", "stale", "--locked"], "KS_LOCK_DRIFT");
     assert!(!p.0.join("stale").exists());
 }
+
+const ORM: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Model { table: string, columns: map }
+export fn block(name: string, table: string = ""): Model => {table: table == "" ? name : table, columns: {}}
+export fn field(self: Model, name: string, type: FieldType): Model {
+    if self.columns->has(name) => throw SchemaError "Duplicate column {name}"
+    return {table: self.table, columns: self.columns->set(name, type)}
+}
+"#;
+
+const BOOK: &str = r#"import "./orm.kscript" as model
+type Title with [string] { max: 20 }
+enum Shelf { top, bottom }
+model Book(table: "books") {
+    id: int,
+    owner: string?,
+    title: Title,
+    shelf: Shelf = Shelf.top,
+    days: int = 0
+}
+"#;
+
+#[test]
+fn a_typed_field_block_declares_a_record_type_and_a_field_enum() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    let columns = |name: &str| format!("echo Book.columns[\"{name}\"]\n");
+    let source = format!(
+        "{BOOK}fn label(book: Book): string => \"{{book.title}}:{{book.days}}\"
+fn column(c: Book.Field): string => c
+let b: Book = {{id: 1, owner: null, title: \"Dune\", shelf: Shelf.top, days: 3}}
+echo label(b)
+echo column(title) + \" \" + Book.Field.days
+echo Book.table
+{}{}{}{}",
+        columns("id"),
+        columns("owner"),
+        columns("title"),
+        columns("shelf"),
+    );
+    p.parity(
+        &source,
+        "Dune:3\ntitle days\nbooks\n{default: null, name: int, nullable: false, refinement: null}\n{default: null, name: string, nullable: true, refinement: null}\n{default: null, name: string, nullable: false, refinement: Title}\n{default: top, name: string, nullable: false, refinement: Shelf}",
+    );
+    let described = p.invoke("describe", &[], "");
+    let types = described["types"].as_array().unwrap();
+    let book = types.iter().find(|t| t["name"] == "Book").unwrap();
+    assert_eq!(book["kind"], "interface");
+    assert_eq!(
+        book["fields"],
+        json!({"id": "int", "owner": "string?", "title": "Title", "shelf": "Shelf", "days": "int"})
+    );
+    let field = types.iter().find(|t| t["name"] == "Book.Field").unwrap();
+    assert_eq!(
+        field["members"],
+        json!(["id", "owner", "title", "shelf", "days"])
+    );
+    for (source, expected) in [
+        ("let b: Bo▏", json!(["Book", "Book.Field"])),
+        (
+            "fn f(c: Book.Field): string => c\necho f(ti▏",
+            json!(["title"]),
+        ),
+    ] {
+        let source = source.replace("▏", "");
+        p.put("main.test.kscript", &format!("{BOOK}{source}"));
+        let answer = p.invoke("complete", &[&(BOOK.len() + source.len()).to_string()], "");
+        assert_eq!(answer["items"], expected, "{source}");
+    }
+}
+
+#[test]
+fn block_declared_type_errors_point_at_the_field() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    let header = "import './orm.kscript' as model\ntype Title with [string] { max: 3 }\n// é\n";
+    for (body, code, offending) in [
+        (
+            "model Book { id: int, title: Missing }",
+            "KS_TYPE",
+            "Missing",
+        ),
+        ("model Book { id: int, id: string }", "KS_DUPLICATE", "id"),
+        ("model Book { id: int = \"x\" }", "KS_TYPE", "\"x\""),
+        (
+            "model Book { title: Title = \"long\" }",
+            "KS_REFINEMENT",
+            "\"long\"",
+        ),
+        ("model Book { id: int = 1 + 2 }", "KS_CONST", "1 + 2"),
+        ("model Book { id: int = null }", "KS_CONST", "null"),
+        (
+            "model Book { id: int }\nlet b: Book = {id: \"x\"}",
+            "KS_TYPE",
+            "\"x\"",
+        ),
+        (
+            "model Book { id: int }\necho Book.Field.nope",
+            "KS_ENUM",
+            "nope",
+        ),
+        (
+            "model Book { id: int }\nfn f(c: Book.Field): string => c\necho f(nope)",
+            "KS_NAME",
+            "nope",
+        ),
+        (
+            "interface Book { id: int }\nmodel Book { id: int }",
+            "KS_DUPLICATE",
+            "model Book { id: int }",
+        ),
+    ] {
+        p.reject(&format!("{header}{body}"), code, offending);
+    }
+    // The old type-word contract still takes no default.
+    p.put("model.kscript", MODEL);
+    p.reject(
+        "import './model.kscript' as model\nmodel User { username: handle = 1, fn onLazyLoad() { return 'x' } }",
+        "KS_SIGNATURE",
+        "1",
+    );
+}
+
+#[test]
+fn lowercase_or_nested_typed_blocks_declare_no_type() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    p.parity(
+        "import './orm.kscript' as model\nmodel book { id: int? = null }\nfn make(): string {\n    model Inner { id: int }\n    return Inner.table\n}\necho book.columns[\"id\"]\necho make()",
+        "{default: null, name: int, nullable: true, refinement: null}\nInner",
+    );
+    p.reject(
+        "import './orm.kscript' as model\nmodel book { id: int }\nlet b: book = {id: 1}",
+        "KS_TYPE",
+        "let b: book = {id: 1}",
+    );
+}
