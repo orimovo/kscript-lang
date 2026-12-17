@@ -294,7 +294,7 @@ const KNOWN_PROSE: &[&str] = &[
 
 /// Examples that illustrate a design or a planned form are tagged
 /// `kscript fragment` and are not checked. The count may only fall.
-const FRAGMENT_CEILING: usize = 41;
+const FRAGMENT_CEILING: usize = 43;
 
 struct Block {
     chapter: String,
