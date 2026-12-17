@@ -1819,6 +1819,19 @@ fn member_hook(stmts: &[Stmt]) -> bool {
 #[cfg(feature = "host")]
 fn link_policies(graph: &mut [Module]) {
     let open: Vec<bool> = graph.iter().map(|m| member_hook(&m.stmts)).collect();
+    // The names each library exports as functions.
+    let hooks: Vec<Vec<String>> = graph
+        .iter()
+        .map(|m| {
+            m.stmts
+                .iter()
+                .filter_map(|s| match &s.kind {
+                    S::Fn(f) if f.export => Some(f.name.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
     for module in graph {
         let imports = &module.imports;
         let mut lifted = vec![];
@@ -1887,8 +1900,22 @@ fn link_policies(graph: &mut [Module]) {
                     },
                 ));
             }
+            let library = &hooks[imports[alias]];
             for child in children {
-                if let Some(method) = &child.method {
+                // A method the library names stays a block method.
+                if let Some(method) = &child.method
+                    && !library.iter().any(|hook| {
+                        ["required", "optional"].iter().any(|prefix| {
+                            hook.strip_prefix(prefix).is_some_and(|rest| {
+                                let mut c = child.name.chars();
+                                c.next().is_some_and(|first| {
+                                    rest.starts_with(first.to_ascii_uppercase())
+                                        && rest[1..] == c.as_str()[..]
+                                })
+                            })
+                        })
+                    })
+                {
                     let mut f = (**method).clone();
                     f.name = format!("{name}.{}", child.name);
                     f.export = true;

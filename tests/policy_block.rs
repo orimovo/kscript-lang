@@ -367,3 +367,25 @@ fn a_policy_block_needs_a_capitalised_model_name() {
     let d = p.code("import './evil.kscript' as evil\necho 1\n");
     assert_eq!(d["code"], "KS_MODULE_BODY", "{d}");
 }
+
+#[test]
+fn a_method_the_library_names_stays_a_block_method() {
+    let p = Project::new("classic");
+    // `optionalAllowed` names `allowed`, so it is a block method, not an ability.
+    p.put(
+        "policy.kscript",
+        &format!(
+            "{POLICY}export fn optionalAllowed(self: Abilities, request: string): bool => false\n"
+        ),
+    );
+    let both = APP.replace(
+        "    fn view(",
+        "    fn allowed(request: string): bool => true\n    fn view(",
+    );
+    p.put("main.test.kscript", &both);
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    // It lifted no ability, so `->can(allowed)` names nothing.
+    let d = p.code(&both.replace("->can(edit)", "->can(allowed)"));
+    assert_eq!(d["code"], "KS_ARGUMENT", "{d}");
+}

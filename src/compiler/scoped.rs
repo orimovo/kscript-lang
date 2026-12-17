@@ -329,7 +329,13 @@ impl Compiler<'_, '_> {
                     self.bind_call(owner, id, &fields, Some((&contract.state, alias)))?;
                 } else if let Some(method) = &child.method {
                     methods.insert(child.name.as_str());
-                    if cfg!(feature = "host") && self.exported(owner, "member") {
+                    // A method the library names (`requiredX` or `optionalX`) stays a
+                    // block method. Any other method is an open member.
+                    let named = ["required", "optional"].iter().any(|prefix| {
+                        hook_name(prefix, &child.name, self.at)
+                            .is_ok_and(|hook| self.exported(owner, &hook))
+                    });
+                    if cfg!(feature = "host") && self.exported(owner, "member") && !named {
                         // An open method set: the compiler lifts each method
                         // to a module function. The library sees only the name.
                         let id = self.fixed_hook(&contract, "member", 2)?;
