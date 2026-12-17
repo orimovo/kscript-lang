@@ -57,3 +57,14 @@ Before changing kscript.orimovo.co.uk, test on a staging host with the artifact 
 1. Serve directory indexes and return `404.html` with HTTP 404 for unknown paths. Set the proper MIME types for HTML, JavaScript, CSS, fonts, images and JSON. Retain security headers and revalidate current files when switching revisions.
 2. Serve the latest pages at `/docs/` and preserve each archived `/docs/X.Y.Z/` when replacing the current build. Archived copies keep their own `versions.json`, so older releases list only the versions that existed then.
 3. Verify the home page, `/docs/`, `/docs/guide/`, a deep section link, search, downloads and an archived version. Keep the previous web root and routing configuration together for rollback.
+
+## Translating the site's pages
+
+The home, download, releases, benchmarks and 404 pages are translated by the same release step as the docs (`tools/docs_pieces.py pieces|apply --site target/site`). Pieces are keyed like the docs' (group `site-<page>`), stored in `site/locales/<lang>/`, and written to `target/i18n/site/<lang>/` with the language menu and `/<lang>/` links.
+
+| Where the words come from | How |
+| --- | --- |
+| The original site's `locales/*.json` | `python3 -B tools/site_locale_import.py --old-locales OLD/site/locales --site target/site --output site/locales` stores each translation where the English is unchanged (reviewed, in git) |
+| Everything else | The release step's OpenAI translation, with the same checks and cost cap as the docs |
+
+A language with under half its pieces translated is not offered.
