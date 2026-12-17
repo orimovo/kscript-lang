@@ -712,11 +712,13 @@ echo column(title) == Book.Field.title
 | Aspect | Detail |
 |---|---|
 | Lowering | `fn BookPage(book: Book): view.View { return view.declare(source, refs, {book: book}) }` |
-| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a URL, style or event sink or any handler is `KS_VIEW` |
+| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a style, event, `srcdoc` or other URL sink or any handler is `KS_VIEW` |
 | Field paths | `{book.title}` also lowers to a field access with the reference's span, so an unknown field is `KS_FIELD` at the markup |
+| URL slots | A slot is allowed only in `a href`, `img src` and `form action`, and only when the value opens with the slot (`kind` `url`) or with a literal `/` (not `//` or `/\`), `#` or `?` (then every slot is `kind` `path`). The library allows only `http`, `https`, `mailto` and `tel` (`href`) or `http` and `https` (`src`, `action`) schemes or a relative URL for `url`, and percent-encodes `path` |
+| Script and style | Bodies stay verbatim. A declared name or method in `{…}` there is `KS_VIEW`, so a slot never looks filled when it is not. Other braces are code |
 | Refused markup | A slot inside `<svg>` or `<math>` (the parser's rules differ there), a `<!--` inside `<script>`, and a reference path over 16 segments are `KS_VIEW` |
 | Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
-| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
+| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`, `url`, `path`; `handler` in a component), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
 | Limits | Parameter types are a name or `alias.Name`. No `?`, generics or defaults yet |
 | Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
 

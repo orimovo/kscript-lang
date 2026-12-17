@@ -2953,6 +2953,8 @@ fn ref_literal(
     let (kind, attribute) = match &r.site {
         Site::Text => ("text", String::new()),
         Site::Attribute(name) => ("attribute", name.clone()),
+        Site::Url(name) => ("url", name.clone()),
+        Site::Path(name) => ("path", name.clone()),
         Site::Handler => ("handler", String::new()),
     };
     literal(E::Map(vec![
