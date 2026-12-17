@@ -804,6 +804,20 @@ routes {
 
 **Evidence.** [`tests/app_bootstrap.rs`](../tests/app_bootstrap.rs): VM and standalone parity, guard denial, no-file entry, lock coverage, every invalid listing with its span, bypass in both orders, duplicate names, two blocks, links, editor completion, grants for listed files but not their imports. [`tests/lsp.rs`](../tests/lsp.rs) `app_listed_paths_navigate_to_their_files`. Manually served with the catalog/106.1 libraries: `/ping` 200, guarded `/api/…` 403 without the token and 200 with it, unprefixed path 404.
 
+### F22 · Handlers by kind
+
+**Prototyped (experiment), `host` builds.** Decided by the user on 17 December. Rules and the parameter table are in [handlers by kind](language.md#handlers-by-kind).
+
+| Aspect | Detail |
+|---|---|
+| Shape | No `ctx`. A handler declares a path name or model, a defaulted scalar (query, unguarded only), an interface (validated body), `request: Request`, or a provider type from an imported library. The return type picks the reply |
+| Provider hook | `export fn provide(request): T?` in the module that declares `T`. The application calls it, so the routes core knows nothing about auth and an app that imports no provider pays nothing |
+| Results | `handleX(self, value: T)` by exact type, then `handleText`, `handle`, `handleJson`. `Redirect` is a plain interface the routes library owns |
+| Entry | `main.kscript` is the only default entry. `app.kscript`, `index.kscript` and `web.kscript` give `KS_ENTRY` with a rename hint. `app.main` still overrides |
+| Not yet | `view Name(params) { … }` declarations (they reuse the `component` view checker, so they follow it), `Page<T>` (needs F20 generics) |
+| Evidence | [`tests/handler_injection.rs`](../tests/handler_injection.rs): VM and standalone parity, every parameter kind, failure hooks, `KS_RENAMED` and `KS_ROUTE_PARAM` with spans. [`tests/discovery.rs`](../tests/discovery.rs): entry rule |
+| Size | Production CLI (`x86_64-unknown-linux-musl`, `--no-default-features`): 2,093,768 → 2,096,264 bytes (+2,496), 3,736 under the 2,100,000 budget. The resolver sits behind `host` |
+
 ## 5. Delivery order
 
 | Phase | Roadmap milestone | Work | Depends on | Exit evidence |
