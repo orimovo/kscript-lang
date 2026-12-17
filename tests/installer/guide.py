@@ -10,7 +10,7 @@ import os
 
 def verify(cli):
     guide = Path(__file__).resolve().parents[2] / "docs" / "guide.md"
-    pricing, main, test = re.findall(r"```kscript\n(.*?)\n```", guide.read_text(encoding="utf-8"), re.S)
+    pricing, main, test = re.findall(r"```kscript(?: fragment)?\n(.*?)\n```", guide.read_text(encoding="utf-8"), re.S)
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp).resolve()
         app = home / "invoice"
