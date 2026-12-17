@@ -170,7 +170,7 @@ Use `kscript ide install` to reinstall a registered extension. Other editors can
 
 ## Contributing
 
-Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRESS.md), [shared findings](SCRATCHPAD.md), [feature inventory](PARITY.md) and [suggestion tracker](SUGGESTIONS.md#implementation-status). The design chapters below distinguish working features from proposals.
+Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRESS.md), [shared findings](SCRATCHPAD.md), feature inventory and [suggestion tracker](SUGGESTIONS.md#implementation-status). The design chapters below distinguish working features from proposals.
 
 ## Read the plan
 
@@ -182,7 +182,6 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [Documentation site](site/README.md) | How do I build and publish the documentation? |
 | [Language and calls](docs/language.md) | What stays familiar and which changes break existing scripts? |
 | [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
-| [Elegant library blocks](docs/elegant-blocks.md) | How can routes, environments, models and queries read as declaratively as the C# version? |
 | [Quickstart](docs/quickstart.md) | What is the syntax and call grammar in one screen, for people and coding agents? |
 | [Docs parity](docs/docs-parity.md) | Which C# documentation features does `kscript docs` cover, and which are open? |
 | [Compiler and platforms](docs/compiler.md) | How will scripts and native executables share semantics? |
@@ -194,9 +193,9 @@ Read the [contribution guide](CONTRIBUTING.md), [implementation progress](PROGRE
 | [CI/CD](docs/ci-cd.md) | What catches a defect locally, on a PR, at merge and before release? |
 | [Cut a release](docs/ci-cd.md#cut-a-release) | How do I preview a version bump and publish the verified binaries? |
 | [Performance](docs/performance.md) | How do we measure speed, memory and executable size against Go and PHP? |
-| [Example length audit](docs/conciseness.md) | How much application code does each example require compared with the original KScript? |
+| Example length audit | How much application code does each example require compared with the original KScript? |
 | [Delivery and migration](docs/roadmap.md) | What gets built first and when can an existing project switch? |
-| [Site migration checks](docs/migration-acceptance.md) | Which checks must pass before Outcoded and the documentation site can move? |
+| Site migration checks | Which checks must pass before Outcoded and the documentation site can move? |
 
 ## Decision record
 
