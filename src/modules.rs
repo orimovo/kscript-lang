@@ -1811,8 +1811,9 @@ fn link_block_types(graph: &mut [Module]) {
 /// Whether the library names `method` with a `requiredX` or `optionalX` hook.
 #[cfg(feature = "host")]
 fn named_method(hooks: &[String], method: &str) -> bool {
+    // The same rule as the compiler's hook names: a lower camelCase method.
     let mut chars = method.chars();
-    let Some(first) = chars.next() else {
+    let Some(first) = chars.next().filter(char::is_ascii_lowercase) else {
         return false;
     };
     let rest = format!("{}{}", first.to_ascii_uppercase(), chars.as_str());
@@ -1866,11 +1867,21 @@ fn link_policies(graph: &mut [Module]) {
             {
                 stmt.kind = S::Expr(value.clone());
             }
-            let S::Expr(syntax::Expr {
-                kind: E::Scope(target, args, children),
-                ..
-            }) = &stmt.kind
-            else {
+            // A classic block keeps its binding, and its other methods and
+            // `strict` still lift.
+            let scope = match &stmt.kind {
+                S::Expr(e) => e,
+                S::Bind {
+                    mode, name, value, ..
+                } if mode == "let"
+                    && matches!(&value.kind, E::Scope(_, a, _)
+                        if a.first().and_then(syntax::Arg::implicit_name) == Some(name)) =>
+                {
+                    value
+                }
+                _ => continue,
+            };
+            let E::Scope(target, args, children) = &scope.kind else {
                 continue;
             };
             let E::Name(alias) = &target.kind else {

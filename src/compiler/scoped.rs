@@ -1361,10 +1361,14 @@ impl Compiler<'_, '_> {
                 if let Some(&ability) = self.cx.names[m].get(key.as_str()) {
                     let f = self.cx.functions[ability - 1].1;
                     if f.export && !found.iter().any(|(fm, _, _)| *fm == m) {
+                        // Only the policy's own model counts as covered.
                         let types = f
                             .params
                             .iter()
                             .skip(1)
+                            .filter(|a| {
+                                a.ty.trim_end_matches('?').rsplit('.').next() == Some(model)
+                            })
                             .map(|a| self.cx.resolve(m, &a.ty))
                             .collect();
                         found.push((m, key.clone(), types));
