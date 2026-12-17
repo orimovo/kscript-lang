@@ -443,7 +443,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 
 | Pin today | Where | What it pins |
 | --- | --- | --- |
-| Catalogue action | `.github/workflows/ci.yml` and `release.yml` | One kscript-libraries commit for CI and the release archive |
+| Catalogue action | `.github/workflows/ci.yml`, `docs.yml` and `release.yml` | One kscript-libraries commit for CI, the docs site and the release archive |
 | Toolchain | kscript-libraries `.github/workflows/libraries.yml` | One kscript-lang commit for library CI |
 
 **What already works.** The installer fetches the catalogue on its own (`--libraries-tag catalog/25.1`). Block tests such as [typed blocks](../tests/typed_blocks.rs) use in-repo fixtures (`examples/blocks`). Only six test files need the real catalogue: `catalogue`, `projects`, `update`, `lsp`, `mcp` and `debug`.
@@ -454,7 +454,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 | --- | --- | --- |
 | A · Fixture catalogue | A small catalogue built in-repo from test packages under `tests/fixtures/catalogue`. The six test files use it. The fixture packages exercise the catalogue format and the hooks. They are not copies of real libraries | The catalogue pin from PR CI |
 | B · Compatibility job | A kscript-lang job builds the newest `catalog/*` release and the newest library main, then runs the six tests and the guide against both. It runs nightly and as a release gate. A failure opens an issue and blocks a release, not a PR | Silent drift |
-| C · Catalogue by release tag | `catalogue.json` at the root records `{tag, sha256}` for the catalogue that the next compiler release bundles. A release reads that file instead of an action commit. A bot raises the tag when B passes | Commit pins in two workflows |
+| C · Catalogue by release tag | `catalogue.json` at the root records `{tag, sha256}` for the catalogue that the next compiler release bundles. A release reads that file instead of an action commit. A bot raises the tag when B passes | Commit pins in three workflows |
 | D · Library CI on kscript-lang main | kscript-libraries builds the compiler from kscript-lang main, which is already gated. A library that needs an unreleased compiler feature declares `"kscript": ">=0.5.0"` in its manifest. Catalogue releases include only packages whose range the bundled compiler meets | The toolchain pin |
 
 ### What is kept
