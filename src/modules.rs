@@ -1330,145 +1330,180 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
 /// equivalent private builder, `fn build(state: S) => state->run(as: site)`,
 /// so discovery, inheritance and planning stay unchanged.
 fn link_builders(graph: &mut [Module]) -> Result<()> {
-    use syntax::{Arg, Builder, E, Expr, Function, Param};
-    let contracts: Vec<Option<String>> = graph
-        .iter()
-        .map(|module| {
-            module.stmts.iter().find_map(|stmt| match &stmt.kind {
-                S::Fn(f)
-                    if f.export
-                        && f.name == "block"
-                        && matches!(&f.params[..], [n, p]
-                            if n.name == "name" && n.ty == "string" && n.default.is_none()
-                            && !n.optional && p.name == "parent" && p.ty == "map"
-                            && p.default.is_none() && !p.optional) =>
-                {
-                    f.result.clone()
-                }
-                _ => None,
-            })
-        })
-        .collect();
+    let contracts: Vec<Option<String>> = graph.iter().map(builder_contract).collect();
     let Some(module) = graph.first_mut() else {
         return Ok(());
     };
-    let span = |code: &str, message: &str, start: usize, end: usize| json!({"code": code, "message": message, "start": start, "end": end});
     for stmt in &mut module.stmts {
-        let S::Bind {
-            mode,
-            name,
-            ty: None,
-            value,
-        } = &stmt.kind
-        else {
-            continue;
-        };
-        let E::Scope(target, args, children) = &value.kind else {
-            continue;
-        };
-        let E::Name(alias) = &target.kind else {
-            continue;
-        };
-        if mode != "let" || args.first().and_then(Arg::implicit_name) != Some(name) {
-            continue;
+        if let Some(function) = listed_builder(stmt, &module.imports, &contracts)? {
+            stmt.kind = S::Fn(function);
         }
-        let Some(result) = module
-            .imports
-            .get(alias)
-            .and_then(|&owner| contracts.get(owner).cloned().flatten())
-        else {
-            continue;
-        };
-        let mut default = false;
-        let mut parent = None;
-        for arg in &args[1..] {
-            match (arg.label.as_deref(), &arg.value.kind) {
-                (None, E::Name(word)) if word == "default" && !default => default = true,
-                (Some("extends"), E::Name(base)) if parent.is_none() => {
-                    parent = Some(base.clone());
-                }
-                _ => {
-                    return Err(span(
-                        "KS_SIGNATURE",
-                        "Expected default or extends: name once",
-                        arg.start,
-                        arg.end,
-                    ));
-                }
-            }
-        }
-        let state = "#state".to_owned();
-        if children.len() > syntax::LIMIT {
-            return Err(span(
-                "KS_SYNTAX",
-                "Expression chain exceeds nesting limit",
-                value.start,
-                value.end,
-            ));
-        }
-        let ty = if result.contains('.') {
-            result
-        } else {
-            format!("{alias}.{result}")
-        };
-        let mut chain = Expr {
-            kind: E::Name(state.clone()),
-            start: value.start,
-            end: value.start,
-        };
-        for child in children {
-            if child.property.is_some()
-                || child.method.is_some()
-                || child.children.is_some()
-                || child.body.is_some()
-                || !child.modifiers.is_empty()
-            {
-                return Err(span(
-                    "KS_SYNTAX",
-                    "A builder step is a call such as run(as: site)",
-                    child.start,
-                    child.end,
-                ));
-            }
-            chain = Expr {
-                kind: E::Method(
-                    Box::new(chain),
-                    child.name.clone(),
-                    child.args.clone(),
-                    child.start,
-                ),
-                start: child.start,
-                end: child.end,
-            };
-        }
-        let function = Function {
-            builder: Some(Builder {
-                alias: alias.clone(),
-                name: name.clone(),
-                default,
-                parent,
-            }),
-            name: format!("#{alias}:{name}"),
-            export: false,
-            params: vec![Param {
-                name: state,
-                ty: ty.clone(),
-                optional: false,
-                default: None,
-                group: None,
-                start: target.start,
-                end: target.end,
-            }],
-            result: Some(ty),
-            body: vec![Stmt {
-                start: value.start,
-                end: value.end,
-                kind: S::Return(Some(chain)),
-            }],
-        };
-        stmt.kind = S::Fn(function);
     }
     Ok(())
+}
+
+/// The block interface of a library whose `block` is exactly
+/// `block(name: string, parent: map)`.
+fn builder_contract(module: &Module) -> Option<String> {
+    let required = |p: &syntax::Param, name: &str, ty: &str| {
+        p.name == name && p.ty == ty && p.default.is_none() && !p.optional
+    };
+    module.stmts.iter().find_map(|stmt| match &stmt.kind {
+        S::Fn(f)
+            if f.export
+                && f.name == "block"
+                && matches!(&f.params[..], [n, p]
+                    if required(n, "name", "string") && required(p, "parent", "map")) =>
+        {
+            f.result.clone()
+        }
+        _ => None,
+    })
+}
+
+fn span_error(code: &str, message: &str, start: usize, end: usize) -> Value {
+    json!({"code": code, "message": message, "start": start, "end": end})
+}
+
+/// Rewrite `let name = alias(name, ...) { ... }` when the alias imports a
+/// builder library. Every other statement is left alone.
+fn listed_builder(
+    stmt: &Stmt,
+    imports: &BTreeMap<String, usize>,
+    contracts: &[Option<String>],
+) -> Result<Option<syntax::Function>> {
+    use syntax::{Arg, Builder, E, Function, Param};
+    let S::Bind {
+        mode,
+        name,
+        ty: None,
+        value,
+    } = &stmt.kind
+    else {
+        return Ok(None);
+    };
+    let E::Scope(target, args, children) = &value.kind else {
+        return Ok(None);
+    };
+    let E::Name(alias) = &target.kind else {
+        return Ok(None);
+    };
+    if mode != "let" || args.first().and_then(Arg::implicit_name) != Some(name) {
+        return Ok(None);
+    }
+    let Some(result) = imports
+        .get(alias)
+        .and_then(|&owner| contracts.get(owner).cloned().flatten())
+    else {
+        return Ok(None);
+    };
+    let (default, parent) = builder_header(&args[1..])?;
+    let state = "#state";
+    let chain = builder_steps(children, state, value.start, value.end)?;
+    let ty = if result.contains('.') {
+        result
+    } else {
+        format!("{alias}.{result}")
+    };
+    Ok(Some(Function {
+        builder: Some(Builder {
+            alias: alias.clone(),
+            name: name.clone(),
+            default,
+            parent,
+        }),
+        name: format!("#{alias}:{name}"),
+        export: false,
+        params: vec![Param {
+            name: state.to_owned(),
+            ty: ty.clone(),
+            optional: false,
+            default: None,
+            group: None,
+            start: target.start,
+            end: target.end,
+        }],
+        result: Some(ty),
+        body: vec![Stmt {
+            start: value.start,
+            end: value.end,
+            kind: S::Return(Some(chain)),
+        }],
+    }))
+}
+
+/// Accept `default` and `extends: name`, each at most once.
+fn builder_header(args: &[syntax::Arg]) -> Result<(bool, Option<String>)> {
+    use syntax::E;
+    let mut default = false;
+    let mut parent = None;
+    for arg in args {
+        match (arg.label.as_deref(), &arg.value.kind) {
+            (None, E::Name(word)) if word == "default" && !default => default = true,
+            (Some("extends"), E::Name(base)) if parent.is_none() => {
+                parent = Some(base.clone());
+            }
+            _ => {
+                return Err(span_error(
+                    "KS_SIGNATURE",
+                    "Expected default or extends: name once",
+                    arg.start,
+                    arg.end,
+                ));
+            }
+        }
+    }
+    Ok((default, parent))
+}
+
+/// Chain plain call steps onto the state: `state->a(...)->b(...)`.
+fn builder_steps(
+    children: &[syntax::Child],
+    state: &str,
+    start: usize,
+    end: usize,
+) -> Result<syntax::Expr> {
+    use syntax::{E, Expr};
+    if children.len() > syntax::LIMIT {
+        return Err(span_error(
+            "KS_SYNTAX",
+            "Expression chain exceeds nesting limit",
+            start,
+            end,
+        ));
+    }
+    let mut chain = Expr {
+        kind: E::Name(state.to_owned()),
+        start,
+        end: start,
+    };
+    for child in children {
+        let plain = child.property.is_none()
+            && child.method.is_none()
+            && child.children.is_none()
+            && child.body.is_none()
+            && child.modifiers.is_empty();
+        if !plain {
+            return Err(span_error(
+                "KS_SYNTAX",
+                "A builder step is a call such as run(as: site)",
+                child.start,
+                child.end,
+            ));
+        }
+        let call = E::Method(
+            Box::new(chain),
+            child.name.clone(),
+            child.args.clone(),
+            child.start,
+        );
+        chain = Expr {
+            kind: call,
+            start: child.start,
+            end: child.end,
+        };
+    }
+    Ok(chain)
 }
 
 pub(crate) fn digest(data: &str) -> String {
