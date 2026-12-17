@@ -236,7 +236,9 @@ page as text and --reference for the generated reference as JSON. Site
 options come from --config or their own flags. Each LIST entry names a page,
 a folder of pages, playground or edit-links."#
         }
-        "explain" => "kscript explain FILE [--locked]",
+        "explain" => {
+            "kscript explain FILE [--locked]\nkscript explain CODE\n\nWith a KS_ code, print its title, why and help from the offline registry."
+        }
         "complete" => "kscript complete FILE BYTE_OFFSET\n\nUse a zero-based UTF-8 byte offset.",
         "bench" => {
             "kscript bench FILE [--locked]\n\nTime nine runs and verify that their outputs agree."

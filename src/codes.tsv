@@ -1,0 +1,186 @@
+KS_AGENTS	Agent guide file is unmanaged or has invalid markers	KScript only rewrites AGENTS.md content between one correctly placed pair of markers.	Close any open Markdown fence and keep exactly one pair of KScript markers, each on its own line, in AGENTS.md.
+KS_ARGUMENT	Wrong number of arguments	A function or method call must pass exactly the number of arguments its declaration expects.	Match the call's argument count to the function's parameter list.
+KS_ASSERT	Assertion failed	An assert statement must evaluate to true.	Fix the condition or the value under test so the asserted expression is true.
+KS_ATTRIBUTE	Misplaced or invalid attribute	Attributes are a closed set and must sit directly in front of the declaration they describe.	Move the attribute line to directly above its declaration, and use only a supported attribute name and arguments.
+KS_BLOCK_METHOD	Block method not available here	A method called on a block value must be one registered by the surrounding block scope.	Call the method only inside the block that declares it, or declare it there.
+KS_BOOTSTRAP	Invalid bootstrap block	A bootstrap block may appear once, directly in an app file, and name each target once.	Keep a single well-formed bootstrap block in the app file and remove any extra or repeated ones.
+KS_BUILD	Native build failed	Building a standalone executable requires a valid program, a usable build template and a writable output path.	Fix the reported cause, then rerun the build with a new output path that is not an existing file.
+KS_BUILD_IO	Build session input or output failed	The build session reads JSON requests from stdin and writes results to stdout, and that stream broke.	Restart with kscript build FILE --session and send one JSON request per line.
+KS_BYTECODE	Invalid compiled program	A compiled program must be valid bytecode produced by the KScript compiler.	Rebuild the program from source with the same kscript version; do not edit compiled output.
+KS_CALL	Call to an unknown or out-of-scope function	A call must name a function that exists in scope with the declared name.	Check the function name spelling and import it, or define it at top level before calling it.
+KS_CANCELLED	Operation was cancelled	A long-running host operation such as a folder copy stopped because cancellation was requested.	Run the operation again and let it finish.
+KS_CATALOG	Library catalogue missing or invalid	The CLI needs an installed, compatible library release catalogue to resolve libraries and starters.	Install a compatible KScript library release with the developer installer, then retry.
+KS_CATALOG_INCOMPATIBLE	Host adapter needs a matching compiler version	A host adapter library only works with the compiler version it was built for.	Install the kscript version that matches the adapter, or upgrade the adapter with kscript lib add.
+KS_CATALOG_SIGNATURE	Library catalogue signature is invalid	The library catalogue must carry a valid publisher signature that matches the pinned key.	Reinstall a KScript release that ships a correctly signed library catalogue.
+KS_CATCH	Lowercase catch word binds every failure	A lowercase catch name binds all failures; filtering by error type needs the capitalised type name.	Capitalise the catch word to match the error type, or keep it lowercase only to catch everything.
+KS_CHROME_DEPENDENCY	Chrome library is not installed	The chrome command is provided by the kscript/chrome library, which the project must depend on.	Run kscript lib add kscript/chrome, then rerun the command.
+KS_CHROME_DOWNLOAD	Chrome download failed	The Chrome library release must download completely before it can be installed.	Check network access and system curl, then rerun the Chrome install command.
+KS_CHROME_INTEGRITY	Chrome release failed integrity check	The Chrome library release and archive must match the verified developer catalogue.	Reinstall the developer distribution so the catalogue and Chrome archive match.
+KS_CHROME_OMITTED	Chrome library is excluded by library selection	The project's selected library labels exclude the chrome developer tool.	Remove the omitting label from your library selection, for example rerun kscript lib get without --omit=dev.
+KS_CHROME_PATH	Cannot install Chrome files into the KScript home	Chrome files are installed only into the KScript home without overwriting unexpected existing files.	Fix permissions on the KScript home and remove stale extension files, then retry.
+KS_CIDR	Invalid CIDR range	A CIDR value must be an IP address, a slash and a numeric prefix no wider than the address family allows.	Write the range as address/prefix, for example 10.0.0.0/8 or fd00::/8.
+KS_CLEANUP	Partial output could not be removed	After a failed copy or write, the partial output must be deleted so no half-written file remains.	Check permissions on the destination path and delete the leftover file or directory manually.
+KS_CODE_UNKNOWN	Unknown diagnostic code	The registry has no entry for the code you asked about.	Copy the KS_ code from an error message, or run `kscript help`.
+KS_COMMAND_AMBIGUOUS	Command target is ambiguous	When a project registers several targets, the command must say which one to use.	Pass the target with the command's NAME option, or inspect the choices with --list.
+KS_COMMAND_CONFLICT	Conflicting command registration	Command target names and providers must be unique and agree on their input.	Rename the repeated command or remove one of the libraries that provides the same command.
+KS_COMMAND_EXIT	Project command exited with a failure status	A project command must exit with status 0 to be treated as successful.	Run the command directly to see its error, fix the cause, then rerun.
+KS_COMMAND_MISSING	Unknown command	Only commands built into this KScript installation or registered by the project can be run.	Run kscript help to list the available commands.
+KS_COMMAND_OMITTED	Command omitted from this build	A tool command is only available when its library is selected and not omitted from the build.	Select the command's library in kscript.json, or use a tool-enabled development build.
+KS_COMMAND_TARGET	Invalid command or run target	Command provider blocks need unique literal names, and deploy needs a named kscript/run environment.	Give each top-level provider block one unique literal name, and select a run environment that uses kscript/run.
+KS_COMMAND_USAGE	Wrong command options	Project commands accept only the documented options and need a target name when several exist.	Run kscript help for the command and fix the options to match its usage.
+KS_COMPARE	Values cannot be compared	The comparison operators require two values of comparable types.	Convert both operands to the same comparable type before using <, >, <= or >=.
+KS_COMPILE	Embedded source failed to compile	Embedded KScript source must compile before it can be used.	Fix the syntax or type error in the embedded source and recompile.
+KS_CONST	Not a constant expression	A const declaration or exported constant must be a scalar literal, enum member or other pure constant expression.	Replace the value with a literal or enum member, or use let for a computed value.
+KS_COPY	Folder copy failed	A folder copy must stay within its entry and size limits and copy every file successfully.	Copy a smaller folder, check the source files are readable, and choose a writable destination.
+KS_CREATE	Target directory is not fresh	New applications and libraries are only created in a directory that does not already exist.	Choose a new directory name under an existing parent, or delete the existing directory first.
+KS_CURRENCY	Invalid or mismatched currency	Money values must use a known currency code and can be combined only with the same currency.	Use a supported currency code and convert both operands to the same currency first.
+KS_DEBUG_ENVIRONMENT	Debugging requires a dev or local environment	The debug adapter is only served in the dev or local environment, never in production.	Run kscript debug --env dev.
+KS_DEBUG_HOST	Debug session cannot run host operations	The debug adapter refuses programs that use file, network or other host operations so launch arguments never grant access.	Debug a program that avoids host operations, or run it with kscript run instead of the debugger.
+KS_DEBUG_IO	Debug server input or output failed	The debug adapter talks to the editor over stdin and stdout, and that stream broke.	Restart the debug session from the editor.
+KS_DEBUG_OMITTED	Debug adapter omitted from this build	The debug adapter is a separately selected tool library that production builds omit.	Use a tool-enabled development build with the kscript/debug library selected.
+KS_DEBUG_UNAVAILABLE	Debugger is not in this build	The debug adapter ships only in the development CLI.	Install the development CLI, then run kscript debug --env dev.
+KS_DECIMAL	Invalid decimal number	Decimal text must be digits with an optional fractional part that has at least one digit.	Write the value as digits with an optional point and digits, such as 12.50.
+KS_DEFAULT	Invalid parameter default	A default must be a literal, and Self parameters and choice parameters cannot have one.	Remove the default from the Self or choice parameter, or replace it with a literal value.
+KS_DEPRECATED	Use of a deprecated API	Deprecated members still work but are scheduled for removal.	Replace the call with the replacement named in the deprecation note.
+KS_DESTINATION	Destination not allowed	A copy destination must be a creatable path whose parent exists and that is not inside the source folder.	Choose a destination outside the source folder in an existing, permitted directory.
+KS_DIV_ZERO	Division by zero	Division and remainder by zero are not defined.	Guard the divisor so it is never zero before dividing.
+KS_DOC	Invalid documentation comment	Doc comments may only describe parameters and members that exist on the documented declaration.	Remove or rename the doc tag so it matches a real parameter or member.
+KS_DOCS_CONFIG	Invalid docs options or config file	The docs command accepts only valid options and a config file that is small and well formed.	Correct the docs command options or the config file it reads.
+KS_DOCS_EXPORT	Docs export directory not usable	A docs export must write into a new or empty directory so existing files are never overwritten.	Pass a new or empty directory, for example kscript docs --export DIR.
+KS_DOCS_IO	Documentation server could not start or write	Serving or exporting docs needs a free local port and a writable destination.	Free the port or pass another with kscript docs --port N, or choose a writable export directory.
+KS_DOCS_PAGE	Docs library returned an invalid page	Every route and page produced by the docs library must have a valid path and content.	Update the docs library with kscript lib add, or fix the route it generates.
+KS_DOCS_PORT	Docs port unavailable	The docs server must be able to listen on the requested local port.	Pick a free port with kscript docs --port N, or stop the process using it.
+KS_DOC_LINK	Doc link names nothing in scope	Doc comment links must resolve to a declaration visible from that comment.	Correct the link name, or import or declare the target so it is in scope.
+KS_DUPLICATE	Duplicate argument or method	Each argument may be given once, and composed interfaces cannot supply the same method twice.	Remove the repeated argument, or rename or remove the conflicting method.
+KS_DUPLICATE_IMPORT	Duplicate import or module alias	Each module may be imported once and each alias or listed file may be used only once.	Remove the repeated import, or give the second module a distinct alias.
+KS_DURATION	Invalid duration value	Durations are whole numbers followed by a unit such as ms, s, m, h, d or w.	Write the duration as digits plus a valid unit, for example 90s.
+KS_DURATION_PRECISION	Duration is too precise	Duration literals are held in whole milliseconds and cannot carry finer fractions.	Round the duration to whole milliseconds.
+KS_EDITOR_INSTALL	VS Code extension install failed	The KScript editor extension must install successfully into VS Code.	Make sure the code command works and VS Code can install extensions, then retry the install.
+KS_EDITOR_MISSING	VS Code command line not found	Installing the extension needs the VS Code CLI to be locatable.	Install VS Code or set KSCRIPT_CODE to its absolute CLI path, then run kscript ide install.
+KS_EMAIL	Invalid email address	An email value must be a valid address with a local part and a domain.	Pass a well-formed address such as name@example.com.
+KS_EMAIL_UNICODE_UNSUPPORTED	Unicode email addresses are unsupported	Email values accept ASCII addresses only; internationalised addresses are not supported.	Use the ASCII or punycode form of the address.
+KS_ENTRY	No application entry found	Commands that act on an application need an entry script to load.	Set main in kscript.json or add a .kscript file in the project directory.
+KS_ENTRY_CALL	Entry function called directly	main() is run automatically by KScript and cannot be called from code.	Remove the call, or move shared logic into another function that main() also calls.
+KS_ENUM	Unknown enum member	An enum value must be one of the members declared for that enum.	Use a declared member name, or add the member to the enum declaration.
+KS_ENVIRONMENT	Unsupported environment or invalid launch setup	Environments are limited to prod, dev, local and ci, and launch setup must be well formed.	Pass --env with prod, dev, local or ci, and fix the entry in the launch setup to a local .kscript path.
+KS_ENV_CYCLE	Circular environment inheritance	Environments may inherit from a parent only in a chain that has no loop and is at most 16 levels deep.	Remove the loop or shorten the parent chain in the environment definitions.
+KS_ENV_MISSING	Required variable missing or empty	A command that was granted an environment variable needs it to be set to a non-empty value.	Set the variable in the environment, or its env config, before running the command.
+KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse to replace an existing file.	Choose a different destination path or remove the existing file first.
+KS_EXPECTED	Missing expected token	The call or declaration syntax requires a specific token at this position.	Add the missing token that the message names, then reparse.
+KS_EXPECT_BOOL	Boolean expected	Conditions and logical operators require a bool, not another type.	Make the expression a bool, for example with an explicit comparison.
+KS_EXPERIMENTAL	Use of an experimental API	Experimental members may change or be removed without notice.	Avoid the experimental member in production code, or accept the risk and pin your kscript version.
+KS_FAST_UNAVAILABLE	Fast build is not available	The --fast build path is included only in the developer CLI.	Install the developer CLI, or build without --fast.
+KS_FIELD	Missing or invalid field	A value of a refined type must provide every required field and no unknown fields.	Add the missing field, or mark it optional in the type declaration.
+KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt with --env dev, local or ci.
+KS_FMT_OMITTED	Formatter library is omitted	The fmt command needs the kscript/fmt library, and the current library selection excludes it.	Remove kscript/fmt from the omitted libraries, or add it with kscript lib add kscript/fmt.
+KS_FMT_UNAVAILABLE	Formatter not installed	Formatting needs the separate kscript-fmt executable built with the fmt feature.	Install the CLI together with kscript-fmt and the fmt feature.
+KS_FOLDER	Invalid library folder mapping	Library folders must be declared by an imported library and stay inside the project root.	Fix the paths entry in kscript.json to name a folder an imported library declares, inside the project.
+KS_GRANT	Access not granted	Files, network, processes and services run only when explicitly granted.	Pass the run flag (--read DIR, --write DIR, --listen ADDR), run a web entry with `kscript serve`, or grant the package in kscript.json.
+KS_GROUP_CONFLICT	Conflicting mutually exclusive arguments	Arguments from the same exclusive group cannot be given together.	Pass only one of the conflicting arguments.
+KS_HANDLE	Invalid handle value	A handle starts with @ and has 1 to 30 letters, digits, dots or dashes, not starting or ending with a dot or dash.	Write the handle as @name using only allowed characters, within 30 characters.
+KS_HEX	Invalid hex value	A hex value must be non-empty and made only of hexadecimal digits, with an optional 0x prefix.	Use only the digits 0-9 and a-f, with or without a 0x prefix.
+KS_HOME	Cannot find KScript home	The CLI needs an absolute install directory or home directory to locate its files.	Run the installed kscript from its bin directory, or set a usable absolute HOME.
+KS_HOST	Host operation not allowed in embedded code	Embedded programs run without file, network or other host access.	Remove the host operation from the embedded source and pass the data in as arguments.
+KS_IDE_DEPENDENCY	IDE library is not installed	The ide command needs the kscript/ide library in the project or global libraries.	Run kscript lib add kscript/ide, then retry.
+KS_IDE_INTEGRITY	IDE library failed integrity check	The IDE library must match the verified developer distribution.	Reinstall the developer distribution to restore the verified IDE library.
+KS_IDE_OMITTED	IDE library is excluded by library selection	The project's selected library labels exclude the IDE developer tool.	Remove the omitting label from your library selection, for example rerun kscript lib get without --omit=dev.
+KS_IDE_USAGE	Wrong ide command usage	The ide command supports only the install action.	Run kscript ide install.
+KS_IMAGE	Embedded image data invalid	A standalone executable must carry intact embedded program data.	Rebuild the standalone executable from source with a matching kscript version.
+KS_IMMUTABLE	Assignment to an immutable binding	A binding declared with let cannot be reassigned.	Declare the binding with var instead of let.
+KS_IMPORT	Unknown or indirect import	A name or command provider must come from an import alias declared directly in the entry file.	Add the missing import to the file, or import the provider directly.
+KS_IMPORT_CYCLE	Cyclic module import	Modules cannot import each other in a cycle.	Move shared code into a third module that both files import.
+KS_IMPORT_PATH	Import path is not a safe local path	Local imports must stay inside the package and cannot go through links.	Use a relative path to a file inside the package, with no symbolic links.
+KS_INDEX	Index out of range	A list or string index must be a non-negative integer inside the value's bounds.	Check the length first, or use a safe accessor that tolerates missing items.
+KS_INPUT	Invalid input	Input must be readable UTF-8 source and meet the command's input requirements.	Save the file as UTF-8, or define the missing target the command asks for.
+KS_INSTRUCTION	Invalid compiled program	The runtime only executes well-formed compiled programs with valid instruction and function references.	Recompile the program with the current kscript version and discard stale compiled output.
+KS_IO	Input or output failed	A host read, write or socket operation failed at the operating system level.	Check that the file or address exists, is reachable and permitted, then retry.
+KS_IP	Invalid IP address	An IP value must be a valid IPv4 or IPv6 address.	Write a valid address such as 192.168.0.1 or ::1.
+KS_IP_VERSION	IP version mismatch	Operations that combine two IP addresses need both to be the same version, v4 or v6.	Convert or select addresses so both are IPv4 or both are IPv6.
+KS_KEY	Missing map key	Reading a map entry requires that the key exists and that map keys are strings.	Check the key exists first, or read it with a default or optional lookup.
+KS_LABEL	Unknown argument label	A call may only use labels declared by the callee's parameters.	Rename the label to a declared parameter, or add that parameter to the function.
+KS_LAUNCH	Environment step or service failed	Launching an environment requires every setup step and service to start successfully.	Run the failing step or service directly, fix its error, then relaunch.
+KS_LIMIT	Size limit exceeded	Compiler and tool inputs have fixed size caps, such as 32 composed interfaces or a 4 MiB guide.	Split the declaration or file into smaller parts.
+KS_LOCK	Invalid or unwritable lockfile	The dependency lock must be valid, within size limits and writable.	Delete kscript.libs.lock and regenerate it with kscript lock FILE.
+KS_LOCK_DRIFT	Installed manifest differs from the lock	The installed library or command manifest must match what the lock recorded.	Review the change, then refresh with kscript lib add for that library to update the lock.
+KS_LOCK_MISSING	Dependency lock file is missing	This command requires a dependency lock that matches the project before it will run.	Review the plan, then write the lock with the command's --lock option or kscript lock FILE.
+KS_LOOP	Loop control outside a loop	break and continue are only valid inside an enclosing loop.	Move the break or continue inside a loop body.
+KS_LSP_ENVIRONMENT	Language server needs a development environment	The language server is a developer tool and runs only in dev or local.	Run kscript lsp --env dev, or use --env local.
+KS_LSP_IO	Language server input or output failed	The language server talks to the editor over stdin and stdout, and that stream broke.	Restart the language server from the editor.
+KS_LSP_OMITTED	Language server omitted from this build	The language server is a separately selected tool library that production builds omit.	Use a tool-enabled development build, then run kscript lsp --env dev.
+KS_LSP_UNAVAILABLE	Language server is not in this build	LSP support ships only in the development CLI.	Install the development CLI with LSP support.
+KS_LSP_WORKSPACE	Workspace directory not accepted	The language server reads only a plain, readable workspace with no links and at most 4096 entries.	Open a smaller folder that contains no symbolic links.
+KS_MAC	Invalid MAC address	A MAC value must contain exactly twelve hexadecimal digits.	Write six hex pairs, for example 00:1A:2B:3C:4D:5E.
+KS_MAKE	Invalid make request	kscript make needs a known type and a name that is a valid identifier.	Run kscript make --list for valid types, and choose a name that does not begin with a money literal.
+KS_MANIFEST	Invalid kscript.json	The project manifest must be valid JSON containing only supported fields and valid values.	Fix or remove the unsupported or malformed field in kscript.json.
+KS_MCP_DEPENDENCY	Missing kscript/mcp dependency	The MCP server needs the kscript/mcp library declared and selected in the project.	Declare kscript/mcp version 0.1.0 in kscript.json and include it in the library selection.
+KS_MCP_ENVIRONMENT	MCP server needs a development environment	The MCP server is a developer tool and runs only in dev or local.	Run kscript mcp --env local.
+KS_MCP_IO	MCP server input or output failed	The MCP server talks to its client over stdin and stdout, and that stream broke.	Restart the MCP server from the client.
+KS_MCP_UNAVAILABLE	MCP server not built into this CLI	The MCP server requires a development CLI built with the mcp feature.	Install a development CLI built with the mcp feature.
+KS_METHOD	Unknown method or wrong argument count	A method call must name a method that exists on the value's type, with the right number of arguments.	Check the method name and argument count against the type's documented methods.
+KS_METHOD_AMBIGUOUS	Ambiguous method call	More than one imported library or block scope supplies this method for the same value.	Call the function with its module qualifier, such as module.name(value).
+KS_MISSING	Required argument missing	A call must supply every required argument or one member of a required group.	Add the missing argument to the call.
+KS_MODULE_BODY	Statement not allowed in a module body	Modules and command inputs may contain only imports, types, constants and functions.	Move executable statements into a function or the entry script.
+KS_MODULE_LIMIT	Too many modules or registered commands	Command and module discovery stops at fixed caps on inputs, targets, commands or source size.	Reduce the number of command files or targets, or split large sources.
+KS_MONEY	Invalid money value	A money value needs an amount and a three-letter currency code.	Write the value with a three-letter currency code, for example 12.50 USD.
+KS_MONEY_PRECISION	Money value has too many decimal places	A money value cannot have more fractional digits than its currency's minor unit.	Round the amount to the currency's allowed decimal places.
+KS_NAME	Unknown name	Every identifier or method must be declared or imported before it is used.	Declare the name, correct its spelling, or import it from its module.
+KS_NAMING	Name breaks naming convention	Types are PascalCase and other names are lower camelCase.	Rename the identifier to match the convention.
+KS_NATIVE_LIMIT	Generated program is too large	The native builder has a fixed maximum size for the embedded program.	Split or trim the program, or reduce embedded assets, then rebuild.
+KS_NONDETERMINISTIC	Benchmark output changed between runs	The bench command requires every timed run of a program to print the same output.	Remove time, randomness or other varying state from the program being benchmarked.
+KS_NULLABLE	Nullable value read without ?.	A nullable value must be read with the null-safe ?. operator.	Replace . with ?. or check for null first.
+KS_NUMBER	Invalid number literal	Numbers must parse as a valid finite integer or decimal.	Fix the number so it is plain digits with an optional decimal point or exponent.
+KS_OPERATOR	Operator not supported for these types	Each operator is defined only for specific operand types, and these types have no such operation.	Convert the operands to compatible types, or use a different operator.
+KS_OUTPUT	Command printed output	A command plan or embedded program must return a value instead of printing.	Remove print or output calls and return the result instead.
+KS_OVERFLOW	Number out of range	Integer arithmetic and literals must fit the 64-bit integer range.	Use smaller values, or restructure the calculation to avoid exceeding the range.
+KS_PACKAGE_CONFLICT	Conflicting package selection	A package must resolve to a single location and cannot be both selected and omitted.	Remove the conflicting dependency, local copy or omission so one source remains.
+KS_PACKAGE_ID	Invalid package identity	Package names must be qualified as vendor/name and match the declared library identity.	Use a qualified name such as acme/math in the manifest and imports.
+KS_PACKAGE_NOT_FOUND	Package not found among dependencies	A package name must refer to a dependency reachable from this project.	Add it with kscript lib add PACKAGE, or fix the package name.
+KS_PACKAGE_VERSION	Package version not available	A library needs a version range that this KScript release provides and that matches the compiler.	Pick a version this release includes, or install a KScript release that satisfies the library's range.
+KS_POLICY	Strict policy requires an ability guard	A route for a model with a strict policy must be guarded by one of that model's abilities.	Add a guard for one of the model's declared abilities to the route.
+KS_PORT	Invalid port number	A port is a whole number from 0 to 65535 written with digits only.	Use a port made of digits only within the valid range.
+KS_PRIVATE	Item is private to its module	Only items marked export can be used from another module.	Add export to the declaration, or call it from inside its own module.
+KS_PROJECT	Not inside a KScript project	make needs a project directory containing kscript.json.	Run it from a project root, or create one with kscript make app DIR.
+KS_REFINEMENT	Value violates a refinement constraint	A refined type only accepts values that satisfy its declared constraint.	Pass a value that meets the type's constraint, or validate it before use.
+KS_RENAMED	Renamed setting or block	This syntax was renamed and the older spelling is no longer accepted.	Replace the old name with the new one, such as bootstrap for the app block or top-level main and paths in kscript.json.
+KS_RESOURCE_LIMIT	Resource limit exceeded	Execution and value validation are capped on steps, depth and size.	Reduce the input size or nesting, or stop unbounded recursion and loops.
+KS_RETURN	Function ended without returning a value	A function with a return type must return a value on every path.	Add a return statement for every path through the function.
+KS_ROUTE_NAME	Route name needs literal arguments	A named route nested in groups needs literal arguments in every enclosing group so its path can be built.	Use literal path arguments in the named route and its groups.
+KS_ROUTE_PARAM	Route has no matching path segment	A guarded route parameter must match a :name segment in the route path.	Add the :name segment to the path, or rename the parameter to match it.
+KS_SCOPE	Import or function declared in a nested scope	Imports and functions must be declared at the top level of a module.	Move the import or function to the top level of the file.
+KS_SEMVER	Invalid version number	Versions must be semantic versions such as 1.2.3 with no leading zeros.	Write the version as MAJOR.MINOR.PATCH using plain digits.
+KS_SEMVER_RANGE	Invalid version or selector	Package versions and selectors must be valid semantic versions or ranges.	Use a valid version such as 1.2.3 or a range such as ^1.2.
+KS_SERVE	Entry did not handle the request	kscript serve needs the entry to receive an HTTP request and respond.	Make the entry an HTTP handler that calls http.receive().
+KS_SERVICE	Service call failed	A host service call must complete its input and output exchange without error.	Check that the granted service is running and reachable, then retry.
+KS_SIGNATURE	Invalid command signature	A command export must be public, typed, with required parameters, a string selector and an explicit result type.	Declare the command as public with typed parameters and a result type.
+KS_SLUG	Invalid slug value	A slug uses lowercase letters, digits and single dashes only.	Use only lowercase letters, digits and single dashes, without leading or trailing dashes.
+KS_SOURCE	Source not allowed	A copy source must be an existing real directory and not a link or file.	Point the source at an existing directory that is not a symbolic link.
+KS_STACK	Internal stack fault	The VM stack must hold the operands each instruction needs.	Recompile with the same kscript version; report the failure if it persists.
+KS_STEP_LIMIT	Step limit exceeded	Programs run within a step budget so runaway loops and recursion are stopped.	Remove the infinite loop or deep recursion, or reduce the amount of work per run.
+KS_STREAM	Invalid stream operation	Receiving and sending on a connection must follow the expected order, with one open stream at a time.	Receive a request before replying, and do not receive again until the reply is sent.
+KS_STRING	Unclosed string	A string literal must be closed before the end of the file.	Add the closing quote.
+KS_SYNTAX	Invalid syntax	Source must follow the KScript grammar and stay within nesting limits.	Fix the code at the reported span, simplifying deeply nested chains if needed.
+KS_TEST	Test-only failure	This is a placeholder code used by internal tests, not raised by normal programs.	No action is needed; report it if it appears outside the test suite.
+KS_TEST_ARGUMENT	Test function takes arguments	Test functions are run directly and cannot take parameters.	Remove the parameters from the test function.
+KS_TEST_EMPTY	No tests found	kscript test needs at least one test case in the selected file or directory.	Add a test function or a .test.kscript file, or point kscript test at a path that has tests.
+KS_TEST_ENVIRONMENT	Tests cannot run in production	The test command refuses an explicit prod environment.	Run kscript test with --env dev, local or ci.
+KS_TEST_LIMIT	Test discovery limit exceeded	Test discovery is capped on directory depth and file count.	Run kscript test on a narrower directory or file.
+KS_TEST_OMITTED	Test library is excluded by library selection	The project's selected library labels exclude the kscript/test developer tool.	Remove the omitting label from your library selection, for example rerun kscript lib get without --omit=dev.
+KS_TEST_ONLY	Test module imported outside a test	Only .test.kscript files may import test modules or use test-only features.	Move the code into a .test.kscript file or stop importing the test module.
+KS_TEST_PATH	Invalid test path	The test path must exist and be a readable file or directory.	Pass an existing file or directory to kscript test.
+KS_THROW	Uncaught thrown error	A thrown error must be caught, and a bare throw is only valid inside a catch.	Wrap the call in a try and catch, or throw an error value outside of catch.
+KS_THROWS	Thrown type not listed in @throws	A function's documented throws must list every error type it can throw.	Add the missing type to the function's @throws doc tag.
+KS_TIMEOUT	Operation timed out	An operation must complete within its time limit.	Raise the timeout or check that the remote host is reachable.
+KS_TOOL_ENVIRONMENT	Developer tool used outside a development environment	Developer commands are disabled in production.	Rerun with --env dev, local or ci.
+KS_TRAILING	Unexpected trailing input	A call must end after its closing parenthesis with nothing following it.	Delete the extra text after the call.
+KS_TYPE	Value has the wrong type	A value must match the type its declaration or refinement requires.	Pass a value of the declared type, or convert it first.
+KS_UNSUPPORTED	Unsupported operation	Only operations the runtime implements can be executed.	Use only copy to the destination grant without overwrite.
+KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
+KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.
+KS_UTF8	Data is not valid UTF-8	Text reads and process output must be valid UTF-8.	Read binary data as bytes, or fix the source to emit UTF-8.
+KS_UUID	Invalid UUID	A UUID must be 32 hex digits, or the 36-character 8-4-4-4-12 form with dashes.	Pass a valid UUID such as 123e4567-e89b-12d3-a456-426614174000.
+KS_UUID_VARIANT	Unsupported UUID variant	UUID values must use the standard RFC variant.	Use a standard UUID such as one generated by a v4 or v7 generator.
+KS_UUID_VERSION	Invalid UUID version	A UUID version digit must be between 1 and 8.	Use a UUID whose version digit is 1 to 8.
+KS_VALUE	Argument needs a value	An argument that is not a flag must be given a value.	Add a value after the argument label, such as to: destination.
+KS_VALUE_LIMIT	Value size limit exceeded	Values are capped on size, item count and nesting depth.	Reduce the value's size or nesting, or process it in smaller pieces.
+KS_VIEW	Invalid view reference	View markup references must be closed with } and cannot sit inside svg or math, with a bounded path length.	Close the reference with } and move it outside svg or math content.
+KS_WRITE	Cannot save package	Adding a library must write the reviewed package files into the project without error.	Check the folder is writable and has free space, then rerun kscript lib add.
