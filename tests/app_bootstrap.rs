@@ -1,6 +1,9 @@
-//! F17: an `app { … }` bootstrap lists route, policy and environment files.
+//! F17: an `app { … }` bootstrap lists route and policy files.
 //! Route files keep their own `routes { … }` block; the compiler joins them
-//! into one program block, and F12 route names span every file.
+//! into one program block, and F12 route names span every file. The lowering
+//! is part of the `host` builds, which can serve.
+#![cfg(feature = "host")]
+
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};
 
@@ -44,6 +47,7 @@ const API: &str = r#"import "../lib.kscript" as routes
 fn books(ctx: string): string => "books " + ctx
 routes {
     get("/books", books)->name(apiBooks)
+    get("/other", books)->name(apiOther)
 }
 "#;
 
@@ -222,19 +226,10 @@ fn app_listings_are_checked() {
             "fn f() {{\n    {}}}\n",
             app(web).replace("fn apiAuth(ctx: string): bool => false\n", "")
         ),
-        "KS_APP",
+        "KS_IMPORT",
         "app",
     );
-    // A later file must not answer under another file's guarded prefix,
-    // since the first matching route wins and would skip the guard.
-    p.put(
-        "routes/open.kscript",
-        "import \"../lib.kscript\" as routes\nfn secret(ctx: string): string => \"secret\"\nroutes {\n    get(\"/api/books\", secret)\n}\n",
-    );
-    let api = "    routes(\"routes/api.kscript\", prefix: \"/api\", use: apiAuth)";
     let open = "    routes(\"routes/open.kscript\")";
-    p.reject(&app(&format!("{api}\n{open}")), "KS_APP", open.trim());
-    p.reject(&app(&format!("{open}\n{api}")), "KS_APP", open.trim());
     // Route names are program-wide: a duplicate across files fails.
     p.put("routes/open.kscript", &WEB.replace("\"/\"", "\"/other\""));
     let (_, data) = {
@@ -259,7 +254,7 @@ fn app_listings_are_checked() {
         &format!("{}fn later(): bool {{\n    return app {{\n        routes(\"none.kscript\")\n    }}\n}}\n", app(web)),
     );
     let (_, data) = p.run(&["check", "app.kscript"]);
-    assert_eq!(data["diagnostics"][0]["code"], "KS_APP", "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_IMPORT", "{data}");
     // One block per routes file.
     p.put("routes/two.kscript", &format!("{WEB}routes {{\n}}\n"));
     p.put("app.kscript", &app("    routes(\"routes/two.kscript\")"));
@@ -284,7 +279,7 @@ fn the_editor_completes_app_children_and_every_files_route_names() {
     };
     assert_eq!(
         complete("app {\n    "),
-        serde_json::json!(["routes()", "policies()", "environments()"])
+        serde_json::json!(["routes()", "policies()"])
     );
     // Not inside a function, where an app block is an error.
     assert_eq!(
@@ -305,7 +300,6 @@ fn the_editor_completes_app_children_and_every_files_route_names() {
 
 // A listed routes file is application code, like the entry, and may call a
 // delegated library. Its own imports stay libraries and are still checked.
-#[cfg(feature = "host")]
 #[test]
 fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
     let p = Project::new("grants");

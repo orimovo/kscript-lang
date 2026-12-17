@@ -219,9 +219,6 @@ impl Compiler<'_, '_> {
         let E::Name(name) = &alias.kind else {
             unreachable!()
         };
-        if name == "app" && self.module == 0 && !self.cx.modules[0].imports.contains_key("app") {
-            return self.app_block(alias, children);
-        }
         let owner = *self.cx.modules[self.module]
             .imports
             .get(name)
@@ -585,7 +582,8 @@ impl Compiler<'_, '_> {
 
     fn block_child(&mut self, c: &mut Contract, child: &Child) -> Result<()> {
         // F17: an app routes file's children resolve names in its module.
-        if child.name == super::app::MODULE
+        #[cfg(feature = "host")]
+        if child.name == crate::syntax::APP_MODULE
             && let Some(E::Int(module)) = child.args.first().map(|a| &a.value.kind)
         {
             let saved = std::mem::replace(&mut self.module, *module as usize);

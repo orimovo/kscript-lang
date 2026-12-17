@@ -51,6 +51,23 @@ fn collect(
     out: &mut Vec<(String, String)>,
 ) -> Result<()> {
     for child in items {
+        // F17: a routes file's children keep the app block's prefixes. A
+        // failure points at the listing, since the names are in another file.
+        #[cfg(feature = "host")]
+        if child.name == syntax::APP_MODULE {
+            collect(
+                child.children.as_deref().unwrap_or(&[]),
+                groups,
+                prefix,
+                out,
+            )
+            .map_err(|mut d| {
+                d["start"] = json!(child.start);
+                d["end"] = json!(child.end);
+                d
+            })?;
+            continue;
+        }
         if groups.contains(&child.name) {
             prefix.push(literal(child).map(str::to_owned));
             let nested: Vec<Child> = match (&child.children, &child.body) {
@@ -94,38 +111,6 @@ fn collect(
     Ok(())
 }
 
-/// F17: the `prefix:` the entry's `app` block gives the routes file
-/// `module`, so `routes.url` includes it. The loader registered the files as
-/// `#appN`, N being the child's position.
-fn app_prefix(graph: &[Module], module: usize) -> Option<&str> {
-    let entry = graph.first()?;
-    let (alias, _) = entry
-        .imports
-        .iter()
-        .find(|(a, m)| **m == module && a.starts_with("#app"))?;
-    let i: usize = alias[4..].parse().ok()?;
-    entry.stmts.iter().find_map(|stmt| {
-        let S::Expr(Expr {
-            kind: E::Scope(target, _, children),
-            ..
-        }) = &stmt.kind
-        else {
-            return None;
-        };
-        if !matches!(&target.kind, E::Name(n) if n == "app") {
-            return None;
-        }
-        children
-            .get(i)?
-            .args
-            .iter()
-            .find_map(|a| match (&a.label, &a.value.kind) {
-                (Some(l), E::Str(p)) if l == "prefix" => Some(p.as_str()),
-                _ => None,
-            })
-    })
-}
-
 pub(super) fn link(graph: &mut [Module]) -> Result<()> {
     for lib in 0..graph.len() {
         let Some(name) = contract(&graph[lib]).map(str::to_owned) else {
@@ -140,11 +125,7 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
             })
             .collect();
         let mut out = vec![];
-        for (id, module) in graph.iter().enumerate() {
-            let base: Vec<Option<String>> = app_prefix(graph, id)
-                .map(|p| Some(p.to_owned()))
-                .into_iter()
-                .collect();
+        for module in graph.iter() {
             for (i, stmt) in module.stmts.iter().enumerate() {
                 let mut failure = None;
                 visit(std::slice::from_ref(stmt), &mut |item| {
@@ -156,7 +137,7 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
                         && module.imports.get(alias) == Some(&lib)
                         && failure.is_none()
                     {
-                        failure = collect(items, &groups, &mut base.clone(), &mut out).err();
+                        failure = collect(items, &groups, &mut vec![], &mut out).err();
                     }
                 });
                 if let Some(mut diagnostic) = failure {

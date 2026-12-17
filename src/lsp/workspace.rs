@@ -226,13 +226,12 @@ impl Workspace {
                 if let S::Import { path, alias } = stmt.kind {
                     let target = uris[module.imports[&alias]].clone();
                     imports.insert(alias, (path, target));
-                } else if let Some(listed) = crate::syntax::app_listing(&stmt) {
-                    // F17: the files an entry's app block lists.
-                    for (_, spec, alias) in listed {
-                        if let Some(&id) = module.imports.get(&alias) {
-                            imports.insert(alias, (spec, uris[id].clone()));
-                        }
-                    }
+                }
+            }
+            // F17: the files an entry's app block lists.
+            for (spec, alias) in &module.listed {
+                if let Some(&id) = module.imports.get(alias) {
+                    imports.insert(alias.clone(), (spec.clone(), uris[id].clone()));
                 }
             }
             let mut parts = vec![];

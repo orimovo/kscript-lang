@@ -16,6 +16,7 @@ use std::{
 const CLI: &str = env!("CARGO_BIN_EXE_kscript");
 
 /// Block-route catalogues generate `app.kscript`; earlier ones `main.kscript`.
+#[cfg(feature = "ide")]
 fn entry_of(root: &Path) -> &'static str {
     if root.join("app.kscript").is_file() {
         "app.kscript"

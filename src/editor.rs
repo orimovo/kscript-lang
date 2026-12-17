@@ -1634,7 +1634,7 @@ pub(crate) fn complete_with(
             }
         }
         if app_children {
-            for child in ["routes", "policies", "environments"] {
+            for child in ["routes", "policies"] {
                 offer(child, parens);
             }
         }

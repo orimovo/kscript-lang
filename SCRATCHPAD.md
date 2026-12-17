@@ -162,9 +162,9 @@ The [typed benchmark](benchmarks/types/README.md) reuses each validated value te
 
 At `f0e50ed`, `LocalField` borrows its receiver and `index` builds errors lazily. [Paired observations and peer results](docs/performance.md#earlier-comparison-with-go-and-system-php) include a reduction of 310,000 allocations on the typed VM workload. Run `python3 -B evidence/2026-12-15/check_competition.py`. The [regression test](tests/refinements.rs) covers direct and computed receivers, nullable access, Unicode and invalid indexing. The next backend investigation should test checked scalar locals and call overhead. The build probe shows the opportunity to reuse compiled runtime support.
 
-### F17-1 · Compiler, routes · Open (feat/app-bootstrap)
+### F17-1 · Compiler, routes · Closed (feat/app-bootstrap)
 
-17 December, F17 session. `src/compiler/app.rs` guarded-prefix check. Repro: in an `app` block, list `routes("routes/v1.kscript", prefix: "/api", use: auth)` and `routes("routes/site.kscript", prefix: "/")`, where site has `get("/api/secret", leak)`. `kscript serve --locked`, then `/api/secret` returns 200 without `auth`. The same happens with `get("/:x/secret")`, a `group("/:p")`, `get(path: …)` or a computed path. The check is best-effort. Next: the owner decides between per-file guard semantics (drop the check) and a run-time prefix guard. Also open: a case-variant listing loads one file twice on macOS (existing import behaviour).
+17 December. The guarded-prefix check could not be made sound (`prefix: "/"`, `:param`, labelled or computed paths still answer under the prefix). Decision (user): per-file guard scope, like a Laravel middleware group, and the check is gone. Regression: `route_files_join_one_program_block_on_both_backends` in `tests/app_bootstrap.rs` denies every route in the guarded file and none in the other. Documented in the F17 section of the elegant-blocks chapter and in the language chapter. Still open: a case-variant listing loads one file twice on a case-insensitive file system, as imports already do.
 
 ## Entry template
 
