@@ -5,7 +5,12 @@ use std::process::Command;
 
 fn cli() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript"));
-    cmd.env_remove("KSCRIPT_ENV").env_remove("KSCRIPT_HOME");
+    cmd.env_remove("KSCRIPT_ENV")
+        .env_remove("KSCRIPT_HOME")
+        .env(
+            "KSCRIPT_CATALOG",
+            support::catalogue_for(support::Catalogue::new().add(support::stand_in::debug())),
+        );
     cmd
 }
 

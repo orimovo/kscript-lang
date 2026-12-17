@@ -1,14 +1,29 @@
 // Shared by the tests that read the library catalogue named by
 // KSCRIPT_CATALOG. PR CI uses two catalogues:
-// - the offline fixture from `tools/catalogue.py fixture`, with protocol
-//   handlers written for tests and no copies of library sources;
+// - offline stand-ins that each test builds for itself with `Catalogue` and
+//   `stand_in`, written from the protocol specifications and no copies of
+//   library sources;
 // - the release named by catalogue.json, for cases that run real library
 //   code such as the reviewed host adapters, starters and deploy plans.
-// Mark such a case with `needs_released_catalogue!()`. It returns early with
-// the fixture. KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1 turns that into a failure
+// Mark such a case with `needs_released_catalogue!()`. It returns early
+// without a release. `catalogue_for` runs a stand-in case against the release
+// when one is named, which is how the compatibility job compares them. KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1 turns that into a failure
 // so the release run can never skip one silently.
 #![allow(dead_code, unused_macros)]
 use std::{env, fs, path::Path, path::PathBuf};
+
+mod builder;
+#[allow(unused_imports)]
+pub use builder::{Catalogue, Package, stand_in};
+
+/// The catalogue a host-side test runs against: the release named by
+/// KSCRIPT_CATALOG when there is one, else `offline`, built here.
+pub fn catalogue_for(offline: Catalogue) -> PathBuf {
+    match catalogue() {
+        Some((path, data)) if data["fixture"] != true => path,
+        _ => offline.build(),
+    }
+}
 
 /// The catalogue under test and its parsed contents.
 pub fn catalogue() -> Option<(PathBuf, serde_json::Value)> {
@@ -42,6 +57,10 @@ pub(crate) use needs_released_catalogue;
 /// to show that it is refused.
 pub fn adapter(name: &str, dest: &Path) {
     fs::create_dir_all(dest.join("src")).unwrap();
+    if name == "mcp" && !released() {
+        stand_in::mcp().write_to(dest);
+        return;
+    }
     if !cfg!(feature = "host") && name != "mcp" && !released() {
         let manifest = serde_json::json!({"schemaVersion":1,"kind":"library","name":format!("kscript/{name}"),"version":"0.1.0","exports":{".":"src/index.kscript"}});
         let code = match name {
