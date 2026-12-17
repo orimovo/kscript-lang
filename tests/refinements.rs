@@ -501,3 +501,48 @@ fn choose(value: string): Mode => value
         Script::new(&format!("type Seat with [int] {{ {invalid} }}")).invoke("check", &[], 3);
     }
 }
+
+const HANDLE_NAME: &str = r#"type Name with [string] {
+    trim
+    lower
+    min: 3
+    max: 8
+    oneOf: ["kyle", "ana", "bob"]
+}
+fn clean(value: string): Name => value
+"#;
+
+#[test]
+fn mapping_flags_run_before_checks_on_both_backends() {
+    // The mapped value is what the checks see and what the caller gets.
+    Script::new(&format!("{HANDLE_NAME}echo clean(\"  KyLe \")")).parity(Ok("kyle"));
+    Script::new(&format!("{HANDLE_NAME}echo clean(\" zed \")")).parity(Err("KS_REFINEMENT"));
+    Script::new(&format!("{HANDLE_NAME}echo clean(\"   \")")).parity(Err("KS_REFINEMENT"));
+    Script::new("type Code with [string] { upper, min: 2 }\nlet code: Code = \"ab\"\necho code")
+        .parity(Ok("AB"));
+    // Length counts the trimmed value, not the raw input.
+    let sized = "type Pin with [string] { trim, min: 4 }\nfn pin(value: string): Pin => value\n";
+    Script::new(&format!("{sized}echo pin(\" 123 \")")).parity(Err("KS_REFINEMENT"));
+    Script::new(&format!("{sized}echo pin(\" 1234 \")")).parity(Ok("1234"));
+}
+
+#[test]
+fn invalid_mapping_flags_are_compile_errors_with_spans() {
+    for (source, at) in [
+        ("type A with [string] { lower, upper }", "upper"),
+        ("type A with [string] { trim, trim }", "trim"),
+        ("type A with [int] { trim }", "type A"),
+        (
+            "type A with [string] { lower, oneOf: [\"Admin\"] }",
+            "\"Admin\"",
+        ),
+        ("type A with [string] { upper, not: [\"a\"] }", "\"a\""),
+    ] {
+        let script = Script::new(source);
+        let diag = script.invoke("check", &[], 3);
+        assert_ne!(diag["code"], Value::Null, "{source}");
+        let start = source.rfind(at).unwrap();
+        assert_eq!(diag["start"], start, "{source}: {diag}");
+    }
+    Script::new("type A with [handle] { lower }").invoke("check", &[], 3);
+}

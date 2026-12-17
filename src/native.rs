@@ -205,8 +205,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     for rule in &program.rules {
         write!(
             source,
-            "refinement::Rule{{base:{:?},min:{:?},max:{:?},one_of:{},numbers:vec!{:?},text:vec![",
-            rule.base, rule.min, rule.max, rule.one_of, rule.numbers
+            "refinement::Rule{{base:{:?},min:{:?},max:{:?},one_of:{},fold:{},numbers:vec!{:?},text:vec![",
+            rule.base, rule.min, rule.max, rule.one_of, rule.fold, rule.numbers
         )
         .unwrap();
         for item in &rule.text {

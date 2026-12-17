@@ -94,6 +94,9 @@ impl Input {
                 min: r.bound()?,
                 max: r.bound()?,
                 one_of: r.bool()?,
+                fold: u8::try_from(r.usize()?)
+                    .ok()
+                    .filter(|f| f & 6 != 6 && *f < 8)?,
                 numbers: r.list(Self::i64)?,
                 text: r.list(|r| Some(r.text()?.to_owned()))?,
                 variants: r.list(|r| Some(r.text()?.to_owned()))?,
