@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 const MAX_VALUE: usize = 16 * 1024;
 const MAX_NAMES: usize = 16;
+const MAX_EXPANDED: usize = 1 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Kind {
@@ -75,6 +76,19 @@ pub(crate) fn names(request: &Value) -> Option<BTreeMap<String, BTreeSet<Kind>>>
     (out.len() <= MAX_NAMES).then_some(out)
 }
 
+/// True when the plan's `values` list names exactly the names it uses, once.
+pub(crate) fn declares(request: &Value) -> bool {
+    let Some(used) = names(request) else { return false };
+    let listed: Vec<&str> = request["values"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let set: BTreeSet<&str> = listed.iter().copied().collect();
+    request["values"].as_array().map_or(0, Vec::len) == listed.len()
+        && set.len() == listed.len()
+        && set == used.keys().map(String::as_str).collect::<BTreeSet<_>>()
+}
+
 /// Private files holding `file:` values. Removed when dropped.
 pub(crate) struct Files {
     dir: Option<PathBuf>,
@@ -120,8 +134,34 @@ impl Drop for Files {
     }
 }
 
+/// Removes private folders that an earlier kscript left behind when it was
+/// killed (a signal or an abort skips Drop). Only our own naming pattern, only
+/// folders older than ten minutes, and never through a link.
+fn sweep() {
+    use std::time::{Duration, SystemTime};
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let mut parts = name.splitn(3, '-');
+        let ours = parts.next() == Some("kscript")
+            && parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            && parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_hexdigit()));
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+            .is_some_and(|age| age > Duration::from_secs(600));
+        if ours && old && meta.is_dir() && !meta.file_type().is_symlink() {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn private_dir() -> Result<PathBuf, &'static str> {
     use std::time::{SystemTime, UNIX_EPOCH};
+    sweep();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -183,9 +223,15 @@ pub(crate) fn expand(
             } else {
                 out.push_str(&piece);
             }
+            if out.len() > MAX_EXPANDED {
+                return Err("KS_GRANT");
+            }
             at = stop;
         }
         out.push_str(&text[at..]);
+        if out.len() > MAX_EXPANDED {
+            return Err("KS_GRANT");
+        }
         Ok(out)
     };
     let mut args = Vec::new();
@@ -251,6 +297,31 @@ mod tests {
         let request = json!({"args":["${env:EVIL}"],"input":""});
         assert_eq!(expand(&request, lookup).err(), Some("KS_GRANT"));
         let request = json!({"args":["${env:MULTI}"],"input":""});
+        assert_eq!(expand(&request, lookup).err(), Some("KS_GRANT"));
+    }
+
+    #[test]
+    fn a_plan_must_declare_exactly_the_names_it_uses() {
+        let args = json!(["${env:HOST}", "${file:KEY}"]);
+        for (values, ok) in [
+            (json!(["HOST", "KEY"]), true),
+            (json!(["KEY", "HOST"]), true),
+            (json!(["HOST"]), false),
+            (json!(["HOST", "KEY", "EXTRA"]), false),
+            (json!(["HOST", "HOST", "KEY"]), false),
+            (json!([1, "HOST", "KEY"]), false),
+            (json!(null), false),
+        ] {
+            let request = json!({"args":args,"input":"","values":values});
+            assert_eq!(declares(&request), ok, "{request}");
+        }
+        assert!(declares(&json!({"args":["x"],"input":"","values":[]})));
+    }
+
+    #[test]
+    fn expansion_is_capped() {
+        let many = "${env:HOST}".repeat(100_000);
+        let request = json!({"args":[many],"input":""});
         assert_eq!(expand(&request, lookup).err(), Some("KS_GRANT"));
     }
 

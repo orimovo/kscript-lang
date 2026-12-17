@@ -607,7 +607,7 @@ fn named_values_expand_only_at_execution_for_granted_names_and_never_reach_outpu
     let planner = p.0.join("namedcmd/src/index.kscript");
     let text = fs::read_to_string(&planner).unwrap().replace(
         r#"args: [name], input: "", required: []"#,
-        r#"args: ['--host', '${env:APP_HOST}', '--key', '${file:APP_KEY}'], input: '{"host":"${env:APP_HOST}"}', required: []"#,
+        r#"args: ['--host', '${env:APP_HOST}', '--key', '${file:APP_KEY}'], input: '{"host":"${env:APP_HOST}"}', values: ['APP_HOST', 'APP_KEY'], required: []"#,
     );
     fs::write(&planner, text).unwrap();
     p.invoke(&["lib", "add", "./namedcmd"], true);
@@ -645,6 +645,7 @@ fn main() {
     // A plan holds the markers and no value.
     let plan = p.invoke(&["deploy", "--env", "live", "--plan"], true);
     assert_eq!(plan["args"][1], "${env:APP_HOST}");
+    assert_eq!(plan["passEnv"], json!(["APP_HOST", "APP_KEY"]));
     p.invoke(&["deploy", "--lock"], true);
     let run = |extra: &[&str], vars: &[(&str, &str)]| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kscript"));
