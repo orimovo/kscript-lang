@@ -127,7 +127,15 @@ fn declaration(module: &Module, matches: impl Fn(&S) -> bool) -> Option<(&str, u
 
 // Doc comment text, with fenced blocks separated as examples. Never runs them.
 fn comment(item: &mut Value, source: &str, start: usize) {
-    let text = crate::lsp::doc_comment(source, start.min(source.len()));
+    let start = start.min(source.len());
+    // `///` lines and attributes first, else the older plain `//` run.
+    let meta = crate::doc::metadata(source, start);
+    let text = meta
+        .as_ref()
+        .and_then(|m| m["docs"].as_str())
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::lsp::doc_comment(source, start));
     let mut prose = Vec::new();
     let mut examples = Vec::new();
     let mut fence: Option<Vec<&str>> = None;
@@ -146,9 +154,24 @@ fn comment(item: &mut Value, source: &str, start: usize) {
         prose.extend(lines);
     }
     item["docs"] = json!(prose.join("\n").trim());
+    // `@example` bodies follow the fenced ones, as code text.
+    for example in meta
+        .iter()
+        .flat_map(|m| m["examples"].as_array().into_iter().flatten())
+    {
+        if let Some(code) = example["code"].as_str() {
+            examples.push(code.to_owned());
+        }
+    }
     item["examples"] = json!(examples);
-    // Reserved: `@deprecated(use: name)` fills this as {"use": name}.
+    // `@deprecated(use: name)` is {"use": name}. The other attributes keep
+    // the names `kscript describe` uses.
     item["deprecated"] = Value::Null;
+    for (key, value) in meta.iter().filter_map(|m| m.as_object()).flatten() {
+        if !matches!(key.as_str(), "docs" | "examples") {
+            item[key] = value.clone();
+        }
+    }
 }
 
 // The host grants the function's own code can reach through direct calls.

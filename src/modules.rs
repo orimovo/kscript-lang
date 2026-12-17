@@ -59,6 +59,14 @@ fn test_spelling(path: &Path) -> bool {
 }
 
 impl Module {
+    /// The entry file's own statements, without contract parts, whose
+    /// offsets point into other files.
+    #[cfg(any(feature = "lsp", feature = "testing"))]
+    pub(crate) fn own_statements(&self) -> &[Stmt] {
+        let end = self.part_starts.first().map_or(self.stmts.len(), |p| p.0);
+        &self.stmts[..end.min(self.stmts.len())]
+    }
+
     pub(crate) fn statement_file(&self, index: usize) -> &Path {
         self.part_starts
             .iter()
@@ -1171,6 +1179,8 @@ struct Graph<'a> {
     omit: Labels,
     dev: bool,
     partial: Option<Vec<Stmt>>,
+    /// Source text for an entry that is not a file (`kscript test` examples).
+    text: Option<String>,
     modules: Vec<Module>,
     // A pending index marks the current DFS chain, distinguishing cycles
     // from a shared dependency that has already been parsed.
@@ -1197,6 +1207,7 @@ impl<'a> Graph<'a> {
             omit,
             dev,
             partial,
+            text: None,
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
@@ -1328,7 +1339,10 @@ impl<'a> Graph<'a> {
                 "Too many modules or imports too deeply nested",
             ));
         }
-        let source = read(&path, &mut self.budget)?;
+        let source = match self.text.take() {
+            Some(text) => text,
+            None => read(&path, &mut self.budget)?,
+        };
         let mut parts = Vec::new();
         if path == package.entry {
             for file in &package.parts {
@@ -1466,6 +1480,10 @@ impl<'a> Graph<'a> {
                 S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
                 #[cfg(feature = "host")]
                 S::Expr(e) if part && matches!(e.kind, E::Scope(..)) && !block => block = true,
+                // A policy block (F16 B) only names functions, so an imported
+                // module may hold it.
+                #[cfg(feature = "host")]
+                S::Expr(e) | S::Bind { value: e, .. } if self.opens_members(&imports, e) => {}
                 _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
@@ -1483,6 +1501,14 @@ impl<'a> Graph<'a> {
         self.modules[id].imports = imports;
         self.seen.insert(path, Some(id));
         Ok(id)
+    }
+
+    /// Whether `e` is a block of a library with a `member` hook (F16 B).
+    #[cfg(feature = "host")]
+    fn opens_members(&self, imports: &BTreeMap<String, usize>, e: &syntax::Expr) -> bool {
+        matches!(&e.kind, E::Scope(t, args, _) if matches!(&t.kind, E::Name(n)
+            if imports.get(n).is_some_and(|&owner| member_hook(&self.modules[owner].stmts)))
+            && args.first().and_then(syntax::Arg::implicit_name).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase())))
     }
 
     /// F17 (`host` builds, which can serve): the files an entry's
@@ -1529,6 +1555,9 @@ impl<'a> Graph<'a> {
         let children = std::mem::take(children);
         let mut library = None;
         let mut joined = vec![];
+        // Listed policies are visible to every listed routes file, so
+        // `->can(update)` finds them without an import.
+        let mut policies = vec![];
         for (i, child) in children.iter().enumerate() {
             // Errors about one listing point at it.
             let span = (child.start, child.end);
@@ -1563,6 +1592,7 @@ impl<'a> Graph<'a> {
                 if child.args.len() > 1 {
                     return Err(here(bad()));
                 }
+                policies.push((syntax::app_alias(&child.name, i), target));
                 continue;
             }
             self.routes.insert(target);
@@ -1607,6 +1637,11 @@ impl<'a> Graph<'a> {
                 inner = syntax::module_child(id, vec![group], span);
             }
             joined.push(inner);
+        }
+        for &route in &self.routes {
+            for (alias, target) in &policies {
+                self.modules[route].imports.insert(alias.clone(), *target);
+            }
         }
         let Some(lib) = library else {
             stmts.remove(pos);
@@ -1658,12 +1693,38 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     Ok(graph.modules)
 }
 
+/// Load source that has no file as a test module beside `sibling`, so that
+/// relative and package imports resolve as they do for a consumer. Nothing
+/// is written to disk.
+#[cfg(feature = "testing")]
+pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
+    let input = || error("KS_INPUT", "Cannot read source file");
+    if source.len() as u64 > MAX_BYTES {
+        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+    }
+    let dir = sibling
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let root = dir.canonicalize().map_err(|_| input())?;
+    let entry = root.join(".example.test.kscript");
+    let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
+    let app = Rc::new(Package::load(root, None, entry)?);
+    let mut graph = Graph::new(&app, app.selection(false)?, true, Some(stmts));
+    graph.text = Some(source.to_owned());
+    graph.visit(&app, app.entry.clone(), 0)?;
+    link_factories(&mut graph.modules)?;
+    Ok(graph.modules)
+}
+
 /// An exported named block is a zero-argument factory. Use the same qualified
 /// result as an explicit function returning the imported builder's interface.
 pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     link_builders(graph)?;
     index::link(graph)?;
     link_block_types(graph);
+    #[cfg(feature = "host")]
+    link_policies(graph);
     let results: Vec<_> = graph
         .iter()
         .map(|module| {
@@ -1742,6 +1803,164 @@ fn link_block_types(graph: &mut [Module]) {
     }
 }
 
+/// A top-level `alias Book { fn update(ctx, book: Book): bool … }` whose
+/// library has a `member(self, name)` hook is an open method set (F16 B). Each
+/// method also becomes the exported module function `Book.update`, a name no
+/// source can spell, which `->can(update)` and `Book.update` resolve. The
+/// library receives only the member names.
+/// Whether the library names `method` with a `requiredX` or `optionalX` hook.
+#[cfg(feature = "host")]
+fn named_method(hooks: &[String], method: &str) -> bool {
+    // The same rule as the compiler's hook names: a lower camelCase method.
+    let mut chars = method.chars();
+    let Some(first) = chars.next().filter(char::is_ascii_lowercase) else {
+        return false;
+    };
+    let rest = format!("{}{}", first.to_ascii_uppercase(), chars.as_str());
+    ["required", "optional"]
+        .iter()
+        .any(|prefix| hooks.contains(&format!("{prefix}{rest}")))
+}
+
+#[cfg(feature = "host")]
+fn member_hook(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| {
+        matches!(&s.kind, S::Fn(f) if f.export && f.name == "member"
+            && f.params.len() == 2 && f.params[0].name == "self")
+    })
+}
+
+#[cfg(feature = "host")]
+fn link_policies(graph: &mut [Module]) {
+    let open: Vec<bool> = graph.iter().map(|m| member_hook(&m.stmts)).collect();
+    // The names each library exports as functions.
+    let hooks: Vec<Vec<String>> = graph
+        .iter()
+        .map(|m| {
+            m.stmts
+                .iter()
+                .filter_map(|s| match &s.kind {
+                    S::Fn(f) if f.export => Some(f.name.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    for module in graph {
+        let imports = &module.imports;
+        let mut lifted = vec![];
+        for (at, stmt) in module.stmts.iter_mut().enumerate() {
+            // The block names a model, so it binds nothing of its own.
+            // A block with a method the library names is a classic block and
+            // keeps its binding.
+            if let S::Bind {
+                mode, name, value, ..
+            } = &stmt.kind
+                && mode == "let"
+                && let E::Scope(target, args, kids) = &value.kind
+                && let E::Name(alias) = &target.kind
+                && args.first().and_then(syntax::Arg::implicit_name) == Some(name)
+                && imports.get(alias).is_some_and(|&owner| open[owner])
+                && !kids
+                    .iter()
+                    .any(|k| k.method.is_some() && named_method(&hooks[imports[alias]], &k.name))
+            {
+                stmt.kind = S::Expr(value.clone());
+            }
+            // A classic block keeps its binding, and its other methods and
+            // `strict` still lift.
+            let scope = match &stmt.kind {
+                S::Expr(e) => e,
+                S::Bind {
+                    mode, name, value, ..
+                } if mode == "let"
+                    && matches!(&value.kind, E::Scope(_, a, _)
+                        if a.first().and_then(syntax::Arg::implicit_name) == Some(name)) =>
+                {
+                    value
+                }
+                _ => continue,
+            };
+            let E::Scope(target, args, children) = &scope.kind else {
+                continue;
+            };
+            let E::Name(alias) = &target.kind else {
+                continue;
+            };
+            let Some(name) = args.first().and_then(syntax::Arg::implicit_name) else {
+                continue;
+            };
+            if !name.starts_with(|c: char| c.is_ascii_uppercase())
+                || !imports.get(alias).is_some_and(|&owner| open[owner])
+            {
+                continue;
+            }
+            // `policy Book(strict: true)` also lifts a marker the compiler reads.
+            let function = |name: String, result: Option<&str>, body| {
+                S::Fn(syntax::Function {
+                    builder: None,
+                    name,
+                    export: true,
+                    params: vec![],
+                    result: result.map(Into::into),
+                    body,
+                })
+            };
+            let strict = args.iter().any(|a| {
+                a.label.as_deref() == Some("strict") && matches!(a.value.kind, E::Bool(true))
+            });
+            if strict {
+                let span = |kind| syntax::Expr {
+                    kind,
+                    start: stmt.start,
+                    end: stmt.end,
+                };
+                let ret = Stmt {
+                    kind: S::Return(Some(span(E::Bool(true)))),
+                    start: stmt.start,
+                    end: stmt.end,
+                };
+                lifted.push((
+                    at,
+                    Stmt {
+                        kind: function(format!("{name}.@strict"), Some("bool"), vec![ret]),
+                        start: stmt.start,
+                        end: stmt.end,
+                    },
+                ));
+            }
+            let library = &hooks[imports[alias]];
+            for child in children {
+                // A method the library names stays a block method.
+                if let Some(method) = &child.method
+                    && !named_method(library, &child.name)
+                {
+                    let mut f = (**method).clone();
+                    f.name = format!("{name}.{}", child.name);
+                    f.export = true;
+                    lifted.push((
+                        at,
+                        Stmt {
+                            kind: S::Fn(f),
+                            start: child.start,
+                            end: child.end,
+                        },
+                    ));
+                }
+            }
+        }
+        for (shift, (at, stmt)) in lifted.into_iter().enumerate() {
+            let at = at + shift + 1;
+            module.stmts.insert(at, stmt);
+            for (first, _) in &mut module.part_starts {
+                if *first >= at {
+                    *first += 1;
+                }
+            }
+        }
+    }
+}
+
 /// The interface and field enum a typed named block declares. The editor
 /// shares this lowering.
 pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Vec<Stmt>> {
@@ -1782,6 +2001,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         min: None,
         max: None,
         one_of: false,
+        fold: 0,
         choices: vec![],
         spans: vec![],
     };
