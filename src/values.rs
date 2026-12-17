@@ -46,10 +46,11 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("int", "abs", 0, "int"),
     ("int", "divFloor", 1, "int"),
+    ("int", "modFloor", 1, "int"),
     ("float", "abs", 0, "float"),
-    ("float", "round", 0, "float"),
-    ("float", "floor", 0, "float"),
-    ("float", "ceil", 0, "float"),
+    ("float", "round", 0, "int"),
+    ("float", "floor", 0, "int"),
+    ("float", "ceil", 0, "int"),
     ("string", "trim", 0, "string"),
     ("string", "upper", 0, "string"),
     ("string", "lower", 0, "string"),
@@ -59,8 +60,6 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "containsOnly", 1, "bool"),
     ("string", "split", 1, "list"),
     ("string", "replace", 2, "string"),
-    ("string", "length", 0, "int"),
-    ("string", "count", 0, "int"),
     ("string", "countOf", 1, "int"),
     ("string", "isEmpty", 0, "bool"),
     ("string", "isBlank", 0, "bool"),
@@ -105,24 +104,22 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("email", "split", 1, "list"),
     ("email", "startsWith", 1, "bool"),
     ("email", "endsWith", 1, "bool"),
-    ("email", "contains", 1, "bool"),
+    ("email", "includes", 1, "bool"),
     ("handle", "upper", 0, "string"),
     ("handle", "startsWith", 1, "bool"),
     ("handle", "endsWith", 1, "bool"),
-    ("handle", "contains", 1, "bool"),
+    ("handle", "includes", 1, "bool"),
     ("uuid", "upper", 0, "string"),
     ("uuid", "split", 1, "list"),
     ("uuid", "startsWith", 1, "bool"),
     ("uuid", "endsWith", 1, "bool"),
-    ("uuid", "contains", 1, "bool"),
-    ("list", "length", 0, "int"),
+    ("uuid", "includes", 1, "bool"),
     ("list", "utf8Text", 0, "string?"),
     ("list", "contains", 1, "bool"),
     ("list", "join", 1, "string"),
     ("list", "sum", 0, "any"),
     ("list", "first", 0, "any"),
     ("list", "last", 0, "any"),
-    ("list", "count", 0, "int"),
     ("list", "countOf", 1, "int"),
     ("list", "isEmpty", 0, "bool"),
     ("list", "join", 0, "string"),
@@ -160,10 +157,14 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("list", "union", 1, "list"),
     ("list", "product", 0, "any"),
     ("list", "average", 0, "float?"),
+    ("list", "filter", 1, "list"),
+    ("list", "count", 1, "int"),
+    ("list", "map", 1, "list"),
+    ("list", "sortBy", 1, "list"),
+    ("list", "sortBy", 2, "list"),
     ("map", "keys", 0, "list"),
     ("map", "values", 0, "list"),
     ("map", "contains", 1, "bool"),
-    ("map", "count", 0, "int"),
     ("map", "isEmpty", 0, "bool"),
     ("map", "entries", 0, "list"),
     ("map", "has", 1, "bool"),
@@ -491,6 +492,13 @@ fn decimal(text: &str) -> Result<(i128, i128), String> {
 }
 
 fn money(text: &str) -> ValueResult {
+    // Printed negative amounts use the source form -GBP1.50.
+    if let Some(rest) = text.strip_prefix('-')
+        && rest.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !rest.contains('-')
+    {
+        return money(rest)?.unary("-");
+    }
     let (code, num) = match text.chars().next() {
         Some('£') => ("GBP", &text['£'.len_utf8()..]),
         Some('€') => ("EUR", &text['€'.len_utf8()..]),
@@ -723,13 +731,8 @@ impl Val {
             };
             // Casting an element to its own type returns it unchanged, so a
             // list that already conforms needs no copy. Lists are immutable.
-            let plain = match inner {
-                "text" => "string",
-                "number" => "float",
-                _ => inner,
-            };
-            if !plain.contains(['?', '|', '['])
-                && (plain == "any" || items.iter().all(|v| v.ty() == plain))
+            if !inner.contains(['?', '|', '['])
+                && (inner == "any" || items.iter().all(|v| v.ty() == inner))
             {
                 return Ok(List(items));
             }
@@ -739,11 +742,6 @@ impl Val {
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(List(Shared::new(checked)));
         }
-        let ty = match ty {
-            "text" => "string",
-            "number" => "float",
-            _ => ty,
-        };
         if ty == "any" || ty == self.ty() {
             return Ok(self);
         }
@@ -797,7 +795,6 @@ impl Val {
             ("filePath", Str(s)) if !s.trim().is_empty() && !s.contains('\0') => Ok(Path(s)),
             ("money", Str(s)) => money(s.trim()),
             ("duration", Str(s)) => duration(s.trim()),
-            ("duration", Int(n)) => Ok(Duration(n.checked_mul(1000).ok_or(OVERFLOW)?)),
             _ => Err("KS_TYPE".into()),
         }
     }
@@ -844,13 +841,21 @@ impl Val {
             Bool(b) => out.push(if *b { "true" } else { "false" }),
             Null => out.push("null"),
             Int(n) => out.format(format_args!("{n}")),
-            Float(n) => out.format(format_args!("{n}")),
+            // Keep the type visible: 3.0 is a float and 3 is an int.
+            Float(n) => {
+                out.format(format_args!("{n}"))?;
+                if n.fract() == 0.0 {
+                    out.push(".0")?;
+                }
+                Ok(())
+            }
             Money(code, n) => {
                 let places = digits(code)? as usize;
                 let scale = 10u64.pow(places as u32);
                 let mag = n.unsigned_abs();
                 let sign = if *n < 0 { "-" } else { "" };
-                out.format(format_args!("{} {sign}{}", code.as_str(), mag / scale))?;
+                // Print the literal form, so the output is valid source.
+                out.format(format_args!("{sign}{}{}", code.as_str(), mag / scale))?;
                 if places > 0 {
                     out.format(format_args!(".{:0places$}", mag % scale))?;
                 }
@@ -959,6 +964,16 @@ impl Val {
             }
             (_, Str(_)) if !matches!(self, Str(_)) => r.equals(self),
             (Int(_), Float(_)) | (Float(_), Int(_)) => self.compare(r) == Some(Ordering::Equal),
+            // Elements use the scalar rule, so [1] == [1.0] agrees with contains.
+            (List(a), List(b)) => {
+                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
+            }
+            (Map(a), Map(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b.iter())
+                        .all(|((j, x), (k, y))| j == k && x.equals(y))
+            }
             _ => self == r,
         }
     }
@@ -984,6 +999,14 @@ impl Val {
             }
             "??" => return Ok(if self == Null { right } else { self }),
             "in" => return crate::domain::call(right, "contains", &[self]),
+            // Text never converts a number implicitly. Use interpolation.
+            "+" if matches!(
+                (&self, &right),
+                (Str(_), Int(_) | Float(_)) | (Int(_) | Float(_), Str(_))
+            ) =>
+            {
+                return Err("KS_OPERATOR".into());
+            }
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
                 let mut s = self.checked_text()?;
                 right.append_text(&mut s, LIMIT)?;
@@ -999,15 +1022,18 @@ impl Val {
             (Native(Domain::Ip(a)), "-", Native(Domain::Ip(b))) => Domain::distance(a, b),
             (Bool(a), "and" | "&&", Bool(b)) => Ok(Bool(a && b)),
             (Bool(a), "or" | "||", Bool(b)) => Ok(Bool(a || b)),
+            // A reversed range is empty, as in a for loop.
             (Int(a), ".." | "..=", Int(b)) => {
-                let count = a.abs_diff(b).saturating_add(u64::from(op == "..="));
+                let count = if a > b {
+                    0
+                } else {
+                    a.abs_diff(b).saturating_add(u64::from(op == "..="))
+                };
                 if count > MAX_ITEMS as u64 {
                     return Err(LIMIT.into());
                 }
                 Ok(List(Shared::new(
-                    (0..count as i64)
-                        .map(|i| Int(if a <= b { a + i } else { a - i }))
-                        .collect(),
+                    (0..count as i64).map(|i| Int(a + i)).collect(),
                 )))
             }
             (Int(a), "+", Int(b)) => Ok(Int(a.checked_add(b).ok_or(OVERFLOW)?)),
@@ -1134,12 +1160,10 @@ impl Val {
             }
             (Str(s), "length") => Ok(Int(s.chars().count() as i64)),
             (List(xs), "length") => Ok(Int(xs.len() as i64)),
-            // A stored key named length wins over the entry count.
-            (Map(xs), k) => match xs.get(k) {
-                Some(value) => Ok(value.clone()),
-                None if k == "length" => Ok(Int(xs.len() as i64)),
-                None => Err("KS_FIELD".into()),
-            },
+            // `.length` is always the entry count. Read a stored key named
+            // length with `m["length"]` or `m->get("length")`.
+            (Map(xs), "length") => Ok(Int(xs.len() as i64)),
+            (Map(xs), k) => xs.get(k).cloned().ok_or_else(|| "KS_KEY".into()),
             _ => Err("KS_FIELD".into()),
         }
     }
@@ -1153,10 +1177,50 @@ impl Val {
                 .chars()
                 .nth(usize::try_from(*n).map_err(|_| "KS_INDEX")?)
                 .map(|c| Str(c.to_string().into())),
-            (Map(xs), Str(k)) => xs.get(k.as_str()).cloned(),
+            (Map(xs), Str(k)) => {
+                return xs.get(k.as_str()).cloned().ok_or_else(|| "KS_KEY".into());
+            }
             _ => None,
         }
         .ok_or_else(|| "KS_INDEX".into())
+    }
+
+    /// `#items` gives a loop's elements: list items, sorted map keys or the
+    /// characters of text. `#pairs` gives `[key, value]` map entries.
+    /// `#sortBy` orders a list by a parallel list of keys, stably.
+    pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
+        match (self, name, args) {
+            (v @ List(_), "#items", []) => Ok(v),
+            (Map(xs), "#items", []) => list(xs.keys().map(|k| Str(k.as_str().into()))),
+            (Str(s), "#items", []) => characters(&s),
+            (Map(xs), "#pairs", []) => list(
+                xs.iter()
+                    .map(|(k, v)| List(Shared::new(vec![Str(k.as_str().into()), v.clone()]))),
+            ),
+            (List(xs), "#sortBy", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
+                let mut order: Vec<usize> = (0..xs.len()).collect();
+                let mut failed = false;
+                order.sort_by(|&a, &b| {
+                    let ordering = keys[a].compare(&keys[b]).unwrap_or_else(|| {
+                        failed = true;
+                        Ordering::Equal
+                    });
+                    if *descending {
+                        ordering.reverse()
+                    } else {
+                        ordering
+                    }
+                });
+                if failed {
+                    return Err("KS_TYPE".into());
+                }
+                Ok(List(Shared::new(
+                    order.into_iter().map(|i| xs[i].clone()).collect(),
+                )))
+            }
+            (_, "#items" | "#pairs", []) => Err("KS_TYPE".into()),
+            _ => Err("KS_METHOD".into()),
+        }
     }
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
@@ -1166,7 +1230,6 @@ impl Val {
         match (self, name, args) {
             (Uuid(s), "toString", _) => Ok(Str(s)),
             (v, "toString", _) => Ok(Str(v.checked_text()?.into())),
-            (v, "length", _) => v.field("length"),
             (Int(n), "abs", _) => Ok(Int(n.checked_abs().ok_or(OVERFLOW)?)),
             (Int(_), "divFloor", [Int(0)]) => Err(ZERO.into()),
             (Int(n), "divFloor", [Int(divisor)]) => {
@@ -1176,10 +1239,31 @@ impl Val {
                 Ok(Int(quotient - i64::from(round_down)))
             }
             (Float(n), "abs", _) => finite(n.abs()),
-            (Float(n), "round", _) => finite(n.round()),
-            (Float(n), "floor", _) => finite(n.floor()),
-            (Float(n), "ceil", _) => finite(n.ceil()),
-            (Email(s) | Handle(s) | Uuid(s), _, _) => Str(s).method(name, args),
+            (Int(_), "modFloor", [Int(0)]) => Err(ZERO.into()),
+            (Int(n), "modFloor", [Int(divisor)]) => {
+                // Pairs with divFloor: the result takes the divisor's sign.
+                let rest = n.wrapping_rem(*divisor);
+                Ok(Int(if rest != 0 && (rest < 0) != (*divisor < 0) {
+                    rest + divisor
+                } else {
+                    rest
+                }))
+            }
+            (Float(n), "round" | "floor" | "ceil", _) => {
+                let whole = match name {
+                    "round" => n.round(),
+                    "floor" => n.floor(),
+                    _ => n.ceil(),
+                };
+                // The upper bound is exclusive. i64::MAX rounds up as f64.
+                if !((i64::MIN as f64)..-(i64::MIN as f64)).contains(&whole) {
+                    return Err(OVERFLOW.into());
+                }
+                Ok(Int(whole as i64))
+            }
+            (Email(s) | Handle(s) | Uuid(s), _, _) => {
+                Str(s).method(if name == "includes" { "contains" } else { name }, args)
+            }
             (Str(s), "before" | "after", [Str(t)] | [Str(t), Bool(_)]) => {
                 let last = matches!(args.get(1), Some(Bool(true)));
                 Ok(Str(s.part(t, name == "before", last)))
@@ -1425,7 +1509,6 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             }
             Ok(Str(out.into()))
         }
-        ("count", _) => Ok(Int(s.chars().count() as i64)),
         ("countOf", [Str(t)]) => Ok(Int(if t.is_empty() {
             0
         } else {
@@ -1490,7 +1573,10 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             Ok(Str(out.into()))
         }
         ("repeat", [Int(n)]) => {
-            if s.is_empty() || *n <= 0 {
+            if *n < 0 {
+                return Err("KS_ARGUMENT".into());
+            }
+            if s.is_empty() || *n == 0 {
                 return Ok(Str("".into()));
             }
             if *n > (MAX_BYTES / s.len()) as i64 {
@@ -1640,7 +1726,6 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
                 Err(_) => Null,
             })
         }
-        ("count", _) => Ok(Int(xs.len() as i64)),
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
         ("contains", [x]) => Ok(Bool(xs.iter().any(|item| item.equals(x)))),
         ("countOf", [x]) => Ok(Int(xs.iter().filter(|v| v.equals(x)).count() as i64)),
@@ -1703,7 +1788,10 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             Ok(Str(out.into()))
         }
         ("take" | "skip", [Int(n)]) => {
-            let at = cut((*n).max(0), xs.len());
+            if *n < 0 {
+                return Err("KS_ARGUMENT".into());
+            }
+            let at = cut(*n, xs.len());
             let slice = if name == "take" { &xs[..at] } else { &xs[at..] };
             Ok(List(Shared::new(slice.to_vec())))
         }
@@ -1794,7 +1882,6 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
 
 fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
-        ("count", _) => Ok(Int(xs.len() as i64)),
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
         ("keys", _) => list(xs.keys().map(|k| Str(k.as_str().into()))),
         ("values", _) => list(xs.values().cloned()),

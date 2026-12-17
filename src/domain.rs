@@ -261,11 +261,12 @@ impl Domain {
         if name == "toString" && args.is_empty() {
             return Ok(Str(self.text()));
         }
-        if (name != "contains" || self.ty() != "cidr")
-            && matches!(name, "startsWith" | "endsWith" | "contains" | "split")
+        // A text search reads the canonical text. Only a CIDR has members.
+        if matches!(name, "startsWith" | "endsWith" | "includes" | "split")
             && !matches!(self, Port(_))
             && args.len() == 1
         {
+            let name = if name == "includes" { "contains" } else { name };
             return Str(self.text()).method(name, args);
         }
         let argument = |ty: &str| -> Result<Domain, String> {
@@ -328,13 +329,11 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
                 ("toString", 0, "string"),
                 ("startsWith", 1, "bool"),
                 ("endsWith", 1, "bool"),
-                ("contains", 1, "bool"),
+                ("includes", 1, "bool"),
                 ("split", 1, "list"),
             ]
             .into_iter()
-            .filter(move |(name, _, _)| {
-                (*name == "toString" || kind != "port") && !(kind == "cidr" && *name == "contains")
-            })
+            .filter(move |(name, _, _)| *name == "toString" || kind != "port")
             .map(move |(name, n, result)| (kind, name, n, result))
         }))
 }
@@ -342,6 +341,10 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
 pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
     if name == "type" && args.is_empty() {
         return Ok(Val::Str(receiver.ty().into()));
+    }
+    // Compiler-owned helpers for loops and callbacks. Source cannot spell them.
+    if name.starts_with('#') {
+        return receiver.internal(name, args);
     }
     let result = match receiver {
         Native(value) => value.invoke(name, args),

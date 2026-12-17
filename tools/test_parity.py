@@ -22,6 +22,13 @@ class ParityTests(unittest.TestCase):
             source = original / "tour.kscript"
             source.write_text("// Adapted from samples/scripts/tour.kscript\necho 'items'")
             self.assertEqual(parity.cases(root)["tour"], row)
+            row["kscript"] = "items 2.0\n"
+            register.write_text(json.dumps({"tour": row}))
+            self.assertEqual(parity.cases(root)["tour"], row)
+            for extra in ({"kscript": ""}, {"other": "items\n"}):
+                register.write_text(json.dumps({"tour": {**row, **extra}}))
+                with self.assertRaises(ValueError):
+                    parity.cases(root)
             row["source"] = "samples/scripts/../../tool"
             register.write_text(json.dumps({"tour": row}))
             with self.assertRaises(ValueError):

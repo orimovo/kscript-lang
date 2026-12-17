@@ -11,11 +11,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod arguments;
-pub(crate) use arguments::method_flags;
+pub(crate) use arguments::{method_flags, method_words};
 mod builders;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
+mod iteration;
 mod scoped;
 use exceptions::Exit;
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
@@ -25,19 +26,27 @@ fn err(code: &str, span: Span, message: &str) -> Value {
 fn span(e: &Expr) -> Span {
     (e.start, e.end)
 }
-fn ty(t: &str) -> &str {
-    match t {
-        "text" => "string",
-        "number" => "float",
-        _ => t,
-    }
-}
 fn known(t: &str) -> bool {
     t.len() <= 256
         && t.split('|').all(|part| {
             let base = part.trim_end_matches('?').trim_end_matches("[]");
-            base == "any" || TYPES.contains(&ty(base))
+            base == "any" || TYPES.contains(&base)
         })
+}
+// Name the core type that replaces a removed alias.
+fn unknown_type(t: &str) -> String {
+    let alias =
+        t.split('|').find_map(
+            |part| match part.trim_end_matches('?').trim_end_matches("[]") {
+                "text" => Some("text with string"),
+                "number" => Some("number with float or int"),
+                _ => None,
+            },
+        );
+    match alias {
+        Some(fix) => format!("Unknown type. Replace {fix}"),
+        None => "Unknown or private type".into(),
+    }
 }
 // Native values with checked text input and a canonical string representation.
 pub(crate) fn text_native(ty: &str) -> bool {
@@ -54,7 +63,7 @@ pub(crate) fn receiver(t: &str) -> &str {
     } else if base.ends_with("[]") {
         "list"
     } else {
-        ty(base)
+        base
     }
 }
 // Typed lists also expose the generic list operations.
@@ -90,7 +99,7 @@ pub(crate) fn extensions<'a>(
         // A named receiver keeps its base operations. An extension on a
         // declared type must resolve to that same declaration in this graph.
         let matches = if known(&p.ty) {
-            accepts_receiver(ty(&p.ty), kind)
+            accepts_receiver(&p.ty, kind)
         } else {
             actual.is_some_and(|rule| {
                 declaration(graph, owner, &p.ty).is_some_and(|d| std::ptr::eq(d, rule))
@@ -135,8 +144,7 @@ fn block_result(f: &Function) -> Option<&str> {
     let [p] = f.params.as_slice() else {
         return None;
     };
-    if !f.export || p.optional || p.default.is_some() || p.group.is_some() || ty(&p.ty) != "string"
-    {
+    if !f.export || p.optional || p.default.is_some() || p.group.is_some() || p.ty != "string" {
         return None;
     }
     f.result.as_deref()
@@ -247,6 +255,9 @@ struct Context<'a> {
     type_ids: Vec<HashMap<&'a str, usize>>,
     declarations: Vec<&'a Refinement>,
     constants: Vec<HashMap<&'a str, usize>>,
+    // Scalar top-level `const` bindings that declared functions may read.
+    // A repeated name maps to None and stays an ordinary duplicate binding.
+    local_constants: Vec<HashMap<&'a str, Option<usize>>>,
     constant_values: Vec<Constant>,
     program: Program,
     deferred: Vec<DeferredBody>,
@@ -360,6 +371,7 @@ impl<'a> Context<'a> {
             type_ids: vec![HashMap::new(); modules.len()],
             declarations: vec![],
             constants: vec![HashMap::new(); modules.len()],
+            local_constants: vec![HashMap::new(); modules.len()],
             constant_values: vec![],
             program: Program::default(),
             strings: HashMap::new(),
@@ -384,6 +396,13 @@ impl<'a> Context<'a> {
                 let S::Type(decl) = &stmt.kind else { continue };
                 let name = decl.name.as_str();
                 let at = (stmt.start, stmt.end);
+                if crate::syntax::money_literal(name) {
+                    return Err(in_declaration(
+                        module,
+                        index,
+                        err("KS_DUPLICATE", at, "Reserved for a money literal"),
+                    ));
+                }
                 if known(name)
                     || module.imports.contains_key(name)
                     || local.insert(name, (decl, at, index)).is_some()
@@ -433,6 +452,39 @@ impl<'a> Context<'a> {
                     .map_err(|e| in_declaration(module, index, e))?;
                 cx.constants[owner].insert(key, cx.constant_values.len());
                 cx.constant_values.push(checked);
+            }
+        }
+        for (owner, module) in modules.iter().enumerate().skip(first) {
+            for stmt in &module.stmts {
+                let S::Bind {
+                    mode,
+                    name,
+                    ty,
+                    value,
+                } = &stmt.kind
+                else {
+                    continue;
+                };
+                let key = name.as_str();
+                // An enum member keeps its local binding and declared enum type.
+                if mode != "const"
+                    || matches!(value.kind, E::Property(..))
+                    || module.imports.contains_key(key)
+                    || cx.constants[owner].contains_key(key)
+                    || crate::syntax::money_literal(key)
+                {
+                    continue;
+                }
+                // Other constant expressions stay ordinary script bindings.
+                let Ok(checked) = cx.check_constant(owner, ty.as_deref(), value) else {
+                    continue;
+                };
+                let index = cx.constant_values.len();
+                cx.constant_values.push(checked);
+                cx.local_constants[owner]
+                    .entry(key)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(Some(index));
             }
         }
         Ok(cx)
@@ -512,12 +564,12 @@ impl<'a> Context<'a> {
         if let Some(id) = self.lookup(owner, t) {
             return format!("#{id}{}", if t.ends_with('?') { "?" } else { "" });
         }
-        ty(t).to_owned()
+        t.to_owned()
     }
     fn checked_type(&self, owner: usize, t: &str, at: Span) -> Result<String> {
         let resolved = self.resolve(owner, t);
         if !known(&resolved) && rule_id(&resolved).is_none() {
-            return Err(err("KS_TYPE", at, "Unknown or private type"));
+            return Err(err("KS_TYPE", at, &unknown_type(t)));
         }
         Ok(resolved)
     }
@@ -771,7 +823,7 @@ impl<'a> Compiler<'a, '_> {
         if !f.export
             || f.result.is_none()
             || f.params.len() != arity
-            || ty(&f.params[0].ty) != "string"
+            || f.params[0].ty != "string"
             || f.params
                 .iter()
                 .any(|p| p.default.is_some() || p.optional || p.group.is_some())
@@ -957,7 +1009,6 @@ fn compile_with_root(
             module: m,
             scopes: vec![HashMap::new()],
             live: 0,
-            allocated: 0,
             body: Body {
                 slots: 0,
                 ops: vec![],
@@ -1015,10 +1066,9 @@ struct Compiler<'a, 'b> {
     module: usize,
     function: Option<&'a Function>,
     scopes: Vec<HashMap<String, Binding>>,
-    // Nested scopes use the live prefix of a frame. Keep the existing
-    // declaration budget independent of the peak frame size.
+    // Nested scopes use the live prefix of a frame. The locals budget
+    // limits this peak, so slots of ended blocks are reused.
     live: usize,
-    allocated: usize,
     body: Body,
     lambdas: HashMap<usize, std::rc::Rc<scoped::Lambda>>,
     lambda_work: usize,
@@ -1153,10 +1203,10 @@ impl Compiler<'_, '_> {
         }
     }
     fn slot(&mut self) -> Result<usize> {
-        if self.allocated >= 4096 {
-            return Err(err("KS_LIMIT", self.at, "Too many locals"));
+        // Count simultaneously live slots. A block's slots are reused after it ends.
+        if self.live >= 4096 {
+            return Err(err("KS_LIMIT", self.at, "Too many live locals"));
         }
-        self.allocated += 1;
         let i = self.live;
         self.live += 1;
         self.body.slots = self.body.slots.max(self.live);
@@ -1174,7 +1224,8 @@ impl Compiler<'_, '_> {
         if self.cx.modules[self.module].imports.contains_key(name)
             || (self.function.is_none()
                 && self.scopes.len() == 1
-                && self.cx.constants[self.module].contains_key(name))
+                && (self.cx.constants[self.module].contains_key(name)
+                    || self.cx.local_constants[self.module].contains_key(name)))
             || self
                 .scopes
                 .last_mut()
@@ -1259,11 +1310,10 @@ impl Compiler<'_, '_> {
             self.spans[pc] = where_;
             return Ok(());
         }
-        let expected = ty(expected);
         let actual_base = self.cx.underlying(actual);
         let actual = actual_base.as_ref();
         if !known(expected) {
-            return Err(err("KS_TYPE", where_, "Unknown declared type"));
+            return Err(err("KS_TYPE", where_, &unknown_type(expected)));
         }
         if expected == "any" || actual == expected || Some(actual) == expected.strip_suffix('?') {
             return Ok(());
@@ -1292,10 +1342,7 @@ impl Compiler<'_, '_> {
             || (receiver(actual) == "list" && receiver(base) == "list")
             || actual.ends_with('?')
             || (actual == "null" && expected.ends_with('?'))
-            || matches!(
-                (actual, base),
-                ("int", "float" | "duration" | "port") | ("port", "int")
-            )
+            || matches!((actual, base), ("int", "float" | "port") | ("port", "int"))
             || (actual == "string" && text_native(base))
             || (text_native(actual) && base == "string"))
         {
@@ -1311,7 +1358,20 @@ impl Compiler<'_, '_> {
     }
     fn condition(&mut self, e: &Expr) -> Result<()> {
         let t = self.expr(e)?;
-        self.cast(&t, "bool", Some(e))
+        self.boolean(&t, e)
+    }
+    // A test needs a bool. Name both types, as a literal would otherwise
+    // report a generic conversion failure.
+    fn boolean(&mut self, actual: &str, e: &Expr) -> Result<()> {
+        let underlying = self.cx.underlying(actual);
+        let base = underlying.trim_end_matches('?');
+        if !matches!(base, "bool" | "any" | "null") && !base.contains('|') {
+            let mut error = err("KS_TYPE", span(e), &format!("Expected bool, got {base}"));
+            error["expected"] = json!("bool");
+            error["actual"] = json!(base);
+            return Err(error);
+        }
+        self.cast(actual, "bool", Some(e))
     }
     fn block(&mut self, body: &[Stmt]) -> Result<()> {
         self.scopes.push(HashMap::new());
@@ -1380,12 +1440,31 @@ impl Compiler<'_, '_> {
                     }
                 }
                 S::Lambda(name, f) => self.lambda(name, f, stmt.end - stmt.start)?,
+                // A scalar top-level constant is shared with declared functions.
+                S::Bind { mode, name, .. }
+                    if mode == "const"
+                        && self.function.is_none()
+                        && self.scopes.len() == 1
+                        && matches!(
+                            self.cx.local_constants[self.module].get(name.as_str()),
+                            Some(Some(_))
+                        ) => {}
                 S::Bind {
                     mode,
                     name,
                     ty: declared,
                     value,
                 } => {
+                    // `let g = fn(x) => ...`, `let g = double` or `let g = lib.double`
+                    // name a function. Calls expand or call it, as for a local function.
+                    if mode == "let"
+                        && declared.is_none()
+                        && matches!(value.kind, E::Fn(_) | E::Name(_) | E::Property(..))
+                        && let Some(lambda) = self.function_value(value)?
+                    {
+                        self.bind_function(name, lambda)?;
+                        continue;
+                    }
                     if mode == "const" && !self.constant(value) {
                         return Err(err(
                             "KS_CONST",
@@ -1448,14 +1527,20 @@ impl Compiler<'_, '_> {
                     self.expr(e)?;
                     self.emit(Op::Pop);
                 }
-                S::If(e, yes, no) => {
-                    self.condition(e)?;
-                    let jump = self.emit(Op::BranchFalse(0));
-                    self.block(yes)?;
-                    let end = self.emit(Op::Jump(0));
-                    self.patch(jump);
+                S::If(branches, no) => {
+                    // An `else if` chain compiles in one pass, without nesting.
+                    let mut ends = Vec::with_capacity(branches.len());
+                    for (test, yes) in branches {
+                        self.condition(test)?;
+                        let jump = self.emit(Op::BranchFalse(0));
+                        self.block(yes)?;
+                        ends.push(self.emit(Op::Jump(0)));
+                        self.patch(jump);
+                    }
                     self.block(no)?;
-                    self.patch(end);
+                    for end in ends {
+                        self.patch(end);
+                    }
                 }
                 S::While(e, stmts) => {
                     let begin = self.body.ops.len();
@@ -1465,7 +1550,7 @@ impl Compiler<'_, '_> {
                     self.block(stmts)?;
                     self.loop_end(begin, Some(end), None)?;
                 }
-                S::For(name, e, stmts) => self.for_loop(name, e, stmts)?,
+                S::For(l) => self.for_loop(l)?,
                 S::Break => self.finish_exit(Exit::Break)?,
                 S::Continue => self.finish_exit(Exit::Continue)?,
                 S::Try(body, catches, cleanup) => self.protected(body, catches, cleanup)?,
@@ -1496,73 +1581,6 @@ impl Compiler<'_, '_> {
         }
         Ok(())
     }
-    fn for_loop(&mut self, name: &str, e: &Expr, stmts: &[Stmt]) -> Result<()> {
-        self.scopes.push(HashMap::new());
-        let (counter, bound) = (self.slot()?, self.slot()?);
-        let mut collection = None;
-        let mut inclusive = false;
-        if let E::Binary(a, op, b) = &e.kind
-            && matches!(op.as_str(), ".." | "..=")
-        {
-            inclusive = op == "..=";
-            for (val, slot) in [(a, counter), (b, bound)] {
-                let kind = self.expr(val)?;
-                self.cast(&kind, "int", Some(val))?;
-                self.emit(Op::Store(slot));
-            }
-        } else {
-            let slot = self.slot()?;
-            let t = self.expr(e)?;
-            self.cast(&t, "list", Some(e))?;
-            self.emit(Op::Store(slot));
-            self.emit(Op::Load(slot));
-            let key = self.key("length");
-            self.emit(Op::Field(key, false));
-            self.emit(Op::Store(bound));
-            self.emit(Op::Int(0));
-            self.emit(Op::Store(counter));
-            collection = Some(slot);
-        }
-        // Direct ranges use the iteration variable as the counter and never allocate a list.
-        let begin = self.body.ops.len();
-        // Inclusive ranges terminate at Advance, including at i64::MAX.
-        let end = (!inclusive).then(|| self.emit(Op::RangeEnd(counter, bound, 0)));
-        if let Some(slot) = collection {
-            let item = self.declare(name, "any".into(), false)?;
-            self.emit(Op::Load(slot));
-            self.emit(Op::Load(counter));
-            self.emit(Op::Index);
-            self.emit(Op::Store(item));
-        } else {
-            if self.cx.modules[self.module].imports.contains_key(name) {
-                return Err(err("KS_DUPLICATE", self.at, "Loop variable shadows import"));
-            }
-            if crate::syntax::money_literal(name) {
-                return Err(err("KS_DUPLICATE", self.at, "Reserved for a money literal"));
-            }
-            self.scopes.last_mut().unwrap().insert(
-                name.into(),
-                Binding {
-                    slot: counter,
-                    kind: "int".into(),
-                    mutable: false,
-                    #[cfg(feature = "debug")]
-                    start_pc: self.body.ops.len(),
-                },
-            );
-        }
-        self.begin_loop_body();
-        self.scoped_statements(stmts)?;
-        self.loop_end(begin, end, Some((counter, bound)))?;
-        // Empty, exhausted and broken iterations join here. The collection
-        // and current item occupy consecutive slots after the two integers.
-        if let Some(slot) = collection {
-            self.clear_from(slot);
-        }
-        self.live = counter;
-        self.pop_scope();
-        Ok(())
-    }
     fn binary(&mut self, left: &str, op: &str, right: &str) -> Result<String> {
         let l = self.cx.underlying(left);
         let r = self.cx.underlying(right);
@@ -1578,6 +1596,13 @@ impl Compiler<'_, '_> {
             (_, "==" | "!=" | "===" | "!==" | "<" | ">" | "<=" | ">=" | "in", _) => "bool",
             ("any", _, _) | (_, _, "any") => "any",
             ("int", ".." | "..=", "int") => "list",
+            ("string", "+", "int" | "float") | ("int" | "float", "+", "string") => {
+                return Err(err(
+                    "KS_OPERATOR",
+                    self.at,
+                    "Text does not convert a number. Use interpolation such as \"{a}{b}\"",
+                ));
+            }
             ("string", "+", _) | (_, "+", "string") => "string",
             ("int", "+" | "-" | "*" | "%", "int") => "int",
             ("int", "**", "int") => "any",
@@ -1668,7 +1693,12 @@ impl Compiler<'_, '_> {
             .cx
             .exported_constant(self.module, e)
             .or_else(|| match &e.kind {
-                E::Name(n) => self.builder_constant(n),
+                E::Name(n) => self.builder_constant(n).or_else(|| {
+                    self.cx.local_constants[self.module]
+                        .get(n.as_str())?
+                        .as_ref()
+                        .copied()
+                }),
                 _ => None,
             })?;
         if let E::Name(name) = &e.kind
@@ -1715,6 +1745,16 @@ impl Compiler<'_, '_> {
             _ => literal(e, self.blocks()).is_some(),
         }
     }
+    // A declared record or class field named `length` is read as a key,
+    // since `.length` on a map value is its entry count.
+    fn declared_length(&self, name: &str, kind: &str) -> bool {
+        name == "length"
+            && rule_id(kind).is_some_and(|id| {
+                let rule = &self.cx.program.rules[id];
+                rule.base == "map" && rule.fields.contains_key("length")
+            })
+    }
+
     fn expr(&mut self, e: &Expr) -> Result<String> {
         let saved = self.at;
         self.at = span(e);
@@ -1828,12 +1868,15 @@ impl Compiler<'_, '_> {
                 if items.len() > 10000 {
                     return Err(err("KS_LIMIT", self.at, "Too many items"));
                 }
+                // A nonempty list of money is money[], so ->total() applies.
+                let mut money = !items.is_empty();
                 for item in items {
-                    self.expr(item)?;
+                    let t = self.expr(item)?;
+                    money &= self.cx.underlying(&t) == "money";
                 }
                 if matches!(e.kind, E::List(_)) {
                     self.emit(Op::List(items.len()));
-                    "list"
+                    if money { "money[]" } else { "list" }
                 } else {
                     self.emit(Op::Join(items.len()));
                     "string"
@@ -1846,7 +1889,7 @@ impl Compiler<'_, '_> {
             E::Unary(op, a) => {
                 let t = self.expr(a)?;
                 if matches!(op.as_str(), "not" | "!") {
-                    self.cast(&t, "bool", Some(a))?
+                    self.boolean(&t, a)?
                 }
                 let k = self.key(op);
                 self.emit(Op::Unary(k));
@@ -1859,7 +1902,7 @@ impl Compiler<'_, '_> {
             E::Binary(a, op, b) if matches!(op.as_str(), "and" | "or" | "&&" | "||" | "??") => {
                 let l = self.expr(a)?;
                 if op != "??" {
-                    self.cast(&l, "bool", Some(a))?
+                    self.boolean(&l, a)?
                 }
                 let jump = self.emit(match op.as_str() {
                     "and" | "&&" => Op::KeepFalse(0),
@@ -1868,7 +1911,7 @@ impl Compiler<'_, '_> {
                 });
                 let r = self.expr(b)?;
                 if op != "??" {
-                    self.cast(&r, "bool", Some(b))?;
+                    self.boolean(&r, b)?;
                     self.emit(Op::AssertBool);
                 }
                 self.patch(jump);
@@ -1919,11 +1962,22 @@ impl Compiler<'_, '_> {
                     self.at = span(v);
                     let binding = self.find(local)?;
                     self.at = field;
-                    self.emit(Op::LocalField(binding.slot, key, *optional));
+                    if !*optional && self.declared_length(name, &binding.kind) {
+                        self.emit(Op::Load(binding.slot));
+                        self.emit(Op::String(key));
+                        self.emit(Op::Index);
+                    } else {
+                        self.emit(Op::LocalField(binding.slot, key, *optional));
+                    }
                     binding.kind
                 } else {
                     let t = self.expr(v)?;
-                    self.emit(Op::Field(key, *optional));
+                    if !*optional && self.declared_length(name, &t) {
+                        self.emit(Op::String(key));
+                        self.emit(Op::Index);
+                    } else {
+                        self.emit(Op::Field(key, *optional));
+                    }
                     t
                 };
                 if t.ends_with('?') && !optional {
@@ -2032,6 +2086,11 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
+                if matches!(name.as_str(), "map" | "filter" | "count" | "sortBy")
+                    && matches!(receiver(&base), "list" | "any")
+                {
+                    return self.callback_method(&t, name, args);
+                }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {
                     "any"
@@ -2055,6 +2114,13 @@ impl Compiler<'_, '_> {
             }
             E::Call(target, args) => return self.call(target, args),
             E::Scope(alias, args, children) => return self.scoped_call(alias, args, children),
+            E::Fn(_) => {
+                return Err(err(
+                    "KS_CALL",
+                    self.at,
+                    "Bind a function value with let, call it or pass it as a callback",
+                ));
+            }
             _ => unreachable!(),
         };
         Ok(kind.into())
@@ -2356,7 +2422,7 @@ fn returns(stmts: &[Stmt]) -> bool {
         S::Try(body, catches, cleanup) => {
             returns(cleanup) || (returns(body) && catches.iter().all(|c| returns(&c.body)))
         }
-        S::If(_, a, b) => returns(a) && returns(b),
+        S::If(branches, no) => branches.iter().all(|(_, yes)| returns(yes)) && returns(no),
         _ => false,
     })
 }

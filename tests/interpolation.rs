@@ -91,8 +91,8 @@ echo "{empty}{empty}"
 "#,
         Ok(concat!(
             "Jo@example.com @jo ./🧭/<a&b>\n",
-            "-9223372036854775808 -42 0 {a: [null, true, 1.25, []], z: [GBP 19.99, -1m30s, 0.25s]}\n",
-            "GBP -0.05 5m30s false null\n",
+            "-9223372036854775808 -42 0 {a: [null, true, 1.25, []], z: [GBP19.99, -1m30s, 0.25s]}\n",
+            "-GBP0.05 5m30s false null\n",
         )),
     );
 }
@@ -115,7 +115,7 @@ echo "{address} {price} {address.domain} {price.currency}"
 "#,
         Ok(concat!(
             "🦀🦀🦀🦀🦀/00 🦀🦀🦀🦀🦀109 00 8\n",
-            "LongName@example-domain.com KWD 1.001 example-domain.com KWD"
+            "LongName@example-domain.com KWD1.001 example-domain.com KWD"
         )),
     );
 }
@@ -128,7 +128,7 @@ fn interpolation_workloads() {
     );
     parity(
         include_str!("../examples/bench/mixed.kscript"),
-        Ok("9999: @joan Joan@example.com 5m GBP 19.50 [1, 2, 3] ✓"),
+        Ok("9999: @joan Joan@example.com 5m GBP19.50 [1, 2, 3] ✓"),
     );
 }
 

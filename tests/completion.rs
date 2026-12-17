@@ -40,7 +40,7 @@ fn members_in_incomplete_functions_use_parameters_and_prior_locals() {
         ("fn f(mail: email) { if mail.do▏", json!(["domain"])),
         (
             "fn f(names: list) { for name in names->fi▏",
-            json!(["first()"]),
+            json!(["first()", "filter()"]),
         ),
         ("fn f(rows: int[]) { echo rows->jo▏", json!(["join()"])),
         ("fn f() { var id = @Joan; echo id.▏", json!(["name"])),
@@ -101,7 +101,7 @@ fn inaccessible_or_unrelated_names_do_not_supply_members() {
 
 #[test]
 fn utf8_edit_replaces_the_full_identifier_without_duplicating_parentheses() {
-    let prefix = "// 🧭\r\nfn format(名: text) {\r\n    return 名->";
+    let prefix = "// 🧭\r\nfn format(名: string) {\r\n    return 名->";
     for (suffix, item) in [("", "upper()"), ("()", "upper")] {
         let source = format!("{prefix}up▏錯{suffix}\r\n}}");
         assert_eq!(

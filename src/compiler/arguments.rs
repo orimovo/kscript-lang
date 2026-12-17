@@ -8,14 +8,48 @@ pub(crate) fn method_flags(kind: &str, name: &str) -> Option<(usize, &'static [&
         ("string", "indexOf") => Some((1, &["ignoreCase", "last"])),
         ("string", "contains" | "startsWith" | "endsWith") => Some((1, &["ignoreCase"])),
         ("string", "replace") => Some((2, &["ignoreCase"])),
+        ("list", "sortBy") => Some((1, &["descending"])),
+        _ => None,
+    }
+}
+
+// A parameter that takes one contextual word, as an enum parameter does.
+// The word is checked at compile time and lowered to its string.
+pub(crate) type Words = (usize, &'static str, &'static [&'static str]);
+pub(crate) fn method_words(kind: &str, name: &str) -> Option<Words> {
+    match (receiver(kind), name) {
+        ("semver", "bump") => Some((0, "part", &["major", "minor", "patch"])),
         _ => None,
     }
 }
 
 impl Compiler<'_, '_> {
-    fn bound_word(&self, name: &str) -> bool {
+    fn word_argument(&mut self, a: &Arg, words: &[&str]) -> Result<()> {
+        let at = (a.start, a.end);
+        let word = match &a.value.kind {
+            E::Name(w) if !self.bound_word(w) => w,
+            E::Str(w) => w,
+            _ => {
+                let t = self.expr(&a.value)?;
+                return self.cast(&t, "string", Some(&a.value));
+            }
+        };
+        if !words.contains(&word.as_str()) {
+            return Err(err(
+                "KS_ARGUMENT",
+                at,
+                &format!("Expected one of {}", words.join(", ")),
+            ));
+        }
+        let key = self.key(word);
+        self.emit(Op::String(key));
+        Ok(())
+    }
+
+    pub(super) fn bound_word(&self, name: &str) -> bool {
         self.scopes.iter().any(|scope| scope.contains_key(name))
             || self.cx.constants[self.module].contains_key(name)
+            || self.cx.local_constants[self.module].contains_key(name)
             || self.builder_constant(name).is_some()
     }
 
@@ -44,6 +78,26 @@ impl Compiler<'_, '_> {
     }
 
     pub(super) fn builtin_args(&mut self, base: &str, name: &str, args: &[Arg]) -> Result<usize> {
+        if let Some((position, label, words)) = method_words(base, name) {
+            for (i, a) in args.iter().enumerate() {
+                if a.label
+                    .as_ref()
+                    .is_some_and(|l| i != position || l != label)
+                {
+                    return Err(err(
+                        "KS_LABEL",
+                        (a.start, a.end),
+                        "Expected a positional value",
+                    ));
+                }
+                if i == position {
+                    self.word_argument(a, words)?;
+                } else {
+                    self.expr(&a.value)?;
+                }
+            }
+            return Ok(args.len());
+        }
         let Some((offset, flags)) = method_flags(base, name) else {
             if args.iter().any(|a| a.label.is_some()) {
                 return Err(err(

@@ -5,7 +5,7 @@ fn money_keeps_minor_units() {
     let price = Val::literal("GBP19.99").unwrap();
     assert_eq!(
         price.clone().binary("*", Int(3)).unwrap().text(),
-        "GBP 59.97"
+        "GBP59.97"
     );
     let half = price
         .clone()
@@ -13,11 +13,11 @@ fn money_keeps_minor_units() {
         .unwrap()
         .binary("/", Int(2))
         .unwrap();
-    assert_eq!(half.text(), "GBP -10.00");
+    assert_eq!(half.text(), "-GBP10.00");
     let shares = price.clone().method("split", &[Int(3)]).unwrap();
     assert_eq!(shares.method("sum", &[]).unwrap(), price);
     assert!(price.binary("+", Val::literal("EUR1").unwrap()).is_err());
-    assert_eq!(Val::literal("JPY124").unwrap().text(), "JPY 124");
+    assert_eq!(Val::literal("JPY124").unwrap().text(), "JPY124");
     for invalid in [
         "JPY1.2",
         "BAD1",
@@ -262,7 +262,7 @@ fn a_cast_copies_a_list_only_when_an_element_changes() {
         for ty in ["int[]", "any[]", "int[]?"] {
             assert_eq!(list.clone().coerce(ty).unwrap(), list, "{ty}");
         }
-        let floats = list.clone().coerce("number[]").unwrap();
+        let floats = list.clone().coerce("float[]").unwrap();
         assert_eq!(floats.index(&Int(1)).unwrap(), Float(2.0));
         assert_eq!(floats.clone().coerce("float[]").unwrap(), floats);
         let mixed = List(Shared::new(vec![Int(1), Str("x".into())]));
@@ -274,16 +274,16 @@ fn a_cast_copies_a_list_only_when_an_element_changes() {
 }
 
 #[test]
-fn a_stored_length_key_wins_over_the_entry_count() {
+fn length_is_the_entry_count_even_with_a_length_key() {
     let map = |keys: &[&str]| {
         Map(Shared::new(
             keys.iter().map(|k| (k.to_string(), Int(7))).collect(),
         ))
     };
     assert_eq!(map(&["a", "b"]).field("length").unwrap(), Int(2));
-    assert_eq!(map(&["a", "length"]).field("length").unwrap(), Int(7));
+    assert_eq!(map(&["a", "length"]).field("length").unwrap(), Int(2));
     assert_eq!(map(&["a"]).field("a").unwrap(), Int(7));
-    assert_eq!(map(&["a"]).field("b").unwrap_err(), "KS_FIELD");
+    assert_eq!(map(&["a"]).field("b").unwrap_err(), "KS_KEY");
 }
 
 #[test]
@@ -346,7 +346,7 @@ fn attached_methods_are_private_and_execution_local() {
         .attach(&mut receiver, 2, 7, &[Str("secret".into())], &[0, 1])
         .unwrap();
     assert_eq!(receiver.text(), "{}");
-    assert_eq!(receiver.clone().method("count", &[]).unwrap(), Int(0));
+    assert_eq!(receiver.field("length").unwrap(), Int(0));
     assert!(!format!("{receiver:?}").contains("secret"));
     let stack = [receiver, Int(4)];
     let method = scope.resolve(&stack, 2, 2, true).unwrap().unwrap();

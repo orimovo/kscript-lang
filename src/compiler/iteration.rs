@@ -1,0 +1,400 @@
+// Loops and list callbacks. Both lower to the ordinary counter, bound and
+// jump instructions, so the interpreter and standalone output share them.
+use super::*;
+use crate::syntax::ForLoop;
+use scoped::Lambda;
+use std::rc::Rc;
+
+impl Compiler<'_, '_> {
+    pub(super) fn for_loop(&mut self, l: &ForLoop) -> Result<()> {
+        let e = &l.items;
+        let range = match &e.kind {
+            E::Binary(a, op, b) if matches!(op.as_str(), ".." | "..=") => Some((a, b, op == "..=")),
+            _ => None,
+        };
+        if let Some(step) = &l.step {
+            let Some((a, b, inclusive)) = range else {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    span(step),
+                    "A step needs a range, such as 3..0 by -1",
+                ));
+            };
+            return self.stepped_range(l, a, b, inclusive, step);
+        }
+        if range.is_some() && l.value.is_some() {
+            return Err(err("KS_TYPE", span(e), "Use for key, value with a map"));
+        }
+        self.scopes.push(HashMap::new());
+        let (counter, bound) = (self.slot()?, self.slot()?);
+        let mut collection = None;
+        let mut inclusive = false;
+        let mut skip = None;
+        if let Some((a, b, closed)) = range {
+            inclusive = closed;
+            for (val, slot) in [(a, counter), (b, bound)] {
+                let kind = self.expr(val)?;
+                self.cast(&kind, "int", Some(val))?;
+                self.emit(Op::Store(slot));
+            }
+            // A reversed range is empty. Count down with an explicit step.
+            if !matches!((&a.kind, &b.kind), (E::Int(x), E::Int(y)) if x <= y) {
+                self.emit(Op::Load(counter));
+                self.emit(Op::Load(bound));
+                let k = self.key("<=");
+                self.emit(Op::Binary(k));
+                skip = Some(self.emit(Op::BranchFalse(0)));
+            }
+        } else {
+            let slot = self.slot()?;
+            let t = self.expr(e)?;
+            let (items, kind) = self.iterable(&t, e, l.value.is_some())?;
+            if let Some(method) = items {
+                let k = self.key(method);
+                self.emit(Op::Method(k, 0));
+            }
+            self.emit(Op::Store(slot));
+            self.emit(Op::Load(slot));
+            let key = self.key("length");
+            self.emit(Op::Field(key, false));
+            self.emit(Op::Store(bound));
+            self.emit(Op::Int(0));
+            self.emit(Op::Store(counter));
+            collection = Some((slot, kind));
+        }
+        // Direct ranges use the iteration variable as the counter and never allocate a list.
+        let begin = self.body.ops.len();
+        // Inclusive ranges terminate at Advance, including at i64::MAX.
+        let end = (!inclusive).then(|| self.emit(Op::RangeEnd(counter, bound, 0)));
+        if let Some((slot, kind)) = &collection {
+            let slot = *slot;
+            if let Some(value) = &l.value {
+                // Each map entry is a [key, value] pair.
+                let pair = self.slot()?;
+                self.emit(Op::Load(slot));
+                self.emit(Op::Load(counter));
+                self.emit(Op::Index);
+                self.emit(Op::Store(pair));
+                for (i, (name, kind)) in [(&l.name, kind.clone()), (value, "any".into())]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let local = self.declare(name, kind, false)?;
+                    self.emit(Op::Load(pair));
+                    self.emit(Op::Int(i as i64));
+                    self.emit(Op::Index);
+                    self.emit(Op::Store(local));
+                }
+            } else {
+                let item = self.declare(&l.name, kind.clone(), false)?;
+                self.emit(Op::Load(slot));
+                self.emit(Op::Load(counter));
+                self.emit(Op::Index);
+                self.emit(Op::Store(item));
+            }
+        } else {
+            self.range_variable(&l.name, counter)?;
+        }
+        self.begin_loop_body();
+        self.scoped_statements(&l.body)?;
+        self.loop_end(begin, end, Some((counter, bound)))?;
+        if let Some(skip) = skip {
+            self.patch(skip);
+        }
+        // Empty, exhausted and broken iterations join here. The collection
+        // and current item occupy consecutive slots after the two integers.
+        if let Some((slot, _)) = collection {
+            self.clear_from(slot);
+        }
+        self.live = counter;
+        self.pop_scope();
+        Ok(())
+    }
+
+    // Lists iterate their items, maps their keys in sorted order and text
+    // its characters. Return the conversion method and the variable kinds.
+    fn iterable(
+        &mut self,
+        t: &str,
+        e: &Expr,
+        pairs: bool,
+    ) -> Result<(Option<&'static str>, String)> {
+        let underlying = self.cx.underlying(t);
+        let base = underlying.trim_end_matches('?');
+        let dynamic = base == "any" || base.contains('|');
+        if pairs {
+            if !(dynamic || base == "map") {
+                return Err(err("KS_TYPE", span(e), "Use for key, value with a map"));
+            }
+            return Ok((Some("#pairs"), "string".into()));
+        }
+        if let Some(item) = base.strip_suffix("[]") {
+            return Ok((None, item.into()));
+        }
+        Ok(match base {
+            "list" => (None, "any".into()),
+            "map" | "string" => (Some("#items"), "string".into()),
+            _ if dynamic => (Some("#items"), "any".into()),
+            _ => {
+                return Err(err(
+                    "KS_TYPE",
+                    span(e),
+                    &format!("Expected a list, map or string, got {base}"),
+                ));
+            }
+        })
+    }
+
+    fn range_variable(&mut self, name: &str, counter: usize) -> Result<()> {
+        if self.cx.modules[self.module].imports.contains_key(name) {
+            return Err(err("KS_DUPLICATE", self.at, "Loop variable shadows import"));
+        }
+        if crate::syntax::money_literal(name) {
+            return Err(err("KS_DUPLICATE", self.at, "Reserved for a money literal"));
+        }
+        self.scopes.last_mut().unwrap().insert(
+            name.into(),
+            Binding {
+                slot: counter,
+                kind: "int".into(),
+                mutable: false,
+                #[cfg(feature = "debug")]
+                start_pc: self.body.ops.len(),
+            },
+        );
+        Ok(())
+    }
+
+    // `for i in a..b by step` with a nonzero integer literal step. The sign
+    // selects the comparison, so the loop never runs past its bound.
+    fn stepped_range(
+        &mut self,
+        l: &ForLoop,
+        a: &Expr,
+        b: &Expr,
+        inclusive: bool,
+        step: &Expr,
+    ) -> Result<()> {
+        let n = match &step.kind {
+            E::Int(n) => Some(*n),
+            E::Unary(op, x) if op == "-" => match x.kind {
+                E::Int(n) => n.checked_neg(),
+                _ => None,
+            },
+            _ => None,
+        }
+        .filter(|n| *n != 0)
+        .ok_or_else(|| {
+            err(
+                "KS_ARGUMENT",
+                span(step),
+                "Expected a nonzero integer step, such as by -1",
+            )
+        })?;
+        if l.value.is_some() {
+            return Err(err(
+                "KS_TYPE",
+                span(&l.items),
+                "Use for key, value with a map",
+            ));
+        }
+        self.scopes.push(HashMap::new());
+        let (counter, bound) = (self.slot()?, self.slot()?);
+        for (val, slot) in [(a, counter), (b, bound)] {
+            let kind = self.expr(val)?;
+            self.cast(&kind, "int", Some(val))?;
+            self.emit(Op::Store(slot));
+        }
+        self.range_variable(&l.name, counter)?;
+        let compare = match (n > 0, inclusive) {
+            (true, false) => "<",
+            (true, true) => "<=",
+            (false, false) => ">",
+            (false, true) => ">=",
+        };
+        let compare = self.key(compare);
+        let begin = self.body.ops.len();
+        self.emit(Op::Load(counter));
+        self.emit(Op::Load(bound));
+        self.emit(Op::Binary(compare));
+        let end = self.emit(Op::BranchFalse(0));
+        self.begin_loop_body();
+        self.scoped_statements(&l.body)?;
+        let lp = self.loops.pop().unwrap();
+        for i in lp.continues {
+            self.patch(i)
+        }
+        self.emit(Op::Load(counter));
+        self.emit(Op::Int(n));
+        self.emit(Op::AddInt);
+        self.emit(Op::Store(counter));
+        self.emit(Op::Jump(begin));
+        self.patch(end);
+        for i in lp.breaks {
+            self.patch(i)
+        }
+        self.live = counter;
+        self.pop_scope();
+        Ok(())
+    }
+
+    // Resolve a function value: an `fn` expression, a shorthand such as
+    // `.name`, a local function or a declared function's name.
+    pub(super) fn function_value(&mut self, e: &Expr) -> Result<Option<Rc<Lambda>>> {
+        Ok(match &e.kind {
+            E::Fn(f) => Some(Rc::new(self.local_function(f, e.end - e.start)?)),
+            E::Name(name) => match self.scopes.iter().rev().find_map(|s| s.get(name)) {
+                Some(b) if b.kind == "#lambda" => Some(self.local_lambda(b.slot)?.clone()),
+                Some(_) => None,
+                None => self.cx.names[self.module]
+                    .get(name.as_str())
+                    .filter(|_| self.inline_constant(e).is_none())
+                    .map(|&id| Rc::new(Lambda::declared(self.module, id))),
+            },
+            E::Property(receiver, name, false, _) => {
+                let E::Name(alias) = &receiver.kind else {
+                    return Ok(None);
+                };
+                if self.scopes.iter().any(|s| s.contains_key(alias)) {
+                    return Ok(None);
+                }
+                let Some(&owner) = self.cx.modules[self.module].imports.get(alias) else {
+                    return Ok(None);
+                };
+                self.cx.names[owner]
+                    .get(name.as_str())
+                    .map(|&id| Rc::new(Lambda::declared(owner, id)))
+            }
+            _ => None,
+        })
+    }
+
+    // `items->map(f)`, `->filter(f)`, `->count(f)` and `->sortBy(f, descending?)` expand
+    // the callback once, inside a loop over the receiver on the stack.
+    pub(super) fn callback_method(&mut self, t: &str, name: &str, args: &[Arg]) -> Result<String> {
+        let most = if name == "sortBy" { 2 } else { 1 };
+        if args.is_empty() || args.len() > most {
+            return Err(err(
+                "KS_METHOD",
+                self.at,
+                "Unknown method or wrong argument count",
+            ));
+        }
+        if args[0].label.is_some() {
+            return Err(err(
+                "KS_LABEL",
+                (args[0].start, args[0].end),
+                "Expected a positional function",
+            ));
+        }
+        let callback = self.function_value(&args[0].value)?.ok_or_else(|| {
+            err(
+                "KS_ARGUMENT",
+                (args[0].start, args[0].end),
+                "Expected a function, such as fn(x) => x or .name",
+            )
+        })?;
+        let underlying = self.cx.underlying(t).into_owned();
+        let base = underlying.trim_end_matches('?');
+        let element = base.strip_suffix("[]").unwrap_or("any").to_owned();
+        let result = if name == "count" {
+            "int".to_owned()
+        } else if name != "map" && base.ends_with("[]") {
+            base.to_owned()
+        } else {
+            "list".to_owned()
+        };
+        let start = self.live;
+        self.cast(t, "list", None)?;
+        let items = self.slot()?;
+        self.emit(Op::Store(items));
+        let out = self.slot()?;
+        self.emit(Op::List(0));
+        self.emit(Op::Store(out));
+        let (counter, bound, item) = (self.slot()?, self.slot()?, self.slot()?);
+        self.emit(Op::Load(items));
+        let length = self.key("length");
+        self.emit(Op::Field(length, false));
+        self.emit(Op::Store(bound));
+        self.emit(Op::Int(0));
+        self.emit(Op::Store(counter));
+        let push = self.key("push");
+        let begin = self.body.ops.len();
+        let end = self.emit(Op::RangeEnd(counter, bound, 0));
+        self.emit(Op::Load(items));
+        self.emit(Op::Load(counter));
+        self.emit(Op::Index);
+        self.emit(Op::Store(item));
+        let mut skip = None;
+        if name == "filter" || name == "count" {
+            self.emit(Op::Load(item));
+            let kind = self.apply(&callback, &element)?;
+            self.boolean(&kind, &args[0].value)?;
+            skip = Some(self.emit(Op::BranchFalse(0)));
+            self.emit(Op::Load(out));
+            self.emit(Op::Load(item));
+        } else {
+            // Map collects results. sortBy collects one key per item.
+            self.emit(Op::Load(out));
+            self.emit(Op::Load(item));
+            self.apply(&callback, &element)?;
+        }
+        self.emit(Op::Method(push, 1));
+        self.emit(Op::Store(out));
+        if let Some(skip) = skip {
+            self.patch(skip);
+        }
+        let advance = self.emit(Op::Advance(counter, bound, 0));
+        self.emit(Op::Jump(begin));
+        self.patch(end);
+        self.patch(advance);
+        if name == "sortBy" {
+            self.emit(Op::Load(items));
+            self.emit(Op::Load(out));
+            self.descending(args.get(1))?;
+            let sort = self.key("#sortBy");
+            self.emit(Op::Method(sort, 2));
+        } else {
+            self.emit(Op::Load(out));
+            if name == "count" {
+                // Count the kept items rather than returning them.
+                self.emit(Op::Field(length, false));
+            }
+        }
+        self.clear_from(start);
+        self.live = start;
+        Ok(result)
+    }
+
+    // The optional `descending` flag, a labelled bool or a positional bool.
+    fn descending(&mut self, arg: Option<&Arg>) -> Result<()> {
+        let Some(arg) = arg else {
+            self.emit(Op::Bool(false));
+            return Ok(());
+        };
+        let at = (arg.start, arg.end);
+        if let Some(label) = &arg.label {
+            if label != "descending" {
+                return Err(err("KS_LABEL", at, "Unknown method option"));
+            }
+        } else {
+            let flag = match &arg.value.kind {
+                E::Name(n) => Some((n, true)),
+                E::Unary(op, v) if op == "not" => match &v.kind {
+                    E::Name(n) => Some((n, false)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((n, on)) = flag
+                && n == "descending"
+                && !self.bound_word(n)
+            {
+                self.emit(Op::Bool(on));
+                return Ok(());
+            }
+        }
+        let t = self.expr(&arg.value)?;
+        self.boolean(&t, &arg.value)
+    }
+}

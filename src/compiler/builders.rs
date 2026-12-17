@@ -16,7 +16,7 @@ impl Compiler<'_, '_> {
         let block = self.cx.functions[id - 1].1;
         if !block.export
             || !matches!(&block.params[..], [name, parent]
-                if name.name == "name" && ty(&name.ty) == "string"
+                if name.name == "name" && name.ty == "string"
                 && parent.name == "parent" && parent.ty == "map")
             || block
                 .params

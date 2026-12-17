@@ -65,7 +65,8 @@ fn checked_ranges_preserve_values_limits_and_failure_locations() {
     let output = invoke("run")["output"].as_str().unwrap().to_owned();
     assert_eq!(
         output,
-        "1997000\n-5\n0\n2\n4\n1\n0\n1\n2\n3\n7\n-54229\n-126797"
+        // Reversed ranges are empty: combine(7, -3) and inclusive(-3, -6).
+        "1997000\n0\n0\n2\n0\n1\n0\n1\n2\n3\n7\n-54229\n-126797"
     );
     let generated = invoke("emit-rust");
     let source = generated["source"].as_str().unwrap();
@@ -115,15 +116,15 @@ fn state(remaining: usize) -> State {
 fn probe() {
     assert_eq!(execute(0).unwrap(), format!("{EXPECTED}\n"));
     // combine uses two stores, nested calls and a named argument permutation.
-    let mut s = state(8 + 22 * 2000 + 3);
+    let mut s = state(12 + 22 * 2000 + 3);
     f3(&mut s, 0).unwrap();
     assert_eq!(s.remaining, 0);
     assert_eq!(s.stack, [Val::Int(1997000)]);
-    let mut s = state(8 + 22 * 80 + 11);
+    let mut s = state(12 + 22 * 80 + 11);
     assert_eq!(f3(&mut s, 0).unwrap_err(), "KS_STEP_LIMIT");
     assert_eq!(s.location, (2, 2));
     CANCEL.set(true);
-    let mut s = state(1024 + 8 + 22 * 40 + 12);
+    let mut s = state(1024 + 12 + 22 * 40 + 12);
     assert_eq!(f3(&mut s, 0).unwrap_err(), "cancelled");
     assert_eq!((s.location, s.remaining), ((2, 2), 1024));
     CANCEL.set(false);
@@ -134,7 +135,7 @@ fn probe() {
     let mut s = state(2048);
     s.locals.resize(65535, Val::Null);
     assert_eq!(f3(&mut s, 0).unwrap_err(), LIMIT);
-    assert_eq!(s.location, (3, 17));
+    assert_eq!(s.location, (3, 21));
     // Only the first iteration can complete. The second must replay its
     // first assignment exactly once before the callee overflows.
     let mut s = state(1000);
@@ -145,11 +146,11 @@ fn probe() {
     assert_eq!(s.locals[2], Val::Int(2));
     // The inclusive range crosses the full integer domain without
     // overflowing an intermediate distance or stepping past an endpoint.
-    let mut s = state(6 + 6 * 200);
-    s.locals[0] = Val::Int(i64::MAX);
-    s.locals[1] = Val::Int(i64::MIN);
+    let mut s = state(10 + 6 * 200);
+    s.locals[0] = Val::Int(i64::MIN);
+    s.locals[1] = Val::Int(i64::MAX);
     assert_eq!(f4(&mut s, 0).unwrap_err(), "KS_STEP_LIMIT");
-    assert_eq!(s.location, (4, 6));
+    assert_eq!(s.location, (4, 10));
     assert_eq!(s.locals[2], Val::Int(200));
     // The folded expression must retain the charge for all 187 ordinary
     // iterations plus the inclusive final iteration without a back edge.

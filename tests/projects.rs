@@ -237,20 +237,20 @@ fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
         assert!(headers.contains("Content-Type: application/json"));
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap(),
-            json!({"id":1,"seats":4,"total":"GBP 50.00"})
+            json!({"id":1,"seats":4,"total":"GBP50.00"})
         );
         request("GET /api/invoices/2", 404);
         let (_, upper) = request("GET /api/invoices/1?seats=1000", 200);
         assert_eq!(
             serde_json::from_str::<Value>(&upper).unwrap()["total"],
-            "GBP 12500.00"
+            "GBP12500.00"
         );
         request("GET /api/invoices/1?seats=0", 422);
         request("GET /api/invoices/1?seats=1&seats=2", 422);
         if kind == "fullstack" {
             let (headers, body) = request("GET /?seats=4", 200);
             assert!(headers.contains("Content-Type: text/html"));
-            assert!(body.contains("GBP 50.00") && body.contains("View JSON"));
+            assert!(body.contains("GBP50.00") && body.contains("View JSON"));
             request("GET /?seats=1001", 422);
         } else {
             request("GET /", 404);

@@ -4,11 +4,11 @@
 
 ## Working helper examples
 
-The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
+The [helper script](../examples/helpers.kscript) uses text splitting, immutable updates and list chunks. Run `kscript examples/helpers.kscript`. The [tests](../tests/methods.rs) cover bounds, conversions, missing keys and completion for overloaded calls. A `money[]` value also supports `->total()`. A nonempty list literal of money, such as `[GBP1, GBP2]`, is inferred as `money[]`. An empty typed list returns null. Use `kscript describe` for the current receiver, name, positional argument count and return type.
 
 Use `text->utf8Bytes()` for an `int[]` of UTF-8 bytes. The 10,000-item limit counts bytes here, so `'é'->utf8Bytes()` uses two items. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
 
-Use `n->divFloor(divisor)` for exact integer division rounded towards negative infinity. For example, `(-7)->divFloor(3)` returns −3. Zero and signed overflow produce `KS_DIV_ZERO` and `KS_OVERFLOW` respectively.
+Use `n->divFloor(divisor)` for exact integer division rounded towards negative infinity. For example, `(-7)->divFloor(3)` returns −3. Zero and signed overflow produce `KS_DIV_ZERO` and `KS_OVERFLOW` respectively. `n->modFloor(divisor)` is its remainder and takes the sign of the divisor, so `(-7)->modFloor(3)` returns 2. The `%` operator pairs with truncating division instead: `-7 % 3` is −1.
 
 Use `value->containsOnly(allowed)` to check that every Unicode scalar in a string belongs to a set of allowed characters. It is case sensitive. Empty text passes, so a required digit sequence needs `value != "" and value->containsOnly("0123456789")`.
 
@@ -29,17 +29,54 @@ echo [1, 2, 1]->indexOf(1, not last) == 0
 
 Use an explicit label such as `last: true` when a local named `last` is in scope. Text offsets here count Unicode scalar values. Case-insensitive searches use ASCII folding. Map keys are strings and iteration follows sorted key order.
 
+A built-in parameter can also take one contextual word, as an [enum parameter](#contextual-enum-members) does. `version->bump(part: major | minor | patch)` accepts `v->bump(minor)`, `v->bump(part: minor)` or the string `"minor"`. The compiler rejects any other word or string literal with `KS_ARGUMENT`. A string value is checked when the call runs. An existing binding wins over the word. `kscript describe` lists these words under `methodWords`.
+
+### Values and operators
+
+| Rule | Example |
+| --- | --- |
+| Numbers compare by value, inside lists and maps too. `===` also compares types | `[1] == [1.0]` and `[1, 2]->contains(1.0)` are true |
+| A float always prints a decimal point. `floor`, `ceil` and `round` return `int` | `6 / 2` prints `3.0`. `7.5->floor()` is the `int` 7 |
+| `.length` is the size of text, a list or a map, even when the map stores a key named `length`. Read that key with `m["length"]`. A declared record or class field named `length` is still read as the field. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `{length: "x"}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
+| `in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
+| `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
+| A missing map key fails with `KS_KEY` for `m.b` and `m["b"]`. `m->get("b")` returns null | A list position out of range stays `KS_INDEX` |
+| `take`, `skip` and `repeat` reject a negative count with `KS_ARGUMENT` | `[1, 2]->take(0)` is `[]` |
+| Core type names are those `kscript describe` lists. `text` and `number` are not aliases | Write `string`, and `float` or `int` |
+
+Only a CIDR has members, so `cidr->contains(ip)` and `ip in cidr` test membership. The text search on other native types is `->includes(text)`. See [native types](native-types.md).
+
 ## Keep the distinction between data and operations
 
 ```kscript
-let domain = user.email.domain
+let users = [
+    {name: "Ann", active: true, createdAt: 3},
+    {name: "Bob", active: false, createdAt: 1},
+    {name: "Cy", active: true, createdAt: 2},
+]
 let names = users
     ->filter(.active)
     ->sortBy(.createdAt, descending)
     ->map(.name)
+echo names
 ```
 
-A dot reads a property. An arrow calls a method. Retain shorthand callbacks such as `.active` and `->trim()`. The punctuation communicates intent and carries no performance target.
+A dot reads a property. An arrow calls a method. The example prints `[Ann, Cy]`. The punctuation communicates intent and carries no performance target.
+
+### Function values and callbacks
+
+A list's `filter`, `map` and `sortBy` take a function of one value. `filter` keeps the items for which it returns `true`. `sortBy` orders the items by the key it returns, with a stable sort. Add the `descending` option to reverse the order. Keys must be comparable with each other, or the call fails with `KS_TYPE`. A typed list such as `int[]` keeps its type through `filter` and `sortBy`.
+
+Pass the function in any of these forms.
+
+| Form | Example |
+| --- | --- |
+| `fn` expression | `xs->map(fn(x) => x * 2)` |
+| Shorthand: a property or method chain on the item | `users->filter(.active)`, `names->map(->trim()->upper())` |
+| Local function | `let short = fn(s: string) => s->trim()` then `xs->map(short)` |
+| Declared function | `fn double(x: int): int => x * 2` then `xs->map(double)` or `let twice = double` |
+
+A function value is resolved at compile time. Bind it with `let`, call it or pass it as a callback. Storing one in a list or map, returning it or passing it to another function reports `KS_CALL`. A function that is not a value of one parameter reports `KS_ARGUMENT`.
 
 ## Naming and bindings
 
@@ -53,6 +90,17 @@ A dot reads a property. An arrow calls a method. Retain shorthand callbacks such
 
 Use lower camelCase for bindings, constants, labels, enum values, methods and functions. Use PascalCase for declared types, enums and components. Preserve external spellings for JSON, environment keys, database columns and public protocols. Keep `.kscript` readable. Evaluate `.ks` as an additional extension after checking editor and OS conflicts.
 
+| Name | Rule | Diagnostic |
+| --- | --- | --- |
+| `type`, `class`, `enum` or `interface` name | Starts with a capital letter, since [`catch`](#exceptions) reads a capitalised word as a type | `KS_NAMING` error |
+| Type name with `_` | PascalCase | `KS_NAMING` warning |
+| `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
+| Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
+
+`kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries) 0.3.0 or later.
+
+A known [currency code](../src/syntax.rs) followed by a digit is a money literal, such as `GBP5`. A binding, function, constant, type or import alias with that spelling fails with `KS_DUPLICATE`. Other words of three capitals and a digit, such as `MAX1`, `UTF8`, `ISO8601` and `SHA1`, are ordinary names.
+
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Decide collection mutation separately. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
 ## Calls are a language feature
@@ -63,7 +111,7 @@ Preserve the [existing binder semantics](https://github.com/orimovo/kscript/blob
 fn copy(to: filePath, recursive?: bool, overwrite: bool = false)
 fn updateUser(add|remove: User)
 fn findUser(id: int | email: email | username: handle)
-fn schedule(task: Task, (at: datetime | after: duration)?)
+fn schedule(task: Task, (at: int | after: duration)?)
 fn send(to: email, (text: string | template: Template), now|later?: bool)
 ```
 
@@ -74,7 +122,7 @@ fn send(to: email, (text: string | template: Template), now|later?: bool)
 | `overwrite: bool = false` | Apply the default only when omitted. |
 | `add\|remove: User` | Exactly one named choice of the same type. |
 | `id: int \| email: email` | Exactly one named choice with different types. Parenthesise alongside other parameters. |
-| `at\|after?: date` or `(at: datetime \| after: duration)?` | Zero or one named choice. |
+| `at\|after?: duration` or `(at: int \| after: duration)?` | Zero or one named choice. |
 | `id: int\|uuid` | One parameter accepting a union of value types. |
 
 A group has no per-member defaults. Preserve the current rule that null or false counts as absent **within a group** and missing members are null in the body. Check dynamic cardinality at runtime. A native type's `oneOf` restricts values and is separate from these parameter groups.
@@ -114,7 +162,7 @@ echo mode() == Process.site
 
 ## Single-line bodies
 
-With `=>`, a function returns its expression or executes one statement such as `echo`. For `if`, `else`, `for` and `while`, the arrow introduces one statement. Write `return` explicitly when leaving a function from an `if`. Keep the arrow and the start of the body on the same line as the header. Use braces for multiple statements.
+With `=>`, a function returns its expression or executes one statement such as `echo`. A `catch => value` attached to a function, method or type follows the same rule and returns the value. In a `try` statement it is one statement. For `if`, `else`, `for` and `while`, the arrow introduces one statement. Write `return` explicitly when leaving a function from an `if`. Keep the arrow and the start of the body on the same line as the header. A function, loop or route block with `=>` on the next line reports `KS_SYNTAX`. `kscript fmt` joins the lines. Use braces for multiple statements.
 
 ```kscript
 fn square(n: int): int => n * n
@@ -125,9 +173,41 @@ for n in 0..10 {
 }
 ```
 
+## Expressions and control flow
+
+`if … else` is an expression when each branch is a single value in braces. It needs an `else`. Keep the ternary for one-line cases. An `else if` chain is a flat list of branches, so its length is limited only by the source size.
+
+```kscript
+let n = 7
+let size = if n > 5 { "big" } else { "small" }
+echo if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
+echo n > 5 ? "big" : "small"
+```
+
+Write the logical operators as words: `and`, `or` and `not`. The symbols `&&`, `||` and `!` report `KS_SYNTAX`. The diagnostic's `replacement` field holds the word, and `kscript fmt` rewrites them. A condition must be a `bool`. `if 1 => …` reports `KS_TYPE` with `expected` and `actual` fields. A `match` needs a final `_` arm. Without one it reports `KS_SYNTAX` with `expected: "_"` at the closing brace.
+
+`catch` and `finally` are reserved words, so a bare `return` can be followed by a handler on the same line: `try => return catch => echo "failed"`. The other reserved words are `true`, `false`, `null`, `not`, `let`, `var`, `const`, `if`, `else`, `while`, `for`, `fn`, `break`, `continue`, `return`, `echo`, `export` and `import`.
+
+### Loops
+
+`for` iterates a list's items, a map's keys in sorted order and a string's characters. `for key, value in map` gives each entry. A value of type `any` is checked when the loop starts.
+
+```kscript
+for c in "ab" { echo c }
+for key, value in {b: 1, a: 2} { echo "{key}={value}" }
+for i in 3..0 by -1 { echo i }
+for i in 0..=6 by 3 { echo i }
+```
+
+A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is a nonzero integer literal, and the sign chooses the direction.
+
+### Strings
+
+Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` (with surrogate pairs), `\u{X}` with one to six hexadecimal digits, and `\{` and `\}` for literal braces. Any other escape reports `KS_SYNTAX`. An interpolation that never closes, such as `"a {{ b"`, reports `KS_SYNTAX` at its opening brace. Single-quoted strings never interpolate and only escape `\'` and `\\`.
+
 ## Exceptions
 
-A `catch` can select a failure by type and bind it with `as`. Use `cause` to preserve the original failure when reporting a more specific one. A bare `throw` in a handler rethrows the caught failure. A `finally` block runs on the way out, including on `return`, `break` and `continue`.
+A `catch` can select a failure by type and bind it with `as`. A capitalised word filters by type, so `catch Custom { }` handles only `Custom`. A lowercase word binds every failure under that name, so `catch failure { }` handles all of them. `kscript check` reports `KS_CATCH` when a lowercase word matches a thrown or declared type apart from case, such as `catch custom` for `Custom`. `throw` always needs the capitalised type. Use `cause` to preserve the original failure when reporting a more specific one. A bare `throw` in a handler rethrows the caught failure. A `finally` block runs on the way out, including on `return`, `break` and `continue`.
 
 ```kscript
 fn age(text: string): int {
@@ -160,7 +240,36 @@ fn reserve(count: Seats, available: int): int {
 }
 ```
 
-Host permission failures, limits and assertions remain fatal. A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block.
+A handler can filter with `catch err when err.type == "Validation"` or match multiple types with `catch Network | Offline as e`. The [exception tests](../tests/methods.rs) also show a function-level handler and a conditional `throw if` with a field block.
+
+```kscript
+fn risky(): int { throw Custom "failed" }
+fn f() => risky()
+catch => 1
+echo f()
+```
+
+The output is `1`. The function-level handler returns its value.
+
+### Fatal failures
+
+Only two failures are catchable: a `throw` with text `type` and `message`, and `KS_TYPE` from a method call such as `"x"->toInt()`, caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+
+| Area | Fatal codes |
+| --- | --- |
+| Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
+| Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
+| Values | `KS_TYPE` outside a method call, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT` |
+| Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
+| Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
+| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
+
+**Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.
+
+### Local limits
+
+A function, method or script can hold 4,096 local slots live at once. Slots of a block's locals are reused when the block ends, so 4,097 `let` statements in separate blocks compile. 4,097 bindings live in one scope fail with `KS_LIMIT`. Parameters, loop counters and handler state count as live slots.
 
 ### Local functions and type-level handlers
 
@@ -197,6 +306,19 @@ echo reader->read("news")
 ```
 
 The method returns `missing` for the empty key. The type handler returns `cached: offline` for the network failure. With an empty fallback it rethrows the failure to the caller.
+
+A `fn` declaration inside a block is sugar for a local function value. It keeps the declared form's typed parameters and can use enclosing bindings. A local function cannot call itself.
+
+```kscript
+const limit = 5
+fn describe(n: int): string {
+    fn cap(m: int): int => m > limit ? limit : m
+    return "capped at {cap(n)}"
+}
+echo describe(9)
+```
+
+A declared function can read a top-level `const` whose value is a scalar literal, as `limit` shows. Other top-level bindings stay private to the script body.
 
 ## Other proposals to prototype
 
@@ -375,7 +497,7 @@ fn status(request: http.Request): http.StatusCode {
 }
 ```
 
-In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const`. It cannot capture a binding from the top-level script body.
+In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with a scalar literal value. It cannot capture any other binding from the top-level script body.
 
 A declared field must be present even when its value may be null. Extra fields are preserved. Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
 

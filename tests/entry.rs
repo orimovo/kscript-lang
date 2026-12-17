@@ -136,8 +136,13 @@ fn checks_do_not_execute_main_or_enable_capturing_setup_variables() {
     app.invoke(&["check", "tool.kscript"], Some("KS_NAME"));
     app.write("tool.kscript", "fn main() {}\nfn main() {}");
     app.invoke(&["check", "tool.kscript"], Some("KS_DUPLICATE"));
-    app.write("tool.kscript", "if true { fn main() {} }");
-    app.invoke(&["check", "tool.kscript"], Some("KS_SYNTAX"));
+    // A nested declaration is a local function, never the entry.
+    app.write(
+        "tool.kscript",
+        "if true { fn main() { throw Unexpected 'Entry executed' } }",
+    );
+    app.invoke(&["check", "tool.kscript"], None);
+    assert_eq!(app.invoke(&["run", "tool.kscript"], None)["output"], "");
 }
 
 #[cfg(feature = "testing")]

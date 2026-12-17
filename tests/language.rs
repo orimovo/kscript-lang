@@ -118,7 +118,7 @@ fn typed_properties_and_offsets() {
 #[test]
 fn native_and_vm_agree() {
     for (path, want) in [
-        ("examples/shop/main.kscript", "example.com owes GBP 67.50"),
+        ("examples/shop/main.kscript", "example.com owes GBP67.50"),
         (
             "examples/language.kscript",
             "joan at example.com\n5m30s\nadd report\n55",
@@ -160,7 +160,7 @@ fn scope_ranges_and_short_circuit() {
     let s = Script::new(
         r#"
 var n = 0
-for i in 5..=1 {
+for i in 5..=1 by -1 {
     if i == 4 { continue }
     if i == 2 { break }
     n += i
@@ -506,17 +506,21 @@ fn a_binding_cannot_take_the_spelling_of_a_money_literal() {
     // An expression reads USD5 as money, so the binding could never be used.
     for source in [
         "let USD5 = 2\necho USD5",
-        "var MAX1 = 3\necho 1",
+        "var GBP1 = 3\necho 1",
         "fn f(USD1: int): int => 1\necho f(7)",
-        "for ROW1 in 0..2 => echo 1",
-        "fn SHA1(): int => 1\necho 1",
-        "const UTF8 = 1\necho 1",
+        "for EUR1 in 0..2 => echo 1",
+        "fn JPY1(): int => 1\necho 1",
+        "const CHF8 = 1\necho 1",
+        "enum USD5 { a }\necho 1",
+        "import './lib.kscript' as USD5\necho 1",
     ] {
-        Script::new(source).fails("check", "KS_DUPLICATE");
+        let s = Script::new(source);
+        s.write("lib.kscript", "export const one = 1");
+        s.fails("check", "KS_DUPLICATE");
     }
     assert_eq!(
         Script::new("echo USD5\nlet usd5 = 2\necho usd5").run(),
-        "USD 5.00\n2"
+        "USD5.00\n2"
     );
     assert_eq!(Script::new("let m = {USD5: 1}\necho m.USD5").run(), "1");
     // A class field is read through its owner, like a map key.
@@ -524,4 +528,557 @@ fn a_binding_cannot_take_the_spelling_of_a_money_literal() {
         Script::new("class P { USD1: int }\nlet p = P(USD1: 2)\necho p.USD1").run(),
         "2"
     );
+}
+
+// The selection pipeline from the language chapter, function values and
+// shorthand callbacks run the same on the interpreter and standalone output.
+#[test]
+fn list_callbacks_accept_function_values_and_shorthand() {
+    let source = r#"
+let users = [
+    {name: "Ann", active: true, createdAt: 3},
+    {name: "Bob", active: false, createdAt: 1},
+    {name: "Cy", active: true, createdAt: 2},
+]
+let names = users
+    ->filter(.active)
+    ->sortBy(.createdAt, descending)
+    ->map(.name)
+echo names
+echo users->sortBy(.createdAt)->map(.name)
+echo users->sortBy(.name, not descending)->map(.name)
+let top = 10
+echo [1, 2, 3]->map(fn(x) => x * 2 + top)
+fn double(x: int): int => x * 2
+let twice = double
+echo twice(4)
+echo [1, 2]->map(double)
+let short = fn(s: string) => s->trim()
+echo ["a ", " b"]->map(short)
+echo [" c"]->map(->trim()->upper())
+let evens: int[] = [1, 2, 3, 4]->filter(fn(n: int) => n % 2 == 0)
+echo evens
+echo []->map(.x)
+"#;
+    let expected = "[Ann, Cy]\n[Bob, Cy, Ann]\n[Ann, Bob, Cy]\n[12, 14, 16]\n8\n[2, 4]\n[a, b]\n[C]\n[2, 4]\n[]";
+    let s = Script::new(source);
+    assert_eq!(s.run(), expected);
+    s.native(&s.0.join("main.test.kscript"), &format!("{expected}\n"), 0);
+    for (source, code) in [
+        ("echo [1]->map(5)", "KS_ARGUMENT"),
+        ("echo [1]->map(fn(a, b) => a)", "KS_ARGUMENT"),
+        (
+            "fn pair(a: int, b: int): int => a\necho [1]->map(pair)",
+            "KS_ARGUMENT",
+        ),
+        ("echo [1]->filter(fn(x): int => 1)", "KS_TYPE"),
+        ("echo [1]->map(f: fn(x) => x)", "KS_LABEL"),
+        ("echo [1]->sortBy(.a, upward)", "KS_NAME"),
+        ("echo [1]->map()", "KS_METHOD"),
+        ("echo {a: 1}->map(.a)", "KS_CALL"),
+        ("let f = fn(x) => x\necho [f]", "KS_CALL"),
+        ("echo fn(x) => x", "KS_CALL"),
+        ("var g = fn(x) => x", "KS_CALL"),
+    ] {
+        Script::new(source).fails("check", code);
+    }
+    // Completion offers the callback methods and the sort option.
+    for (source, items) in [
+        ("let xs = [1]\necho xs->so", json!(["sortBy()"])),
+        (
+            "let xs = [1]\necho xs->sortBy(fn(x) => x, de",
+            json!(["descending"]),
+        ),
+    ] {
+        let s = Script::new(source);
+        let at = source.len().to_string();
+        assert_eq!(s.call("complete", &[&at], 0)["items"], items, "{source}");
+    }
+    // Keys must be comparable with each other. An untyped predicate is
+    // checked when it returns.
+    Script::new("echo [1, \"a\"]->sortBy(fn(x) => x)").fails("run", "KS_TYPE");
+    Script::new("echo [1]->filter(fn(x) => 1)").fails("run", "KS_TYPE");
+}
+
+#[test]
+fn if_is_an_expression_and_else_if_chains_stay_flat() {
+    let source = r#"
+let n = 7
+let size = if n > 5 { "big" } else { "small" }
+echo size
+echo if n < 0 { -1 } else if n == 0 { 0 } else { 1 }
+fn sign(x: int): int {
+    if x < 0 {
+        return -1
+    } else if x == 0 {
+        return 0
+    } else {
+        return 1
+    }
+}
+echo sign(-4)
+echo n > 5 ? "ternary" : "kept"
+"#;
+    assert_eq!(Script::new(source).run(), "big\n1\n-1\nternary");
+    let err = Script::new("let x = if true { 1 }\necho x").fails("check", "KS_SYNTAX");
+    assert_eq!(err["expected"], "else");
+    // Each branch is a sibling, so a long chain never nests.
+    let mut chain = String::from("let n = 199\nif n == 0 { echo 0 }");
+    for i in 1..200 {
+        chain.push_str(&format!(" else if n == {i} {{ echo {i} }}"));
+    }
+    chain.push_str(" else { echo -1 }");
+    assert_eq!(Script::new(&chain).run(), "199");
+}
+
+#[test]
+fn logical_operators_are_words() {
+    assert_eq!(
+        Script::new("echo true and not false or false").run(),
+        "true"
+    );
+    for (source, symbol, word) in [
+        ("echo true && false", "&&", "and"),
+        ("echo true || false", "||", "or"),
+        ("echo !true", "!", "not"),
+    ] {
+        let err = Script::new(source).fails("check", "KS_SYNTAX");
+        let start = source.find(symbol).unwrap();
+        assert_eq!(err["start"], start);
+        assert_eq!(err["end"], start + symbol.len());
+        assert_eq!(err["replacement"], word);
+    }
+    // Comparison operators keep their symbols.
+    assert_eq!(Script::new("echo 1 != 2").run(), "true");
+}
+
+#[test]
+fn string_escapes_include_braces_and_unicode_scalars() {
+    assert_eq!(
+        Script::new(r#"echo "a \{ b \} \u{e9}\u{1F600}A😀 {1 + 1}""#).run(),
+        "a { b } é😀A😀 2"
+    );
+    for bad in [
+        r#"echo "\x41""#,
+        r#"echo "\u{}""#,
+        r#"echo "\u{110000}""#,
+        r#"echo "\u{1234567}""#,
+        r#"echo "\ud83d""#,
+    ] {
+        let err = Script::new(bad).fails("check", "KS_SYNTAX");
+        assert_eq!(err["start"], 5, "{bad}");
+    }
+    // An unclosed interpolation points at the brace that opened it.
+    for source in [r#"echo "a {{ b""#, r#"echo "a { b""#] {
+        let err = Script::new(source).fails("check", "KS_SYNTAX");
+        assert_eq!(err["start"], source.find('{').unwrap(), "{source}");
+    }
+}
+
+#[test]
+fn for_iterates_lists_map_keys_text_and_entries() {
+    let source = r#"
+for c in "aé" { echo c }
+for k in {b: 1, a: 2} { echo k }
+for k, v in {b: 1, a: 2} { echo "{k}={v}" }
+let data: any = {z: 0}
+for k in data { echo k }
+for x in [3, 4] { echo x }
+for i in 3..0 { echo "never" }
+for i in 3..=0 { echo "never" }
+for i in 3..0 by -1 { echo i }
+for i in 0..=6 by 3 { echo i }
+var from = 2
+for i in from..0 { echo "never" }
+echo (3..0).length
+"#;
+    let expected = "a\né\na\nb\na=2\nb=1\nz\n3\n4\n3\n2\n1\n0\n3\n6\n0";
+    let s = Script::new(source);
+    assert_eq!(s.run(), expected);
+    s.native(&s.0.join("main.test.kscript"), &format!("{expected}\n"), 0);
+    for (source, code) in [
+        ("for c in 5 { echo c }", "KS_TYPE"),
+        ("for k, v in [1] { echo k }", "KS_TYPE"),
+        ("for k, v in 0..2 { echo k }", "KS_TYPE"),
+        ("for i in 0..3 by 0 { echo i }", "KS_ARGUMENT"),
+        ("var s = 1\nfor i in 0..3 by s { echo i }", "KS_ARGUMENT"),
+        ("for i in [1] by 1 { echo i }", "KS_ARGUMENT"),
+    ] {
+        Script::new(source).fails("check", code);
+    }
+    let dynamic: &str = "let value: any = 5\nfor x in value { echo x }";
+    Script::new(dynamic).fails("run", "KS_TYPE");
+}
+
+#[test]
+fn diagnostics_name_the_missing_arm_and_the_condition_type() {
+    let source = "let x = 1\necho match x { 1 => \"a\" }";
+    let err = Script::new(source).fails("check", "KS_SYNTAX");
+    assert_eq!(err["expected"], "_");
+    assert_eq!(err["start"], source.rfind('}').unwrap());
+    for source in ["if 1 => echo 2", "while \"x\" { break }", "echo not 3"] {
+        let err = Script::new(source).fails("check", "KS_TYPE");
+        assert_eq!(err["expected"], "bool", "{source}");
+        assert!(err["actual"].is_string(), "{source}");
+    }
+}
+
+#[test]
+fn function_arrows_stay_on_the_header_line() {
+    for (source, token) in [
+        ("fn f(x: int): int\n=> x", "=>"),
+        ("fn f(x: int): int =>\nx", "x"),
+    ] {
+        let err = Script::new(source).fails("check", "KS_SYNTAX");
+        assert_eq!(err["start"], source.rfind(token).unwrap(), "{source}");
+    }
+    assert_eq!(Script::new("fn f(x: int): int => x\necho f(2)").run(), "2");
+}
+
+#[test]
+fn declared_functions_read_constants_and_nest() {
+    let source = r#"
+const limit = 5
+const label: string = "cap"
+fn cap(n: int): int => n > limit ? limit : n
+fn describe(n: int): string {
+    fn plus(m: int): int => m + 1
+    let base = "{label} "
+    fn tag(v: int): string => base + v->toString()
+    return tag(plus(cap(n)))
+}
+echo describe(9)
+echo limit
+"#;
+    let s = Script::new(source);
+    assert_eq!(s.run(), "cap 6\n5");
+    s.native(&s.0.join("main.test.kscript"), "cap 6\n5\n", 0);
+    for (source, code) in [
+        // Only scalar constants are shared. Other bindings stay local.
+        (
+            "const xs = [1]\nfn f(): int => xs.length\necho f()",
+            "KS_NAME",
+        ),
+        ("let n = 1\nfn f(): int => n\necho f()", "KS_NAME"),
+        ("const n = 1\nconst n = 2", "KS_DUPLICATE"),
+        ("const n = 1\nlet n = 2", "KS_DUPLICATE"),
+        // A nested function cannot call itself.
+        (
+            "fn f() {\n    fn g(n: int): int => g(n)\n    echo g(1)\n}\nf()",
+            "KS_CALL",
+        ),
+    ] {
+        Script::new(source).fails("check", code);
+    }
+}
+
+#[test]
+fn catch_and_finally_are_reserved_words() {
+    for source in ["let catch = 1", "var finally = 2", "fn f(catch: int) {}"] {
+        Script::new(source).fails("check", "KS_SYNTAX");
+    }
+    let source = "fn f() {\n    try => return catch => echo 1\n    echo 2\n}\nf()\necho 3";
+    assert_eq!(Script::new(source).run(), "3");
+}
+
+#[test]
+fn only_known_currency_codes_read_as_money() {
+    let source = "let MAX1 = 5\nvar UTF8 = 1\nconst ISO8601 = 2\nfor ROW1 in 0..1 => echo ROW1\nfn SHA1(): int => 3\necho MAX1 + UTF8 + ISO8601 + SHA1()";
+    let s = Script::new(source);
+    assert_eq!(s.run(), "0\n11");
+    s.native(&s.0.join("main.test.kscript"), "0\n11\n", 0);
+    let s =
+        Script::new("enum SHA1 { a }\nimport './lib.kscript' as UTF8\necho SHA1.a\necho UTF8.one");
+    s.write("lib.kscript", "export const one = 1");
+    assert_eq!(s.run(), "a\n1");
+    // A currency-shaped word with an unknown code is an ordinary name.
+    Script::new("echo ABC5").fails("check", "KS_NAME");
+    assert_eq!(Script::new("echo GBP5 + GBP1.50").run(), "GBP6.50");
+}
+
+fn check_warnings(source: &str) -> Vec<(String, String)> {
+    let s = Script::new(source);
+    let result = s.call("check", &[], 0);
+    result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            assert_eq!(w["severity"], "warning", "{w}");
+            let (start, end) = (w["start"].as_u64().unwrap(), w["end"].as_u64().unwrap());
+            let word = &source[start as usize..end as usize];
+            (w["code"].as_str().unwrap().to_owned(), word.to_owned())
+        })
+        .collect()
+}
+
+fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+#[test]
+fn types_in_documentation_examples_exist() {
+    let types = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("describe")
+        .output()
+        .unwrap();
+    let catalogue: Value = serde_json::from_slice(&types.stdout).unwrap();
+    let known: Vec<&str> = catalogue["result"]["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap())
+        .collect();
+    let planned = [
+        "decimal", "date", "datetime", "url", "password", "regex", "color",
+    ];
+    for name in planned {
+        assert!(
+            !known.contains(&name),
+            "{name} is implemented; move it out of the planned table"
+        );
+    }
+    for doc in ["docs/native-types.md", "docs/language.md"] {
+        let text = fs::read_to_string(doc).unwrap();
+        // The planned table names each unimplemented type.
+        if doc.ends_with("native-types.md") {
+            let table = &text[text.find("## Planned types").expect("planned table")..];
+            for name in planned {
+                assert!(table.contains(&format!("`{name}`")), "{name}");
+            }
+        }
+        for block in text.split("```kscript").skip(1) {
+            let code = &block[..block.find("```").unwrap()];
+            for line in code.lines() {
+                let line = line.trim();
+                let mut annotations = vec![];
+                for keyword in ["let ", "var ", "const "] {
+                    if let Some(rest) = line.strip_prefix(keyword)
+                        && let Some((_, ty)) = rest.split_once(':')
+                        && rest
+                            .split_once('=')
+                            .is_none_or(|(left, _)| left.contains(':'))
+                    {
+                        annotations.push(ty);
+                    }
+                }
+                if let Some(signature) = line.strip_prefix("fn ")
+                    && let Some(params) = signature.split_once('(').map(|(_, p)| p)
+                {
+                    annotations.extend(
+                        params
+                            .split([',', '|', '('])
+                            .filter_map(|p| p.split_once(':').map(|(_, t)| t)),
+                    );
+                }
+                for ty in annotations {
+                    let word: String = ty
+                        .trim()
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '.')
+                        .collect();
+                    // A qualified name such as http.Request belongs to a package.
+                    if word.starts_with(|c: char| c.is_ascii_lowercase()) && !word.contains('.') {
+                        assert!(known.contains(&word.as_str()), "{doc}: {word} in {line}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_lowercase_catch_word_naming_an_error_type_is_reported() {
+    let source = "fn risky() { throw Custom \"x\" }\ntry { risky() } catch custom { echo custom.type }\ntry { risky() } catch Custom { echo 1 }\ntry { risky() } catch err { echo err.type }\necho risky() catch custom => 2\ntry { risky() } catch type { echo 3 }";
+    assert_eq!(
+        check_warnings(source),
+        pairs(&[
+            ("KS_CATCH", "custom"),
+            ("KS_CATCH", "custom"),
+            ("KS_CATCH", "type")
+        ])
+    );
+    // A shared class handler is reported once, not once per method.
+    assert_eq!(
+        check_warnings(
+            "fn risky(): int { throw Custom \"x\" }\nclass Box {\n    fn a(): int => risky()\n    fn b(): int => risky()\n} catch custom => 0"
+        ),
+        pairs(&[("KS_CATCH", "custom")])
+    );
+    // A lowercase word binds every failure. A capitalised one filters.
+    let s = Script::new(
+        "fn risky() { throw Custom \"x\" }\ntry { risky() } catch custom { echo custom.type }\ntry { try { risky() } catch Other { echo 0 } } catch Custom { echo 1 }",
+    );
+    assert_eq!(s.run(), "Custom\n1");
+    Script::new("throw custom \"x\"").fails("check", "KS_SYNTAX");
+    assert!(
+        check_warnings(
+            "fn risky() { throw Custom \"x\" }\ntry { risky() } catch failure { echo 1 }"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_function_level_arrow_handler_returns_its_value() {
+    let source = r#"fn risky(): int { throw Custom "x" }
+fn f() => risky()
+catch => 1
+fn g(): int {
+    return risky()
+} catch Custom => 2
+fn h() => risky()
+catch Other => 3
+catch => echo "logged"
+class Box {
+    fn open(): int => risky()
+} catch => 4
+echo f()
+echo g()
+echo h() catch => 5
+echo Box()->open()
+try { risky() } catch => 6
+echo "done""#;
+    let s = Script::new(source);
+    let want = "1\n2\nlogged\nnull\n4\ndone";
+    assert_eq!(s.run(), want);
+    s.native(&s.0.join("main.test.kscript"), &format!("{want}\n"), 0);
+    // The handler value must match a declared result.
+    Script::new(
+        "fn risky(): int { throw Custom \"x\" }\nfn f(): int => risky()\ncatch => \"text\"",
+    )
+    .fails("check", "KS_TYPE");
+}
+
+#[test]
+fn only_throw_and_method_type_failures_are_catchable() {
+    for (source, code) in [
+        ("echo (1 / 0) catch => 5", "KS_DIV_ZERO"),
+        ("echo [1][5] catch => 5", "KS_INDEX"),
+        ("echo (9223372036854775807 + 1) catch => 5", "KS_OVERFLOW"),
+        ("echo (GBP1 + USD1) catch => 5", "KS_CURRENCY"),
+        ("echo {a: 1}.b catch => 5", "KS_KEY"),
+        ("echo (throw 5) catch => 5", "KS_THROW"),
+    ] {
+        Script::new(source).fails("run", code);
+    }
+    assert_eq!(Script::new("echo \"x\"->toInt() catch => 5").run(), "5");
+    assert_eq!(
+        Script::new("echo \"x\"->toInt() catch Type => err.type").run(),
+        "Type"
+    );
+    // Every runtime code is fatal except a thrown failure. List them all.
+    let doc = fs::read_to_string("docs/language.md").unwrap();
+    let section = &doc[doc.find("### Fatal failures").unwrap()..];
+    let section = &section[..section[4..].find("\n#").map_or(section.len(), |i| i + 4)];
+    let mut sources = vec![
+        "src/vm.rs",
+        "src/runtime.rs",
+        "src/values.rs",
+        "src/domain.rs",
+        "src/refinement.rs",
+        "src/version.rs",
+        "src/native/scalar_text.rs",
+        "src/system.rs",
+        "src/process.rs",
+        "src/service.rs",
+        "src/host.rs",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
+    for entry in fs::read_dir("src/vm").unwrap() {
+        sources.push(entry.unwrap().path().to_str().unwrap().to_owned());
+    }
+    for path in sources {
+        let text = fs::read_to_string(&path).unwrap();
+        for part in text.split("\"KS_").skip(1) {
+            let code: String = part
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                .collect();
+            if part[code.len()..].starts_with('"') {
+                assert!(
+                    section.contains(&format!("`KS_{code}`")),
+                    "KS_{code} from {path}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn naming_rules_warn_and_a_lowercase_type_name_is_an_error() {
+    let source = "import './lib.kscript' as my_lib\nlet first_name = 1\nfn f_snake(my_arg: int) => my_arg\nenum Colour { Red, blue }\ntype Bad_Name with [int] { min: 1 }\nclass Person { first_name: string\nfn full_name() => this.first_name }\nfor Row in [1] => echo Row\nlet m = {user_id: 1}\necho m.user_id\nlet _ = f_snake(first_name)\necho my_lib.one\nconst MAX = 1\nenum Method { GET, HEAD, HTTP2 }";
+    let s = Script::new(source);
+    s.write("lib.kscript", "export const one = 1");
+    let result = s.call("check", &[], 0);
+    let words: Vec<_> = result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            assert_eq!(
+                (&w["code"], &w["severity"]),
+                (&json!("KS_NAMING"), &json!("warning"))
+            );
+            let (start, end) = (w["start"].as_u64().unwrap(), w["end"].as_u64().unwrap());
+            &source[start as usize..end as usize]
+        })
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "first_name",
+            "f_snake",
+            "my_arg",
+            "Red",
+            "Bad_Name",
+            "full_name",
+            "Row",
+            "MAX"
+        ]
+    );
+    // Warnings never stop a run.
+    assert_eq!(s.run(), "1\n1\n1");
+    for (source, word) in [
+        ("type user { name: string }", "user"),
+        ("class point { x: int }", "point"),
+        ("enum colour { red }", "colour"),
+        ("interface shape { area: int }", "shape"),
+        ("type seats with [int] { min: 1 }", "seats"),
+        ("export type count with [int] { min: 0 }", "count"),
+    ] {
+        let e = Script::new(source).fails("check", "KS_NAMING");
+        let start = source.find(word).unwrap();
+        assert_eq!(
+            (e["start"].as_u64(), e["end"].as_u64()),
+            (Some(start as u64), Some((start + word.len()) as u64))
+        );
+    }
+    assert!(check_warnings("type User { name: string }\nenum Mode { site, worker }\nlet user = User(name: \"a\")\necho user.name").is_empty());
+}
+
+#[test]
+fn locals_count_live_slots_not_declarations() {
+    let separate: String = (0..4097)
+        .map(|i| format!("if true {{ let a{i} = {i} }}\n"))
+        .collect();
+    let s = Script::new(&format!("{separate}echo \"ok\""));
+    // Native builds share this compiled program, so its slot count is the same.
+    assert_eq!(s.run(), "ok");
+    let body: String = (0..4097)
+        .map(|i| format!("    if true {{ let a{i} = {i} }}\n"))
+        .collect();
+    assert_eq!(
+        Script::new(&format!("fn f(): int {{\n{body}    return 1\n}}\necho f()")).run(),
+        "1"
+    );
+    let live: String = (0..4097).map(|i| format!("let a{i} = {i}\n")).collect();
+    Script::new(&live).fails("check", "KS_LIMIT");
+    let inner: String = (0..4097).map(|i| format!("let a{i} = {i}\n")).collect();
+    Script::new(&format!("if true {{\n{inner}}}")).fails("check", "KS_LIMIT");
 }

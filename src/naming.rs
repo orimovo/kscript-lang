@@ -1,0 +1,369 @@
+//! Advisory naming checks for `kscript check`. They never change compilation.
+//! Lower camelCase for bindings, functions, constants and enum members.
+//! PascalCase for types, enums and components. A lowercase type name is a
+//! syntax-level error instead, since a capitalised `catch` word filters by type.
+//! External spellings keep their form: import aliases, map keys, record and
+//! interface fields, named arguments and library block hooks.
+use crate::{
+    modules::Module,
+    syntax::{Child, E, Expr, Function, S, Stmt},
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+const NAMING: &str = "KS_NAMING";
+const CATCH: &str = "KS_CATCH";
+
+/// Warnings for the entry module. Imported packages keep their own spelling.
+pub fn warnings(graph: &[Module]) -> Vec<Value> {
+    let Some(entry) = graph.first() else {
+        return vec![];
+    };
+    let mut errors = BTreeSet::from(["Type".to_owned()]);
+    let mut types = BTreeSet::new();
+    for module in graph {
+        for stmt in &module.stmts {
+            if let S::Type(decl) = &stmt.kind {
+                errors.insert(decl.name.clone());
+                types.insert(decl.name.clone());
+            }
+        }
+        visit(&module.stmts, &mut |item| {
+            if let Item::Expr(e) = item
+                && let E::Throw(Some(value)) = &e.kind
+                && let E::Map(fields) = &value.kind
+                && let Some((_, kind)) = fields.iter().find(|(key, _)| key == "type")
+                && let E::Str(kind) = &kind.kind
+            {
+                errors.insert(kind.clone());
+            }
+        });
+    }
+    let mut lint = Lint {
+        source: &entry.source,
+        file: entry.path.to_string_lossy().into_owned(),
+        errors,
+        types,
+        found: vec![],
+    };
+    lint.statements(&entry.stmts);
+    lint.found
+        .sort_by_key(|w| (w["start"].as_u64(), w["end"].as_u64()));
+    // Shared class handlers are copied into every method.
+    lint.found.dedup();
+    lint.found
+}
+
+enum Item<'a> {
+    Stmt(&'a Stmt),
+    Expr(&'a Expr),
+}
+
+// Visit every statement and expression, including nested function bodies.
+fn visit<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(Item<'a>)) {
+    for stmt in stmts {
+        f(Item::Stmt(stmt));
+        match &stmt.kind {
+            S::Lambda(_, function) => visit(&function.body, f),
+            S::Fn(function) => function_parts(function, f),
+            S::Try(body, catches, cleanup) => {
+                visit(body, f);
+                for c in catches {
+                    if let Some(e) = &c.filter {
+                        expr(e, f)
+                    }
+                    visit(&c.body, f);
+                }
+                visit(cleanup, f);
+            }
+            S::Bind { value, .. } | S::Assign { value, .. } | S::Constant { value, .. } => {
+                expr(value, f)
+            }
+            S::If(branches, no) => {
+                for (test, yes) in branches {
+                    expr(test, f);
+                    visit(yes, f);
+                }
+                visit(no, f);
+            }
+            S::While(test, body) => {
+                expr(test, f);
+                visit(body, f);
+            }
+            S::For(each) => {
+                expr(&each.items, f);
+                if let Some(step) = &each.step {
+                    expr(step, f)
+                }
+                visit(&each.body, f);
+            }
+            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) => expr(e, f),
+            S::Type(decl) => {
+                for e in &decl.choices {
+                    expr(e, f)
+                }
+            }
+            S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
+        }
+    }
+}
+
+fn function_parts<'a>(function: &'a Function, f: &mut impl FnMut(Item<'a>)) {
+    for p in &function.params {
+        if let Some(e) = &p.default {
+            expr(e, f)
+        }
+    }
+    visit(&function.body, f)
+}
+
+fn children<'a>(items: &'a [Child], f: &mut impl FnMut(Item<'a>)) {
+    for child in items {
+        for arg in child
+            .args
+            .iter()
+            .chain(child.modifiers.iter().flat_map(|m| &m.args))
+        {
+            expr(&arg.value, f)
+        }
+        if let Some(method) = &child.method {
+            function_parts(method, f)
+        }
+        if let Some(nested) = &child.children {
+            children(nested, f)
+        }
+        if let Some(body) = &child.body {
+            visit(body, f)
+        }
+    }
+}
+
+fn expr<'a>(e: &'a Expr, f: &mut impl FnMut(Item<'a>)) {
+    f(Item::Expr(e));
+    match &e.kind {
+        E::Match(subject, arms, fallback) => {
+            expr(subject, f);
+            for (test, value) in arms {
+                expr(test, f);
+                expr(value, f);
+            }
+            expr(fallback, f);
+        }
+        E::Throw(Some(x)) | E::Unary(_, x) | E::Property(x, ..) => expr(x, f),
+        E::Fn(function) => function_parts(function, f),
+        E::Catch(x, _, y) | E::Binary(x, _, y) | E::Index(x, y) => {
+            expr(x, f);
+            expr(y, f);
+        }
+        E::Ternary(x, y, z) => {
+            expr(x, f);
+            expr(y, f);
+            expr(z, f);
+        }
+        E::Interpolate(items) | E::List(items) => {
+            for item in items {
+                expr(item, f)
+            }
+        }
+        E::Map(fields) => {
+            for (_, value) in fields {
+                expr(value, f)
+            }
+        }
+        E::Method(x, _, args, _) | E::Call(x, args) => {
+            expr(x, f);
+            for arg in args {
+                expr(&arg.value, f)
+            }
+        }
+        E::Scope(x, args, items) => {
+            expr(x, f);
+            for arg in args {
+                expr(&arg.value, f)
+            }
+            children(items, f);
+        }
+        E::Throw(None)
+        | E::Null
+        | E::Bool(_)
+        | E::Int(_)
+        | E::Float(_)
+        | E::Str(_)
+        | E::Fence { .. }
+        | E::Handle(_)
+        | E::Duration(_)
+        | E::Money(_)
+        | E::Name(_) => {}
+    }
+}
+
+fn identifier(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Lower camelCase, with `_` alone allowed as a placeholder.
+fn camel(name: &str) -> bool {
+    !identifier(name)
+        || name == "_"
+        || name.starts_with(|c: char| c.is_ascii_lowercase()) && !name.contains('_')
+}
+
+/// A protocol spelling in capitals and digits, such as `GET` or `HTTP2`.
+fn protocol(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+/// PascalCase for declared types, enums and components.
+fn pascal(name: &str) -> bool {
+    !identifier(name) || name.starts_with(|c: char| c.is_ascii_uppercase()) && !name.contains('_')
+}
+
+struct Lint<'a> {
+    source: &'a str,
+    file: String,
+    errors: BTreeSet<String>,
+    types: BTreeSet<String>,
+    found: Vec<Value>,
+}
+
+impl Lint<'_> {
+    // The syntax tree keeps statement spans. Find the declared word itself.
+    fn word(&self, name: &str, from: usize, to: usize, after: Option<&str>) -> (usize, usize) {
+        let end = to.min(self.source.len());
+        let mut at = from.min(end);
+        while let Some(offset) = self.source.get(at..end).and_then(|s| s.find(name)) {
+            let start = at + offset;
+            let stop = start + name.len();
+            let bytes = self.source.as_bytes();
+            let edge =
+                |i: Option<&u8>| i.is_none_or(|c| !(c.is_ascii_alphanumeric() || *c == b'_'));
+            let prefix = self.source[from.min(start)..start].trim_end();
+            if edge(start.checked_sub(1).and_then(|i| bytes.get(i)))
+                && edge(bytes.get(stop))
+                && after.is_none_or(|word| prefix.ends_with(word))
+            {
+                return (start, stop);
+            }
+            at = stop;
+        }
+        (from, to)
+    }
+    fn warn(&mut self, code: &str, span: (usize, usize), message: &str) {
+        self.found.push(json!({
+            "code":code,"severity":"warning","message":message,
+            "start":span.0,"end":span.1,"file":self.file
+        }));
+    }
+    fn binding(&mut self, name: &str, span: (usize, usize)) {
+        if !camel(name) {
+            self.warn(NAMING, span, "Use lower camelCase for this name")
+        }
+    }
+    fn statements(&mut self, stmts: &[Stmt]) {
+        let mut items = vec![];
+        visit(stmts, &mut |item| items.push(item));
+        for item in items {
+            match item {
+                Item::Stmt(stmt) => self.statement(stmt),
+                Item::Expr(e) => {
+                    if let E::Catch(input, Some(kind), _) = &e.kind {
+                        let at = self.word(kind, input.end, e.end, Some("catch"));
+                        self.catch_name(kind, at)
+                    }
+                }
+            }
+        }
+    }
+    fn statement(&mut self, stmt: &Stmt) {
+        let (start, end) = (stmt.start, stmt.end);
+        match &stmt.kind {
+            S::Bind { name, .. } | S::Constant { name, .. } | S::Lambda(name, _) => {
+                self.binding(name, self.word(name, start, end, None))
+            }
+            S::For(each) => {
+                let at = self.word(&each.name, start, end, Some("for"));
+                self.binding(&each.name, at);
+                if let Some(value) = &each.value {
+                    self.binding(value, self.word(value, at.1, end, None))
+                }
+            }
+            S::Fn(f) => self.function(f, start, end),
+            S::Type(decl) => {
+                let at = self.word(&decl.name, start, end, None);
+                if !pascal(&decl.name) {
+                    self.warn(NAMING, at, "Use PascalCase for this type name")
+                }
+                if decl.base == "enum" {
+                    for (member, _) in &decl.members {
+                        // A member in capitals keeps an external spelling,
+                        // such as the HTTP method `GET`.
+                        if protocol(member) {
+                            continue;
+                        }
+                        let span = self.word(member, at.1, end, None);
+                        self.binding(member, span)
+                    }
+                }
+            }
+            S::Try(_, catches, _) => {
+                for c in catches.iter().filter(|c| c.kind.is_none()) {
+                    // A shared class handler follows the method it was copied into.
+                    let at = self.word(&c.name, start, self.source.len(), Some("catch"));
+                    self.catch_name(&c.name, at);
+                    self.binding(&c.name, at);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn function(&mut self, f: &Function, start: usize, end: usize) {
+        if f.builder.is_some() || self.types.contains(&f.name) {
+            return;
+        }
+        // A class method is lowered to `#Type.method`.
+        let name = f.name.rsplit_once('.').map_or(f.name.as_str(), |(_, m)| m);
+        self.binding(name, self.word(name, start, end, Some("fn")));
+        for p in &f.params {
+            if p.name != "this" {
+                self.binding(&p.name, (p.start, p.end))
+            }
+        }
+    }
+    // A lowercase word binds every failure. Flag one that names a known
+    // error type apart from case, such as `catch custom` for `Custom`.
+    fn catch_name(&mut self, name: &str, at: (usize, usize)) {
+        if !name.starts_with(char::is_uppercase)
+            && self
+                .errors
+                .iter()
+                .any(|kind| kind != name && kind.eq_ignore_ascii_case(name))
+        {
+            self.warn(
+                CATCH,
+                at,
+                "A lowercase catch word binds every failure. Capitalise it to filter by type",
+            )
+        }
+    }
+}
+
+// The lexer reads money only for codes with a known precision.
+#[test]
+fn money_literal_codes_match_the_precision_table() {
+    for a in b'A'..=b'Z' {
+        for b in b'A'..=b'Z' {
+            for c in b'A'..=b'Z' {
+                let code = String::from_utf8(vec![a, b, c]).unwrap();
+                assert_eq!(
+                    crate::values::Val::literal(&format!("{code}1")).is_ok(),
+                    crate::syntax::CURRENCIES.contains(&code.as_str()),
+                    "{code}"
+                );
+            }
+        }
+    }
+}

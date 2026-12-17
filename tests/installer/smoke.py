@@ -172,7 +172,7 @@ class InstallSmoke(unittest.TestCase):
         self.invoke(self.asset(False), "--root", self.root)
         readme = (REPO / "README.md").read_text(encoding="utf-8")
         invoice, test, types = re.findall(r"^```kscript\n(.*?)^```$", readme, re.M | re.S)
-        for name, source, expected in (("invoice", invoice, "example.com owes GBP 37.50"),
+        for name, source, expected in (("invoice", invoice, "example.com owes GBP37.50"),
                                        ("types", types, "joan at company 42")):
             path = self.home / (name + ".kscript")
             path.write_text(source, encoding="utf-8")

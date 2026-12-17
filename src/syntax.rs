@@ -32,9 +32,11 @@ pub enum S {
         op: String,
         value: Expr,
     },
-    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    /// Branches in source order, then the final `else` body. An `else if`
+    /// chain stays flat so its length never adds parser or compiler depth.
+    If(Vec<(Expr, Vec<Stmt>)>, Vec<Stmt>),
     While(Expr, Vec<Stmt>),
-    For(String, Expr, Vec<Stmt>),
+    For(Box<ForLoop>),
     Break,
     Continue,
     Return(Option<Expr>),
@@ -52,6 +54,17 @@ pub enum S {
         path: String,
         alias: String,
     },
+}
+
+/// `for name in items`, `for key, value in map` or a stepped range
+/// `for i in a..b by step`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForLoop {
+    pub name: String,
+    pub value: Option<String>,
+    pub items: Expr,
+    pub step: Option<Expr>,
+    pub body: Vec<Stmt>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,7 +168,13 @@ pub enum E {
     Call(Box<Expr>, Vec<Arg>),
     Scope(Box<Expr>, Vec<Arg>, Vec<Child>),
     Index(Box<Expr>, Box<Expr>),
+    /// A function value: `fn(x) => x * 2` or the shorthand `.name`, whose
+    /// single parameter is the implicit `#it`.
+    Fn(Box<Function>),
 }
+
+/// The parameter of a shorthand callback such as `.active` or `->trim()`.
+pub const IMPLICIT: &str = "#it";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Modifier {
@@ -333,13 +352,30 @@ impl<'a> Lexer<'a> {
             self.take(|x| x.is_ascii_digit());
         }
     }
+    // Skip the character after a backslash. A `\u{...}` escape keeps its
+    // braces, which never open an interpolation.
+    fn escape(&mut self) {
+        if self.eat("u{") {
+            self.take(|x| x.is_ascii_hexdigit());
+            self.eat("}");
+        } else {
+            self.advance();
+        }
+    }
     // Return the matching brace, ignoring braces inside strings or comments.
+    // A string that runs off the line usually means the closing quote was
+    // read as part of the expression, so report the brace that opened it.
     fn interpolation(&mut self, level: usize) -> Result<usize> {
+        let open = self.pos - 1;
+        let unclosed = || json!({"code":"KS_SYNTAX","message":"Unclosed interpolation. Write \\{ for a literal brace","start":open,"end":open + 1});
         let mut braces = 0;
         loop {
-            let token = self.next(level)?;
+            let token = match self.next(level) {
+                Err(e) if e["message"] == "Unterminated string" => return Err(unclosed()),
+                token => token?,
+            };
             match token.text {
-                "" => return Err(token.error("Missing } in interpolation")),
+                "" => return Err(unclosed()),
                 "{" => braces += 1,
                 "}" if braces == 0 => return Ok(token.start),
                 "}" => braces -= 1,
@@ -381,9 +417,7 @@ impl<'a> Lexer<'a> {
             loop {
                 match self.advance() {
                     Some(x) if x == c => break,
-                    Some('\\') => {
-                        self.advance();
-                    }
+                    Some('\\') => self.escape(),
                     Some('{') if c == '"' => {
                         self.interpolation(level + 1)?;
                     }
@@ -426,11 +460,7 @@ impl<'a> Lexer<'a> {
                     return Err(self.token(start).error("Expected duration unit"));
                 }
             }
-        } else if c.is_ascii_uppercase()
-            && self.rest().as_bytes().get(..3).is_some_and(|s| {
-                s[0].is_ascii_uppercase() && s[1].is_ascii_uppercase() && s[2].is_ascii_digit()
-            })
-        {
+        } else if self.source[start..].get(..4).is_some_and(money_literal) {
             self.pos += 2;
             self.number();
         } else if c.is_alphabetic() || c == '_' {
@@ -465,6 +495,13 @@ struct Parser<'a> {
     clause: bool,
     condition: bool,
     allow_assert: bool,
+    // The formatter accepts retired spellings, such as `&&` and a split
+    // function arrow, so that it can rewrite them.
+    legacy: bool,
+    // The next `fn` starts an anonymous function value.
+    anonymous: bool,
+    // The next atom is the implicit receiver of a shorthand callback.
+    implicit: bool,
     // Token index just past the braced body of the latest statement or
     // function. An arrow body clears it, even when it ends in a brace.
     braced: usize,
@@ -502,6 +539,9 @@ impl<'a> Parser<'a> {
             clause: false,
             condition: false,
             allow_assert: true,
+            legacy: false,
+            anonymous: false,
+            implicit: false,
             braced: usize::MAX,
         })
     }
@@ -561,12 +601,26 @@ impl<'a> Parser<'a> {
                     | "echo"
                     | "export"
                     | "import"
+                    | "catch"
+                    | "finally"
             )
         {
             Err(self.peek().error("Expected a name"))
         } else {
             Ok(self.bump().text.to_owned())
         }
+    }
+    // A capitalised word in `catch` filters by type, so a type name must
+    // start with a capital letter.
+    fn type_name(&mut self) -> Result<String> {
+        let token = self.peek();
+        let name = self.name()?;
+        if !name.starts_with(char::is_uppercase) {
+            return Err(
+                json!({"code":"KS_NAMING","message":"Start a type name with a capital letter","start":token.start,"end":token.end}),
+            );
+        }
+        Ok(name)
     }
     fn enter(&mut self) -> Result<()> {
         if self.depth >= LIMIT {
@@ -594,7 +648,7 @@ impl<'a> Parser<'a> {
     // Method-level handlers are inside the common class handlers.
     fn class(&mut self, output: &mut Vec<Stmt>) -> Result<()> {
         let start = self.bump().start;
-        let name = self.name()?;
+        let name = self.type_name()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
         let mut fields = vec![];
@@ -700,7 +754,7 @@ impl<'a> Parser<'a> {
             }),
         });
         let handlers = if self.text() == "catch" {
-            let S::Try(_, catches, cleanup) = self.handlers(vec![])? else {
+            let S::Try(_, catches, cleanup) = self.handlers(vec![], true)? else {
                 unreachable!()
             };
             if (self.end() - end).saturating_mul(methods.len()) > 65536 {
@@ -776,7 +830,7 @@ impl<'a> Parser<'a> {
     }
     fn try_body(&mut self) -> Result<S> {
         let body = self.clause_body()?;
-        self.handlers(body)
+        self.handlers(body, false)
     }
     fn clause_body(&mut self) -> Result<Vec<Stmt>> {
         let arrow = self.text() == "=>";
@@ -795,7 +849,9 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].statement = true;
         }
     }
-    fn handlers(&mut self, body: Vec<Stmt>) -> Result<S> {
+    // On a function or type, `catch => value` returns the value like a
+    // function's own `=>` body. In a try statement it is one statement.
+    fn handlers(&mut self, body: Vec<Stmt>, function: bool) -> Result<S> {
         let mut catches = vec![];
         while self.text() == "catch" {
             self.own_line();
@@ -818,11 +874,21 @@ impl<'a> Parser<'a> {
                 }
             }
             let filter = self.take("when").then(|| self.condition()).transpose()?;
+            let arrow = self.text() == "=>";
+            let mut body = self.clause_body()?;
+            if function
+                && arrow
+                && let [stmt] = body.as_mut_slice()
+                && let S::Expr(value) = &stmt.kind
+                && !matches!(value.kind, E::Throw(_))
+            {
+                stmt.kind = S::Return(Some(value.clone()));
+            }
             catches.push(Catch {
                 kind,
                 name,
                 filter,
-                body: self.clause_body()?,
+                body,
             });
         }
         let cleanup = if self.text() == "finally" {
@@ -949,33 +1015,39 @@ impl<'a> Parser<'a> {
                 let end = self.end();
                 let value = Expr { kind, start, end };
                 S::If(
-                    cond,
-                    vec![Stmt {
-                        kind: S::Expr(value),
-                        start,
-                        end,
-                    }],
+                    vec![(
+                        cond,
+                        vec![Stmt {
+                            kind: S::Expr(value),
+                            start,
+                            end,
+                        }],
+                    )],
                     vec![],
                 )
             }
             "throw" => S::Expr(self.expr(0)?),
             "if" => {
                 self.bump();
-                let test = self.condition()?;
-                let yes = self.control_body()?;
-                if self.text() == "else" {
-                    self.own_line();
-                }
-                let no = if self.take("else") {
-                    if self.text() == "if" {
-                        vec![self.statement(false)?]
-                    } else {
-                        self.control_body()?
+                let mut branches = vec![];
+                let mut no = vec![];
+                loop {
+                    let test = self.condition()?;
+                    branches.push((test, self.control_body()?));
+                    if self.text() == "else" {
+                        self.own_line();
                     }
-                } else {
-                    vec![]
-                };
-                S::If(test, yes, no)
+                    if !self.take("else") {
+                        break;
+                    }
+                    // Collect `else if` iteratively. Each branch is a sibling,
+                    // so a long chain never reaches the nesting limit.
+                    if !self.take("if") {
+                        no = self.control_body()?;
+                        break;
+                    }
+                }
+                S::If(branches, no)
             }
             "while" => {
                 self.bump();
@@ -984,8 +1056,26 @@ impl<'a> Parser<'a> {
             "for" => {
                 self.bump();
                 let name = self.name()?;
+                let value = if self.take(",") {
+                    Some(self.name()?)
+                } else {
+                    None
+                };
                 self.need("in")?;
-                S::For(name, self.condition()?, self.control_body()?)
+                let items = self.condition()?;
+                let step = if self.text() == "by" && !self.peek().newline {
+                    self.bump();
+                    Some(self.condition()?)
+                } else {
+                    None
+                };
+                S::For(Box::new(ForLoop {
+                    name,
+                    value,
+                    items,
+                    step,
+                    body: self.control_body()?,
+                }))
             }
             "break" => {
                 self.bump();
@@ -998,7 +1088,9 @@ impl<'a> Parser<'a> {
             "return" => {
                 self.bump();
                 S::Return(
-                    if self.peek().newline || matches!(self.text(), ";" | "}" | "" | "else") {
+                    if self.peek().newline
+                        || matches!(self.text(), ";" | "}" | "" | "else" | "catch" | "finally")
+                    {
                         None
                     } else {
                         Some(self.expr(0)?)
@@ -1035,6 +1127,12 @@ impl<'a> Parser<'a> {
                     return Err(self.peek().error("Only allowed at top level"));
                 }
                 S::Type(self.refinement(false)?)
+            }
+            // A nested declaration is sugar for `let name = fn(...)`. It
+            // keeps the declared form's typed parameters.
+            "fn" if !top && self.tokens.get(self.at + 1).is_some_and(|t| t.word()) => {
+                let f = self.function()?;
+                S::Lambda(f.name.clone(), Box::new(f))
             }
             "fn" | "export" | "import" if !top => {
                 return Err(self.peek().error("Only allowed at top level"));
@@ -1094,7 +1192,7 @@ impl<'a> Parser<'a> {
     fn refinement(&mut self, export: bool) -> Result<Refinement> {
         if matches!(self.text(), "enum" | "interface") {
             let base = self.bump().text.to_owned();
-            let name = self.name()?;
+            let name = self.type_name()?;
             self.tokens[self.at].block = true;
             self.need("{")?;
             let mut members = vec![];
@@ -1138,7 +1236,7 @@ impl<'a> Parser<'a> {
             });
         }
         self.need("type")?;
-        let name = self.name()?;
+        let name = self.type_name()?;
         self.need("with")?;
         self.need("[")?;
         let base = self.name()?;
@@ -1402,7 +1500,8 @@ impl<'a> Parser<'a> {
     fn function(&mut self) -> Result<Function> {
         let export = self.take("export");
         self.need("fn")?;
-        let lambda = self.text() == "(" && self.at >= 4 && self.tokens[self.at - 2].text == "=";
+        let lambda = std::mem::take(&mut self.anonymous)
+            || self.text() == "(" && self.at >= 4 && self.tokens[self.at - 2].text == "=";
         let name = if lambda { String::new() } else { self.name()? };
         self.tokens[self.at].left = true;
         self.need("(")?;
@@ -1490,7 +1589,14 @@ impl<'a> Parser<'a> {
         } else {
             self.result_type()?
         };
-        let body = if self.take("=>") {
+        let body = if self.text() == "=>" {
+            // The formatter joins a split arrow. Everything else keeps the
+            // arrow and the start of the body on the header line, as loops do.
+            if self.legacy {
+                self.bump();
+            } else {
+                self.inline_arrow()?;
+            }
             if matches!(
                 self.text(),
                 "echo" | "return" | "if" | "while" | "for" | "try"
@@ -1509,7 +1615,7 @@ impl<'a> Parser<'a> {
             let start = body.first().map_or(self.end(), |s| s.start);
             vec![Stmt {
                 start,
-                kind: self.handlers(body)?,
+                kind: self.handlers(body, true)?,
                 end: self.end(),
             }]
         } else {
@@ -1540,21 +1646,7 @@ impl<'a> Parser<'a> {
             return Ok(E::Str(value));
         }
         let decode = |a: usize, b: usize| {
-            // JSON decoding rejects raw control characters. A literal tab
-            // is ordinary text, as it is between single quotes.
-            let mut text = String::with_capacity(b - a + 2);
-            text.push('"');
-            let mut escaped = false;
-            for c in self.source[a..b].chars() {
-                if c == '\t' && !escaped {
-                    text.push_str("\\t");
-                } else {
-                    text.push(c);
-                }
-                escaped = c == '\\' && !escaped;
-            }
-            text.push('"');
-            serde_json::from_str::<String>(&text).map_err(|_| t.error("Invalid string escape"))
+            unescape(&self.source[a..b]).ok_or_else(|| t.error("Invalid string escape"))
         };
         let mut parts = vec![];
         let mut cursor = Lexer {
@@ -1563,9 +1655,7 @@ impl<'a> Parser<'a> {
         };
         while cursor.pos < end {
             match cursor.advance() {
-                Some('\\') => {
-                    cursor.advance();
-                }
+                Some('\\') => cursor.escape(),
                 Some('{') => {
                     let mut stop = cursor.pos - 1;
                     if stop > start && self.source.as_bytes()[stop - 1] == b'$' {
@@ -1582,6 +1672,7 @@ impl<'a> Parser<'a> {
                     let close = cursor.interpolation(self.depth + 1)?;
                     let mut p = Parser::new(&self.source[..close], offset, self.depth)?;
                     p.allow_assert = self.allow_assert;
+                    p.legacy = self.legacy;
                     parts.push(p.expr(0)?);
                     self.height = self.height.max(p.height);
                     p.need("")?;
@@ -1603,9 +1694,84 @@ impl<'a> Parser<'a> {
         Ok(E::Interpolate(parts))
     }
 
+    // A retired symbol for a logical operator. The formatter rewrites it.
+    fn retired(&self, t: Token<'a>, word: &str) -> Result<()> {
+        if self.legacy {
+            return Ok(());
+        }
+        let mut error = t.error(&format!("Use {word} instead of {}", t.text));
+        error["replacement"] = json!(word);
+        Err(error)
+    }
+    // `{ value }` in an `if` expression.
+    fn branch_value(&mut self) -> Result<Expr> {
+        self.need("{")?;
+        let value = self.expr(0)?;
+        self.need("}")?;
+        Ok(value)
+    }
+    fn if_expression(&mut self) -> Result<E> {
+        self.enter()?;
+        self.bump();
+        let test = self.condition()?;
+        let yes = self.branch_value()?;
+        if self.text() != "else" {
+            let mut error = self.peek().error("An if expression needs an else branch");
+            error["expected"] = json!("else");
+            return Err(error);
+        }
+        self.bump();
+        let no = if self.text() == "if" {
+            let start = self.peek().start;
+            let kind = self.if_expression()?;
+            Expr {
+                kind,
+                start,
+                end: self.end(),
+            }
+        } else {
+            self.branch_value()?
+        };
+        self.depth -= 1;
+        Ok(E::Ternary(Box::new(test), Box::new(yes), Box::new(no)))
+    }
     fn atom(&mut self) -> Result<E> {
+        if std::mem::take(&mut self.implicit) {
+            return Ok(E::Name(IMPLICIT.into()));
+        }
         let t = self.peek();
         match t.text {
+            "if" => self.if_expression(),
+            "fn" if self.ahead(1) == "(" => {
+                self.anonymous = true;
+                Ok(E::Fn(Box::new(self.function()?)))
+            }
+            // A shorthand callback: a property or method chain on the
+            // element, such as `.active`, `.user.name` or `->trim()`.
+            "." | "->" if self.tokens.get(self.at + 1).is_some_and(|t| t.word()) => {
+                self.implicit = true;
+                let body = self.expr(13)?;
+                Ok(E::Fn(Box::new(Function {
+                    builder: None,
+                    name: String::new(),
+                    export: false,
+                    params: vec![Param {
+                        name: IMPLICIT.into(),
+                        ty: "any".into(),
+                        optional: false,
+                        default: None,
+                        group: None,
+                        start: t.start,
+                        end: t.start,
+                    }],
+                    result: None,
+                    body: vec![Stmt {
+                        start: body.start,
+                        end: body.end,
+                        kind: S::Return(Some(body)),
+                    }],
+                })))
+            }
             "match" if !matches!(self.ahead(1), "(" | "." | "->" | "=" | "") => {
                 self.bump();
                 let input = self.condition()?;
@@ -1613,6 +1779,11 @@ impl<'a> Parser<'a> {
                 self.need("{")?;
                 let mut cases = vec![];
                 while self.text() != "_" {
+                    if matches!(self.text(), "}" | "") {
+                        let mut error = self.peek().error("Add a `_` arm");
+                        error["expected"] = json!("_");
+                        return Err(error);
+                    }
                     self.tokens[self.at].statement = true;
                     let pattern = self.expr(0)?;
                     self.need("=>")?;
@@ -1638,7 +1809,10 @@ impl<'a> Parser<'a> {
                 Ok(E::Bool(t.text == "true"))
             }
             "not" | "!" | "-" | "+" => {
-                self.tokens[self.at].right = t.text != "not";
+                if t.text == "!" {
+                    self.retired(t, "not")?;
+                }
+                self.tokens[self.at].right = !matches!(t.text, "not" | "!");
                 self.bump();
                 // The magnitude of the minimum integer has no positive
                 // literal. A following postfix still binds first. A bracket
@@ -1928,11 +2102,14 @@ impl<'a> Parser<'a> {
         // Also track constructed tree height. An outer chain can extend an
         // already deep left operand even after its parser frame has returned.
         let sibling_height = std::mem::take(&mut self.height);
-        let mut node = Expr {
-            start,
-            kind: self.atom()?,
-            end: self.end(),
+        let kind = self.atom()?;
+        // The implicit receiver of a shorthand callback consumes no token.
+        let end = if self.at == 0 {
+            start
+        } else {
+            self.end().max(start)
         };
+        let mut node = Expr { start, kind, end };
         self.height += 1;
         loop {
             let op = self.text();
@@ -1964,6 +2141,11 @@ impl<'a> Parser<'a> {
             }
             if self.height >= LIMIT {
                 return Err(self.peek().error("Expression chain exceeds nesting limit"));
+            }
+            match op {
+                "&&" => self.retired(self.peek(), "and")?,
+                "||" => self.retired(self.peek(), "or")?,
+                _ => {}
             }
             let left = Box::new(node);
             let kind = match op {
@@ -2039,6 +2221,70 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Decode the text of a double-quoted literal. The escapes are JSON's
+/// (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t` and `\uXXXX`, with
+/// surrogate pairs), `\{` and `\}` for literal braces and `\u{X}` with one
+/// to six hexadecimal digits. A raw control character other than tab is
+/// rejected, as in JSON.
+fn unescape(raw: &str) -> Option<String> {
+    fn unit(text: &str) -> Option<u32> {
+        let hex = text.get(..4)?;
+        hex.bytes()
+            .all(|b| b.is_ascii_hexdigit())
+            .then(|| u32::from_str_radix(hex, 16).ok())?
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            if c < ' ' && c != '\t' {
+                return None;
+            }
+            out.push(c);
+            continue;
+        }
+        out.push(match chars.next()? {
+            c @ ('"' | '\\' | '/' | '{' | '}') => c,
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'u' => {
+                let rest = chars.as_str();
+                if let Some(braced) = rest.strip_prefix('{') {
+                    let close = braced.find('}')?;
+                    let hex = &braced[..close];
+                    if hex.is_empty()
+                        || hex.len() > 6
+                        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        return None;
+                    }
+                    chars = braced[close + 1..].chars();
+                    char::from_u32(u32::from_str_radix(hex, 16).ok()?)?
+                } else {
+                    let high = unit(rest)?;
+                    chars = rest[4..].chars();
+                    if (0xD800..0xDC00).contains(&high) {
+                        let rest = chars.as_str().strip_prefix("\\u")?;
+                        let low = unit(rest)?;
+                        if !(0xDC00..0xE000).contains(&low) {
+                            return None;
+                        }
+                        chars = rest[4..].chars();
+                        char::from_u32(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00))?
+                    } else {
+                        char::from_u32(high)?
+                    }
+                }
+            }
+            _ => return None,
+        });
+    }
+    Some(out)
+}
+
 /// Read a single source for tooling without resolving the project's imports.
 pub fn read(file: &Path) -> Result<String> {
     const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -2064,12 +2310,19 @@ pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)>
     .take(150_000)
 }
 
-/// Three capitals and a digit start a money literal such as GBP5. An
-/// expression never reads a binding with such a name.
+/// Currency codes with a money literal. Keep in step with the precision
+/// table in values.rs. Other words such as MAX1, UTF8 or SHA1 are names.
+pub(crate) const CURRENCIES: [&str; 38] = [
+    "AED", "AUD", "BHD", "BRL", "BTN", "CAD", "CHF", "CLP", "CNY", "CZK", "DKK", "EUR", "GBP",
+    "HKD", "INR", "JOD", "JPY", "KRW", "KWD", "MXN", "NOK", "NZD", "OMR", "PLN", "SEK", "SGD",
+    "THB", "TND", "USD", "VND", "XAF", "XAG", "XAU", "XCD", "XDR", "XOF", "XPF", "ZAR",
+];
+
+/// A known currency code and a digit start a money literal such as GBP5.
+/// An expression never reads a binding with such a name.
 pub(crate) fn money_literal(word: &str) -> bool {
-    word.as_bytes()
-        .get(..4)
-        .is_some_and(|a| a[..3].iter().all(u8::is_ascii_uppercase) && a[3].is_ascii_digit())
+    word.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
+        && word.get(..3).is_some_and(|code| CURRENCIES.contains(&code))
 }
 
 pub fn parse(source: &str) -> Result<Vec<Stmt>> {
@@ -2092,6 +2345,7 @@ pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>
 #[allow(dead_code)] // Only the formatter binary and parser tests call this.
 pub fn format(source: &str) -> Result<String> {
     let mut parser = Parser::new(source, 0, 0)?;
+    parser.legacy = true;
     parser.statements(true)?;
     let mut tokens = parser.tokens;
     tokens.extend(parser.comments);
@@ -2125,7 +2379,13 @@ pub fn format(source: &str) -> Result<String> {
                 out.push(' ');
             }
         }
-        out.push_str(t.text);
+        // Retired logical symbols become the words the parser accepts.
+        out.push_str(match t.text {
+            "&&" => "and",
+            "||" => "or",
+            "!" => "not",
+            text => text,
+        });
         if t.block && t.text == "{" {
             indent += 1
         }
@@ -2334,9 +2594,10 @@ mod tests {
             panic!()
         };
         assert_eq!(body.len(), 2);
-        let S::If(_, yes, _) = &body[0].kind else {
+        let S::If(branches, _) = &body[0].kind else {
             panic!()
         };
+        let yes = &branches[0].1;
         assert!(matches!(yes[0].kind, S::Break));
         assert_eq!(&source[yes[0].start..yes[0].end], "break");
         assert_eq!(format("fn f()\n=>\n1").unwrap(), "fn f() => 1");
@@ -2351,7 +2612,7 @@ mod tests {
             ("if ok =>", ""),
             ("if ok => /*\n*/ echo 1", "echo"),
             ("while true\n=> break", "=>"),
-            ("for i in items => fn f() {}", "fn"),
+            ("for i in items => import 'a/b' as b", "import"),
             ("if ok => echo 1 echo 2", "echo"),
         ] {
             let err = parse(source).unwrap_err();
@@ -2400,10 +2661,10 @@ mod tests {
         ] {
             assert_eq!(format(source).unwrap(), expected);
         }
-        let S::If(_, yes, no) = &parse("if x => return else => echo 1").unwrap()[0].kind else {
+        let S::If(branches, no) = &parse("if x => return else => echo 1").unwrap()[0].kind else {
             panic!()
         };
-        assert!(matches!(yes[0].kind, S::Return(None)) && no.len() == 1);
+        assert!(matches!(branches[0].1[0].kind, S::Return(None)) && no.len() == 1);
     }
 
     #[test]
@@ -2620,6 +2881,57 @@ mod tests {
         ] {
             let text = format(src).unwrap();
             assert_eq!(format(&text).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn else_if_chains_callbacks_and_escapes_parse_flat() {
+        let mut chain = String::from("if a == 0 { echo 0 }");
+        for i in 1..1000 {
+            chain.push_str(&format!(" else if a == {i} {{ echo {i} }}"));
+        }
+        let S::If(branches, no) = &parse(&chain).unwrap()[0].kind else {
+            panic!()
+        };
+        assert_eq!((branches.len(), no.len()), (1000, 0));
+        let source = "echo xs->filter(.user.active)->map(->trim())";
+        let S::Echo(Expr {
+            kind: E::Method(receiver, _, args, _),
+            ..
+        }) = &parse(source).unwrap()[0].kind
+        else {
+            panic!()
+        };
+        let E::Fn(f) = &args[0].value.kind else {
+            panic!()
+        };
+        assert_eq!(f.params[0].name, IMPLICIT);
+        assert_eq!(&source[args[0].start..args[0].end], "->trim()");
+        let E::Method(_, _, args, _) = &receiver.kind else {
+            panic!()
+        };
+        assert_eq!(&source[args[0].start..args[0].end], ".user.active");
+        for (raw, decoded) in [
+            ("a\\{b\\}", Some("a{b}")),
+            ("\\u{1F600}\\u00e9", Some("😀é")),
+            ("\\ud83d\\ude00", Some("😀")),
+            ("tab\tok", Some("tab\tok")),
+            ("\\x41", None),
+            ("\\u{}", None),
+            ("\\u{D800}", None),
+            ("\\udc00", None),
+            ("line\nbreak", None),
+        ] {
+            assert_eq!(unescape(raw).as_deref(), decoded, "{raw}");
+        }
+        for source in [
+            "let x = if a { 1 } else if b { 2 } else { 3 }",
+            "for k, v in m {\n}",
+            "for i in xs by -1 {\n}",
+            "try => return catch => echo 1",
+        ] {
+            assert_eq!(format(source).unwrap(), source);
+            assert!(parse(source).is_ok(), "{source}");
         }
     }
 

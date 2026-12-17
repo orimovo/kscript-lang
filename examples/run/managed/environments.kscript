@@ -11,6 +11,6 @@ environment mail(extends: local) {
     fn build(setup: Setup) {
         // Substitute the digest of a reviewed image before granting Docker access.
         let pin = "registry.example.org/team/mailpit@sha256:" + "b"->repeat(64)
-        return setup->provide([Mailpit], images: {mailpit: pin})
+        return setup->provide([mailpit], images: {mailpit: pin})
     }
 }

@@ -45,7 +45,7 @@ Before accepting a compiler feature, add a pinned toolchain, committed dependenc
 | Save or local quick check | Incremental parse, affected type checks, formatter and nearest fixtures | Under 2 seconds warm for editor diagnostics and 10 seconds for focused checks |
 | Every PR including drafts | Validate changes, formatting, docs, lock, secrets, manifest, workflow syntax and schema drift | First useful failure within 60 seconds on warm runners |
 | PR code changes | Compile once per target and profile, run affected unit, negative, integration, editor, package and short fuzz cases in parallel | Required feedback within 5 minutes warm, 10 minutes cold |
-| Merge queue | Rebuild the actual merge result, run full deterministic suite, backend parity and OS smoke tests | Required within 15 minutes warm, block promotion on failure |
+| Merge queue | Rebuild the actual merge result, run full deterministic suite, backend parity and OS smoke tests | Required within 15 minutes warm, block promotion on failure. The job limit is 25 minutes because cold Windows runs take about 15 |
 | Nightly and toolchain changes | Long fuzzing, sanitizers, concurrency stress, all platform combinations, clean offline rebuilds, benchmark and migration suites | Report within 60 minutes initially, assign failures and block affected releases |
 | Release candidate | Full matrix on candidate, signed builds, clean installs, upgrade and rollback, provenance, policy and performance checks | Every supported target must pass before promotion |
 

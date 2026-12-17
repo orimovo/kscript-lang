@@ -92,7 +92,14 @@ pub fn catalog() -> Value {
         .collect::<Vec<_>>();
     json!({"schemaVersion":1,"dialect":"kscript","calls":calls,
         "types":crate::values::TYPES,"properties":crate::values::FIELDS,
-        "methods":crate::domain::methods().collect::<Vec<_>>(),"nativeTypes":natives})
+        "methods":crate::domain::methods().collect::<Vec<_>>(),
+        "methodWords":crate::domain::methods()
+            .filter_map(|(kind, name, _, _)| {
+                let (at, label, words) = crate::compiler::method_words(kind, name)?;
+                Some(json!([kind, name, at, label, words]))
+            })
+            .collect::<Vec<_>>(),
+        "nativeTypes":natives})
 }
 
 #[derive(Debug)]

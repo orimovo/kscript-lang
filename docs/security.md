@@ -16,7 +16,7 @@ let total = pricing.total(GBP10.00, quantity: 2, ship)
 echo "{contact.domain} owes {total}"
 ```
 
-This prints `example.com owes GBP 22.50` beside the shop manifest. The function receives its arguments in a separate frame. It cannot look up the caller's local variables. The application still controls which data it chooses to pass.
+This prints `example.com owes GBP22.50` beside the shop manifest. The function receives its arguments in a separate frame. It cannot look up the caller's local variables. The application still controls which data it chooses to pass.
 
 ### 1. Check the library before running the application
 

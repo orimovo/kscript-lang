@@ -206,6 +206,7 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
             let (raw, _) = libraries.package(name)?;
             let manifest: Value = serde_json::from_str(raw).map_err(|_| manifest_error())?;
             match manifest["version"].as_str() {
+                Some("0.3.0") => "0.3.0",
                 Some("0.2.0") => "0.2.0",
                 Some(TOOL_VERSION) => TOOL_VERSION,
                 _ => return Err(unavailable()),

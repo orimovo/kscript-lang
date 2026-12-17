@@ -6,5 +6,5 @@ fn testPageUsesSelectedSeats() {
     let response = web.dispatch(request)
     assert(response.status == http.ok)
     assert(response.contentType == "text/html")
-    assert(response.body->contains("GBP 50.00"))
+    assert(response.body->contains("GBP50.00"))
 }

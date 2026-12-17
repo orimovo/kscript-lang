@@ -44,8 +44,12 @@ for i in 9223372036854775707..=peak {
     n -= peak - i
 }
 echo n
-for i in 100..=0 {
+for i in 100..=0 by -1 {
     n += i + 1
+}
+echo n
+for i in 100..=0 {
+    n += 1
 }
 echo n
 fn noisy(x: int): int {
@@ -59,7 +63,8 @@ echo n
 "#;
     assert_eq!(
         run(source, 0)["result"]["output"],
-        "41507953\n44286401\n-5051\n100\n65\n200"
+        // A reversed range is empty unless it counts down with a step.
+        "41507953\n33\n-5051\n100\n100\n65\n200"
     );
 }
 
@@ -99,8 +104,11 @@ for i in 6..=200 {
     n -= name.length
 }
 echo n
-for i in 143..7 {
+for i in 143..7 by -1 {
     n += (i % 5) * 3
+}
+for i in 143..7 {
+    n += 1
 }
 echo n
 for i in -99..100 {
@@ -219,7 +227,8 @@ echo sum(4, 14, @JoAn)
 echo sum(13, 3, @KiM)
 echo sum(-4, 6, @KiM)
 "#;
-    assert_eq!(run(source, 0)["result"]["output"], "56\n66\n-14");
+    // A reversed range is empty, so the second total keeps its start value.
+    assert_eq!(run(source, 0)["result"]["output"], "56\n11\n-14");
 }
 
 #[test]
@@ -230,8 +239,8 @@ fn transient_prefix_overflow_and_map_fields_cannot_be_assumed_safe() {
             "KS_OVERFLOW",
         ),
         (
-            "var n = 0\nlet m = {length: \"9\"}\nfor i in 0..50 { let j = i % 2\nn += m.length }",
-            "KS_TYPE",
+            "var n = 0\nlet m = {size: \"9\"}\nfor i in 0..50 { let j = i % 2\nn += m.size }",
+            "KS_OPERATOR",
         ),
         (
             "let entries = [\"a\", \"b\"]\nvar total = 0\nfor i in 0..100 { let name = entries[i % 3]->trim()\ntotal += name.length }",

@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(
             to_json(&native).unwrap(),
             json!([
-                "GBP 1.25",
+                "GBP1.25",
                 "1m30s",
                 "@joan",
                 "Joan@example.com",

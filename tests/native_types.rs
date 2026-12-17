@@ -69,7 +69,7 @@ assert(id == raw and raw == id and id !== raw)
 assert(id != 'oops' and 'oops' != id)
 assert(ids[0] < id and id < ids[1] and id <= raw and raw >= id)
 assert(key === id->toString() and show(id) === key)
-assert(id->startsWith('3f') and id->contains('-4c2a-') and id->endsWith('5f'))
+assert(id->startsWith('3f') and id->includes('-4c2a-') and id->endsWith('5f'))
 assert(id->split('-')[1] == '9b7d')
 assert(id->upper() === '3F2A8C1E-9B7D-4C2A-8E1F-0A9B8C7D6E5F')
 echo "{key} {id.version} {copy.version} {ids[0].version} {ids[1].version} {absent?.version}"

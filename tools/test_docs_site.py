@@ -110,8 +110,8 @@ class NativeRendering(unittest.TestCase):
             r'<span class="window-title">([^<]+)</span>\s*</figcaption>\s*'
             r'<div class="window-code">\s*<pre><code>(.*?)</code></pre>', self.files["/"].decode(), re.S))
         cli = Path(os.environ.get("KSCRIPT_CLI", site.ROOT / "target/debug/kscript")).resolve()
-        for filename, expected in (("hello.kscript", "joan owes GBP 37.50"),
-                                   ("invoice.kscript", "example.com owes GBP 37.50"),
+        for filename, expected in (("hello.kscript", "joan owes GBP37.50"),
+                                   ("invoice.kscript", "example.com owes GBP37.50"),
                                    ("company.kscript", "joan at company 42")):
             with self.subTest(filename=filename), TemporaryDirectory() as temp:
                 source = unescape(re.sub("<[^>]*>", "", examples[filename]))

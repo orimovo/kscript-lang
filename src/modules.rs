@@ -436,7 +436,7 @@ impl Dependency {
             if !application
                 || (value["version"] != TOOL_VERSION
                     && !(matches!(id, "kscript/lsp" | "kscript/ide")
-                        && value["version"] == "0.2.0"))
+                        && matches!(value["version"].as_str(), Some("0.2.0" | "0.3.0"))))
             {
                 return Err(manifest_error());
             }
@@ -1204,6 +1204,10 @@ impl<'a> Graph<'a> {
                     };
                     if imports.contains_key(alias) {
                         return Err(duplicate());
+                    }
+                    if syntax::money_literal(alias) {
+                        // An expression would read the literal, never this alias.
+                        return Err(here(error("KS_DUPLICATE", "Reserved for a money literal")));
                     }
                     let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
                     // The file system may fold more than ASCII case, so also

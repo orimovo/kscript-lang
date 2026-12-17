@@ -21,11 +21,13 @@
   },
   "billing": {
     "source": "samples/scripts/tests/language/money-literals.test.kscript",
-    "stdout": "GBP 1.00\nGBP\n12\nGBP 1.25\nJPY -3\nGBP 4.05\n"
+    "stdout": "GBP 1.00\nGBP\n12\nGBP 1.25\nJPY -3\nGBP 4.05\n",
+    "kscript": "GBP1.00\nGBP\n12.0\nGBP1.25\n-JPY3\nGBP4.05\n"
   },
   "native-values": {
     "source": "samples/scripts/tests/language/native-values.test.kscript",
-    "stdout": "Jo\nexample.com\njo at example.com\nGBP 10.00\n"
+    "stdout": "Jo\nexample.com\njo at example.com\nGBP 10.00\n",
+    "kscript": "Jo\nexample.com\njo at example.com\nGBP10.00\n"
   },
   "settings": {
     "source": "samples/scripts/tests/language/map-updates.test.kscript",
@@ -45,7 +47,8 @@
   },
   "tour": {
     "source": "samples/scripts/tour.kscript",
-    "stdout": "items\n3 21\ngreen\nJoan is 82\n"
+    "stdout": "items\n3 21\ngreen\nJoan is 82\n",
+    "kscript": "items\n3 21.0\ngreen\nJoan is 82\n"
   },
   "versions": {
     "source": "docs/methods/semver.md",

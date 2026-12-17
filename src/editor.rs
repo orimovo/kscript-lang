@@ -248,24 +248,36 @@ fn site_at<'a>(
                 }
                 &f.body
             }
-            S::If(_, yes, _) if contains(yes) => yes,
-            S::If(_, _, no) if contains(no) => no,
+            S::If(branches, no)
+                if branches.iter().any(|(_, yes)| contains(yes)) || contains(no) =>
+            {
+                branches
+                    .iter()
+                    .map(|(_, yes)| yes)
+                    .find(|yes| contains(yes))
+                    .unwrap_or(no)
+            }
             S::While(_, body) if contains(body) => body,
-            S::For(name, items, body) if contains(body) => {
-                let range = matches!(&items.kind, E::Binary(_, op, _) if matches!(op.as_str(), ".." | "..="));
+            S::For(l) if contains(&l.body) => {
+                let range = matches!(&l.items.kind, E::Binary(_, op, _) if matches!(op.as_str(), ".." | "..="));
                 bindings.insert(
-                    name,
+                    &l.name,
                     Binding::Typed(if range { "int" } else { "any" }, false),
                 );
-                body
+                if let Some(value) = &l.value {
+                    bindings.insert(value, Binding::Typed("any", false));
+                }
+                &l.body
             }
             _ => {
                 let call = match current {
+                    S::If(branches, _) => branches
+                        .iter()
+                        .find_map(|(test, _)| enclosing_call(test, at)),
+                    S::For(l) => enclosing_call(&l.items, at),
                     S::Bind { value, .. }
                     | S::Assign { value, .. }
-                    | S::If(value, ..)
                     | S::While(value, _)
-                    | S::For(_, value, _)
                     | S::Expr(value)
                     | S::Echo(value)
                     | S::Return(Some(value)) => enclosing_call(value, at),
@@ -1186,6 +1198,25 @@ pub(crate) fn complete_with(
                     return Ok(empty);
                 };
                 let method = modules.and_then(|g| extensions(g, kind, rule).remove(*name));
+                if method.is_none()
+                    && label.is_none()
+                    && let Some((position, _, words)) = compiler::method_words(kind, name)
+                {
+                    let Some(Site::Call(E::Method(_, actual, _, _), scope)) =
+                        completion_site(&tree, start, None, modules)
+                    else {
+                        return Ok(empty);
+                    };
+                    if negated || actual != name || args.len() != position {
+                        return Ok(empty);
+                    }
+                    for word in words {
+                        if !shadowed(&tree, start, modules, &scope, word) {
+                            offer(word, "")
+                        }
+                    }
+                    return Ok(json!({"items":items,"start":start,"end":end}));
+                }
                 if method.is_none()
                     && label.is_none()
                     && let Some((offset, flags)) = compiler::method_flags(kind, name)
