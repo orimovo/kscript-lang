@@ -18,17 +18,14 @@ jobs:
     timeout-minutes: 5
     env:
       KSCRIPT_CLI: ${{ github.workspace }}/target/debug/kscript
-      KSCRIPT_LIBRARIES: ${{ github.workspace }}/target/docs-libraries/libraries
+      # The site's html and io packages come from the verified catalogue.
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: orimovo/kscript-libraries
-          ref: 1e6ebc9992f4bb1988be17179b64da21c86496cd
-          path: target/docs-libraries
-          persist-credentials: false
+      - name: Fetch the catalogue named by catalogue.json
+        run: python3 -B tools/catalogue.py fetch --output target
       - run: cargo build --locked --features host --bin kscript
       - name: Install pinned Markdown renderer
         run: |

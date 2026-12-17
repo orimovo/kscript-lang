@@ -24,20 +24,22 @@ jobs:
     with:
       candidate: ${{ inputs.candidate }}
 
-  # Candidate CI already uploads this run's library-catalog artifact.
-  catalog:
-    if: github.ref == 'refs/heads/main' && inputs.candidate == ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - uses: orimovo/kscript-libraries/.github/actions/catalog@1e6ebc9992f4bb1988be17179b64da21c86496cd
+  # The pinned catalogue must pass the compatibility tests at this commit.
+  compatibility:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/compatibility.yml
+    with:
+      ref: ${{ inputs.candidate || github.sha }}
+      pinned-only: true
+    permissions:
+      contents: read
 
   package:
-    needs: [catalog, candidate_ci]
+    needs: [compatibility, candidate_ci]
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/main' &&
-      ((inputs.candidate != '' && needs.candidate_ci.result == 'success') ||
-       (inputs.candidate == '' && needs.catalog.result == 'success'))
+      needs.compatibility.result == 'success' &&
+      (inputs.candidate == '' || needs.candidate_ci.result == 'success')
     strategy:
       fail-fast: false
       matrix:
@@ -69,11 +71,13 @@ jobs:
       - name: Build developer tools
         env:
           KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+          # Once set, the developer CLI rejects an unsigned or foreign catalogue.
+          KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: library-catalog
-          path: target
+      - name: Fetch and verify the catalogue named by catalogue.json
+        env:
+          KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - name: Package developer tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install and run both archives
@@ -100,6 +104,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Refuse a catalogue older than the previous release's
+        run: |
+          set -euo pipefail
+          git checkout --quiet "${CANDIDATE:-$GITHUB_SHA}" -- catalogue.json
+          previous=$(git describe --tags --match 'v*' --abbrev=0 "${CANDIDATE:-$GITHUB_SHA}^" 2>/dev/null || true)
+          if [[ -n "$previous" ]] && git cat-file -e "$previous:catalogue.json" 2>/dev/null; then
+            git show "$previous:catalogue.json" > "$RUNNER_TEMP/previous-catalogue.json"
+            python3 -B tools/catalogue.py check --not-older-than "$RUNNER_TEMP/previous-catalogue.json"
+          else
+            python3 -B tools/catalogue.py check
+          fi
+          git checkout --quiet "$GITHUB_SHA" -- catalogue.json
       - name: Require a successful main push CI run at this exact commit
         if: inputs.candidate == ''
         env:

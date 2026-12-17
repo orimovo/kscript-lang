@@ -180,6 +180,12 @@ def row(*columns):
 
 def stage(root, project):
     cli = Path(os.environ.get("KSCRIPT_CLI", root / "target/debug/kscript")).resolve()
+    # CI reads the verified catalogue that catalogue.json pins. A local
+    # kscript-libraries checkout still works through KSCRIPT_LIBRARIES.
+    catalogue = os.environ.get("KSCRIPT_CATALOG")
+    files = None
+    if catalogue and "KSCRIPT_LIBRARIES" not in os.environ:
+        files = json.loads(Path(catalogue).read_bytes())["files"]
     libraries = Path(os.environ.get("KSCRIPT_LIBRARIES", root.parent / "kscript-libraries/libraries")).resolve()
     # The graph lock checks the staged site and the exact upstream module bytes.
     for name in ("kscript.json", "kscript.lock", "main.kscript"):
@@ -191,7 +197,11 @@ def stage(root, project):
         for name in ("kscript.json", "src/index.kscript"):
             path = project / package / name
             path.parent.mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(checked_file(libraries, libraries / package / name), path)
+            if files is not None:
+                # Keep the original bytes. The site lock hashes them.
+                path.write_bytes(files[f"{package}/{name}"].encode("utf-8"))
+            else:
+                shutil.copyfile(checked_file(libraries, libraries / package / name), path)
     return cli
 
 

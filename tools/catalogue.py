@@ -193,7 +193,11 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check")
     check.add_argument("--not-older-than", type=Path)
-    commands.add_parser("fetch").add_argument("--output", type=Path, required=True)
+    fetcher = commands.add_parser("fetch")
+    fetcher.add_argument("--output", type=Path, required=True)
+    # The compatibility job tests a newer release before anything pins it.
+    fetcher.add_argument("--tag", help="test an unpinned tag, trusting its SHA256SUMS")
+    commands.add_parser("newest").add_argument("tags", nargs="*")
     commands.add_parser("pin").add_argument("tag")
     commands.add_parser("fixture").add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -212,7 +216,20 @@ def main(argv=None):
         write_pin(candidate["tag"], candidate["sha256"])
         print(f"{candidate['tag']} {candidate['sha256']}")
         return
+    if args.command == "newest":
+        # Highest catalog/RUN.ATTEMPT among the given tags, ignoring others.
+        valid = [t for t in args.tags if TAG.fullmatch(t)]
+        if not valid:
+            raise ValueError("No catalog/RUN.ATTEMPT release")
+        print(max(valid, key=tag_number))
+        return
     pin = load_pin()
+    if args.command == "fetch" and args.tag:
+        tag_number(args.tag)
+        sums = checksums(download(args.tag, "SHA256SUMS"))
+        if CATALOG not in sums:
+            raise ValueError(f"{args.tag} lists no {CATALOG}")
+        pin = {"tag": args.tag, "sha256": sums[CATALOG]}
     if args.command == "check":
         if args.not_older_than:
             check_not_older(pin, load_pin(args.not_older_than))
