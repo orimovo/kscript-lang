@@ -161,11 +161,19 @@ fn a_bad_view_is_a_compile_error_with_the_markup_span() {
         p.code(&view("name: string", "<button on={name}>x</button>"))["code"],
         "KS_VIEW"
     );
-    // A slot in a URL sink.
-    assert_eq!(
-        p.code(&view("name: string", "<a href=\"{name}\">x</a>"))["code"],
-        "KS_VIEW"
-    );
+    // A URL sink takes a slot only as `a href`, `img src` or `form action`
+    // whose value opens with the slot or a literal path root.
+    for body in [
+        "<a href=\"x{name}\">x</a>",
+        "<iframe src=\"{name}\"></iframe>",
+        "<script>var t = {name}</script>",
+    ] {
+        assert_eq!(
+            p.code(&view("name: string", body))["code"],
+            "KS_VIEW",
+            "{body}"
+        );
+    }
     // Foreign content and script escapes parse differently from HTML text.
     for body in [
         "<svg><title><a href=\"{name}\">x</a></title></svg>",
