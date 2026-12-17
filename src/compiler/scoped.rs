@@ -40,6 +40,7 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
                 | "handleText"
                 | "context"
                 | "field"
+                | "member"
                 | "fail"
                 | "param"
                 | "reject"
@@ -192,10 +193,12 @@ impl Compiler<'_, '_> {
         args: &[Arg],
     ) -> Option<Result<String>> {
         let block = self.cx.functions[init - 1].1;
-        if !self.cx.names[owner]
-            .get("field")
-            .is_some_and(|id| receiver_hook(block, self.cx.functions[id - 1].1))
-        {
+        let hook = |name: &str| {
+            self.cx.names[owner]
+                .get(name)
+                .is_some_and(|id| receiver_hook(block, self.cx.functions[id - 1].1))
+        };
+        if !(hook("field") || cfg!(feature = "host") && hook("member")) {
             if self.cx.names[owner].iter().any(|(name, id)| {
                 (scope_member(name, "required").is_some()
                     || scope_member(name, "optional").is_some())
@@ -332,7 +335,38 @@ impl Compiler<'_, '_> {
                     self.bind_call(owner, id, &fields, Some((&contract.state, alias)))?;
                 } else if let Some(method) = &child.method {
                     methods.insert(child.name.as_str());
-                    callbacks.push(self.block_method(&contract, method)?);
+                    // A method the library names (`requiredX` or `optionalX`) stays a
+                    // block method. Any other method is an open member.
+                    let named = ["required", "optional"].iter().any(|prefix| {
+                        hook_name(prefix, &child.name, self.at)
+                            .is_ok_and(|hook| self.exported(owner, &hook))
+                    });
+                    if cfg!(feature = "host") && self.exported(owner, "member") && !named {
+                        // An open method set: the compiler lifts each method
+                        // to a module function. The library sees only the name.
+                        let id = self.fixed_hook(&contract, "member", 2)?;
+                        if !scope_hook(block, self.cx.functions[id - 1].1) {
+                            return Err(err(
+                                "KS_SIGNATURE",
+                                self.at,
+                                "member must return the block type",
+                            ));
+                        }
+                        let (start, end) = (child.start, child.start + child.name.len());
+                        let name = Arg {
+                            label: None,
+                            start,
+                            end,
+                            value: Expr {
+                                start,
+                                end,
+                                kind: E::Str(child.name.clone()),
+                            },
+                        };
+                        self.bind_call(owner, id, &[name], Some((&contract.state, alias)))?;
+                    } else {
+                        callbacks.push(self.block_method(&contract, method)?);
+                    }
                 }
             } else {
                 self.block_child(&mut contract, child)?;
@@ -785,6 +819,10 @@ impl Compiler<'_, '_> {
             self.bind_call(c.owner, end, &[], Some((&c.state, c.alias)))?;
             return Ok(());
         }
+        #[cfg(feature = "host")]
+        let named = self.abilities(c, child)?;
+        #[cfg(feature = "host")]
+        let child = named.as_ref().unwrap_or(child);
         if (!c.guards.is_empty() || child.modifiers.iter().any(|m| self.is_guard(c, &m.name)))
             && !selection
         {
@@ -1236,6 +1274,194 @@ impl Compiler<'_, '_> {
             );
         }
         Ok(Some(out))
+    }
+
+    /// F16 B: a guard written as a bare ability name, `Model.name` or
+    /// `alias.Model.name` resolves in the policy of a model the handler binds,
+    /// so `->can(update)` finds `policy Book { fn update … }`. The name becomes
+    /// the lifted function. `policy Book(strict: true)` fails closed: a route
+    /// that binds `Book` needs one of its abilities.
+    #[cfg(feature = "host")]
+    fn abilities(&mut self, c: &Contract, child: &Child) -> Result<Option<Child>> {
+        let mut out: Option<Child> = None;
+        // The resolved model types the route's abilities cover.
+        let mut covered: Vec<String> = vec![];
+        let handler = child.args.get(1).map(|a| &a.value);
+        for (i, m) in child.modifiers.iter().enumerate() {
+            let Some(check) = m.args.first() else {
+                continue;
+            };
+            if !self.is_guard(c, &m.name) {
+                continue;
+            }
+            if let Some((found, types)) = self.ability(handler, &check.value)? {
+                out.get_or_insert_with(|| child.clone()).modifiers[i].args[0].value = found;
+                covered.extend(types);
+            }
+        }
+        let Some((owner, id)) = handler.and_then(|h| self.declared_function(h)) else {
+            return Ok(out);
+        };
+        for p in self.cx.functions[id - 1].1.params.iter().skip(1) {
+            let wanted = self.cx.resolve(owner, &p.ty);
+            if self.strict(&wanted) && !covered.contains(&wanted) {
+                return Err(err(
+                    "KS_POLICY",
+                    (child.start, child.start + child.name.len()),
+                    "This model's policy is strict: guard the route with one of its abilities",
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether any module declares a strict policy whose abilities take `wanted`.
+    /// Keyed by the resolved model type, across the whole program.
+    #[cfg(feature = "host")]
+    fn strict(&self, wanted: &str) -> bool {
+        self.cx.names.iter().enumerate().any(|(m, names)| {
+            names
+                .keys()
+                .filter_map(|k| k.strip_suffix(".@strict"))
+                .any(|model| {
+                    let prefix = format!("{model}.");
+                    names.iter().any(|(key, &ability)| {
+                        key.starts_with(&prefix)
+                            && self.cx.functions[ability - 1]
+                                .1
+                                .params
+                                .iter()
+                                .skip(1)
+                                .any(|a| self.cx.resolve(m, &a.ty) == wanted)
+                    })
+                })
+        })
+    }
+
+    #[cfg(feature = "host")]
+    fn ability(&self, handler: Option<&Expr>, check: &Expr) -> Result<Option<(Expr, Vec<String>)>> {
+        let local = |n: &str| self.scopes.iter().rev().any(|scope| scope.contains_key(n));
+        let imports = &self.cx.modules[self.module].imports;
+        // Where to look. Unqualified and `Model.name` forms search this module
+        // and the listed `policies(...)` files only: a direct import never
+        // gains a guard's name. `alias.Model.name` names its module outright.
+        let listed = || {
+            std::iter::once(self.module).chain(
+                imports
+                    .iter()
+                    .filter(|(a, _)| a.starts_with("#use"))
+                    .map(|(_, &m)| m),
+            )
+        };
+        let (scope, qualifier, name): (Vec<usize>, Option<&str>, &String) = match &check.kind {
+            E::Name(n) if !local(n) => (listed().collect(), None, n),
+            E::Property(m, n, false, _) => match &m.kind {
+                // A script-level `model Book` is a local binding here, so the
+                // name alone does not rule out the policy.
+                E::Name(model) => (listed().collect(), Some(model.as_str()), n),
+                E::Property(a, model, false, _) => match &a.kind {
+                    E::Name(alias) if !local(alias) => match imports.get(alias) {
+                        Some(&module) => (vec![module], Some(model.as_str()), n),
+                        None => return Ok(None),
+                    },
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let declared = handler.and_then(|h| self.declared_function(h));
+        let mut found: Vec<(usize, String, Vec<String>)> = vec![];
+        let params = declared.map_or(&[][..], |(_, id)| &self.cx.functions[id - 1].1.params[..]);
+        let owner = declared.map_or(self.module, |(owner, _)| owner);
+        for p in params.iter().skip(1) {
+            let model = p.ty.trim_end_matches('?').rsplit('.').next().unwrap_or("");
+            if qualifier.is_some_and(|q| q != model) {
+                continue;
+            }
+            let key = format!("{model}.{name}");
+            let wanted = self.cx.resolve(owner, &p.ty);
+            for &m in &scope {
+                let Some(&ability) = self.cx.names[m].get(key.as_str()) else {
+                    continue;
+                };
+                let f = self.cx.functions[ability - 1].1;
+                let types: Vec<String> = f
+                    .params
+                    .iter()
+                    .skip(1)
+                    .map(|a| self.cx.resolve(m, &a.ty))
+                    .collect();
+                if f.export
+                    && types.contains(&wanted)
+                    && !found.iter().any(|(fm, fk, _)| *fm == m && *fk == key)
+                {
+                    found.push((m, key.clone(), types));
+                }
+            }
+        }
+        // `Model.name` also names an ability when the handler binds no model
+        // (a hand-written path): the policy's own parameters decide the binding.
+        if found.is_empty()
+            && let Some(model) = qualifier
+            && !params
+                .iter()
+                .skip(1)
+                .any(|p| p.ty.trim_end_matches('?').rsplit('.').next() == Some(model))
+        {
+            let key = format!("{model}.{name}");
+            for &m in &scope {
+                if let Some(&ability) = self.cx.names[m].get(key.as_str()) {
+                    let f = self.cx.functions[ability - 1].1;
+                    if f.export && !found.iter().any(|(fm, _, _)| *fm == m) {
+                        // Only the policy's own model counts as covered.
+                        let types = f
+                            .params
+                            .iter()
+                            .skip(1)
+                            .filter(|a| {
+                                a.ty.trim_end_matches('?').rsplit('.').next() == Some(model)
+                            })
+                            .map(|a| self.cx.resolve(m, &a.ty))
+                            .collect();
+                        found.push((m, key.clone(), types));
+                    }
+                }
+            }
+        }
+        let expr = |kind| Expr {
+            start: check.start,
+            end: check.end,
+            kind,
+        };
+        match found.as_slice() {
+            [] => Ok(None),
+            [(m, key, types)] if *m == self.module => {
+                Ok(Some((expr(E::Name(key.clone())), types.clone())))
+            }
+            [(m, key, types)] => {
+                let alias = imports
+                    .iter()
+                    .find(|(_, to)| *to == m)
+                    .map(|(a, _)| a.clone());
+                Ok(alias.map(|a| {
+                    (
+                        expr(E::Property(
+                            Box::new(expr(E::Name(a))),
+                            key.clone(),
+                            false,
+                            check.start,
+                        )),
+                        types.clone(),
+                    )
+                }))
+            }
+            _ => Err(err(
+                "KS_ARGUMENT",
+                span(check),
+                "Qualify the ability with its model",
+            )),
+        }
     }
 
     fn is_guard(&self, c: &Contract, name: &str) -> bool {
