@@ -154,6 +154,7 @@ pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
 }
 /// Convert handler parameter text to its declared type. Unlike a cast,
 /// absent or invalid text yields null so the block's reject hook answers.
+#[inline(never)]
 pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     let Val::Str(text) = value else {
         return Val::Null;

@@ -110,10 +110,6 @@ struct Selection {
     two: usize,
 }
 
-// Jump sites that reject one handler parameter by name, and the hidden
-// locals to clear on that path.
-type Rejects = (Vec<usize>, String, (usize, usize), usize);
-
 // A return inside a handler must leave only that handler. The lexical
 // environment stays in the enclosing frame, even for nested scoped calls.
 pub(super) struct Handler {
@@ -611,11 +607,10 @@ impl Compiler<'_, '_> {
         let value = self
             .cx
             .resolve(c.owner, &self.cx.functions[s.hit - 1].1.params[1].ty);
-        let mut rejects = vec![];
         let first = self.live;
         let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
         if let Some(target) = reference {
-            rejects = self.handler_reference(c, target, &value, s)?;
+            self.handler_reference(c, target, &value, s)?;
         } else {
             self.handler_body(child.body.as_ref().unwrap(), value)?;
         }
@@ -625,24 +620,6 @@ impl Compiler<'_, '_> {
         }
         self.emit(Op::Call(s.hit, s.two));
         c.exits.push(self.emit(Op::Jump(0)));
-        // A parameter that is absent or fails conversion skips the handler.
-        // The block's reject hook answers in place of handle. It runs outside
-        // the failure guard, so a rejected value never reaches `fail`.
-        for (sites, name, clear, reject) in rejects {
-            for site in sites {
-                self.patch(site);
-            }
-            if guard.is_some() {
-                self.emit(Op::Unguard);
-            }
-            self.emit(Op::Clear(clear.0, clear.1));
-            self.emit(Op::Pop);
-            self.emit(Op::Load(s.slot));
-            let key = self.key(&name);
-            self.emit(Op::String(key));
-            self.emit(Op::Call(reject, s.two));
-            c.exits.push(self.emit(Op::Jump(0)));
-        }
         // The guard restores the stack to [self] and pushes the failure.
         // Fatal codes never reach it, as for catch.
         if let (Some(guard), Some(fail)) = (guard, s.fail) {
@@ -660,11 +637,11 @@ impl Compiler<'_, '_> {
 
     fn handler_reference(
         &mut self,
-        c: &Contract,
+        c: &mut Contract,
         target: &Expr,
         value: &str,
         s: Selection,
-    ) -> Result<Vec<Rejects>> {
+    ) -> Result<()> {
         self.at = span(target);
         let first = self.live;
         let mut args = vec![];
@@ -722,46 +699,35 @@ impl Compiler<'_, '_> {
                 },
             });
         }
-        let mut rejects = vec![];
         if let Some((owner, params)) = signature
             && params.len() > args.len()
             && self.exported(c.owner, "param")
         {
-            self.handler_params(
-                c,
-                target,
-                owner,
-                &params[args.len()..],
-                &mut args,
-                s,
-                &mut rejects,
-            )?;
-        }
-        let end = self.live;
-        for reject in &mut rejects {
-            reject.2 = (first, end);
+            let rest = &params[args.len()..];
+            self.handler_params(c, target, owner, rest, &mut args, s, first)?;
         }
         let actual = self.call(target, &args)?;
         self.cast(&actual, value, None)?;
         self.pop_scope();
         self.clear_from(first);
         self.live = first;
-        Ok(rejects)
+        Ok(())
     }
 
     // Fill each handler parameter after the context from the param hook.
     // Text converts to the declared type. An absent required value or a
     // failed conversion jumps to the reject hook and the handler never runs.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn handler_params(
         &mut self,
-        c: &Contract,
+        c: &mut Contract,
         target: &Expr,
         owner: usize,
         rest: &[crate::syntax::Param],
         args: &mut Vec<Arg>,
         s: Selection,
-        rejects: &mut Vec<Rejects>,
+        first: usize,
     ) -> Result<()> {
         let hook = self.fixed_hook(c, "param", 2)?;
         let reject = self.fixed_hook(c, "reject", 2)?;
@@ -772,11 +738,7 @@ impl Compiler<'_, '_> {
             || self.cx.resolve(c.owner, param.result.as_deref().unwrap()) != "string?"
             || reject_fn.result != self.cx.functions[s.hit - 1].1.result
         {
-            return Err(err(
-                "KS_SIGNATURE",
-                self.at,
-                "Invalid block hook param or reject",
-            ));
+            return Err(err("KS_SIGNATURE", self.at, "Invalid block hook"));
         }
         for p in rest {
             let ty = self.cx.resolve(owner, &p.ty);
@@ -785,11 +747,7 @@ impl Compiler<'_, '_> {
             if p.group.is_some()
                 || !(matches!(kind, "int" | "float" | "bool" | "string") || text_native(kind))
             {
-                return Err(err(
-                    "KS_TYPE",
-                    self.at,
-                    "Handler parameter cannot be read from text",
-                ));
+                return Err(err("KS_TYPE", self.at, "Expected a text type"));
             }
             let nullable = p.optional && p.default.is_none() || ty.ends_with('?');
             let hidden = format!("#{}", p.name);
@@ -802,29 +760,40 @@ impl Compiler<'_, '_> {
                 },
                 false,
             )?;
-            let mut sites = vec![];
             self.emit(Op::Load(s.slot));
             let key = self.key(&p.name);
             self.emit(Op::String(key));
             self.emit(Op::Call(hook, s.two));
             let present = self.emit(Op::KeepValue(0));
+            let mut absent = None;
             if let Some(d) = &p.default {
                 self.default_argument(owner, p, d)?;
             } else if nullable {
                 self.emit(Op::Null);
             } else {
-                sites.push(self.emit(Op::Jump(0)));
+                absent = Some(self.emit(Op::Jump(0)));
             }
             let stored = self.emit(Op::Jump(0));
             self.patch(present);
             let key = self.key(base);
             self.emit(Op::Parse(key));
             let valid = self.emit(Op::KeepValue(0));
-            sites.push(self.emit(Op::Jump(0)));
+            // An absent required value and invalid text answer through
+            // reject, outside the failure guard. The handler never runs.
+            if let Some(absent) = absent {
+                self.patch(absent);
+            }
+            if s.fail.is_some() {
+                self.emit(Op::Unguard);
+            }
+            self.clear_from(first);
+            let key = self.key(&p.name);
+            self.emit(Op::String(key));
+            self.emit(Op::Call(reject, s.two));
+            c.exits.push(self.emit(Op::Jump(0)));
             self.patch(valid);
             self.patch(stored);
             self.emit(Op::Store(slot));
-            rejects.push((sites, p.name.clone(), (0, 0), reject));
             args.push(Arg {
                 label: Some(p.name.clone()),
                 start: target.start,
