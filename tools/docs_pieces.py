@@ -17,6 +17,7 @@ Only text a translation passed docs_translate's checks for is ever inserted.
 """
 import argparse
 import base64
+from html import escape
 from html.parser import HTMLParser
 import hashlib
 import json
@@ -296,12 +297,14 @@ def safe(kind, source, value):
     return not re.search(r"[<>]", value) and not docs_translate.UNSAFE.search(value) or value == source
 
 
-def translate_tree(root, out, lang, have, missing):
+def translate_tree(root, out, lang, have, missing, total=None):
+    total = set() if total is None else total
     shutil.copytree(root, out, ignore=shutil.ignore_patterns(*[p.name for p in Path(root).iterdir() if VERSION_DIR.match(p.name)]), symlinks=True)
     for path, relative in current_pages(root):
         tree = parse(path.read_text(encoding="utf-8"))
         for unit in reversed(units(tree)):
             k = key(lang, unit.kind, unit.source)
+            total.add(k)
             if k in have and safe(unit.kind, unit.source, have[k]):
                 unit.set(have[k])
             else:
@@ -319,11 +322,50 @@ def translate_tree(root, out, lang, have, missing):
             for name in SEARCH_FIELDS if isinstance(entry, dict) else ():
                 if isinstance(entry.get(name), str) and has_words(entry[name]):
                     k = key(lang, "text", entry[name])
+                    total.add(k)
                     if k in have and safe("text", entry[name], have[k]):
                         entry[name] = have[k]
                     else:
                         missing.add(k)
         index.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
+# The switcher's order, each language's own name and its word for "Language" (from the original KScript site's
+# lib/i18n.kscript and locales/<code>.json, https://github.com/orimovo/kscript/tree/6b94f615/site).
+LANGUAGE_NAMES = {
+    "en": ("English", "Language"), "es": ("Español", "Idioma"), "zh-CN": ("简体中文", "语言"), "fr": ("Français", "Langue"),
+    "de": ("Deutsch", "Sprache"), "pt-BR": ("Português (Brasil)", "Idioma"), "it": ("Italiano", "Lingua"),
+    "ja": ("日本語", "言語"), "ru": ("Русский", "Язык"), "ko": ("한국어", "언어"),
+}
+GLOBE = ('<svg class="lang-globe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" />'
+         '<path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" /></svg>')
+CHEVRON = '<svg class="lang-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>'
+
+
+def menu_html(relative, current, offered):
+    """The header's language menu for one page, with links relative to that page. `current` is None for English."""
+    here = Path(relative)
+    directory = "/".join(here.parent.parts)
+    leaf = (directory + "/" if directory else "") if here.name == "index.html" else (directory + "/" if directory else "") + here.name
+    up = "../" * len(here.parent.parts) + ("../" if current else "")
+    items = []
+    for code in ["en"] + [c for c in LANGUAGE_NAMES if c != "en" and c in offered]:
+        target = up + (f"{code}/" if code != "en" else "") + leaf
+        items.append(f'<li><a href="{escape(target or "./", quote=True)}" hreflang="{code}" lang="{code}" data-lang="{code}"'
+                     + (' aria-current="true"' if code == (current or "en") else "") + f">{LANGUAGE_NAMES[code][0]}</a></li>")
+    name, label = LANGUAGE_NAMES[current or "en"]
+    code = (current or "en").split("-")[0].upper()
+    return (f'<details class="lang-menu"><summary aria-label="{label}: {name}">{GLOBE}<span class="lang-code">{code}</span>{CHEVRON}</summary>'
+            f'<div class="lang-panel glass"><p class="lang-head">{label}</p><ul>{"".join(items)}</ul></div></details>')
+
+
+def add_menu(root, current, offered):
+    """Put the language menu at the end of each page's header, once."""
+    for path, relative in current_pages(root):
+        text = path.read_text(encoding="utf-8")
+        if 'class="lang-menu"' in text or "</header>" not in text:
+            continue
+        path.write_text(text.replace("</header>", menu_html(relative, current, offered) + "</header>", 1), encoding="utf-8")
 
 
 def apply_command(args):
@@ -334,21 +376,32 @@ def apply_command(args):
         return 2
     langs = sorted(set(args.langs.split(",")))
     for lang in langs:
-        if not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?", lang):
+        if lang not in LANGUAGE_NAMES or lang == "en":
             print(json.dumps({"diagnostics": [{"code": "KS_PIECES_LANGUAGE"}], "schemaVersion": 1}), file=sys.stderr)
             return 2
-    report, summary = {}, {}
+    report, summary, coverage, offered = {}, {}, {}, []
     for lang in langs:
         target = out_root / lang
         if target.exists():
             shutil.rmtree(target)
-        missing = set()
-        translate_tree(root, target, lang, load_locales(args.locales, lang), missing)
+        missing, total = set(), set()
+        translate_tree(root, target, lang, load_locales(args.locales, lang), missing, total)
         report[lang] = sorted(missing)
         summary[lang] = len(missing)
+        coverage[lang] = round(1 - len(missing) / len(total), 3) if total else 0.0
+        if coverage[lang] >= args.min_coverage:
+            offered.append(lang)
+        else:
+            shutil.rmtree(target)  # Mostly English: not offered, so nobody lands on it.
+    for lang in offered:
+        add_menu(out_root / lang, lang, offered)
+    if args.english:
+        shutil.copytree(root, out_root, ignore=shutil.ignore_patterns(*[p.name for p in Path(root).iterdir() if VERSION_DIR.match(p.name)] + list(langs)),
+                        symlinks=True, dirs_exist_ok=True)
+        add_menu(out_root, None, offered)
     if args.report:
         Path(args.report).write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({"translated": langs, "missingKeys": summary}))
+    print(json.dumps({"translated": offered, "notOffered": sorted(set(langs) - set(offered)), "coverage": coverage, "missingKeys": summary}))
     return 0
 
 
@@ -470,6 +523,8 @@ def main(argv):
     two.add_argument("--langs", required=True)
     two.add_argument("--output", required=True)
     two.add_argument("--report", default="")
+    two.add_argument("--min-coverage", type=float, default=0.5, help="A language is offered (tree kept, menu entry) only above this share of translated pieces")
+    two.add_argument("--english", action="store_true", help="Also write the English pages, with the menu, to the output root")
     three = sub.add_parser("unzip")
     three.add_argument("zip")
     three.add_argument("target")
