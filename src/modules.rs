@@ -2398,6 +2398,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
             let function = |name: String, result: Option<&str>, body| {
                 S::Fn(syntax::Function {
                     builder: None,
+                    generic: None,
                     name,
                     export: true,
                     params: vec![],
@@ -2765,6 +2766,9 @@ fn lower_component(
         inner.name = format!("{name}.@{}", child.name);
         inner.export = true;
         inner.params.insert(0, this(name));
+        if let Some(g) = inner.generic.as_mut() {
+            g.params.insert(0, name.to_owned());
+        }
         let written = inner.result.take().filter(|r| r != name);
         inner.result = Some(written.unwrap_or_else(|| patch.clone()));
         let mut body: Vec<Stmt> = fields
@@ -2836,6 +2840,7 @@ fn lower_component(
         ));
         let wrapper = syntax::Function {
             builder: None,
+            generic: None,
             name: format!("{name}.{}", child.name),
             export: true,
             params: wrapper_params,
@@ -2943,6 +2948,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         // factory rebuilds the same value where the name is unbound.
         declared.push(stmt(S::Fn(syntax::Function {
             builder: None,
+            generic: None,
             name: name.clone(),
             export: false,
             params: vec![],
@@ -3050,6 +3056,7 @@ fn listed_builder(
         format!("{alias}.{result}")
     };
     Ok(Some(Function {
+        generic: None,
         builder: Some(Builder {
             alias: alias.clone(),
             name: name.clone(),

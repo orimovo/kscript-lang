@@ -64,7 +64,43 @@ impl Rule {
         self.validate(input, rules, 0)
     }
 
+    // A field or list element of a declared kind: a rule, a list of one, or
+    // a built-in type.
+    fn kind(kind: &str, raw: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+        if let Some(id) = rule_id(kind) {
+            return rules[id].validate(raw, rules, depth + 1);
+        }
+        let plain = kind.trim_end_matches('?');
+        match plain
+            .strip_suffix("[]")
+            .filter(|item| rule_id(item).is_some())
+        {
+            Some(item) => Self::list(item, raw, rules, depth),
+            None => raw.coerce(kind),
+        }
+    }
+
+    fn list(item: &str, raw: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+        let Val::List(items) = raw else {
+            return Err("KS_TYPE".into());
+        };
+        if depth >= 48 {
+            return Err("KS_RESOURCE_LIMIT".into());
+        }
+        let checked = items
+            .iter()
+            .map(|v| Self::kind(item, v.clone(), rules, depth + 1))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Val::List(Shared::new(checked)))
+    }
+
     fn validate(&self, input: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+        // A list of a declared type is a rule of its own: its one field names
+        // the element type.
+        if self.base == "list" {
+            let item = self.fields.get("#item").ok_or("KS_TYPE")?;
+            return Self::list(item, input, rules, depth);
+        }
         let value = input.coerce(self.base)?;
         if let Val::Map(items) = &value {
             // Recursive interfaces follow the input, never the declaration
@@ -87,10 +123,7 @@ impl Rule {
                 {
                     continue;
                 }
-                let checked = match rule_id(kind) {
-                    Some(id) => rules[id].validate(raw.clone(), rules, depth + 1)?,
-                    None => raw.clone().coerce(kind)?,
-                };
+                let checked = Self::kind(kind, raw.clone(), rules, depth)?;
                 // Preserve aliases to the original map. Only allocate a new
                 // map when conversion changes a field's representation.
                 if checked != *raw {
@@ -167,6 +200,12 @@ pub fn locate(input: Val, ty: &str, rules: &[Rule]) -> (String, String) {
 }
 
 fn name(ty: &str, rules: &[Rule]) -> String {
+    if let Some(item) = ty.strip_suffix('?') {
+        return format!("{}?", name(item, rules));
+    }
+    if let Some(item) = ty.strip_suffix("[]") {
+        return format!("{}[]", name(item, rules));
+    }
     match rule_id(ty) {
         Some(id) if ty.ends_with('?') => format!("{}?", rules[id].name),
         Some(id) => rules[id].name.clone(),

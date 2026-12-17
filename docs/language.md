@@ -247,6 +247,21 @@ echo age("no") catch Validation => err.message
 
 The output is `done`, `21`, `done`, then `Invalid age`. Expression recovery uses `err` for the caught value and evaluates the fallback only on a match. Use `catch => fallback` for any catchable failure. The `??` operator handles null, so `value ?? throw Network "Missing response"` raises a failure only when the value is absent.
 
+### Lists and generic functions
+
+`list<T>` is the list type: `list<int>`, `list<Book>`, `list<list<int>>`. The item is one type (no `|`, `?` or generics inside). `T[]` is the same type and is being retired. A list of a declared type checks every element at each boundary.
+
+A function declares type variables after its name. A bound after `:` limits the type and lets the body use its fields.
+
+```kscript
+interface Named { name: string }
+
+fn first<T>(items: list<T>): T? => items[0]
+fn title<T: Named>(item: T): string => item.name
+```
+
+The call site infers the variables from its arguments and checks the result against the inferred type.
+
 ### Test assertions
 
 Use `assert(condition)` only in a file ending in `.test.kscript`. A false condition stops that case with `KS_ASSERT`. The [runner](guide.md#add-a-test) continues with the other cases. A production file cannot import a test module or call the built-in, even inside an unused function or an unreachable branch. The compiler and language server report `KS_TEST_ONLY` at the call. A test importing a library does not change the library's status.
