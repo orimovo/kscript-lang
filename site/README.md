@@ -39,7 +39,7 @@ A release tag also runs the `translate` job of the [documentation workflow](../.
 
 ## Compare with the old site
 
-`node tools/site_diff.mjs` checks two running sites side by side: the status of each route, then a full-page screenshot of each at 1280 and 390 pixels wide, compared pixel by pixel (`--threshold`, default 2% of pixels), and, with `--old-root` and `--new-root`, the routes only one built folder has. It needs Node 20 and a Chromium headless shell in `CHROME` (Playwright's cache has one) and writes `report.md`, `report.json`, `routes.json` and the old, new and diff images, never to either site. Build the old site from a `git archive` copy, not the checkout: its build writes inside the repository.
+`node tools/site_diff.mjs` checks two running sites side by side: the status of each route, then a full-page screenshot of each at 1280 and 390 pixels wide, compared pixel by pixel (`--threshold`, default 2% of pixels), and, with `--old-root` and `--new-root`, the routes only one built folder has (information only, since the docs structure differs by decision; `--strict-routes` fails on them). It needs Node 20 and a Chromium headless shell in `CHROME` (Playwright's cache has one) and writes `report.md`, `report.json`, `routes.json` and the old, new and diff images, never to either site. Build the old site from a `git archive` copy, not the checkout: its build writes inside the repository.
 
 ```sh
 node tools/site_diff.mjs --old http://localhost:8801 --new http://127.0.0.1:8802 \
