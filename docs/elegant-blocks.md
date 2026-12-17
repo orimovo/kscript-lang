@@ -599,6 +599,33 @@ routes { get("/books/:book", show) }
 | Shape check | Extra fields pass the record check. `kscript/orm` selects declared columns only |
 | Side fix | A model factory call inside a function (`Book->…` in a handler) now keeps its model tag, so F8 `Self` forms work there too |
 
+### F16 B · Policy blocks
+
+**Decided 17 December (user); phase 1 prototyped.** The block is naming and resolution on top of the F16 abilities, not a new runtime.
+
+```kscript
+import "kscript/policy" as policy
+
+policy Book(strict: true) {
+    fn update(ctx: routes.Context, book: Book): bool => book.owner == currentUser(ctx).id
+    fn remove(ctx: routes.Context, book: Book): bool => currentUser(ctx).admin
+}
+
+routes { put("/:book", save)->can(update) }   // resolves to Book.update
+```
+
+| Rule | Detail |
+| --- | --- |
+| Open method set | A library that exports `member(self: S, name: string): S` takes any `fn` child. The compiler lifts each to the exported function `Book.update` (a name no source can spell) and passes the library only the name. Under F5 a library cannot call a function value, so none is passed |
+| No binding | The block names a model and binds nothing, so `policy Book` beside `model Book` is fine. An imported module may hold it (a listed `policies(...)` file) |
+| `->can(update)` | Resolves in the policy of a model the **handler binds**: a handler parameter whose type is `Book` and an ability whose own `Book` parameter is the same type. The policy is looked up in the module and its direct imports, and in listed `policies(...)` files of an `app` block. The policy wins over a plain function of the same name. Two matching policies report `KS_ARGUMENT`: qualify as `->can(Book.update)`. No match falls back to an ordinary function, and a missing name keeps `KS_ARGUMENT` |
+| Same type only | A policy of another model that happens to share the name never applies: the parameter types must resolve to the same declaration |
+| `strict: true` | Opt in, off by default. A route whose handler binds `Book` must carry one of its abilities (`->can(update)` or `->can(Book.update)`), or the compiler reports `KS_POLICY`. A plain guard or none is refused. Group `use:` guards do not count |
+| Build | `host` builds only, like F17. The production CLI size is unchanged (2,091,016 bytes) |
+| Not yet | Group-level abilities, editor completion of `->can(` (phase 4), `component` (F14 B) |
+
+Evidence: `tests/policy_block.rs` (VM and standalone parity, qualified and ambiguous names, duplicate ability, a library without `member`, strict, a listed policies file serving a listed routes file).
+
 ### F16 · Guards and policies
 
 Laravel has Gates (closures by ability name), Policies (a class per model with `update(User, Post)`) and `can` middleware with implicit binding.

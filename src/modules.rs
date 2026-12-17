@@ -1335,6 +1335,10 @@ impl<'a> Graph<'a> {
                 S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
                 #[cfg(feature = "host")]
                 S::Expr(e) if part && matches!(e.kind, E::Scope(..)) && !block => block = true,
+                // A policy block (F16 B) only names functions, so an imported
+                // module may hold it.
+                #[cfg(feature = "host")]
+                S::Expr(e) | S::Bind { value: e, .. } if self.opens_members(&imports, e) => {}
                 _ if depth != 0 => {
                     return Err(here(error(
                         "KS_MODULE_BODY",
@@ -1352,6 +1356,13 @@ impl<'a> Graph<'a> {
         self.modules[id].imports = imports;
         self.seen.insert(path, Some(id));
         Ok(id)
+    }
+
+    /// Whether `e` is a block of a library with a `member` hook (F16 B).
+    #[cfg(feature = "host")]
+    fn opens_members(&self, imports: &BTreeMap<String, usize>, e: &syntax::Expr) -> bool {
+        matches!(&e.kind, E::Scope(t, ..) if matches!(&t.kind, E::Name(n)
+            if imports.get(n).is_some_and(|&owner| member_hook(&self.modules[owner].stmts))))
     }
 
     /// F17 (`host` builds, which can serve): the files an entry's
@@ -1398,6 +1409,9 @@ impl<'a> Graph<'a> {
         let children = std::mem::take(children);
         let mut library = None;
         let mut joined = vec![];
+        // Listed policies are visible to every listed routes file, so
+        // `->can(update)` finds them without an import.
+        let mut policies = vec![];
         for (i, child) in children.iter().enumerate() {
             // Errors about one listing point at it.
             let span = (child.start, child.end);
@@ -1432,6 +1446,7 @@ impl<'a> Graph<'a> {
                 if child.args.len() > 1 {
                     return Err(here(bad()));
                 }
+                policies.push((syntax::app_alias(&child.name, i), target));
                 continue;
             }
             self.routes.insert(target);
@@ -1476,6 +1491,11 @@ impl<'a> Graph<'a> {
                 inner = syntax::module_child(id, vec![group], span);
             }
             joined.push(inner);
+        }
+        for &route in &self.routes {
+            for (alias, target) in &policies {
+                self.modules[route].imports.insert(alias.clone(), *target);
+            }
         }
         let Some(lib) = library else {
             stmts.remove(pos);
@@ -1533,6 +1553,8 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     link_builders(graph)?;
     index::link(graph)?;
     link_block_types(graph);
+    #[cfg(feature = "host")]
+    link_policies(graph);
     let results: Vec<_> = graph
         .iter()
         .map(|module| {
@@ -1607,6 +1629,118 @@ fn link_block_types(graph: &mut [Module]) {
                 }
             }
             at += count;
+        }
+    }
+}
+
+/// A top-level `alias Book { fn update(ctx, book: Book): bool … }` whose
+/// library has a `member(self, name)` hook is an open method set (F16 B). Each
+/// method also becomes the exported module function `Book.update`, a name no
+/// source can spell, which `->can(update)` and `Book.update` resolve. The
+/// library receives only the member names.
+#[cfg(feature = "host")]
+fn member_hook(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| {
+        matches!(&s.kind, S::Fn(f) if f.export && f.name == "member"
+            && f.params.len() == 2 && f.params[0].name == "self")
+    })
+}
+
+#[cfg(feature = "host")]
+fn link_policies(graph: &mut [Module]) {
+    let open: Vec<bool> = graph.iter().map(|m| member_hook(&m.stmts)).collect();
+    for module in graph {
+        let imports = &module.imports;
+        let mut lifted = vec![];
+        for (at, stmt) in module.stmts.iter_mut().enumerate() {
+            // The block names a model, so it binds nothing of its own.
+            if let S::Bind {
+                mode, name, value, ..
+            } = &stmt.kind
+                && mode == "let"
+                && let E::Scope(target, args, _) = &value.kind
+                && let E::Name(alias) = &target.kind
+                && args.first().and_then(syntax::Arg::implicit_name) == Some(name)
+                && imports.get(alias).is_some_and(|&owner| open[owner])
+            {
+                stmt.kind = S::Expr(value.clone());
+            }
+            let S::Expr(syntax::Expr {
+                kind: E::Scope(target, args, children),
+                ..
+            }) = &stmt.kind
+            else {
+                continue;
+            };
+            let E::Name(alias) = &target.kind else {
+                continue;
+            };
+            let Some(name) = args.first().and_then(syntax::Arg::implicit_name) else {
+                continue;
+            };
+            if !name.starts_with(|c: char| c.is_ascii_uppercase())
+                || !imports.get(alias).is_some_and(|&owner| open[owner])
+            {
+                continue;
+            }
+            // `policy Book(strict: true)` also lifts a marker the compiler reads.
+            let function = |name: String, result: Option<&str>, body| {
+                S::Fn(syntax::Function {
+                    builder: None,
+                    name,
+                    export: true,
+                    params: vec![],
+                    result: result.map(Into::into),
+                    body,
+                })
+            };
+            let strict = args.iter().any(|a| {
+                a.label.as_deref() == Some("strict") && matches!(a.value.kind, E::Bool(true))
+            });
+            if strict {
+                let span = |kind| syntax::Expr {
+                    kind,
+                    start: stmt.start,
+                    end: stmt.end,
+                };
+                let ret = Stmt {
+                    kind: S::Return(Some(span(E::Bool(true)))),
+                    start: stmt.start,
+                    end: stmt.end,
+                };
+                lifted.push((
+                    at,
+                    Stmt {
+                        kind: function(format!("{name}.@strict"), Some("bool"), vec![ret]),
+                        start: stmt.start,
+                        end: stmt.end,
+                    },
+                ));
+            }
+            for child in children {
+                if let Some(method) = &child.method {
+                    let mut f = (**method).clone();
+                    f.name = format!("{name}.{}", child.name);
+                    f.export = true;
+                    lifted.push((
+                        at,
+                        Stmt {
+                            kind: S::Fn(f),
+                            start: child.start,
+                            end: child.end,
+                        },
+                    ));
+                }
+            }
+        }
+        for (shift, (at, stmt)) in lifted.into_iter().enumerate() {
+            let at = at + shift + 1;
+            module.stmts.insert(at, stmt);
+            for (first, _) in &mut module.part_starts {
+                if *first >= at {
+                    *first += 1;
+                }
+            }
         }
     }
 }
