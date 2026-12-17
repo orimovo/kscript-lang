@@ -132,7 +132,7 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
     assert!(matches!(
         lsp["version"].as_str(),
-        Some("0.1.0" | "0.2.0" | "0.3.0")
+        Some("0.1.0" | "0.2.0" | "0.3.0" | "0.3.1")
     ));
     for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
