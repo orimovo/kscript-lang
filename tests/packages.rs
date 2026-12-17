@@ -409,7 +409,7 @@ mod script_serves {
     #[test]
     fn only_the_manifest_main_is_served() {
         let root = app("other", Some(json!(["listen"])));
-        let mut child = start_file(&root, "other.kscript", &[]);
+        let child = start_file(&root, "other.kscript", &[]);
         let out = child.wait_with_output().unwrap();
         fs::remove_dir_all(&root).unwrap();
         // Not the manifest main: no listener, the receive is denied.
@@ -424,7 +424,7 @@ mod script_serves {
         // The entry imports no package that holds the delegation.
         let root = app("indirect", Some(json!(["listen"])));
         fs::write(root.join("main.kscript"), "echo 'hi'").unwrap();
-        let mut child = start(&root, &[]);
+        let child = start(&root, &[]);
         let out = child.wait_with_output().unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert!(out.status.success(), "{out:?}");
