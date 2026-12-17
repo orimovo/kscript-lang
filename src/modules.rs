@@ -12,6 +12,7 @@ use std::{
 
 #[cfg(feature = "host")]
 mod grants;
+pub(crate) mod index;
 #[cfg(feature = "host")]
 use grants::Grants;
 
@@ -1286,6 +1287,7 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
 /// result as an explicit function returning the imported builder's interface.
 pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     link_builders(graph)?;
+    index::link(graph)?;
     link_block_types(graph);
     let results: Vec<_> = graph
         .iter()

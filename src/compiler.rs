@@ -17,6 +17,7 @@ mod closures;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
+mod index;
 mod iteration;
 mod queries;
 mod scoped;
@@ -2342,6 +2343,9 @@ impl Compiler<'_, '_> {
             .get(name.as_str())
             .ok_or_else(|| err("KS_CALL", span(target), "Unknown function"))?;
         self.check_access(owner, id, span(target))?;
+        if let Some(args) = self.index_values(owner, id, args)? {
+            return self.bind_call(owner, id, &args, None);
+        }
         if let Some(alias) = target.block_alias()
             && let Some(result) = self.declaration_block(owner, id, alias, target.end, args)
         {

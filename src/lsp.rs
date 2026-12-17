@@ -188,7 +188,9 @@ impl Document {
     fn complete(&self, server: &Server, uri: &str, position: &Value) -> Option<Value> {
         let at = offset(&self.text, position)?;
         let answer = editor::complete_with(&self.text, at, self.test_source, |tree| {
-            let graph = server.graph(uri, uri, &self.text, tree)?;
+            let graph = server
+                .graph(uri, uri, &self.text, tree)
+                .or_else(|| server.imported_graph(uri, &self.text, tree))?;
             compiler::signatures(&graph).ok()?;
             Some(graph)
         })

@@ -69,7 +69,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
 | F10 | Laravel-style migration blocks | experiment, prototyped | library | raw lists |
 | F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
-| F12 | Named routes and URL generation | open | library + editor | C# `name:` and `@route` |
+| F12 | Named routes and URL generation | experiment, prototyped | compiler + library + editor | C# `name:` and `@route` |
 | F13 | Deploy target inside the environment block | experiment, prototyped (option A chosen) | compiler lowering + library | split registrations |
 | — | Unquoted paths such as `/people/:id` | open, as in the [roadmap](roadmap.md#first-end-to-end-case) | grammar | — |
 | — | Framework logic in libraries, small core, no XML dialect | agreed | — | — |
@@ -386,13 +386,59 @@ export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
 | `kscript/orm` declares `<verb>Sql` constants, and its tests compare the rendered templates with the SQL it sends | F8 query verbs in the library |
 | Lambda conditions (C# `where(fn(p) => …)`) | Out of scope. F8 starts with equality only |
 
+### F12 · Route index (decided: A, bare words)
+
+**Experiment, prototyped.** You chose option A with bare-word names. The compiler pass is `modules/index.rs`, the `url` lowering is `compiler/index.rs`, and the library side is `kscript/routes` 0.1.3. See [named children](language.md#named-children-and-a-program-index) for the rules. Not yet done: group name prefixes, a `kscript describe` listing, and indexes for more than one entry.
+
+```kscript
+routes {
+    get("/books/:id", show)->name(bookPage)
+    group("/admin") { get("/books", manage)->name(adminBooks) }
+}
+
+fn card(book: Book): string => "<a href=\"{routes.url(bookPage, id: book.id)}\">{book.title}</a>"
+```
+
+**Open.** The question is where the name → path index lives, how the editor reads it offline, and how names are checked at compile time.
+
+**C# evidence** (`~/Orimovo/kscript` at `401e96c2`, read-only):
+
+| Aspect | C# behaviour | Source |
+| --- | --- | --- |
+| Name | Quoted text, `name: 'people.page'`. A `Group` or `Routes` name prefixes it | `docs/http.md` "Named routes" |
+| Index | Built at runtime from the route files when the app loads. Names must be unique | `KScript.Http/Routing.cs` `Url` |
+| Unknown name | Runtime `Argument` error with "did you mean" | `Routing.cs:510` |
+| Editor | Completion re-parses the project's route files syntactically (`http.routes` setting or `routes`, `api`, `routes/web`, `routes/api`) and collects `name` attributes. No code runs. No diagnostic for an unknown name | `KScript.Language/Features/RouteCompletions.cs`, `AcceptedValues.cs:179` |
+
+**Native constraint.** A routes block is a [selection](language.md#blocks-with-children): per request it stops at the first match and skips later children. Running the block cannot build a full table, so `url()` needs a table built from source.
+
+| Option | Index lives in | Editor reads it | Compile-time check | Cost |
+| --- | --- | --- | --- | --- |
+| **A · Program index (recommended)** | The compiler's linked module graph. A link pass (like `link_builders`) collects every `->name(x)` with its literal path and group prefixes across the entry's graph | The LSP already links each granted entry's graph offline ([workspace](../src/lsp/workspace.rs)). The same pass runs there. No library code runs | Unknown name `KS_NAME`, duplicate name `KS_DUPLICATE`, missing path parameter `KS_ROUTE_PARAM` (shared with F4), each with a span | One link pass, one modifier hook, one synthesised enum. No file format |
+| B · Generated file | A `routes.index` file written by `kscript check` or build | Editor reads the file | Only after regeneration. Stale between edits | New file format, staleness, generated file in Git or ignored |
+| C · Editor scan (C# port) | Nowhere. Runtime table in the library | LSP scans route blocks for `->name("...")` text | None. Runtime error only | Small, but a second, editor-only model. Breaks "one semantic model" ([docs/llm.md](llm.md)) |
+
+**Recommendation: A.**
+
+| Aspect | Detail |
+| --- | --- |
+| Library hooks | `modifyName(self: S, name: RouteName): S` opts a block into `->name(x)`. `url(name: RouteName, …): string` is the generator. `RouteName` is a compiler-supplied enum, as F7 supplies `FieldType`. A library without `modifyName` gets no index |
+| Names | Bare camelCase words, members of `RouteName`, so [contextual enum members](language.md#contextual-enum-members) give completion and checks. A group can prefix with `group("/admin", name: admin)` → `admin.books` (follow-up, not in the first cut) |
+| Scope | Program-wide: one index per entry graph, so a view module imported by the routes module can still name a route. Two entries keep separate indexes |
+| Paths | `->name` requires a literal path and literal group prefixes. A computed path reports `KS_ROUTE_NAME` (proposed) |
+| `url` lowering | With a literal name, the compiler checks named arguments against the path's `:params` and lowers to `url(pattern, values)`. Extra named values become the query string, as in C#. Values are percent-encoded by the library |
+| Agents and docs | `kscript describe` lists the index (name, method, pattern, params) for [agent tools](llm.md) |
+| Security | The index is data from source. No library code runs during check or in the editor. `url` builds a relative path only and never takes a host, so it cannot create an open redirect |
+| Acceptance | `url(bookPage, id: 7)` gives `/books/7` on the VM and standalone. Unknown name, duplicate name and missing `id` each fail at compile time with a span. Offline LSP test: completion after `routes.url(` lists `bookPage` and `adminBooks` from another module, with no network and no library execution |
+
+
 ### F10 to F13
 
 | ID | Sketch | Status and decision needed |
 | --- | --- | --- |
 | F10 | `export migration createBooks { create("books") { id() string("title")->unique() } }` with nested `create`, `table`, `up` and `down` blocks, plus `createTable(Book)` after F7 | **Prototyped** in `kscript/migration` 0.1.0-rc.1 ([kscript-libraries#4](https://github.com/orimovo/kscript-libraries/pull/4)). Steps are recorded as data, and `migration.plan(list, dialect)` renders SQLite or PostgreSQL for `sql.migrate`, `sql.verify` and `sql.rollback`. Without `down()` the plan reverses `create`, added columns and renames. A hand-built `Migration` map is revalidated when the plan renders. `sql.dialect()` is new in `kscript/sql` 0.1.0-rc.3. SQLite `ADD COLUMN` needed `printf` on the service allowlist. Checks: `tests/migration.py` migrates, verifies and rolls back on the locked VM and standalone (SQLite). An independent review of the first draft found no bypass of the provider checks, and its findings are fixed. Not yet: PostgreSQL locally, `createTable(Book)` (F7), a `kscript migrate` command (overlaps F13) |
 | F11 | Hover shows `SELECT … WHERE owner = ?` for a query chain | Agreed: library templates (A). Prototyped. See [F11](#f11--query-sql-on-hover) |
-| F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Open. Needs a project-wide route index that the editor can read offline. C# had `@route` completion |
+| F12 | `get("/books/:id", show)->name(bookPage)` and `routes.url(bookPage, id: 7)` | Experiment, prototyped. See [F12](#f12--route-index-decided-a-bare-words) |
 | F13 | `deploy(to: docker(image: worker()))` as a child of `environment` | Prototyped. See [F13](#f13--deploy-inside-the-environment-block) below |
 
 ### F13 · Deploy inside the environment block

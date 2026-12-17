@@ -1059,6 +1059,60 @@ api {
     }
 
     #[test]
+    fn route_names_complete_offline_in_a_module_the_entry_imports() {
+        use std::fs;
+        let (root, base) = block_workspace("named-routes");
+        let main_uri = format!("{base}/main.kscript");
+        let links_uri = format!("{base}/links.kscript");
+        let library = "export enum RouteName { unnamed }
+export interface State { path: string }
+export fn block(): State => {path: ''}
+export fn get(self: State, path: string): State => self
+export fn modifyName(self: State, name: RouteName): State => self
+export fn matches(self: State): bool => true
+export fn handle(self: State, value: string): bool => true
+export fn finish(self: State): bool => false
+export fn index(): map => {}
+export fn url(name: RouteName, values?: map): string => ''";
+        let links = "import './routes.kscript' as routes
+export fn book(id: int): string => routes.url(bookPage, id: id)";
+        let main = "import './routes.kscript' as routes
+import './links.kscript' as links
+fn show(): string => 'book'
+routes {
+    get('/books/:id', show)->name(bookPage)
+}";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        fs::write(root.join("routes.kscript"), library).unwrap();
+        fs::write(root.join("links.kscript"), links).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] == true {
+            assert_eq!(c.open(&main_uri, main), json!([]));
+            assert_eq!(c.open(&links_uri, links), json!([]));
+            let edited = links.replace("url(bookPage, id: id)", "url(b)");
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":links_uri,"version":2},"contentChanges":[{"text":edited}]}}));
+            c.read();
+            let items = c.request("textDocument/completion", point(&links_uri, 1, 47));
+            let labels: Vec<_> = items["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|i| i["label"].as_str())
+                .collect();
+            assert!(labels.contains(&"bookPage"), "{items}");
+            assert!(!labels.contains(&"unnamed"), "{items}");
+            let missing = links.replace("bookPage, id: id", "bookPage");
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":links_uri,"version":3},"contentChanges":[{"text":missing}]}}));
+            let diagnostics = c.read()["params"]["diagnostics"].clone();
+            assert_eq!(diagnostics[0]["code"], "KS_ROUTE_PARAM", "{diagnostics}");
+        } else {
+            assert!(!cfg!(feature = "ide"));
+        }
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn deferred_policy_follows_the_factory_and_its_contract() {
         use std::fs;
         let (root, base) = block_workspace("policy");
