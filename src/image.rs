@@ -109,6 +109,10 @@ impl Encoder {
             }
             self.bool(rule.one_of)?;
             self.usize(rule.fold as usize)?;
+            self.bool(rule.pattern.is_some())?;
+            if let Some(pat) = &rule.pattern {
+                self.text(&pat.0)?;
+            }
             self.usize(rule.numbers.len())?;
             for &n in &rule.numbers {
                 self.i64(n)?;

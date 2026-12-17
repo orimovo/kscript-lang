@@ -82,6 +82,8 @@ pub struct Refinement {
     pub fold: u8,
     /// Interfaces named by `with [A, B]`, as written (`alias.Name` allowed).
     pub with: Vec<String>,
+    /// `pattern: "…"` with the literal's span.
+    pub pattern: Option<(String, usize, usize)>,
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
@@ -991,6 +993,7 @@ impl<'a> Parser<'a> {
                 one_of: false,
                 fold: 0,
                 with,
+                pattern: None,
                 choices: vec![],
                 spans: vec![],
             }),
@@ -1497,6 +1500,7 @@ impl<'a> Parser<'a> {
                 one_of: false,
                 fold: 0,
                 with: vec![],
+                pattern: None,
                 choices: vec![],
                 spans: vec![],
             });
@@ -1512,12 +1516,28 @@ impl<'a> Parser<'a> {
         let (mut min, mut max, mut choices) = (None, None, None);
         let mut one_of = false;
         let mut fold = 0u8;
+        let mut pattern = None;
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             let rule = self.bump();
             match rule.text {
                 "min" if min.is_some() => return Err(rule.error("Duplicate min rule")),
                 "max" if max.is_some() => return Err(rule.error("Duplicate max rule")),
+                "pattern" if pattern.is_some() => {
+                    return Err(rule.error("Duplicate pattern rule"));
+                }
+                "pattern" => {
+                    self.need(":")?;
+                    let t = self.bump();
+                    let text = if t.text.starts_with(['\'', '"'])
+                        && let E::Str(text) = self.string(t)?
+                    {
+                        text
+                    } else {
+                        return Err(t.error("Expected a literal pattern"));
+                    };
+                    pattern = Some((text, t.start, t.end));
+                }
                 "trim" | "lower" | "upper" => {
                     let bit = match rule.text {
                         "trim" => 1,
@@ -1553,7 +1573,7 @@ impl<'a> Parser<'a> {
                     }
                     choices = Some(items);
                 }
-                _ => return Err(rule.error("Expected min, max, not, oneOf, trim, lower or upper")),
+                _ => return Err(rule.error("Expected a type rule")),
             }
             if !self.take(",")
                 && !self.take(";")
@@ -1576,6 +1596,7 @@ impl<'a> Parser<'a> {
             one_of,
             fold,
             with: vec![],
+            pattern,
             choices: choices.unwrap_or_default(),
             spans: vec![],
         })
@@ -3084,6 +3105,7 @@ mod tests {
                 one_of: false,
                 fold: 0,
                 with: vec![],
+                pattern: None,
                 choices: vec![],
                 spans: vec![],
             })

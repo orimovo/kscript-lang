@@ -88,3 +88,24 @@ fn unknown_duplicate_and_unsupported_flags_point_at_the_flag() {
     let plain = Project::new("plain", PLAIN);
     plain.reject(&model("a: Username(unique)"), "KS_ARGUMENT", "unique");
 }
+
+const RULES: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, rule?: list }
+export interface Model { table: string, desc: string }
+export fn block(name: string, table: string): Model => {table: table, desc: ""}
+export fn field(self: Model, name: string, type: FieldType): Model {
+    let rule: list = type.rule ?? []
+    let text = rule.length == 0 ? "-" : "{rule[0]}:{rule[1]}:{rule[2]}:{rule[3]}:{rule[4]}:{rule.length - 5}"
+    return {table: self.table, desc: self.desc + name + "=" + text + ";"}
+}
+"#;
+
+#[test]
+fn field_rules_reach_the_hook_as_data() {
+    let p = Project::new("rules", RULES);
+    let source = "import './orm.kscript' as model\ntype Username with [string] { trim, lower, pattern: '[a-z]+', min: 5, max: 20, not: [\"admin\", \"root\"] }\nenum Role { admin, user }\nmodel User(table: \"users\") {\n    username: Username\n    role: Role\n    age: int\n}\necho User.desc";
+    assert_eq!(
+        p.run(source, "run", 0)["output"],
+        "username=5:20:false:3:[a-z]+:2;role=null:null:true:0:null:2;age=-;"
+    );
+}

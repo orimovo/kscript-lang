@@ -360,12 +360,27 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     if decl.fold != 0 && base != "string" {
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
+    let pattern = match &decl.pattern {
+        Some((text, start, end)) if base == "string" => Some(Box::new(
+            crate::refinement::Pat::new(text)
+                .map_err(|_| err("KS_REFINEMENT", (*start, *end), "Invalid pattern"))?,
+        )),
+        Some((_, start, end)) => {
+            return Err(err(
+                "KS_REFINEMENT",
+                (*start, *end),
+                "Patterns need a string base",
+            ));
+        }
+        None => None,
+    };
     let mut rule = Rule {
         base,
         min: decl.min,
         max: decl.max,
         one_of: decl.one_of,
         fold: decl.fold,
+        pattern,
         text: vec![],
         numbers: vec![],
         variants: vec![],
