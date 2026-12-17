@@ -1709,7 +1709,9 @@ impl Compiler<'_, '_> {
                     // F22: a required parameter the literal path does not
                     // name has no source, so it is an error, not a 422 at
                     // run time. A default or nullable one reads the query.
-                    if let Some(path) = &c.leaf
+                    // Only a route path (`/…`) names segments: another block's
+                    // first string, like `on("rename", …)`, is not one.
+                    if let Some(path) = c.leaf.as_ref().filter(|p| p.starts_with('/'))
                         && let Some(p) = rest.iter().find(|p| {
                             !p.optional
                                 && p.default.is_none()
