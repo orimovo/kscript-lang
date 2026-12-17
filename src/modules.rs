@@ -2156,7 +2156,7 @@ fn link_block_types(graph: &mut [Module]) {
         .collect();
     // Exported zero-argument block factories: `export q Reading(...) {}`.
     let factories: Vec<Vec<String>> = graph.iter().map(block_factories).collect();
-    for module in graph {
+    for (index, module) in graph.iter_mut().enumerate() {
         let imports = module.imports.clone();
         let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
         let refs = BlockRefs::new(&module.stmts, &imports, &factories);
@@ -2181,6 +2181,13 @@ fn link_block_types(graph: &mut [Module]) {
             let Some(mut declared) = block_type(&module.stmts[at - 1], &typed) else {
                 continue;
             };
+            // A header list's enum remembers the module each block came from.
+            let source = module.stmts[at - 1].clone();
+            for stmt in &mut declared {
+                if let S::Type(decl) = &mut stmt.kind {
+                    header_origins(&source, decl, index, &imports);
+                }
+            }
             // The private factory is a function too.
             for stmt in &mut declared {
                 if let S::Fn(f) = &mut stmt.kind
@@ -3376,6 +3383,57 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         })));
     }
     Some(declared)
+}
+
+/// Record, as each member's type text, the module a listed block belongs to:
+/// the declaring module for a bare name, the import's module for `alias.Name`.
+/// Members of other enums keep their text.
+fn header_origins(
+    stmt: &Stmt,
+    decl: &mut syntax::Refinement,
+    index: usize,
+    imports: &BTreeMap<String, usize>,
+) {
+    use syntax::E;
+    let Some((_, label)) = decl.name.split_once('.') else {
+        return;
+    };
+    let value = match &stmt.kind {
+        S::Bind { value, .. } => value,
+        S::Fn(f) => match f.body.as_slice() {
+            [
+                Stmt {
+                    kind: S::Return(Some(value)),
+                    ..
+                },
+            ] => value,
+            _ => return,
+        },
+        _ => return,
+    };
+    let E::Scope(_, args, _) = &value.kind else {
+        return;
+    };
+    let Some(E::List(items)) = args
+        .iter()
+        .find(|a| a.label.as_deref() == Some(label))
+        .map(|a| &a.value.kind)
+    else {
+        return;
+    };
+    for item in items {
+        let (word, from) = match &item.kind {
+            E::Name(word) => (word, Some(index)),
+            E::Property(target, word, false, _) => match &target.kind {
+                E::Name(alias) => (word, imports.get(alias).copied()),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        if let (Some(from), Some(member)) = (from, decl.members.iter_mut().find(|m| &m.0 == word)) {
+            member.1 = from.to_string();
+        }
+    }
 }
 
 /// The enum of block names in a header argument such as `queues: [A, B]`.
