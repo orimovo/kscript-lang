@@ -311,7 +311,7 @@ fn command(
         compiler::compile(&modules)?;
         return modules::lock(&modules, true, false);
     }
-    let _graph = modules::lock(&modules, false, locked)?;
+    let _graph = modules::lock_auto(&modules, locked)?;
     let module_info = || {
         modules
             .iter()
@@ -564,7 +564,7 @@ fn build_session(
             .filter(|s| !s.is_empty())
             .ok_or_else(usage)?;
         let modules = modules::load(Path::new(file), environment != "prod")?;
-        modules::lock(&modules, false, locked)?;
+        modules::lock_auto(&modules, locked)?;
         let error = |message: String| diagnostic("KS_BUILD", &message);
         let target = Path::new(out);
         let reused = if fast {
@@ -896,7 +896,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return build_session(file, environment, locked, musl, fast);
         }
         let loaded = modules::load(Path::new(file), environment != "prod")?;
-        modules::lock(&loaded, false, locked)?;
+        modules::lock_auto(&loaded, locked)?;
         if let [flag, out] = flags
             && flag == "--out"
         {

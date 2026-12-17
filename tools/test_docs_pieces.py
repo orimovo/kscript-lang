@@ -200,6 +200,81 @@ class Menu(Tree):
             self.assertEqual(dp.main(["apply", str(self.docs), "--locales", str(self.root), "--langs", lang, "--output", str(self.root / "o")]), 2)
 
 
+SITE_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>{title}</title>
+<meta name="description" content="Download it"><link rel="canonical" href="https://kscript.orimovo.co.uk{path}">
+<meta property="og:url" content="https://kscript.orimovo.co.uk{path}"></head>
+<body><header class="site-header"><nav><a href="/docs/">Docs</a> <a href="/download/">Download</a> <a href="https://example.com/">Away</a></nav>
+<details class="lang-menu"><summary>EN</summary><ul><li><a href="{path}">English</a></li></ul></details></header>
+<main><h1>{title}</h1><p>Install <code>kscript</code> today.</p><a href="/#install">Install</a><a href="/assets/x.css">css</a></main></body></html>
+"""
+
+
+class Site(Tree):
+    def setUp(self):
+        super().setUp()
+        self.site = self.root / "site"
+        for relative, title, path in (("index.html", "Home", "/"), ("download/index.html", "Download", "/download/"), ("404.html", "Gone", "/404.html")):
+            (self.site / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.site / relative).write_text(SITE_PAGE.format(title=title, path=path), encoding="utf-8")
+        (self.site / "docs").mkdir()
+        (self.site / "docs/index.html").write_text(PAGE, encoding="utf-8")
+        (self.site / "fr").mkdir()
+        (self.site / "fr/index.html").write_text("stale", encoding="utf-8")
+
+    def apply(self, *extra, entries=None, langs="fr"):
+        for lang in langs.split(","):
+            self.locales(lang, {dp.key(lang, "html", "Download"): "Telecharger", dp.key(lang, "html", "Home"): "Accueil",
+                                dp.key(lang, "html", "Install <code>kscript</code> today."): "Installez <code>kscript</code>.",
+                                **(entries or {})}, group="site-index")
+        out = self.root / "out"
+        code = dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", langs, "--output", str(out / "docs"),
+                        "--site", str(self.site), "--site-output", str(out / "site"), "--min-coverage", "0", *extra])
+        return code, out
+
+    def test_site_pieces_come_from_the_sites_own_pages_only(self):
+        sources = {s for _, s in dp.collect(self.site, site=True)}
+        self.assertIn("Download", sources)
+        self.assertNotIn("Learn the language", sources)
+        self.assertNotIn("stale", sources)
+        groups = {g for groups in dp.collect(self.site, site=True).values() for g in groups}
+        self.assertTrue(all(g.startswith("site-") for g in groups))
+
+    def test_translated_site_pages_stay_in_their_language_and_carry_the_menu(self):
+        code, out = self.apply("--english")
+        self.assertEqual(code, 0)
+        page = (out / "site/fr/download/index.html").read_text(encoding="utf-8")
+        self.assertIn('<html lang="fr">', page)
+        self.assertIn("Telecharger", page)
+        self.assertIn('href="/fr/download/"', page)      # Site links keep the language.
+        self.assertIn('href="/fr/#install"', page)
+        self.assertIn('href="/assets/x.css"', page)      # Assets do not.
+        self.assertIn('href="https://example.com/"', page)
+        self.assertIn('href="https://kscript.orimovo.co.uk/fr/download/"', page)  # Canonical and og:url.
+        self.assertEqual(page.count('class="lang-menu"'), 1)
+        self.assertIn('hreflang="en" lang="en" data-lang="en"', page)
+        self.assertIn('href="/download/" hreflang="en"', page)
+        english = (out / "site/download/index.html").read_text(encoding="utf-8")
+        self.assertIn('href="/fr/download/" hreflang="fr"', english)
+        self.assertFalse((out / "site/docs").exists())
+
+    def test_docs_links_follow_the_language_once_the_docs_are_offered(self):
+        self.locales("fr", {dp.key("fr", "html", "Install KScript"): "Installer"})
+        code, out = self.apply()
+        self.assertEqual(code, 0)
+        self.assertIn('href="/docs/fr/"', (out / "site/fr/index.html").read_text(encoding="utf-8"))
+
+    def test_a_site_language_below_the_threshold_is_not_written(self):
+        code, out = self.apply("--min-coverage", "0.99")
+        self.assertEqual(code, 0)
+        self.assertFalse((out / "site/fr").exists())
+
+    def test_the_site_needs_its_own_output(self):
+        code = dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", "fr", "--output", str(self.root / "o"),
+                        "--site", str(self.site)])
+        self.assertEqual(code, 2)
+
+
 class Poisoned(Tree):
     """Locale files can come from an earlier run, so apply checks each value again."""
 
@@ -286,6 +361,7 @@ class Release(Tree):
         self.assertIn("contents: read", job)
         self.assertNotIn("write", job.split("steps:")[0])
         self.assertIn("docs_pieces.py restore", job)
+        self.assertIn("--site target/site", job)
         self.assertEqual(text.count("secrets.OPENAI_API_KEY"), 1)
         triggers = text[:text.index("jobs:")]
         self.assertNotIn("pull_request_target", triggers)
@@ -353,6 +429,30 @@ class Provenance(Tree):
         args = argparse.Namespace(repo="o/r", target=str(self.root / "locales"))
         self.assertEqual(dp.restore_command(args, api=api, tag_commit=lambda t: self.SHA, on_main=lambda s: True), 0)
         self.assertFalse((self.root / "locales").exists())
+
+
+class StoredValues(unittest.TestCase):
+    """A stored translation is checked again when it is applied, so a tampered file adds nothing."""
+    SOURCE = 'Run <code>kscript run</code> and <a href="/download/">get it</a> now'
+
+    def test_code_text_must_match_the_source(self):
+        self.assertTrue(dp.safe("html", self.SOURCE, 'Lauf <code>kscript run</code> und <a href="/download/">hol</a> jetzt'))
+        self.assertFalse(dp.safe("html", self.SOURCE, 'Lauf <code>other command</code> und <a href="/download/">hol</a> jetzt'))
+
+    def test_size_and_control_characters_are_refused_for_every_kind(self):
+        for kind in ("html", "text"):
+            self.assertFalse(dp.safe(kind, "Short", "x" * 100000))
+            self.assertFalse(dp.safe(kind, "Short", "Kurz\x00"))
+
+    def test_tags_must_nest_as_opened(self):
+        self.assertFalse(dp.safe("html", self.SOURCE, 'Lauf <code>kscript run</code> und </a>hol<a href="/download/"> jetzt'))
+
+    def test_oversized_locale_files_are_refused(self):
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "fr").mkdir()
+            (Path(folder) / "fr/big.json").write_text('{"k": "' + "x" * (9 * 1024 * 1024) + '"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                dp.load_locales(folder, "fr")
 
 
 if __name__ == "__main__":

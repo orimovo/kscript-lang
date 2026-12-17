@@ -201,7 +201,7 @@ impl Session {
         let on_entry = flag("stopOnEntry")?;
         let locked = flag("locked")?;
         let modules = modules::load(path, true)?;
-        modules::lock(&modules, false, locked)?;
+        modules::lock_auto(&modules, locked)?;
         let mut bodies = vec![];
         let compiled = compiler::compile_debug(&modules, &mut bodies)?;
         // DAP launch arguments can never grant file or network access.
