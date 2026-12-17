@@ -1834,9 +1834,10 @@ impl Compiler<'_, '_> {
         self.at = span(e);
         self.model = None;
         let t = self.expression(e)?;
-        self.model = match e.kind {
+        self.model = match &e.kind {
             E::Name(_) => self.model,
             E::Method(..) => self.result_model.take(),
+            E::Call(callee, args) if args.is_empty() => self.call_model(callee),
             _ => None,
         };
         #[cfg(feature = "lsp")]

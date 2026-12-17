@@ -118,6 +118,17 @@ struct Selection {
     two: usize,
 }
 
+/// Where typed parameters are filled: a handler (state already loaded and
+/// inside the `fail` guard) or a lazy guard (state in a local slot).
+#[derive(Clone, Copy)]
+struct Site {
+    slot: usize,
+    loaded: bool,
+    guarded: bool,
+    two: usize,
+    hit: usize,
+}
+
 /// Which selection hook a handler's returns feed. Without a `handleText`
 /// hook every return is `Value`, checked against `handle`'s value type. With
 /// one, every return must agree: text (a `string` or a refinement of it)
@@ -852,7 +863,13 @@ impl Compiler<'_, '_> {
     // Call the guard in the application, only once `matches` holds. The
     // library receives the decision, never the function, so it needs no
     // delegation that the guard uses. An earlier rejection skips later guards.
-    fn lazy_guard(&mut self, c: &Contract, hook: usize, check: &Expr, rest: &[Arg]) -> Result<()> {
+    fn lazy_guard(
+        &mut self,
+        c: &mut Contract,
+        hook: usize,
+        check: &Expr,
+        rest: &[Arg],
+    ) -> Result<()> {
         let test = self.fixed_hook(c, "matches", 1)?;
         let context = self.fixed_hook(c, "context", 1)?;
         if self.cx.functions[test - 1].1.result.as_deref() != Some("bool") {
@@ -886,7 +903,27 @@ impl Compiler<'_, '_> {
             },
         };
         self.at = at;
-        let actual = self.call(check, &[name("#context")]).map_err(|e| {
+        // F16: a declared guard can take typed parameters after the context,
+        // filled like a handler's. Missing or invalid input rejects before
+        // the guard runs, so `->can(canEdit)` sees a bound `book: Book`.
+        let mut args = vec![name("#context")];
+        if let Some((owner, id)) = self.declared_function(check)
+            && self.cx.functions[id - 1].1.params.len() > 1
+            && self.exported(c.owner, "param")
+        {
+            let guard = self.cx.functions[id - 1].1;
+            let params = &guard.params[1..];
+            let site = Site {
+                slot: state,
+                loaded: false,
+                guarded: false,
+                two: self.layout(vec![0, 1]),
+                hit: self.fixed_hook(c, "handle", 2)?,
+            };
+            self.handler_params(c, check, owner, params, &mut args, site, first)?;
+            self.at = at;
+        }
+        let actual = self.call(check, &args).map_err(|e| {
             if e["code"] == "KS_CALL" {
                 err(
                     "KS_ARGUMENT",
@@ -938,23 +975,12 @@ impl Compiler<'_, '_> {
                     parameterless = self.local_lambda(slot)?.function.params.is_empty();
                     None
                 } else {
-                    self.cx.names[self.module]
-                        .get(name.as_str())
-                        .map(|id| (self.module, &self.cx.functions[id - 1].1.params))
+                    self.declared_function(target)
                 }
             }
-            E::Property(alias, name, false, _) => match &alias.kind {
-                E::Name(n) => self.cx.modules[self.module]
-                    .imports
-                    .get(n)
-                    .and_then(|owner| {
-                        let id = self.cx.names[*owner].get(name.as_str())?;
-                        Some((*owner, &self.cx.functions[id - 1].1.params))
-                    }),
-                _ => None,
-            },
-            _ => None,
+            _ => self.declared_function(target),
         };
+        let signature = signature.map(|(owner, id)| (owner, &self.cx.functions[id - 1].1.params));
         parameterless |= signature.is_some_and(|(_, p)| p.is_empty());
         if !parameterless && self.exported(c.owner, "context") {
             let id = self.fixed_hook(c, "context", 1)?;
@@ -982,7 +1008,14 @@ impl Compiler<'_, '_> {
             && self.exported(c.owner, "param")
         {
             let rest = &params[args.len()..];
-            self.handler_params(c, target, owner, rest, &mut args, s, first)?;
+            let site = Site {
+                slot: s.slot,
+                loaded: true,
+                guarded: s.fail.is_some(),
+                two: s.two,
+                hit: s.hit,
+            };
+            self.handler_params(c, target, owner, rest, &mut args, site, first)?;
         }
         let actual = self.call(target, &args)?;
         let hook = if s.text.is_some() && self.is_text(&actual) {
@@ -995,6 +1028,27 @@ impl Compiler<'_, '_> {
         self.clear_from(first);
         self.live = first;
         Ok(hook)
+    }
+
+    /// The module and id of a declared function named by `target`, either
+    /// `show` in this module or `books.show` through a direct import. A local
+    /// binding of the same name hides the declaration.
+    fn declared_function(&self, target: &Expr) -> Option<(usize, usize)> {
+        let local = |n: &str| self.scopes.iter().rev().any(|scope| scope.contains_key(n));
+        match &target.kind {
+            E::Name(name) if !local(name) => self.cx.names[self.module]
+                .get(name.as_str())
+                .map(|&id| (self.module, id)),
+            E::Property(alias, name, false, _) => match &alias.kind {
+                E::Name(n) if !local(n) => {
+                    let owner = *self.cx.modules[self.module].imports.get(n)?;
+                    let id = *self.cx.names[owner].get(name.as_str())?;
+                    self.cx.functions[id - 1].1.export.then_some((owner, id))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// Whether a static result type is text, by the same rule `cast` uses for
@@ -1018,7 +1072,7 @@ impl Compiler<'_, '_> {
         owner: usize,
         rest: &[crate::syntax::Param],
         args: &mut Vec<Arg>,
-        s: Selection,
+        s: Site,
         first: usize,
     ) -> Result<()> {
         let hook = self.fixed_hook(c, "param", 2)?;
@@ -1035,12 +1089,20 @@ impl Compiler<'_, '_> {
         for p in rest {
             let ty = self.cx.resolve(owner, &p.ty);
             let base = ty.trim_end_matches('?');
+            // F15: a block-declared model such as `book: Book` binds through
+            // the model library's `bind(self, key: string): Self?` hook.
+            let model = rule_id(base).and_then(|id| self.record_model(id));
             let kind = rule_id(base).map_or(base, |id| self.cx.program.rules[id].base);
             if p.group.is_some()
-                || !(matches!(kind, "int" | "float" | "bool" | "string") || text_native(kind))
+                || model.is_none()
+                    && !(matches!(kind, "int" | "float" | "bool" | "string") || text_native(kind))
             {
                 return Err(err("KS_TYPE", self.at, "Expected a text type"));
             }
+            let model = match model {
+                Some((module, _)) => Some(self.model_binder(module, base, target)?),
+                None => None,
+            };
             let nullable = p.optional && p.default.is_none() || ty.ends_with('?');
             let hidden = format!("#{}", p.name);
             let slot = self.declare(
@@ -1067,16 +1129,24 @@ impl Compiler<'_, '_> {
             }
             let stored = self.emit(Op::Jump(0));
             self.patch(present);
-            let key = self.key(base);
-            self.emit(Op::Parse(key));
+            if let Some(binder) = &model {
+                self.bind_model(binder, &p.name, base, target)?;
+            } else {
+                let key = self.key(base);
+                self.emit(Op::Parse(key));
+            }
             let valid = self.emit(Op::KeepValue(0));
             // An absent required value and invalid text answer through
             // reject, outside the failure guard. The handler never runs.
             if let Some(absent) = absent {
                 self.patch(absent);
             }
-            if s.fail.is_some() {
+            if s.guarded {
                 self.emit(Op::Unguard);
+            }
+            // A guard's state lives in a local that the clear below resets.
+            if !s.loaded {
+                self.emit(Op::Load(s.slot));
             }
             self.clear_from(first);
             let key = self.key(&p.name);
@@ -1097,6 +1167,95 @@ impl Compiler<'_, '_> {
                 },
             });
         }
+        Ok(())
+    }
+
+    /// The expression that names a model's value where a handler is bound:
+    /// `Book` in the declaring module or `models.Book()` through an import of
+    /// it. The model library must export `bind(self, key: string): Self?`.
+    fn model_binder(&self, module: usize, record: &str, target: &Expr) -> Result<Expr> {
+        let id = rule_id(record).unwrap();
+        let name = self.cx.declarations[id].name.clone();
+        let at = (target.start, target.end);
+        let node = |kind| Expr {
+            kind,
+            start: at.0,
+            end: at.1,
+        };
+        let binds = self.cx.modules[self.module].imports.values().any(|&o| {
+            self.cx.names[o].get("bind").is_some_and(|&f| {
+                let f = self.cx.functions[f - 1].1;
+                f.export && f.params.first().is_some_and(|p| p.name == "self")
+            })
+        });
+        if !binds {
+            return Err(err(
+                "KS_TYPE",
+                at,
+                "Import the model's library, which must export bind(self, key: string): Self?",
+            ));
+        }
+        if module == self.module {
+            return Ok(node(E::Name(name)));
+        }
+        let alias = self.cx.modules[self.module]
+            .imports
+            .iter()
+            .find(|(_, o)| **o == module)
+            .map(|(a, _)| a.clone())
+            .filter(|_| {
+                self.cx.names[module]
+                    .get(name.as_str())
+                    .is_some_and(|&f| self.cx.functions[f - 1].1.export)
+            })
+            .ok_or_else(|| err("KS_TYPE", at, "Import the module that exports this model"))?;
+        let factory = node(E::Property(
+            Box::new(node(E::Name(alias))),
+            name,
+            false,
+            at.0,
+        ));
+        Ok(node(E::Call(Box::new(factory), vec![])))
+    }
+
+    /// With the key text on the stack, leave `Model->bind(key)`: the record,
+    /// or `null` when nothing matches, which rejects like invalid text.
+    fn bind_model(&mut self, model: &Expr, param: &str, record: &str, target: &Expr) -> Result<()> {
+        let at = (target.start, target.end);
+        let hidden = format!("#{param}:key");
+        let slot = self.declare(&hidden, "string".into(), false)?;
+        self.emit(Op::Store(slot));
+        let node = |kind| Expr {
+            kind,
+            start: at.0,
+            end: at.1,
+        };
+        let key = Arg {
+            label: None,
+            start: at.0,
+            end: at.1,
+            value: node(E::Name(hidden)),
+        };
+        let call = node(E::Method(
+            Box::new(model.clone()),
+            "bind".into(),
+            vec![key],
+            at.0,
+        ));
+        let actual = self.expr(&call)?;
+        self.at = at;
+        if actual != format!("{record}?") {
+            return Err(err(
+                "KS_SIGNATURE",
+                at,
+                "Expected bind(self, key: string): Self? on the model library",
+            ));
+        }
+        // Inside the library `Self` is plain data. Check the record shape at
+        // this boundary, as a typed binding would.
+        let id = rule_id(record).unwrap();
+        let pc = self.emit(Op::Refine(id, true, false));
+        self.spans[pc] = at;
         Ok(())
     }
 
