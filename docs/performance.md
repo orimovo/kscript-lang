@@ -368,6 +368,10 @@ An app that imports a library but calls one function:
 
 Smallest fix: before `image::emit`, keep only bodies reachable from body 0 through `Call` (and any function-value) operands and renumber the call targets. Test with the synthetic library above and a function reached only through a handler value. Not implemented here: production bytes are unaffected and F20 will change the call encoding.
 
+### Embedded runtime sources
+
+The production CLI carries the Rust runtime source that `kscript build` compiles into standalone programs. On main `48ea1b7` that is 131,815 bytes of source. The byte-oriented packer stored it in 64,826 bytes. A comment-stripped, Huffman-coded stream ([pack_codec.rs](../src/pack_codec.rs)) stores it in 29,096. The musl CLI (`rust-lld`) went 1,948,680 → 1,919,816 (−28,864). VM code is unchanged, and the generated programs differ only by the dropped comments. Data: [runtime-source-pack.json](../evidence/2026-12-17/runtime-source-pack.json).
+
 ## Prebuilt CLI profiles
 
 On Linux x64 with Rust 1.91.1 the initial prebuilt candidate measured 2,000,000 bytes for the production CLI and 2,245,168 bytes for the developer CLI plus 735,664 for the formatter. The earlier production CLI at `36b6585` was 1,989,832 bytes. The difference includes method dispatch, tool discovery and general fenced literals. These are executable sizes. Measure memory and concurrent web traffic separately. Reproduce with `cargo build --locked --release --no-default-features --bin kscript`, record the size, then repeat with `--features host,fmt,lsp,mcp --bins`.

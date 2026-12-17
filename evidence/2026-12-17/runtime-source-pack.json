@@ -1,0 +1,16 @@
+{
+ "base": "48ea1b7",
+ "sources_bytes": 131815,
+ "packed_before": {
+  "values.pack": 33482,
+  "runtime.pack": 31344
+ },
+ "packed_after": {
+  "runtime.pack": 29096
+ },
+ "cli_musl_lld_before": 1948680,
+ "cli_musl_lld_after": 1919816,
+ "packed_before_total": 64826,
+ "packed_after_total": 29096,
+ "cli_saving": 28864
+}

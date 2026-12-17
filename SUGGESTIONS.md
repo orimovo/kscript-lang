@@ -2,7 +2,7 @@
 
 ## Implementation status
 
-Updated 17 December 2026. **2 of 7 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
+Updated 17 December 2026. **3 of 8 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
 
 | ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
 | --- | --- | --- | --- | --- |
@@ -13,6 +13,7 @@ Updated 17 December 2026. **2 of 7 implemented** in this repository. An experime
 | 5 | [Interrupted writes](#5-treat-interrupted-writes-as-a-correctness-gate) | Proposed | 4, 5 | Exercise disconnects and rollback against the future database host. Verify rows and pool recovery after every burst. |
 | 6 | [Abort on panic](#6-abort-on-panic-in-the-production-cli) | Implemented | 4 | −169,888 CLI bytes, VM geomean 0.95. [Measurements](docs/performance.md#production-cli-size-opt-level-and-panic-strategy), [worker threads](src/system.rs), [worker regression](tests/service_workers.rs), [raw data](evidence/2026-12-17/opt-level-panic.json) |
 | 7 | [Prune unreachable library functions from fast images](#7-prune-unreachable-library-functions-from-fast-images) | Proposed | 4 | Unused exports add about 640 bytes each to developer fast builds. Native builds already drop them. |
+| 8 | [Entropy-coded runtime sources](#8-entropy-code-the-runtime-sources-embedded-for-native-builds) | Implemented | 4 | −28,864 CLI bytes. [Codec](src/pack_codec.rs), [native build tests](tests/native.rs), [measurements](evidence/2026-12-17/runtime-source-pack.json) |
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
 
@@ -135,6 +136,18 @@ Define cancellation at the host interface. Preserve cancellation before work sta
 | Native builds | Unaffected: `rustc` removes them (equal SHA-256) |
 | Fix | Keep bodies reachable from the entry, renumber `Call` targets in [image.rs](src/image.rs) |
 | Next test | Synthetic library, a function reached only by a handler value, and the issues app size before and after |
+
+## 8. Entropy-code the runtime sources embedded for native builds
+
+**Status:** Implemented.
+
+| Question | Result |
+| --- | --- |
+| Problem | The CLI embeds 131,815 bytes of Rust runtime source for `kscript build`. The old byte-oriented packer stored it in 64,826 bytes. Every new runtime feature (F21b regex) paid for its code twice |
+| Change | [build.rs](build.rs) drops whole-line comments and blank lines, then [pack_codec.rs](src/pack_codec.rs) stores one stream with longest-match copies and canonical Huffman codes. The compiler decodes it only when it builds a native program |
+| Result | 29,096 bytes. CLI −28,864 (musl, `rust-lld`, main `48ea1b7`). Source growth now costs about 22% instead of about 49% |
+| Limits | Decoding is bit by bit, so it adds a few milliseconds only to `kscript build`. No VM change |
+| Reproduce | Build with and without the commit, compare `target/.../out/runtime.pack` and the CLI |
 
 ## How to decide whether Rust beats the competition
 
