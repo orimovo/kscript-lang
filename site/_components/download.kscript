@@ -1,0 +1,69 @@
+import "kscript/html" as html
+import "./layout.kscript" as layout
+import "./releases.kscript" as releases
+
+export const base = "https://github.com/orimovo/kscript-lang/releases/download/"
+
+/// One card per build, linking to the newest release's file, or to the releases page when none is known.
+fn grid(version: string): string {
+    let builds = [
+        ["macOS", "Apple silicon", "kscript-setup-macos-arm64-dev"],
+        ["macOS", "Intel", "kscript-setup-macos-x64-dev"],
+        ["Windows", "x64", "kscript-setup-windows-x64-dev.exe"],
+        ["Windows", "Arm64", "kscript-setup-windows-arm64-dev.exe"],
+        ["Linux", "x64", "kscript-setup-linux-x64-dev"],
+        ["Linux", "Arm64", "kscript-setup-linux-arm64-dev"]
+    ]
+    var out = ""
+    for build in builds {
+        let href = version == "" ? "/releases/" : base + "v" + version + "/" + build[2]
+        out += '<a class="dl-card glass" href="' + href + '"><b>' + build[0] + "</b><span>" + build[1] + "</span><code>" + build[2] + "</code></a>"
+    }
+    return out
+}
+
+/// A link to each release's notes, newest first.
+fn history(versions: string[]): string {
+    var out = ""
+    for row in versions {
+        let version = row->before("|")
+        out += '<li><a href="/releases/#v' + html.escape(version) + '">v' + html.escape(version) + "</a></li>"
+    }
+    return out == "" ? '<li><a href="/releases/">Every release</a></li>' : out
+}
+
+export fn render(versions: string[]): string {
+    let content = ```html
+<section class="band dl">
+  <div class="wrap">
+    <h1>Download KScript</h1>
+    <p class="lede">The install script is the quickest way. It picks the installer for your system and keeps the developer toolkit current with <code>kscript update</code>.</p>
+    <div class="dl-install">
+        <div class="copy-line">
+          <code><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.sh | sh -s -- --developer</code>
+          <button type="button" class="copy-btn" data-copy="curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.sh | sh -s -- --developer" data-copied="Copied" data-select="Select it" aria-label="Copy the command">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="3"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>
+            <span class="copy-label">Copy</span>
+          </button>
+        </div>
+        <div class="copy-line">
+          <code><span class="prompt" aria-hidden="true">PS&gt;</span>&amp; ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer</code>
+          <button type="button" class="copy-btn" data-copy="&amp; ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer" data-copied="Copied" data-select="Select it" aria-label="Copy the command">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="3"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>
+            <span class="copy-label">Copy</span>
+          </button>
+        </div>
+    </div>
+    {{>heading}}
+    <div class="dl-grid">{{>grid}}</div>
+    <p class="muted dl-note">Check a download against <code>SHA256SUMS</code> on its release. Each installer also has a production build without the developer tools. <a href="/docs/install/">How to choose a profile</a>.</p>
+    <h2 class="dl-h">Every release</h2>
+    <ul class="dl-versions">{{>history}}</ul>
+    <p class="muted dl-note">Each release's files are on <a href="https://github.com/orimovo/kscript-lang/releases">GitHub</a>, with its notes on the <a href="/releases/">releases page</a>. The documentation for the newest build is at <a href="/docs/">/docs/</a>.</p>
+  </div>
+</section>
+```
+    let latest = releases.latest(versions)
+    let heading = '<h2 class="dl-h">Latest release' + (latest == "" ? "" : ' <span class="dl-version">v' + html.escape(latest) + "</span>") + "</h2>"
+    return layout.page(html.compose(content, {}, {heading: heading, grid: grid(latest), history: history(versions)}), "Download · KScript", "Download KScript for macOS, Windows and Linux, or any earlier release.", "/download/", "download")
+}

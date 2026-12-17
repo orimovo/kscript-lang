@@ -332,7 +332,7 @@ fn imported_completion_checks_the_whole_graph_at_a_midword_caret() {
 }
 
 #[test]
-fn imported_completion_checks_lock_without_hiding_local_symbols() {
+fn imported_completion_follows_app_edits_and_keeps_local_symbols() {
     let prefix = "import \"./lib.kscript\" as math\nfn local(limit: int) => limit\n";
     let script = Script::new(&format!("{prefix}echo math.value(1)"));
     let original = "export fn value(count: int) => count\nfn hidden() => 0";
@@ -351,8 +351,9 @@ fn imported_completion_checks_lock_without_hiding_local_symbols() {
         "lib.kscript",
         "export fn value(total: int) => total\nexport fn added() => 0",
     );
-    assert_eq!(complete("echo math."), json!([]));
-    assert_eq!(complete("echo math.value("), json!([]));
+    // The application's own module is live: its edit needs no lock refresh.
+    assert_eq!(complete("echo math."), json!(["value()", "added()"]));
+    assert_eq!(complete("echo math.value("), json!(["total: "]));
     assert_eq!(complete("echo local("), json!(["limit: "]));
     script.write("lib.kscript", "export fn broken(");
     assert_eq!(complete("echo local("), json!(["limit: "]));

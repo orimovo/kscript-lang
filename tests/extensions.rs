@@ -371,11 +371,11 @@ fn completion_respects_signatures_argument_groups_and_the_graph_lock() {
     }
     p.write("main.kscript", &format!("{prefix}decorate()"));
     p.invoke("lock", &[], None);
-    p.write("tools.kscript", &format!("{TOOLS}\n// drift"));
-    assert_eq!(p.complete(&format!("{prefix}dec▏"))["items"], json!([]));
+    // An edit to the application's own module needs no lock refresh.
+    p.write("tools.kscript", &format!("{TOOLS}\n// edit"));
     assert_eq!(
-        p.complete(&format!("{prefix}decorate(▏"))["items"],
-        json!([])
+        p.complete(&format!("{prefix}dec▏"))["items"],
+        json!(["decorate()"])
     );
     assert_eq!(
         p.complete(&format!("{prefix}upp▏"))["items"],

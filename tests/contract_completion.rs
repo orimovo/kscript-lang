@@ -249,6 +249,7 @@ fn a_missing_member_preserves_imports_after_the_caret_for_lock_validation() {
     p.invoke(&["lock", "main.kscript"]);
     let source = format!("echo api.Method.▏{tail}");
     assert_eq!(p.complete(&source)["items"], json!(["GET", "POST"]));
+    // An edit to the application's own module needs no lock refresh.
     p.write("other.kscript", "export enum Code { CHANGED }");
-    assert_eq!(p.complete(&source)["items"], json!([]));
+    assert_eq!(p.complete(&source)["items"], json!(["GET", "POST"]));
 }
