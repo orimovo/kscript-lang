@@ -330,7 +330,7 @@ fn command(
             .iter()
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
         && receives(&compiled.program)
-        && modules.iter().any(|m| m.listen_access);
+        && modules.iter().any(modules::Module::may_listen);
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -383,20 +383,7 @@ fn command(
         };
         #[cfg(not(feature = "host"))]
         let result = execute();
-        result.map_err(|fault| {
-            let mut diag = compiled.diagnostic(fault);
-            // A listener denied to a program with no listen delegation.
-            #[cfg(feature = "host")]
-            if diag["code"] == "KS_GRANT"
-                && receives(&compiled.program)
-                && !modules.iter().any(|m| m.listen_access)
-            {
-                diag["message"] =
-                    json!("The program accepts connections, but no package has the listen grant.");
-                diag["grant"] = json!("listen");
-            }
-            diag
-        })
+        result.map_err(|fault| compiled.diagnostic(fault))
     };
     #[cfg(all(feature = "host", feature = "ide"))]
     let run = || match lifecycle.as_ref() {

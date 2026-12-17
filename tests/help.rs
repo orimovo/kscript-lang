@@ -86,3 +86,39 @@ fn only_the_host_cli_offers_certificate_free_serving() {
         assert!(invoke(&["help", "serve"], 2).contains("KS_USAGE"));
     }
 }
+
+// Structure only: every registered command is listed once, inside the
+// sections, and the footer is the last line.
+#[test]
+fn every_command_appears_once_and_before_the_footer() {
+    let json = invoke(&["help", "--json"], 0);
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let text = v["result"]["help"].as_str().unwrap();
+    let footer = text.find("Try 'kscript help").unwrap();
+    assert!(
+        text[footer..].lines().count() == 1,
+        "nothing follows the footer"
+    );
+    for command in v["result"]["commands"].as_array().unwrap() {
+        let name = command.as_str().unwrap();
+        if name == "help" {
+            continue;
+        }
+        let rows: Vec<_> = text
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| {
+                l.strip_prefix("  ")
+                    .is_some_and(|r| r.split(' ').next() == Some(name))
+            })
+            .collect();
+        assert_eq!(rows.len(), 1, "{name}: {rows:?}");
+        let at: usize = text.lines().take(rows[0].0).map(|l| l.len() + 1).sum();
+        assert!(at < footer, "{name}");
+    }
+    let ide = text
+        .lines()
+        .filter(|l| l.strip_prefix("  ").is_some_and(|r| r.starts_with("ide ")))
+        .count();
+    assert!(ide <= 1, "ide is listed once at most");
+}

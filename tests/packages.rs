@@ -303,3 +303,96 @@ fn only_qualified_reachable_dependencies_can_be_explained() {
         project.fails(&["--why", alias], "KS_PACKAGE_ID");
     }
 }
+
+// A web entry whose manifest grants `listen` runs like `kscript serve`: the
+// same loopback listener, announced on stderr, and no grant beyond it.
+#[cfg(feature = "host")]
+mod script_serves {
+    use serde_json::json;
+    use std::{
+        fs,
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+    };
+
+    fn app(label: &str, host: Option<serde_json::Value>) -> std::path::PathBuf {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-script-serves-{}-{label}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("web")).unwrap();
+        let mut dep = json!({"path":"web"});
+        if let Some(h) = host {
+            dep["host"] = h;
+        }
+        fs::write(
+            root.join("kscript.json"),
+            json!({"schemaVersion":1,"dependencies":{"acme/web":dep}}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("web/kscript.json"),
+            r#"{"schemaVersion":1,"name":"acme/web","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("web/index.kscript"),
+            "export fn accept(): string => hostReceive('x')",
+        )
+        .unwrap();
+        fs::write(
+            root.join("main.kscript"),
+            "import 'acme/web' as web\necho web.accept()",
+        )
+        .unwrap();
+        root
+    }
+
+    fn start(root: &std::path::Path, args: &[&str]) -> std::process::Child {
+        let kscript = env!("CARGO_BIN_EXE_kscript");
+        let lock = Command::new(kscript)
+            .current_dir(root)
+            .args(["lock", "main.kscript"])
+            .output()
+            .unwrap();
+        assert!(lock.status.success(), "{lock:?}");
+        Command::new(kscript)
+            .current_dir(root)
+            .arg("main.kscript")
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_listen_grant_makes_a_script_listen_on_loopback() {
+        let root = app("listen", Some(json!(["listen"])));
+        let mut child = start(&root, &[]);
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        let first = lines.next().and_then(Result::ok).unwrap_or_default();
+        let _ = child.kill();
+        let _ = child.wait();
+        fs::remove_dir_all(&root).unwrap();
+        // Another process may hold the default port. Either way the program
+        // reached the listener instead of being denied at the first receive.
+        assert!(first.starts_with("LISTENING 127.0.0.1:"), "{first}");
+    }
+
+    #[test]
+    fn without_a_listen_grant_the_script_is_still_denied() {
+        let root = app("read", Some(json!(["read"])));
+        let kscript = env!("CARGO_BIN_EXE_kscript");
+        let out = Command::new(kscript)
+            .current_dir(&root)
+            .args(["lock", "main.kscript"])
+            .output()
+            .unwrap();
+        // The grant does not cover receive, so the graph is refused at the lock.
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["diagnostics"][0]["code"], "KS_GRANT");
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

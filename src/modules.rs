@@ -110,6 +110,11 @@ impl Module {
         }
     }
 
+    /// The manifest gave this package the `listen` right or delegation.
+    pub(crate) fn may_listen(&self) -> bool {
+        self.listen_access || self.grants.listens()
+    }
+
     pub(crate) fn host_adapter(&self) -> bool {
         self.manifest.as_ref().is_some_and(|m| {
             m["name"]
