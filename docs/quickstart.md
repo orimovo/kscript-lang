@@ -63,3 +63,4 @@ It prints `example.com owes GBP37.50` and then `ADA, JOAN, LIN`. Set `seats` to 
 - `kscript describe kscript/NAME --json` lists a library's exports, doc comments and required grants.
 - `kscript check FILE --json` reports diagnostics with stable codes and byte spans.
 - Read the [language chapter](language.md), [native types](native-types.md) and [packages](packages.md). Browse the [shop example](../examples/shop/main.kscript) in the repository.
+- `kscript make app site --api` lists its route files in a `bootstrap { }` block in `main.kscript`. See [bootstrap](language.md#bootstrap-and-project-folders).

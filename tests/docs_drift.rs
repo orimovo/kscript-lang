@@ -172,12 +172,7 @@ const PLANNED: &[&str] = &[
 ];
 
 /// Design records and the delivery plan describe what is not built yet.
-const HISTORY: &[&str] = &[
-    "roadmap",
-    "elegant-blocks",
-    "docs-parity",
-    "migration-acceptance",
-];
+const HISTORY: &[&str] = &["roadmap", "docs-parity"];
 
 #[test]
 fn prose_names_only_codes_commands_and_flags_that_exist() {
