@@ -9,5 +9,5 @@ environment local(default) {
 }
 
 environment mail(extends: local) {
-    provide([mailpit], images: {mailpit: mailpitImage()})
+    provide(mailpit, image: mailpitImage())
 }

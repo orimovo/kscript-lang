@@ -439,7 +439,7 @@ impl Dependency {
             if !application
                 || (value["version"] != TOOL_VERSION
                     && !(matches!(id, "kscript/lsp" | "kscript/ide")
-                        && matches!(value["version"].as_str(), Some("0.2.0" | "0.3.0"))))
+                        && matches!(value["version"].as_str(), Some("0.2.0" | "0.3.0" | "0.3.1"))))
             {
                 return Err(manifest_error());
             }
