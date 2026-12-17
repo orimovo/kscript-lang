@@ -1,9 +1,12 @@
-// Side-by-side check of two running sites: the status of each route, then a screenshot of each page at
+// Side-by-side check of two running sites: the status of each route (redirects are followed, so a
+// site that serves /download at /download/ matches one that serves it as is), then a screenshot of each page at
 // desktop and mobile widths, compared pixel by pixel. No packages: Node 20+ and a Chromium headless
 // shell (CHROME=/path/to/chrome-headless-shell, e.g. from Playwright's cache).
 //
 //   node tools/site_diff.mjs --old http://localhost:8801 --new http://localhost:8802 \
 //        --routes /,/download,/releases,/benchmarks,/404 --out target/site-diff [--threshold 0.02]
+//        [--top PX] [--bottom PX]   compare only the first or last PX rows of each page (the header or the footer,
+//                                   when the content between them is meant to differ)
 //
 // Writes OUT/report.json and OUT/report.md, and the three images per page and width under OUT/images
 // (old, new, diff: red where a pixel differs). With --old-root and --new-root (the built folders) it also lists
@@ -22,6 +25,7 @@ const newBase = (args.new ?? '').replace(/\/$/, '');
 const out = need('out');
 const chrome = process.env.CHROME;
 const threshold = Number(args.threshold ?? 0.02);
+const [top, bottom] = [Number(args.top ?? 0), Number(args.bottom ?? 0)];
 const routes = (args.routes ?? '').split(',').filter(Boolean);
 if (routes.length && !chrome) { console.error('Set CHROME to a chrome-headless-shell binary'); process.exit(2); }
 const widths = [['desktop', 1280, 4200], ['mobile', 390, 9000]];
@@ -68,7 +72,15 @@ function encode(width, height, rgba) {
 }
 
 // Compare two screenshots; the shorter is padded with white. Returns the share of differing pixels and a diff image.
+// The first `top` or last `bottom` rows of an image, when asked for.
+function crop(img) {
+  const [from, to] = top ? [0, Math.min(top, img.height)] : bottom ? [Math.max(img.height - bottom, 0), img.height] : [0, img.height];
+  const stride = img.width * img.channels;
+  return { ...img, height: to - from, pixels: img.pixels.subarray(from * stride, to * stride) };
+}
+
 function compare(a, b) {
+  if (top || bottom) { a = crop(a); b = crop(b); }
   const width = Math.max(a.width, b.width), height = Math.max(a.height, b.height);
   const diff = Buffer.alloc(width * height * 4, 255);
   const at = (img, x, y, c) => (x < img.width && y < img.height ? img.pixels[(y * img.width + x) * img.channels + c] : 255);
@@ -86,8 +98,8 @@ function compare(a, b) {
 // ---- The pages ---------------------------------------------------------------------------------------------
 async function status(base, route) {
   try {
-    const r = await fetch(base + route, { redirect: 'manual' });
-    return { status: r.status, location: r.headers.get('location'), type: (r.headers.get('content-type') ?? '').split(';')[0], bytes: (await r.arrayBuffer()).byteLength };
+    const r = await fetch(base + route);
+    return { status: r.status, redirected: r.redirected ? new URL(r.url).pathname : null, type: (r.headers.get('content-type') ?? '').split(';')[0], bytes: (await r.arrayBuffer()).byteLength };
   } catch (e) { return { status: 0, error: e.cause?.code ?? 'ERR' }; }
 }
 

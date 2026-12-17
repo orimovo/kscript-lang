@@ -1,7 +1,23 @@
 import "kscript/io" as io
 import "./_components/home.kscript" as home
+import "./_components/download.kscript" as download
+import "./_components/releases.kscript" as releases
+import "./_components/benchmarks-page.kscript" as benchmarks
 
-// The documentation is built by `kscript docs --export`. This program writes
-// only the homepage and the error page.
+// The documentation is built by `kscript docs --export`. This program writes the
+// homepage, the download and benchmark pages, and the error page.
 if not io.writeText("index.html", home.render()) => throw FileWrite "Could not write index.html"
 if not io.writeText("404.html", home.missing()) => throw FileWrite "Could not write 404.html"
+// The published releases, read from the files tools/site_releases.py wrote.
+let versions = releases.rows(io.readText("releases.txt"))
+var files = {}
+var notes = {}
+for row in versions {
+    let version = row->before("|")
+    files = files->set(version, io.readText("files-" + version + ".txt"))
+    notes = notes->set(version, io.readText("notes-" + version + ".md"))
+}
+
+if not io.writeText("download.html", download.render(versions)) => throw FileWrite "Could not write download/index.html"
+if not io.writeText("releases.html", releases.render(versions, files, notes)) => throw FileWrite "Could not write releases.html"
+if not io.writeText("benchmarks.html", benchmarks.render()) => throw FileWrite "Could not write benchmarks/index.html"
