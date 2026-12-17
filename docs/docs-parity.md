@@ -54,7 +54,7 @@ C# sources: `DocsSite*.cs`, `Html.cs`, `MethodGuides.cs`, `ErrorExamples.cs`.
 | Version picker | docs.js, `--versions` | Same | library | ✅ done. Reads `versions.json` |
 | Copy button on code | docs.js | Same | library | ✅ done |
 | TOC highlight on scroll | docs.js | Same | library | ✅ done |
-| Syntax highlighting | docs.js | Same, for `.kscript` | library | ✅ done |
+| Syntax highlighting | docs.js | Same, for `.kscript` | library | ✅ Server-side at render time with the editor's TextMate grammar (`highlight.rs`). No script and no second keyword list. Drift: `generate.py --check` and `kscript_blocks_are_coloured_from_the_editor_grammar` |
 | Search index | DocsSite.cs:448 | `search.json` (served) and `search.js` (export) | library | ✅ pages, headings, libraries, functions, errors, commands and methods |
 | Markdown rendering | Markdig | Library renderer | library | ✅ headings, tables with alignment, lists, quotes, fences of any length |
 | Raw HTML in Markdown | Markdig passes it through | Escaped | library | ✅ stricter by design |

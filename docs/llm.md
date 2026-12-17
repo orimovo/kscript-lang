@@ -52,6 +52,7 @@ Generated pages come from the code, so they cannot drift. Hand-written chapters 
 | Commands and flags | `COMMANDS` and the help text |
 | `kscript.json` fields | the manifest validator |
 | Guide chapters | `docs/*.md` and `README.md`, embedded in the CLI |
+| Code colours | the editor's TextMate grammar, tokenized by the CLI when pages render |
 
 [Drift tests](../tests/docs_drift.rs) fail when a chapter names a `KS_` code, a command or a flag that no longer exists, when a table above differs from the source, or when a ` ```kscript ` example stops passing `kscript check`. Mark an example `kscript error` if it must fail. Mark one `kscript fragment` only when it illustrates a design; the number of fragments may only fall.
 
