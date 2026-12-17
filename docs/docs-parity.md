@@ -165,7 +165,9 @@ Each release set uses that tag's CLI and pinned catalogue. The version picker re
 | 8 | The website keeps its URLs | ✅ every `/docs/<chapter>/` is built. Test: `test_site_is_repeatable_and_keeps_every_chapter_url` |
 | 9 | Reference pages come only from code. Nothing generated is committed | ✅ |
 | 10 | Drift checks fail CI on a stale name, code block or signature | ✅ `tests/docs_drift.rs` |
-| 11 | `docs.yml` rebuilds on a release tag and on main, with one set per release | ✅ build and artifact. ⛔ deploy target is a disabled stub |
+| 11 | `docs.yml` rebuilds on a release tag and on main, with one set per release | ✅ build and artifact |
+| 12 | Staging deploys automatically, production by reviewed promotion of the same image, destination only from variables | ✅ `docs-staging`, `docs-production`, `tools/docs_deploy.py`. ⛔ Not run against a real host. The user provisions the environments, secrets and registry. See [site/README.md](../site/README.md#deploy) |
+| 13 | Frozen `/docs/X.Y.Z/` sets are restored from release assets, never rebuilt | ✅ `tools/docs_archive.py`, `--archives`, digest in `versions.json` |
 
 ## Documented differences
 

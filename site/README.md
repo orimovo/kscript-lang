@@ -38,3 +38,31 @@ Before changing kscript.orimovo.co.uk, test on a staging host with the artifact 
 1. Serve directory indexes and return `404.html` with HTTP 404 for unknown paths. Set the proper MIME types for HTML, JavaScript, CSS, fonts, images and JSON. Retain security headers and revalidate current files when switching revisions.
 2. Serve the latest pages at `/docs/` and preserve each archived `/docs/X.Y.Z/` when replacing the current build. Archived copies keep their own `versions.json`, so older releases list only the versions that existed then.
 3. Verify the home page, `/docs/`, `/docs/guide/`, a deep section link, search, downloads and an archived version. Keep the previous web root and routing configuration together for rollback.
+
+## Deploy
+
+The site ships as one read-only nginx image: the verified web root, the frozen `/docs/X.Y.Z/` sets and `404.html`. [kscript/docs-site](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-docs-site) plans the deploy over [kscript/server](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-server). [environments.kscript](environments.kscript) holds only `staging` and `production`, which inherits staging with `parent:`. It names no host.
+
+| Variable | Holds | Where it lives |
+| --- | --- | --- |
+| `KSCRIPT_DOCS_HOST` | Web host DNS name | environment variable `docs-staging`, `docs-production` |
+| `KSCRIPT_DOCS_USER` | Non-root SSH account | environment variable |
+| `KSCRIPT_DOCS_FOLDER` | Absolute project folder | environment variable |
+| `KSCRIPT_DOCS_DOMAIN` | Public domain for the smoke test | environment variable |
+| `KSCRIPT_DOCS_REGISTRY`, `KSCRIPT_DOCS_IMAGE` | Where the image lives. Both environments use the same pair | environment variable |
+| `KSCRIPT_DOCS_DIGEST` | `sha256:` of the pushed image | set by the workflow |
+
+A missing, empty or invalid variable stops with `KS_DOCS_ENV_MISSING` or `KS_DOCS_ENV_INVALID` before any connection, and there is no default host. Plans, `site/deploy/*.lock` and logs hold the names only.
+
+Secrets (GitHub environment secrets): `DOCS_SSH_KEY`, `DOCS_SSH_KNOWN_HOSTS` and, for `docs-staging`, `DOCS_REGISTRY_TOKEN`. Also set the variable `DOCS_REGISTRY_USERNAME` and the repository variable `DOCS_DEPLOY` to `true` to switch the jobs on.
+
+Flow, on a push to main or a release tag:
+
+1. `site` builds the web root, restores earlier releases from their archives and, on a tag, packs `kscript-docs-X.Y.Z.tar.gz`.
+2. `release-archive` attaches that archive to the release. An existing asset is never replaced. `versions.json` records its SHA-256, and a later build fails if the digest differs.
+3. `docs-staging` builds the image, runs it read-only as UID 65532, smoke tests it, pushes it, deploys it and runs `tools/docs_smoke.py` against the domain.
+4. `docs-production` waits for the reviewers of the `docs-production` environment, then deploys the **same digest** and runs the same checks.
+
+Run the pieces locally with `python3 -B tools/docs_deploy.py plan --env staging`, `python3 -B tools/docs_smoke.py --base http://127.0.0.1:8080` and `python3 -B tools/test_docs_deploy.py`. After the catalogue pin moves to a release that contains `kscript/docs-site`, refresh `site/deploy/` with `KSCRIPT_LIBRARIES_ROOT=<kscript-libraries checkout> python3 -B tools/docs_deploy.py refresh` and review the diff.
+
+The receiver on the host approves each image digest exactly (see [kscript/server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md)). Approve each new digest there before the deploy, or the receiver refuses it.
