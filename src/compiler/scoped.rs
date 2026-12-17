@@ -297,7 +297,11 @@ impl Compiler<'_, '_> {
         let at = self.at;
         for child in children {
             self.at = (child.start, child.start + child.name.len());
-            if child.property.is_some() || child.method.is_some() {
+            if child.name == "#with" {
+                let own = children.iter().filter(|c| c.property.is_some());
+                let own: Vec<_> = own.map(|c| c.name.as_str()).collect();
+                self.trait_fields(&contract, args, child, &own)?;
+            } else if child.property.is_some() || child.method.is_some() {
                 if !declared.insert(&child.name) {
                     return Err(err("KS_DUPLICATE", self.at, "Duplicate block declaration"));
                 }
@@ -427,6 +431,75 @@ impl Compiler<'_, '_> {
             self.emit(callback);
         }
         Ok(contract.state)
+    }
+
+    /// The fields of the interfaces a model names with `with [..]` are
+    /// columns too: each reaches the library's typed `field` hook.
+    #[inline(never)]
+    fn trait_fields(
+        &mut self,
+        contract: &Contract,
+        args: &[Arg],
+        child: &Child,
+        own: &[&str],
+    ) -> Result<()> {
+        let (alias, owner, block) = (contract.alias, contract.owner, contract.block);
+        let id = args
+            .first()
+            .and_then(Arg::implicit_name)
+            .and_then(|name| self.cx.lookup(self.module, name))
+            .ok_or_else(|| err("KS_TYPE", self.at, "Expected a model type"))?;
+        for t in self.cx.traits(id, self.at)? {
+            let (module, decl) = (self.cx.owner_of(t), self.cx.declarations[t]);
+            for (key, kind) in decl.members.iter().filter(|(key, _)| key != "#class") {
+                if own.contains(&key.as_str()) {
+                    continue;
+                }
+                let hook = self.fixed_hook(contract, "field", 3)?;
+                if !scope_hook(block, self.cx.functions[hook - 1].1) {
+                    return Err(err(
+                        "KS_SIGNATURE",
+                        self.at,
+                        "field must return the block type",
+                    ));
+                }
+                if !self.cx.functions[hook - 1].1.typed_field() {
+                    return Err(err(
+                        "KS_SIGNATURE",
+                        self.at,
+                        "Composed fields need a typed field hook",
+                    ));
+                }
+                let mut kind = self.cx.checked_type(module, kind, self.at)?;
+                if decl.optional.contains(key) && !kind.ends_with('?') {
+                    kind.push('?');
+                }
+                let at = (child.start, child.end);
+                let spelled = Child::new(key.clone(), at.0, at.1);
+                let ty = self.field_type(owner, &kind, at.0, &spelled)?;
+                let text = Arg {
+                    label: None,
+                    start: at.0,
+                    end: at.1,
+                    value: Expr {
+                        start: at.0,
+                        end: at.1,
+                        kind: E::Str(key.clone()),
+                    },
+                };
+                let fields = [
+                    text,
+                    Arg {
+                        label: None,
+                        start: at.0,
+                        end: at.1,
+                        value: ty,
+                    },
+                ];
+                self.bind_call(owner, hook, &fields, Some((&contract.state, alias)))?;
+            }
+        }
+        Ok(())
     }
 
     /// Describe a typed block field as data: `{name, nullable, refinement,

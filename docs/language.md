@@ -397,8 +397,9 @@ echo user->verify("x")
 | Rule | Detail |
 | --- | --- |
 | Conflicts | A field in two interfaces with different types, or a method in two interfaces the type does not define itself, is `KS_DUPLICATE` at the declaration. An own method wins |
-| `this` | Inside a composed method, `this` has the declaring interface's type and its names resolve in that module. A `User` passes where `Authable` is expected |
-| Constructor | A composed type has none yet. Build it from a typed literal |
+| `this` | In a composed method, `this` has the **composing** type, so `this.name` reads a field only `User` has. The compiler compiles one copy per composing type, and names in the body resolve in the interface's own module. A method that needs such a field is callable on the composing type only, not on a value typed as the bare interface (`KS_METHOD`) |
+| Constructor | A composed type gets one: its own fields first, then the composed ones. `User(name: "ann")`. Defaults of composed fields are evaluated in the composing module |
+| Models | `model User(table: "users") with [Authable] { name: string }` makes the composed fields columns through the library's typed `field` hook, after the model's own. A column the model declares itself must match the composed type (`KS_DUPLICATE`). Composed defaults are not passed to `field` |
 | Limits | At most 8 names in a list and 32 interfaces after nesting. A cycle is `KS_TYPE` |
 
 ## Other proposals to prototype
