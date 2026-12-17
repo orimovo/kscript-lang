@@ -440,6 +440,20 @@ fn visible_type(graph: &[Module], owner: usize, ty: &str) -> Option<String> {
     Some(format!("{alias}.{name}"))
 }
 
+// A lazy guard modifier shows the guard function in place of the decision
+// that the library hook receives. See compiler `lazy_guard`.
+fn guard_params<'a>(
+    mut hooks: impl Iterator<Item = &'a syntax::Function>,
+    name: &str,
+) -> Option<Vec<syntax::Param>> {
+    let hook = hooks.find(|f| compiler::scope_member(&f.name, "guard").as_deref() == Some(name))?;
+    let mut params = hook.params.get(1..)?.to_vec();
+    let check = params.first_mut()?;
+    check.name = "check".into();
+    check.ty = "function".into();
+    Some(params)
+}
+
 fn deferred_name(name: &str) -> Option<String> {
     compiler::scope_member(name, "required").or_else(|| compiler::scope_member(name, "optional"))
 }
@@ -687,6 +701,9 @@ fn contract_site(
                     return Some(ContractSite::Names(items));
                 }
                 if !body && !arrow && open > 0 && tokens[open - 1] == m.name {
+                    if let Some(params) = guard_params(hooks(), &m.name) {
+                        return Some(ContractSite::Args(graph, owner, params, tree));
+                    }
                     let hook = hooks().find(|f| {
                         compiler::scope_member(&f.name, "modify").as_ref() == Some(&m.name)
                     })?;
@@ -696,7 +713,10 @@ fn contract_site(
                 if arrow {
                     items.extend(
                         hooks()
-                            .filter_map(|hook| compiler::scope_member(&hook.name, "modify"))
+                            .filter_map(|hook| {
+                                compiler::scope_member(&hook.name, "modify")
+                                    .or_else(|| compiler::scope_member(&hook.name, "guard"))
+                            })
                             .map(|name| format!("{name}{parens}")),
                     );
                 }
@@ -710,6 +730,22 @@ fn contract_site(
                 let f = functions(library, true)
                     .find(|f| f.name == c.name && compiler::scope_child(init, f))?;
                 let mut params = f.params[1..].to_vec();
+                // A group takes each guard hook as a lazy labelled guard.
+                if group {
+                    for hook in hooks() {
+                        if let Some(label) = compiler::scope_member(&hook.name, "guard")
+                            && !params.iter().any(|p| p.name == label)
+                            && let Some(mut check) =
+                                guard_params(hooks(), &label).and_then(|p| p.into_iter().next())
+                        {
+                            check.name = label;
+                            check.optional = true;
+                            params.push(check);
+                            // Options such as `failure:` bind to that guard.
+                            params.extend(hook.params[2..].iter().cloned());
+                        }
+                    }
+                }
                 // For a selection leaf, a final function reference takes
                 // the place of an inline body. It is consumed by the compiler
                 // before binding the ordinary child arguments.

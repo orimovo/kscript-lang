@@ -108,10 +108,12 @@ impl Server {
                 || project_only && !self.workspace.files.contains_key(other)
                 || !(doc.text.contains(&symbol.name)
                     || matches!(symbol.name.as_str(), "block" | "field") && doc.text.contains('{')
-                    || ["optional", "required", "modify"].iter().any(|prefix| {
-                        crate::compiler::scope_member(&symbol.name, prefix)
-                            .is_some_and(|member| doc.text.contains(&member))
-                    }))
+                    || ["optional", "required", "modify", "guard"]
+                        .iter()
+                        .any(|prefix| {
+                            crate::compiler::scope_member(&symbol.name, prefix)
+                                .is_some_and(|member| doc.text.contains(&member))
+                        }))
             {
                 continue;
             }
