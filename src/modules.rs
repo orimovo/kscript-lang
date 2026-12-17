@@ -2708,6 +2708,7 @@ fn lower_view_declaration(
         params,
         result: Some(format!("{alias}.{result}")),
         body,
+        generic: None,
     }))
 }
 
