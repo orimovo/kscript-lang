@@ -33,17 +33,26 @@ view Banner(name: string) {
     <p>{name}</p>
     ```
 }
+view Accent(v: string) {
+    ```html
+    <p>é{v}</p>
+    ```
+}
 let page = views.BookPage({id: 7, title: "Tea", tags: []})
 echo page.values.book.title
 echo page.refs.length
 let first: map = page.refs[0]
 echo first.name + " " + first.kind + " " + first.attribute
+let accent = Accent("x")
+let accented: map = accent.refs[0]
+echo accented.start
+echo accented.end
 let banner = Banner("Ann")
 echo banner.values.name
 echo banner.source->trim()
 "#;
 
-const EXPECTED: &str = "Tea\n2\nbook attribute class\nAnn\n<p>{name}</p>";
+const EXPECTED: &str = "Tea\n2\nbook attribute class\n8\n11\nAnn\n<p>{name}</p>";
 
 struct Project(PathBuf);
 
