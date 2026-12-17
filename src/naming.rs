@@ -6,13 +6,87 @@
 //! interface fields, named arguments and library block hooks.
 use crate::{
     modules::Module,
-    syntax::{Child, E, Expr, Function, S, Stmt},
+    syntax::{Arg, Child, E, Expr, Function, S, Stmt},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const NAMING: &str = "KS_NAMING";
 const CATCH: &str = "KS_CATCH";
+const ROUTE_PARAM: &str = "KS_ROUTE_PARAM";
+
+/// A handler named by a block with a `param` hook: its name, how many
+/// leading parameters the block fills without the hook, and the `:name`
+/// segments of its own and enclosing children's text arguments.
+pub type HandlerUse = (String, usize, BTreeSet<String>);
+
+pub fn handler_uses(graph: &[Module]) -> Vec<HandlerUse> {
+    let mut found = vec![];
+    let Some(entry) = graph.first() else {
+        return found;
+    };
+    visit(&entry.stmts, &mut |item| {
+        if let Item::Expr(e) = item
+            && let E::Scope(alias, args, items) = &e.kind
+            && let E::Name(alias) = &alias.kind
+            && let Some(&owner) = entry.imports.get(alias)
+        {
+            let exported = |name: &str| {
+                graph[owner]
+                    .stmts
+                    .iter()
+                    .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == name))
+            };
+            if exported("param") {
+                let skip = usize::from(exported("context"));
+                handlers(items, skip, &segments(args), &mut found);
+            }
+        }
+    });
+    found
+}
+
+fn segments(args: &[Arg]) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for arg in args {
+        if let E::Str(text) = &arg.value.kind {
+            for part in text.split(':').skip(1) {
+                let name: String = part
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() {
+                    names.insert(name);
+                }
+            }
+        }
+    }
+    names
+}
+
+fn handlers(items: &[Child], skip: usize, outer: &BTreeSet<String>, found: &mut Vec<HandlerUse>) {
+    for child in items {
+        let mut names = outer.clone();
+        names.extend(segments(&child.args));
+        let nested: Option<Vec<Child>> = match (&child.children, &child.body) {
+            (Some(nested), _) => Some(nested.clone()),
+            (_, Some(body)) => body.iter().map(Child::from_statement).collect(),
+            _ => None,
+        };
+        if let Some(nested) = nested {
+            handlers(&nested, skip, &names, found);
+        } else if let Some(Arg {
+            value: Expr {
+                kind: E::Name(handler),
+                ..
+            },
+            ..
+        }) = child.args.last()
+        {
+            found.push((handler.clone(), skip, names));
+        }
+    }
+}
 
 /// Warnings for the entry module. Imported packages keep their own spelling.
 pub fn warnings(graph: &[Module]) -> Vec<Value> {
@@ -47,6 +121,29 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
         found: vec![],
     };
     lint.statements(&entry.stmts);
+    // A required handler parameter that no route path names can never bind
+    // from the path. Query input still reaches it, so this only warns.
+    let uses = handler_uses(graph);
+    for stmt in &entry.stmts {
+        let S::Fn(function) = &stmt.kind else {
+            continue;
+        };
+        let mut paths = uses.iter().filter(|u| u.0 == function.name).peekable();
+        let Some(&(_, skip, _)) = paths.peek() else {
+            continue;
+        };
+        let paths: Vec<_> = paths.collect();
+        for p in function.params.iter().skip(*skip) {
+            if p.default.is_none()
+                && !p.optional
+                && !p.ty.ends_with('?')
+                && !paths.iter().any(|u| u.2.contains(&p.name))
+            {
+                let span = lint.word(&p.name, p.start, p.end, None);
+                lint.warn(ROUTE_PARAM, span, "No route path names this parameter");
+            }
+        }
+    }
     lint.found
         .sort_by_key(|w| (w["start"].as_u64(), w["end"].as_u64()));
     // Shared class handlers are copied into every method.

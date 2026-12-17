@@ -40,6 +40,8 @@ pub enum Op {
     RangeEnd(usize, usize, usize),
     Cast(usize),
     CastChoice(usize),
+    /// Convert handler parameter text, yielding null when invalid.
+    Parse(usize),
     Handle(usize),
     Refine(usize, bool, bool),
     Assert,
@@ -396,6 +398,7 @@ impl Program {
                     self.rules[k].check(pop!(), nullable, choice, &self.rules)?
                 }
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
+                Parse(k) => runtime::parse(pop!(), &strings[k], &self.rules),
                 Cast(k) => {
                     let val = pop!();
                     let ty = &strings[k];

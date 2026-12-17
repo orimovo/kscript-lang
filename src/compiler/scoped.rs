@@ -33,7 +33,7 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
     scope_hook(block, child)
         && !matches!(
             child.name.as_str(),
-            "block" | "matches" | "finish" | "handle" | "context" | "field"
+            "block" | "matches" | "finish" | "handle" | "context" | "field" | "param" | "reject"
         )
         && !["leave", "modify", "optional", "required", "matches"]
             .iter()
@@ -100,6 +100,10 @@ struct Selection {
     one: usize,
     two: usize,
 }
+
+// Jump sites that reject one handler parameter by name, and the hidden
+// locals to clear on that path.
+type Rejects = (Vec<usize>, String, (usize, usize));
 
 // A return inside a handler must leave only that handler. The lexical
 // environment stays in the enclosing frame, even for nested scoped calls.
@@ -581,14 +585,30 @@ impl Compiler<'_, '_> {
         let value = self
             .cx
             .resolve(c.owner, &self.cx.functions[s.hit - 1].1.params[1].ty);
+        let mut rejects = vec![];
         if let Some(target) = reference {
-            self.handler_reference(c, target, &value, s)?;
+            rejects = self.handler_reference(c, target, &value, s)?;
         } else {
             self.handler_body(child.body.as_ref().unwrap(), value)?;
         }
         self.at = member;
         self.emit(Op::Call(s.hit, s.two));
         c.exits.push(self.emit(Op::Jump(0)));
+        // A parameter that is absent or fails conversion skips the handler.
+        // The block's reject hook answers in place of handle.
+        for (sites, name, clear) in rejects {
+            for site in sites {
+                self.patch(site);
+            }
+            self.emit(Op::Clear(clear.0, clear.1));
+            self.emit(Op::Pop);
+            self.emit(Op::Load(s.slot));
+            let key = self.key(&name);
+            self.emit(Op::String(key));
+            let reject = self.reject_hook(c, s)?;
+            self.emit(Op::Call(reject, s.two));
+            c.exits.push(self.emit(Op::Jump(0)));
+        }
         self.patch(next);
         self.emit(Op::Load(s.slot));
         Ok(())
@@ -600,7 +620,7 @@ impl Compiler<'_, '_> {
         target: &Expr,
         value: &str,
         s: Selection,
-    ) -> Result<()> {
+    ) -> Result<Vec<Rejects>> {
         self.at = span(target);
         let first = self.live;
         let mut args = vec![];
@@ -646,11 +666,150 @@ impl Compiler<'_, '_> {
                 },
             });
         }
+        let mut rejects = vec![];
+        if self.exported(c.owner, "param") {
+            self.handler_params(c, target, &mut args, s, &mut rejects)?;
+        }
+        let end = self.live;
+        for reject in &mut rejects {
+            reject.2 = (first, end);
+        }
         let actual = self.call(target, &args)?;
         self.cast(&actual, value, None)?;
         self.pop_scope();
         self.clear_from(first);
         self.live = first;
+        Ok(rejects)
+    }
+
+    fn reject_hook(&self, c: &Contract, s: Selection) -> Result<usize> {
+        let id = self.fixed_hook(c, "reject", 2)?;
+        let f = self.cx.functions[id - 1].1;
+        let hit = self.cx.functions[s.hit - 1].1;
+        if self.cx.resolve(c.owner, &f.params[1].ty) != "string" || f.result != hit.result {
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                "Expected reject(self, name: string) returning the handle result",
+            ));
+        }
+        Ok(id)
+    }
+
+    // Fill each handler parameter after the context from the param hook.
+    // Text converts to the declared type. An absent required value or a
+    // failed conversion jumps to the reject hook and the handler never runs.
+    fn handler_params(
+        &mut self,
+        c: &Contract,
+        target: &Expr,
+        args: &mut Vec<Arg>,
+        s: Selection,
+        rejects: &mut Vec<Rejects>,
+    ) -> Result<()> {
+        let (owner, params) = match &target.kind {
+            E::Name(name) => {
+                if let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
+                    let slot = b.slot;
+                    (
+                        self.module,
+                        self.local_lambda(slot)?.function.params.clone(),
+                    )
+                } else if let Some(id) = self.cx.names[self.module].get(name.as_str()) {
+                    (self.module, self.cx.functions[id - 1].1.params.clone())
+                } else {
+                    return Ok(());
+                }
+            }
+            E::Property(alias, name, false, _) => {
+                let E::Name(alias) = &alias.kind else {
+                    return Ok(());
+                };
+                let Some((owner, id)) = self.cx.modules[self.module]
+                    .imports
+                    .get(alias)
+                    .and_then(|owner| Some((*owner, *self.cx.names[*owner].get(name.as_str())?)))
+                else {
+                    return Ok(());
+                };
+                (owner, self.cx.functions[id - 1].1.params.clone())
+            }
+            _ => return Ok(()),
+        };
+        let rest = params.get(args.len()..).unwrap_or_default();
+        if rest.is_empty() {
+            return Ok(());
+        }
+        let hook = self.fixed_hook(c, "param", 2)?;
+        let f = self.cx.functions[hook - 1].1;
+        if self.cx.resolve(c.owner, &f.params[1].ty) != "string"
+            || self.cx.resolve(c.owner, f.result.as_deref().unwrap()) != "string?"
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                self.at,
+                "Expected param(self, name: string): string?",
+            ));
+        }
+        self.reject_hook(c, s)?;
+        for p in rest {
+            let ty = self.cx.resolve(owner, &p.ty);
+            let base = ty.trim_end_matches('?');
+            let kind = rule_id(base).map_or(base, |id| self.cx.program.rules[id].base);
+            if p.group.is_some()
+                || !(matches!(kind, "int" | "float" | "bool" | "string") || text_native(kind))
+            {
+                return Err(err(
+                    "KS_TYPE",
+                    self.at,
+                    &format!("Handler parameter {} cannot be read from text", p.name),
+                ));
+            }
+            let nullable = p.optional && p.default.is_none() || ty.ends_with('?');
+            let hidden = format!("#{}", p.name);
+            let slot = self.declare(
+                &hidden,
+                if nullable {
+                    format!("{base}?")
+                } else {
+                    ty.clone()
+                },
+                false,
+            )?;
+            let mut sites = vec![];
+            self.emit(Op::Load(s.slot));
+            let key = self.key(&p.name);
+            self.emit(Op::String(key));
+            self.emit(Op::Call(hook, s.two));
+            let present = self.emit(Op::KeepValue(0));
+            if let Some(d) = &p.default {
+                self.default_argument(owner, p, d)?;
+            } else if nullable {
+                self.emit(Op::Null);
+            } else {
+                sites.push(self.emit(Op::Jump(0)));
+            }
+            let stored = self.emit(Op::Jump(0));
+            self.patch(present);
+            let key = self.key(base);
+            self.emit(Op::Parse(key));
+            let valid = self.emit(Op::KeepValue(0));
+            sites.push(self.emit(Op::Jump(0)));
+            self.patch(valid);
+            self.patch(stored);
+            self.emit(Op::Store(slot));
+            rejects.push((sites, p.name.clone(), (0, 0)));
+            args.push(Arg {
+                label: Some(p.name.clone()),
+                start: target.start,
+                end: target.end,
+                value: Expr {
+                    kind: E::Name(hidden),
+                    start: target.start,
+                    end: target.end,
+                },
+            });
+        }
         Ok(())
     }
 

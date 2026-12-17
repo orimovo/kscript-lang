@@ -152,6 +152,30 @@ pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
         value.coerce(expected)
     }
 }
+/// Convert handler parameter text to its declared type. Unlike a cast,
+/// absent or invalid text yields null so the block's reject hook answers.
+pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    let Val::Str(text) = value else {
+        return Val::Null;
+    };
+    let rule = crate::refinement::rule_id(ty).map(|id| &rules[id]);
+    let parsed = match rule.map_or(ty, |r| r.base) {
+        "int" => text.parse().ok().map(Val::Int),
+        "float" => text
+            .parse()
+            .ok()
+            .filter(|n: &f64| n.is_finite())
+            .map(Val::Float),
+        "bool" => ["false", "true"]
+            .iter()
+            .position(|b| **b == *text)
+            .map(|i| Val::Bool(i == 1)),
+        base => Val::Str(text).coerce(base).ok(),
+    };
+    parsed
+        .and_then(|v| rule.map_or(Some(v.clone()), |r| r.check(v, false, false, rules).ok()))
+        .unwrap_or(Val::Null)
+}
 pub fn group(locals: &mut [Val], slots: &[usize], required: bool) -> Result<(), String> {
     let mut active = 0;
     for slot in slots {

@@ -883,6 +883,45 @@ fn shadowed(
         })
 }
 
+// A parameter name in a handler declaration completes from the `:name`
+// segments of every route path that names the handler.
+fn handler_parameters(
+    s: &str,
+    start: usize,
+    end: usize,
+    tokens: &[&str],
+    project: &impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> Option<Vec<String>> {
+    let open = tokens.iter().rposition(|t| *t == "(")?;
+    let [.., "fn", name] = &tokens[..open] else {
+        return None;
+    };
+    let params = &tokens[open + 1..];
+    if !matches!(params.last(), None | Some(&","))
+        || params.iter().any(|t| matches!(*t, "(" | ")" | "="))
+    {
+        return None;
+    }
+    let tree = syntax::parse(&format!("{}_: any{}", &s[..start], &s[end..])).ok()?;
+    let graph = project(&tree)?;
+    let declared: Vec<_> = params
+        .windows(2)
+        .filter(|w| w[1] == ":")
+        .map(|w| w[0])
+        .collect();
+    let mut names = vec![];
+    for (handler, _, paths) in crate::naming::handler_uses(&graph) {
+        if handler == *name {
+            names.extend(
+                paths
+                    .into_iter()
+                    .filter(|p| !declared.contains(&p.as_str())),
+            );
+        }
+    }
+    (!names.is_empty()).then_some(names)
+}
+
 pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Value> {
     complete_with(s, pos, modules::is_test_source(path), |tree| {
         project(path, tree, dev)
@@ -957,6 +996,12 @@ pub(crate) fn complete_with(
             }
             return Ok(json!({"items":items,"start":start,"end":end}));
         }
+    }
+    if let Some(names) = handler_parameters(s, start, end, &tokens, &project) {
+        for name in names {
+            offer(&name, ": ");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
     }
     let parens = if after.starts_with('(') { "" } else { "()" };
     let contract = contract_site(s, start, &tokens, after, &project);
