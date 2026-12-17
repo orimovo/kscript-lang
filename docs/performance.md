@@ -345,6 +345,10 @@ Publish results by platform and workload including losses. Revisit targets after
 
 The 2,093,768 baseline is main at `9d9c8da`. Main `d826163` measures 2,101,448 before and 1,930,504 after (−170,944).
 
+**Local and CI bytes differ.** CI measures with `rustup target add x86_64-unknown-linux-musl && python3 -B tools/performance.py --target x86_64-unknown-linux-musl`, which runs `cargo build --locked --release --target x86_64-unknown-linux-musl --no-default-features` on Ubuntu with the default `cc` linker and reads `target/x86_64-unknown-linux-musl/release/kscript`. Local macOS numbers here set `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`, which lays out and garbage-collects sections differently. Observed gaps: CI 2,097,880 vs local 2,093,768 at `9d9c8da` (+4,112), and CI 2,110,168 vs local 2,098,888 at `b8e8fdf` (+11,280). The gap is not constant, so use local figures only to compare two builds. Take the budget number from the CI `performance (x86_64-unknown-linux-musl)` job or a Linux host with `cc`.
+
+**Unwinding audit.** Nothing in `src` calls `catch_unwind`, `resume_unwind` or `set_hook`, and no `.join()` result is checked for a panic. `tests/connect.rs` uses `catch_unwind`, but cargo always builds tests with unwinding. The scoped `--serve` workers in [system.rs](../src/system.rs) ignore a worker's result, so a panic there used to end one worker and now ends the process. Production servers run as standalone images, which already abort; the production CLI has no `serve`.
+
 Native standalone programs are built by `rustc` from emitted source, so the CLI profile does not change them (identical bytes, timings within noise).
 
 ⚠️ A panic now aborts the process. Before, a panic in one `--serve` worker thread unwound that thread only. Nothing in `src` calls `catch_unwind`, and standalone programs (`profile.image`) already abort.
