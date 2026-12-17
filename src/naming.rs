@@ -163,13 +163,13 @@ fn route_params(lint: &mut Lint, graph: &[Module], entry: &Module) {
     }
 }
 
-enum Item<'a> {
+pub(crate) enum Item<'a> {
     Stmt(&'a Stmt),
     Expr(&'a Expr),
 }
 
 // Visit every statement and expression, including nested function bodies.
-fn visit<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(Item<'a>)) {
+pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
     for stmt in stmts {
         f(Item::Stmt(stmt));
         match &stmt.kind {
@@ -217,7 +217,7 @@ fn visit<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(Item<'a>)) {
     }
 }
 
-fn function_parts<'a>(function: &'a Function, f: &mut impl FnMut(Item<'a>)) {
+fn function_parts<'a>(function: &'a Function, f: &mut dyn FnMut(Item<'a>)) {
     for p in &function.params {
         if let Some(e) = &p.default {
             expr(e, f)
@@ -226,7 +226,7 @@ fn function_parts<'a>(function: &'a Function, f: &mut impl FnMut(Item<'a>)) {
     visit(&function.body, f)
 }
 
-fn children<'a>(items: &'a [Child], f: &mut impl FnMut(Item<'a>)) {
+fn children<'a>(items: &'a [Child], f: &mut dyn FnMut(Item<'a>)) {
     for child in items {
         for arg in child
             .args
@@ -247,7 +247,7 @@ fn children<'a>(items: &'a [Child], f: &mut impl FnMut(Item<'a>)) {
     }
 }
 
-fn expr<'a>(e: &'a Expr, f: &mut impl FnMut(Item<'a>)) {
+fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
     f(Item::Expr(e));
     match &e.kind {
         E::Match(subject, arms, fallback) => {
