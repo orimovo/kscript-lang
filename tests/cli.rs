@@ -112,6 +112,11 @@ fn serve_checks_locks_and_grants_before_listening() {
             .current_dir(&root)
             .env_remove("KSCRIPT_ENV")
             .arg("serve")
+            .args(if flags.first().is_some_and(|f| f.ends_with(".kscript")) {
+                &[][..]
+            } else {
+                &["web.kscript"][..]
+            })
             .args(flags)
             .arg("--json")
             .output()
@@ -144,14 +149,14 @@ fn serve_checks_locks_and_grants_before_listening() {
     fs::write(root.join("kscript.lock"), "{}").unwrap();
     denied(&[], "KS_LOCK_DRIFT");
     fs::remove_file(root.join("kscript.lock")).unwrap();
-    denied(&["web.kscript", "--locked"], "KS_LOCK_MISSING");
+    denied(&["--locked"], "KS_LOCK_MISSING");
     fs::write(
         root.join("main.kscript"),
         r#"import "kscript/io" as io
 if not io.writeText("unrelated", "x") => throw Write "Failed to write file""#,
     )
     .unwrap();
-    denied(&["--write", "data"], "KS_SERVE");
+    denied(&["main.kscript", "--write", "data"], "KS_SERVE");
     assert!(!root.join("data/unrelated").exists());
     fs::remove_dir_all(root).unwrap();
 }
