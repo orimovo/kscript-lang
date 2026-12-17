@@ -1955,6 +1955,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         min: None,
         max: None,
         one_of: false,
+        fold: 0,
         choices: vec![],
         spans: vec![],
     };

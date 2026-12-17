@@ -1,7 +1,7 @@
 //! Scoped calls lower to direct calls and branches. Declared methods
 //! are separate bodies attached to the completed interface value.
 use super::*;
-use crate::syntax::Child;
+use crate::syntax::{Child, FIELD_TYPE};
 
 pub(crate) fn scope_member(name: &str, prefix: &str) -> Option<String> {
     let suffix = name.strip_prefix(prefix)?;
@@ -307,7 +307,13 @@ impl Compiler<'_, '_> {
                     };
                     let typed = self.cx.functions[id - 1].1.typed_field();
                     let ty = if typed {
-                        self.field_type(kind, *type_start, child.args.first())?
+                        self.field_type(owner, kind, *type_start, child)?
+                    } else if let Some(flag) = child.modifiers.first() {
+                        return Err(err(
+                            "KS_ARGUMENT",
+                            (flag.start, flag.end),
+                            "This block field takes no flags",
+                        ));
                     } else if let Some(arg) = child.args.first() {
                         return Err(err(
                             "KS_SIGNATURE",
@@ -404,7 +410,8 @@ impl Compiler<'_, '_> {
 
     /// Describe a typed block field as data: `{name, nullable, refinement,
     /// default}`. The default must be a literal of the field type.
-    fn field_type(&self, kind: &str, start: usize, default: Option<&Arg>) -> Result<Expr> {
+    fn field_type(&self, owner: usize, kind: &str, start: usize, child: &Child) -> Result<Expr> {
+        let default = child.args.first();
         let at = (start, start + kind.len());
         let resolved = self.cx.checked_type(self.module, kind, at)?;
         let nullable = kind.ends_with('?');
@@ -432,12 +439,34 @@ impl Compiler<'_, '_> {
             .underlying(&resolved)
             .trim_end_matches('?')
             .to_owned();
-        Ok(expr(E::Map(vec![
+        let mut fields = vec![
             ("name".into(), expr(E::Str(base))),
             ("nullable".into(), expr(E::Bool(nullable))),
             ("refinement".into(), expr(refinement)),
             ("default".into(), value),
-        ])))
+        ];
+        // A flag is an optional `bool` member the library's FieldType declares.
+        let declared = self
+            .cx
+            .lookup(owner, FIELD_TYPE)
+            .map(|id| self.cx.declarations[id]);
+        for flag in &child.modifiers {
+            let at = (flag.start, flag.end);
+            let known = declared.is_some_and(|d| {
+                d.optional.contains(&flag.name)
+                    && d.members
+                        .iter()
+                        .any(|(n, t)| *n == flag.name && t == "bool")
+            });
+            if !known {
+                return Err(err("KS_ARGUMENT", at, "Unknown field flag"));
+            }
+            if fields.iter().any(|(name, _)| *name == flag.name) {
+                return Err(err("KS_DUPLICATE", at, "Duplicate field flag"));
+            }
+            fields.push((flag.name.clone(), expr(E::Bool(true))));
+        }
+        Ok(expr(E::Map(fields)))
     }
 
     fn fixed_hook(&self, c: &Contract, name: &str, count: usize) -> Result<usize> {
