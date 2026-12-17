@@ -470,14 +470,14 @@ routes {
 | Rule | Detail |
 | --- | --- |
 | Source | `param(self, name)` returns the text for each parameter. `kscript/routes` reads the path segment, then the query |
-| Types | `int`, `float`, `bool`, `string`, every text-compatible [native type](native-types.md) and refinements of `int`, `string` or `handle`. Integers are whole decimal text in 64-bit range. Booleans are `true` or `false`. Other types report `KS_TYPE` at the handler reference |
+| Types | `int`, `float`, `bool`, `string`, every text-compatible [native type](native-types.md) and refinements of `int`, `string` or `handle`. Integers are canonical decimal text in 64-bit range, so `+7` and `007` reject. Booleans are `true` or `false`. Other types report `KS_TYPE` at the handler reference |
 | Absent | A default applies. A nullable or optional parameter receives `null`. A required parameter rejects |
 | Invalid | Text that fails conversion or a refinement rejects, even for a nullable parameter. It never raises `KS_TYPE` or `KS_OVERFLOW` |
 | Reject | `reject(self, name)` answers in place of `handle`. The handler does not run. `kscript/routes` answers 404 for a path parameter and 422 otherwise |
 | Signatures | `param` must return `string?`. `reject` takes `name: string` and returns the `handle` result. Otherwise `KS_SIGNATURE` at the handler reference |
 | Editor | In a handler's parameter list, completion offers the `:name` segments of every route that names it, including enclosing group prefixes. `kscript check` warns `KS_ROUTE_PARAM` for a required parameter that no such path names. Both ship in developer builds only, to keep the production CLI within its size budget |
 
-Inline bodies and a library without `param` behave as before, so `ctx.params["id"]` keeps working. See the [handler parameter tests](../tests/handler_params.rs).
+Only declared functions bind parameters. A local `fn` value with extra parameters fails to compile. Any parameter a path does not name can come from the query, including a defaulted one, so never use a defaulted parameter as an authorisation switch. Inline bodies and a library without `param` behave as before, so `ctx.params["id"]` keeps working. See the [handler parameter tests](../tests/handler_params.rs).
 
 ### Named builders
 

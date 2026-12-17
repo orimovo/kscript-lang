@@ -160,7 +160,12 @@ pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     };
     let rule = crate::refinement::rule_id(ty).map(|id| &rules[id]);
     let parsed = match rule.map_or(ty, |r| r.base) {
-        "int" => text.parse().ok().map(Val::Int),
+        // Canonical decimal only, so `+7` and `007` cannot alias `7`.
+        "int" => text
+            .parse()
+            .ok()
+            .filter(|_| !text.starts_with(['+', '0']) || &*text == "0")
+            .map(Val::Int),
         "float" => text
             .parse()
             .ok()

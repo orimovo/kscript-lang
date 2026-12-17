@@ -40,13 +40,15 @@ echo serve("/books/:id", {id: "x"})
 echo serve("/books/:id", {id: "99999999999999999999"})
 echo serve("/books/:id", {})
 echo serve("/v2/:id", {id: "1.5"})
+echo serve("/books/:id", {id: "+7"})
+echo serve("/books/:id", {id: "007"})
 echo serve("/tags/:tag", {tag: "rust-lang"})
 echo serve("/tags/:tag", {tag: "../etc"})
 echo serve("/tags/:tag", {tag: "rust", page: "0"})
 echo serve("/tags/:tag", {tag: "rust", page: "3", note: "hi"})
 echo serve("/nope", {})"#;
 
-const EXPECTED: &str = "/books/:id 7\nreject id\nreject id\nreject id\nreject id\n\
+const EXPECTED: &str = "/books/:id 7\nreject id\nreject id\nreject id\nreject id\nreject id\nreject id\n\
 /tags/:tag rust-lang 1 -\nreject tag\nreject page\n/tags/:tag rust 3 hi\nmiss";
 
 struct Project(PathBuf);

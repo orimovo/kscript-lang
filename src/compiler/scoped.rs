@@ -625,7 +625,9 @@ impl Compiler<'_, '_> {
         let mut args = vec![];
         self.scopes.push(HashMap::new());
         // The handler's own module and parameters, when the compiler can
-        // see its declaration. Unknown names fail later at the call.
+        // see a declared function. A local function value never takes
+        // typed parameters. Unknown names fail later at the call.
+        let mut parameterless = false;
         let signature = match &target.kind {
             E::Name(name) => {
                 if let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(name)) {
@@ -633,14 +635,12 @@ impl Compiler<'_, '_> {
                         return Err(err("KS_CALL", self.at, "Expected a handler function"));
                     }
                     let slot = b.slot;
-                    Some((
-                        self.module,
-                        self.local_lambda(slot)?.function.params.clone(),
-                    ))
+                    parameterless = self.local_lambda(slot)?.function.params.is_empty();
+                    None
                 } else {
                     self.cx.names[self.module]
                         .get(name.as_str())
-                        .map(|id| (self.module, self.cx.functions[id - 1].1.params.clone()))
+                        .map(|id| (self.module, &self.cx.functions[id - 1].1.params))
                 }
             }
             E::Property(alias, name, false, _) => match &alias.kind {
@@ -649,13 +649,13 @@ impl Compiler<'_, '_> {
                     .get(n)
                     .and_then(|owner| {
                         let id = self.cx.names[*owner].get(name.as_str())?;
-                        Some((*owner, self.cx.functions[id - 1].1.params.clone()))
+                        Some((*owner, &self.cx.functions[id - 1].1.params))
                     }),
                 _ => None,
             },
             _ => None,
         };
-        let parameterless = signature.as_ref().is_some_and(|(_, p)| p.is_empty());
+        parameterless |= signature.is_some_and(|(_, p)| p.is_empty());
         if !parameterless && self.exported(c.owner, "context") {
             let id = self.fixed_hook(c, "context", 1)?;
             self.emit(Op::Load(s.slot));
@@ -678,14 +678,14 @@ impl Compiler<'_, '_> {
             });
         }
         let mut rejects = vec![];
-        if let Some((owner, params)) = &signature
+        if let Some((owner, params)) = signature
             && params.len() > args.len()
             && self.exported(c.owner, "param")
         {
             self.handler_params(
                 c,
                 target,
-                *owner,
+                owner,
                 &params[args.len()..],
                 &mut args,
                 s,
