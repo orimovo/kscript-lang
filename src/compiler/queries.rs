@@ -1,0 +1,196 @@
+// F8: receiver-bound `Self` forms on `self` exports. A query library writes
+// `fn where(self: Query, match: Self): Query` and `column: Self.Field`; the
+// compiler binds `Self` to the block-declared model that started the chain.
+use super::*;
+
+/// A block-declared record interface and its `Field` enum.
+pub(super) type Model = (usize, usize);
+
+/// A parameter or result type written in terms of the receiver's model.
+pub(crate) fn self_form(ty: &str) -> bool {
+    matches!(ty.trim_end_matches('?'), "Self" | "Self[]" | "Self.Field")
+}
+
+impl Compiler<'_, '_> {
+    /// A declared type as the declaring library's own body sees it. Inside
+    /// the library a `Self` value is plain data: the fields as a map, a
+    /// field word as its name.
+    #[inline(never)]
+    pub(super) fn own_type(&self, ty: &str) -> String {
+        if !self_form(ty) {
+            return self.cx.resolve(self.module, ty);
+        }
+        let nullable = if ty.ends_with('?') { "?" } else { "" };
+        let base = match ty.trim_end_matches('?') {
+            "Self" => "map",
+            "Self.Field" => "string",
+            _ => "list",
+        };
+        format!("{base}{nullable}")
+    }
+
+    /// `let Book = orm Book(...) { ... }` whose block declared `interface
+    /// Book` and `enum Book.Field` in this module. Only a lowered declaration
+    /// carries member spans, so a hand-written pair never tags a value.
+    #[inline(never)]
+    pub(super) fn declared_model(&self, name: &str, value: &Expr) -> Option<Model> {
+        if self.function.is_some() || self.scopes.len() != 1 || !matches!(value.kind, E::Scope(..))
+        {
+            return None;
+        }
+        let record = self.cx.lookup(self.module, name)?;
+        let fields = self.cx.lookup(self.module, &format!("{name}.Field"))?;
+        let lowered = |id: usize| !self.cx.declarations[id].spans.is_empty();
+        (lowered(record) && !self.cx.program.rules[fields].variants.is_empty())
+            .then_some((record, fields))
+    }
+
+    /// A query keeps its model while a verb returns a type of the verb's own
+    /// library, such as `Query`. A record result such as `Self` ends it.
+    #[inline(never)]
+    pub(super) fn keeps_model(&self, owner: usize, result: &str) -> bool {
+        rule_id(result).is_some_and(|id| {
+            self.cx.type_ids[owner].values().any(|&v| v == id)
+                && self.cx.program.rules[id].variants.is_empty()
+        })
+    }
+
+    /// Resolve a declared type, substituting the receiver's model for `Self`.
+    #[inline(never)]
+    pub(super) fn bound_type(
+        &self,
+        owner: usize,
+        model: Option<Model>,
+        ty: &str,
+    ) -> Result<String> {
+        if !self_form(ty) {
+            return Ok(self.cx.resolve(owner, ty));
+        }
+        let Some((record, fields)) = model else {
+            return Err(err(
+                "KS_TYPE",
+                self.at,
+                "This method needs a receiver with a declared model",
+            ));
+        };
+        let nullable = if ty.ends_with('?') { "?" } else { "" };
+        Ok(match ty.trim_end_matches('?') {
+            "Self" => format!("#{record}{nullable}"),
+            "Self.Field" => format!("#{fields}{nullable}"),
+            // Typed lists of user types are unsupported (R9).
+            _ => "list".into(),
+        })
+    }
+
+    /// `.title` where a `Self.Field` is expected names the field. The
+    /// shorthand is read as a word and never compiled as a function.
+    #[inline(never)]
+    pub(super) fn field_word(&mut self, value: &Expr, expected: &str) -> Result<Option<String>> {
+        let E::Fn(f) = &value.kind else {
+            return Ok(None);
+        };
+        let [param] = f.params.as_slice() else {
+            return Ok(None);
+        };
+        let [
+            Stmt {
+                kind: S::Return(Some(body)),
+                ..
+            },
+        ] = f.body.as_slice()
+        else {
+            return Ok(None);
+        };
+        let E::Property(it, word, false, at) = &body.kind else {
+            return Ok(None);
+        };
+        if param.name != crate::syntax::IMPLICIT
+            || !matches!(&it.kind, E::Name(n) if n == crate::syntax::IMPLICIT)
+        {
+            return Ok(None);
+        }
+        let Some(id) = rule_id(expected) else {
+            return Ok(None);
+        };
+        if self.cx.program.rules[id]
+            .variants
+            .binary_search(word)
+            .is_err()
+        {
+            return Err(err(
+                "KS_ENUM",
+                (*at, at + word.len()),
+                "Unknown field of this model",
+            ));
+        }
+        let key = self.key(word);
+        self.emit(Op::String(key));
+        Ok(Some(format!("#{id}")))
+    }
+
+    /// At a labelled argument that names a model field, emit the run of
+    /// model fields that starts there as one map and return where it ends.
+    /// Each field is checked against its type; `null` means `IS NULL`.
+    #[inline(never)]
+    pub(super) fn field_run(
+        &mut self,
+        f: &Function,
+        (record, _): Model,
+        args: &[Arg],
+        index: usize,
+        done: bool,
+    ) -> Result<Option<usize>> {
+        let arg = &args[index];
+        let Some(label) = &arg.label else {
+            return Ok(None);
+        };
+        let param = |l: &String| f.params.iter().any(|p| p.name == *l);
+        let fields = &self.cx.program.rules[record].fields;
+        if param(label) {
+            if fields.contains_key(label.as_str()) {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    (arg.start, arg.end),
+                    "Field name is also a parameter",
+                ));
+            }
+            return Ok(None);
+        }
+        if done {
+            return Err(err(
+                "KS_ARGUMENT",
+                (arg.start, arg.end),
+                "Keep the model fields together",
+            ));
+        }
+        let end = args[index..]
+            .iter()
+            .position(|a| a.label.as_ref().is_none_or(param))
+            .map_or(args.len(), |n| index + n);
+        let run = &args[index..end];
+        if run.len() > 10000 {
+            return Err(err("KS_LIMIT", self.at, "Too many keys"));
+        }
+        for (i, arg) in run.iter().enumerate() {
+            let range = (arg.start, arg.end);
+            let label = arg.label.as_deref().unwrap_or_default();
+            if run[..i].iter().any(|a| a.label == arg.label) {
+                return Err(err("KS_DUPLICATE", range, "Duplicate field"));
+            }
+            let Some(kind) = self.cx.program.rules[record].fields.get(label).cloned() else {
+                return Err(err("KS_LABEL", range, "Unknown field of this model"));
+            };
+            let expected = if kind.ends_with('?') {
+                kind
+            } else {
+                format!("{kind}?")
+            };
+            let k = self.key(label);
+            self.emit(Op::String(k));
+            let actual = self.expr_for(&arg.value, &expected)?;
+            self.cast(&actual, &expected, Some(&arg.value))?;
+        }
+        self.emit(Op::Map(run.len()));
+        Ok(Some(end))
+    }
+}

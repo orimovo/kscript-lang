@@ -86,7 +86,7 @@ impl Compiler<'_, '_> {
         let f = self
             .function
             .ok_or_else(|| err("KS_RETURN", self.at, "Return outside a function"))?;
-        let expected = f.result.as_ref().map(|t| self.cx.resolve(self.module, t));
+        let expected = f.result.as_ref().map(|t| self.own_type(t));
         let actual = if let Some(e) = v {
             self.expr_for(e, expected.as_deref().unwrap_or("any"))?
         } else {
