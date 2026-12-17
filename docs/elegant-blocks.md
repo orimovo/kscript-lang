@@ -65,7 +65,7 @@ Every feature reuses an existing contract hook or adds one hook name. A hook is 
 | F5 | Lazy guards as function values | agreed dependency (row 2) + experiment | library after PR #4 | R2 |
 | F6 | Catchable typed boundary for input | experiment | compiler | R6 |
 | F7 | Block-declared types (`model Book { … }` declares `Book`) | experiment, prototyped | compiler | R4, R9 in part |
-| F8 | Field words and record-typed named arguments for queries | experiment, C + D + G decided, E next | compiler | R5 |
+| F8 | Field words and record-typed named arguments for queries | experiment, C + D + G prototyped, E next | compiler | R5 |
 | F9 | `fail` hook maps thrown types to a result | experiment, prototyped | compiler hook | `@abort` |
 | F10 | Laravel-style migration blocks | experiment, prototyped | library | raw lists |
 | F11 | Query SQL on hover | agreed (A), prototyped | editor | C# `QuerySql` |
@@ -297,6 +297,20 @@ With C, at run time the library receives ordinary data: a map of checked values,
 | Prototype evidence | Branch `feat/f8-on-f7`: `tests/queries.rs` (VM and standalone). An independent review executed nine cases. The six defects it found are fixed with regressions |
 | Depends on | F7 (`Book` and `Book.Field`) |
 
+**Prototyped (experiment)** for C, D and G, on top of F7 (PR after F7). E is next.
+
+| Aspect | Prototype |
+| --- | --- |
+| Library forms | `values: Self` collects the named arguments that are model fields into one map. There is no rest syntax, because `match` is a keyword and a collector needs no new grammar. `column: Self.Field` takes a field word. Results are `Self`, `Self?` or `Self[]`, which is `list` until R9. Only exports whose first parameter is `self` may use them. A default on a `Self` parameter is `KS_DEFAULT` |
+| Binding | `Self` binds to the model whose block value starts the chain. The model survives verbs that return an interface of the same library (`Query`) and `let q = …` bindings. Inside the library body, `Self` is `map` and `Self.Field` is `string` |
+| Values | Each field is checked against its declared type. `null` is always allowed for `IS NULL`. Lists (`IN`) are not supported yet |
+| Field words | `.id` or a bare `id`. A local binding wins over the bare word, and its type must then match the enum |
+| Diagnostics | A wrong value is `KS_TYPE` at the value. An unknown field is `KS_LABEL`. An unknown `.word` is `KS_ENUM`. Fields split by the verb's own parameters are `KS_ARGUMENT`. A receiver without a model rejects field labels with `KS_LABEL` |
+| Security | Values are always data. A column reaching the library is a member of the model's `Field` enum. The library never sees source code. Grants and locks are unchanged. Raw `sql.query` remains for reviewed statements. An independent review executed nine cases on the VM and standalone. Fixed with regressions: extra keys through an explicit `values:` (now `KS_ARGUMENT`), a stale model after `var` reassignment, a function-local block taking the top-level model's name, a field named like a verb parameter (`KS_ARGUMENT`), duplicate field labels (`KS_DUPLICATE`), a library type named `Self`. Known and kept: `Self` and `Self[]` results are unchecked data until R9, and a `Self` collector inside a choice group is `KS_MISSING`. Not run: fast build, Windows, the LSP path |
+| Size | Production musl CLI (`--release --no-default-features`, x86_64 musl, rust-lld). Main `0539c6b` (with F7): 1,999,176 bytes. With F8: 2,008,808 (F8 +9,632, `.text` about +7,800). The budget is 2,100,000 |
+| Evidence | [`tests/queries.rs`](../tests/queries.rs) runs valid chains on the VM and a standalone build, and checks the codes and spans above |
+| Gaps | A declared function cannot read the model value yet (`KS_NAME`). F7 owns the fix. Also missing: exported models, editor completion for `where(▏` and `.▏`, lists and comparisons, `kscript/orm` verbs and the `fullstack` port |
+
 ### F9 · `fail` hook
 
 **Prototyped (experiment).** The hook takes `err: map`, the value `catch as err` binds, because there is no `Failure` type.
@@ -377,7 +391,7 @@ export const sortBySql: string = 'ORDER BY {column} {descending?DESC}'
 | A | 5 · Applications | F1 lowering (prototyped), then F2 and F10 in libraries | — | Identical plans and locks. Ported `examples/run` and deploy examples |
 | B | 1 · Language | F3, F4, F9 hooks and a `kscript/routes` major bump | — | `notebook`, `browser-auth` and `fullstack` on routes blocks with identical HTTP fixtures on the VM and standalone |
 | C | 1 · Language | F5 lazy guards, F6 catchable boundary | PR #4 merged, its `KS_GRANT` limit resolved | Guard call counts, 422 paths, independent security review per [AGENTS.md](../AGENTS.md#security-review) |
-| D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter (option C) |
+| D | 1 · Language | F7 block-declared types, then the F8 prototype | B | Typed `model` in `kscript/orm`. F8 decision recorded in this chapter |
 | E | 5 · Applications | F11, F12, F13 | D | Editor tests for hover and completion offline |
 
 Every compiler phase updates [language](language.md), its tests (`tests/typed_blocks.rs`, `tests/contracts.rs`), `kscript describe` and the LSP before the library release. Each phase needs a paired catalogue pin, as SCRATCHPAD requires.
