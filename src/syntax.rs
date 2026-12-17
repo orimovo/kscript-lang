@@ -288,6 +288,7 @@ pub(crate) const LIMIT: usize = 48;
 
 /// F17: each child of a top-level `app { … }` block with its span, literal
 /// path and hidden import alias. The loader checks the listing itself.
+#[cfg(feature = "lsp")]
 pub(crate) fn app_listing(stmt: &Stmt) -> Option<Vec<(std::ops::Range<usize>, String, String)>> {
     let S::Expr(e) = &stmt.kind else { return None };
     let E::Scope(target, _, children) = &e.kind else {
