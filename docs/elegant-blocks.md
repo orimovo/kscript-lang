@@ -41,7 +41,7 @@ Counts come from `grep` over the three largest examples: [fullstack](https://git
 | # | Gap | Effect | Evidence |
 | --- | --- | --- | --- |
 | R1 | A selection block has one handler value type `V`. `kscript/routes` sets it to `string` | Real apps drop the routes block for `router.table`, an enum and `if ctx.name ==` ladders | 31 router calls and 28 name-branch lines across the three examples |
-| R2 | Function values cannot be stored or passed (row 2 of [contradictions](contradictions.md), PR #4 open) | Guards are eager `bool`s, so identity is resolved before routing and middleware cannot wrap a handler | `gate.signedIn(identity->isSignedIn())` |
+| R2 | Function values cannot be stored or passed (row 2 of contradictions, PR #4 open) | Guards are eager `bool`s, so identity is resolved before routing and middleware cannot wrap a handler | `gate.signedIn(identity->isSignedIn())` |
 | R3 | No binding from path parameters to typed handler parameters | `ctx.params["id"]` strings and `ctx->id()` helpers | `routes.Context.params: map` |
 | R4 | A block `field` contract takes a library enum for the type (`typeName: Kind`) | Models are maps of `orm.Field.*` and repeat the interface | [model example](../examples/blocks/model.kscript), `fullstack/books.kscript` |
 | R5 | No field words or named arguments typed by a declared record | Queries are raw SQL strings with positional `$1` | `sql.query(...)` |
@@ -486,7 +486,7 @@ environment staging(extends: production) {
 | | A · state-passing lowering (recommended) | B · function value | C · keep separate registrations |
 | --- | --- | --- | --- |
 | How | `link_builders` rewrites `deploy(to: docker(args))` to `let #to0:docker = state->…; #to0:docker->deploy(to: docker.destination(setup: #to0:docker, args))`. It applies only when `docker` is a direct import that declares the same `deploy` command. The provider adds one hook, `destination(setup: Setup, …): Plan` | `docker(image:)` returns `fn(Setup): Plan`. The `deploy` step calls it with `self` | Docker blocks gain `extends: local` to inherit a run setup. No run-side change |
-| Compiler | Small lowering in [`src/modules.rs`](../src/modules.rs) next to F1 | None, after [function values](contradictions.md) (PR #4) | Discovery reads `extends:` across providers |
+| Compiler | Small lowering in [`src/modules.rs`](../src/modules.rs) next to F1 | None, after function values (PR #4) | Discovery reads `extends:` across providers |
 | Libraries | `destination` hook in docker, fly, kubernetes, server and systemd | Same five, returning a function | Docker only |
 | Waits on | Nothing | PR #4 and its `KS_GRANT` limit (see F5). Typed function values across libraries | Nothing |
 | Equivalence | Same AST as hand-written `fn build` with `let`. Plans and lock registries match byte for byte, as in F1 | Plans match. A child whose parent was rendered needs its own `deploy` (already true) | Plans match. Not the target spelling |
