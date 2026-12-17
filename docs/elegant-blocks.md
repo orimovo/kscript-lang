@@ -121,7 +121,7 @@ environment mail(extends: local) {
 | Security | Unchanged. Inline images pass the same `checkImage` digest check. No new host effect |
 | Deferred | Per-provider options such as `postgres(database: ...)` need either a new step name or a typed `Provider` value. Revisit after R9 (arrays of user types) |
 | Evidence | [kscript-libraries#3](https://github.com/orimovo/kscript-libraries/pull/3). `libraries/kscript-run/tests/plans.py` adds equivalence assertions and 7 invalid cases. They pass on the VM and standalone with the CI-pinned compiler and this branch. An independent review found nothing blocking |
-| Next | Move this repository's catalogue pin to `kscript/run` 0.4.0, then switch [the managed example](../examples/run/managed/environments.kscript) to `provide(mailpit, image: ...)` |
+| Adopted | The catalogue pin includes `kscript/run` 0.4.0. [The managed example](../examples/run/managed/environments.kscript) uses `provide(mailpit, image: ...)` |
 
 ### F3 · Handler results by static type
 
