@@ -26,6 +26,8 @@ import shutil
 import sys
 import zipfile
 
+import docs_translate
+
 OPAQUE = {"script", "style", "pre", "code", "kbd", "samp", "var", "svg", "math", "template", "textarea", "noscript"}
 INLINE = {"a", "abbr", "b", "bdi", "bdo", "br", "cite", "code", "data", "del", "dfn", "em", "i", "img", "ins", "kbd",
           "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr"}
@@ -278,13 +280,28 @@ def load_locales(folder, lang):
     return found
 
 
+def tag_signature(html):
+    return sorted(ANY_TAG.findall(html))
+
+
+def safe(kind, source, value):
+    """A stored translation is inserted only if it keeps the source's markup and code, and adds nothing.
+    Files can come from an earlier run, so they are checked again here."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    words = ANY_TAG.sub("", value)
+    if kind == "html":
+        return tag_signature(value) == tag_signature(source) and "<" not in words
+    return not re.search(r"[<>]", value) and not docs_translate.UNSAFE.search(value) or value == source
+
+
 def translate_tree(root, out, lang, have, missing):
-    shutil.copytree(root, out, ignore=shutil.ignore_patterns(*[p.name for p in Path(root).iterdir() if VERSION_DIR.match(p.name)]), symlinks=False)
+    shutil.copytree(root, out, ignore=shutil.ignore_patterns(*[p.name for p in Path(root).iterdir() if VERSION_DIR.match(p.name)]), symlinks=True)
     for path, relative in current_pages(root):
         tree = parse(path.read_text(encoding="utf-8"))
         for unit in reversed(units(tree)):
             k = key(lang, unit.kind, unit.source)
-            if k in have:
+            if k in have and safe(unit.kind, unit.source, have[k]):
                 unit.set(have[k])
             else:
                 missing.add(k)
@@ -301,7 +318,7 @@ def translate_tree(root, out, lang, have, missing):
             for name in SEARCH_FIELDS if isinstance(entry, dict) else ():
                 if isinstance(entry.get(name), str) and has_words(entry[name]):
                     k = key(lang, "text", entry[name])
-                    if k in have:
+                    if k in have and safe("text", entry[name], have[k]):
                         entry[name] = have[k]
                     else:
                         missing.add(k)
@@ -334,7 +351,7 @@ def apply_command(args):
     return 0
 
 
-SAFE_NAME = re.compile(r"^(?:[A-Za-z0-9-]{2,12}/[a-z0-9-]{1,80}\.json|denylist\.json|state\.json)$")
+SAFE_NAME = re.compile(r"(?:[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?/[a-z0-9-]{1,80}\.json|denylist\.json|state\.json)")
 MAX_UNZIPPED = 64 * 1024 * 1024
 
 
@@ -347,7 +364,7 @@ def unzip_command(args):
             if info.is_dir():
                 continue
             total += info.file_size
-            if not SAFE_NAME.match(info.filename) or total > MAX_UNZIPPED or (info.external_attr >> 16) & 0o170000 == 0o120000:
+            if not SAFE_NAME.fullmatch(info.filename) or (out / info.filename).exists() or total > MAX_UNZIPPED or (info.external_attr >> 16) & 0o170000 == 0o120000:
                 print(json.dumps({"diagnostics": [{"code": "KS_PIECES_ARCHIVE"}], "schemaVersion": 1}), file=sys.stderr)
                 return 2
         for info in archive.infolist():

@@ -149,6 +149,39 @@ class Apply(Tree):
         self.assertEqual(dp.serialize(dp.parse(page)), page)
 
 
+class Poisoned(Tree):
+    """Locale files can come from an earlier run, so apply checks each value again."""
+
+    def test_injected_markup_and_attribute_breakouts_are_ignored_and_counted_missing(self):
+        paragraph = [s for (k, s) in dp.collect(self.docs) if s.startswith("Run <code>")][0]
+        evil = {
+            dp.key("fr", "html", paragraph): '<img src=x onerror=alert(1)><script>fetch("//evil/")</script>',
+            dp.key("fr", "html", "Install KScript"): "Installer <b>KScript</b>",
+            dp.key("fr", "text", "Open the menu"): 'x" onmouseover="alert(1)" data-x="',
+            dp.key("fr", "text", "Learn the language"): "Apprendre <script>x</script>",
+            dp.key("fr", "text", "Guide"): "javascript:alert(1)",
+            dp.key("fr", "html", "First item"): "Premier élément",
+        }
+        tr.write_locale(self.root / "locales", "fr", "shared", evil)
+        out = self.root / "out"
+        report = self.root / "m.json"
+        self.assertEqual(dp.main(["apply", str(self.docs), "--locales", str(self.root / "locales"), "--langs", "fr", "--output", str(out), "--report", str(report)]), 0)
+        page = (out / "fr/guide/errors/index.html").read_text(encoding="utf-8")
+        for bad in ("onerror", "<script>fetch", "onmouseover", "<b>KScript</b>", "Apprendre <script>"):
+            self.assertNotIn(bad, page)
+        self.assertIn("Premier élément", page)
+        missing = json.loads(report.read_text())["fr"]
+        self.assertIn(dp.key("fr", "html", paragraph), missing)
+        self.assertIn(dp.key("fr", "text", "Open the menu"), missing)
+        self.assertNotIn(dp.key("fr", "html", "First item"), missing)
+        search = json.loads((out / "fr/assets/search.json").read_text(encoding="utf-8"))
+        self.assertEqual(search[0]["label"], "Guide")
+
+    def test_an_apostrophe_is_fine_in_a_translated_attribute(self):
+        self.assertTrue(dp.safe("text", "Open the menu", "Ouvrir l'menu"))
+        self.assertFalse(dp.safe("text", "Open the menu", 'a"b'))
+
+
 class Release(Tree):
     def test_unzip_restores_only_expected_json_and_refuses_anything_else(self):
         import zipfile
@@ -158,11 +191,14 @@ class Release(Tree):
             z.writestr("denylist.json", "{}")
         self.assertEqual(dp.main(["unzip", str(good), str(self.root / "L")]), 0)
         self.assertTrue((self.root / "L/fr/guide.json").is_file())
-        for name in ("../x.json", "/etc/x.json", "fr/../../x.json", "fr/a.txt", "a/b/c.json", "run.sh"):
+        # Never over an existing file: the reviewed seed wins.
+        self.assertEqual(dp.main(["unzip", str(good), str(self.root / "L")]), 2)
+        for name in ("../x.json", "/etc/x.json", "fr/../../x.json", "fr/a.txt", "a/b/c.json", "run.sh", "fr/a.json\n", "../../fr/a.json", "fr/guide.json"):
             bad = self.root / "bad.zip"
             with zipfile.ZipFile(bad, "w") as z:
                 z.writestr(name, "x")
-            self.assertEqual(dp.main(["unzip", str(bad), str(self.root / "M")]), 2, name)
+            rc = dp.main(["unzip", str(bad), str(self.root / "M" if name != "fr/guide.json" else self.root / "L")])
+            self.assertEqual(rc, 2, name)
         self.assertFalse((self.root / "M").exists())
 
     def test_the_summary_lists_missing_counts_and_samples_without_failing(self):
@@ -198,6 +234,8 @@ class Release(Tree):
         self.assertNotIn("pull_request", job)
         self.assertIn("contents: read", job)
         self.assertNotIn("write", job.split("steps:")[0])
+        self.assertIn("expired == false", job)
+        self.assertIn('"$event" = push', job)
         self.assertEqual(text.count("secrets.OPENAI_API_KEY"), 1)
         triggers = text[:text.index("jobs:")]
         self.assertNotIn("pull_request_target", triggers)

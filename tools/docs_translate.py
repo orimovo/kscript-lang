@@ -158,7 +158,7 @@ def placeholders(text):
 
 
 TOKEN = re.compile(r"<(/?)(c?)(\d+)(/?)>")
-UNSAFE = re.compile(r"[\"'`\\\x00-\x08\x0b-\x1f\x7f\uff1c\uff1e\u2028\u2029]|javascript:|data:", re.I)
+UNSAFE = re.compile(r"[\"`\\\x00-\x08\x0b-\x1f\x7f\uff1c\uff1e\u2028\u2029]|javascript:|data:", re.I)
 
 
 def balanced(translation):
@@ -524,6 +524,8 @@ def run(args, provider, environ, out=sys.stdout):
             manifest[custom] = {"lang": lang, "items": [list(x) for x in items]}
             lines.append(request_line(custom, lang, items))
         existing = state["batches"].get(str(round_number))
+        if existing and not (isinstance(existing.get("id"), str) and re.fullmatch(r"batch_[A-Za-z0-9]{8,64}", existing["id"])):
+            existing = None
         if existing and existing["manifest"] == manifest:
             batch = existing["id"]  # A rerun waits for the batch it already paid for.
         else:

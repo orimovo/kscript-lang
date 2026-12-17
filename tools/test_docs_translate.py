@@ -28,7 +28,7 @@ class Fake:
 
     def submit(self, lines):
         self.submitted.append(lines)
-        name = f"batch_{len(self.submitted)}"
+        name = f"batch_{len(self.submitted):08d}"
         self.batches[name] = lines
         return name
 
@@ -41,7 +41,7 @@ class Fake:
             body = line["body"]
             user = json.loads(body["input"][1]["content"])
             lang = [k for k, v in tr.LANGUAGES.items() if v == user["language"]][0]
-            rows = [{"id": i["id"], "text": self.answer(lang, i["id"], i["text"])} for i in user["items"] if not (batch == "batch_1" and i["id"] in self.drop)]
+            rows = [{"id": i["id"], "text": self.answer(lang, i["id"], i["text"])} for i in user["items"] if not (batch.endswith("00000001") and i["id"] in self.drop)]
             out[line["custom_id"]] = json.dumps({"translations": rows})
         return out
 
@@ -254,7 +254,7 @@ class Hardening(Base):
     def test_text_pieces_refuse_quotes_markup_and_script_urls_and_huge_output(self):
         src = "Show the name of the user here"
         self.assertTrue(self.accepts("text", src, "zzShow zzthe zzname"))
-        for bad in ('x" onmouseover="y', "x'y", "x`y", "x\\y", "x\x00y", "javascript:alert", "\uff1cscript\uff1e", "a<b", "x" * 5000):
+        for bad in ('x" onmouseover="y', "x`y", "x\\y", "x\x00y", "javascript:alert", "\uff1cscript\uff1e", "a<b", "x" * 5000):
             self.assertFalse(self.accepts("text", src, bad), repr(bad[:12]))
 
     def test_literal_placeholder_text_in_the_source_is_never_sent(self):

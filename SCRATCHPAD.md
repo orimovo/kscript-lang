@@ -271,3 +271,6 @@ Independent review of `src/command_env.rs` and `execute`. Static plus a scratch 
 | F6 file written before later checks | Low | Open, removed by Drop. Final newline documented |
 | F7 no literal marker | Low | Documented |
 | F8 `required` and marker overlap | Info | Refused with `KS_GRANT` |
+
+## 17 December · docs translate job + pieces (`.github/workflows/docs.yml`, `tools/docs_pieces.py`), independent review done
+F1 (High) artifact name poisoning from a PR run: fixed, the seed comes only from an unexpired artifact of a tag push in this repository. F2 (High) `apply` inserted stored translations unchecked: fixed, each value must keep the source's tags and code and add none, else English and counted missing. F4 batch id from state validated, F6 unzip uses fullmatch, never overwrites, F8 symlinks kept as links. F3 open (needs the owner): `OPENAI_API_KEY` is an org secret, so a collaborator with write access could add a workflow on a branch that reads it. Move it to an Environment limited to `v*` tags with required reviewers. F5 and F7 are availability only.
