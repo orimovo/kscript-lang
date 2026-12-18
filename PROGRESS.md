@@ -2,6 +2,8 @@
 
 **18 December · static files (experiment, unreleased, `host` builds).** `serve --public DIR` and `http.serveFile(request)` in `kscript/http` 0.3.0-rc.2 serve binary files with a closed MIME list, `ETag`, 304, HEAD and immutable caching for a matching `?v`. New host calls `hostFileInfo` and `hostSendFile` belong to that adapter only. Check: `cargo test --all-features public_file` and, in kscript-libraries, `python3 -B tests/static_files.py KSCRIPT` (VM and standalone; `--public DIR` also compares a real folder). Open: a sealed asset URL type for views, Windows and Linux runtime checks.
 
+**18 December · view checker end-tag escapes (security fix, unreleased, `host` builds).** A slot written after `</textarea` or `</title` could close the element, so a later `href` slot was checked as text and a `javascript:` link got through. `xmp`, `iframe`, `noembed`, `noframes` and `noscript` are now raw text, `plaintext` and quotes in end tags are refused, and inside `svg`, `math` or `select` raw text elements hold no `<`. Check: `cargo test --locked --features host --bin kscript views`.
+
 **18 December · shared state across requests (libraries, unreleased).** New `kscript/shared` 0.1.0-rc.1 gives a bounded cache, leased locks with fenced writes and atomic fixed-window limits to every worker on a host, through a `shared` SQLite store in `kscript-services`. No compiler or runtime change. Checked on macOS arm64: `cargo test --locked --release --manifest-path services/Cargo.toml` and `python3 -B tests/shared_state.py KSCRIPT SERVICES` in kscript-libraries (4 workers, two server processes, VM and standalone). Open: not run on Linux or Windows locally, latency not measured, no multi-host backend, and the 5 second request deadline caps lock waits.
 
 **18 December · JSON and base64url built-ins (experiment, unreleased, `host` builds).** `parseJson`, `toJson`, `toBase64Url` and `fromBase64Url` live in [src/codec.rs](src/codec.rs), std only so standalone programs compile it, and only programs that call them carry it. The production CLI keeps the signatures and returns `KS_METHOD`. Check: `cargo test --features host --test codec`. Not done: independent review, JSON request bodies in `kscript/routes`, a parse benchmark.
@@ -72,6 +74,8 @@ Current state first, then dated entries from the last few days. Older entries li
 Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/status.md). Known failures on a clean main: three `tests/commands.rs` tests with a stale local catalogue, `test_pr_profile` on macOS.
 
 ## Recent changes
+
+**18 December · default installs failed with 0.6.0 (fix).** `install.sh` and `install.ps1` took the libraries from GitHub's `latest` release, which stayed at `catalog/15.1` because later releases are prereleases, so `--verify-libraries` failed with `KS_CATALOG_INCOMPATIBLE`. They now install the catalogue pinned at release (`cut_release.py` copies `catalogue.json`) and check its SHA-256. `--libraries-tag` still overrides. Checked on macOS: `tests/installer/smoke.py`, `test_cut_release.py`. Windows runs on CI.
 
 **18 December · listen addresses (unreleased, `host` builds).** `--listen-public` also accepts `0.0.0.0` and `NAME:PORT` (a Docker network alias), resolved once at startup to exactly one address of this machine. `--listen` stays loopback-only. Checked on macOS: system unit tests, `cli`, `help`, `service_workers`, clippy. Docker and Linux untested.
 
