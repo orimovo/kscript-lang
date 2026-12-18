@@ -31,6 +31,18 @@ Evidence, remaining checks and next owner
 | The persistent listener needs a fresh per-request budget after a disconnected client | Static | Exercise with `tests/web.py` |
 | Windows link counts and Linux/Windows CI for the grant and editor reviews | Not run | Verify on CI |
 
+**18 December · first-batch security review (clock/env grants, listen by name, HMAC).** Branches `feat/clock-env-grants`, `feat/listen-by-name`, kscript-libraries `feat/crypto-hmac`. An independent review found no critical, high or medium findings. Owner: Outcoded gap coordinator.
+
+| Open finding | Severity | Next check |
+| --- | --- | --- |
+| Standalone binaries print no plain-HTTP warning for `--listen-public` | Low | Warn from the built program and test it |
+| `--listen-public NAME:PORT` lets DNS choose which local interface is bound | Low | Decide whether to require an address or document the trust in the resolver |
+| A manifest allows 16 `env:` names per dependency but a run allows 16 `--read-env` in total | Low | Align the limits or name the total in the diagnostic |
+| `hmacSha256` accepts a 1-byte key | Low | Decide on a minimum key length |
+| The crypto README overstates `CryptoService` for oversize input | Info | Check the actual code raised and fix the README |
+| The `kscript serve` help line for `--listen-public` usage still leads with `IPV4:PORT` | Info | Show all three forms |
+| The HMAC key is not zeroized | Info | Consider `zeroize` |
+
 **17 December · F21 value rules (owner: F21 session, `feat/value-rules-0e3f92`).** Touches `refinement()` in `src/syntax.rs`, the typed block property parse (`Username(unique)` flags ride in `Child.modifiers`), `field_type` in `src/compiler/scoped.rs`, `Rule.fold` in `src/refinement.rs`, the image format (one more `u32` per rule: image bytes change) and `src/editor.rs` rule completion. F20 should avoid those. Open: rule data for `CHECK` needs about 1,920 bytes and is 808 over the 2,100,000 budget; a decision is with the parent. Size now 2,098,888. Owner: F21 session.
 
 **17 December · F19 docs and attributes (owner: F19 session, `feat/doc-attributes-e53357`).** For F18: `crate::doc::describe(graph)` and `metadata_of` give per-symbol `docs`, `examples[{title, code}]`, `deprecated{use}`, `see`, `category`, `experimental`, `internal`, `throws`, `parameters[{name, docs}]`, `members`. It is compiled for `lsp` and `testing`. F18's `comment()` can call it instead of `lsp::doc_comment`. For F17: only `src/syntax.rs` (parser) changed in production code, not `src/compiler/*`. Size +2,400 bytes. Open: block-child and shared-name deprecation use sites. Run `cargo test --all-features --test doc_attributes`. Independent review (17 December, static + executed): fixed with regressions in `src/doc.rs` tests and `tests/doc_attributes.rs`: quadratic hover in the LSP (docs now indexed once per document, exact-start lookup, so locals no longer inherit docs), `doc` slicing a contract part with the entry's text (now `Module::own_statements`), a non-parsing example file passing silently, uncapped parameter docs. Open, documented: `kscript test DIR` runs `@example` in any `.kscript` under DIR, including vendored packages, with the authority of a sibling `.test.kscript` (no extra grants, same lock and pin checks); `@name` inside a function body is the older handle expression and is not checked; attributes past the 150,000-token budget are not read.
