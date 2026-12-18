@@ -117,6 +117,7 @@ impl Input {
                     .into_iter()
                     .collect(),
                 name: r.text()?.to_owned(),
+                hidden: r.bool()?,
             })
         })?;
         // A mapping flag needs a string base and normalised rule values.

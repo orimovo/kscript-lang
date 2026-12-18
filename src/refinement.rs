@@ -37,6 +37,8 @@ pub struct Rule {
     pub optional: BTreeSet<String>,
     /// The declared name, reported as `expected` by a catchable boundary.
     pub name: String,
+    /// `hidden: true`: every checked value of this type is covered.
+    pub hidden: bool,
 }
 
 /// Mapping flags in fixed order: trim, then lower or upper.
@@ -67,6 +69,15 @@ impl Rule {
     // A field or list element of a declared kind: a rule, a list of one, or
     // a built-in type.
     fn kind(kind: &str, raw: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+        // A field keeps the mark its value arrived with: no declaration
+        // uncovers it.
+        let (kind, cover) = match kind.strip_prefix("hidden ") {
+            Some(inner) => (inner, true),
+            None => (kind, matches!(raw, Val::Hidden(_)) && kind != "any"),
+        };
+        if cover {
+            return Self::kind(kind, raw.reveal(), rules, depth).map(Val::hide);
+        }
         if let Some(id) = rule_id(kind) {
             return rules[id].validate(raw, rules, depth + 1);
         }
@@ -95,6 +106,13 @@ impl Rule {
     }
 
     fn validate(&self, input: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+        if self.hidden {
+            return self.shape(input.reveal(), rules, depth).map(Val::hide);
+        }
+        self.shape(input, rules, depth)
+    }
+
+    fn shape(&self, input: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
         // A list of a declared type is a rule of its own: its one field names
         // the element type.
         if self.base == "list" {
@@ -200,6 +218,9 @@ pub fn locate(input: Val, ty: &str, rules: &[Rule]) -> (String, String) {
 }
 
 fn name(ty: &str, rules: &[Rule]) -> String {
+    if let Some(item) = ty.strip_prefix("hidden ") {
+        return format!("hidden {}", name(item, rules));
+    }
     if let Some(item) = ty.strip_suffix('?') {
         return format!("{}?", name(item, rules));
     }
@@ -223,6 +244,10 @@ fn fault(
     if ty.ends_with('?') && matches!(input, Val::Null) {
         return None;
     }
+    let (ty, input) = match ty.strip_prefix("hidden ") {
+        Some(inner) => (inner, input.reveal()),
+        None => (ty, input),
+    };
     let Some(rule) = rule_id(ty).map(|id| &rules[id]) else {
         return input.coerce(ty).err().map(|_| ty.to_owned());
     };

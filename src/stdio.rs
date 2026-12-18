@@ -58,10 +58,22 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
             Val::Bool(b) => Value::Bool(*b),
             Val::Int(i) => Value::from(*i),
             Val::Float(f) => Value::Number(serde_json::Number::from_f64(*f).ok_or("KS_OVERFLOW")?),
-            Val::List(items) => Value::Array(items.iter().map(encode).collect::<Result<_, _>>()?),
+            // As the built-in `toJson`: a hidden entry is left out and a
+            // hidden element is `null`.
+            Val::List(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|v| match v {
+                        Val::Hidden(_) => Ok(Value::Null),
+                        v => encode(v),
+                    })
+                    .collect::<Result<_, _>>()?,
+            ),
+            Val::Hidden(_) => return Err("KS_HIDDEN".into()),
             Val::Map(items) => Value::Object(
                 items
                     .iter()
+                    .filter(|(_, v)| !matches!(v, Val::Hidden(_)))
                     .map(|(k, v)| Ok((k.clone(), encode(v)?)))
                     .collect::<Result<_, String>>()?,
             ),
@@ -78,7 +90,7 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
         })
     }
     // Validate depth, item count and aggregate size before expanding shared subtrees.
-    value.checked_text()?;
+    value.check_text_limits()?;
     encode(value)
 }
 

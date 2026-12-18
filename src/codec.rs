@@ -32,6 +32,70 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("filePath", "toJson", 0, "string"),
 ];
 
+/// JSON for one output with hidden values included: all of them, or those of
+/// the fields `args` names.
+pub fn shown(value: &Val, args: &[Val]) -> Result<Val, String> {
+    let mut out = String::new();
+    match args {
+        [Val::List(names)] => selected(value, names, &mut out, 0)?,
+        _ => encode(value, &mut out, 0, true)?,
+    }
+    Ok(Val::Str(out.into()))
+}
+
+// The named fields of a record, or of each record in a list. Anything hidden
+// below them stays out.
+fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Result<(), String> {
+    match value {
+        Val::List(items) if depth == 0 => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                match item {
+                    Val::Hidden(_) => out.push_str("null"),
+                    item => selected(item, names, out, depth + 1)?,
+                }
+            }
+            out.push(']');
+        }
+        Val::Map(items) => {
+            let named = |key: &str| {
+                names
+                    .iter()
+                    .any(|n| matches!(n, Val::Str(n) if &**n == key))
+            };
+            out.push('{');
+            let written = items
+                .iter()
+                .filter(|(k, v)| named(k) || !matches!(v, Val::Hidden(_)));
+            for (i, (key, item)) in written.enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                quote(key, out);
+                out.push(':');
+                // A named field is uncovered, and only that one level.
+                let item = match item {
+                    Val::Hidden(inner) => inner,
+                    item => item,
+                };
+                encode(item, out, depth + 1, false)?;
+                if out.len() > MAX_BYTES {
+                    return Err("KS_VALUE_LIMIT".into());
+                }
+            }
+            out.push('}');
+        }
+        other => encode(other, out, depth, false)?,
+    }
+    if out.len() > MAX_BYTES {
+        return Err("KS_VALUE_LIMIT".into());
+    }
+    Ok(())
+}
+
 /// Reached for any method the runtime's own table does not have.
 pub fn method(value: &Val, name: &str, arity: usize) -> Result<Val, String> {
     if !METHODS
@@ -43,7 +107,7 @@ pub fn method(value: &Val, name: &str, arity: usize) -> Result<Val, String> {
     match (name, value) {
         ("toJson", _) => {
             let mut out = String::new();
-            encode(value, &mut out, 0)?;
+            encode(value, &mut out, 0, false)?;
             Ok(Val::Str(out.into()))
         }
         // Every malformed or over-limit input is one catchable code, so hostile
@@ -93,7 +157,9 @@ fn from_base64(text: &[u8]) -> Option<Vec<u8>> {
     (bits & ((1 << held) - 1) == 0).then_some(out)
 }
 
-fn encode(value: &Val, out: &mut String, depth: usize) -> Result<(), String> {
+// Without `shown`, a hidden map entry is left out and a hidden list element is
+// `null`. A hidden value on its own has no JSON.
+fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err("KS_VALUE_LIMIT".into());
     }
@@ -109,22 +175,30 @@ fn encode(value: &Val, out: &mut String, depth: usize) -> Result<(), String> {
                 if i > 0 {
                     out.push(',');
                 }
-                encode(item, out, depth + 1)?;
+                match item {
+                    Val::Hidden(_) if !shown => out.push_str("null"),
+                    _ => encode(item, out, depth + 1, shown)?,
+                }
             }
             out.push(']');
         }
         Val::Map(items) => {
             out.push('{');
-            for (i, (key, item)) in items.iter().enumerate() {
+            let written = items
+                .iter()
+                .filter(|(_, v)| shown || !matches!(v, Val::Hidden(_)));
+            for (i, (key, item)) in written.enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
                 quote(key, out);
                 out.push(':');
-                encode(item, out, depth + 1)?;
+                encode(item, out, depth + 1, shown)?;
             }
             out.push('}');
         }
+        Val::Hidden(v) if shown => encode(v, out, depth + 1, shown)?,
+        Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         // A function has no data form.
         Val::Function(_) => return Err("KS_TYPE".into()),
         _ => quote(&value.checked_text()?, out),
