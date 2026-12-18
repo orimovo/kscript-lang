@@ -191,6 +191,15 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("money", "toString", 0, "string"),
     ("duration", "toString", 0, "string"),
     ("filePath", "toString", 0, "string"),
+    ("string", "parseJson", 0, "any"),
+    ("string", "toBase64Url", 0, "string"),
+    ("string", "fromBase64Url", 0, "string?"),
+    ("string", "toJson", 0, "string"),
+    ("int", "toJson", 0, "string"),
+    ("float", "toJson", 0, "string"),
+    ("bool", "toJson", 0, "string"),
+    ("list", "toJson", 0, "string"),
+    ("map", "toJson", 0, "string"),
 ];
 
 // Index the signature catalogue at compile time. A collision costs another
@@ -466,7 +475,7 @@ const LIMIT: &str = "KS_VALUE_LIMIT";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
 pub(crate) const MAX_BYTES: usize = 1 << 20;
-const MAX_ITEMS: usize = 10000;
+pub(crate) const MAX_ITEMS: usize = 10000;
 const UNITS: &[(&str, i64)] = &[
     ("w", 604800000),
     ("d", 86400000),
@@ -1248,6 +1257,9 @@ impl Val {
             return Err("KS_METHOD".into());
         }
         match (self, name, args) {
+            (v, "parseJson" | "toJson" | "toBase64Url" | "fromBase64Url", _) => {
+                crate::codec::method(&v, name)
+            }
             (Uuid(s), "toString", _) => Ok(Str(s)),
             (v, "toString", _) => Ok(Str(v.checked_text()?.into())),
             (Int(n), "abs", _) => Ok(Int(n.checked_abs().ok_or(OVERFLOW)?)),

@@ -143,6 +143,22 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
+    let codec = r#"pub fn method(_: &crate::values::Val, _: &str) -> Result<crate::values::Val, String> {
+                Err("KS_METHOD".into())
+            }"#;
+    // JSON and base64url ship only with programs that call them.
+    #[cfg(feature = "host")]
+    let codec = if program.bodies.iter().flat_map(|b| &b.ops).any(|op| {
+        matches!(*op, Op::Method(k, _) if matches!(
+            program.strings[k].as_ref(),
+            "parseJson" | "toJson" | "toBase64Url" | "fromBase64Url"
+        ))
+    }) {
+        runtime_source(include_str!("codec.rs"))
+    } else {
+        codec
+    };
+    writeln!(source, "pub mod codec {{\n{codec}\n}}").unwrap();
     #[cfg(not(feature = "host"))]
     let setup = "";
     #[cfg(feature = "host")]
