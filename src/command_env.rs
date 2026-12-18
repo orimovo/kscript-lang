@@ -1,12 +1,12 @@
 //! Named environment values in a command plan.
 //!
 //! A plan is pure: it holds only the markers `${env:NAME}`, `${file:NAME}`,
-//! `${host:NAME}` and `${dir:NAME}`.
+//! `${host:NAME}` and `${folder:NAME}`.
 //! `kscript deploy --exec` replaces them just before the process starts, and
 //! only for names the caller granted with `--pass-env`. `env` puts the value
 //! into one argument or into the JSON input. `file` writes it to a private
 //! file and puts that file's path there, for a key that a program reads from
-//! disk. `host` and `dir` are `env` with a checked shape, for a value that a
+//! disk. `host` and `folder` are `env` with a checked shape, for a value that a
 //! program parses itself: a DNS name or IPv4 address, and an absolute folder.
 //! A missing value stops the command before it starts. Values never
 //! reach plan output, errors or the child's environment.
@@ -14,7 +14,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MAX_VALUE: usize = 16 * 1024;
 const MAX_NAMES: usize = 16;
@@ -25,7 +25,7 @@ pub(crate) enum Kind {
     Env,
     File,
     Host,
-    Dir,
+    Folder,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -49,8 +49,8 @@ fn scan(text: &str) -> Option<Vec<(usize, usize, Kind, &str)>> {
             (Kind::File, t)
         } else if let Some(t) = rest.strip_prefix("host:") {
             (Kind::Host, t)
-        } else if let Some(t) = rest.strip_prefix("dir:") {
-            (Kind::Dir, t)
+        } else if let Some(t) = rest.strip_prefix("folder:") {
+            (Kind::Folder, t)
         } else {
             at = start + 2;
             continue;
@@ -77,12 +77,60 @@ pub(crate) fn names(request: &Value) -> Option<BTreeMap<String, BTreeSet<Kind>>>
         .map(Value::as_str)
         .collect::<Option<_>>()?;
     texts.push(request["input"].as_str()?);
+    texts.extend(required_templates(request)?);
     for text in texts {
         for (_, _, kind, name) in scan(text)? {
             out.entry(name.to_owned()).or_default().insert(kind);
         }
     }
     (out.len() <= MAX_NAMES).then_some(out)
+}
+
+/// The plan's optional `files` list, or None when it is not a list of strings.
+fn required_templates(request: &Value) -> Option<Vec<&str>> {
+    match &request["files"] {
+        Value::Null => Some(Vec::new()),
+        files => files.as_array()?.iter().map(Value::as_str).collect(),
+    }
+}
+
+/// Checks that each of the plan's `files` is a regular file with content, not a
+/// link or a folder, before the program starts. A program that deletes, such as
+/// an upload, can then refuse an incomplete build.
+pub(crate) fn required_files(
+    request: &Value,
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Result<(), &'static str> {
+    for template in required_templates(request).ok_or("KS_GRANT")? {
+        let mut path = String::new();
+        let mut at = 0;
+        for (start, stop, kind, name) in scan(template).ok_or("KS_GRANT")? {
+            // A private file has no place in a path to check.
+            if kind == Kind::File {
+                return Err("KS_GRANT");
+            }
+            let value = lookup(name)
+                .filter(|v| !v.is_empty())
+                .ok_or("KS_ENV_MISSING")?
+                .into_string()
+                .map_err(|_| "KS_GRANT")?;
+            if !value_ok(&value, kind) {
+                return Err("KS_GRANT");
+            }
+            path.push_str(&template[at..start]);
+            path.push_str(&value);
+            at = stop;
+        }
+        path.push_str(&template[at..]);
+        if !Path::new(&path).is_absolute() {
+            return Err("KS_GRANT");
+        }
+        let meta = fs::symlink_metadata(&path).map_err(|_| "KS_IO")?;
+        if !meta.is_file() || meta.len() == 0 {
+            return Err("KS_IO");
+        }
+    }
+    Ok(())
 }
 
 /// True when the plan's `values` list names exactly the names it uses, once.
@@ -211,7 +259,7 @@ fn value_ok(value: &str, kind: Kind) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
         }
-        Kind::Dir => value.strip_prefix('/').is_some_and(|rest| {
+        Kind::Folder => value.strip_prefix('/').is_some_and(|rest| {
             !value.chars().any(char::is_control)
                 && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
         }),
@@ -253,7 +301,7 @@ pub(crate) fn expand(
         for (start, stop, kind, name) in scan(text).ok_or("KS_GRANT")? {
             out.push_str(&text[at..start]);
             let piece = match kind {
-                Kind::Env | Kind::Host | Kind::Dir => values[name].clone(),
+                Kind::Env | Kind::Host | Kind::Folder => values[name].clone(),
                 Kind::File => files.paths[name].to_str().ok_or("KS_GRANT")?.to_owned(),
             };
             if json {
@@ -388,21 +436,65 @@ mod tests {
             ("host", "2001:db8::1", false),
             ("host", "a b", false),
             ("host", ".example", false),
-            ("dir", "/home/runner/work/site", true),
-            ("dir", "/tmp/a b", true),
-            ("dir", "/", false),
-            ("dir", "..", false),
-            ("dir", "relative/path", false),
-            ("dir", "/a/../b", false),
-            ("dir", "/a/./b", false),
-            ("dir", "/a//b", false),
-            ("dir", "/a/", false),
-            ("dir", "/a\nb", false),
+            ("folder", "/home/runner/work/site", true),
+            ("folder", "/tmp/a b", true),
+            ("folder", "/", false),
+            ("folder", "..", false),
+            ("folder", "relative/path", false),
+            ("folder", "/a/../b", false),
+            ("folder", "/a/./b", false),
+            ("folder", "/a//b", false),
+            ("folder", "/a/", false),
+            ("folder", "/a\nb", false),
+            ("folder", "C:\\site", false),
         ] {
             let request = json!({"args":[format!("x@${{{marker}:VALUE}}:/srv")],"input":""});
             let result = expand(&request, |_| Some(value.into()));
             assert_eq!(result.is_ok(), ok, "{marker} {value:?}");
         }
+    }
+
+    // `${folder:}` takes `/` paths only.
+    #[cfg(unix)]
+    #[test]
+    fn required_files_must_be_regular_and_not_empty() {
+        let root = std::env::temp_dir().join(format!("ks-required-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let _guard = Files {
+            dir: Some(root.clone()),
+            paths: BTreeMap::new(),
+        };
+        fs::write(root.join("index.html"), "x").unwrap();
+        fs::write(root.join("empty"), "").unwrap();
+        fs::create_dir(root.join("folder")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("index.html"), root.join("link")).unwrap();
+        let at = root.to_str().unwrap().to_owned();
+        let check = |files: Value| {
+            let request = json!({"args":[],"input":"","files":files});
+            required_files(&request, |_| Some(at.clone().into()))
+        };
+        assert_eq!(check(json!(null)), Ok(()));
+        assert_eq!(check(json!(["${folder:ROOT}/index.html"])), Ok(()));
+        for name in ["absent", "empty", "folder", "link"] {
+            let files = json!([
+                "${folder:ROOT}/index.html",
+                format!("${{folder:ROOT}}/{name}")
+            ]);
+            assert_eq!(check(files), Err("KS_IO"), "{name}");
+        }
+        for files in [
+            json!("x"),
+            json!([1]),
+            json!(["relative"]),
+            json!(["${file:ROOT}"]),
+        ] {
+            assert_eq!(check(files.clone()), Err("KS_GRANT"), "{files}");
+        }
+        // A name used only by a required file is still part of the grant.
+        let request = json!({"args":[],"input":"","files":["${folder:ROOT}/a"],"values":[]});
+        assert!(!declares(&request));
     }
 
     #[test]
