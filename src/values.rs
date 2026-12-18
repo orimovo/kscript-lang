@@ -462,11 +462,11 @@ impl PartialEq for FunctionValue {
 type ValueResult = Result<Val, String>;
 use Val::*;
 
-const LIMIT: &str = "KS_VALUE_LIMIT";
+pub(crate) const LIMIT: &str = "KS_VALUE_LIMIT";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
 pub(crate) const MAX_BYTES: usize = 1 << 20;
-const MAX_ITEMS: usize = 10000;
+pub(crate) const MAX_ITEMS: usize = 10000;
 const UNITS: &[(&str, i64)] = &[
     ("w", 604800000),
     ("d", 86400000),
@@ -643,7 +643,7 @@ impl TextOutput for String {
 
 // Renderer checks each value's byte budget before forwarding a fragment.
 // Construction needs those checks without storing a second copy of the value.
-struct Discard;
+pub(crate) struct Discard;
 impl TextOutput for Discard {
     fn push_checked(&mut self, _: &str) -> Result<(), &'static str> {
         Ok(())
@@ -653,10 +653,10 @@ impl TextOutput for Discard {
 // Track the current operand independently from the aggregate. Once the
 // aggregate fills, validate the rest of this operand without copying it.
 // A malformed or oversized operand must still win over a full join.
-struct Renderer<'a, T> {
-    out: &'a mut T,
-    remaining: usize,
-    overflowed: bool,
+pub(crate) struct Renderer<'a, T> {
+    pub(crate) out: &'a mut T,
+    pub(crate) remaining: usize,
+    pub(crate) overflowed: bool,
 }
 
 impl<T: TextOutput> Write for Renderer<'_, T> {
@@ -849,7 +849,11 @@ impl Val {
         Ok(())
     }
 
-    fn render(&self, out: &mut Renderer<'_, impl TextOutput>, depth: usize) -> Result<(), String> {
+    pub(crate) fn render(
+        &self,
+        out: &mut Renderer<'_, impl TextOutput>,
+        depth: usize,
+    ) -> Result<(), String> {
         if depth > 64 {
             return Err(LIMIT.into());
         }
@@ -945,127 +949,6 @@ impl Val {
             ("-", Duration(n)) => Ok(Duration(n.checked_neg().ok_or(OVERFLOW)?)),
             _ => Err("KS_OPERATOR".into()),
         }
-    }
-
-    #[cfg_attr(not(any(feature = "host", feature = "fast-build")), allow(dead_code))]
-    /// Bytes this value renders to, refusing one too deep or too large to hold.
-    fn measure(&self, depth: usize) -> Result<usize, String> {
-        let mut out = Discard;
-        let mut target = Renderer {
-            out: &mut out,
-            remaining: MAX_BYTES,
-            overflowed: false,
-        };
-        self.render(&mut target, depth)?;
-        Ok(MAX_BYTES - target.remaining)
-    }
-
-    /// `root[k1][k2] = value`, in place wherever nothing else holds the
-    #[cfg_attr(not(any(feature = "host", feature = "fast-build")), allow(dead_code))]
-    /// container. Returns the steps to charge. Nothing changes on failure.
-    pub(crate) fn set_path(&mut self, keys: &[Val], value: Val) -> Result<usize, String> {
-        let added = value.measure(keys.len())?;
-        // Check the whole path before writing any of it.
-        let (mut at, mut removed, mut extra) = (&*self, 0, 0);
-        for (depth, key) in keys.iter().enumerate() {
-            let last = depth + 1 == keys.len();
-            let next = match (at, key) {
-                (List(xs), Int(n)) => {
-                    let n = usize::try_from(*n).map_err(|_| "KS_INDEX")?;
-                    if last && n == xs.len() {
-                        if n == MAX_ITEMS {
-                            return Err(LIMIT.into());
-                        }
-                        extra = if n == 0 { 0 } else { 2 };
-                        None
-                    } else {
-                        Some(xs.get(n).ok_or("KS_INDEX")?)
-                    }
-                }
-                (Map(xs), Str(k)) => {
-                    let found = xs.get(k.as_str());
-                    if found.is_none() {
-                        if !last {
-                            return Err("KS_KEY".into());
-                        }
-                        if xs.len() == MAX_ITEMS {
-                            return Err(LIMIT.into());
-                        }
-                        extra = k.len() + if xs.is_empty() { 2 } else { 4 };
-                    }
-                    found
-                }
-                _ => return Err("KS_INDEX".into()),
-            };
-            match next {
-                Some(v) if last => removed = v.measure(keys.len())?,
-                Some(v) => at = v,
-                None => {}
-            }
-        }
-        let mut cost = 0;
-        let held = match self {
-            List(xs) => xs.size().get(),
-            Map(xs) => xs.size().get(),
-            _ => 0,
-        };
-        let held = if held == 0 {
-            let size = self.measure(0)?;
-            cost += size / 16;
-            size
-        } else {
-            held
-        };
-        let total = (held + added + extra).saturating_sub(removed);
-        if total > MAX_BYTES {
-            return Err(LIMIT.into());
-        }
-        cost += added / 16;
-        let mut at = self;
-        let mut size = total;
-        let mut value = Some(value);
-        for (depth, key) in keys.iter().enumerate() {
-            let last = depth + 1 == keys.len();
-            match (at, key) {
-                (List(xs), Int(n)) => {
-                    let n = *n as usize;
-                    if xs.is_shared() {
-                        cost += xs.len();
-                    }
-                    xs.make_mut();
-                    xs.size().set(size);
-                    let items = xs.make_mut();
-                    if last {
-                        let value = value.take().ok_or("KS_STACK")?;
-                        if n == items.len() {
-                            items.push(value);
-                        } else {
-                            items[n] = value;
-                        }
-                        break;
-                    }
-                    at = &mut items[n];
-                }
-                (Map(xs), Str(k)) => {
-                    if xs.is_shared() {
-                        cost += xs.len();
-                    }
-                    xs.make_mut();
-                    xs.size().set(size);
-                    let items = xs.make_mut();
-                    if last {
-                        let value = value.take().ok_or("KS_STACK")?;
-                        items.insert(k.to_string(), value);
-                        break;
-                    }
-                    at = items.get_mut(k.as_str()).ok_or("KS_KEY")?;
-                }
-                _ => return Err("KS_INDEX".into()),
-            }
-            // Only the root keeps a size: an inner one would miss later writes.
-            size = 0;
-        }
-        Ok(cost)
     }
 
     fn compare(&self, r: &Self) -> Option<Ordering> {

@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 // The publisher produces separate pure and host-enabled runtimes. Neither
 // accepts external instruction files. Host permissions are always explicit.
+mod assign;
 #[cfg(feature = "host")]
 mod connect;
 mod domain;

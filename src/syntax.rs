@@ -30,6 +30,7 @@ pub enum S {
     Assign {
         name: String,
         /// Index and field keys under `name`, outermost first.
+        #[cfg(not(kscript_slim))]
         path: Vec<Expr>,
         op: String,
         value: Expr,
@@ -1455,6 +1456,7 @@ impl<'a> Parser<'a> {
             {
                 S::Assign {
                     name: self.name()?,
+                    #[cfg(not(kscript_slim))]
                     path: vec![],
                     op: self.bump().text.into(),
                     value: self.expr(0)?,
@@ -1474,6 +1476,7 @@ impl<'a> Parser<'a> {
                     S::Fn(self.named_builder()?)
                 }
             }
+            #[cfg(not(kscript_slim))]
             _ => {
                 let target = self.expr(0)?;
                 if cfg!(feature = "host")
@@ -1490,6 +1493,8 @@ impl<'a> Parser<'a> {
                     S::Expr(target)
                 }
             }
+            #[cfg(kscript_slim)]
+            _ => S::Expr(self.expr(0)?),
         };
         self.depth -= 1;
         Ok(Stmt {
@@ -1499,6 +1504,7 @@ impl<'a> Parser<'a> {
         })
     }
     /// Splits `xs[i].name` into its binding and keys.
+    #[cfg(not(kscript_slim))]
     fn path(&mut self, mut target: Expr) -> Result<(String, Vec<Expr>)> {
         let mut path = vec![];
         loop {

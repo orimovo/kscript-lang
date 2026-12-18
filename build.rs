@@ -111,6 +111,14 @@ fn main() {
         ],
     );
     println!("cargo:rerun-if-changed=build.rs");
+    // The production CLI never compiles index assignment, so it omits its
+    // runtime. Standalone programs and images are built without this flag.
+    println!("cargo:rustc-check-cfg=cfg(kscript_slim)");
+    if env::var_os("CARGO_FEATURE_HOST").is_none()
+        && env::var_os("CARGO_FEATURE_FAST_BUILD").is_none()
+    {
+        println!("cargo:rustc-cfg=kscript_slim");
+    }
     if env::var_os("CARGO_FEATURE_DOCS").is_some() {
         println!("cargo:rerun-if-changed=src");
         error_table(&out);

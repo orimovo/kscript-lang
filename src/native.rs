@@ -132,6 +132,16 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     let [values, domain, version, email, gc, refinement, runtime] =
         <[&str; 7]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
             .expect("seven packed runtime sources");
+    // Only programs that assign under a binding carry the code for it.
+    #[cfg(not(kscript_slim))]
+    if program
+        .bodies
+        .iter()
+        .any(|b| b.ops.iter().any(|op| matches!(op, Op::SetPath(..))))
+    {
+        let code = include_str!("assign.rs");
+        writeln!(source, "mod assign {{\n{code}\n}}").unwrap();
+    }
     for (name, code) in [
         ("domain", domain),
         ("version", version),
@@ -792,6 +802,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         _ => {
             let stmt = match op {
                 Store(i) => format!("s.locals[base+{i}]=s.pop()?;"),
+                #[cfg(not(kscript_slim))]
                 SetPath(i, n) => format!(
                     "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let cost=s.locals[base+{i}].set_path(&s.stack[at..],v)?;s.stack.truncate(at);s.charge(cost)?;}}"
                 ),

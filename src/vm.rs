@@ -20,6 +20,7 @@ pub enum Op {
     Load(usize),
     Store(usize),
     /// Assign under a local: the stack holds the keys, then the value.
+    #[cfg(not(kscript_slim))]
     SetPath(usize, usize),
     /// Drop roots in the frame-relative, half-open interval [start, end).
     Clear(usize, usize),
@@ -351,10 +352,7 @@ impl Program {
                     locals[f.base + i] = pop!();
                     continue;
                 }
-                // Developer and host runtimes only: the production CLI never emits it.
-                #[cfg(not(any(feature = "host", feature = "fast-build")))]
-                SetPath(..) => return Err("KS_INSTRUCTION".into()),
-                #[cfg(any(feature = "host", feature = "fast-build"))]
+                #[cfg(not(kscript_slim))]
                 SetPath(i, n) => {
                     let value = pop!();
                     let at = stack.len().checked_sub(n).ok_or("KS_STACK")?;

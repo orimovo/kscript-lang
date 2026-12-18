@@ -1882,6 +1882,7 @@ impl Compiler<'_, '_> {
         });
     }
     /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`.
+    #[cfg(not(kscript_slim))]
     fn assign_path(&mut self, b: &Binding, path: &[Expr], op: &str, value: &Expr) -> Result<()> {
         // Declared shapes keep their invariants by being rebuilt, never patched.
         let mut kind = b.kind.clone();
@@ -2028,6 +2029,7 @@ impl Compiler<'_, '_> {
                 }
                 S::Assign {
                     name,
+                    #[cfg(not(kscript_slim))]
                     path,
                     op,
                     value,
@@ -2040,7 +2042,8 @@ impl Compiler<'_, '_> {
                             "Use var for a mutable binding",
                         ));
                     }
-                    if cfg!(feature = "host") && !path.is_empty() {
+                    #[cfg(not(kscript_slim))]
+                    if !path.is_empty() {
                         self.assign_path(&b, path, op, value)?;
                         continue;
                     }
