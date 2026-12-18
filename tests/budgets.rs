@@ -91,6 +91,30 @@ fn the_step_budget_is_raised_or_lowered_only_by_the_operator() {
     assert!(output.status.success(), "{output:?}");
 }
 
+// Ten steps an iteration, one of them the extra charge of a field read on a
+// local. For some step budgets that charge is the only one to land on a
+// multiple of the polling interval, which must not skip the poll.
+const SKIPPING: &str = "let items = 0..10000
+let m = { a: 1 }
+var t = 0
+var u = 0
+for i in 0..100000000 {
+    t = items->replaceAt(0, m.a)->first()
+    u = -(t + 1)
+}
+echo t + u
+";
+
+#[test]
+fn the_deadline_is_polled_whatever_the_step_budget() {
+    let project = Project::new("skipping", SKIPPING);
+    for offset in 0..16u64 {
+        let steps = (4_000_000_000 - offset).to_string();
+        let output = project.run(&["--deadline", "1", "--steps", &steps]);
+        assert!(reports(&output, "KS_TIMEOUT"), "{steps} {output:?}");
+    }
+}
+
 #[test]
 fn a_bad_or_request_time_deadline_is_refused_before_execution() {
     let project = Project::new("refused", "echo 'zq9marker'\n");
