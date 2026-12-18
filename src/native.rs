@@ -95,7 +95,7 @@ fn runtime_source(source: &str) -> &str {
     }
 }
 
-// Inverse of `pack` in build.rs: `values`, then the six other runtime sources.
+// Inverse of `pack` in build.rs: `values`, then the seven other runtime sources.
 fn packed_sources() -> Vec<String> {
     let bytes =
         crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
@@ -118,10 +118,11 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("gc.rs"),
         include_str!("refinement.rs"),
         include_str!("runtime.rs"),
+        include_str!("codec.rs"),
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 7);
+    assert_eq!(packed.len(), 8);
 }
 
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
@@ -129,9 +130,17 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
     );
     let packed = packed_sources();
-    let [values, domain, version, email, gc, refinement, runtime] =
-        <[&str; 7]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-            .expect("seven packed runtime sources");
+    let [
+        values,
+        domain,
+        version,
+        email,
+        gc,
+        refinement,
+        runtime,
+        codec_source,
+    ] = <[&str; 8]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("eight packed runtime sources");
     for (name, code) in [
         ("domain", domain),
         ("version", version),
@@ -143,20 +152,20 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
-    let codec = r#"pub fn method(_: &crate::values::Val, _: &str, _: usize) -> Result<crate::values::Val, String> {
+    let stub = r#"pub const METHODS: &[(&str, &str, usize, &str)] = &[];
+            pub fn method(_: &crate::values::Val, _: &str, _: usize) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
             }"#;
     // JSON and base64url ship only with programs that call them.
-    #[cfg(feature = "host")]
     let codec = if program.bodies.iter().flat_map(|b| &b.ops).any(|op| {
         matches!(*op, Op::Method(k, _) if matches!(
             program.strings[k].as_ref(),
             "parseJson" | "toJson" | "toBase64Url" | "fromBase64Url"
         ))
     }) {
-        runtime_source(include_str!("codec.rs"))
+        codec_source
     } else {
-        codec
+        stub
     };
     writeln!(source, "pub mod codec {{\n{codec}\n}}").unwrap();
     #[cfg(not(feature = "host"))]
