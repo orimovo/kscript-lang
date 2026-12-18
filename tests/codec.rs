@@ -152,3 +152,35 @@ fn an_imported_type_keeps_its_own_to_json() {
     assert_eq!(String::from_utf8_lossy(&native.stdout).trim_end(), "ann");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_type_from_an_unimported_module_is_not_serialized_by_the_built_in() {
+    let dir = std::env::temp_dir().join(format!("ks-codec-{}-far", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    for (name, source) in [
+        (
+            "lib.kscript",
+            "export interface User {\n    name: string\n    secret: string\n    fn toJson(): string => this.name\n}\n",
+        ),
+        (
+            "mid.kscript",
+            "import './lib.kscript' as lib\n\nexport fn get(): lib.User => {name: 'ann', secret: 'hidden'}\n",
+        ),
+        (
+            "main.kscript",
+            "import './mid.kscript' as mid\n\necho mid.get()->toJson()\n",
+        ),
+    ] {
+        fs::write(dir.join(name), source).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("run")
+        .arg(dir.join("main.kscript"))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let reply = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(reply.contains("KS_METHOD_AMBIGUOUS"), "{reply}");
+    fs::remove_dir_all(&dir).unwrap();
+}

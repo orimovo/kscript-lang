@@ -2597,6 +2597,21 @@ impl Compiler<'_, '_> {
                         #[cfg(feature = "host")]
                         self.cx.check_grants(self.module, owner, self.at)?;
                         foreign = Some((owner, method));
+                    } else if crate::codec::METHODS.iter().any(|m| m.1 == name)
+                        && (self.cx.stamped.contains_key(&(id, name.to_owned()))
+                            || self.cx.names[self.cx.owner_of(id)].contains_key(
+                                format!("#{}.{name}", self.cx.declarations[id].name).as_str(),
+                            ))
+                    {
+                        // The type declares this method in a module that is
+                        // not imported here: the built-in would skip it.
+                        return Err(err(
+                            "KS_METHOD_AMBIGUOUS",
+                            self.at,
+                            &format!(
+                                "Import the module that declares this type to call its {name}"
+                            ),
+                        ));
                     }
                 }
                 let imports = self.cx.modules[self.module].imports.iter();
