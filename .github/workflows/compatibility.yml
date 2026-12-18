@@ -145,7 +145,14 @@ jobs:
           py=python3; if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
           tools=target/libraries-main/tools
           compiler=$($py -B tools/cut_release.py --current)
-          $py -B "$tools/builds.py" ide --output "$RUNNER_TEMP/editor"
+          # builds.py starts a bare `bash`, which Windows resolves to the WSL stub
+          # in System32 before PATH. Call the same stdlib build script directly.
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            mkdir -p "$RUNNER_TEMP/editor"
+            $py -B target/libraries-main/libraries/kscript-ide/build.py --output "$RUNNER_TEMP/editor/kscript-ide.vsix"
+          else
+            $py -B "$tools/builds.py" ide --output "$RUNNER_TEMP/editor"
+          fi
           $py -B "$tools/catalog.py" --editor "$RUNNER_TEMP/editor/kscript-ide.vsix" \
             --compiler "$compiler" --output "$RUNNER_TEMP/catalog"
           cp "$RUNNER_TEMP/catalog/kscript-libraries-v1.json" "$RUNNER_TEMP/catalog/kscript-ide.vsix" target/
