@@ -316,6 +316,8 @@ fn a_slot_or_directive_in_an_unsafe_place_is_refused() {
     }
     // A boolean attribute takes a bool only.
     p.refused("x: string", "<input disabled={x}>", "KS_TYPE", "x");
+    // Markup from another view may not enter a select.
+    p.refused("h: view.Html", "<select>{h}</select>", "KS_TYPE", "h");
     // Names and fields are checked like any other code.
     p.refused("x: string", "<p>{y}</p>", "KS_NAME", "y");
     p.refused("x: string", "<p>{x.title}</p>", "KS_FIELD", "title");

@@ -330,7 +330,14 @@ impl Scan<'_> {
         let source = self.source;
         let inner = &source[at + 1..close];
         let Some(found) = keyword(inner).filter(|_| self.typed) else {
-            return self.slot(at, Site::Text);
+            // Markup built elsewhere could hold what a select refuses, so
+            // here a slot is escaped and `Html` is a type error.
+            let site = if self.select {
+                Site::Rcdata
+            } else {
+                Site::Text
+            };
+            return self.slot(at, site);
         };
         if partial(&source[..at]) {
             return Err(self.reject("A directive cannot follow <", at, end));
