@@ -1,0 +1,103 @@
+name: Catalogue compatibility results
+# Acts on the result of the Catalogue compatibility workflow: opens or updates
+# one issue on failure, and opens a PR that raises catalogue.json when the
+# newest catalog/* release passes. It never runs for PRs or release calls, and
+# never checks out kscript-libraries, so the write permissions stay here.
+on:
+  workflow_run:
+    workflows: ["Catalogue compatibility"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  newest:
+    if: github.event.workflow_run.event != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=$(gh release list --repo orimovo/kscript-libraries --limit 100 --json tagName --jq '.[].tagName')
+          # shellcheck disable=SC2086
+          echo "tag=$(python3 -B tools/catalogue.py newest $tags)" >> "$GITHUB_OUTPUT"
+
+  report:
+    needs: newest
+    if: github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ github.event.workflow_run.conclusion }}
+      RUN: ${{ github.event.workflow_run.html_url }}
+      NEWEST: ${{ needs.newest.outputs.tag }}
+    steps:
+      - name: Open or update the single compatibility issue
+        run: |
+          set -euo pipefail
+          title="Library catalogue compatibility is failing"
+          issue=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [[ "$RESULT" == success ]]; then
+            if [[ -n "$issue" ]]; then gh issue close "$issue" --comment "Passing again in $RUN."; fi
+            exit 0
+          fi
+          body="The catalogue compatibility job failed in $RUN (newest release $NEWEST). The author of the breaking change owns the fix, otherwise the release owner. A release stays blocked while the pinned catalogue fails."
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
+
+  raise:
+    needs: newest
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NEWEST: ${{ needs.newest.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+      - name: Open a PR that raises catalogue.json to the newest passing release
+        run: |
+          set -euo pipefail
+          current=$(python3 -B tools/catalogue.py check | cut -d' ' -f1)
+          if [[ "$(python3 -B tools/catalogue.py newest "$current" "$NEWEST")" == "$current" ]]; then
+            echo "catalogue.json already names $current."
+            exit 0
+          fi
+          python3 -B tools/catalogue.py pin "$NEWEST"
+          branch="fix/raise-catalogue-${NEWEST//[\/.]/-}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists."
+            exit 0
+          fi
+          git switch -c "$branch"
+          git add catalogue.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Raise the library catalogue to $NEWEST"
+          # Never push to main. The bot only proposes the raise.
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "Raise the library catalogue to $NEWEST" \
+            --body "The compatibility job passed against $NEWEST. This changes only catalogue.json (tag and SHA-256)."
