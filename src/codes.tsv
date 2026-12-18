@@ -127,7 +127,7 @@ KS_NAME	Unknown name	Every identifier or method must be declared or imported bef
 KS_NAMING	Name breaks naming convention	Types are PascalCase and other names are lower camelCase.	Rename the identifier to match the convention.
 KS_NATIVE_LIMIT	Generated program is too large	The native builder has a fixed maximum size for the embedded program.	Split or trim the program, or reduce embedded assets, then rebuild.
 KS_NONDETERMINISTIC	Benchmark output changed between runs	The bench command requires every timed run of a program to print the same output.	Remove time, randomness or other varying state from the program being benchmarked.
-KS_NULLABLE	Nullable value read without ?.	A nullable value must be read with the null-safe ?. operator.	Replace . with ?. or check for null first.
+KS_NULLABLE	Nullable value used before a null check	A value of type T? may be null, so it can only be read with ?., compared, or defaulted with ??.	Check it with != null, give a default with ??, or read it with ?.
 KS_NUMBER	Invalid number literal	Numbers must parse as a valid finite integer or decimal.	Fix the number so it is plain digits with an optional decimal point or exponent.
 KS_OPERATOR	Operator not supported for these types	Each operator is defined only for specific operand types, and these types have no such operation.	Convert the operands to compatible types, or use a different operator.
 KS_OUTPUT	Command printed output	A command plan or embedded program must return a value instead of printing.	Remove print or output calls and return the result instead.

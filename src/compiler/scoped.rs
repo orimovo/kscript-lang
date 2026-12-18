@@ -723,6 +723,10 @@ impl Compiler<'_, '_> {
             regions: vec![],
             caught: vec![],
             loops: vec![],
+            facts: Facts::new(),
+            assigned: vec![],
+            expanding: 0,
+            required: vec![],
             handler: None,
             at: self.at,
             spans: vec![],
@@ -759,6 +763,14 @@ impl Compiler<'_, '_> {
         // Assign stable frame slots in lexical order. Only values read by
         // generated code are retained beyond construction.
         let captures = child.capture_scope(self.scopes.iter().flatten().collect(), false)?;
+        // Captures are copied now, so what is proved now stays true of them.
+        for (source, dest) in &captures {
+            for (slot, path) in &self.facts {
+                if *slot == source.slot {
+                    child.facts.insert((*dest, path.clone()));
+                }
+            }
+        }
         child.at = self.at;
         for (slot, kind) in checked {
             let key = child.key(&kind);
@@ -2475,8 +2487,10 @@ impl Compiler<'_, '_> {
             self.cx
                 .checked_type(self.module, f.result.as_deref().unwrap_or("any"), self.at)?;
         self.lambda_depth += 1;
+        self.expanding += 1;
         let caught = std::mem::take(&mut self.caught);
         self.handler_body(&f.body, ty.clone())?;
+        self.expanding -= 1;
         self.caught = caught;
         self.lambda_depth -= 1;
         self.pop_scope();

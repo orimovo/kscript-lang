@@ -78,6 +78,16 @@ impl Compiler<'_, '_> {
     }
 
     pub(super) fn builtin_args(&mut self, base: &str, name: &str, args: &[Arg]) -> Result<usize> {
+        // Positions that store or compare a value can take null, as can a
+        // conversion fallback. Index and key positions cannot.
+        let kind = receiver(base);
+        let required = |position: usize| match (kind, name) {
+            ("any", _) | ("string", "toInt" | "toNumber") => false,
+            ("list", "push" | "prepend" | "contains" | "indexOf" | "countOf" | "remove")
+            | ("map", "contains") => false,
+            ("list", "insert" | "replaceAt") | ("map", "set" | "get") => position == 0,
+            _ => true,
+        };
         if let Some((position, label, words)) = method_words(base, name) {
             for (i, a) in args.iter().enumerate() {
                 if a.label
@@ -93,7 +103,7 @@ impl Compiler<'_, '_> {
                 if i == position {
                     self.word_argument(a, words)?;
                 } else {
-                    self.expr(&a.value)?;
+                    self.operand(&a.value, required(i))?;
                 }
             }
             return Ok(args.len());
@@ -106,8 +116,8 @@ impl Compiler<'_, '_> {
                     "This method takes positional values",
                 ));
             }
-            for a in args {
-                self.expr(&a.value)?;
+            for (i, a) in args.iter().enumerate() {
+                self.operand(&a.value, required(i))?;
             }
             return Ok(args.len());
         };
@@ -121,7 +131,7 @@ impl Compiler<'_, '_> {
                 if a.label.is_some() {
                     return Err(err("KS_LABEL", at, "Expected a positional value"));
                 }
-                self.expr(&a.value)?;
+                self.operand(&a.value, required(i))?;
                 continue;
             }
             let pos = i - offset;
@@ -170,7 +180,7 @@ impl Compiler<'_, '_> {
             if let Some(b) = bit {
                 used[slot] = Some(Op::Bool(b));
             } else if !named {
-                self.expr(&a.value)?;
+                self.operand(&a.value, required(i))?;
                 positional += 1;
             } else {
                 let t = self.expr(&a.value)?;

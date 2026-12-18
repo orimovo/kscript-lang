@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · null safety (unreleased).** ⚠️ `T?` narrows after null checks and is now `KS_NULLABLE` in operators, methods, indexing, `for`, conditions and non-null arguments; `x ?? throw …` keeps the type of `x`. [Rules](docs/language.md#null-safety). Check: `cargo test --locked --test nullability`. Not covered: nulls that arrive as `any` (indexing, `first`, ternaries with mixed types, `catch` fallbacks).
+
 **18 December · operator run deadline for trusted workers (unreleased, `host` builds).** `kscript run … --deadline SECONDS` (1 to 900), also read by built programs with host calls, stops a run with `KS_TIMEOUT`. Refused with `--serve` and listeners; defaults are unchanged. [Tests](tests/budgets.rs): `cargo test --features host --test budgets` (macOS). `--steps N` (at most 4,000,000,000, needs `--deadline`) replaces the 50,000,000-step budget. ⚠️ Linux and Windows not run locally.
 **18 December · operator run deadline for trusted workers (unreleased, `host` builds).** `kscript run … --deadline SECONDS` (1 to 900), also read by built programs with host calls, stops a run with `KS_TIMEOUT`. Refused with `--serve` and listeners; defaults are unchanged. [Tests](tests/budgets.rs): `cargo test --features host --test budgets` (4 passed, macOS). ⚠️ Linux and Windows not run locally.
 

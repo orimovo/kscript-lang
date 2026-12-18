@@ -127,6 +127,33 @@ A known [currency code](../src/syntax.rs) followed by a digit is a money literal
 
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Decide collection mutation separately. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
+### Null safety
+
+A `T?` value may be compared, read with `?.`, defaulted with `??` or passed where `T?` or `any` is expected. Operators, `->` methods, indexing, `for`, conditions and `T` arguments report `KS_NULLABLE` until a check narrows it. A check works on a binding or a field path such as `book.author`.
+
+```kscript
+fn find(id: int): string? => id == 1 ? "Dune" : null
+
+fn show(id: int): string {
+    let title = find(id)
+    if title == null { return "none" }
+    return title->upper()
+}
+
+echo show(1)
+echo (find(2) ?? "unknown")->upper()
+```
+
+| Narrowed by | Holds |
+| --- | --- |
+| `if x != null`, `while x != null`, `assert(x != null)` | Inside the branch or body, after `assert` |
+| `if x == null { return }` (or `throw`, `break`, `continue`) | After the `if` |
+| `x != null and ...`, `x == null or ...`, `x != null ? ... : ...` | In the right side or branch |
+| `x = value` with a non-null value | Until the next assignment |
+| `x ?? throw ...` | The result has the type of `x` without `?` |
+
+Assigning a nullable value ends the narrowing, also inside a loop or a local function. A function stored as a value copies the declared type, so check again inside it. `any` is not checked. Interpolating a null value prints `null`. A recovery binding such as `let n: int = x catch => 0` checks `x` at run time.
+
 ## Calls are a language feature
 
 Preserve the [existing binder semantics](https://github.com/orimovo/kscript/blob/master/docs/language.md) for user functions, built-ins, extensions and components. Example signature sketches omit bodies.
