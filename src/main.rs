@@ -5,6 +5,8 @@ mod backend;
 mod catalogue;
 #[cfg(feature = "ide")]
 mod chrome;
+#[cfg(feature = "host")]
+mod codec;
 mod codes;
 mod compiler;
 #[cfg(feature = "host")]
@@ -17,16 +19,10 @@ mod doc;
 mod docs;
 #[cfg(feature = "docs")]
 mod docs_guide;
-#[cfg(feature = "host")]
-mod codec;
 // The production CLI leaves JSON and base64url out to stay inside its size budget.
 #[cfg(not(feature = "host"))]
 mod codec {
-    pub fn method(
-        _: &crate::values::Val,
-        _: &str,
-        _: usize,
-    ) -> Result<crate::values::Val, String> {
+    pub fn method(_: &crate::values::Val, _: &str, _: usize) -> Result<crate::values::Val, String> {
         Err("KS_METHOD".into())
     }
 }
