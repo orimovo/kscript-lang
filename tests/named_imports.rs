@@ -294,3 +294,26 @@ fn a_listed_name_works_as_an_assignment_key() {
     )
     .parity("{7: 7} 2");
 }
+
+#[test]
+fn a_listed_sealed_type_is_still_created_only_by_its_module() {
+    let lib = "export sealed type Html with [string] {}\n\
+               export fn rule() -> Html => \"<hr>\"\n";
+    for source in [
+        "import \"./sealed.kscript\" { Html }\nlet page: Html = \"<script>\"\necho page\n",
+        "import \"./sealed.kscript\" { Html }\nfn f(page: Html) -> Html => page\necho f(\"<script>\")\n",
+    ] {
+        let script = Script::new(source);
+        script.write("sealed.kscript", lib);
+        assert_eq!(
+            script.invoke("check", &[], 3)["code"],
+            "KS_SEALED",
+            "{source}"
+        );
+    }
+    let script = Script::new(
+        "import \"./sealed.kscript\" { Html, rule }\nlet page: Html = rule()\necho page\n",
+    );
+    script.write("sealed.kscript", lib);
+    script.parity("<hr>");
+}

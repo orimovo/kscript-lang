@@ -3374,6 +3374,7 @@ fn lower_component(
         .collect();
     let record = |suffix: &str, base: &str, members: Vec<(String, String)>, optional: bool| {
         S::Type(Refinement {
+            sealed: false,
             export: false,
             optional: if optional {
                 members.iter().map(|(k, _)| k.clone()).collect()
@@ -3706,6 +3707,7 @@ fn lower_dispatch(
         if !method.params.is_empty() {
             let input = format!("{name}.@in_{}", child.name);
             declared.push(stmt(S::Type(Refinement {
+                sealed: false,
                 export: false,
                 optional: vec![],
                 members: method
@@ -3818,6 +3820,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         return None;
     }
     let mut record = Refinement {
+        sealed: false,
         export,
         members: vec![],
         optional: vec![],
@@ -3970,6 +3973,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         return None;
     }
     Some(syntax::Refinement {
+        sealed: false,
         export,
         members,
         optional: vec![],

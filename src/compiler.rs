@@ -378,6 +378,13 @@ fn compose(
     Ok(())
 }
 
+fn sealed_error(at: Span) -> Value {
+    err(
+        "KS_SEALED",
+        at,
+        "Only the declaring module can create this sealed type",
+    )
+}
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
     let blocks = &cx.blocks[owner];
     let base = match decl.base.as_str() {
@@ -411,11 +418,27 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
         None => None,
     };
+    // A sealed type compiles to a rule that no runtime value satisfies (an
+    // empty `oneOf`), so dynamic data can never become one in either backend.
+    if decl.sealed
+        && (base != "string"
+            || decl.min.or(decl.max).is_some()
+            || decl.fold != 0
+            || pattern.is_some()
+            || decl.one_of
+            || !decl.choices.is_empty())
+    {
+        return Err(err(
+            "KS_REFINEMENT",
+            at,
+            "A sealed type wraps a string and takes no rules",
+        ));
+    }
     let mut rule = Rule {
         base,
         min: decl.min,
         max: decl.max,
-        one_of: decl.one_of,
+        one_of: decl.one_of || decl.sealed,
         fold: decl.fold,
         pattern,
         text: vec![],
@@ -707,6 +730,10 @@ impl<'a> Context<'a> {
         let (module, name) = type_owner(self.modules, owner, t)?;
         let id = *self.type_ids[module].get(name)?;
         (owner == module || self.declarations[id].export).then_some(id)
+    }
+    // Rules made for lists have no declaration and are never sealed.
+    fn sealed(&self, id: usize) -> bool {
+        self.declarations.get(id).is_some_and(|d| d.sealed)
     }
     // The module that declares type `id`.
     fn owner_of(&self, id: usize) -> usize {
@@ -1360,6 +1387,9 @@ fn compile_with_root(
                     descriptor["kind"] = json!("type");
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
+                    if decl.sealed {
+                        descriptor["sealed"] = json!(true);
+                    }
                     descriptor[if rule.one_of { "oneOf" } else { "not" }] = if rule.base == "int" {
                         json!(rule.numbers)
                     } else {
@@ -1417,7 +1447,9 @@ fn compile_with_root(
             let (m, f) = cx.functions[id - 1];
             (m, Some(f))
         };
+        let copied = cx.stamped.values().any(|&(_, stamp)| stamp == id);
         let mut c = Compiler::blank(&mut cx, m, function);
+        c.copied = copied;
         #[cfg(feature = "lsp")]
         {
             // Byte offsets are local to a single document.
@@ -1479,6 +1511,9 @@ struct Compiler<'a, 'b> {
     cx: &'b mut Context<'a>,
     module: usize,
     function: Option<&'a Function>,
+    /// A composed method copy reads `this` with types the composing module
+    /// chose, so it never creates a sealed value.
+    copied: bool,
     scopes: Vec<HashMap<String, Binding>>,
     // The model of the last expression, the receiver of the next `Self`
     // call and the model a method result keeps (F8).
@@ -1528,6 +1563,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             at: (0, 0),
             spans: vec![],
             function,
+            copied: false,
         }
     }
 }
@@ -1742,6 +1778,34 @@ impl Compiler<'_, '_> {
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
         self.cast_argument(actual, expected, value, false)
     }
+    // The only way into a sealed type: the declaring module retyping a string
+    // it already holds. Everything dynamic is refused while compiling.
+    fn seal(
+        &mut self,
+        actual: &str,
+        expected: &str,
+        id: usize,
+        choice: bool,
+        at: Span,
+    ) -> Result<()> {
+        let nullable = expected.ends_with('?');
+        if nullable && actual == "null" {
+            return Ok(());
+        }
+        // `T?` into `T` needs only the null check.
+        if !choice && actual.strip_suffix('?') == Some(expected) {
+            let ty = self.key("string");
+            let pc = self.emit(Op::Cast(ty));
+            self.spans[pc] = at;
+            return Ok(());
+        }
+        let mine = !self.copied && self.cx.owner_of(id) == self.module;
+        let base = self.cx.underlying(actual);
+        if !choice && mine && (base == "string" || nullable && base == "string?") {
+            return Ok(());
+        }
+        Err(sealed_error(at))
+    }
     fn cast_argument(
         &mut self,
         actual: &str,
@@ -1755,6 +1819,10 @@ impl Compiler<'_, '_> {
             // a rule of its own.
             if actual == expected || Some(actual) == expected.strip_suffix('?') {
                 return Ok(());
+            }
+            // A list cannot be converted element by element without minting.
+            if self.cx.sealed(item) {
+                return Err(sealed_error(where_));
             }
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');
@@ -1796,6 +1864,9 @@ impl Compiler<'_, '_> {
         if let Some(id) = rule_id(expected) {
             if actual == expected || Some(actual) == expected.strip_suffix('?') {
                 return Ok(());
+            }
+            if self.cx.sealed(id) {
+                return self.seal(actual, expected, id, choice, where_);
             }
             let nullable = expected.ends_with('?');
             let rule = &self.cx.program.rules[id];

@@ -84,6 +84,8 @@ pub struct ForLoop {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refinement {
     pub export: bool,
+    /// `sealed type`: only the declaring module creates a value of it.
+    pub sealed: bool,
     pub members: Vec<(String, String)>,
     /// Interface fields declared `name?: T`, which a literal may omit.
     pub optional: Vec<String>,
@@ -1016,6 +1018,7 @@ impl<'a> Parser<'a> {
             start,
             end,
             kind: S::Type(Refinement {
+                sealed: false,
                 export,
                 members: fields,
                 optional,
@@ -1417,9 +1420,25 @@ impl<'a> Parser<'a> {
                     value: self.expr(0)?,
                 }
             }
-            "export" if top && matches!(self.ahead(1), "type" | "interface" | "enum") => {
+            "export"
+                if top
+                    && (matches!(self.ahead(1), "type" | "interface" | "enum")
+                        || self.ahead(1) == "sealed" && self.ahead(2) == "type") =>
+            {
                 self.bump();
                 S::Type(self.refinement(true)?)
+            }
+            // `sealed` stays an ordinary name anywhere else.
+            "sealed"
+                if self.ahead(1) == "type"
+                    && self.tokens.get(self.at + 2).is_some_and(|next| {
+                        next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
+                    }) =>
+            {
+                if !top {
+                    return Err(self.peek().error("Only allowed at top level"));
+                }
+                S::Type(self.refinement(false)?)
             }
             // Preserve ordinary uses such as type(x), enum = {} and type in xs.
             "type" | "enum" | "interface"
@@ -1582,6 +1601,7 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].block = true;
             self.need("}")?;
             return Ok(Refinement {
+                sealed: false,
                 export,
                 name,
                 base,
@@ -1597,6 +1617,7 @@ impl<'a> Parser<'a> {
                 spans: vec![],
             });
         }
+        let sealed = self.take("sealed");
         self.need("type")?;
         let name = self.type_name()?;
         self.need("with")?;
@@ -1678,6 +1699,7 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].block = true;
         self.need("}")?;
         Ok(Refinement {
+            sealed,
             export,
             members: vec![],
             optional: vec![],
@@ -3359,6 +3381,7 @@ mod tests {
         assert_eq!(
             nodes[0].kind,
             S::Type(Refinement {
+                sealed: false,
                 export: false,
                 members: vec![],
                 optional: vec![],
