@@ -1,5 +1,5 @@
-//! Bounded JSON (RFC 8259) and unpadded base64url. Host builds only: std alone,
-//! because standalone programs compile this file with `rustc`.
+//! Bounded JSON (RFC 8259) and unpadded base64url. Std alone, because
+//! standalone programs compile this file with `rustc`.
 use crate::{
     gc::Shared,
     values::{MAX_BYTES, MAX_ITEMS, Val},

@@ -5,6 +5,8 @@
 **18 December · `sealed type` (experiment, unreleased, all builds).** Only the declaring module can turn a string into the type. Everything else is `KS_SEALED` while compiling, and the sealed rule accepts no runtime value, so neither backend needs new runtime code. Gaps: a `list<T>` of a sealed type cannot be built yet. This is phase 1 of the `view` gap for the Outcoded port. Check: `cargo test --locked --test sealed`.
 
 
+**18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources. ⚠️ `cli_bytes` is 2,250,000, approved by the user. Check: `cargo test --test codec`.
+
 **18 December · production CLI budget (unreleased).** `cli_bytes` rises to 2,250,000, approved by the user, so typed views can ship in every build profile ([why](docs/performance.md#active-linux-x64-budgets)). No code change. Check: `python3 -B tools/performance.py --target x86_64-unknown-linux-musl`.
 
 **18 December · operator run deadline for trusted workers (unreleased, `host` builds).** `kscript run … --deadline SECONDS` (1 to 900), also read by built programs with host calls, stops a run with `KS_TIMEOUT`. Refused with `--serve` and listeners; defaults are unchanged. [Tests](tests/budgets.rs): `cargo test --features host --test budgets` (macOS). `--steps N` (at most 4,000,000,000, needs `--deadline`) replaces the 50,000,000-step budget. ⚠️ Linux and Windows not run locally.
