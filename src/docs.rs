@@ -81,6 +81,7 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
             continue;
         }
         let mut item = descriptor.clone();
+        omit_hidden(&mut item);
         if let Some(map) = item.as_object_mut() {
             map.remove("id");
             map.remove("module");
@@ -111,6 +112,29 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
     info["types"] = json!(types);
     info["constants"] = json!(constants);
     Ok(info)
+}
+
+// A description never shows a hidden field, or the values a hidden type lists.
+fn omit_hidden(descriptor: &mut Value) {
+    let mut omitted = Vec::new();
+    if let Some(fields) = descriptor["fields"].as_object_mut() {
+        fields.retain(|name, kind| {
+            let hidden = kind.as_str().is_some_and(|k| k.starts_with("hidden "));
+            if hidden {
+                omitted.push(name.clone());
+            }
+            !hidden
+        });
+    }
+    if let Some(optional) = descriptor["optional"].as_array_mut() {
+        optional.retain(|name| !omitted.iter().any(|o| name == o.as_str()));
+    }
+    if descriptor["hidden"] == true
+        && let Some(map) = descriptor.as_object_mut()
+    {
+        map.remove("oneOf");
+        map.remove("not");
+    }
 }
 
 // Find the declaration's own file text, which differs for contract parts.
@@ -868,6 +892,29 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_description_omits_hidden_fields_and_values() {
+        let mut root = crate::modules::memory_source("", true).unwrap();
+        root.source = "type Token with [string] { hidden: true, oneOf: ['tk-1'] }\n\
+                       export interface User {\n  name: string\n  password?: hidden string\n  token: Token\n}\n"
+            .into();
+        root.stmts = crate::syntax::parse(&root.source).unwrap();
+        let graph = vec![root];
+        let compiled = crate::compiler::compile(&graph).unwrap();
+        for descriptor in compiled.types.as_array().unwrap() {
+            let mut item = descriptor.clone();
+            super::omit_hidden(&mut item);
+            let text = item.to_string();
+            match item["kind"].as_str() {
+                Some("interface") => {
+                    assert_eq!(item["fields"].as_object().unwrap().len(), 1, "{text}");
+                    assert_eq!(item["optional"].as_array().map_or(0, Vec::len), 0, "{text}");
+                }
+                _ => assert!(!text.contains("tk-1"), "{text}"),
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

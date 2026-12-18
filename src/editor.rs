@@ -1164,6 +1164,28 @@ pub(crate) fn complete_with(
         offer("assert", parens);
         return Ok(json!({"items":items,"start":start,"end":end}));
     }
+    // `value->withHidden([.` offers the declared fields of `value`.
+    if tokens.last() == Some(&".")
+        && let Some(open) = tokens.iter().rposition(|t| *t == "[")
+        && let [.., receiver, "->", "withHidden", "("] = &tokens[..open]
+        && tokens[open + 1..].iter().all(|t| !matches!(*t, "]" | ")"))
+    {
+        let Some(tree) = member_tree(s, start, &tokens) else {
+            return Ok(empty);
+        };
+        let graph = project(&tree);
+        let rule = match completion_site(&tree, start, Some((receiver, "->")), graph.as_deref()) {
+            Some(Site::Kind(kind, None)) => kind
+                .strip_suffix("[]")
+                .and_then(|item| declaration(&tree, graph.as_deref(), 0, item)),
+            Some(Site::Kind(_, rule)) => rule,
+            _ => None,
+        };
+        for (name, _) in rule.map_or(&[][..], |rule| &rule.members) {
+            offer(name, "");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
     let mut label = None;
     if matches!(tokens.as_slice(), [.., ":"] | [.., ")", "->"]) {
         let Some(tree) = member_tree(s, start, &tokens).or_else(|| match &contract {
@@ -1251,6 +1273,19 @@ pub(crate) fn complete_with(
                     if compiler::accepts_receiver(recv, kind) && !methods.contains_key(n) {
                         offer(n, parens)
                     }
+                }
+                if kind == "hidden" {
+                    for name in ["reveal", "isHidden", "type"] {
+                        offer(name, parens)
+                    }
+                }
+                let hides =
+                    |d: &Refinement| d.members.iter().any(|(_, t)| t.starts_with("hidden "));
+                let item = kind
+                    .strip_suffix("[]")
+                    .and_then(|item| declaration(&tree, graph.as_deref(), 0, item));
+                if rule.or(item).is_some_and(hides) {
+                    offer("withHidden", parens)
                 }
                 if let Some(rule) = rule {
                     if let Some(block) = functions(&tree, true).find(|f| {
