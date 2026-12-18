@@ -63,6 +63,8 @@ Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/sta
 
 ## Recent changes
 
+**18 December · listen addresses (unreleased, `host` builds).** `--listen-public` also accepts `0.0.0.0` and `NAME:PORT` (a Docker network alias), resolved once at startup to exactly one address of this machine. `--listen` stays loopback-only. Checked on macOS: system unit tests, `cli`, `help`, `service_workers`, clippy. Docker and Linux untested.
+
 **18 December · faster release runs (not yet run on GitHub).** Release candidate CI now skips `rustc -O` for test programs like main CI, and `package` runs alongside it. `publish` still needs packaging, compatibility and candidate CI. The v0.5.0 run took 26.6 min: candidate CI 20 min, then up to 5.6 min of packaging. ⚠️ Optimised test programs now run only in the nightly `optimised-native` job, which does not block a release. Detail: [CI/CD](docs/ci-cd.md#test-run-time).
 
 **18 December · faster CI tests.** Debug builds of `kscript` skip `rustc -O` under `KSCRIPT_TEST_NO_OPT=1`, and CI runs tests with a pinned `cargo-nextest`. A nightly `optimised-native` job stays optimised. Local `cargo test --locked` (15-core Mac): 183 s → 89 s without `-O` → about 30 s with nextest, 443 passed each way. ⚠️ Each nextest test is its own process, so in-process locks no longer serialise tests. Detail: [CI/CD](docs/ci-cd.md#test-run-time).
