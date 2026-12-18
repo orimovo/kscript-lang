@@ -1,6 +1,6 @@
 # KScript implementation progress
 
-**18 December · null safety (unreleased).** ⚠️ `T?` narrows after null checks and is now `KS_NULLABLE` in operators, methods, indexing, `for`, conditions and non-null arguments; `x ?? throw …` keeps the type of `x`. [Rules](docs/language.md#null-safety). Check: `cargo test --locked --test nullability`. Not covered: nulls that arrive as `any` (indexing, `first`, ternaries with mixed types, `catch` fallbacks).
+**18 December · null safety (unreleased).** ⚠️ `T?` narrows after null checks and is now `KS_NULLABLE` in operators, methods, indexing, `for`, conditions and non-null arguments; `x ?? throw …` keeps the type of `x`. [Rules](docs/language.md#null-safety). `record ?? {}` is now `KS_FIELD`. ⚠️ Released `kscript/collections`, `convert` and `live` fail this check until [kscript-libraries#85](https://github.com/orimovo/kscript-libraries/pull/85) is released and `catalogue.json` is raised. Check: `cargo test --locked --test nullability`. Checked on macOS only. Not covered: nulls that arrive as `any` (indexing, `first`, ternaries with mixed types, `catch` fallbacks).
 
 **18 December · production CLI budget (unreleased).** `cli_bytes` rises to 2,250,000, approved by the user, so typed views can ship in every build profile ([why](docs/performance.md#active-linux-x64-budgets)). No code change. Check: `python3 -B tools/performance.py --target x86_64-unknown-linux-musl`.
 
