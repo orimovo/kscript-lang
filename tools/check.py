@@ -83,6 +83,16 @@ def check_catalogue_pins(workflows, pin=ROOT / "catalogue.json"):
             raise ValueError(f"{name} must fetch the catalogue named by catalogue.json")
 
 
+def check_feature_tests(workflow):
+    """CI runs every test target with the host features, not a list of files.
+
+    A list leaves new feature-gated test files out, and they then never run.
+    """
+    runs = re.findall(r"cargo nextest run[^\n]*--features [\w,-]*\bhost\b[^\n]*", workflow.read_text(encoding="utf-8"))
+    if not any({"--bins", "--tests"} <= set(run.split()) and "--test" not in run.split() for run in runs):
+        raise ValueError(f"{workflow.name} must run --bins --tests with the host features, without --test")
+
+
 def check_reference(binary):
     directory = ROOT / "tests/reference"
     for name, (code, expected) in CASES.items():
@@ -110,6 +120,7 @@ def main():
     if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
         return 1
     check_catalogue_pins(ROOT / ".github/workflows")
+    check_feature_tests(ROOT / ".github/workflows/ci.yml")
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))
