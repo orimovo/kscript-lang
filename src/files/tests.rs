@@ -1,29 +1,59 @@
 use super::*;
 
+// Reference hashes from Python's hashlib. The image crate compiles these tests
+// too and has no SHA-256 dependency.
 #[test]
 fn digest_matches_the_reference_at_every_block_boundary() {
-    use sha2::{Digest, Sha256};
     let deadline = Instant::now() + STALL;
-    for size in [
-        0,
-        1,
-        55,
-        56,
-        63,
-        64,
-        65,
-        CHUNK - 1,
-        CHUNK,
-        CHUNK + 1,
-        3 * CHUNK + 7,
+    for (size, want) in [
+        (
+            0,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ),
+        (
+            1,
+            "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+        ),
+        (
+            55,
+            "5458389fd37b67768b5f165f23d2c9022c09c6e72f11f2c2fe5758d0836e7fb2",
+        ),
+        (
+            56,
+            "abbbbc5fbfb4258624e16b44a1ab421bf5b2a4cd1658aaed6e2c790705a5c513",
+        ),
+        (
+            63,
+            "6c620e057c22f5d3ed1a3ddbbbfd5644b531af3d1ca9a276eadc4efbdb5122a5",
+        ),
+        (
+            64,
+            "37fd14d59d20906ab02c3e8b5b7ccf56cd026f9ed2777c0e4b413f22bdb4823e",
+        ),
+        (
+            65,
+            "f6cc2c6adcdc6aba12e9588dabfb605def0f1ec6def93ebaccedcaab728cae9e",
+        ),
+        (
+            CHUNK - 1,
+            "d59358646886ed452f150ade03978962b04ef0e7809a3ee9670a24f68307fbeb",
+        ),
+        (
+            CHUNK,
+            "755682d23142311edaceadbb28c139b343b1ee0507241771d1530db1441747c9",
+        ),
+        (
+            CHUNK + 1,
+            "c638ada79f237f0e4c87f2b4cabdc0cefd07da1c06e7000bc5f85352432de0e4",
+        ),
+        (
+            3 * CHUNK + 7,
+            "7e1ecbf7fa2446d2c46e7c60fae9d9714f39b58d413bf4c59a7339606f85eaa5",
+        ),
     ] {
         let bytes: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
-        let want: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
         let got = digest(&mut bytes.as_slice(), size as u64, deadline);
-        assert_eq!(got, Ok(want), "{size}");
+        assert_eq!(got, Ok(want.to_string()), "{size}");
     }
 }
 
