@@ -299,10 +299,10 @@ fn the_editor_completes_app_children_and_every_files_route_names() {
     }
 }
 
-// A listed routes file is application code, like the entry, and may call a
-// delegated library. Its own imports stay libraries and are still checked.
+// Every file of the application, listed or imported, may call a delegated
+// library like the entry. Package files are covered in app_file_grants.rs.
 #[test]
-fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
+fn application_files_share_the_entrys_grants() {
     let p = Project::new("grants");
     let net = p.0.join("net");
     fs::create_dir_all(net.join("src")).unwrap();
@@ -343,15 +343,7 @@ fn listed_routes_files_share_the_entrys_grants_but_their_imports_do_not() {
         )
         .replace("\"home \" + ctx", "helper.name() + \" \" + ctx"),
     );
-    let (_, data) = p.run(&["check", "main.kscript"]);
-    assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
-    // Listing the helper as a policies file does not make it application code.
-    p.put(
-        "main.kscript",
-        "bootstrap {\n    routes(\"routes/web.kscript\")\n    policies(\"routes/helper.kscript\")\n}\n",
-    );
-    let (_, data) = p.run(&["check", "main.kscript"]);
-    assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
+    assert_eq!(p.output(&["run", "main.kscript"]), "net /");
 }
 
 #[test]
