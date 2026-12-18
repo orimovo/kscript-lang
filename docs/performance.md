@@ -198,7 +198,7 @@ Build profiles differ by capability, never by language. A program the developer 
 | Move it to a library | Right for helpers written in KScript. Parsing untrusted JSON needs the bounded native parser |
 | Raise the budget | Chosen. Standalone programs still carry the parser only when they call it |
 
-Permissions, host services and developer tools stay profile-selected: those are capabilities. CI sizes decide; `tools/check.py` requires every `host` test to run in CI.
+Permissions, host services and developer tools stay profile-selected: those are capabilities. CI sizes decide.
 
 ## Measurement plan
 

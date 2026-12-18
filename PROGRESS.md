@@ -1,6 +1,6 @@
 # KScript implementation progress
 
-**18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources, and every `host` test file now runs in CI (12 did not), enforced by `tools/check.py`. ⚠️ `cli_bytes` rises to 2,150,000, approved by the user. Check: `cargo test --test codec` and `python3 -B tools/check.py`.
+**18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources. ⚠️ `cli_bytes` rises to 2,150,000, approved by the user. Check: `cargo test --test codec`.
 
 **18 December · shared state across requests (libraries, unreleased).** New `kscript/shared` 0.1.0-rc.1 gives a bounded cache, leased locks with fenced writes and atomic fixed-window limits to every worker on a host, through a `shared` SQLite store in `kscript-services`. No compiler or runtime change. Checked on macOS arm64: `cargo test --locked --release --manifest-path services/Cargo.toml` and `python3 -B tests/shared_state.py KSCRIPT SERVICES` in kscript-libraries (4 workers, two server processes, VM and standalone). Open: not run on Linux or Windows locally, latency not measured, no multi-host backend, and the 5 second request deadline caps lock waits.
 
