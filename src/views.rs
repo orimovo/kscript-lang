@@ -427,6 +427,7 @@ impl Scan<'_> {
                         | "plaintext"
                         | "svg"
                         | "math"
+                        | "select"
                 );
                 (next <= to && !raw).then_some(next)
             } else if rest.starts_with("<!") || rest.starts_with("<?") {
@@ -972,6 +973,7 @@ mod review {
             "<noscript><img src=\"</noscript><i title='\" x{x}'>",
             "<noscript><style></noscript><p title=\"{x}\">",
             "<noscript><!--</noscript><p title=\"{x}\">",
+            "<noscript><select></noscript><title></select><a href=\"{x}\">",
             "<select><template></select></template><title></select><a href=\"{x}\">",
             "<plaintext><p>{x}</p>",
             "<p>a</p a=\"><i title='\"><a href={x}>'>z</i>",
