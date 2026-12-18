@@ -35,6 +35,8 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 | The persistent listener needs a fresh per-request budget after a disconnected client | Static | Exercise with `tests/web.py` |
 | Windows link counts and Linux/Windows CI for the grant and editor reviews | Not run | Verify on CI |
 
+**18 December · static files (owner: gap-static, `feat/static-files`).** Independent review (static plus executed, macOS): fixed with tests the slow-reader stall (30 s ceiling), rewrite during a send, request budget growth, stale non-Unix hash, `--public`/`--write` overlap, oversize files and the Linux close. Open, accepted: hard links are not refused on Windows, a case-insensitive file system serves capitalised names, a FIFO swapped in mid-request can block (trusted tree). `service::tests::timeout_discards_channel_without_replay`, `block_editor::scoped_navigation_resolves_only_eligible_exports`, `profiles` and `test_pr_profile` fail identically on main `ccb9d32` (macOS).
+
 **18 December · HTTP headers, cookies, redirects · security review.** Branches `feat/http-headers-pin` and kscript-libraries `feat/http-headers-cookies`. An independent review found no critical, high or medium findings. `tests/http_policy.py` (VM and standalone), the `http_policy` tests, adapter pins and cookie type probes were executed. Windows and the full Rust suite were not. Owner: Outcoded gap coordinator.
 
 | Open finding | Severity | Next check |

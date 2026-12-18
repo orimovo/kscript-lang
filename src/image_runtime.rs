@@ -7,6 +7,8 @@ mod codec;
 mod connect;
 mod domain;
 mod email;
+#[cfg(feature = "host")]
+mod files;
 mod gc;
 mod host;
 #[cfg(feature = "host")]
