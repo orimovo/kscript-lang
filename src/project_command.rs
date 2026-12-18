@@ -226,6 +226,15 @@ fn execute(executable: &str, pass: &BTreeSet<&str>, request: &Value) -> Result<V
             "KS_ENV_MISSING" => error(code, "A granted variable is missing or empty"),
             _ => grant(),
         })?;
+    // After expansion, which has validated every value.
+    command_env::required_files(request, |name| env::var_os(name)).map_err(|code| match code {
+        "KS_ENV_MISSING" => error(code, "A granted variable is missing or empty"),
+        "KS_IO" => error(
+            code,
+            "A file the plan requires is missing, empty or not a regular file",
+        ),
+        _ => grant(),
+    })?;
     let args = stdio::from_json(json!(args)).map_err(|_| grant())?;
     let result = process::invoke(
         &path,

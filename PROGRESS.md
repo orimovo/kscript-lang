@@ -1,6 +1,8 @@
 # KScript implementation progress
 
-**18 December · `${host:NAME}` and `${dir:NAME}` plan values (unreleased).** `deploy --exec` accepts a DNS name or IPv4 address, and an absolute folder other than `/`, else `KS_GRANT`. Used by the `kscript/static-site` provider (kscript-libraries, unmerged), the first step of the docs site deploy. Check: `cargo test --all-features command_env`. Open: catalogue release, `site/environments.kscript`, CI job, server nginx cutover, a live run with GNU rsync.
+**18 December · required files in deploy plans (unreleased).** A plan's `files` must each be a regular, non-empty file before `deploy --exec` starts the program, else `KS_IO`. CI showed GNU rsync still deletes when a source is missing, so `kscript/static-site` relies on this. Check: `cargo test --all-features --test commands required_file`.
+
+**18 December · `${host:NAME}` and `${folder:NAME}` plan values (unreleased).** `deploy --exec` accepts a DNS name or IPv4 address, and an absolute folder other than `/`, else `KS_GRANT`. Used by the `kscript/static-site` provider (kscript-libraries, unmerged), the first step of the docs site deploy. Check: `cargo test --all-features command_env`. Open: catalogue release, `site/environments.kscript`, CI job, server nginx cutover, a live run with GNU rsync.
 
 **17 December · a component member that breaks a field is a `Validation` (fix, unreleased, `host` builds).** A member's unwritten result is checked at the wrapper's `Patch` binding under `catch Type`, so a refinement or type breach throws a catchable `Validation` for `Counter.up(s)` and `Counter.dispatch` instead of a fatal `KS_REFINEMENT`. Overflow stays fatal. Check: `cargo test --features host --test component_dispatch`.
 

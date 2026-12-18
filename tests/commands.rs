@@ -1316,3 +1316,59 @@ fn chrome_requires_a_verified_selected_registration() {
     fs::write(&file, stored.to_string()).unwrap();
     assert_eq!(p.invoke(&["chrome", "extension"], false), "KS_LOCK_DRIFT");
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn a_plan_with_an_unmet_required_file_never_starts_the_program() {
+    let p = Project::new("required-files");
+    write_planner(&p, "filescmd");
+    let planner = p.0.join("filescmd/src/index.kscript");
+    let text = fs::read_to_string(&planner).unwrap().replace(
+        r#"args: [name], input: "", required: []"#,
+        r#"args: [name], input: "", required: [], files: ['${folder:APP_ROOT}/index.html'], values: ['APP_ROOT']"#,
+    );
+    fs::write(&planner, text).unwrap();
+    p.invoke(&["lib", "add", "./filescmd"], true);
+    fs::write(
+        p.0.join("environments.kscript"),
+        "import 'acme/filescmd' as environment\nenvironment { name: 'live' }",
+    )
+    .unwrap();
+    let root = p.0.canonicalize().unwrap();
+    fs::create_dir(root.join("bin")).unwrap();
+    let exe = root
+        .join("bin")
+        .join(format!("filescmd{}", std::env::consts::EXE_SUFFIX));
+    let src = root.join("fixture.rs");
+    fs::write(
+        &src,
+        "fn main() { std::fs::write(\"ran\", \"\").unwrap(); }",
+    )
+    .unwrap();
+    let built = Command::new("rustc")
+        .arg(src)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    p.invoke(&["deploy", "--lock"], true);
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&root)
+            .env("KSCRIPT_HOME", root.join("home"))
+            .env("KSCRIPT_ENV", "ci")
+            .env("APP_ROOT", &root)
+            .args(["deploy", "--env", "live", "--exec", exe.to_str().unwrap()])
+            .args(["--pass-env", "APP_ROOT"])
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let ran = root.join("bin").join("ran");
+    assert_eq!(run()["diagnostics"][0]["code"], "KS_IO");
+    assert!(!ran.exists());
+    fs::write(root.join("index.html"), "built").unwrap();
+    assert_eq!(run()["result"]["code"], 0);
+    assert!(ran.exists());
+}
