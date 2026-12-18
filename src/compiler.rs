@@ -2170,6 +2170,7 @@ impl Compiler<'_, '_> {
     // Check map literals in source order, while their field expressions
     // still have types and spans. Only nonliteral maps need a whole-map check.
     fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
+        self.refuse_listed_member(e, expected)?;
         if let Some(kind) = self.contextual(e, expected) {
             return Ok(kind);
         }
@@ -2505,6 +2506,9 @@ impl Compiler<'_, '_> {
             }
             E::Binary(a, op, b) => {
                 let l = self.expr(a)?;
+                if matches!(op.as_str(), "==" | "!=" | "===" | "!==") {
+                    self.refuse_listed_member(b, &l)?;
+                }
                 let r = if matches!(op.as_str(), "==" | "!=" | "===" | "!==")
                     && let Some(t) = self.contextual(b, &l)
                 {
@@ -2681,11 +2685,20 @@ impl Compiler<'_, '_> {
                 let rule = rule_id(&t).map(|id| self.cx.declarations[id]);
                 match extensions(self.cx.modules, &base, rule, candidates).get(name.as_str()) {
                     Some(Extension::Conflict(first, second)) => {
+                        // A list-only import has no alias to show.
+                        let shown = |alias: &str| {
+                            if crate::syntax::is_hidden_alias(alias) {
+                                format!("the list that names {name}")
+                            } else {
+                                alias.to_owned()
+                            }
+                        };
+                        let (first, second) = (shown(first), shown(second));
                         return Err(err(
                             "KS_METHOD_AMBIGUOUS",
                             self.at,
                             &format!(
-                                "Method {name} conflicts between {first} and {second}. Qualify the function as {second}.{name}(value, ...)"
+                                "Method {name} conflicts between {first} and {second}. Call one by its qualified or listed name"
                             ),
                         ));
                     }
@@ -3034,6 +3047,13 @@ impl Compiler<'_, '_> {
                 })
             };
             let range = (arg.start, arg.end);
+            if arg.label.is_none() {
+                self.refuse_listed(&arg.value, |word| {
+                    f.params[offset..]
+                        .iter()
+                        .any(|p| p.name == word && p.ty == "bool")
+                })?;
+            }
             // Never turn a permission decision held in a local into a
             // constant flag. A positional expression reads the binding.
             let flag = if let Some((index, _)) = flag

@@ -9,11 +9,12 @@ use crate::{
     syntax::{Child, E, Expr, Function, S, Stmt},
 };
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
     for id in 0..graph.len() {
         let mut named = BTreeMap::new();
+        let mut targets = BTreeMap::new();
         for (index, stmt) in graph[id].stmts.iter().enumerate() {
             let S::Import { alias, names, .. } = &stmt.kind else {
                 continue;
@@ -24,7 +25,10 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
                 let Some(&target) = graph[id].imports.get(alias) else {
                     continue;
                 };
-                match exported(&graph[target].stmts, name) {
+                let known = targets
+                    .entry(target)
+                    .or_insert_with(|| declarations(&graph[target].stmts));
+                match known.get(name.as_str()) {
                     None => return fail("KS_IMPORT", "The module has no such name"),
                     Some(false) => return fail("KS_PRIVATE", "The name is not exported"),
                     Some(true) => {}
@@ -61,19 +65,21 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
     Ok(())
 }
 
-/// Whether the module declares `name`, and whether it is exported.
-fn exported(stmts: &[Stmt], name: &str) -> Option<bool> {
-    // Generated names hold `#` or `.` and are never listed.
-    stmts.iter().fold(None, |found, stmt| {
-        let export = match &stmt.kind {
-            S::Fn(f) if f.name == name => f.export,
-            S::Type(t) if t.name == name => t.export,
+/// Each name the module declares, and whether it is exported. Generated names
+/// hold `#` or `.` and can never be listed.
+fn declarations(stmts: &[Stmt]) -> HashMap<&str, bool> {
+    let mut found = HashMap::new();
+    for stmt in stmts {
+        let (name, export) = match &stmt.kind {
+            S::Fn(f) => (&f.name, f.export),
+            S::Type(t) => (&t.name, t.export),
             // Every top-level constant is exported.
-            S::Constant { name: n, .. } if n == name => true,
-            _ => return found,
+            S::Constant { name, .. } => (name, true),
+            _ => continue,
         };
-        Some(export || found == Some(true))
-    })
+        *found.entry(name.as_str()).or_insert(false) |= export;
+    }
+    found
 }
 
 fn at(

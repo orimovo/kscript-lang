@@ -258,3 +258,30 @@ fn completion_offers_exports_parameters_and_listed_types() {
         assert!(has(offered) && !has(hidden), "{source}: {found}");
     }
 }
+
+#[test]
+fn a_listed_name_never_stands_for_a_bare_word() {
+    let lib = "export const dryRun: bool = false\nexport const red: string = \"green\"\n\
+               export const last: bool = false\n\
+               export fn apply(n: int, dryRun: bool = false) -> string => \"{n} {dryRun}\"\n";
+    for source in [
+        "import \"./words.kscript\" as l { dryRun }\necho l.apply(1, dryRun)\n",
+        "import \"./words.kscript\" as l { dryRun }\necho l.apply(1, not dryRun)\n",
+        "import \"./words.kscript\" { red }\nenum C { red, green }\nfn f(c: C) -> C => c\necho f(red)\n",
+        "import \"./words.kscript\" { red }\nenum C { red, green }\nlet c = C.green\necho c == red\n",
+        "import \"./words.kscript\" { last }\necho \"aba\"->indexOf(\"a\", last)\n",
+    ] {
+        let script = Script::new(source);
+        script.write("words.kscript", lib);
+        assert_eq!(
+            script.invoke("check", &[], 3)["code"],
+            "KS_ARGUMENT",
+            "{source}"
+        );
+    }
+    let script = Script::new(
+        "import \"./words.kscript\" { dryRun, apply }\necho apply(1, dryRun: dryRun)\n",
+    );
+    script.write("words.kscript", lib);
+    script.parity("1 false");
+}
