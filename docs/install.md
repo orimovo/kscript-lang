@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 & ([scriptblock]::Create((Invoke-RestMethod https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.ps1))) -Developer
 ```
 
-Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the [latest stable libraries](https://github.com/orimovo/kscript-libraries/releases/latest). Use `--production` or `-Production` for the minimal CLI without those downloads.
+Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the library catalogue that the release was tested with. Use `--production` or `-Production` for the minimal CLI without those downloads.
 
 Run `kscript help` for examples and `kscript help lib` to inspect package options. Interactive output is formatted for the terminal. Use `--json` as the final argument for tooling. Protocol traffic and build sessions keep their own framing.
 
@@ -32,7 +32,7 @@ The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override i
 
 ## Pin a release and library catalogue
 
-The default commands install the latest stable libraries. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages.
+The default commands install the catalogue pinned by the release, the one [catalogue.json](../catalogue.json) named when it was cut. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages. If a newer signed catalogue is already installed, the installer refuses to replace it with an older one, so pass its tag or a later one.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/vX.Y.Z/install.sh | sh -s -- --developer --libraries-tag catalog/N.M
@@ -139,6 +139,6 @@ The installed command checks its installation root for user-wide tool declaratio
 
 The release bundles the library catalogue named in [catalogue.json](../catalogue.json): one `catalog/*` tag and the SHA-256 of its `kscript-libraries-v1.json`. `python3 -B tools/catalogue.py fetch --output target` downloads it and checks the catalogue, editor and `SHA256SUMS` digests. A mismatch, or a tag older than the previous release's, stops the release. The language repository keeps that pin and the reviewed host adapter hashes. The library repository owns package source, tests and release assets. See [the decision](packages.md#decision-release-the-catalogue-apart-from-the-compiler).
 
-The online bootstrap downloads `kscript-libraries-v1.json` and `kscript-ide.vsix` from the latest stable library release. Use `--libraries-tag catalog/NUMBER.ATTEMPT` or `-LibrariesTag catalog/NUMBER.ATTEMPT` with a tag from [library releases](https://github.com/orimovo/kscript-libraries/releases) to pin that channel separately. A compiler tag alone pins only the CLI. For a fully offline installation use the native setup file directly.
+The online bootstrap downloads `kscript-libraries-v1.json` and `kscript-ide.vsix` from the pinned library release and check the catalogue's SHA-256. Use `--libraries-tag catalog/NUMBER.ATTEMPT` or `-LibrariesTag catalog/NUMBER.ATTEMPT` with a tag from [library releases](https://github.com/orimovo/kscript-libraries/releases) to pin that channel separately. A compiler tag alone pins only the CLI. For a fully offline installation use the native setup file directly.
 
 Both downloads must match the library release checksums. A signed library release adds `kscript-registry-v1.json` and `kscript-registry-v1.sig`, which the installer also downloads. A CLI built with a publisher key refuses a catalogue without a valid signature (`KS_CATALOG_SIGNATURE`), and setup refuses a lower signed tag or an unsigned catalogue over a signed one. No publisher key is provisioned yet, so current releases are unsigned and checked by SHA-256 only. The staged CLI verifies the editor digest, compiler-specific adapter hashes and protocol entry points. An incompatible release stops the upgrade. The developer installation reads its own files when needed. The production profile skips both downloads. Updating the installer leaves existing applications and their locks unchanged.

@@ -176,10 +176,16 @@ try {
         $options += '--production'
     } else {
         $libraries = 'https://github.com/orimovo/kscript-libraries/releases'
-        $base = if ($LibrariesTag) { "$libraries/download/$LibrariesTag" } else { "$libraries/latest/download" }
+        # The catalogue this release was tested with. cut_release.py copies it from catalogue.json.
+        $pinnedTag = 'catalog/215.1'
+        $pinnedSha256 = 'fa8d14cc9bad0769acc2174238ff3034a225cc85c01255ba686f20e81fdf87c0'
+        $base = "$libraries/download/$(if ($LibrariesTag) { $LibrariesTag } else { $pinnedTag })"
         Remove-Item -LiteralPath (Join-Path $temp 'SHA256SUMS')
         Get-KScriptAsset SHA256SUMS 65536
         Get-VerifiedAsset kscript-libraries-v1.json 4194304
+        if (-not $LibrariesTag -and -not (@(Get-Content -LiteralPath (Join-Path $temp 'SHA256SUMS')) -ccontains "$pinnedSha256  kscript-libraries-v1.json")) {
+            throw "The library catalogue does not match $pinnedTag"
+        }
         Get-VerifiedAsset kscript-ide.vsix 131072
         # A signed catalogue lists its index and signature. The CLI verifies them.
         if (Select-String -LiteralPath (Join-Path $temp 'SHA256SUMS') -Pattern '  kscript-registry-v1\.json$' -Quiet) {
