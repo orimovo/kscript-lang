@@ -1,6 +1,6 @@
 # KScript implementation progress
 
-**18 December · Windows `host` tests in `optimised-native` (test fix).** Five tests in `bootstrap_folders` and `diagnostics` split or matched the JSON `file` value on `/`. Windows reports native paths (`\\?\C:\…\hello.kscript`), so they failed; optimisation was not the cause and the output is unchanged. The tests now compare path components. Check: `cargo test --locked --features host --test bootstrap_folders --test diagnostics` passed on macOS; Windows: WINDOWS.
+**18 December · Windows `host` tests in `optimised-native` (test fix).** Five tests in `bootstrap_folders` and `diagnostics` split or matched the JSON `file` value on `/`. Windows reports native paths (`\\?\C:\…\hello.kscript`), so they failed; optimisation was not the cause and the output is unchanged. The tests now compare path components. Check: `cargo test --locked --features host --test bootstrap_folders --test diagnostics` passed on macOS; `optimised-native` passed on Windows, Linux and macOS in [run 50325467121](https://github.com/orimovo/kscript-lang/actions/runs/50325467121).
 
 **18 December · the release publisher opens a PR to `main` (CI, unreleased).** A repository rule blocks direct writes to `main`, so [the publisher](tools/publish_release.sh) now opens a pull request from the tested release commit, and a new cut is refused while a release tag is missing from `main`. Check: `python3 -B tools/test_publish_release.py` on Linux. Not yet exercised by a live release.
 
