@@ -99,7 +99,7 @@ def main():
         check_scanner(cli, Path(temp).resolve())
     with tempfile.TemporaryDirectory() as temp:
         fixture(cli, Path(temp).resolve(), "outcoded",
-                ("http@rc", "query@rc", "router@rc", "web@rc", "middleware@rc", "policy"),
+                ("http@rc", "query@rc", "router@rc", "web@rc", "middleware@rc", "policy@rc"),
                 b"answer accepted\n")
     with tempfile.TemporaryDirectory() as temp:
         fixture(cli, Path(temp).resolve(), "language_site", ("i18n", "html"),

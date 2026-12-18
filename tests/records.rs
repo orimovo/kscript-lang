@@ -233,6 +233,7 @@ fn composition_conflicts_and_unknown_names_are_declaration_errors() {
     );
 }
 
+#[cfg(feature = "host")]
 #[test]
 fn completion_offers_methods_from_composed_interfaces() {
     let script = Script::new("");
@@ -292,6 +293,7 @@ export interface Authable {
 }
 "#;
 
+#[cfg(feature = "host")]
 #[test]
 fn a_trait_method_sees_the_fields_of_the_composing_type() {
     let script = Script::new(

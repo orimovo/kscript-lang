@@ -63,6 +63,12 @@ fn two_workers_share_one_listener_and_isolate_requests_on_both_backends() {
     // F22: `main.kscript` is the entry. The starter's older name is never
     // picked up, so the test replaces it.
     let _ = fs::remove_file(site.0.join("web.kscript"));
+    // The starter manifest names its own entry, so point it at the new one.
+    let manifest = site.0.join("kscript.json");
+    let mut spec: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+    spec["main"] = serde_json::json!("main.kscript");
+    fs::write(&manifest, spec.to_string()).unwrap();
     fs::write(
         site.0.join("main.kscript"),
         r#"

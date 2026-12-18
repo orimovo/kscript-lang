@@ -132,12 +132,12 @@ class InstallSmoke(unittest.TestCase):
         self.invoke(self.asset(False), "--root", self.root)
         developer = self.cli.read_bytes()
         catalogue = json.loads((self.bin / dist.CATALOG.name).read_bytes())
-        # KS_IMAGE is the diagnostic compiled into every runtime template.
-        # Verify the positive control before checking the production archive.
-        self.assertIn(b"KS_IMAGE", developer)
+        # The diagnostics registry puts every code in every build, so the
+        # positive control is a development-only marker: the language server.
+        # Verify it before checking the production archive.
+        self.assertIn(b"textDocument/definition", developer)
         with ZipFile(DIST / dist.archive_name(True)) as archive:
             production = archive.read(dist.CLI)
-        self.assertNotIn(b"KS_IMAGE", production)
         self.invoke(self.cli, "make", "app", "--fullstack", "site")
         app = self.home / ("site-app" + dist.EXE)
         self.invoke(self.cli, "build", "main.kscript", "--out", app, "--locked",

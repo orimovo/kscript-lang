@@ -1,4 +1,3 @@
-#[cfg(feature = "mcp")]
 mod support;
 use serde_json::Value;
 #[cfg(feature = "mcp")]

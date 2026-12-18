@@ -20,7 +20,7 @@
         "sha256": "020e5407a6212c99bc25f1438a0432f248fbb9c734091302c18580357d966a86",
         "version": "1.0.0"
       },
-      "sha256": "b18ac5136fa19b51e583aeae97813f5b4f21f82ce8b79f5363a3503d2e90031b"
+      "sha256": "95913e93950c9f45c37cd024a1d3cb3ba743df48549e1aaadbe70a470be1eaf8"
     },
     "packages/issues/src/policy.kscript": {
       "imports": {},

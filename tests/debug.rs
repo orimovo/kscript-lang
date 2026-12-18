@@ -1,4 +1,3 @@
-#[cfg(all(feature = "host", feature = "debug"))]
 mod support;
 use serde_json::Value;
 use std::process::Command;
