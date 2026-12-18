@@ -2367,11 +2367,11 @@ fn link_block_types(graph: &mut [Module]) {
             let stmt = &mut module.stmts[at];
             if let S::Bind { mode, value, .. } = &mut stmt.kind
                 && mode == "let"
-                && matches!(&value.kind, syntax::E::Scope(t, ..) if matches!(&t.kind, syntax::E::Name(_)))
+                && names_blocks(value)
             {
                 refs.script(value, &mut seen, &mut hidden);
             } else if let S::Expr(value) = &mut stmt.kind
-                && matches!(&value.kind, syntax::E::Scope(t, ..) if matches!(&t.kind, syntax::E::Name(_)))
+                && names_blocks(value)
             {
                 refs.script(value, &mut seen, &mut hidden);
             }
@@ -2400,6 +2400,26 @@ fn link_block_types(graph: &mut [Module]) {
             at += 1;
         }
     }
+}
+
+/// A script-level expression whose arguments may name imported blocks: a
+/// named block, or an anonymous one such as `worker(queue: q.Reading) { }`,
+/// which parses as a call of the library's `block`.
+fn names_blocks(value: &syntax::Expr) -> bool {
+    use syntax::E;
+    match &value.kind {
+        E::Scope(target, ..) => matches!(target.kind, E::Name(_)),
+        E::Call(target, _) => matches!(&target.kind, E::Property(library, member, ..)
+            if member == "block" && matches!(library.kind, E::Name(_))),
+        _ => false,
+    }
+}
+
+/// The header arguments that may name a block: all but an unlabelled first
+/// one, which is the block's own name or a positional value.
+fn header(args: &mut [syntax::Arg]) -> &mut [syntax::Arg] {
+    let skip = usize::from(args.first().is_some_and(|a| a.label.is_none()));
+    &mut args[skip..]
 }
 
 /// The exported functions of a module that build one named block.
@@ -2451,6 +2471,19 @@ impl BlockRefs<'_> {
         let blocks = stmts
             .iter()
             .filter_map(|stmt| match &stmt.kind {
+                S::Fn(f) if f.export && f.params.is_empty() => match f.body.as_slice() {
+                    [
+                        Stmt {
+                            kind: S::Return(Some(value)),
+                            ..
+                        },
+                    ] if matches!(&value.kind, E::Scope(_, args, _)
+                        if args.first().and_then(syntax::Arg::implicit_name) == Some(&f.name)) =>
+                    {
+                        Some((f.name.clone(), value.clone()))
+                    }
+                    _ => None,
+                },
                 S::Bind {
                     mode, name, value, ..
                 } if mode == "let"
@@ -2494,7 +2527,7 @@ impl BlockRefs<'_> {
             return;
         };
         let typed = typed(alias);
-        for arg in args.iter_mut().skip(1) {
+        for arg in header(args) {
             if let E::List(items) = &mut arg.value.kind {
                 for item in items {
                     self.inline(item, typed, depth);
@@ -2531,10 +2564,10 @@ impl BlockRefs<'_> {
         hidden: &mut Vec<(String, syntax::Expr)>,
     ) {
         use syntax::E;
-        let E::Scope(_, args, _) = &mut value.kind else {
+        let (E::Scope(_, args, _) | E::Call(_, args)) = &mut value.kind else {
             return;
         };
-        for arg in args.iter_mut().skip(1) {
+        for arg in header(args) {
             if let E::List(items) = &mut arg.value.kind {
                 for item in items {
                     self.share(item, seen, hidden);

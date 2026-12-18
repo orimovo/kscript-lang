@@ -19,7 +19,11 @@ impl Project {
         fs::create_dir_all(&root).unwrap();
         let p = Self(root);
         p.put("app/kscript.json", MANIFEST);
-        p.library("app/net", "acme/net", "export fn ping(): string => \"net\"\n");
+        p.library(
+            "app/net",
+            "acme/net",
+            "export fn ping(): string => \"net\"\n",
+        );
         p.library(
             "app/wrap",
             "acme/wrap",
@@ -163,7 +167,10 @@ fn links_out_of_the_application_are_not_followed() {
 #[test]
 fn application_files_gain_no_raw_host_operations() {
     let p = Project::new("raw");
-    p.put("app/lib/a.kscript", "export fn name(): int => hostClock()\n");
+    p.put(
+        "app/lib/a.kscript",
+        "export fn name(): int => hostClock()\n",
+    );
     p.put("app/main.kscript", MAIN);
     let (status, data) = p.run("check");
     assert_ne!(status, Some(0), "{data}");
