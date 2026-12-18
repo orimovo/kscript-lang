@@ -9,7 +9,9 @@
 //! | --- | --- |
 //! | A slot sits in text, `title`/`textarea`, a quoted allowlisted attribute, a URL attribute, or is a whole unquoted boolean or allowlisted attribute (`on=` for a method) | The library knows how to escape there |
 //! | No slot after `<`, `</`, `<!` or a part of `</textarea` | A value or a branch could finish a tag |
-//! | No slot, raw text element or integration point inside `svg` or `math` | Browsers parse them by other rules |
+//! | No slot or integration point inside `svg` or `math` | Browsers parse them by other rules |
+//! | No `<` in a raw text, `title` or `textarea` body inside `svg`, `math` or `select` | A browser may read it as markup there |
+//! | No `plaintext`, no `template` in `select`, only complete plain tags in `noscript` | Parsers disagree about where they end |
 //! | Directives only in element text | Each branch is checked once |
 //! | A block ends with the `svg`/`math` depth it started with | The same |
 //! | Every tag, comment, raw text element and block is closed | The result is safe to put in another view |
@@ -158,6 +160,7 @@ enum Kind {
 struct Block {
     kind: Kind,
     foreign: Vec<String>,
+    select: bool,
     otherwise: bool,
     cases: usize,
     at: Range,
@@ -214,6 +217,8 @@ struct Scan<'a> {
     /// Open `<svg>` and `<math>` elements. A depth, not a flag: a nested
     /// element's end tag must not end the outer one.
     foreign: Vec<String>,
+    /// Inside `<select>`, where older parsers ignore most start tags.
+    select: bool,
     blocks: Vec<Block>,
 }
 
@@ -431,6 +436,7 @@ impl Scan<'_> {
         self.blocks.push(Block {
             kind,
             foreign: self.foreign.clone(),
+            select: self.select,
             otherwise: false,
             cases: 0,
             at,
@@ -444,10 +450,14 @@ impl Scan<'_> {
     }
 
     fn balanced(&self, block: usize, at: Range) -> Result<(), Bad> {
-        if self.blocks[block].foreign == self.foreign {
+        if self.blocks[block].foreign == self.foreign && self.blocks[block].select == self.select {
             Ok(())
         } else {
-            Err(self.reject("A block opens and closes svg and math equally", at.0, at.1))
+            Err(self.reject(
+                "A block opens and closes svg, math and select equally",
+                at.0,
+                at.1,
+            ))
         }
     }
 
@@ -458,7 +468,8 @@ impl Scan<'_> {
         let Some(n) = rest.find('>') else {
             return Err(self.reject("This markup is not closed", at, at + 2));
         };
-        if holds_brace(&rest[..n]) {
+        let named = rest[2..].starts_with(|c: char| c.is_ascii_alphabetic());
+        if (self.typed || !named) && holds_brace(&rest[..n]) {
             return Err(self.reject("A slot cannot appear here", at, at + n + 1));
         }
         Ok(at + n + 1)
@@ -498,6 +509,9 @@ impl Scan<'_> {
                         self.foreign.pop();
                     }
                 }
+                if closes(source, at, "select") {
+                    self.select = false;
+                }
             }
             return Ok(next);
         }
@@ -506,24 +520,14 @@ impl Scan<'_> {
         }
         let (next, name) = self.tag(at)?;
         if !self.foreign.is_empty() {
-            // The one exception, for icons: `title` and `desc` holding literal
-            // text with no markup and no slot.
-            if matches!(name.as_str(), "title" | "desc") {
-                return plain_label(source, next, &name).ok_or_else(|| {
-                    self.reject("A title or desc in svg holds only plain text", at, next)
-                });
+            // An svg icon's description: literal text with no markup or slot.
+            if name == "desc" {
+                return plain_label(source, next, &name)
+                    .ok_or_else(|| self.reject("A desc in svg holds only plain text", at, next));
             }
-            // HTML's raw text elements, which a browser parses as markup
-            // here, and the elements whose content it parses as HTML again.
-            if listed(
-                "script style xmp iframe noembed noframes noscript plaintext textarea foreignobject mi mo mn ms mtext annotation-xml",
-                &name,
-            ) {
-                return Err(self.reject(
-                    "svg and math hold no raw text or HTML elements",
-                    at,
-                    next,
-                ));
+            // A browser parses what these hold as HTML again.
+            if listed("foreignobject mi mo mn ms mtext annotation-xml", &name) {
+                return Err(self.reject("svg and math hold no HTML elements", at, next));
             }
         }
         match name.as_str() {
@@ -534,16 +538,80 @@ impl Scan<'_> {
                 self.foreign.push(name);
                 Ok(next)
             }
-            _ if listed(
-                "script style xmp iframe noembed noframes noscript plaintext",
-                &name,
-            ) =>
-            {
-                self.raw(next, &name)
+            "select" => {
+                self.select = true;
+                Ok(next)
             }
-            "textarea" | "title" => self.rcdata(next, &name),
+            // An older parser ignores `</select>` inside a template.
+            "template" if self.select => Err(self.reject("A select holds no template", at, next)),
+            "plaintext" => Err(self.reject("A view holds no plaintext element", at, next)),
+            // Raw text to a browser (`noscript` when scripting is on).
+            _ if listed("script style xmp iframe noembed noframes noscript", &name) => {
+                let end = self.raw(next, &name)?;
+                self.foreign_body(next, end)?;
+                if name == "noscript" {
+                    self.noscript(next, end)?;
+                }
+                Ok(end)
+            }
+            "textarea" | "title" => {
+                let end = self.rcdata(next, &name)?;
+                self.foreign_body(next, end)?;
+                Ok(end)
+            }
             _ => Ok(next),
         }
+    }
+
+    /// With scripting off a `noscript` body is markup, so both readings must
+    /// end it at the same `</noscript`: every tag closes inside the body, and
+    /// nothing in it starts a comment or another raw text element. A tag there
+    /// takes no slot.
+    fn noscript(&mut self, mut at: usize, to: usize) -> Result<(), Bad> {
+        while let Some(found) = self.source[at..to].find('<') {
+            at += found;
+            let rest = &self.source[at..to];
+            let next = if let Some(name) = rest.strip_prefix("</") {
+                if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    at += 1;
+                    continue;
+                }
+                rest.find('>')
+                    .filter(|&end| !rest[..end].contains(['"', '\'']))
+                    .map(|end| at + end + 1)
+            } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+                let slots = self.count;
+                let (next, name) = self.tag(at)?;
+                let plain = !listed(
+                    "script style xmp iframe noembed noframes textarea title plaintext svg math select",
+                    &name,
+                );
+                (next <= to && plain && self.count == slots).then_some(next)
+            } else if rest.starts_with("<!") || rest.starts_with("<?") {
+                None
+            } else {
+                Some(at + 1)
+            };
+            at = next.ok_or_else(|| {
+                self.reject("A noscript body holds only complete plain tags", at, to)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Inside `svg`, `math` and `select` a browser may read `title`, `style`
+    /// and the like as markup, not text. Without a `<` both readings agree.
+    fn foreign_body(&self, from: usize, to: usize) -> Result<(), Bad> {
+        if (self.select || !self.foreign.is_empty())
+            && let Some(at) = self.source[from..to].find('<')
+        {
+            return Err(self.reject(
+                "This element holds no markup here",
+                from + at,
+                from + at + 1,
+            ));
+        }
+        Ok(())
     }
 
     /// A body copied as written, up to `</name`.
@@ -836,6 +904,7 @@ fn scan(
         from: 0,
         count: 0,
         foreign: vec![],
+        select: false,
         blocks: vec![],
     };
     if source.len() > MAX_SOURCE {
@@ -1154,19 +1223,19 @@ mod tests {
             "<svg><title>{label}</title></svg>",
             "<svg><desc><p></desc></svg>",
             "<svg><title>icon</svg>",
-            "<svg><style>a{}</style></svg>",
+            "<svg><style><a></style></svg>",
             "<svg><foreignObject></foreignObject></svg>",
             "<math><mi></mi></math>",
             "<math><annotation-xml></annotation-xml></math>",
-            "<svg><textarea></textarea></svg>",
+            "<svg><textarea><a></textarea></svg>",
         ] {
             assert_eq!(code(source), "KS_VIEW", "{source}");
         }
         ok(
             "<svg role=\"img\"><title>Close \\{x} { }</title><desc>A cross</desc><path d=\"M0\"/></svg>",
         );
-        let found = check("<svg><style>a</style></svg>", 0, SLOTS, HANDLERS).unwrap_err();
-        assert_eq!(found.span, (5, 12));
+        let found = check("<svg><mi></mi></svg>", 0, SLOTS, HANDLERS).unwrap_err();
+        assert_eq!(found.span, (5, 9));
         assert_eq!(ok("<svg></svg><title>{label}</title>").len(), 1);
     }
 
@@ -1187,6 +1256,115 @@ mod review {
 
     fn code(source: &str) -> Option<&'static str> {
         check(source, 0, SLOTS, &["go"]).err().map(|r| r.code)
+    }
+
+    /// The same refusal from both checkers.
+    fn both_refuse(source: &str) {
+        assert_eq!(code(source), Some("KS_VIEW"), "{source}");
+        let typed = typed(source, 0, SLOTS).err().map(|r| r.code);
+        assert_eq!(typed, Some("KS_VIEW"), "typed {source}");
+    }
+
+    /// A typed view also accepts what a browser reads safely.
+    #[test]
+    fn a_typed_view_accepts_the_same_safe_markup() {
+        for source in [
+            "<textarea>a < {x} </b>{x} </ {x}</textarea><p>{x}</p>",
+            "<title>{x} - {x}</title>",
+            "<xmp><p>words</p></xmp><p>{x}</p>",
+            "<noscript><p>words</p></noscript><p>{x}</p>",
+            "<select><option>a</option></select><title>a < {x}</title>",
+            "<noscript><img src=\"/pixel.gif\" alt=\"a > b\"> 1 < 2</noscript>{x}",
+            "<svg><title>Close</title><style>a{fill:red}</style></svg><p>{x}</p>",
+        ] {
+            assert!(typed(source, 0, SLOTS).is_ok(), "{source}");
+        }
+        both_refuse("{if x}<select>{end}<title><p></title>");
+    }
+
+    #[test]
+    fn a_reference_cannot_complete_a_textarea_or_title_end_tag() {
+        for name in ["textarea", "title", "TextArea", "TITLE"] {
+            let lower = name.to_ascii_lowercase();
+            // Every cut of `</name`: an empty or blank value completes it.
+            for cut in 1..=lower.len() + 2 {
+                let tail = &format!("</{name}")[..cut];
+                let rest = &format!("</{lower}")[cut..];
+                let source = format!("<{lower}>{tail}{{x}}{rest}><a href=\"{{x}}\">");
+                both_refuse(&source);
+            }
+        }
+        for source in [
+            "<textarea></textarea{x}><a href=\"{x}\">y</a></textarea>",
+            "<title></Title{x}>",
+            "<textarea></textarea{x} >",
+            "<textarea></textarea{x}/>",
+        ] {
+            both_refuse(source);
+        }
+        // Whitespace or `/` already ends the name, so the element is closed
+        // for the checker and the browser alike.
+        for source in [
+            "<textarea></textarea {x}>",
+            "<textarea></textarea\t{x}></textarea>",
+            "<textarea></textarea/{x}>",
+            "<textarea>a < {x} </b>{x} </ {x}</textarea><p>{x}</p>",
+            "<title>{x} - {x}</title>",
+        ] {
+            assert_eq!(code(source), None, "{source}");
+        }
+    }
+
+    #[test]
+    fn every_raw_text_element_and_end_tag_reads_as_a_browser_does() {
+        for name in ["xmp", "iframe", "noembed", "noframes", "noscript", "XMP"] {
+            // The `</name>` in the attribute value closes the element.
+            let source = format!("<{name}><p title=\"</{name}><a href={{x}}>\">");
+            both_refuse(&source);
+            let source = format!("<{name}><p title=\"{{x}}\"></{name}>");
+            both_refuse(&source);
+            let source = format!("<{name}><p>words</p></{name}><p>{{x}}</p>");
+            assert_eq!(code(&source), None, "{source}");
+        }
+        for source in [
+            "<noscript><img src=\"</noscript><i title='\" x{x}'>",
+            "<noscript><style></noscript><p title=\"{x}\">",
+            "<noscript><!--</noscript><p title=\"{x}\">",
+            "<noscript><select></noscript><title></select><a href=\"{x}\">",
+            "<select><template></select></template><title></select><a href=\"{x}\">",
+            "<plaintext><p>{x}</p>",
+            "<p>a</p a=\"><i title='\"><a href={x}>'>z</i>",
+            "<p></p title='>'>",
+            "<textarea></textarea a=\">\">{x}",
+            "<select><title></select><a href=\"{x}\">q</a></title>",
+            "<select><style><a></style></select>",
+        ] {
+            both_refuse(source);
+        }
+        assert_eq!(
+            code("<select><option>a</option></select><title>a < {x}</title>"),
+            None
+        );
+        assert_eq!(
+            code("<noscript><img src=\"/pixel.gif\" alt=\"a > b\"> 1 < 2</noscript>{x}"),
+            None
+        );
+    }
+
+    #[test]
+    fn foreign_elements_read_as_text_hold_no_markup() {
+        for source in [
+            "<svg><title><script>/*</title></svg>*/{x}</script>",
+            "<svg><style><foreignObject><script></style></svg>{x}</script>",
+            "<math><textarea><a></textarea></math>",
+            "<svg><script><g></script></svg>",
+        ] {
+            both_refuse(source);
+        }
+        assert_eq!(
+            code("<svg><title>Close</title><style>a{fill:red}</style></svg><p>{x}</p>"),
+            None
+        );
     }
 
     #[test]

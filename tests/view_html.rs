@@ -369,7 +369,7 @@ fn svg_and_math_hold_no_raw_text_or_integration_points() {
         ),
         ("<svg><title>{x}</title></svg>", "<title>"),
         ("<svg><title>{if true}a{end}</title></svg>", "<title>"),
-        ("<svg><style></style></svg>", "<style>"),
+        ("<svg><style><a></style></svg>", "<"),
         (
             "<svg><foreignObject></foreignObject></svg>",
             "<foreignObject>",
