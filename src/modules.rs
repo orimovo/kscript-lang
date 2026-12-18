@@ -115,6 +115,14 @@ impl Module {
         self.listen_access || self.grants.listens()
     }
 
+    pub(crate) fn http_adapter(&self) -> bool {
+        self.host_adapter()
+            && self
+                .manifest
+                .as_ref()
+                .is_some_and(|m| m["name"] == "kscript/http")
+    }
+
     pub(crate) fn host_adapter(&self) -> bool {
         self.manifest.as_ref().is_some_and(|m| {
             m["name"]
@@ -122,6 +130,20 @@ impl Module {
                 .is_some_and(|name| reviewed(name, &self.source, m.get("parts")))
         })
     }
+}
+
+/// The root manifest's HTTP policy as `key<TAB>value` lines. The manifest
+/// check refuses tabs and line breaks inside a value.
+#[cfg(feature = "host")]
+pub(crate) fn policy_lines(root: &Module) -> String {
+    let policy = root.manifest.as_ref().map(|m| &m["httpPolicy"]);
+    let mut lines = Vec::new();
+    for (key, values) in policy.and_then(Value::as_object).into_iter().flatten() {
+        for value in values.as_array().into_iter().flatten() {
+            lines.extend(value.as_str().map(|v| format!("{key}\t{v}")));
+        }
+    }
+    lines.join("\n")
 }
 
 // Authority belongs to the compiler. Installing a new catalogue cannot
@@ -133,9 +155,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
     if let Some(parts) = parts {
         if name == "kscript/http" && parts.get("status.kscript").is_some() {
             return parts.as_object().is_some_and(|o| o.len() == 2)
-                && parts["types.kscript"]
-                    == "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf"
-                && http_pair(
+                && http_set(
+                    parts["types.kscript"].as_str().unwrap_or(""),
                     parts["status.kscript"].as_str().unwrap_or(""),
                     &digest(source),
                 );
@@ -173,6 +194,94 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         _ => return false,
     };
     digest(source) == expected
+}
+
+// The root manifest's `http` object. Every entry is an exact value the
+// reviewed HTTP adapter may emit beyond its strict defaults.
+fn http_policy(policy: &Value) -> bool {
+    let Some(fields) = policy.as_object() else {
+        return false;
+    };
+    fields.iter().all(|(key, values)| {
+        let valid: fn(&str) -> bool = match key.as_str() {
+            "contentSecurityPolicy"
+            | "cacheControl"
+            | "referrerPolicy"
+            | "openerPolicy"
+            | "permissionsPolicy" => header_text,
+            "cookieDomains" => domain_name,
+            "redirectOrigins" => https_origin,
+            _ => return false,
+        };
+        let Some(list) = values.as_array() else {
+            return false;
+        };
+        let mut seen = BTreeSet::new();
+        (1..=16).contains(&list.len())
+            && list
+                .iter()
+                .all(|v| v.as_str().is_some_and(|v| valid(v) && seen.insert(v)))
+    })
+}
+
+// Printable ASCII only, so a value can never end a header or a policy line.
+fn header_text(value: &str) -> bool {
+    (1..=4096).contains(&value.len())
+        && value.bytes().all(|b| (b' '..=b'~').contains(&b))
+        && value.trim() == value
+}
+
+// A lowercase DNS name with at least two labels. No IP address, wildcard,
+// leading dot or trailing dot.
+fn domain_name(value: &str) -> bool {
+    value.len() <= 253
+        && value.contains('.')
+        && value.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        && value
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| last.bytes().any(|b| b.is_ascii_lowercase()))
+}
+
+// `https://host` or `https://host:port` in canonical form. No path, query,
+// user information or default port.
+fn https_origin(value: &str) -> bool {
+    let Some(authority) = value.strip_prefix("https://") else {
+        return false;
+    };
+    match authority.split_once(':') {
+        None => domain_name(authority),
+        Some((host, port)) => {
+            domain_name(host)
+                && port
+                    .parse::<u16>()
+                    .is_ok_and(|p| p != 0 && p != 443 && p.to_string() == port)
+        }
+    }
+}
+
+// The adapter, its types and its status constants are reviewed together.
+// 0.3.0-rc.1 adds checked headers, typed cookies, declared redirect origins,
+// an explicit failure body and the `Cookie` type.
+#[cfg(feature = "host")]
+fn http_set(types: &str, status: &str, source: &str) -> bool {
+    match types {
+        "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf" => {
+            http_pair(status, source)
+        }
+        "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d" => {
+            status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
+                && source == "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0"
+        }
+        _ => false,
+    }
 }
 
 // Status constants and the adapter are reviewed as a pair, so an old
@@ -222,6 +331,16 @@ fn http_adapter_status_and_source_are_reviewed_together() {
     assert!(!http_pair(auth_status, new_source));
     assert!(!http_pair(new_status, auth_source));
     assert!(!http_pair("", new_source));
+    let old_types = "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf";
+    let (types, source) = (
+        "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d",
+        "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0",
+    );
+    assert!(http_set(old_types, auth_status, auth_source));
+    assert!(http_set(types, auth_status, source));
+    assert!(!http_set(old_types, auth_status, source));
+    assert!(!http_set(types, auth_status, auth_source));
+    assert!(!http_set(types, new_status, source));
 }
 
 type Result<T> = std::result::Result<T, Value>;
@@ -929,6 +1048,7 @@ impl Package {
                         | "devDependencies"
                         | "capabilities"
                         | "commands"
+                        | "http"
                         | "kscript"
                 )
             })
@@ -1018,9 +1138,16 @@ impl Package {
             return Err(manifest_error());
         }
         self.name = name.map(str::to_owned);
-        self.manifest = Some(Rc::new(
-            json!({"name":name,"version":data["version"],"sha256":digest(text)}),
-        ));
+        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(text)});
+        if let Some(policy) = fields.get("http") {
+            // Only the root application may loosen HTTP policy. A dependency
+            // manifest that declares it is refused, never ignored.
+            if expected.is_some() || !http_policy(policy) {
+                return Err(manifest_error());
+            }
+            info["httpPolicy"] = policy.clone();
+        }
+        self.manifest = Some(Rc::new(info));
         if expected.is_some() || fields.contains_key("version") {
             let version = data["version"].as_str().ok_or_else(manifest_error)?;
             if version.starts_with(['v', 'V']) || crate::version::Version::parse(version).is_err() {
@@ -4317,6 +4444,19 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
         let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for file in files.values() {
             let m = &file["manifest"];
+            for (key, values) in m["httpPolicy"].as_object().into_iter().flatten() {
+                by_name
+                    .entry("the application".to_owned())
+                    .or_default()
+                    .extend(
+                        values
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(|v| format!("http.{key}:{v}")),
+                    );
+            }
             let Some(name) = m["name"].as_str() else {
                 continue;
             };
@@ -4743,6 +4883,45 @@ mod tests {
             project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,{value}}}"#));
             project.denied("echo 1", "KS_MANIFEST");
         }
+    }
+
+    #[test]
+    fn http_policy_is_declared_only_by_the_application() {
+        let project = Project::new();
+        let good = r#""contentSecurityPolicy":["default-src 'self'"],"cacheControl":["public, max-age=60"],"cookieDomains":["example.org"],"redirectOrigins":["https://git.example.org","https://example.org:8443"]"#;
+        project.write(
+            MANIFEST,
+            &format!(r#"{{"schemaVersion":1,"http":{{{good}}}}}"#),
+        );
+        project.parse("echo 1").unwrap();
+        for bad in [
+            r#"[]"#,
+            r#"{"unknown":["a"]}"#,
+            r#"{"cacheControl":[]}"#,
+            r#"{"cacheControl":"no-cache"}"#,
+            r#"{"cacheControl":["a","a"]}"#,
+            r#"{"contentSecurityPolicy":["a\r\nX-Injected: 1"]}"#,
+            r#"{"contentSecurityPolicy":["a\tb"]}"#,
+            r#"{"cookieDomains":[".example.org"]}"#,
+            r#"{"cookieDomains":["org"]}"#,
+            r#"{"cookieDomains":["10.0.0.1"]}"#,
+            r#"{"cookieDomains":["*.example.org"]}"#,
+            r#"{"redirectOrigins":["http://example.org"]}"#,
+            r#"{"redirectOrigins":["https://example.org/"]}"#,
+            r#"{"redirectOrigins":["https://a@example.org"]}"#,
+            r#"{"redirectOrigins":["https://example.org:443"]}"#,
+            r#"{"redirectOrigins":["https://Example.org"]}"#,
+        ] {
+            project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,"http":{bad}}}"#));
+            project.denied("echo 1", "KS_MANIFEST");
+        }
+        project.write(MANIFEST, APP);
+        project.write(INDEX, "fn foo() {}");
+        project.write(
+            "packages/math/kscript.json",
+            &LIB.replace("1,", r#"1,"http":{"cookieDomains":["evil.test"]},"#),
+        );
+        project.denied(IMPORT, "KS_MANIFEST");
     }
 
     #[test]
