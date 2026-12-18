@@ -1405,6 +1405,7 @@ echo Book->label()"#,
 }
 
 // F20 phase 1c: `with [Trait]` makes the trait's fields columns and methods.
+#[cfg(feature = "host")]
 #[test]
 fn a_model_composes_interfaces_whose_fields_become_columns() {
     let p = Project::new();
@@ -1545,6 +1546,7 @@ echo A.queue + B.queue + C.queue + D.queue",
 // A header can list blocks, `job Digest(queues: [Reading, r.Far])`. The list
 // resolves like a single reference and declares an enum of the listed names,
 // so a verb's `on: Self.queues? = null` takes only those blocks, as words.
+#[cfg(feature = "host")]
 #[test]
 fn a_header_list_of_blocks_limits_a_verb_argument() {
     let p = Project::new();
@@ -1616,6 +1618,7 @@ export fn send(self: Job, item: Self, on: Self.queues? = null): string => (on ??
 // data inside the library, and the method checks the record at its entry: a
 // value that breaks the declaration is a catchable `Type` failure, so the
 // method body never sees it.
+#[cfg(feature = "host")]
 #[test]
 fn a_hook_method_checks_its_record_when_a_library_calls_it() {
     let p = Project::new();
