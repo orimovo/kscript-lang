@@ -455,3 +455,14 @@ fn planning_deadline_respects_and_restores_the_callers_budget() {
     assert_eq!(with_plan_deadline(check_deadline), Err("KS_TIMEOUT"));
     HOST.with_borrow_mut(|host| assert_eq!(host.deadline.take(), Some(expired)));
 }
+
+#[test]
+fn an_expired_run_deadline_fails_the_next_check() {
+    configure(&["--deadline".into(), "1".into()]).unwrap();
+    assert!(check_run().is_ok());
+    std::thread::sleep(Duration::from_millis(1100));
+    assert!(check_run().is_err());
+    assert!(check_deadline().is_err());
+    configure(&[]).unwrap();
+    assert!(check_run().is_ok());
+}

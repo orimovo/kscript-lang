@@ -87,6 +87,11 @@ pub fn check_deadline() -> Checked<()> {
     })
 }
 
+/// Fails once the operator's run deadline has passed.
+pub(crate) fn check_run() -> Checked<()> {
+    HOST.with_borrow(|host| host.until.map_or(Ok(()), check))
+}
+
 // A request is in flight.
 pub(crate) fn deadline_active() -> bool {
     HOST.with_borrow(|host| host.deadline.is_some())
