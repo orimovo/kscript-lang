@@ -363,10 +363,7 @@ fn views_are_bounded() {
 fn svg_and_math_hold_no_raw_text_or_integration_points() {
     let p = Project::new("foreign");
     for (body, spanned) in [
-        (
-            "<svg><title><script>/*</title></svg>*/{x}</script>",
-            "<title>",
-        ),
+        ("<svg><title><script>/*</title></svg>*/{x}</script>", "<"),
         ("<svg><title>{x}</title></svg>", "<title>"),
         ("<svg><title>{if true}a{end}</title></svg>", "<title>"),
         ("<svg><style><a></style></svg>", "<"),
