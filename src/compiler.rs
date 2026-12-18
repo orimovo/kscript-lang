@@ -1667,6 +1667,29 @@ impl Compiler<'_, '_> {
                 .get(name)
                 .is_some_and(|&t| !self.cx.declarations[t].spans.is_empty())
     }
+    /// Whether `e` is `alias.Name` for an exported block of an imported module.
+    fn imported_block(&self, e: &Expr) -> bool {
+        let E::Property(target, member, false, _) = &e.kind else {
+            return false;
+        };
+        let E::Name(alias) = &target.kind else {
+            return false;
+        };
+        if self.find(alias).is_ok() {
+            return false;
+        }
+        let Some(&owner) = self.cx.modules[self.module].imports.get(alias) else {
+            return false;
+        };
+        let Some(&id) = self.cx.names[owner].get(member.as_str()) else {
+            return false;
+        };
+        let f = self.cx.functions[id - 1].1;
+        f.params.is_empty()
+            && matches!(f.body.as_slice(), [Stmt { kind: S::Return(Some(value)), .. }]
+                if matches!(&value.kind, E::Scope(_, args, _)
+                    if args.first().and_then(crate::syntax::Arg::implicit_name) == Some(&f.name)))
+    }
     fn find(&self, name: &str) -> Result<Binding> {
         self.scopes
             .iter()
@@ -2553,6 +2576,13 @@ impl Compiler<'_, '_> {
                 }
             }
             E::Method(v, name, args, _) => {
+                // `alias.Block->method()` acts on the exported block itself.
+                let built = self.imported_block(v).then(|| Expr {
+                    kind: E::Call(Box::new((**v).clone()), vec![]),
+                    start: v.start,
+                    end: v.end,
+                });
+                let v = built.as_ref().unwrap_or(v);
                 let t = self.expr(v)?;
                 let model = self.model.take();
                 let base = self.cx.underlying(&t);

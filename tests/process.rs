@@ -92,7 +92,10 @@ fn argument_types_and_transitive_access_are_checked_before_execution() {
         "main.test.kscript",
         "import \"./wrapper.kscript\" as wrap\necho wrap.invoke()",
     );
-    project.check_error("KS_GRANT");
+    // The application's own wrapper has the entry's rights. Package files do
+    // not: see app_file_grants.rs.
+    let output = project.cli("check").output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
 
 #[cfg(feature = "host")]
