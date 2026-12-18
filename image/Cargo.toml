@@ -18,4 +18,4 @@ socket2 = { workspace = true, optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("debug", "mcp", "lsp", "ide"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("debug", "mcp", "lsp", "ide"))', 'cfg(kscript_slim)'] }
