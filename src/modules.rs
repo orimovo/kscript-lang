@@ -2117,6 +2117,13 @@ pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
         if !graph.modules.iter().all(|m| inside(&m.path)) {
             return Err(denied());
         }
+        // The example's relative imports are the library's files, not the
+        // consuming project's, so they never share the application's rights.
+        for module in graph.modules.iter_mut().skip(1) {
+            if module.path.starts_with(&owner) {
+                module.local = false;
+            }
+        }
     }
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
