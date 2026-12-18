@@ -35,6 +35,8 @@ mod email;
 mod embedded;
 #[cfg(feature = "host")]
 mod entry;
+#[cfg(feature = "host")]
+mod files;
 mod frontend;
 mod gc;
 mod help;
