@@ -86,7 +86,10 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
             "kscript update\n\nVerify and install the latest prebuilt release in the same directory and profile."
         }
         #[cfg(not(feature = "host"))]
-        "run" => concat!(run_usage!(), "Example\n  kscript run main.kscript --gc-stats"),
+        "run" => concat!(
+            run_usage!(),
+            "Example\n  kscript run main.kscript --gc-stats"
+        ),
         #[cfg(feature = "host")]
         "run" => concat!(
             run_usage!(),

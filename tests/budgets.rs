@@ -96,9 +96,7 @@ fn a_bad_or_request_time_deadline_is_refused_before_execution() {
 // A built program reads run budgets when it has host calls, here the clock.
 #[test]
 fn a_built_program_honours_the_run_deadline() {
-    let source = format!(
-        "import \"acme/config\" as config\nlet started = config.now()\n{SLOW}"
-    );
+    let source = format!("import \"acme/config\" as config\nlet started = config.now()\n{SLOW}");
     let project = Project::new("built", &source);
     fs::create_dir(project.0.join("config")).unwrap();
     let write = |file: &str, contents: &str| fs::write(project.0.join(file), contents).unwrap();
@@ -111,7 +109,10 @@ fn a_built_program_honours_the_run_deadline() {
         r#"{"schemaVersion":1,"name":"acme/config","kind":"library","version":"1.0.0",
         "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
     );
-    write("config/index.kscript", "export fn now(): int => hostClock()");
+    write(
+        "config/index.kscript",
+        "export fn now(): int => hostClock()",
+    );
     let app = project
         .0
         .join(format!("app{}", std::env::consts::EXE_SUFFIX));
