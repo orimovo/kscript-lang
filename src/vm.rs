@@ -298,7 +298,7 @@ impl Program {
         // Charges and fused operations can step over any one value, so poll
         // once the count has passed a threshold.
         #[cfg(feature = "host")]
-        let mut next_check = remaining.saturating_sub(1024);
+        let mut next_check = remaining.saturating_sub(1) / 1024 * 1024;
         macro_rules! charge {
             ($cost:expr) => {{
                 let cost: usize = $cost;
@@ -314,7 +314,7 @@ impl Program {
             #[cfg(feature = "host")]
             if remaining <= next_check {
                 crate::system::check_deadline()?;
-                next_check = remaining.saturating_sub(1024);
+                next_check = remaining.saturating_sub(1) / 1024 * 1024;
             }
             if stack.len() > 65_536 {
                 return Err(LIMIT.into());
