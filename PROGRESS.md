@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · `hidden` fields (unreleased, every profile).** `password: hidden string` and `type X with [string] { hidden: true }`, with `reveal`, `hide`, `isHidden` and `withHidden(...)->toJson()` ([rules](docs/language.md#hidden-fields)). ⚠️ `KS_TO_JSON` is removed: the built-in `toJson` on `any`, maps and lists now writes every unmarked field. ⚠️ Image slot is v2. Check: `cargo test --test hidden --test codec`. Not done: kscript-libraries ORM `->hide()` and `->reveal()` on write (release together), built-in `password`, declared-fields-only serialisation (not approved). Debugger, MCP and served output masking have no dedicated test.
+
 **18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources. ⚠️ `cli_bytes` rises to 2,150,000, approved by the user. Check: `cargo test --test codec`.
 
 **18 December · operator run deadline for trusted workers (unreleased, `host` builds).** `kscript run … --deadline SECONDS` (1 to 900), also read by built programs with host calls, stops a run with `KS_TIMEOUT`. Refused with `--serve` and listeners; defaults are unchanged. [Tests](tests/budgets.rs): `cargo test --features host --test budgets` (macOS). `--steps N` (at most 4,000,000,000, needs `--deadline`) replaces the 50,000,000-step budget. ⚠️ Linux and Windows not run locally.
