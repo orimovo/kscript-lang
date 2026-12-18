@@ -186,6 +186,27 @@ The [preview libraries](https://github.com/orimovo/kscript-libraries/tree/e57a13
 * The [identity provider](https://github.com/orimovo/kscript-libraries/blob/e57a134/services/README.md#limit-password-attempts) limits password attempts by address. The default allows five in a rolling 60 seconds. The database reserves attempts before password verification. This limits account attempts across worker processes. Apply connection and source limits separately at ingress.
 * Stable catalogue publication requires a verified [signature](https://github.com/orimovo/kscript-libraries/tree/e57a134/registry). A preview can be unsigned when no signing settings are present. The default installer checks compatibility and digests. Operators who require publisher authentication and rollback protection must verify the signed index with a separately trusted key before using the files.
 
+### Loosening HTTP defaults
+
+The HTTP adapter sends strict headers, same-origin redirects and no cross-site cookie scope unless the root application manifest says otherwise.
+
+```json
+{
+  "schemaVersion": 1,
+  "http": {
+    "contentSecurityPolicy": ["default-src 'self'"],
+    "cacheControl": ["public, max-age=3600"],
+    "referrerPolicy": ["strict-origin-when-cross-origin"],
+    "openerPolicy": ["same-origin-allow-popups"],
+    "permissionsPolicy": ["camera=(self)"],
+    "cookieDomains": ["example.org"],
+    "redirectOrigins": ["https://git.example.org"]
+  }
+}
+```
+
+Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
+
 ### HTTPS and certificate failures
 
 The public endpoint and the outbound client have separate trust decisions.
