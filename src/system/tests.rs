@@ -457,6 +457,17 @@ fn planning_deadline_respects_and_restores_the_callers_budget() {
 }
 
 #[test]
+fn an_expired_run_deadline_fails_the_next_check() {
+    configure(&["--deadline".into(), "1".into()]).unwrap();
+    assert!(check_run().is_ok());
+    std::thread::sleep(Duration::from_millis(1100));
+    assert!(check_run().is_err());
+    assert!(check_deadline().is_err());
+    configure(&[]).unwrap();
+    assert!(check_run().is_ok());
+}
+
+#[test]
 fn public_files_need_their_own_grant_and_reject_a_changed_file() {
     let dir = Temp::new();
     let file = dir.0.join("a.css");
