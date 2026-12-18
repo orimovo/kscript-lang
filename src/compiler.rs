@@ -59,6 +59,24 @@ pub(crate) fn text_native(ty: &str) -> bool {
             "handle" | "email" | "money" | "duration" | "filePath" | "uuid"
         )
 }
+// Values that hold no record, so the built-in `toJson` cannot skip a type's own.
+fn scalar_json(receiver: &str) -> bool {
+    matches!(
+        receiver,
+        "string"
+            | "int"
+            | "float"
+            | "bool"
+            | "null"
+            | "money"
+            | "duration"
+            | "email"
+            | "handle"
+            | "uuid"
+            | "filePath"
+    )
+}
+
 pub(crate) fn receiver(t: &str) -> &str {
     let base = t.trim_end_matches('?');
     if base.contains('|') {
@@ -733,6 +751,18 @@ impl<'a> Context<'a> {
     // A method of the type itself, else of an interface it composes. The
     // latter is a copy compiled for this type, so `this` has the composing
     // type, while its names resolve in the interface's own module.
+    /// A declared type with its own `toJson`, as a method or a `self`
+    /// extension, anywhere in the program including dependencies.
+    fn declares_to_json(&self) -> Option<&str> {
+        self.functions.iter().find_map(|&(module, f)| {
+            if let Some(method) = f.name.strip_prefix('#') {
+                return method.strip_suffix(".toJson");
+            }
+            let own = f.params.first().filter(|p| p.name == "self")?;
+            let ty = own.ty.trim_end_matches('?');
+            (f.name == "toJson" && self.lookup(module, ty).is_some()).then_some(ty)
+        })
+    }
     fn method_of(&self, caller: usize, id: usize, name: &str) -> Option<(usize, usize)> {
         let stamp = self.stamped.get(&(id, name.to_owned())).copied();
         // A composed method calling a sibling on `this` stays in its module.
@@ -2597,21 +2627,6 @@ impl Compiler<'_, '_> {
                         #[cfg(feature = "host")]
                         self.cx.check_grants(self.module, owner, self.at)?;
                         foreign = Some((owner, method));
-                    } else if crate::codec::METHODS.iter().any(|m| m.1 == name)
-                        && (self.cx.stamped.contains_key(&(id, name.to_owned()))
-                            || self.cx.names[self.cx.owner_of(id)].contains_key(
-                                format!("#{}.{name}", self.cx.declarations[id].name).as_str(),
-                            ))
-                    {
-                        // The type declares this method in a module that is
-                        // not imported here: the built-in would skip it.
-                        return Err(err(
-                            "KS_METHOD_AMBIGUOUS",
-                            self.at,
-                            &format!(
-                                "Import the module that declares this type to call its {name}"
-                            ),
-                        ));
                     }
                 }
                 let imports = self.cx.modules[self.module].imports.iter();
@@ -2667,6 +2682,18 @@ impl Compiler<'_, '_> {
                             .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name))
                 {
                     return self.bind_call(owner, method, args, Some((&t, v)));
+                }
+                if name == "toJson"
+                    && !scalar_json(receiver(&base))
+                    && let Some(declaring) = self.cx.declares_to_json()
+                {
+                    return Err(err(
+                        "KS_TO_JSON",
+                        self.at,
+                        &format!(
+                            "{declaring} declares its own toJson, so the built-in toJson would write its hidden fields here. Call toJson on a value typed {declaring}, or build the JSON from string, number and boolean fields"
+                        ),
+                    ));
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {

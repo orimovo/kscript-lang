@@ -153,34 +153,102 @@ fn an_imported_type_keeps_its_own_to_json() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn a_type_from_an_unimported_module_is_not_serialized_by_the_built_in() {
-    let dir = std::env::temp_dir().join(format!("ks-codec-{}-far", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    for (name, source) in [
-        (
-            "lib.kscript",
-            "export interface User {\n    name: string\n    secret: string\n    fn toJson(): string => this.name\n}\n",
-        ),
-        (
-            "mid.kscript",
-            "import './lib.kscript' as lib\n\nexport fn get(): lib.User => {name: 'ann', secret: 'hidden'}\n",
-        ),
-        (
-            "main.kscript",
-            "import './mid.kscript' as mid\n\necho mid.get()->toJson()\n",
-        ),
-    ] {
-        fs::write(dir.join(name), source).unwrap();
+const USER: &str = "interface User {\n    name: string\n    secret: string\n    fn toJson(): string => this.name\n}\n";
+
+/// Checks the files and returns the diagnostic codes and messages.
+fn check(label: &str, files: &[(&str, String)]) -> (Vec<String>, String) {
+    let dir = std::env::temp_dir().join(format!("ks-codec-{}-{label}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    for (name, source) in files {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
     }
     let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
-        .arg("run")
-        .arg(dir.join("main.kscript"))
-        .arg("--json")
+        .args(["check", "main.kscript", "--json"])
+        .current_dir(&dir)
         .output()
         .unwrap();
-    assert!(!output.status.success(), "{output:?}");
-    let reply = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
-    assert!(reply.contains("KS_METHOD_AMBIGUOUS"), "{reply}");
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let list = reply["diagnostics"].as_array().cloned().unwrap_or_default();
     fs::remove_dir_all(&dir).unwrap();
+    let codes = list
+        .iter()
+        .filter_map(|d| d["code"].as_str().map(str::to_owned))
+        .collect();
+    (codes, reply.to_string())
+}
+
+#[test]
+fn the_built_in_never_serializes_past_a_types_own_to_json() {
+    let value = "let u: User = {name: 'ann', secret: 'hidden'}\n";
+    for (label, body) in [
+        ("list", "echo [u]->toJson()\n"),
+        ("map", "let m: map = {u: u}\necho m->toJson()\n"),
+        ("any", "let a: any = u\necho a->toJson()\n"),
+        (
+            "record",
+            "interface Box { item: User }\nlet b: Box = {item: u}\necho b->toJson()\n",
+        ),
+        (
+            "parameter",
+            "fn show(v: map): string => v->toJson()\necho show({u: u})\n",
+        ),
+        (
+            "structural",
+            "interface Other { name: string\n secret: string }\nfn show(o: Other): string => o->toJson()\necho show(u)\n",
+        ),
+        (
+            "closure",
+            "let show = fn(v: any) => v->toJson()\nlet a: any = u\necho show(a)\n",
+        ),
+        ("literal", "echo {ok: true}->toJson()\n"),
+        ("parsed", "echo '{}'->parseJson()->toJson()\n"),
+    ] {
+        let (codes, reply) = check(label, &[("main.kscript", format!("{USER}{value}{body}"))]);
+        assert_eq!(codes, ["KS_TO_JSON"], "{label}: {reply}");
+        assert!(reply.contains("User declares"), "{label}: {reply}");
+    }
+}
+
+#[test]
+fn a_dependencys_type_counts_even_when_not_imported_here() {
+    let lib = format!("export {USER}");
+    let mid = "import './lib.kscript' as lib\n\nexport fn get(): lib.User => {name: 'ann', secret: 'hidden'}\n";
+    let (codes, reply) = check(
+        "far",
+        &[
+            ("lib.kscript", lib),
+            ("mid.kscript", mid.to_owned()),
+            (
+                "main.kscript",
+                "import './mid.kscript' as mid\n\necho mid.get()->toJson()\n".to_owned(),
+            ),
+        ],
+    );
+    assert_eq!(codes, ["KS_TO_JSON"], "{reply}");
+}
+
+#[test]
+fn a_self_extension_on_a_type_counts() {
+    let source = "interface User { name: string\n secret: string }\nfn toJson(self: User): string => self.name\nlet a: any = {name: 'ann'}\necho a->toJson()\n";
+    let (codes, reply) = check("extension", &[("main.kscript", source.to_owned())]);
+    assert_eq!(codes, ["KS_TO_JSON"], "{reply}");
+}
+
+#[test]
+fn own_methods_scalars_and_programs_without_one_still_work() {
+    let own = format!(
+        "{USER}let u: User = {{name: 'ann', secret: 'hidden'}}\necho u->toJson()\necho u.name->toJson()\necho 1->toJson()\n"
+    );
+    for (label, source) in [
+        ("kept", own),
+        (
+            "none",
+            "let a: any = [{ok: true}]\necho a->toJson()\n".to_owned(),
+        ),
+    ] {
+        let (codes, reply) = check(label, &[("main.kscript", source)]);
+        assert!(codes.is_empty(), "{label}: {reply}");
+    }
 }
