@@ -1,6 +1,6 @@
 //! Bounded JSON (RFC 8259), unpadded base64url, a seeded generator and the maths
-//! it needs. Host builds only: std alone, because standalone programs compile
-//! this file with `rustc`.
+//! it needs. Std alone, because standalone programs compile this file with
+//! `rustc`.
 use crate::{
     gc::Shared,
     values::{MAX_BYTES, MAX_ITEMS, Val},

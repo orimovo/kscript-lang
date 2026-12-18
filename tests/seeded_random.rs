@@ -1,4 +1,3 @@
-#![cfg(feature = "host")]
 //! The generator matches the C# one bit for bit, on the VM and standalone.
 use std::{fs, process::Command};
 

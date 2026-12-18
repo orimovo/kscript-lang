@@ -1,6 +1,8 @@
 # KScript implementation progress
 
-**18 December · Seeded generator and maths (experiment, unreleased, `host` builds).** `randomGenerator` and `randomNext`/`Float`/`Int`/`Pick`/`Shuffle` keep state in a string, so generators are immutable; output matches the C# `KScript.Math` pinned vectors. `exp`, `atan2`, `min` and `max` cover the rest of Outcoded's maths. No extra production CLI bytes over the codec built-ins. Check: `cargo test --features host --test seeded_random`. Not done: Outcoded puzzle fixtures (needs the port), cross-platform `exp`/`atan2` rounding.
+**18 December · Seeded generator and maths (experiment, unreleased, every profile).** `randomGenerator` and `randomNext`/`Float`/`Int`/`Pick`/`Shuffle` keep state in a string, so generators are immutable; output matches the C# `KScript.Math` pinned vectors. `exp`, `atan2`, `min` and `max` cover the rest of Outcoded's maths. No extra production CLI bytes over the codec built-ins. Check: `cargo test --features host --test seeded_random`. Not done: Outcoded puzzle fixtures (needs the port), cross-platform `exp`/`atan2` rounding.
+
+**18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources. ⚠️ `cli_bytes` is 2,250,000, approved by the user. Check: `cargo test --test codec`.
 
 **18 December · production CLI budget (unreleased).** `cli_bytes` rises to 2,250,000, approved by the user, so typed views can ship in every build profile ([why](docs/performance.md#active-linux-x64-budgets)). No code change. Check: `python3 -B tools/performance.py --target x86_64-unknown-linux-musl`.
 
