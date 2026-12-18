@@ -1,6 +1,6 @@
 # KScript implementation progress
 
-**18 December · `sealed type` (experiment, unreleased, `host` builds).** Only the declaring module can turn a string into the type. Everything else is `KS_SEALED` while compiling, and the sealed rule accepts no runtime value, so neither backend needs new runtime code. Gaps: a `list<T>` of a sealed type cannot be built yet. This is phase 1 of the `view` gap for the Outcoded port. Check: `cargo test --locked --test sealed`.
+**18 December · `sealed type` (experiment, unreleased, all builds).** Only the declaring module can turn a string into the type. Everything else is `KS_SEALED` while compiling, and the sealed rule accepts no runtime value, so neither backend needs new runtime code. Gaps: a `list<T>` of a sealed type cannot be built yet. This is phase 1 of the `view` gap for the Outcoded port. Check: `cargo test --locked --test sealed`.
 
 **18 December · shared state across requests (libraries, unreleased).** New `kscript/shared` 0.1.0-rc.1 gives a bounded cache, leased locks with fenced writes and atomic fixed-window limits to every worker on a host, through a `shared` SQLite store in `kscript-services`. No compiler or runtime change. Checked on macOS arm64: `cargo test --locked --release --manifest-path services/Cargo.toml` and `python3 -B tests/shared_state.py KSCRIPT SERVICES` in kscript-libraries (4 workers, two server processes, VM and standalone). Open: not run on Linux or Windows locally, latency not measured, no multi-host backend, and the 5 second request deadline caps lock waits.
 
