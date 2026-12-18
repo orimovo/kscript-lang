@@ -3,8 +3,9 @@ name: Catalogue compatibility
 # - pinned: the release named by catalogue.json (the release gate)
 # - newest: the newest catalog/* release of kscript-libraries
 # - main: a catalogue built from kscript-libraries main
-# A failure opens or updates one issue and blocks a release, not a PR.
-# When newest passes and is newer than the pin, a PR raises catalogue.json.
+# A failure blocks a release, not a PR. This workflow only reads: the issue and
+# the catalogue PR come from compatibility-publish.yml, so the release path can
+# call it with read-only permissions.
 # The ecosystem job also runs on every push to main and nightly, never on PRs:
 # it runs every kscript-libraries test and example against this compiler and
 # names each broken package, the failing check and its first diagnostic code.
@@ -110,75 +111,6 @@ jobs:
           --test io --test process --test connect --test fast_build
       - name: Run the first application guide
         run: python3 -B tests/installer/guide.py target/debug/kscript
-
-  report:
-    needs: [sources, test]
-    if: always() && github.event_name != 'workflow_call' && github.event_name != 'push' && !inputs.pinned-only
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    permissions:
-      issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      RESULT: ${{ needs.test.result }}
-      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      NEWEST: ${{ needs.sources.outputs.newest }}
-    steps:
-      - name: Open or update the single compatibility issue
-        run: |
-          set -euo pipefail
-          title="Library catalogue compatibility is failing"
-          issue=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
-          if [[ "$RESULT" == success ]]; then
-            if [[ -n "$issue" ]]; then gh issue close "$issue" --comment "Passing again in $RUN."; fi
-            exit 0
-          fi
-          body="The catalogue compatibility job failed in $RUN (newest release $NEWEST). The author of the breaking change owns the fix, otherwise the release owner. A release stays blocked while the pinned catalogue fails."
-          if [[ -n "$issue" ]]; then
-            gh issue comment "$issue" --body "$body"
-          else
-            gh issue create --title "$title" --body "$body"
-          fi
-
-  raise:
-    needs: [sources, test]
-    if: needs.test.result == 'success' && github.event_name != 'workflow_call' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      NEWEST: ${{ needs.sources.outputs.newest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: main
-      - name: Open a PR that raises catalogue.json to the newest passing release
-        run: |
-          set -euo pipefail
-          current=$(python3 -B tools/catalogue.py check | cut -d' ' -f1)
-          if [[ "$(python3 -B tools/catalogue.py newest "$current" "$NEWEST")" == "$current" ]]; then
-            echo "catalogue.json already names $current."
-            exit 0
-          fi
-          python3 -B tools/catalogue.py pin "$NEWEST"
-          branch="fix/raise-catalogue-${NEWEST//[\/.]/-}"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "$branch already exists."
-            exit 0
-          fi
-          git switch -c "$branch"
-          git add catalogue.json
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "Raise the library catalogue to $NEWEST"
-          # Never push to main. The bot only proposes the raise.
-          git push origin "HEAD:refs/heads/$branch"
-          gh pr create --base main --head "$branch" --title "Raise the library catalogue to $NEWEST" \
-            --body "The compatibility job passed against $NEWEST. This changes only catalogue.json (tag and SHA-256)."
 
   # Every libraries test and example against this compiler, run to the end so
   # the report is complete. Push: ubuntu only. Nightly and manual: all three.
