@@ -1888,9 +1888,7 @@ impl Compiler<'_, '_> {
         // A result that a view library renders (F24) is rendered here and sent
         // to the block's `handleHtml(self, value: string)` hook. Nothing
         // changes unless the program holds such a library.
-        #[cfg(feature = "host")]
         let rendered = self.view_render(&actual);
-        #[cfg(feature = "host")]
         if rendered.is_some() && (!self.exported(c.owner, "handleHtml") || actual.ends_with('?')) {
             // A view never falls through to `handleJson` or a plain value
             // hook: its values hold component state the markup may not show.
@@ -1900,7 +1898,6 @@ impl Compiler<'_, '_> {
                 "A view result needs the block's handleHtml and cannot be nullable",
             ));
         }
-        #[cfg(feature = "host")]
         let named = if let Some(render) = rendered {
             let hook = self.fixed_hook(c, "handleHtml", 2)?;
             if self
@@ -1929,10 +1926,13 @@ impl Compiler<'_, '_> {
             }
             Some(hook)
         } else {
-            self.named_result(c, &actual, value, text)?
+            // Typed result hooks exist only in `host` builds.
+            #[cfg(feature = "host")]
+            let named = self.named_result(c, &actual, value, text)?;
+            #[cfg(not(feature = "host"))]
+            let named: Option<usize> = None;
+            named
         };
-        #[cfg(not(feature = "host"))]
-        let named: Option<usize> = None;
         let hook = if let Some(id) = named {
             Hook::Named(id)
         } else if text {
@@ -1974,7 +1974,6 @@ impl Compiler<'_, '_> {
 
     /// The `render(self: T): string` of the view library whose `declare`
     /// returns exactly `actual` (never text, `any` or `map`), when there is one.
-    #[cfg(feature = "host")]
     fn view_render(&self, actual: &str) -> Option<Option<usize>> {
         let actual = actual.trim_end_matches('?');
         if matches!(actual, "string" | "any" | "map" | "list") {

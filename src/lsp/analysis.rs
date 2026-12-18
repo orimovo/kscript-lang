@@ -1037,12 +1037,7 @@ impl<'a> Analysis<'a> {
             scope.insert(self.symbols[id].name.clone(), id);
         }
         self.scopes.push(scope);
-        #[cfg(feature = "host")]
         self.fence_code(base, text, &actions);
-        #[cfg(not(feature = "host"))]
-        for r in fence_references(text) {
-            self.fence_path(base, text, &r, &actions);
-        }
         self.scopes.pop();
         self.fences.push(Fence {
             body: base..base + text.len(),
@@ -1083,7 +1078,6 @@ impl<'a> Analysis<'a> {
     /// Reads a view's slots and directives as code, so a name used in
     /// `{if done}` renames with its parameter. `for` and `let` names are
     /// locals of their block. A brace that does not parse is skipped.
-    #[cfg(feature = "host")]
     fn fence_code(&mut self, base: usize, text: &str, actions: &[usize]) {
         let paths: HashMap<usize, FenceRef<'_>> = fence_references(text)
             .into_iter()
@@ -1176,7 +1170,6 @@ impl<'a> Analysis<'a> {
     }
 
     /// Declares a `for` or `let` name written in `range` and returns its end.
-    #[cfg(feature = "host")]
     fn fence_local(&mut self, range: Span, name: &str, ty: &str) -> usize {
         let Some(selection) = name_span(self.source, range.clone(), name) else {
             return range.start;

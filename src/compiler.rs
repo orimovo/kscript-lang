@@ -19,7 +19,6 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 mod index;
 mod iteration;
-#[cfg(feature = "host")]
 mod markup;
 mod queries;
 mod scoped;
@@ -404,8 +403,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     };
     // A sealed type compiles to a rule that no runtime value satisfies (an
     // empty `oneOf`), so dynamic data can never become one in either backend.
-    let sealed = cfg!(feature = "host") && decl.sealed;
-    if sealed
+    if decl.sealed
         && (base != "string"
             || decl.min.or(decl.max).is_some()
             || decl.fold != 0
@@ -423,7 +421,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         base,
         min: decl.min,
         max: decl.max,
-        one_of: decl.one_of || sealed,
+        one_of: decl.one_of || decl.sealed,
         fold: decl.fold,
         pattern,
         text: vec![],
@@ -712,7 +710,7 @@ impl<'a> Context<'a> {
     }
     // Rules made for lists have no declaration and are never sealed.
     fn sealed(&self, id: usize) -> bool {
-        cfg!(feature = "host") && self.declarations.get(id).is_some_and(|d| d.sealed)
+        self.declarations.get(id).is_some_and(|d| d.sealed)
     }
     // The module that declares type `id`.
     fn owner_of(&self, id: usize) -> usize {
@@ -1349,7 +1347,7 @@ fn compile_with_root(
                     descriptor["kind"] = json!("type");
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
-                    if cfg!(feature = "host") && decl.sealed {
+                    if decl.sealed {
                         descriptor["sealed"] = json!(true);
                     }
                     descriptor[if rule.one_of { "oneOf" } else { "not" }] = if rule.base == "int" {
@@ -1409,7 +1407,7 @@ fn compile_with_root(
             let (m, f) = cx.functions[id - 1];
             (m, Some(f))
         };
-        let copied = cfg!(feature = "host") && cx.stamped.values().any(|&(_, stamp)| stamp == id);
+        let copied = cx.stamped.values().any(|&(_, stamp)| stamp == id);
         let mut c = Compiler::blank(&mut cx, m, function);
         c.copied = copied;
         #[cfg(feature = "lsp")]
@@ -2748,7 +2746,6 @@ impl Compiler<'_, '_> {
             E::Call(target, args) => return self.call(target, args),
             E::Scope(alias, args, children) => return self.scoped_call(alias, args, children),
             E::Fn(_) => return Ok(self.function_expression(e)?.unwrap_or_default()),
-            #[cfg(feature = "host")]
             E::Markup(kind, alias, value) => return self.markup(kind, alias, value),
             _ => unreachable!(),
         };
@@ -2770,7 +2767,6 @@ impl Compiler<'_, '_> {
         }
         // Unescaped markup is for application code. A package gets `Html`
         // from views and the library's escaping helpers only.
-        #[cfg(feature = "host")]
         if owner != self.module
             && f.name == "unsafeRaw"
             && !self.cx.modules[self.module].is_local()

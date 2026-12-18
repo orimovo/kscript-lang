@@ -231,12 +231,10 @@ pub enum E {
     Fn(Box<Function>),
     /// Built only by `view` lowering, never by the parser. The alias names the
     /// view library whose sealed `Html` and escapers it uses.
-    #[cfg(feature = "host")]
     Markup(Markup, String, Box<Expr>),
 }
 
 /// What [`E::Markup`] does with its value.
-#[cfg(feature = "host")]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Markup {
     /// Retype a string built from fence literals and escaped slots as `Html`.
@@ -1429,17 +1427,14 @@ impl<'a> Parser<'a> {
             "export"
                 if top
                     && (matches!(self.ahead(1), "type" | "interface" | "enum")
-                        || cfg!(feature = "host")
-                            && self.ahead(1) == "sealed"
-                            && self.ahead(2) == "type") =>
+                        || self.ahead(1) == "sealed" && self.ahead(2) == "type") =>
             {
                 self.bump();
                 S::Type(self.refinement(true)?)
             }
             // `sealed` stays an ordinary name anywhere else.
             "sealed"
-                if cfg!(feature = "host")
-                    && self.ahead(1) == "type"
+                if self.ahead(1) == "type"
                     && self.tokens.get(self.at + 2).is_some_and(|next| {
                         next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
                     }) =>
@@ -1571,7 +1566,7 @@ impl<'a> Parser<'a> {
                 spans: vec![],
             });
         }
-        let sealed = cfg!(feature = "host") && self.take("sealed");
+        let sealed = self.take("sealed");
         self.need("type")?;
         let name = self.type_name()?;
         self.need("with")?;
@@ -1831,8 +1826,7 @@ impl<'a> Parser<'a> {
         let mut header = vec![];
         let mut args = if self.text() != "(" {
             vec![]
-        } else if cfg!(feature = "host")
-            && matches!(&alias.kind, E::Name(n) if n == "view")
+        } else if matches!(&alias.kind, E::Name(n) if n == "view")
             && self.ahead(2) == ":"
             && self.fenced_body()
         {
@@ -3032,14 +3026,12 @@ pub(crate) fn money_literal(word: &str) -> bool {
 
 /// The `}` that closes a fence brace whose text starts at `from`, past any
 /// strings, comments and nested braces.
-#[cfg(feature = "host")]
 pub(crate) fn closing_brace(source: &str, from: usize) -> Option<usize> {
     let mut lexer = Lexer { source, pos: from };
     lexer.interpolation(0).ok()
 }
 
 /// One expression from `from` to the end of `source`, with `source`'s spans.
-#[cfg(feature = "host")]
 pub(crate) fn fragment(source: &str, from: usize) -> Result<Expr> {
     let mut p = Parser::new(source, from, 0)?;
     let value = p.expr(0)?;
@@ -3048,7 +3040,6 @@ pub(crate) fn fragment(source: &str, from: usize) -> Result<Expr> {
 }
 
 /// `for x in xs` or `for i, x in xs by 2`, without a body.
-#[cfg(feature = "host")]
 pub(crate) fn for_fragment(source: &str, from: usize) -> Result<ForLoop> {
     let mut p = Parser::new(source, from, 0)?;
     p.need("for")?;
@@ -3068,7 +3059,6 @@ pub(crate) fn for_fragment(source: &str, from: usize) -> Result<ForLoop> {
 }
 
 /// `let name = value`.
-#[cfg(feature = "host")]
 pub(crate) fn let_fragment(source: &str, from: usize) -> Result<(String, Expr)> {
     let mut p = Parser::new(source, from, 0)?;
     p.need("let")?;

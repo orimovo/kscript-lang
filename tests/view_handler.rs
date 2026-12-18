@@ -1,7 +1,6 @@
 //! A selection handler that returns a view library's `View` is rendered and
 //! sent to the block's `handleHtml(self, value: string)`. Nothing else reaches
 //! that hook, and a view never falls through to `handleJson`.
-#![cfg(feature = "host")]
 
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};

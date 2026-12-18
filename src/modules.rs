@@ -2236,6 +2236,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     link_builders(graph)?;
     index::link(graph)?;
     link_block_types(graph);
+    link_views(graph)?;
     #[cfg(feature = "host")]
     link_policies(graph)?;
     reject_stray_views(graph)?;
@@ -2615,64 +2616,13 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 .collect()
         })
         .collect();
-    // A view library exports `declare(source, refs, values)`. Its result type
-    // names the value every `view Name(params) { … }` declaration builds.
-    let declares: Vec<Option<String>> = graph
-        .iter()
-        .map(|m| {
-            // A library that also exports `block` owns named blocks, so its
-            // `declare` is not taken for a view library's.
-            let blocks = m
-                .stmts
-                .iter()
-                .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == "block"));
-            if blocks {
-                return None;
-            }
-            m.stmts.iter().find_map(|s| match &s.kind {
-                S::Fn(f) if f.export && f.name == "declare" && f.params.len() == 3 => {
-                    f.result.clone()
-                }
-                _ => None,
-            })
-        })
-        .collect();
-    // A view library that exports `sealed type Html with [string]` has its
-    // views compiled to code.
-    let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
-    let mut layouts = std::collections::BTreeMap::new();
-    for (number, module) in graph.iter_mut().enumerate() {
+    let declares = view_libraries(graph);
+    for module in graph {
         let imports = &module.imports;
         let mut lifted = vec![];
         let mut unknown = None;
         let mut views: Vec<(usize, String)> = vec![];
-        let mut wrapped = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
-            match lower_view_declaration(stmt, imports, &declares, &html) {
-                Some(Ok((function, layout))) => {
-                    if let Some(layout) = layout {
-                        let target = match &layout.alias {
-                            Some(alias) => imports.get(alias).copied(),
-                            None => Some(number),
-                        };
-                        if let Some(target) = target {
-                            wrapped.push((function.name.clone(), target, layout, at));
-                        }
-                    }
-                    stmt.kind = S::Fn(function);
-                    continue;
-                }
-                Some(Err(rejection)) => {
-                    unknown = unknown.or(Some((
-                        at,
-                        rejection.span,
-                        rejection.code,
-                        rejection.message,
-                    )));
-                    continue;
-                }
-                None => {}
-            }
             // An exported component is not supported yet: its members would
             // lift into a module nothing can call them through.
             if let S::Fn(f) = &stmt.kind
@@ -2869,10 +2819,6 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
             }
         }
-        for (name, target, layout, at) in wrapped {
-            let written = (module.statement_file(at).to_path_buf(), layout.span);
-            layouts.insert((number, name), ((target, layout.name), written));
-        }
         // The checked view becomes the library's `view(self, source, refs)` hook.
         for (at, block) in &views {
             let at = *at;
@@ -2921,11 +2867,79 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// A view library exports `declare(source, refs, values)`. Its result type
+/// names the value a `view Name(params) { … }` declaration builds.
+fn view_libraries(graph: &[Module]) -> Vec<Option<String>> {
+    graph
+        .iter()
+        .map(|m| {
+            // A library that also exports `block` owns named blocks, so its
+            // `declare` is not taken for a view library's.
+            let blocks = m
+                .stmts
+                .iter()
+                .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == "block"));
+            if blocks {
+                return None;
+            }
+            m.stmts.iter().find_map(|s| match &s.kind {
+                S::Fn(f) if f.export && f.name == "declare" && f.params.len() == 3 => {
+                    f.result.clone()
+                }
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// Turn every `view` declaration into a function.
+fn link_views(graph: &mut [Module]) -> Result<()> {
+    let declares = view_libraries(graph);
+    // A view library that exports `sealed type Html with [string]` has its
+    // views compiled to code.
+    let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
+    let mut layouts = Layouts::new();
+    for (number, module) in graph.iter_mut().enumerate() {
+        let imports = &module.imports;
+        let mut refused = None;
+        let mut wrapped = vec![];
+        for (at, stmt) in module.stmts.iter_mut().enumerate() {
+            match lower_view_declaration(stmt, imports, &declares, &html) {
+                Some(Ok((function, layout))) => {
+                    if let Some(layout) = layout {
+                        let target = match &layout.alias {
+                            Some(alias) => imports.get(alias).copied(),
+                            None => Some(number),
+                        };
+                        if let Some(target) = target {
+                            wrapped.push((function.name.clone(), target, layout, at));
+                        }
+                    }
+                    stmt.kind = S::Fn(function);
+                }
+                Some(Err(rejection)) => refused = refused.or(Some((at, rejection))),
+                None => {}
+            }
+        }
+        if let Some((at, rejection)) = refused {
+            return Err(at_span(
+                error(rejection.code, rejection.message),
+                module.statement_file(at),
+                Some(rejection.span),
+            ));
+        }
+        for (name, target, layout, at) in wrapped {
+            let written = (module.statement_file(at).to_path_buf(), layout.span);
+            layouts.insert((number, name), ((target, layout.name), written));
+        }
+    }
     check_layouts(&layouts)
 }
 
 /// Whether the module exports `sealed type Html with [string]`.
-#[cfg(feature = "host")]
 fn exports_html(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|s| {
         matches!(&s.kind, S::Type(t) if t.export && t.sealed && t.name == "Html" && t.base == "string")
@@ -2933,12 +2947,10 @@ fn exports_html(stmts: &[Stmt]) -> bool {
 }
 
 /// Each view and the view it is wrapped in, with where that is written.
-#[cfg(feature = "host")]
 type Layouts =
     std::collections::BTreeMap<(usize, String), ((usize, String), (PathBuf, (usize, usize)))>;
 
 /// A layout may have a layout, eight deep. A cycle is deeper than any limit.
-#[cfg(feature = "host")]
 fn check_layouts(layouts: &Layouts) -> Result<()> {
     for (next, (file, span)) in layouts.values() {
         let mut next = next;
@@ -3002,7 +3014,6 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
 /// parameters as slots and no handlers, and every `{book.title}` becomes a
 /// field access with the reference's span, so the compiler checks the path
 /// against the parameter's type.
-#[cfg(feature = "host")]
 fn lower_view_declaration(
     stmt: &Stmt,
     imports: &std::collections::BTreeMap<String, usize>,
@@ -3244,7 +3255,6 @@ fn lower_view_declaration(
     Some(Ok((function, None)))
 }
 
-#[cfg(feature = "host")]
 fn ref_literal(
     r: &crate::views::Reference,
     source: &str,

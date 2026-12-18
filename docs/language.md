@@ -723,7 +723,7 @@ An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as
 
 ### View declarations
 
-**Experiment, `host` builds.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`, or one with a sealed `Html` ([typed views](#typed-views)). The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
+**Experiment.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`, or one with a sealed `Html` ([typed views](#typed-views)). The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
 
 | Aspect | Detail |
 |---|---|
@@ -742,7 +742,7 @@ An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as
 
 ### Typed views
 
-**Experiment, `host` builds.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
+**Experiment.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
 
 ```kscript fragment
 export view Card(book: Book, note: string?, done: bool = false, content: view.Html? = null) {
@@ -786,7 +786,7 @@ The library contract, besides the sealed type:
 | `escapeUrl(value: any, attribute: string, next: string): string` | The value that opens a URL. `next` is the literal character after it. Refuses unsafe schemes, `//host`, and an empty or `/` value before a slash |
 | `escapePath(value: any): string` | Later URL parts, percent-encoded, never empty |
 
-Errors are `KS_VIEW` unless a row says otherwise. Every tag, comment, block, `svg` and raw text element must be closed. Limits: 32 nested blocks, 1 KiB per expression, 4096 slots and directives, 1 MiB of source and of output. A routes or `handleHtml` handler may return `view.Html`. [`tests/view_html.rs`](../tests/view_html.rs) covers both backends.
+Errors are `KS_VIEW` unless a row says otherwise. Every tag, comment, block, `svg` and raw text element must be closed. Limits: 32 nested blocks, 1 KiB per expression, 4096 slots and directives, 1 MiB of source and of output. A routes or `handleHtml` handler may return `view.Html`. Views and sealed types are part of the language in every build. Component blocks still need a `host` build: they lower separately. [`tests/view_html.rs`](../tests/view_html.rs) covers both backends.
 
 ### Named builders
 

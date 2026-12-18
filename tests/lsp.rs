@@ -2038,8 +2038,6 @@ echo plain";
         c.finish();
     }
 
-    // The header syntax and directives only exist where views compile.
-    #[cfg(feature = "host")]
     #[test]
     fn view_directives_and_expressions_reach_parameters_and_locals() {
         let Some(mut c) = Client::editor() else {

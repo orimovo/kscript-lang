@@ -70,9 +70,7 @@ mod test_runner;
 mod update;
 mod values;
 mod version;
-#[cfg(feature = "host")]
 mod view_html;
-#[cfg(feature = "host")]
 mod views;
 mod vm;
 #[cfg(feature = "host")]

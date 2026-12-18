@@ -1,7 +1,6 @@
 //! `view` declarations whose library exports `sealed type Html with [string]`:
 //! the fence compiles to code, every slot is escaped for where it sits and only
 //! the compiler turns the result into `Html`.
-#![cfg(feature = "host")]
 
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};
