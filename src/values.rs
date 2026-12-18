@@ -464,7 +464,7 @@ impl PartialEq for FunctionValue {
 type ValueResult = Result<Val, String>;
 use Val::*;
 
-const LIMIT: &str = "KS_VALUE_LIMIT";
+pub(crate) const LIMIT: &str = "KS_VALUE_LIMIT";
 pub(crate) const SECRET: &str = "KS_HIDDEN";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
@@ -646,7 +646,7 @@ impl TextOutput for String {
 
 // Renderer checks each value's byte budget before forwarding a fragment.
 // Construction needs those checks without storing a second copy of the value.
-struct Discard;
+pub(crate) struct Discard;
 impl TextOutput for Discard {
     fn push_checked(&mut self, _: &str) -> Result<(), &'static str> {
         Ok(())
@@ -659,7 +659,7 @@ impl TextOutput for Discard {
 /// What text does with a hidden value. Rejecting is the default, so a new
 /// consumer of text fails closed.
 #[derive(Clone, Copy, PartialEq)]
-enum Secrets {
+pub(crate) enum Secrets {
     Reject,
     /// Echo, logs and debugger previews.
     Mask,
@@ -667,11 +667,11 @@ enum Secrets {
     Count,
 }
 
-struct Renderer<'a, T> {
-    secrets: Secrets,
-    out: &'a mut T,
-    remaining: usize,
-    overflowed: bool,
+pub(crate) struct Renderer<'a, T> {
+    pub(crate) secrets: Secrets,
+    pub(crate) out: &'a mut T,
+    pub(crate) remaining: usize,
+    pub(crate) overflowed: bool,
 }
 
 impl<T: TextOutput> Write for Renderer<'_, T> {
@@ -922,7 +922,11 @@ impl Val {
         Ok(())
     }
 
-    fn render(&self, out: &mut Renderer<'_, impl TextOutput>, depth: usize) -> Result<(), String> {
+    pub(crate) fn render(
+        &self,
+        out: &mut Renderer<'_, impl TextOutput>,
+        depth: usize,
+    ) -> Result<(), String> {
         if depth > 64 {
             return Err(LIMIT.into());
         }

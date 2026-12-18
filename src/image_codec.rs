@@ -23,7 +23,7 @@ macro_rules! instructions {
             37 Group(layout:usize,required:bool), 38 Return, 39 Halt, 41 Guard(dest:usize), 42 Unguard, 43 Raise,
             44 Attach(id:usize,body:usize,layout:usize), 45 Invoke(id:usize,layout:usize,required:bool),
             46 Closure(body:usize,layout:usize,arity:usize), 47 Apply(n:usize), 48 Boundary(k:usize), 49 Parse(k:usize),
-            50 OptionalField(k:usize)
+            50 OptionalField(k:usize), 51 SetPath(i:usize,n:usize)
         }
     };
 }

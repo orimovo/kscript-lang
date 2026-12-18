@@ -418,3 +418,32 @@ fn explain_never_lists_hidden_fields_or_values() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn index_writes_keep_values_hidden() {
+    passes(
+        "assign",
+        "var m: map = {password: u.password, name: 'ann'}\n\
+         m['password'] = 'n3w-pw'\n\
+         m['name'] = 'bo'\n\
+         assert(m['password']->isHidden() and not m['name']->isHidden())\n\
+         var xs = [u.password]\n\
+         xs[0] = 'n3w-pw'\n\
+         xs[1] = 'open'\n\
+         assert(xs[0]->isHidden() and not xs[1]->isHidden())\n\
+         var ts: list<Token> = []\n\
+         ts[0] = 'new-tk'\n\
+         assert(ts[0]->isHidden())\n\
+         echo 'done'",
+    );
+    let dir = project(
+        "assign-into",
+        &format!("{USER}var held: map = {{inner: u.password}}\nheld['inner']['x'] = 1\n"),
+    );
+    let output = kscript(&dir, &["run", "main.test.kscript"]);
+    assert!(
+        codes(&output).contains(&"KS_HIDDEN".to_owned()),
+        "{output:?}"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
