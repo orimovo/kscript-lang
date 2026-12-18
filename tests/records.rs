@@ -51,7 +51,8 @@ impl Script {
     }
     fn native(&self) -> Output {
         let binary = self.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
-        self.invoke("build", &["--out", binary.to_str().unwrap()], 0);
+        // `--native` keeps the generated-Rust backend covered in fast-build runs.
+        self.invoke("build", &["--out", binary.to_str().unwrap(), "--native"], 0);
         Command::new(binary).output().unwrap()
     }
 }

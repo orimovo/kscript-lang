@@ -339,6 +339,7 @@ fn invalid_source_keeps_target_available_for_retry() {
     invoke(retry.args(["make", "app", "--api"]).arg(&root), None);
 }
 
+#[cfg(feature = "ide")]
 #[test]
 fn generated_blocks_serve_and_register_without_implicit_permissions() {
     support::needs_released_catalogue!();
