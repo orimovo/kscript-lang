@@ -343,6 +343,7 @@ impl Scan<'_> {
                     "script" | "style" => {
                         let body = at;
                         at = self.text(at, Some(&name))?;
+                        self.foreign_body(body, at)?;
                         // `<!--` changes where the parser thinks a script ends.
                         if name == "script" && self.source[body..at].contains("<!--") {
                             return Err(self.reject(
@@ -355,7 +356,9 @@ impl Scan<'_> {
                     }
                     "textarea" | "title" => {
                         // Slots are text here, but tags are not markup.
+                        let body = at;
                         at = self.rcdata(at, &name)?;
+                        self.foreign_body(body, at)?;
                     }
                     _ => {}
                 }
@@ -366,13 +369,45 @@ impl Scan<'_> {
         Ok(())
     }
 
+    /// In `textarea` and `title`, a value written after `</`, `</tit` or the
+    /// whole `</title` could complete the end tag, even when it is empty. The
+    /// markup after it would then be live but checked as text.
+    fn not_in_end_tag(&self, at: usize, name: &str) -> Result<(), Rejection> {
+        if let Ok(Some((end, _))) = reference(self.source, at)
+            && let Some(open) = self.source[..at].rfind('<')
+            && format!("</{name}").starts_with(&self.source[open..at].to_ascii_lowercase())
+        {
+            return Err(self.reject("KS_VIEW", "A reference cannot extend an end tag", at, end));
+        }
+        Ok(())
+    }
+
+    /// Inside `svg` and `math` a browser may read `title`, `style` and the like
+    /// as markup, not text. Without a `<` both readings agree.
+    fn foreign_body(&self, from: usize, to: usize) -> Result<(), Rejection> {
+        if !self.foreign.is_empty()
+            && let Some(at) = self.source[from..to].find('<')
+        {
+            return Err(self.reject(
+                "KS_VIEW",
+                "Inside svg or math this element holds no markup",
+                from + at,
+                from + at + 1,
+            ));
+        }
+        Ok(())
+    }
+
     /// Text that holds slots but no markup, up to `</name`.
     fn rcdata(&mut self, mut at: usize, name: &str) -> Result<usize, Rejection> {
         let bytes = self.source.as_bytes();
         while at < bytes.len() {
             match bytes[at] {
                 b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
-                b'{' => at = self.take(at, Site::Text)?,
+                b'{' => {
+                    self.not_in_end_tag(at, name)?;
+                    at = self.take(at, Site::Text)?;
+                }
                 b'<' if closes(self.source, at, name) => return Ok(at),
                 _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
             }
@@ -809,6 +844,55 @@ mod review {
 
     fn code(source: &str) -> Option<&'static str> {
         check(source, 0, SLOTS, &["go"]).err().map(|r| r.code)
+    }
+
+    #[test]
+    fn a_reference_cannot_complete_a_textarea_or_title_end_tag() {
+        for name in ["textarea", "title", "TextArea", "TITLE"] {
+            let lower = name.to_ascii_lowercase();
+            // Every cut of `</name`: an empty or blank value completes it.
+            for cut in 1..=lower.len() + 2 {
+                let tail = &format!("</{name}")[..cut];
+                let rest = &format!("</{lower}")[cut..];
+                let source = format!("<{lower}>{tail}{{x}}{rest}><a href=\"{{x}}\">");
+                assert_eq!(code(&source), Some("KS_VIEW"), "{source}");
+            }
+        }
+        for source in [
+            "<textarea></textarea{x}><a href=\"{x}\">y</a></textarea>",
+            "<title></Title{x}>",
+            "<textarea></textarea{x} >",
+            "<textarea></textarea{x}/>",
+        ] {
+            assert_eq!(code(source), Some("KS_VIEW"), "{source}");
+        }
+        // Whitespace or `/` already ends the name, so the element is closed
+        // for the checker and the browser alike.
+        for source in [
+            "<textarea></textarea {x}>",
+            "<textarea></textarea\t{x}></textarea>",
+            "<textarea></textarea/{x}>",
+            "<textarea>a < {x} </b>{x} </ {x}</textarea><p>{x}</p>",
+            "<title>{x} - {x}</title>",
+        ] {
+            assert_eq!(code(source), None, "{source}");
+        }
+    }
+
+    #[test]
+    fn foreign_elements_read_as_text_hold_no_markup() {
+        for source in [
+            "<svg><title><script>/*</title></svg>*/{x}</script>",
+            "<svg><style><foreignObject><script></style></svg>{x}</script>",
+            "<math><textarea><a></textarea></math>",
+            "<svg><script><g></script></svg>",
+        ] {
+            assert_eq!(code(source), Some("KS_VIEW"), "{source}");
+        }
+        assert_eq!(
+            code("<svg><title>Close</title><style>a{fill:red}</style></svg><p>{x}</p>"),
+            None
+        );
     }
 
     #[test]

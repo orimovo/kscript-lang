@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · view checker end-tag escapes (security fix, unreleased, `host` builds).** A slot written after `</textarea` or `</title` could close the element, so a later `href` slot was checked as text and a `javascript:` link got through. Inside `svg` and `math`, `title`, `style`, `script` and `textarea` now hold no `<`. Check: `cargo test --locked --features host --bin kscript views`.
+
 **18 December · shared state across requests (libraries, unreleased).** New `kscript/shared` 0.1.0-rc.1 gives a bounded cache, leased locks with fenced writes and atomic fixed-window limits to every worker on a host, through a `shared` SQLite store in `kscript-services`. No compiler or runtime change. Checked on macOS arm64: `cargo test --locked --release --manifest-path services/Cargo.toml` and `python3 -B tests/shared_state.py KSCRIPT SERVICES` in kscript-libraries (4 workers, two server processes, VM and standalone). Open: not run on Linux or Windows locally, latency not measured, no multi-host backend, and the 5 second request deadline caps lock waits.
 
 **18 December · JSON and base64url built-ins (experiment, unreleased, `host` builds).** `parseJson`, `toJson`, `toBase64Url` and `fromBase64Url` live in [src/codec.rs](src/codec.rs), std only so standalone programs compile it, and only programs that call them carry it. The production CLI keeps the signatures and returns `KS_METHOD`. Check: `cargo test --features host --test codec`. Not done: independent review, JSON request bodies in `kscript/routes`, a parse benchmark.
