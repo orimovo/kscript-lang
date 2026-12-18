@@ -1,0 +1,354 @@
+//! Bounded JSON (RFC 8259) and unpadded base64url. Host builds only: std alone,
+//! because standalone programs compile this file with `rustc`.
+use crate::{
+    gc::Shared,
+    values::{MAX_BYTES, MAX_ITEMS, Val},
+};
+use std::collections::BTreeMap;
+
+const MAX_DEPTH: usize = 64;
+// Below the runtime's depth cap, so a script can still wrap what it parsed.
+const PARSE_DEPTH: usize = 48;
+// Bounds memory: a small body can otherwise hold hundreds of thousands of values.
+const MAX_NODES: usize = 100_000;
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+pub const METHODS: &[(&str, &str, usize, &str)] = &[
+    ("string", "parseJson", 0, "any"),
+    ("string", "toBase64Url", 0, "string"),
+    ("string", "fromBase64Url", 0, "string?"),
+    ("string", "toJson", 0, "string"),
+    ("int", "toJson", 0, "string"),
+    ("float", "toJson", 0, "string"),
+    ("bool", "toJson", 0, "string"),
+    ("list", "toJson", 0, "string"),
+    ("map", "toJson", 0, "string"),
+    ("null", "toJson", 0, "string"),
+    ("money", "toJson", 0, "string"),
+    ("duration", "toJson", 0, "string"),
+    ("email", "toJson", 0, "string"),
+    ("handle", "toJson", 0, "string"),
+    ("uuid", "toJson", 0, "string"),
+    ("filePath", "toJson", 0, "string"),
+];
+
+/// Reached for any method the runtime's own table does not have.
+pub fn method(value: &Val, name: &str, arity: usize) -> Result<Val, String> {
+    if !METHODS
+        .iter()
+        .any(|&(kind, n, count, _)| n == name && count == arity && kind == value.ty())
+    {
+        return Err("KS_METHOD".into());
+    }
+    match (name, value) {
+        ("toJson", _) => {
+            let mut out = String::new();
+            encode(value, &mut out, 0)?;
+            Ok(Val::Str(out.into()))
+        }
+        // Every malformed or over-limit input is one catchable code, so hostile
+        // input never ends the program.
+        ("parseJson", Val::Str(s)) => parse(s).ok_or_else(|| "KS_TYPE".into()),
+        ("toBase64Url", Val::Str(s)) => to_base64(s.as_bytes()),
+        ("fromBase64Url", Val::Str(s)) => Ok(from_base64(s.as_bytes())
+            .and_then(|b| String::from_utf8(b).ok())
+            .map_or(Val::Null, |s| Val::Str(s.into()))),
+        _ => Err("KS_METHOD".into()),
+    }
+}
+
+fn to_base64(bytes: &[u8]) -> Result<Val, String> {
+    if bytes.len().div_ceil(3) * 4 > MAX_BYTES {
+        return Err("KS_VALUE_LIMIT".into());
+    }
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let mut word = [0; 4];
+        word[1..1 + chunk.len()].copy_from_slice(chunk);
+        let word = u32::from_be_bytes(word);
+        for i in 0..=chunk.len() {
+            out.push(ALPHABET[(word >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    Ok(Val::Str(out.into()))
+}
+
+/// Rejects padding, other alphabets, impossible lengths and non-zero spare bits,
+/// so each value has exactly one accepted spelling.
+fn from_base64(text: &[u8]) -> Option<Vec<u8>> {
+    if text.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    let (mut bits, mut held) = (0u32, 0);
+    for &c in text {
+        let digit = ALPHABET.iter().position(|&a| a == c)? as u32;
+        bits = (bits << 6 | digit) & 0xfff;
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+        }
+    }
+    (bits & ((1 << held) - 1) == 0).then_some(out)
+}
+
+fn encode(value: &Val, out: &mut String, depth: usize) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err("KS_VALUE_LIMIT".into());
+    }
+    match value {
+        Val::Null => out.push_str("null"),
+        Val::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Val::Int(i) => out.push_str(&i.to_string()),
+        Val::Float(f) if f.is_finite() => out.push_str(&format!("{f:?}")),
+        Val::Float(_) => return Err("KS_OVERFLOW".into()),
+        Val::List(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                encode(item, out, depth + 1)?;
+            }
+            out.push(']');
+        }
+        Val::Map(items) => {
+            out.push('{');
+            for (i, (key, item)) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                quote(key, out);
+                out.push(':');
+                encode(item, out, depth + 1)?;
+            }
+            out.push('}');
+        }
+        // A function has no data form.
+        Val::Function(_) => return Err("KS_TYPE".into()),
+        _ => quote(&value.checked_text()?, out),
+    }
+    // Checked after every value: shared subtrees cannot expand without bound.
+    if out.len() > MAX_BYTES {
+        return Err("KS_VALUE_LIMIT".into());
+    }
+    Ok(())
+}
+
+fn quote(text: &str, out: &mut String) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn parse(text: &str) -> Option<Val> {
+    if text.len() > MAX_BYTES {
+        return None;
+    }
+    let mut parser = Parser {
+        text,
+        at: 0,
+        nodes: 0,
+    };
+    let value = parser.value(0)?;
+    parser.space();
+    // The runtime's aggregate size cap is fatal later, so apply it here where
+    // the failure is still catchable.
+    (parser.at == text.len() && value.check_text_limits().is_ok()).then_some(value)
+}
+
+struct Parser<'a> {
+    text: &'a str,
+    at: usize,
+    nodes: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.text.as_bytes().get(self.at).copied()
+    }
+
+    fn eat(&mut self, byte: u8) -> bool {
+        let found = self.peek() == Some(byte);
+        self.at += usize::from(found);
+        found
+    }
+
+    fn space(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            self.at += 1;
+        }
+    }
+
+    fn value(&mut self, depth: usize) -> Option<Val> {
+        self.nodes += 1;
+        if self.nodes > MAX_NODES {
+            return None;
+        }
+        self.space();
+        Some(match self.peek()? {
+            b'"' => Val::Str(self.string()?.into()),
+            b'[' if depth < PARSE_DEPTH => {
+                self.at += 1;
+                let mut items = Vec::new();
+                self.space();
+                while !self.eat(b']') {
+                    if !items.is_empty() && !self.eat(b',') || items.len() == MAX_ITEMS {
+                        return None;
+                    }
+                    items.push(self.value(depth + 1)?);
+                    self.space();
+                }
+                Val::List(Shared::new(items))
+            }
+            b'{' if depth < PARSE_DEPTH => {
+                self.at += 1;
+                let mut items = BTreeMap::new();
+                self.space();
+                while !self.eat(b'}') {
+                    if !items.is_empty() && !self.eat(b',') || items.len() == MAX_ITEMS {
+                        return None;
+                    }
+                    self.space();
+                    let key = self.string()?;
+                    self.space();
+                    if !self.eat(b':') {
+                        return None;
+                    }
+                    let item = self.value(depth + 1)?;
+                    // Two readers must never disagree about a repeated key.
+                    if items.insert(key, item).is_some() {
+                        return None;
+                    }
+                    self.space();
+                }
+                Val::Map(Shared::new(items))
+            }
+            b'n' => self.word("null", Val::Null)?,
+            b't' => self.word("true", Val::Bool(true))?,
+            b'f' => self.word("false", Val::Bool(false))?,
+            _ => self.number()?,
+        })
+    }
+
+    fn word(&mut self, word: &str, value: Val) -> Option<Val> {
+        self.text[self.at..].starts_with(word).then(|| {
+            self.at += word.len();
+            value
+        })
+    }
+
+    fn digits(&mut self) -> usize {
+        let start = self.at;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.at += 1;
+        }
+        self.at - start
+    }
+
+    /// Integers keep every digit or fail: they are never rounded to a float.
+    fn number(&mut self) -> Option<Val> {
+        let start = self.at;
+        self.eat(b'-');
+        if !self.eat(b'0') && self.digits() == 0 {
+            return None;
+        }
+        let mut whole = true;
+        if self.eat(b'.') {
+            whole = false;
+            if self.digits() == 0 {
+                return None;
+            }
+        }
+        if self.eat(b'e') || self.eat(b'E') {
+            whole = false;
+            if !self.eat(b'+') {
+                self.eat(b'-');
+            }
+            if self.digits() == 0 {
+                return None;
+            }
+        }
+        let number = &self.text[start..self.at];
+        if whole {
+            number.parse().ok().map(Val::Int)
+        } else {
+            number
+                .parse()
+                .ok()
+                .filter(|f: &f64| f.is_finite())
+                .map(Val::Float)
+        }
+    }
+
+    fn string(&mut self) -> Option<String> {
+        if !self.eat(b'"') {
+            return None;
+        }
+        let mut out = String::new();
+        loop {
+            // Copy each plain run in one piece. Quote, backslash and controls
+            // are ASCII, so the run always ends on a character boundary.
+            let start = self.at;
+            while matches!(self.peek(), Some(c) if c >= b' ' && c != b'"' && c != b'\\') {
+                self.at += 1;
+            }
+            out.push_str(&self.text[start..self.at]);
+            if self.eat(b'"') {
+                return Some(out);
+            }
+            if !self.eat(b'\\') {
+                return None;
+            }
+            let escape = self.peek()?;
+            self.at += 1;
+            out.push(match escape {
+                b'"' => '"',
+                b'\\' => '\\',
+                b'/' => '/',
+                b'b' => '\u{8}',
+                b'f' => '\u{c}',
+                b'n' => '\n',
+                b'r' => '\r',
+                b't' => '\t',
+                b'u' => {
+                    let mut code = self.hex()?;
+                    if (0xd800..0xdc00).contains(&code) {
+                        if !self.eat(b'\\') || !self.eat(b'u') {
+                            return None;
+                        }
+                        let low = self.hex()?;
+                        if !(0xdc00..0xe000).contains(&low) {
+                            return None;
+                        }
+                        code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                    }
+                    // A lone low surrogate is not a character.
+                    char::from_u32(code)?
+                }
+                _ => return None,
+            });
+        }
+    }
+
+    fn hex(&mut self) -> Option<u32> {
+        let digits = self.text.as_bytes().get(self.at..self.at + 4)?;
+        let mut code = 0;
+        for &d in digits {
+            code = code * 16 + (d as char).to_digit(16)?;
+        }
+        self.at += 4;
+        Some(code)
+    }
+}
