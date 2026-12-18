@@ -2494,14 +2494,11 @@ const FUNCTIONS: usize = usize::MAX;
 
 #[cfg(feature = "host")]
 impl Context<'_> {
-    /// The application: the entry and the files its `app` block lists
-    /// (F17), never their imports. Libraries are checked against grants.
+    /// The application: the entry and every file of its own package that
+    /// relative imports or `bootstrap` listings reach. Package files are
+    /// never among them, so libraries are still checked against grants.
     fn application(&self, module: usize) -> bool {
-        module == 0
-            || self.modules[0]
-                .imports
-                .iter()
-                .any(|(alias, &m)| m == module && alias.starts_with("#app"))
+        module == 0 || self.modules[module].is_local()
     }
 
     pub(super) fn check_grants(&self, caller: usize, owner: usize, at: Span) -> Result<()> {
