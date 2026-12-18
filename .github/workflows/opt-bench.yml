@@ -17,26 +17,30 @@ jobs:
         with: { ref: 276f293b98d7325ffb95b5056929882885e718fe, path: views-s, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { ref: 276f293b98d7325ffb95b5056929882885e718fe, path: views-z, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { ref: 276f293b98d7325ffb95b5056929882885e718fe, path: views-depz, persist-credentials: false }
+      - name: Dependency-only opt-level z
+        run: printf '\n[profile.release.package."*"]\nopt-level = "z"\n' >> views-depz/Cargo.toml
       - name: Production size, timings and peak RSS
         run: |
-          for v in main-s views-s views-z; do
+          for v in main-s views-s views-z views-depz; do
             (cd $v && rustup target add x86_64-unknown-linux-musl &&
-             CARGO_PROFILE_RELEASE_OPT_LEVEL=${v##*-} python3 -B tools/performance.py --target x86_64-unknown-linux-musl > ../perf-$v.md) || echo "$v over budget or failed"
+             CARGO_PROFILE_RELEASE_OPT_LEVEL=$(case $v in *-z) echo z;; *) echo s;; esac) python3 -B tools/performance.py --target x86_64-unknown-linux-musl > ../perf-$v.md) || echo "$v over budget or failed"
             echo "=== $v"; cat perf-$v.md
           done
       - name: Developer builds for the request probe
         run: |
-          for v in main-s views-s views-z; do
-            (cd $v && CARGO_PROFILE_RELEASE_OPT_LEVEL=${v##*-} cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins &&
+          for v in main-s views-s views-z views-depz; do
+            (cd $v && CARGO_PROFILE_RELEASE_OPT_LEVEL=$(case $v in *-z) echo z;; *) echo s;; esac) cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins &&
              python3 -B tools/catalogue.py fetch --output target &&
              mkdir ../http-$v && cp benchmarks/http/* ../http-$v/ && cp target/release/kscript ../http-$v/ &&
-             cp target/kscript-libraries-v1.json ../http-$v/ && cd ../http-$v && python3 -B bench.py --build)
+             cp target/kscript-libraries-v1.json ../http-$v/ && cd ../http-$v && sed -i "s/'new', '--web', 'app'/'make', 'app', 'app', '--web'/" bench.py && python3 -B bench.py --build)
           done
       - name: Requests, alternating variants
         run: |
           for round in 1 2 3; do
             for workers in 1 4; do
-              for v in main-s views-s views-z; do
+              for v in main-s views-s views-z views-depz; do
                 (cd http-$v && python3 -B load.py --workers $workers --output ../load-$v-w$workers-$round.json > /dev/null) || echo "load failed $v $workers $round"
               done
             done
