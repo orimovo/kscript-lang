@@ -210,6 +210,18 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn run(_: &std::path::Path, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod process {{\n{process}\n}}").unwrap();
+        let files = if uses("hostFileInfo") || uses("hostSendFile") {
+            runtime_source(include_str!("files.rs"))
+        } else {
+            r#"use std::{fs::File, net::TcpStream, path::Path, time::Instant};
+            #[derive(Default)] pub struct Files;
+            impl Files {
+                pub fn info(&mut self,_:&Path,_:&str,_:Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}
+                pub fn unchanged(&self,_:&Path,_:&str,_:&str,_:Instant)->Option<(File,())>{None}
+            }
+            pub fn stream(_:&TcpStream,_:&[u8],_:File,_:())->Result<(),&'static str>{Err("KS_GRANT")}"#
+        };
+        writeln!(source, "mod files {{\n{files}\n}}").unwrap();
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",
