@@ -8,7 +8,7 @@ import tempfile
 import unittest
 import zipfile
 
-from test_cut_release import fixture
+from test_cut_release import fixture, SHA, TAG
 
 TOOLS = Path(__file__).resolve().parent
 FAKE_GH = r'''#!/usr/bin/env bash
@@ -69,8 +69,10 @@ class PublishReleaseTests(unittest.TestCase):
         shutil.copyfile(TOOLS / "cut_release.py", self.root / "tools/cut_release.py")
         for path, value in fixture("1.9.8").items():
             (self.root / path).write_text(value)
+        (self.root / "catalogue.json").write_text(f'{{"tag": "{TAG}", "sha256": "{SHA}"}}')
         self.git("init", "-b", "main")
-        self.git("add", "tools", "image", "Cargo.toml", "Cargo.lock", "install.sh", "install.ps1")
+        self.git("add", "tools", "image", "Cargo.toml", "Cargo.lock", "install.sh", "install.ps1",
+                 "catalogue.json")
         self.git("commit", "-m", "base")
         self.env["GITHUB_SHA"] = self.git("rev-parse", "HEAD")
         self.git("remote", "add", "origin", str(self.root))
