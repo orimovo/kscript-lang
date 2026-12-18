@@ -229,10 +229,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{}\n}}", include_str!("vm/cycle.rs")).unwrap();
-        source.push_str("use execute as dispatch;\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\n");
+        source.push_str("use execute as dispatch;\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\n");
     } else {
         source.push_str(
-            "use system::check_deadline;\nfn dispatch(slots: usize) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
+            "use system::{check_deadline, check_run};\nfn dispatch(slots: usize) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
         );
     }
     source.push_str(include_str!("standalone.in"));

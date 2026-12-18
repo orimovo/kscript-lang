@@ -368,11 +368,12 @@ fn command(
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
-        && compiled
-            .program
-            .bodies
-            .iter()
-            .any(|body| body.ops.iter().any(|op| matches!(op, vm::Op::Host(_))))
+        && (extra.iter().any(|flag| system::budget_flag(flag))
+            || compiled
+                .program
+                .bodies
+                .iter()
+                .any(|body| body.ops.iter().any(|op| matches!(op, vm::Op::Host(_)))))
     {
         if serves {
             system::configure_serve(extra)
