@@ -2644,9 +2644,12 @@ impl Compiler<'_, '_> {
                 {
                     return self.callback_method(&t, name, args);
                 }
+                // JSON and base64url never replace a type's own method: a
+                // `toJson` that leaves a field out must stay the one called.
                 if let Some((owner, method)) = foreign
-                    && !crate::domain::methods()
-                        .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name)
+                    && (crate::codec::METHODS.iter().any(|m| m.1 == name)
+                        || !crate::domain::methods()
+                            .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name))
                 {
                     return self.bind_call(owner, method, args, Some((&t, v)));
                 }

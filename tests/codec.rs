@@ -115,3 +115,40 @@ for bad in ['Zg==', 'Z', 'Zh', 'Zm+v', 'Zm 9', '_w'] {
 "#,
     );
 }
+
+#[test]
+fn an_imported_type_keeps_its_own_to_json() {
+    let dir = std::env::temp_dir().join(format!("ks-codec-{}-own", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        dir.join("lib.kscript"),
+        "export interface User {\n    name: string\n    secret: string\n    fn toJson(): string => this.name\n}\n",
+    )
+    .unwrap();
+    let script = dir.join("main.kscript");
+    fs::write(
+        &script,
+        "import './lib.kscript' as lib\n\nlet u: lib.User = {name: 'ann', secret: 'hidden'}\necho u->toJson()\n",
+    )
+    .unwrap();
+    let binary = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let kscript = env!("CARGO_BIN_EXE_kscript");
+    let vm = Command::new(kscript)
+        .arg("run")
+        .arg(&script)
+        .output()
+        .unwrap();
+    assert!(vm.status.success(), "{vm:?}");
+    assert!(!String::from_utf8_lossy(&vm.stdout).contains("hidden"));
+    let build = Command::new(kscript)
+        .arg("build")
+        .arg(&script)
+        .arg("--out")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let native = Command::new(&binary).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&native.stdout).trim_end(), "ann");
+    fs::remove_dir_all(&dir).unwrap();
+}
