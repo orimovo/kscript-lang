@@ -13,6 +13,8 @@ use std::{
 
 const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
+// The longest run deadline an operator can set.
+const MAX_RUN_SECONDS: u64 = 900;
 const DENIED: &str = "KS_GRANT";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const MAX_ENV: usize = 16;
@@ -42,6 +44,8 @@ struct Host {
     pending: Option<(TcpStream, std::net::SocketAddr)>,
     stream: Option<Connection>,
     deadline: Option<Instant>,
+    // Operator budget for a whole run. Unlike `deadline` it never marks a request.
+    until: Option<Instant>,
 }
 
 // One rule for manifest delegations and runtime grants. No wildcard matches.
@@ -74,13 +78,31 @@ pub(crate) fn with_plan_deadline<T>(plan: impl FnOnce() -> T) -> T {
     result
 }
 
-// Both backends poll this between instructions in a request handler.
+// Both backends poll this between instructions in a request handler or a run
+// with a deadline.
 pub fn check_deadline() -> Checked<()> {
-    HOST.with_borrow(|host| host.deadline.map_or(Ok(()), check))
+    HOST.with_borrow(|host| {
+        host.deadline
+            .into_iter()
+            .chain(host.until)
+            .min()
+            .map_or(Ok(()), check)
+    })
 }
 
+/// Fails once the operator's run deadline has passed.
+pub(crate) fn check_run() -> Checked<()> {
+    HOST.with_borrow(|host| host.until.map_or(Ok(()), check))
+}
+
+// A request is in flight.
 pub(crate) fn deadline_active() -> bool {
     HOST.with_borrow(|host| host.deadline.is_some())
+}
+
+// Execution must keep polling, so work cannot be folded past the clock.
+pub(crate) fn timed() -> bool {
+    HOST.with_borrow(|host| host.deadline.is_some() || host.until.is_some())
 }
 
 pub fn parallel() -> bool {
@@ -192,6 +214,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
             .ok_or(DENIED)?;
         match flag.as_str() {
+            "--deadline" if host.until.is_none() => {
+                let seconds = budget(value, MAX_RUN_SECONDS)?;
+                host.until = Some(Instant::now() + Duration::from_secs(seconds));
+            }
             "--workers" if host.workers.is_none() => {
                 host.workers = Some(
                     value
@@ -252,11 +278,29 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         host.listen
             .get_or_insert(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8000));
     }
-    if (host.serve && host.listen.is_none()) || (host.workers.is_some() && !host.serve) {
+    // Run budgets are for trusted workers. Request handling keeps its own.
+    if (host.serve && host.listen.is_none())
+        || (host.workers.is_some() && !host.serve)
+        || (host.until.is_some() && (host.serve || host.listen.is_some()))
+    {
         return Err(DENIED.into());
     }
     HOST.set(host);
     Ok(())
+}
+
+// Canonical decimal from 1 to the ceiling.
+fn budget(value: &str, ceiling: u64) -> Checked<u64> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (1..=ceiling).contains(n) && n.to_string() == value)
+        .ok_or(DENIED)
+}
+
+/// Run flags that change a budget. They need configuration even without host calls.
+pub fn budget_flag(flag: &str) -> bool {
+    matches!(flag, "--deadline")
 }
 
 fn unicast(ip: Ipv4Addr) -> bool {
@@ -306,9 +350,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     {
         return Err(DENIED.into());
     }
-    let deadline = HOST
-        .with_borrow(|host| host.deadline)
-        .unwrap_or_else(|| Instant::now() + TIMEOUT);
+    let deadline = HOST.with_borrow(|host| {
+        host.deadline.unwrap_or_else(|| {
+            let limit = Instant::now() + TIMEOUT;
+            host.until.map_or(limit, |until| until.min(limit))
+        })
+    });
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)

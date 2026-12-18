@@ -10,16 +10,23 @@ struct State {
     output: String,
     depth: usize,
     remaining: usize,
+    // The deadline is polled once `remaining` has fallen to this, the next
+    // multiple of the interval, or past it.
+    next_check: usize,
     location: (usize, usize),
 }
 
 impl State {
     const DEADLINE_INTERVAL: usize = 1024;
 
+    fn next_check(remaining: usize) -> usize {
+        remaining.saturating_sub(1) / Self::DEADLINE_INTERVAL * Self::DEADLINE_INTERVAL
+    }
+
     // Stop before the next poll. The normal instruction path handles that
     // poll, a partial iteration and any exact fuel exhaustion location.
     fn batch_steps(&self) -> usize {
-        self.remaining.saturating_sub(1) % Self::DEADLINE_INTERVAL
+        self.remaining.saturating_sub(self.next_check).saturating_sub(1)
     }
 
     fn pop(&mut self) -> Result<Val, String> {
@@ -38,7 +45,10 @@ impl State {
     fn tick_at(&mut self, function: usize, offset: usize, extra: usize) -> Result<(), &'static str> {
         self.location = (function, offset);
         self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
-        if self.remaining.is_multiple_of(Self::DEADLINE_INTERVAL) { check_deadline()? }
+        if self.remaining <= self.next_check {
+            check_deadline()?;
+            self.next_check = Self::next_check(self.remaining);
+        }
         if self.stack.len() + extra > 65_536 { return Err(LIMIT) }
         Ok(())
     }
@@ -87,9 +97,10 @@ fn execute(slots: usize) -> Execution {
         methods: runtime::MethodScope::default(),
         thrown: None,
         rules: rules(), locals: vec![Val::Null; slots], stack: Vec::with_capacity(32),
-        output: String::new(), depth: 0, remaining: runtime::STEPS, location: (0, 0)
+        output: String::new(), depth: 0, remaining: runtime::STEPS, next_check: State::next_check(runtime::STEPS), location: (0, 0)
     };
     f0(&mut state, 0).map_err(|code| (code, state.location))?;
+    check_run().map_err(|code| (code.into(), state.location))?;
     Ok(state.output)
 }
 

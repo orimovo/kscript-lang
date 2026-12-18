@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · operator run deadline for trusted workers (unreleased, `host` builds).** `kscript run … --deadline SECONDS` (1 to 900), also read by built programs with host calls, stops a run with `KS_TIMEOUT`. Refused with `--serve` and listeners; defaults are unchanged. [Tests](tests/budgets.rs): `cargo test --features host --test budgets` (4 passed, macOS). ⚠️ Linux and Windows not run locally.
+
 **18 December · Main health.** Fixed: a standalone native build of a composed interface emitted invalid Rust (`KS_BUILD`) when host features were on without `fast-build`; CI now runs every test target with the full feature set instead of a list of files, which had left feature-gated files such as `bootstrap_folders` and `view_decl` unrun, and `tools/check.py` keeps it that way; the service timeout test no longer races child startup; the Cachegrind gate test passes on macOS. Checked on macOS only.
 
 **18 December · OpenID Connect sign-in (libraries, unreleased).** A relying party in `kscript-services` and a new `kscript/oidc` library, in three stacked kscript-libraries pull requests: provider, sessions and signed messages, then login and sign-out (needs `kscript/http` 0.3.0). No compiler change. Check in that repository: `cargo test --manifest-path services/Cargo.toml oidc` and `python3 -B tests/oidc.py CLI PROVIDER`. Not tested against a real identity provider, TLS, Linux or Windows. See [the security guide](docs/security.md#signing-in-with-openid-connect).
