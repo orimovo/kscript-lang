@@ -110,7 +110,7 @@ The first two commands expose the same normalised descriptors. The [tests](../te
 
 ## Sealed types
 
-**Experiment.** A `sealed type` is a string that only its declaring module can create. Use it for text another module must not forge, such as trusted HTML.
+A `sealed type` is a string that only its declaring module can create. Use it for text another module must not forge, such as trusted HTML.
 
 ```kscript
 export sealed type Html with [string] {}
