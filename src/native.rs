@@ -156,14 +156,28 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn shown(_: &crate::values::Val, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
             }
-            pub fn method(_: &crate::values::Val, _: &str, _: usize) -> Result<crate::values::Val, String> {
+            pub fn method(_: &crate::values::Val, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
             }"#;
-    // JSON and base64url ship only with programs that call them.
+    // codec.rs ships only with programs that call one of its methods.
     let codec = if program.bodies.iter().flat_map(|b| &b.ops).any(|op| {
         matches!(*op, Op::Method(k, _) if matches!(
             program.strings[k].as_ref(),
-            "parseJson" | "toJson" | "#toJsonShown" | "toBase64Url" | "fromBase64Url"
+            "parseJson"
+                | "toJson"
+                | "#toJsonShown"
+                | "toBase64Url"
+                | "fromBase64Url"
+                | "randomGenerator"
+                | "randomNext"
+                | "randomFloat"
+                | "randomInt"
+                | "randomPick"
+                | "randomShuffle"
+                | "exp"
+                | "atan2"
+                | "min"
+                | "max"
         ))
     }) {
         codec_source

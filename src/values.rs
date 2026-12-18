@@ -1368,8 +1368,8 @@ impl Val {
             return Err(SECRET.into());
         }
         if !accepts_method(self.ty(), name, args.len()) {
-            // JSON and base64url keep their own table, so they pack separately.
-            return crate::codec::method(&self, name, args.len());
+            // These keep their own table, so they pack separately.
+            return crate::codec::method(&self, name, args);
         }
         match (self, name, args) {
             (Uuid(s), "toString", _) => Ok(Str(s)),
