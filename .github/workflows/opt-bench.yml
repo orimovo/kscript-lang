@@ -1,0 +1,58 @@
+name: opt-level benchmark (throwaway)
+on:
+  push:
+    branches: [chore/opt-level-bench]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { ref: 6312607c7f1872d72e9a565308f5c6455dfc3dba, path: main-s, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { ref: 276f293b98d7325ffb95b5056929882885e718fe, path: views-s, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { ref: 276f293b98d7325ffb95b5056929882885e718fe, path: views-z, persist-credentials: false }
+      - name: Production size, timings and peak RSS
+        run: |
+          for v in main-s views-s views-z; do
+            (cd $v && rustup target add x86_64-unknown-linux-musl &&
+             CARGO_PROFILE_RELEASE_OPT_LEVEL=${v##*-} python3 -B tools/performance.py --target x86_64-unknown-linux-musl > ../perf-$v.md) || echo "$v over budget or failed"
+            echo "=== $v"; cat perf-$v.md
+          done
+      - name: Developer builds for the request probe
+        run: |
+          for v in main-s views-s views-z; do
+            (cd $v && CARGO_PROFILE_RELEASE_OPT_LEVEL=${v##*-} cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins &&
+             python3 -B tools/catalogue.py fetch --output target &&
+             mkdir ../http-$v && cp benchmarks/http/* ../http-$v/ && cp target/release/kscript ../http-$v/ &&
+             cp target/kscript-libraries-v1.json ../http-$v/ && cd ../http-$v && python3 -B bench.py --build)
+          done
+      - name: Requests, alternating variants
+        run: |
+          for round in 1 2 3; do
+            for workers in 1 4; do
+              for v in main-s views-s views-z; do
+                (cd http-$v && python3 -B load.py --workers $workers --output ../load-$v-w$workers-$round.json > /dev/null) || echo "load failed $v $workers $round"
+              done
+            done
+          done
+          nproc; grep -m1 "model name" /proc/cpuinfo
+          python3 - <<'PY'
+          import glob, json
+          for f in sorted(glob.glob('load-*.json')):
+              r = json.load(open(f))['results']
+              for clients, modes in r.items():
+                  print(f, clients, json.dumps({k: modes[k] for k in ('VM', 'standalone', 'Go')}))
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: opt-bench
+          path: |
+            perf-*.md
+            load-*.json
