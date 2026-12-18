@@ -134,7 +134,10 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|c| !c["file"].as_str().unwrap().starts_with("./libraries/"))
+                .filter(|c| {
+                    let file = c["file"].as_str().unwrap().replace('\\', "/");
+                    !file.starts_with("./libraries/")
+                })
                 .count();
             assert_eq!(own, cases);
             assert_eq!(report["failed"], 0);
