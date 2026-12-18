@@ -152,13 +152,19 @@ fn a_wildcard_segment_names_its_parameter_and_must_end_the_route() {
         &format!("{valid}echo serve(\"/g/:rest*\", {{rest: \"x/y\"}})"),
     );
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "tree x/y");
+    // Placement of `*` is checked in host builds only, which keeps the
+    // production CLI inside its size budget.
+    let misplaced = if cfg!(feature = "host") { 5 } else { 1 };
     for route in [
         "get(\"/t/:rest*\", other)",
         "get(\"/t/:rest*/x\", tree)",
         "get(\"/t/:rest*/\", tree)",
         "get(\"/:a*/:rest*\", tree)",
         "group(\"/:rest*\") {\n            get(\"/x\", tree)\n        }",
-    ] {
+    ]
+    .into_iter()
+    .take(misplaced)
+    {
         p.put("main.test.kscript", &serving(route));
         let (status, data) = p.run(&["check", "main.test.kscript"]);
         assert_eq!(status, Some(3), "{route} {data}");
