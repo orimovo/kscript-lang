@@ -330,6 +330,19 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
 
+## Signing in with OpenID Connect
+
+Sign-in is a library and provider feature. The compiler and the production CLI hold none of it. `kscript-services` runs the code flow and checks tokens, and `kscript/oidc` reads requests and sets cookies. Both live in [kscript-libraries](https://github.com/orimovo/kscript-libraries).
+
+| Boundary | Rule |
+| --- | --- |
+| Secrets | The client secret, provider tokens and session digests stay in the provider process. Scripts see the session secret only to put it in a cookie |
+| Tokens | ES256 only. Issuer, audience, times and nonce are checked. Token and key requests stay on the issuer's origin and follow no redirect |
+| Sessions | Server side, in the identity database, separate from application SQL |
+| Forms | The same origin and a per-session CSRF token |
+| Signed notices | `jti` required and accepted once. A deletion notice ends that account's sessions |
+| Grant | Any library with `"service": true` can call `oidc.*`, including ending an account's sessions. Use a separate provider configuration per trust boundary |
+
 ## Plain runs of a web entry
 
 `kscript FILE` opens the default loopback listener (127.0.0.1:8000, never public) only when the file is the manifest `main`, the graph calls `http.receive`, and the application manifest delegates `listen` to a package the entry imports directly. Delegations are read only from the application manifest, which the lock pins; editing it afterwards is `KS_LOCK_DRIFT`. Any other file runs as a plain script and `http.receive` is denied with `KS_GRANT`; use `kscript serve` or the manifest `main`. The program blocks in accept like `kscript serve`.
