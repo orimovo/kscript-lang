@@ -39,6 +39,12 @@ impl Project {
         command
     }
 
+    fn accepted(&self, source: &str) {
+        self.write("main.test.kscript", source);
+        let output = self.cli("check").output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+
     fn rejected(&self, source: &str, expected: &str) {
         self.write("main.test.kscript", source);
         let output = self.cli("check").output().unwrap();
@@ -67,10 +73,8 @@ fn only_the_entry_can_use_exact_adapters_with_host_support() {
                 "relay.kscript",
                 &format!("{import}\nexport fn relay(): any => api.{call}"),
             );
-            project.rejected(
-                "import \"./relay.kscript\" as r\necho r.relay()",
-                "KS_GRANT",
-            );
+            // The application's own file has the entry's rights.
+            project.accepted("import \"./relay.kscript\" as r\necho r.relay()");
         } else {
             project.rejected(&source, "KS_CALL");
         }
