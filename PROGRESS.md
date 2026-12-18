@@ -73,6 +73,8 @@ Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/sta
 
 ## Recent changes
 
+**18 December · default installs failed with 0.6.0 (fix).** `install.sh` and `install.ps1` took the libraries from GitHub's `latest` release, which stayed at `catalog/15.1` because later releases are prereleases, so `--verify-libraries` failed with `KS_CATALOG_INCOMPATIBLE`. They now install the catalogue pinned at release (`cut_release.py` copies `catalogue.json`) and check its SHA-256. `--libraries-tag` still overrides. Checked on macOS: `tests/installer/smoke.py`, `test_cut_release.py`. Windows runs on CI.
+
 **18 December · listen addresses (unreleased, `host` builds).** `--listen-public` also accepts `0.0.0.0` and `NAME:PORT` (a Docker network alias), resolved once at startup to exactly one address of this machine. `--listen` stays loopback-only. Checked on macOS: system unit tests, `cli`, `help`, `service_workers`, clippy. Docker and Linux untested.
 
 **18 December · faster release runs (not yet run on GitHub).** Release candidate CI now skips `rustc -O` for test programs like main CI, and `package` runs alongside it. `publish` still needs packaging, compatibility and candidate CI. The v0.5.0 run took 26.6 min: candidate CI 20 min, then up to 5.6 min of packaging. ⚠️ Optimised test programs now run only in the nightly `optimised-native` job, which does not block a release. Detail: [CI/CD](docs/ci-cd.md#test-run-time).

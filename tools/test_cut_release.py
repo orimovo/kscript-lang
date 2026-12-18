@@ -9,6 +9,9 @@ import unittest
 import cut_release
 
 
+TAG, SHA = "catalog/1.1", "a" * 64
+
+
 def fixture(version):
     cli = f'name = "kscript"\nversion = "{version}"\n'
     image = f'name = "kscript-image"\nversion = "{version}"\n'
@@ -17,8 +20,9 @@ def fixture(version):
         "Cargo.toml": f'[package]\n{cli}\n[dependencies.other]\nversion = "1.9.8"\n',
         "image/Cargo.toml": f"[package]\n{image}",
         "Cargo.lock": f"version = 4\n[[package]]\n{cli}[[package]]\n{dependency}[[package]]\n{image}",
-        "install.sh": f"    version={version}\n# 1.9.8\n",
-        "install.ps1": f"$version = '{version}'\r\n    $version = $lines[0].Split('=', 2)[1]\r\n",
+        "install.sh": f"    version={version}\n# 1.9.8\n    pinned_tag={TAG}\n    pinned_sha256={SHA}\n",
+        "install.ps1": (f"$version = '{version}'\r\n    $version = $lines[0].Split('=', 2)[1]\r\n"
+                        f"$pinnedTag = '{TAG}'\r\n$pinnedSha256 = '{SHA}'\r\n"),
     }
 
 
@@ -31,6 +35,18 @@ class CutReleaseTests(unittest.TestCase):
         (self.root / "tools").mkdir()
         self.script = shutil.copy2(cut_release.__file__, self.root / "tools")
         self.populate(fixture("1.9.8"))
+        self.pin(TAG, SHA)
+
+    def pin(self, tag, digest):
+        (self.root / "catalogue.json").write_text(f'{{"tag": "{tag}", "sha256": "{digest}"}}')
+
+    def test_installers_follow_the_catalogue_pin(self):
+        self.pin("catalog/2.1", "b" * 64)
+        self.cli("--version", "patch", "--write")
+        for text in (self.snapshot()[name] for name in ("install.sh", "install.ps1")):
+            self.assertIn("catalog/2.1", text)
+            self.assertIn("b" * 64, text)
+            self.assertNotIn(SHA, text)
 
     def populate(self, files):
         for path, text in files.items():

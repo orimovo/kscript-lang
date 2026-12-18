@@ -233,6 +233,8 @@ fn main() {
         error = self.invoke(self.cli, "ide", "install", ok=False)
         self.assertEqual(json.loads(error)["diagnostics"][0]["code"], "KS_IDE_INTEGRITY")
 
+    pinned = None
+
     def bootstrap(self, *args, ok=True, error=None, default_root=False, update=None):
         # Mock only the transfer. Record the release URL and requested bound
         # while exercising the real checksum, option and promotion paths.
@@ -241,7 +243,7 @@ fn main() {
         if os.name == "nt":
             # Smoke tests must never change the Windows runner's user PATH.
             self.assertFalse(default_root)
-            text = (REPO / "install.ps1").read_text()
+            text = self.repin((REPO / "install.ps1").read_text())
             text = text[:text.index("function Get-KScriptAsset")] + """
 function Get-KScriptAsset($Name, $Limit) {
     Add-Content -LiteralPath requests -Value "$base/$Name $Limit" -Encoding Ascii
@@ -272,7 +274,7 @@ function Get-KScriptAsset($Name, $Limit) {
 """ + text[text.index('    [ "$(wc -c'):]
             command = ["/bin/sh", "-es", "--", self.cli, *update, "json"]
         else:
-            text = (REPO / "install.sh").read_text()
+            text = self.repin((REPO / "install.sh").read_text())
             text = text[:text.index("        if command -v curl")] + """
         echo "$base/$1 $2" >> requests
         case "$base" in */kscript-lang/*) dir=lang ;; *) dir=libraries ;; esac
@@ -284,6 +286,14 @@ function Get-KScriptAsset($Name, $Limit) {
         self.invoke(*command, ok=ok, error=error, update=update is not None,
                     stdin=None if os.name == "nt" else text.encode())
         return requests.read_text().splitlines()
+
+    def repin(self, text):
+        # Stand in for cut_release.py: pin the mock release's catalogue.
+        catalog = self.home / "libraries" / dist.CATALOG.name
+        if not catalog.is_file():
+            return text
+        pinned = re.search(r"pinned_?[Ss]ha256 ?= ?'?([0-9a-f]{64})", text)[1]
+        return text.replace(pinned, self.pinned or sha256(catalog.read_bytes()).hexdigest())
 
     def release(self, directory, *assets):
         folder = self.home / directory
@@ -485,12 +495,15 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
         self.release("libraries", dist.CATALOG, dist.EXTENSION)
         base = "https://github.com/orimovo/kscript-libraries/releases"
 
+        pinned = re.search(r"pinned_tag=(\S+)", (REPO / "install.sh").read_text())[1]
+        default = "download/" + pinned
+
         def expected(channel):
             return [f"{base}/{channel}/{name} {limit}" for name, limit in
                     (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 4194304),
                      ("kscript-ide.vsix", 131072))]
 
-        self.assertEqual(self.bootstrap()[2:], expected("latest/download"))
+        self.assertEqual(self.bootstrap()[2:], expected(default))
         self.verify(False)
 
         # Publish a newer package and a distinct VSIX in the mock release.
@@ -509,10 +522,22 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
         catalog.write_bytes(json.dumps(data).encode())
         self.release("libraries", catalog, editor)
         self.env["KSCRIPT_CODE"] = str(self.editor_stub())
-        self.assertEqual(self.bootstrap("--developer")[2:], expected("latest/download"))
+        self.assertEqual(self.bootstrap("--developer")[2:], expected(default))
         self.assertEqual((self.root / "tools/seen.vsix").read_bytes(), editor.read_bytes())
         added = json.loads(self.invoke(self.cli, "lib", "add", "kscript/graph@latest"))
         self.assertEqual(added["result"]["version"], graph["version"])
+
+        # The default refuses a catalogue other than the pinned one.
+        self.pinned = "0" * 64
+        self.bootstrap(ok=False, error="catalogue does not match")
+        # Nor may the pinned digest satisfy the check from another file's line.
+        manifest = self.home / "libraries/SHA256SUMS"
+        listed = manifest.read_bytes()
+        for decoy in ("kscript-libraries-v1xjson", "kscript-libraries-v1.json.bak"):
+            manifest.write_bytes(listed + f"{self.pinned}  {decoy}\n".encode())
+            self.bootstrap(ok=False, error="catalogue does not match")
+        manifest.write_bytes(listed)
+        self.pinned = None
 
         tag = "catalog/1234567.2"
         self.assertEqual(self.bootstrap("--libraries-tag", tag)[2:], expected("download/" + tag))
