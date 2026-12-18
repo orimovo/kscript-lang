@@ -2071,7 +2071,7 @@ echo plain";
             return;
         };
         let main = "file:///folder/app.kscript";
-        let source = "import './view.kscript' as view\nview List(items: list, done: bool = false) {\n    ```html\n    <k:for item in items>\n    <k:if done>{item}</k:if>\n    </k:for><k:raw>{done}</k:raw>\n    ```\n}\n";
+        let source = "import './view.kscript' as view\nview List(items: list, done: bool = false) {\n    ```html\n    <k:for item in items>\n    <k:if done>{item}</k:if>\n    </k:for><k:raw>{done}</k:raw><p>caf\u{e9}</p><k:raw>\n    ```\n}\n";
         c.open(main, source);
         let pair = c.request(
             "textDocument/documentHighlight",

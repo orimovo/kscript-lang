@@ -1110,9 +1110,10 @@ impl<'a> Analysis<'a> {
                 at += 2;
                 continue;
             }
+            // By byte: `at` may be inside a character.
             let tag = ["<k:", "</k:"]
                 .into_iter()
-                .find(|open| text[at..].starts_with(open));
+                .find(|open| text.as_bytes()[at..].starts_with(open.as_bytes()));
             let brace = crate::views::opens(text, at);
             if tag.is_none() && !brace {
                 at += 1;
@@ -1202,7 +1203,11 @@ impl<'a> Analysis<'a> {
                     continue;
                 }
                 "raw" => {
-                    at += text[at..].find("</k:raw>").unwrap_or(0);
+                    // An unclosed body ends the scan, so it is searched once.
+                    let Some(body) = text[at..].find("</k:raw>") else {
+                        break;
+                    };
+                    at += body;
                     continue;
                 }
                 "if" | "match" | "layout" => {}

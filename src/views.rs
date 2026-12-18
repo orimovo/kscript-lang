@@ -532,8 +532,9 @@ impl Scan<'_> {
                 '{' if opens(source, at) => at = self.close(at).ok()? + 1,
                 // A string of the comparison may hold `<`.
                 '"' => {
-                    let line = source[at + 1..].split('\n').next().unwrap_or_default();
-                    at += line.find('"').map_or(1, |n| n + 2);
+                    let end = source[at + 1..].find(['"', '\n']);
+                    let closed = end.filter(|&n| source.as_bytes()[at + 1 + n] == b'"');
+                    at += closed.map_or(1, |n| n + 2);
                 }
                 _ => at += c.len_utf8(),
             }
@@ -550,21 +551,26 @@ impl Scan<'_> {
             return Err(self.reject("k:raw is not closed", at, from));
         };
         let to = from + len;
-        let masked = source[..to].replace('{', "_");
+        self.count += 1;
+        if self.count > MAX_REFERENCES {
+            return Err(self.reject("The view has too many references", at, from));
+        }
+        // Only the body is copied, so many bodies stay linear.
+        let masked = source[from..to].replace('{', "_");
         let mut body = Scan {
             source: &masked,
-            base: self.base,
+            base: self.base + from,
             typed: true,
             handlers: &[],
             names: vec![],
             pieces: vec![],
-            from,
+            from: 0,
             count: 0,
             foreign: self.foreign.clone(),
             select: self.select,
             blocks: vec![],
         };
-        let mut next = from;
+        let mut next = 0;
         while let Some(found) = masked[next..].find('<') {
             next = body.element(next + found)?;
         }
@@ -1581,6 +1587,16 @@ mod review {
         // Textarea and title hold slots but not markup.
         assert_eq!(code("<title>{x}</title>"), None);
         assert_eq!(code("<textarea><a href=\"{x}\"></textarea>"), None);
+    }
+
+    #[test]
+    fn hostile_k_tags_stay_linear() {
+        let start = std::time::Instant::now();
+        let many = "<k:raw></k:raw>".repeat(60_000);
+        assert!(typed(&many, 0, SLOTS).is_err());
+        let quoted = format!("<k:if x>{}</k:if>", "\"\"".repeat(400_000));
+        assert!(typed(&quoted, 0, SLOTS).is_ok());
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]
