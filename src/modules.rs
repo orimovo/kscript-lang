@@ -2367,11 +2367,11 @@ fn link_block_types(graph: &mut [Module]) {
             let stmt = &mut module.stmts[at];
             if let S::Bind { mode, value, .. } = &mut stmt.kind
                 && mode == "let"
-                && names_blocks(value)
+                && names_blocks(value, &imports)
             {
                 refs.script(value, &mut seen, &mut hidden);
             } else if let S::Expr(value) = &mut stmt.kind
-                && names_blocks(value)
+                && names_blocks(value, &imports)
             {
                 refs.script(value, &mut seen, &mut hidden);
             }
@@ -2405,12 +2405,13 @@ fn link_block_types(graph: &mut [Module]) {
 /// A script-level expression whose arguments may name imported blocks: a
 /// named block, or an anonymous one such as `worker(queue: q.Reading) { }`,
 /// which parses as a call of the library's `block`.
-fn names_blocks(value: &syntax::Expr) -> bool {
+fn names_blocks(value: &syntax::Expr, imports: &BTreeMap<String, usize>) -> bool {
     use syntax::E;
     match &value.kind {
         E::Scope(target, ..) => matches!(target.kind, E::Name(_)),
         E::Call(target, _) => matches!(&target.kind, E::Property(library, member, ..)
-            if member == "block" && matches!(library.kind, E::Name(_))),
+            if member == "block"
+                && matches!(&library.kind, E::Name(alias) if imports.contains_key(alias))),
         _ => false,
     }
 }

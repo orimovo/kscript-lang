@@ -150,6 +150,40 @@ fn relative_imports_cannot_enter_a_package_or_leave_the_application() {
     }
 }
 
+// A case-insensitive file system opens a dependency folder under any spelling.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn a_case_variant_cannot_reach_a_package_file() {
+    let p = Project::new("case");
+    let main = "import \"./NET/src/index.kscript\" as a\necho a.ping()\n";
+    p.reject(main, "KS_IMPORT_PATH", "app/main.kscript");
+}
+
+// A library's documentation example runs inside the consuming project, but
+// the library's files do not gain that project's rights.
+#[cfg(feature = "testing")]
+#[test]
+fn a_library_examples_relative_imports_stay_checked() {
+    let p = Project::new("example");
+    p.library("app/wrap", "acme/wrap", "@example {\n    import \"./helper.kscript\" as h\n    assert(h.name() == \"net\")\n}\nexport fn ok(): bool => true\n");
+    p.put("app/wrap/src/helper.kscript", PING);
+    p.put(
+        "app/wrap/kscript.json",
+        r#"{"schemaVersion":1,"kind":"library","name":"acme/wrap","version":"1.0.0","exports":{".":"src/index.kscript"},"dependencies":{"acme/net":{"shared":true}}}"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(p.0.join("app"))
+        .env_remove("KSCRIPT_ENV")
+        .args(["test", "wrap/src/index.kscript"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !output.status.success() && text.contains("KS_GRANT"),
+        "{text}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn links_out_of_the_application_are_not_followed() {

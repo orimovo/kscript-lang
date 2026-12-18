@@ -325,7 +325,7 @@ The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/lib
 
 ## Optional service processes
 
-The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application entry itself is trusted. Neither installation nor a manifest alone starts a process.
+The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application's own files are trusted. Neither installation nor a manifest alone starts a process.
 
 ```mermaid
 flowchart LR
