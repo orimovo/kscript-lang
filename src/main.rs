@@ -1121,7 +1121,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
 // A description never shows a hidden field, or the values a hidden type lists.
 fn omit_hidden(descriptor: &mut Value) {
     let mut omitted = Vec::new();
-    if let Some(fields) = descriptor["fields"].as_object_mut() {
+    // `get_mut`, not indexing: indexing adds a null entry to types without one.
+    if let Some(fields) = descriptor.get_mut("fields").and_then(Value::as_object_mut) {
         fields.retain(|name, kind| {
             let hidden = kind.as_str().is_some_and(|k| k.starts_with("hidden "));
             if hidden {
@@ -1130,7 +1131,7 @@ fn omit_hidden(descriptor: &mut Value) {
             !hidden
         });
     }
-    if let Some(optional) = descriptor["optional"].as_array_mut() {
+    if let Some(optional) = descriptor.get_mut("optional").and_then(Value::as_array_mut) {
         optional.retain(|name| !omitted.iter().any(|o| name == o.as_str()));
     }
     if descriptor["hidden"] == true

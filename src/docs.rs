@@ -881,6 +881,9 @@ mod tests {
         for descriptor in compiled.types.as_array().unwrap() {
             let mut item = descriptor.clone();
             crate::omit_hidden(&mut item);
+            // Nothing is added to a type that had no such entry.
+            let keys = |v: &serde_json::Value| v.as_object().unwrap().len();
+            assert!(keys(&item) <= keys(descriptor), "{item}");
             let text = item.to_string();
             match item["kind"].as_str() {
                 Some("interface") => {
