@@ -138,7 +138,8 @@ fn a_fault_in_a_package_reports_the_applications_call_site() {
     assert_eq!(status, 3);
     let d = &v["diagnostics"][0];
     assert_eq!(d["code"], "KS_THROW", "{v}");
-    assert!(d["file"].as_str().unwrap().ends_with("lib/index.kscript"));
+    // `file` is a native path, so compare components, not text.
+    assert!(std::path::Path::new(d["file"].as_str().unwrap()).ends_with("lib/index.kscript"));
     assert!(
         d["callSite"]["file"]
             .as_str()

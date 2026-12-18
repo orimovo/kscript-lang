@@ -2,7 +2,11 @@
 //! convention. Nothing here is a web application.
 #![cfg(feature = "host")]
 use serde_json::Value;
-use std::{fs, path::PathBuf, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 struct Project(PathBuf);
 
@@ -53,8 +57,9 @@ impl Project {
             .map(|l| {
                 l.iter()
                     .map(|e| {
-                        let file = e["file"].as_str().unwrap();
-                        file.rsplit('/').next().unwrap().to_owned()
+                        // `file` is a native path, so the separator varies.
+                        let file = Path::new(e["file"].as_str().unwrap());
+                        file.file_name().unwrap().to_str().unwrap().to_owned()
                     })
                     .collect()
             })
