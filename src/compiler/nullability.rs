@@ -72,14 +72,16 @@ pub(super) fn merge(all: &mut Option<Facts>, facts: &Facts) {
     }
 }
 
-// The names a body assigns, at any depth.
+// The names a body assigns, at any depth. An element write cannot make its
+// binding null, and every field below a writable one is already `any`.
 fn written(body: &[Stmt]) -> HashSet<String> {
     let mut names = HashSet::new();
     visit(body, &mut |item| {
         if let Item::Stmt(Stmt {
-            kind: S::Assign { name, .. },
+            kind: S::Assign { name, path, .. },
             ..
         }) = item
+            && path.is_empty()
         {
             names.insert(name.clone());
         }

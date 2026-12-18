@@ -129,6 +129,8 @@ A known [currency code](../src/syntax.rs) followed by a digit is a money literal
 
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Decide collection mutation separately. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
+Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`; models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+
 ### Null safety
 
 A `T?` value may be compared, read with `?.`, defaulted with `??` or passed where `T?` or `any` is expected. Operators, `->` methods, indexing, `for`, conditions and `T` arguments report `KS_NULLABLE` until a check narrows it. A check works on a binding or a field path such as `book.author`.

@@ -264,3 +264,30 @@ fn null_stays_usable_where_it_is_allowed() {
         ("let n: int = maybe(null) catch => 7\necho n + 1", "8"),
     ]);
 }
+
+#[test]
+fn an_element_write_respects_nullability() {
+    rejects(
+        "KS_NULLABLE",
+        &[
+            "var xs = [1]\nxs[maybe(0)] = 2",
+            "var xs = [1]\nxs[maybe(0)] += 2",
+            "var m = { \"a\": 1 }\nlet k: string? = null\nm[k] = 2",
+            "fn pick(): list<int>? => null\nvar xs = pick()\nxs[0] = 1",
+        ],
+    );
+    runs(&[
+        (
+            "var xs = [1]\nlet i = maybe(0)\nif i != null { xs[i] = 2 }\necho xs[0]",
+            "2",
+        ),
+        (
+            "fn pick(): list<int>? => [1]\nvar xs = pick()\nif xs != null {\n for i in [4, 5] { xs[0] = i }\n echo xs[0]\n}",
+            "5",
+        ),
+        (
+            "fn pick(): list<int>? => [1]\nvar xs = pick()\nif xs != null {\n xs[0] = 3\n echo xs[0]\n}",
+            "3",
+        ),
+    ]);
+}
