@@ -792,6 +792,9 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         _ => {
             let stmt = match op {
                 Store(i) => format!("s.locals[base+{i}]=s.pop()?;"),
+                SetPath(i, n) => format!(
+                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let cost=s.locals[base+{i}].set_path(&s.stack[at..],v)?;s.stack.truncate(at);s.charge(cost)?;}}"
+                ),
                 Clear(start, end) => {
                     format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")
                 }

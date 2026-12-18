@@ -1,0 +1,148 @@
+//! `xs[i] = v` changes only its own binding, on the VM and in standalone builds.
+use std::{fs, path::PathBuf, process::Command};
+
+fn script(name: &str, source: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ks-index-{}-{name}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("main.test.kscript");
+    fs::write(&path, source).unwrap();
+    path
+}
+
+fn run(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// The source passes its assertions on both backends.
+fn parity(name: &str, source: &str) {
+    let path = script(name, &format!("{source}\necho 'ok'\n"));
+    let dir = path.parent().unwrap().to_path_buf();
+    let path = path.to_str().unwrap();
+    let vm = run(&["run", path]);
+    assert!(vm.status.success(), "{vm:?}");
+    let binary = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let build = run(&["build", path, "--out", binary.to_str().unwrap()]);
+    assert!(build.status.success(), "{build:?}");
+    let native = Command::new(&binary).output().unwrap();
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(String::from_utf8_lossy(&native.stdout).trim_end(), "ok");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn assignment_writes_lists_maps_and_nested_paths() {
+    parity(
+        "write",
+        r#"
+var xs = [1, 2, 3]
+xs[0] = 9
+xs[3] = 4
+xs[1] += 10
+assert(xs == [9, 12, 3, 4])
+var m = { a: 1 }
+m['b'] = 2
+m.a += 5
+m['b'] *= 4
+assert(m == { a: 6, b: 8 })
+var grid = [[0, 0], [0, 0]]
+for r in 0..2 {
+  for c in 0..2 {
+    grid[r][c] = r * 2 + c
+  }
+}
+assert(grid == [[0, 1], [2, 3]])
+var tree = { nodes: [{ links: [] }] }
+tree.nodes[0].links[0] = 'a'
+assert(tree == { nodes: [{ links: ['a'] }] })
+var i = 0
+fn next(n: int): int => n + 1
+var keyed = [1, 1, 1]
+keyed[next(i)] += next(1)
+assert(keyed == [1, 3, 1])
+"#,
+    );
+}
+
+#[test]
+fn copies_and_captures_keep_their_own_values() {
+    parity(
+        "copy",
+        r#"
+var a = [[1], [2]]
+let b = a
+a[0][0] = 7
+a[1] = [8]
+assert(b == [[1], [2]] and a == [[7], [8]])
+var row = [0, 0]
+var rows = [row, row]
+rows[0][0] = 1
+assert(row == [0, 0] and rows == [[1, 0], [0, 0]])
+var own = [1]
+own[0] = own
+assert(own == [[1]])
+own[1] = own
+assert(own == [[1], [[1]]])
+var held = { n: 1 }
+let box = [held]
+held.n = 2
+assert(box[0].n == 1 and held.n == 2)
+fn first(items: list): list {
+  var mine = items
+  mine[0] = 'changed'
+  return mine
+}
+let given = ['kept']
+assert(first(given) == ['changed'] and given == ['kept'])
+"#,
+    );
+}
+
+#[test]
+fn invalid_targets_are_refused_before_running() {
+    for (name, source, code) in [
+        ("fixed", "let xs = [1]\nxs[0] = 2\n", "KS_IMMUTABLE"),
+        ("param", "fn f(xs: list) {\n  xs[0] = 2\n}\nf([1])\n", "KS_IMMUTABLE"),
+        ("text", "var s = 'ab'\ns[0] = 'c'\n", "KS_TYPE"),
+        ("item", "var xs: list<int> = [1]\nxs[0] = 'c'\n", "KS_TYPE"),
+        ("call", "var xs = [1]\nxs->reverse()[0] = 2\n", "KS_SYNTAX"),
+    ] {
+        let path = script(name, source);
+        let out = run(&["check", path.to_str().unwrap()]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains(&format!("\"{code}\"")), "{name}: {text}");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_refused_write_changes_nothing_and_limits_hold() {
+    for (name, body, code) in [
+        ("range", "xs[5] = 1", "KS_INDEX"),
+        ("negative", "xs[-1] = 1", "KS_INDEX"),
+        ("key", "var m = { a: 1 }\nm['b']['c'] = 1", "KS_KEY"),
+        (
+            "bytes",
+            "var big = ['']\nfor i in 0..40 {\n  big[i] = 'x'->repeat(30000)\n}",
+            "KS_VALUE_LIMIT",
+        ),
+        (
+            "depth",
+            "var deep = [0]\nfor i in 0..100 {\n  deep[0] = deep\n}",
+            "KS_VALUE_LIMIT",
+        ),
+        (
+            "items",
+            "var many = []\nfor i in 0..10001 {\n  many[i] = 1\n}",
+            "KS_VALUE_LIMIT",
+        ),
+    ] {
+        let path = script(name, &format!("var xs = [1]\n{body}\n"));
+        let out = run(&["run", path.to_str().unwrap()]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains(&format!("\"{code}\"")), "{name}: {text}");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+}
