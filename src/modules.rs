@@ -2933,7 +2933,7 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
         }
         for (name, target, layout, at) in wrapped {
             let written = (module.statement_file(at).to_path_buf(), layout.span);
-            layouts.insert((number, name), ((target, layout.name), written));
+            layouts.push(((number, name), (target, layout.name), written));
         }
     }
     check_layouts(&layouts)
@@ -2947,15 +2947,14 @@ fn exports_html(stmts: &[Stmt]) -> bool {
 }
 
 /// Each view and the view it is wrapped in, with where that is written.
-type Layouts =
-    std::collections::BTreeMap<(usize, String), ((usize, String), (PathBuf, (usize, usize)))>;
+type Layouts = Vec<((usize, String), (usize, String), (PathBuf, (usize, usize)))>;
 
 /// A layout may have a layout, eight deep. A cycle is deeper than any limit.
 fn check_layouts(layouts: &Layouts) -> Result<()> {
-    for (next, (file, span)) in layouts.values() {
+    for (_, next, (file, span)) in layouts {
         let mut next = next;
         for depth in 1.. {
-            let Some((after, _)) = layouts.get(next) else {
+            let Some((_, after, _)) = layouts.iter().find(|(view, ..)| view == next) else {
                 break;
             };
             next = after;
@@ -3025,7 +3024,7 @@ fn lower_view_declaration(
         crate::views::Rejection,
     >,
 > {
-    use crate::views::{Rejection, check};
+    use crate::views::Rejection;
     use syntax::{Arg, E, Expr, Param};
     let (export, scope) = match &stmt.kind {
         S::Expr(e) => (false, e),
@@ -3146,151 +3145,24 @@ fn lower_view_declaration(
         }
     }
     let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
-    if typed {
-        let lowered = crate::view_html::lower(&source, offset, &slots, alias, (start, end));
-        return Some(lowered.map(|(body, layout)| {
-            let function = syntax::Function {
-                builder: None,
-                name: name.to_string(),
-                export,
-                params,
-                result: Some(format!("{alias}.{result}")),
-                body,
-                generic: None,
-            };
-            (function, layout)
-        }));
-    }
-    let refs = match check(&source, offset, &slots, &[]) {
-        Ok(refs) => refs,
-        Err(rejection) => return Some(Err(rejection)),
+    let at = (start, end);
+    let lowered = if typed {
+        crate::view_html::lower(&source, offset, &slots, alias, at)
+    } else {
+        crate::view_html::declared(source, offset, &slots, alias, at).map(|body| (body, None))
     };
-    let literal = |kind, start, end| Expr { kind, start, end };
-    let local = |text: &str, span: (usize, usize)| literal(E::Name(text.into()), span.0, span.1);
-    let mut body = vec![];
-    // `{book.title}` reads the field, so the compiler checks it. The value is
-    // unused and has no effect.
-    for r in &refs {
-        if r.path.is_empty() {
-            continue;
-        }
-        let mut access = local(&r.name, r.span);
-        for field in &r.path {
-            access = literal(
-                E::Property(Box::new(access), field.clone(), false, r.span.0),
-                r.span.0,
-                r.span.1,
-            );
-        }
-        body.push(Stmt {
-            kind: S::Expr(access),
-            start: r.span.0,
-            end: r.span.1,
-        });
-    }
-    let entries = refs
-        .iter()
-        .map(|r| ref_literal(r, &source, offset, start, end))
-        .collect();
-    let values = literal(
-        E::Map(
-            params
-                .iter()
-                .map(|p| (p.name.clone(), local(&p.name, (start, end))))
-                .collect(),
-        ),
-        start,
-        end,
-    );
-    let call = literal(
-        E::Call(
-            Box::new(literal(
-                E::Property(
-                    Box::new(local(alias, (start, end))),
-                    "declare".into(),
-                    false,
-                    start,
-                ),
-                start,
-                end,
-            )),
-            vec![
-                Arg {
-                    label: None,
-                    value: literal(E::Str(source), start, end),
-                    start,
-                    end,
-                },
-                Arg {
-                    label: None,
-                    value: literal(E::List(entries), start, end),
-                    start,
-                    end,
-                },
-                Arg {
-                    label: None,
-                    value: values,
-                    start,
-                    end,
-                },
-            ],
-        ),
-        start,
-        end,
-    );
-    body.push(Stmt {
-        kind: S::Return(Some(call)),
-        start,
-        end,
-    });
-    let function = syntax::Function {
-        builder: None,
-        name: name.to_string(),
-        export,
-        params,
-        result: Some(format!("{alias}.{result}")),
-        body,
-        generic: None,
-    };
-    Some(Ok((function, None)))
-}
-
-fn ref_literal(
-    r: &crate::views::Reference,
-    source: &str,
-    offset: usize,
-    start: usize,
-    end: usize,
-) -> syntax::Expr {
-    use crate::views::Site;
-    use syntax::{E, Expr};
-    let literal = |kind| Expr { kind, start, end };
-    let chars = |at: usize| {
-        source
-            .get(..at - offset)
-            .map_or(at - offset, |head| head.chars().count())
-    };
-    let (kind, attribute) = match &r.site {
-        Site::Text => ("text", String::new()),
-        Site::Attribute(name) => ("attribute", name.clone()),
-        Site::Url(name) => ("url", name.clone()),
-        Site::Path(name) => ("path", name.clone()),
-        Site::Handler => ("handler", String::new()),
-    };
-    literal(E::Map(vec![
-        ("name".into(), literal(E::Str(r.name.clone()))),
-        (
-            "path".into(),
-            literal(E::List(
-                r.path.iter().map(|p| literal(E::Str(p.clone()))).collect(),
-            )),
-        ),
-        // Characters, like `slice` and `length`, not bytes.
-        ("start".into(), literal(E::Int(chars(r.span.0) as i64))),
-        ("end".into(), literal(E::Int(chars(r.span.1) as i64))),
-        ("kind".into(), literal(E::Str(kind.into()))),
-        ("attribute".into(), literal(E::Str(attribute))),
-    ]))
+    Some(lowered.map(|(body, layout)| {
+        let function = syntax::Function {
+            builder: None,
+            name: name.to_string(),
+            export,
+            params,
+            result: Some(format!("{alias}.{result}")),
+            body,
+            generic: None,
+        };
+        (function, layout)
+    }))
 }
 
 /// Replace a component's `html` fence child with the hook call
@@ -3337,7 +3209,8 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
     let refs = check(&source, offset, &slots, &handlers)?;
     let (start, end) = (children[at].start, children[at].end);
     let literal = |kind| Expr { kind, start, end };
-    let entry = |r: &crate::views::Reference| ref_literal(r, &source, offset, start, end);
+    let entry =
+        |r: &crate::views::Reference| crate::view_html::reference(r, &source, offset, (start, end));
     let arg = |value| Arg {
         label: None,
         value,
@@ -3710,7 +3583,7 @@ fn lower_dispatch(
     let entries = plan
         .refs
         .iter()
-        .map(|r| ref_literal(r, &plan.source, plan.offset, start, end))
+        .map(|r| crate::view_html::reference(r, &plan.source, plan.offset, (start, end)))
         .collect();
     let values = expr(E::Map(
         fields

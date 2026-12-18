@@ -1,725 +1,14 @@
-//! The checker for a `view` fence whose library exports `sealed type Html`
-//! with `[string]`. Unlike [`crate::views::check`] the markup becomes code: the
-//! compiler concatenates the literal text with escaped values, so anything that
-//! could move the browser into another state is refused here.
+//! Lowers a `view` declaration to statements. A typed view
+//! ([`crate::views::typed`]) concatenates its literal text with escaped
+//! values. A view kept as source ([`crate::views::check`]) hands the source,
+//! its references and its parameters to the library's `declare`.
 //!
-//! It splits a fence into literal text, slots and directives, and checks:
-//!
-//! | Rule | Why |
-//! | --- | --- |
-//! | A slot sits in text, `title`/`textarea`, a quoted allowlisted attribute, a URL attribute, or is a whole unquoted boolean or allowlisted attribute | The compiler knows how to escape there |
-//! | No slot after `<`, `</`, `<!` or a part of `</textarea` | A value or a branch could finish a tag |
-//! | Directives only in element text | Each branch is checked once |
-//! | A block ends with the `svg`/`math` depth it started with | The same |
-//! | Every tag, comment, raw text element and block is closed | The result is safe to put in another view |
-//! | No braces in tag names, attribute names, end tags or declarations | A slot there is never filled |
+//! Every node is built by a function that is never inlined: the AST types are
+//! large, and building them in place made this the largest part of views in
+//! the production binary.
 
-use crate::syntax::{self, Arg, E, Expr, Markup, S, Stmt, closing_brace};
-use crate::views::{
-    FOREIGN, LABEL, MAX_ATTRIBUTE, MAX_REFERENCES, MAX_SOURCE, Rejection, allowed, blank, closes,
-    comment_len, foreign_refused, name_start, plain_label, splits_end,
-};
-
-const MAX_EXPRESSION: usize = 1024;
-const MAX_NESTING: usize = 32;
-const MAX_FOREIGN: usize = 16;
-
-/// Byte offsets into the fence, `from..to`.
-pub(crate) type Range = (usize, usize);
-
-pub(crate) enum Context {
-    Text,
-    /// `title` and `textarea`.
-    Rcdata,
-    Attribute,
-    /// The first slot of a URL, with the attribute and the literal character
-    /// after the slot (or nothing).
-    Url(String, String),
-    Path,
-}
-
-/// One part of a checked fence. A `code` range holds the source between the
-/// braces (after the keyword), `at` covers the braces.
-pub(crate) enum Piece {
-    Static(String),
-    Slot(Range, Context),
-    /// `disabled={done}`: the whole attribute.
-    Bool(String, Range),
-    /// `title={note}`: omitted when the value is null.
-    Nullable(String, Range),
-    Block(Directive, Range, Range),
-    Else,
-    End,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Directive {
-    If,
-    ElseIf,
-    For,
-    Let,
-    Match,
-    Case,
-    Layout,
-}
-
-#[derive(PartialEq)]
-enum Kind {
-    If,
-    For,
-    Match,
-}
-
-struct Block {
-    kind: Kind,
-    foreign: Vec<String>,
-    otherwise: bool,
-    cases: usize,
-    at: Range,
-}
-
-/// Attributes that are true by being present.
-fn boolean(attribute: &str) -> bool {
-    [
-        "allowfullscreen",
-        "async",
-        "autofocus",
-        "autoplay",
-        "checked",
-        "controls",
-        "default",
-        "defer",
-        "disabled",
-        "formnovalidate",
-        "hidden",
-        "inert",
-        "ismap",
-        "itemscope",
-        "loop",
-        "multiple",
-        "muted",
-        "nomodule",
-        "novalidate",
-        "open",
-        "playsinline",
-        "readonly",
-        "required",
-        "reversed",
-        "selected",
-    ]
-    .contains(&attribute)
-}
-
-/// The text ends part way into markup that a following value or branch could
-/// finish.
-fn partial(text: &str) -> bool {
-    ["<", "</", "<!", "<!-", "<?"]
-        .iter()
-        .any(|end| text.ends_with(end))
-}
-
-fn word(text: &str) -> &str {
-    let end = text
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .unwrap_or(text.len());
-    &text[..end]
-}
-
-/// The word a directive opens with, when the brace holds one.
-fn keyword(code: &str) -> Option<&str> {
-    let word = word(code);
-    ["if", "else", "end", "for", "match", "case", "let", "layout"]
-        .contains(&word)
-        .then_some(word)
-}
-
-/// Whether `{` followed by a name, which opens a slot or directive, is at `at`.
-pub(crate) fn opens(source: &str, at: usize) -> bool {
-    source.as_bytes().get(at) == Some(&b'{')
-        && source[at + 1..].chars().next().is_some_and(name_start)
-}
-
-fn holds_brace(text: &str) -> bool {
-    text.match_indices('{').any(|(i, _)| opens(text, i))
-}
-
-struct Scan<'a> {
-    source: &'a str,
-    base: usize,
-    /// Parameters and every `let` and `for` name, which a script or style body
-    /// must not seem to fill.
-    names: Vec<String>,
-    pieces: Vec<Piece>,
-    /// Start of the literal text not yet pushed.
-    from: usize,
-    count: usize,
-    foreign: Vec<String>,
-    blocks: Vec<Block>,
-}
-
-impl Scan<'_> {
-    fn reject(&self, message: &'static str, from: usize, to: usize) -> Rejection {
-        Rejection {
-            code: "KS_VIEW",
-            message,
-            span: (self.base + from, self.base + to.max(from)),
-        }
-    }
-
-    /// The offset of the `}` closing the brace at `at`.
-    fn close(&self, at: usize) -> Result<usize, Rejection> {
-        // The limit also bounds the work an unclosed brace can cost.
-        let mut limit = self.source.len().min(at + MAX_EXPRESSION + 2);
-        while !self.source.is_char_boundary(limit) {
-            limit -= 1;
-        }
-        closing_brace(&self.source[..limit], at + 1).ok_or_else(|| {
-            self.reject(
-                "Expected } to close this expression within 1 KiB",
-                at,
-                at + 1,
-            )
-        })
-    }
-
-    /// Literal text up to `to`, with `\{` read as `{`.
-    fn flush(&mut self, to: usize) {
-        if to > self.from {
-            let text = self.source[self.from..to].replace("\\{", "{");
-            self.pieces.push(Piece::Static(text));
-            self.from = to;
-        }
-    }
-
-    fn push(&mut self, piece: Piece, at: usize, end: usize) -> Result<(), Rejection> {
-        self.count += 1;
-        if self.count > MAX_REFERENCES {
-            return Err(self.reject("The view has too many references", at, end));
-        }
-        self.pieces.push(piece);
-        self.from = end;
-        Ok(())
-    }
-
-    fn slot(&mut self, at: usize, context: Context) -> Result<usize, Rejection> {
-        let close = self.close(at)?;
-        let end = close + 1;
-        if keyword(&self.source[at + 1..close]).is_some() {
-            return Err(self.reject("A directive belongs in element text", at, end));
-        }
-        if partial(&self.source[..at]) {
-            return Err(self.reject("A slot cannot follow <", at, end));
-        }
-        if !self.foreign.is_empty() {
-            return Err(self.reject("A slot cannot appear inside svg or math", at, end));
-        }
-        self.flush(at);
-        self.push(Piece::Slot((at + 1, close), context), at, end)?;
-        Ok(end)
-    }
-
-    /// A directive or slot in element text.
-    fn unit(&mut self, at: usize) -> Result<usize, Rejection> {
-        let close = self.close(at)?;
-        let end = close + 1;
-        let source = self.source;
-        let inner = &source[at + 1..close];
-        let Some(found) = keyword(inner) else {
-            return self.slot(at, Context::Text);
-        };
-        if partial(&source[..at]) {
-            return Err(self.reject("A directive cannot follow <", at, end));
-        }
-        let rest = inner[found.len()..].trim();
-        let span = (at, end);
-        let after = (at + 1 + found.len(), close);
-        self.flush(at);
-        let piece = match found {
-            "if" => {
-                self.open(Kind::If, span)?;
-                Piece::Block(Directive::If, after, span)
-            }
-            "for" => {
-                self.open(Kind::For, span)?;
-                let (first, tail) = (word(rest), rest[word(rest).len()..].trim_start());
-                self.names.push(first.to_owned());
-                if let Some(tail) = tail.strip_prefix(',') {
-                    self.names.push(word(tail.trim_start()).to_owned());
-                }
-                Piece::Block(Directive::For, (at + 1, close), span)
-            }
-            "match" => {
-                self.open(Kind::Match, span)?;
-                Piece::Block(Directive::Match, after, span)
-            }
-            "case" => {
-                let Some(index) = self.innermost(Kind::Match) else {
-                    return Err(self.reject("case belongs in match", at, end));
-                };
-                self.balanced(index, span)?;
-                if self.blocks[index].otherwise {
-                    return Err(self.reject("case cannot follow else", at, end));
-                }
-                self.blocks[index].cases += 1;
-                if self.blocks[index].cases == 1 {
-                    // Only blank text sits between `match` and its first case.
-                    let start = self.blocks[index].at.1;
-                    if !source[start..at].trim().is_empty() {
-                        return Err(self.reject("Expected case after match", start, at));
-                    }
-                    if matches!(self.pieces.last(), Some(Piece::Static(_))) {
-                        self.pieces.pop();
-                    }
-                }
-                Piece::Block(Directive::Case, after, span)
-            }
-            "let" => {
-                self.names.push(word(rest).to_owned());
-                Piece::Block(Directive::Let, (at + 1, close), span)
-            }
-            "else" => {
-                let chained = word(rest) == "if";
-                let Some(index) = self.blocks.len().checked_sub(1).filter(|&i| {
-                    let block = &self.blocks[i];
-                    !block.otherwise
-                        && match block.kind {
-                            Kind::If => rest.is_empty() || chained,
-                            Kind::Match => rest.is_empty() && block.cases > 0,
-                            Kind::For => false,
-                        }
-                }) else {
-                    return Err(self.reject("else does not belong here", at, end));
-                };
-                self.balanced(index, span)?;
-                if chained {
-                    let from = at + 1 + inner.find("if").unwrap_or(0) + 2;
-                    Piece::Block(Directive::ElseIf, (from, close), span)
-                } else {
-                    self.blocks[index].otherwise = true;
-                    Piece::Else
-                }
-            }
-            "end" => {
-                if !rest.is_empty() {
-                    return Err(self.reject("end takes nothing", at, end));
-                }
-                let Some(index) = self.blocks.len().checked_sub(1) else {
-                    return Err(self.reject("end closes no block", at, end));
-                };
-                if self.blocks[index].kind == Kind::Match && self.blocks[index].cases == 0 {
-                    return Err(self.reject("match needs a case", at, end));
-                }
-                self.balanced(index, span)?;
-                self.blocks.pop();
-                Piece::End
-            }
-            _ => {
-                if self.count != 0 || !source[..at].trim().is_empty() {
-                    return Err(self.reject("layout opens the view", at, end));
-                }
-                Piece::Block(Directive::Layout, after, span)
-            }
-        };
-        self.push(piece, at, end)?;
-        Ok(end)
-    }
-
-    fn open(&mut self, kind: Kind, at: Range) -> Result<(), Rejection> {
-        if self.blocks.len() >= MAX_NESTING {
-            return Err(self.reject("Blocks nest too deeply", at.0, at.1));
-        }
-        self.blocks.push(Block {
-            kind,
-            foreign: self.foreign.clone(),
-            otherwise: false,
-            cases: 0,
-            at,
-        });
-        Ok(())
-    }
-
-    fn innermost(&self, kind: Kind) -> Option<usize> {
-        let index = self.blocks.len().checked_sub(1)?;
-        (self.blocks[index].kind == kind).then_some(index)
-    }
-
-    fn balanced(&self, block: usize, at: Range) -> Result<(), Rejection> {
-        if self.blocks[block].foreign == self.foreign {
-            Ok(())
-        } else {
-            Err(self.reject("A block opens and closes svg and math equally", at.0, at.1))
-        }
-    }
-
-    /// The offset after the `>` of a declaration, bogus comment or end tag,
-    /// none of which fills a slot.
-    fn skip(&self, at: usize) -> Result<usize, Rejection> {
-        let rest = &self.source[at..];
-        let Some(n) = rest.find('>') else {
-            return Err(self.reject("This markup is not closed", at, at + 2));
-        };
-        if holds_brace(&rest[..n]) {
-            return Err(self.reject("A slot cannot appear here", at, at + n + 1));
-        }
-        Ok(at + n + 1)
-    }
-
-    fn markup(&mut self, at: usize) -> Result<usize, Rejection> {
-        let source = self.source;
-        let rest = &source[at..];
-        if let Some(body) = rest.strip_prefix("<!--") {
-            let len = comment_len(body);
-            let closed = body.starts_with('>')
-                || body.starts_with("->")
-                || body[..len].ends_with("-->")
-                || body[..len].ends_with("--!>");
-            if !closed {
-                return Err(self.reject("A comment is not closed", at, at + 4));
-            }
-            return Ok(at + 4 + len);
-        }
-        if rest.starts_with("<![CDATA[") {
-            return Err(self.reject("A view holds no CDATA section", at, at + 9));
-        }
-        if rest.starts_with("<!") || rest.starts_with("<?") {
-            return self.skip(at);
-        }
-        if let Some(tail) = rest.strip_prefix("</") {
-            let next = self.skip(at)?;
-            if tail.starts_with(|c: char| c.is_ascii_alphabetic()) {
-                // A quoted `>` would not end the tag in a browser.
-                if source[at + 2..next - 1].contains(['"', '\'', '<']) {
-                    return Err(self.reject("An end tag holds only its name", at, next));
-                }
-                for name in ["svg", "math"] {
-                    if closes(source, at, name)
-                        && self.foreign.last().is_some_and(|open| open == name)
-                    {
-                        self.foreign.pop();
-                    }
-                }
-            }
-            return Ok(next);
-        }
-        if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
-            return Ok(at + 1);
-        }
-        let (next, name) = self.tag(at)?;
-        if !self.foreign.is_empty() {
-            if matches!(name.as_str(), "title" | "desc") {
-                return plain_label(source, next, &name)
-                    .ok_or_else(|| self.reject(LABEL, at, next));
-            }
-            if foreign_refused(&name) {
-                return Err(self.reject(FOREIGN, at, next));
-            }
-        }
-        match name.as_str() {
-            "svg" | "math" => {
-                if self.foreign.len() >= MAX_FOREIGN {
-                    return Err(self.reject("svg and math nest too deeply", at, next));
-                }
-                self.foreign.push(name);
-                Ok(next)
-            }
-            "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript"
-            | "plaintext" => self.raw(next, &name),
-            "textarea" | "title" => self.rcdata(next, &name),
-            _ => Ok(next),
-        }
-    }
-
-    /// A body copied as written, up to `</name`.
-    fn raw(&self, from: usize, name: &str) -> Result<usize, Rejection> {
-        let source = self.source;
-        for (at, c) in source[from..].char_indices().map(|(i, c)| (from + i, c)) {
-            if c == '<' && closes(source, at, name) {
-                if name == "script" && source[from..at].contains("<!--") {
-                    return Err(self.reject("A script holds no <!-- comment opener", from, at));
-                }
-                return Ok(at);
-            }
-            if c == '{' && !source[..at].ends_with('\\') {
-                let found = word(&source[at + 1..]);
-                let after = &source[at + 1 + found.len()..];
-                if matches!(found, "end" | "else") && after.starts_with('}')
-                    || self.names.iter().any(|n| n == found) && after.starts_with(['}', '.'])
-                {
-                    return Err(self.reject(
-                        "A raw text body takes no slots or directives",
-                        at,
-                        at + found.len() + 2,
-                    ));
-                }
-            }
-        }
-        Err(self.reject("A raw text element is not closed", from, from))
-    }
-
-    /// Text that holds slots but no markup, up to `</name`.
-    fn rcdata(&mut self, mut at: usize, name: &str) -> Result<usize, Rejection> {
-        let source = self.source;
-        while at < source.len() {
-            match source.as_bytes()[at] {
-                b'\\' if source.as_bytes().get(at + 1) == Some(&b'{') => at += 2,
-                b'{' if opens(source, at) => {
-                    if splits_end(source, at, name) {
-                        return Err(self.reject("A slot cannot finish an end tag", at, at + 1));
-                    }
-                    at = self.slot(at, Context::Rcdata)?;
-                }
-                b'<' if closes(source, at, name) => return Ok(at),
-                _ => at += source[at..].chars().next().map_or(1, char::len_utf8),
-            }
-        }
-        Err(self.reject("A title or textarea is not closed", at, at))
-    }
-
-    /// A start tag at `at`, which holds `<`. Returns the index after `>` and
-    /// the lower-case tag name.
-    fn tag(&mut self, start: usize) -> Result<(usize, String), Rejection> {
-        let source = self.source;
-        let bytes = source.as_bytes();
-        let mut at = start + 1;
-        while at < bytes.len() && !blank(bytes[at]) && !matches!(bytes[at], b'/' | b'>') {
-            at += 1;
-        }
-        if holds_brace(&source[start..at]) {
-            return Err(self.reject("A slot cannot name a tag", start, at));
-        }
-        let name = source[start + 1..at].to_ascii_lowercase();
-        loop {
-            while at < bytes.len() && (blank(bytes[at]) || bytes[at] == b'/') {
-                at += 1;
-            }
-            if at >= bytes.len() {
-                return Err(self.reject("A tag is not closed", start, start + 1));
-            }
-            if bytes[at] == b'>' {
-                return Ok((at + 1, name));
-            }
-            let from = at;
-            // A stray `=` starts a name in HTML.
-            at += 1;
-            while at < bytes.len() && !blank(bytes[at]) && !matches!(bytes[at], b'=' | b'/' | b'>')
-            {
-                at += 1;
-            }
-            if holds_brace(&source[from..at]) {
-                return Err(self.reject("A slot cannot name an attribute", from, at));
-            }
-            if at - from > MAX_ATTRIBUTE {
-                return Err(self.reject("Attribute name is too long", from, at));
-            }
-            let attribute = source[from..at].to_ascii_lowercase();
-            while at < bytes.len() && blank(bytes[at]) {
-                at += 1;
-            }
-            if bytes.get(at) != Some(&b'=') {
-                continue;
-            }
-            at += 1;
-            while at < bytes.len() && blank(bytes[at]) {
-                at += 1;
-            }
-            match bytes.get(at) {
-                Some(&quote @ (b'"' | b'\'')) => {
-                    at += 1;
-                    let value = at;
-                    while at < bytes.len() && bytes[at] != quote {
-                        if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'{') {
-                            at += 2;
-                        } else if opens(source, at) {
-                            let context = self.quoted(&name, &attribute, value, at, quote)?;
-                            at = self.slot(at, context)?;
-                        } else {
-                            at += source[at..].chars().next().map_or(1, char::len_utf8);
-                        }
-                    }
-                    if at >= bytes.len() {
-                        return Err(self.reject("A tag is not closed", start, start + 1));
-                    }
-                    at += 1;
-                }
-                Some(_) if opens(source, at) => at = self.bare(&attribute, from, at)?,
-                Some(_) => {
-                    while at < bytes.len() && !blank(bytes[at]) && bytes[at] != b'>' {
-                        if opens(source, at) {
-                            return Err(self.reject(
-                                "A slot is the whole of an unquoted value",
-                                at,
-                                at + 1,
-                            ));
-                        }
-                        at += source[at..].chars().next().map_or(1, char::len_utf8);
-                    }
-                }
-                None => {}
-            }
-        }
-    }
-
-    /// `attribute={value}`, which starts at `name` and whose brace is at `at`.
-    fn bare(&mut self, attribute: &str, name: usize, at: usize) -> Result<usize, Rejection> {
-        let close = self.close(at)?;
-        let end = close + 1;
-        let tail = &self.source[end..];
-        let ends =
-            tail.starts_with("/>") || tail.bytes().next().is_some_and(|b| blank(b) || b == b'>');
-        let flag = boolean(attribute);
-        if !ends || !(flag || allowed(attribute)) || keyword(&self.source[at + 1..close]).is_some()
-        {
-            return Err(self.reject("Quote an attribute value that holds a slot", at, end));
-        }
-        if !self.foreign.is_empty() {
-            return Err(self.reject("A slot cannot appear inside svg or math", at, end));
-        }
-        self.flush(name);
-        let code = (at + 1, close);
-        let attribute = attribute.to_owned();
-        let piece = if flag {
-            Piece::Bool(attribute, code)
-        } else {
-            Piece::Nullable(attribute, code)
-        };
-        self.push(piece, at, end)?;
-        Ok(end)
-    }
-
-    /// The context of a slot at `at` in the quoted value starting at `value`.
-    fn quoted(
-        &self,
-        tag: &str,
-        attribute: &str,
-        value: usize,
-        at: usize,
-        quote: u8,
-    ) -> Result<Context, Rejection> {
-        if allowed(attribute) {
-            return Ok(Context::Attribute);
-        }
-        let source = self.source;
-        let refused = || {
-            self.reject(
-                "A slot cannot appear in this attribute",
-                at,
-                self.close(at).map_or(at + 1, |c| c + 1),
-            )
-        };
-        if !matches!(
-            (tag, attribute),
-            ("a", "href") | ("img", "src") | ("form", "action")
-        ) {
-            return Err(refused());
-        }
-        if at != value {
-            // Browsers decode references and drop tabs and newlines before
-            // they read a URL, so the literal prefix holds neither.
-            let head = &source[value..source[value..at].find('{').map_or(at, |n| value + n)];
-            let rooted = head.starts_with('/') && !head[1..].starts_with(['/', '\\'])
-                || head.starts_with(['#', '?']);
-            let clean = !head.contains(|c: char| c == '&' || c.is_control());
-            return if clean && (rooted || opens(source, value)) {
-                Ok(Context::Path)
-            } else {
-                Err(refused())
-            };
-        }
-        let after = self.close(at)? + 1;
-        let next = match source[after..].chars().next() {
-            Some(c) if c as u32 == u32::from(quote) || opens(source, after) => String::new(),
-            Some('\\') if source[after + 1..].starts_with('{') => "{".to_owned(),
-            Some(c) => c.to_string(),
-            None => String::new(),
-        };
-        // The literal text after the slot cannot add a scheme or an authority:
-        // the library checks the slot's value alone.
-        let mut i = after;
-        while i < source.len() && source.as_bytes()[i] != quote {
-            if opens(source, i) {
-                i = self.close(i)? + 1;
-                continue;
-            }
-            let c = source[i..].chars().next().unwrap_or(' ');
-            match c {
-                '/' | '?' | '#' => break,
-                _ if c == ':' || c == '&' || c.is_control() => {
-                    return Err(self.reject(
-                        "A URL slot cannot be followed by this character",
-                        at,
-                        i + 1,
-                    ));
-                }
-                _ => i += c.len_utf8(),
-            }
-        }
-        Ok(Context::Url(attribute.to_owned(), next))
-    }
-
-    fn run(&mut self) -> Result<(), Rejection> {
-        let source = self.source;
-        let bytes = source.as_bytes();
-        let mut at = 0;
-        while at < bytes.len() {
-            if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'{') {
-                at += 2;
-            } else if opens(source, at) {
-                at = self.unit(at)?;
-            } else if bytes[at] == b'<' {
-                at = self.markup(at)?;
-            } else {
-                at += source[at..].chars().next().map_or(1, char::len_utf8);
-            }
-        }
-        self.flush(source.len());
-        if let Some(block) = self.blocks.last() {
-            return Err(self.reject("This block has no end", block.at.0, block.at.1));
-        }
-        if !self.foreign.is_empty() {
-            return Err(self.reject("svg or math is not closed", source.len(), source.len()));
-        }
-        let text = source.trim_end_matches(|c: char| c.is_ascii_whitespace());
-        if partial(text) {
-            return Err(self.reject("The view ends inside markup", text.len(), text.len()));
-        }
-        Ok(())
-    }
-}
-
-/// Split and check `source`, which starts at byte `base` of its file. The
-/// outer literal text is trimmed.
-pub(crate) fn check(source: &str, base: usize, params: &[&str]) -> Result<Vec<Piece>, Rejection> {
-    let mut scan = Scan {
-        source,
-        base,
-        names: params.iter().map(|p| (*p).to_owned()).collect(),
-        pieces: vec![],
-        from: 0,
-        count: 0,
-        foreign: vec![],
-        blocks: vec![],
-    };
-    if source.len() > MAX_SOURCE {
-        return Err(scan.reject("The view is too large", 0, 1));
-    }
-    scan.run()?;
-    let space = |c: char| c.is_ascii_whitespace();
-    let mut pieces = scan.pieces;
-    if let Some(Piece::Static(text)) = pieces.first_mut() {
-        *text = text.trim_start_matches(space).to_owned();
-    }
-    // Text before `layout` is blank, so the content starts after it.
-    let layout = pieces
-        .iter()
-        .position(|p| matches!(p, Piece::Block(Directive::Layout, ..)));
-    if let Some(Piece::Static(text)) = layout.and_then(|i| pieces.get_mut(i + 1)) {
-        *text = text.trim_start_matches(space).to_owned();
-    }
-    if let Some(Piece::Static(text)) = pieces.last_mut() {
-        *text = text.trim_end_matches(space).to_owned();
-    }
-    Ok(pieces)
-}
+use crate::syntax::{self, Arg, E, Expr, Markup, S, Stmt};
+use crate::views::{Directive, Piece, Range, Reference, Rejection, Site, check, typed};
 
 /// A view's `{layout …}` call: the module alias, when qualified, and the name.
 pub(crate) struct Layout {
@@ -749,6 +38,7 @@ enum Stop {
     End,
 }
 
+#[inline(never)]
 fn node(kind: E, at: Range) -> Expr {
     Expr {
         kind,
@@ -757,6 +47,43 @@ fn node(kind: E, at: Range) -> Expr {
     }
 }
 
+#[inline(never)]
+fn string(text: &str, at: Range) -> Expr {
+    node(E::Str(text.into()), at)
+}
+
+#[inline(never)]
+fn name(text: &str, at: Range) -> Expr {
+    node(E::Name(text.into()), at)
+}
+
+#[inline(never)]
+fn binary(left: Expr, op: &str, right: Expr) -> Expr {
+    let at = (left.start, left.end);
+    node(E::Binary(Box::new(left), op.into(), Box::new(right)), at)
+}
+
+#[inline(never)]
+fn member(base: Expr, field: &str, at: Range) -> Expr {
+    node(E::Property(Box::new(base), field.into(), false, at.0), at)
+}
+
+#[inline(never)]
+fn entry(entries: &mut Vec<(String, Expr)>, key: &str, value: Expr) {
+    entries.push((key.into(), value));
+}
+
+#[inline(never)]
+pub(crate) fn argument(value: Expr) -> Arg {
+    Arg {
+        label: None,
+        start: value.start,
+        end: value.end,
+        value,
+    }
+}
+
+#[inline(never)]
 fn statement(kind: S, at: Range) -> Stmt {
     Stmt {
         kind,
@@ -765,11 +92,17 @@ fn statement(kind: S, at: Range) -> Stmt {
     }
 }
 
-fn bind(mode: &str, name: String, value: Expr, at: Range) -> Stmt {
+#[inline(never)]
+fn push(body: &mut Vec<Stmt>, kind: S, at: Range) {
+    body.push(statement(kind, at));
+}
+
+#[inline(never)]
+fn bind(mode: &str, name: &str, value: Expr, at: Range) -> Stmt {
     statement(
         S::Bind {
             mode: mode.into(),
-            name,
+            name: name.into(),
             ty: None,
             value,
         },
@@ -777,12 +110,19 @@ fn bind(mode: &str, name: String, value: Expr, at: Range) -> Stmt {
     )
 }
 
+#[inline(never)]
+fn when(test: Expr, body: Vec<Stmt>, at: Range) -> Stmt {
+    statement(S::If(vec![(test, body)], vec![]), at)
+}
+
 /// A scope of its own for temporaries.
-fn scoped(body: Vec<Stmt>, at: Range) -> Stmt {
-    statement(S::If(vec![(node(E::Bool(true), at), body)], vec![]), at)
+#[inline(never)]
+fn scoped(first: Stmt, second: Stmt, at: Range) -> Stmt {
+    when(node(E::Bool(true), at), vec![first, second], at)
 }
 
 /// Append the pending parts in one step.
+#[inline(never)]
 fn append(body: &mut Vec<Stmt>, parts: &mut Vec<Expr>, at: Range) {
     if parts.is_empty() {
         return;
@@ -792,17 +132,20 @@ fn append(body: &mut Vec<Stmt>, parts: &mut Vec<Expr>, at: Range) {
     } else {
         node(E::Interpolate(std::mem::take(parts)), at)
     };
-    body.push(statement(
-        S::Assign {
-            name: OUT.into(),
-            op: "+=".into(),
-            value,
-        },
-        at,
-    ));
+    let kind = S::Assign {
+        name: OUT.into(),
+        op: "+=".into(),
+        value,
+    };
+    push(body, kind, at);
 }
 
 impl Lower<'_> {
+    fn temporary(&mut self) -> String {
+        self.temporaries += 1;
+        format!("#v{}", self.temporaries)
+    }
+
     fn file(&self, at: Range) -> Range {
         (self.base + at.0, self.base + at.1)
     }
@@ -852,50 +195,37 @@ impl Lower<'_> {
                 Piece::Slot(code, context) => {
                     let value = self.expr(code)?;
                     let kind = match context {
-                        Context::Text => Markup::Text,
-                        Context::Rcdata | Context::Attribute => Markup::Attribute,
-                        Context::Url(attribute, next) => Markup::Url(attribute, next),
-                        Context::Path => Markup::Path,
+                        Site::Text => Markup::Text,
+                        Site::Url(attribute, next) => Markup::Url(attribute, next),
+                        Site::Path(_) => Markup::Path,
+                        // `on=` belongs to views kept as source.
+                        Site::Rcdata | Site::Attribute(_) | Site::Handler => Markup::Attribute,
                     };
                     parts.push(self.markup(kind, value));
                 }
-                Piece::Bool(name, code) => {
+                Piece::Bool(flag, code) => {
                     let value = self.expr(code)?;
                     let at = (value.start, value.end);
-                    parts.push(node(
-                        E::Ternary(
-                            Box::new(value),
-                            Box::new(node(E::Str(name), at)),
-                            Box::new(node(E::Str(String::new()), at)),
-                        ),
-                        at,
-                    ));
+                    let (on, off) = (string(&flag, at), string("", at));
+                    let kind = E::Ternary(Box::new(value), Box::new(on), Box::new(off));
+                    parts.push(node(kind, at));
                 }
-                Piece::Nullable(name, code) => {
+                Piece::Nullable(attribute, code) => {
                     append(&mut body, &mut parts, at);
                     let value = self.expr(code)?;
                     let at = (value.start, value.end);
-                    self.temporaries += 1;
-                    let temporary = format!("#v{}", self.temporaries);
-                    let local = node(E::Name(temporary.clone()), at);
+                    let temporary = self.temporary();
+                    let local = name(&temporary, at);
                     let mut filled = vec![
-                        node(E::Str(format!("{name}=\"")), at),
+                        string(&format!("{attribute}=\""), at),
                         self.markup(Markup::Attribute, local.clone()),
-                        node(E::Str("\"".into()), at),
+                        string("\"", at),
                     ];
                     let mut inner = vec![];
                     append(&mut inner, &mut filled, at);
-                    let present = node(
-                        E::Binary(Box::new(local), "!=".into(), Box::new(node(E::Null, at))),
-                        at,
-                    );
-                    body.push(scoped(
-                        vec![
-                            bind("let", temporary, value, at),
-                            statement(S::If(vec![(present, inner)], vec![]), at),
-                        ],
-                        at,
-                    ));
+                    let present = binary(local, "!=", node(E::Null, at));
+                    let first = bind("let", &temporary, value, at);
+                    body.push(scoped(first, when(present, inner, at), at));
                 }
                 Piece::Block(directive, code, span) => {
                     let span = self.file(span);
@@ -949,7 +279,7 @@ impl Lower<'_> {
         match directive {
             Directive::Let => {
                 let (name, value) = self.parse(code, syntax::let_fragment)?;
-                Ok(bind("let", name, value, at))
+                Ok(bind("let", &name, value, at))
             }
             Directive::For => {
                 let mut loops = self.parse(code, syntax::for_fragment)?;
@@ -958,22 +288,14 @@ impl Lower<'_> {
             }
             Directive::Match => {
                 let subject = self.expr(code)?;
-                self.temporaries += 1;
-                let temporary = format!("#v{}", self.temporaries);
+                let temporary = self.temporary();
                 let (_, mut stop) = self.branch(at)?;
                 let mut arms = vec![];
                 let mut otherwise = vec![];
                 while let Stop::Case(code) = stop {
                     let pattern = self.expr(code)?;
                     let span = (pattern.start, pattern.end);
-                    let test = node(
-                        E::Binary(
-                            Box::new(node(E::Name(temporary.clone()), span)),
-                            "==".into(),
-                            Box::new(pattern),
-                        ),
-                        span,
-                    );
+                    let test = binary(name(&temporary, span), "==", pattern);
                     let (body, next) = self.branch(at)?;
                     arms.push((test, body));
                     stop = next;
@@ -981,13 +303,8 @@ impl Lower<'_> {
                 if matches!(stop, Stop::Else) {
                     otherwise = self.branch(at)?.0;
                 }
-                Ok(scoped(
-                    vec![
-                        bind("let", temporary, subject, at),
-                        statement(S::If(arms, otherwise), at),
-                    ],
-                    at,
-                ))
+                let first = bind("let", &temporary, subject, at);
+                Ok(scoped(first, statement(S::If(arms, otherwise), at), at))
             }
             // `if`, the only directive left.
             _ => {
@@ -1021,7 +338,7 @@ pub(crate) fn lower(
     alias: &str,
     at: Range,
 ) -> Result<(Vec<Stmt>, Option<Layout>), Rejection> {
-    let pieces = check(source, base, params)?;
+    let pieces = typed(source, base, params)?;
     let mut padded = " ".repeat(base);
     padded.push_str(source);
     let mut lower = Lower {
@@ -1032,9 +349,9 @@ pub(crate) fn lower(
         temporaries: 0,
         layout: None,
     };
-    let mut body = vec![bind("var", OUT.into(), node(E::Str(String::new()), at), at)];
+    let mut body = vec![bind("var", OUT, string("", at), at)];
     body.extend(lower.branch(at)?.0);
-    let mut result = lower.markup(Markup::Seal, node(E::Name(OUT.into()), at));
+    let mut result = lower.markup(Markup::Seal, name(OUT, at));
     let mut layout = None;
     if let Some((mut call, target)) = lower.layout.take() {
         if let E::Call(_, args) = &mut call.kind {
@@ -1048,6 +365,76 @@ pub(crate) fn lower(
         result = call;
         layout = Some(target);
     }
-    body.push(statement(S::Return(Some(result)), at));
+    push(&mut body, S::Return(Some(result)), at);
     Ok((body, layout))
+}
+
+/// The body of a view kept as source: `alias.declare(source, refs, values)`.
+/// The checker sees the parameters as slots and no handlers, and every
+/// `{book.title}` also becomes a field access with the reference's span, so the
+/// compiler checks the path against the parameter's type. The value is unused
+/// and has no effect.
+pub(crate) fn declared(
+    source: String,
+    base: usize,
+    params: &[&str],
+    alias: &str,
+    at: Range,
+) -> Result<Vec<Stmt>, Rejection> {
+    let refs = check(&source, base, params, &[])?;
+    let mut body = vec![];
+    for r in refs.iter().filter(|r| !r.path.is_empty()) {
+        let mut access = name(&r.name, r.span);
+        for field in &r.path {
+            access = member(access, field, r.span);
+        }
+        push(&mut body, S::Expr(access), r.span);
+    }
+    let mut entries = vec![];
+    for r in &refs {
+        entries.push(reference(r, &source, base, at));
+    }
+    let mut values = vec![];
+    for param in params {
+        entry(&mut values, param, name(param, at));
+    }
+    let args = vec![
+        argument(node(E::Str(source), at)),
+        argument(node(E::List(entries), at)),
+        argument(node(E::Map(values), at)),
+    ];
+    let declare = member(name(alias, at), "declare", at);
+    let call = node(E::Call(Box::new(declare), args), at);
+    push(&mut body, S::Return(Some(call)), at);
+    Ok(body)
+}
+
+/// One reference as the data a library receives.
+#[inline(never)]
+pub(crate) fn reference(r: &Reference, source: &str, base: usize, at: Range) -> Expr {
+    // Characters, like `slice` and `length`, not bytes.
+    let chars = |to: usize| {
+        let to = to - base;
+        let count = source.get(..to).map_or(to, |head| head.chars().count());
+        node(E::Int(count as i64), at)
+    };
+    let (kind, attribute) = match &r.site {
+        Site::Text | Site::Rcdata => ("text", ""),
+        Site::Attribute(name) => ("attribute", name.as_str()),
+        Site::Url(name, _) => ("url", name.as_str()),
+        Site::Path(name) => ("path", name.as_str()),
+        Site::Handler => ("handler", ""),
+    };
+    let mut path = vec![];
+    for field in &r.path {
+        path.push(string(field, at));
+    }
+    let mut map = vec![];
+    entry(&mut map, "name", string(&r.name, at));
+    entry(&mut map, "path", node(E::List(path), at));
+    entry(&mut map, "start", chars(r.span.0));
+    entry(&mut map, "end", chars(r.span.1));
+    entry(&mut map, "kind", string(kind, at));
+    entry(&mut map, "attribute", string(attribute, at));
+    node(E::Map(map), at)
 }

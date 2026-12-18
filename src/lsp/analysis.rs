@@ -1096,7 +1096,7 @@ impl<'a> Analysis<'a> {
             while !text.is_char_boundary(limit) {
                 limit -= 1;
             }
-            let Some(close) = crate::view_html::opens(text, at)
+            let Some(close) = crate::views::opens(text, at)
                 .then(|| syntax::closing_brace(&text[..limit], at + 1))
                 .flatten()
             else {

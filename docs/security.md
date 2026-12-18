@@ -251,9 +251,10 @@ With a [typed view library](language.md#typed-views), `view.Html` is a sealed st
 
 | Guard | Effect |
 | --- | --- |
-| Refused positions | Event, style, `srcdoc`, `meta`, `srcset`, `script src`, `link href`, `svg`/`math`, script and style bodies, tag and attribute names, after `<` |
+| Refused positions | Event, style, `srcdoc`, `meta`, `srcset`, `script src`, `link href`, slots, raw text elements and HTML integration points inside `svg`/`math`, a slot that could finish a `title` or `textarea` end tag, script and style bodies, tag and attribute names, after `<` |
 | Directives | Element text only, so no branch can finish a tag |
 | `unsafeRaw` | `KS_GRANT` when a package calls it |
+| `handleHtml` | Takes `Html` as markup only from the library application code imports as `view`. Another module's sealed `Html` is plain text |
 
 ⚠️ Trusted: the view library's escapers, and every view's literal markup, a dependency's included. Escaping is no defence against a client-side template engine that reads the page's DOM.
 

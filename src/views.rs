@@ -1,55 +1,106 @@
-//! The reference checker for a fenced html view (F14 B). `component Counter`
-//! and a `view Name(...) { … }` declaration both run it, so a typo in
-//! `{count}` or `on={incrment}` is a compile error with a source span and
-//! never silent text.
+//! The one tokenizer for fenced html views. A `view` whose library exports
+//! `sealed type Html with [string]` is compiled to code: the compiler
+//! concatenates the literal text with escaped values ([`typed`]). A
+//! `component` view and a library with `declare` keep the source as data and
+//! get its references ([`check`]). Anything that could move the browser into
+//! another state is refused for both.
 //!
-//! The source stays data: this module reads names and spans and never
-//! changes the markup. The html library escapes each slot for its context.
-//!
-//! | Written | Meaning |
+//! | Rule | Why |
 //! | --- | --- |
-//! | `{name}` or `{name.field}` in text | A slot. The root must be a declared slot |
-//! | `attr="… {name} …"` | A slot in a quoted attribute |
-//! | `on={method}` | A handler reference. The method must be declared |
-//! | `\{` | A literal `{` |
-//! | `<style>` and `<script>` bodies | Never scanned |
-//! | a `{` not followed by a name | A literal `{` |
-//!
-//! Refused: a slot in any attribute outside a short allowlist (`class`, `id`,
-//! `title`, `alt`, `value`, `placeholder`, `name`, `for`, `lang`, `dir`,
-//! `role`, `aria-*`, `data-*`), so URL, style, event, `srcdoc` and meta
-//! sinks never take a slot (`KS_VIEW`); an unquoted slot other than `on=`
-//! (`KS_VIEW`); a handler outside `on=` (`KS_VIEW`); a name nobody declared
-//! (`KS_NAME`); an unclosed `{name` (`KS_VIEW`); an input over 1 MiB or an
-//! attribute name over 64 bytes (`KS_VIEW`).
-//!
-//! The scanner follows the HTML tokenizer where it matters for safety:
-//! whitespace around `=`, quotes that open only right after `=`, `<script/>`
-//! as an open tag, `--!>` as a comment end, and raw text in `<script>` and
-//! `<style>` (and tag-free text in `<textarea>` and `<title>`).
-// The checker is shared by `component` views and `view` declarations, which
-// call it when the html fence child lands. Until then only its tests run it.
-#![cfg_attr(not(test), allow(dead_code))]
+//! | A slot sits in text, `title`/`textarea`, a quoted allowlisted attribute, a URL attribute, or is a whole unquoted boolean or allowlisted attribute (`on=` for a method) | The library knows how to escape there |
+//! | No slot after `<`, `</`, `<!` or a part of `</textarea` | A value or a branch could finish a tag |
+//! | No slot, raw text element or integration point inside `svg` or `math` | Browsers parse them by other rules |
+//! | Directives only in element text | Each branch is checked once |
+//! | A block ends with the `svg`/`math` depth it started with | The same |
+//! | Every tag, comment, raw text element and block is closed | The result is safe to put in another view |
+//! | No braces in tag names, attribute names, end tags or declarations | A slot there is never filled |
 
-/// Where a reference sits.
+use crate::syntax::closing_brace;
+
+pub(crate) const MAX_SOURCE: usize = 1 << 20;
+const MAX_ATTRIBUTE: usize = 64;
+const MAX_REFERENCES: usize = 4096;
+const MAX_PATH: usize = 16;
+const MAX_EXPRESSION: usize = 1024;
+const MAX_NESTING: usize = 32;
+const MAX_FOREIGN: usize = 16;
+
+/// Boxed so that the scanner's many error paths stay small in the binary.
+type Bad = Box<Rejection>;
+
+/// Whether `name`, which holds no space, is one of the words in `list`.
+fn listed(list: &str, name: &str) -> bool {
+    list.split(' ').any(|word| word == name)
+}
+
+/// Attributes that may hold a slot. Anything else can reach a URL, style,
+/// script or navigation sink. Some `data-*` attributes are read as code or as
+/// selectors by libraries on the page (htmx, Knockout, Angular, Alpine,
+/// Stimulus, Turbo, Bootstrap, Vue scoped styles). A page may use others, so a
+/// view author must still not pass untrusted names.
+fn allowed(attribute: &str) -> bool {
+    listed("class id title alt value placeholder name for lang dir role", attribute)
+        || attribute.starts_with("aria-")
+        || attribute.strip_prefix("data-").is_some_and(|data| {
+            !"hx bind ng x- alpine on action controller turbo bs- target toggle dismiss v- vue ember sveltekit script src href url template"
+                .split(' ')
+                .any(|prefix| data.starts_with(prefix))
+        })
+}
+
+fn name_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+fn name_part(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn blank(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+}
+
+/// The end of the `{name.field}` that starts at `at`, or where its `}` was
+/// expected.
+fn reference(source: &str, at: usize) -> Result<usize, usize> {
+    let mut end = at + 1;
+    loop {
+        let tail = &source[end..];
+        end += tail.find(|c: char| !name_part(c)).unwrap_or(tail.len());
+        if source[end..].starts_with('.') && source[end + 1..].starts_with(name_start) {
+            end += 1;
+            continue;
+        }
+        break;
+    }
+    if source[end..].starts_with('}') {
+        Ok(end + 1)
+    } else {
+        Err(end)
+    }
+}
+
+/// Where a slot sits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Site {
     /// Element text.
     Text,
+    /// `title` and `textarea` in a typed view, which escapes them as attributes.
+    Rcdata,
     /// A quoted attribute value, with the attribute name in lower case.
     Attribute(String),
-    /// The first slot of a URL attribute's value (`a href`, `img src`,
-    /// `form action`). The library allows only a safe scheme or a relative
-    /// URL.
-    Url(String),
-    /// Any later slot in such a value, or any slot after a literal path
-    /// prefix such as `/books/`. The library percent-encodes it.
+    /// The first slot of a URL (`a href`, `img src`, `form action`), with the
+    /// attribute and the literal character after the slot (or nothing). The
+    /// library allows only a safe scheme or a relative URL.
+    Url(String, String),
+    /// Any later slot in such a value, or any slot after a literal path prefix
+    /// such as `/books/`. The library percent-encodes it.
     Path(String),
     /// The value of `on=`.
     Handler,
 }
 
-/// One checked `{…}` reference.
+/// One checked `{…}` reference of a view kept as source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Reference {
     /// The root name: a slot, or a handler at `Site::Handler`.
@@ -69,376 +120,522 @@ pub(crate) struct Rejection {
     pub span: (usize, usize),
 }
 
-pub(crate) const MAX_SOURCE: usize = 1 << 20;
-pub(crate) const MAX_ATTRIBUTE: usize = 64;
-pub(crate) const MAX_REFERENCES: usize = 4096;
-const MAX_PATH: usize = 16;
-pub(crate) const FOREIGN: &str = "svg and math hold no raw text or HTML elements";
-pub(crate) const LABEL: &str = "A title or desc in svg holds only plain text";
+/// Byte offsets into the fence, `from..to`.
+pub(crate) type Range = (usize, usize);
 
-/// Attributes that may hold a slot. Anything else can reach a URL, style,
-/// script or navigation sink.
-pub(crate) fn allowed(attribute: &str) -> bool {
-    matches!(
-        attribute,
-        "class"
-            | "id"
-            | "title"
-            | "alt"
-            | "value"
-            | "placeholder"
-            | "name"
-            | "for"
-            | "lang"
-            | "dir"
-            | "role"
-    ) || attribute.starts_with("aria-")
-        || attribute.starts_with("data-") && !script_gadget(attribute)
+/// One part of a checked fence. A `code` range holds the source between the
+/// braces (after the keyword), `at` covers the braces.
+pub(crate) enum Piece {
+    Static(String),
+    Slot(Range, Site),
+    /// `disabled={done}`: the whole attribute.
+    Bool(String, Range),
+    /// `title={note}`: omitted when the value is null.
+    Nullable(String, Range),
+    Block(Directive, Range, Range),
+    Else,
+    End,
 }
 
-/// `data-*` attributes that libraries on the page read as code or as
-/// selectors: htmx, Knockout, Angular, Alpine, Stimulus, Turbo, Bootstrap and
-/// Vue scoped styles. A page may use others, so a view author must still not
-/// pass untrusted names.
-fn script_gadget(attribute: &str) -> bool {
-    [
-        "data-hx",
-        "data-bind",
-        "data-ng",
-        "data-x-",
-        "data-alpine",
-        "data-on",
-        "data-action",
-        "data-controller",
-        "data-turbo",
-        "data-bs-",
-        "data-target",
-        "data-toggle",
-        "data-dismiss",
-        "data-v-",
-        "data-vue",
-        "data-ember",
-        "data-sveltekit",
-        "data-script",
-        "data-src",
-        "data-href",
-        "data-url",
-        "data-template",
-    ]
-    .iter()
-    .any(|prefix| attribute.starts_with(prefix))
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Directive {
+    If,
+    ElseIf,
+    For,
+    Let,
+    Match,
+    Case,
+    Layout,
 }
 
-pub(crate) fn name_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_'
+#[derive(PartialEq)]
+enum Kind {
+    If,
+    For,
+    Match,
 }
 
-pub(crate) fn name_part(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
+struct Block {
+    kind: Kind,
+    foreign: Vec<String>,
+    otherwise: bool,
+    cases: usize,
+    at: Range,
 }
 
-pub(crate) fn blank(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+/// Attributes that are true by being present.
+const BOOLEAN: &str = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected";
+
+/// The text ends part way into markup that a following value or branch could
+/// finish.
+fn partial(text: &str) -> bool {
+    ["<", "</", "<!", "<!-", "<?"]
+        .iter()
+        .any(|end| text.ends_with(end))
 }
 
-/// A reference that starts at `at`, which holds `{`. `Ok(None)` when no name
-/// follows, so the brace is literal.
-#[allow(clippy::type_complexity)]
-fn reference(source: &str, at: usize) -> Result<Option<(usize, Vec<&str>)>, usize> {
-    if !source[at + 1..].chars().next().is_some_and(name_start) {
-        return Ok(None);
-    }
-    let mut end = at + 1;
-    let mut parts = vec![];
-    loop {
-        let tail = &source[end..];
-        let len = tail.find(|c: char| !name_part(c)).unwrap_or(tail.len());
-        parts.push(&tail[..len]);
-        end += len;
-        if source[end..].starts_with('.')
-            && source[end + 1..].chars().next().is_some_and(name_start)
-        {
-            end += 1;
-            continue;
-        }
-        break;
-    }
-    if source[end..].starts_with('}') {
-        Ok(Some((end + 1, parts)))
-    } else {
-        Err(end)
-    }
+fn word(text: &str) -> &str {
+    let end = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
+/// The word a directive opens with, when the brace holds one.
+fn keyword(code: &str) -> Option<&str> {
+    let word = word(code);
+    listed("if else end for match case let layout", word).then_some(word)
+}
+
+/// Whether `{` followed by a name, which opens a slot or directive, is at `at`.
+pub(crate) fn opens(source: &str, at: usize) -> bool {
+    source.as_bytes().get(at) == Some(&b'{')
+        && source[at + 1..].chars().next().is_some_and(name_start)
+}
+
+fn holds_brace(text: &str) -> bool {
+    text.match_indices('{').any(|(i, _)| opens(text, i))
 }
 
 struct Scan<'a> {
     source: &'a str,
     base: usize,
-    slots: &'a [&'a str],
+    /// A typed view takes expressions and directives. Otherwise a slot is a
+    /// name with fields, and `on=` takes one of `handlers`.
+    typed: bool,
     handlers: &'a [&'a str],
-    found: Vec<Reference>,
-    /// Open `<svg>` and `<math>` elements, where the parser's rules differ
-    /// from HTML's, so no reference is allowed. A depth, not a flag: a nested
+    /// Parameters and every `let` and `for` name, which a script or style body
+    /// must not seem to fill.
+    names: Vec<String>,
+    pieces: Vec<Piece>,
+    /// Start of the literal text not yet pushed.
+    from: usize,
+    count: usize,
+    /// Open `<svg>` and `<math>` elements. A depth, not a flag: a nested
     /// element's end tag must not end the outer one.
     foreign: Vec<String>,
+    blocks: Vec<Block>,
 }
 
 impl Scan<'_> {
-    fn reject(
-        &self,
-        code: &'static str,
-        message: &'static str,
-        from: usize,
-        to: usize,
-    ) -> Rejection {
-        Rejection {
-            code,
+    #[inline(never)]
+    fn reject(&self, message: &'static str, from: usize, to: usize) -> Bad {
+        Box::new(Rejection {
+            code: "KS_VIEW",
             message,
-            span: (self.base + from, self.base + to),
+            span: (self.base + from, self.base + to.max(from)),
+        })
+    }
+
+    /// The offset of the `}` closing the brace at `at`.
+    #[inline(never)]
+    fn close(&self, at: usize) -> Result<usize, Bad> {
+        if !self.typed {
+            return match reference(self.source, at) {
+                Ok(end) => Ok(end - 1),
+                Err(end) => Err(self.reject("Expected } to close this reference", at, end)),
+            };
+        }
+        // The limit also bounds the work an unclosed brace can cost.
+        let mut limit = self.source.len().min(at + MAX_EXPRESSION + 2);
+        while !self.source.is_char_boundary(limit) {
+            limit -= 1;
+        }
+        closing_brace(&self.source[..limit], at + 1).ok_or_else(|| {
+            self.reject(
+                "Expected } to close this expression within 1 KiB",
+                at,
+                at + 1,
+            )
+        })
+    }
+
+    /// Literal text up to `to`, with `\{` read as `{`.
+    fn flush(&mut self, to: usize) {
+        if to > self.from {
+            let text = self.source[self.from..to].replace("\\{", "{");
+            self.pieces.push(Piece::Static(text));
+            self.from = to;
         }
     }
 
-    /// Check and record the reference at `at` for `site`. Returns the index
-    /// after it, or `at + 1` for a literal brace.
-    fn take(&mut self, at: usize, site: Site) -> Result<usize, Rejection> {
-        let (end, parts) = match reference(self.source, at) {
-            Ok(Some(found)) => found,
-            Ok(None) => return Ok(at + 1),
-            Err(end) => {
-                return Err(self.reject(
-                    "KS_VIEW",
-                    "Expected } to close this reference",
-                    at,
-                    end.max(at + 1),
-                ));
-            }
+    #[inline(never)]
+    fn push(&mut self, piece: Piece, at: usize, end: usize) -> Result<(), Bad> {
+        self.count += 1;
+        if self.count > MAX_REFERENCES {
+            return Err(self.reject("The view has too many references", at, end));
+        }
+        self.pieces.push(piece);
+        self.from = end;
+        Ok(())
+    }
+
+    /// Check the `{name.field}` at `at` against the declared names.
+    fn name(&self, at: usize, close: usize, site: &Site) -> Result<(), Bad> {
+        let end = close + 1;
+        let mut parts = self.source[at + 1..close].split('.');
+        let root = parts.next().unwrap_or_default();
+        let fields = parts.count();
+        if fields >= MAX_PATH {
+            return Err(self.reject("A reference path is too long", at, end));
+        }
+        let slot = self.names.iter().any(|n| n == root);
+        let handler = self.handlers.contains(&root);
+        let message = match site {
+            Site::Handler if fields == 0 && handler => return Ok(()),
+            Site::Handler if fields > 0 || slot => "on= takes a declared method",
+            Site::Handler => return Err(self.unknown("Unknown method", at, end)),
+            _ if slot => return Ok(()),
+            _ if handler => "A method belongs in on=",
+            _ => return Err(self.unknown("Unknown name", at, end)),
         };
-        // `<{x}` or `</{x}` lets a value open or end a tag.
-        if self.source[..at].ends_with('<') || self.source[..at].ends_with("</") {
-            return Err(self.reject("KS_VIEW", "A reference cannot follow <", at, end));
+        Err(self.reject(message, at, end))
+    }
+
+    fn unknown(&self, message: &'static str, from: usize, to: usize) -> Bad {
+        let mut rejection = self.reject(message, from, to);
+        rejection.code = "KS_NAME";
+        rejection
+    }
+
+    fn slot(&mut self, at: usize, context: Site) -> Result<usize, Bad> {
+        let close = self.close(at)?;
+        let end = close + 1;
+        if self.typed && keyword(&self.source[at + 1..close]).is_some() {
+            return Err(self.reject("A directive belongs in element text", at, end));
+        }
+        if partial(&self.source[..at]) {
+            return Err(self.reject("A slot cannot follow <", at, end));
         }
         if !self.foreign.is_empty() {
-            return Err(self.reject(
-                "KS_VIEW",
-                "A reference cannot appear inside svg or math",
-                at,
-                end,
-            ));
+            return Err(self.reject("A slot cannot appear inside svg or math", at, end));
         }
-        if parts.len() > MAX_PATH {
-            return Err(self.reject("KS_VIEW", "A reference path is too long", at, end));
+        if !self.typed {
+            self.name(at, close, &context)?;
         }
-        let root = parts[0];
-        let is_slot = self.slots.contains(&root);
-        let is_handler = self.handlers.contains(&root);
-        match &site {
-            Site::Handler if parts.len() > 1 || !is_handler => {
-                return Err(if is_slot || parts.len() > 1 {
-                    self.reject("KS_VIEW", "on= takes a declared method", at, end)
-                } else {
-                    self.reject("KS_NAME", "Unknown method", at, end)
-                });
-            }
-            Site::Text | Site::Attribute(_) | Site::Url(_) | Site::Path(_) if !is_slot => {
-                return Err(if is_handler {
-                    self.reject("KS_VIEW", "A method belongs in on=", at, end)
-                } else {
-                    self.reject("KS_NAME", "Unknown name", at, end)
-                });
-            }
-            _ => {}
-        }
-        if self.found.len() >= MAX_REFERENCES {
-            return Err(self.reject("KS_VIEW", "The view has too many references", at, end));
-        }
-        self.found.push(Reference {
-            name: root.to_owned(),
-            path: parts[1..].iter().map(|s| (*s).to_owned()).collect(),
-            span: (self.base + at, self.base + end),
-            site,
-        });
+        self.flush(at);
+        self.push(Piece::Slot((at + 1, close), context), at, end)?;
         Ok(end)
     }
 
-    /// Element text from `at` until a `<` that starts markup. `tags` is false
-    /// in raw text, where only the closing tag ends it.
-    fn text(&mut self, mut at: usize, close: Option<&str>) -> Result<usize, Rejection> {
-        let bytes = self.source.as_bytes();
-        while at < bytes.len() {
-            match bytes[at] {
-                b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
-                b'{' if close.is_none() => at = self.take(at, Site::Text)?,
-                // A script or style body is copied as written. A declared name
-                // there would read like a slot and never be filled.
-                b'{' => {
-                    if let Ok(Some((end, parts))) = reference(self.source, at)
-                        && (self.slots.contains(&parts[0]) || self.handlers.contains(&parts[0]))
-                    {
-                        return Err(self.reject(
-                            "KS_VIEW",
-                            "A script or style body takes no references",
-                            at,
-                            end,
-                        ));
-                    }
-                    at += 1;
-                }
-                b'<' => {
-                    if let Some(name) = close {
-                        if closes(self.source, at, name) {
-                            return Ok(at);
-                        }
-                        at += 1;
-                    } else {
-                        return Ok(at);
-                    }
-                }
-                _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
-            }
+    /// A directive or slot in element text.
+    fn unit(&mut self, at: usize) -> Result<usize, Bad> {
+        let close = self.close(at)?;
+        let end = close + 1;
+        let source = self.source;
+        let inner = &source[at + 1..close];
+        let Some(found) = keyword(inner).filter(|_| self.typed) else {
+            return self.slot(at, Site::Text);
+        };
+        if partial(&source[..at]) {
+            return Err(self.reject("A directive cannot follow <", at, end));
         }
-        Ok(at)
+        let rest = inner[found.len()..].trim();
+        let span = (at, end);
+        let after = (at + 1 + found.len(), close);
+        self.flush(at);
+        let piece = match found {
+            "if" => {
+                self.open(Kind::If, span)?;
+                Piece::Block(Directive::If, after, span)
+            }
+            "for" => {
+                self.open(Kind::For, span)?;
+                let (first, tail) = (word(rest), rest[word(rest).len()..].trim_start());
+                self.names.push(first.to_owned());
+                if let Some(tail) = tail.strip_prefix(',') {
+                    self.names.push(word(tail.trim_start()).to_owned());
+                }
+                Piece::Block(Directive::For, (at + 1, close), span)
+            }
+            "match" => {
+                self.open(Kind::Match, span)?;
+                Piece::Block(Directive::Match, after, span)
+            }
+            "case" => {
+                let Some(index) = self.innermost(Kind::Match) else {
+                    return Err(self.reject("case belongs in match", at, end));
+                };
+                self.balanced(index, span)?;
+                if self.blocks[index].otherwise {
+                    return Err(self.reject("case cannot follow else", at, end));
+                }
+                self.blocks[index].cases += 1;
+                if self.blocks[index].cases == 1 {
+                    // Only blank text sits between `match` and its first case.
+                    let start = self.blocks[index].at.1;
+                    if !source[start..at].trim().is_empty() {
+                        return Err(self.reject("Expected case after match", start, at));
+                    }
+                    if matches!(self.pieces.last(), Some(Piece::Static(_))) {
+                        self.pieces.pop();
+                    }
+                }
+                Piece::Block(Directive::Case, after, span)
+            }
+            "let" => {
+                self.names.push(word(rest).to_owned());
+                Piece::Block(Directive::Let, (at + 1, close), span)
+            }
+            "else" => {
+                let chained = word(rest) == "if";
+                let Some(index) = self.blocks.len().checked_sub(1).filter(|&i| {
+                    let block = &self.blocks[i];
+                    !block.otherwise
+                        && match block.kind {
+                            Kind::If => rest.is_empty() || chained,
+                            Kind::Match => rest.is_empty() && block.cases > 0,
+                            Kind::For => false,
+                        }
+                }) else {
+                    return Err(self.reject("else does not belong here", at, end));
+                };
+                self.balanced(index, span)?;
+                if chained {
+                    let from = at + 1 + inner.find("if").unwrap_or(0) + 2;
+                    Piece::Block(Directive::ElseIf, (from, close), span)
+                } else {
+                    self.blocks[index].otherwise = true;
+                    Piece::Else
+                }
+            }
+            "end" => {
+                if !rest.is_empty() {
+                    return Err(self.reject("end takes nothing", at, end));
+                }
+                let Some(index) = self.blocks.len().checked_sub(1) else {
+                    return Err(self.reject("end closes no block", at, end));
+                };
+                if self.blocks[index].kind == Kind::Match && self.blocks[index].cases == 0 {
+                    return Err(self.reject("match needs a case", at, end));
+                }
+                self.balanced(index, span)?;
+                self.blocks.pop();
+                Piece::End
+            }
+            _ => {
+                if self.count != 0 || !source[..at].trim().is_empty() {
+                    return Err(self.reject("layout opens the view", at, end));
+                }
+                Piece::Block(Directive::Layout, after, span)
+            }
+        };
+        self.push(piece, at, end)?;
+        Ok(end)
     }
 
-    fn run(&mut self) -> Result<(), Rejection> {
-        let bytes = self.source.as_bytes();
-        let mut at = 0;
-        while at < bytes.len() {
-            at = self.text(at, None)?;
-            if at >= bytes.len() {
-                break;
+    fn open(&mut self, kind: Kind, at: Range) -> Result<(), Bad> {
+        if self.blocks.len() >= MAX_NESTING {
+            return Err(self.reject("Blocks nest too deeply", at.0, at.1));
+        }
+        self.blocks.push(Block {
+            kind,
+            foreign: self.foreign.clone(),
+            otherwise: false,
+            cases: 0,
+            at,
+        });
+        Ok(())
+    }
+
+    fn innermost(&self, kind: Kind) -> Option<usize> {
+        let index = self.blocks.len().checked_sub(1)?;
+        (self.blocks[index].kind == kind).then_some(index)
+    }
+
+    fn balanced(&self, block: usize, at: Range) -> Result<(), Bad> {
+        if self.blocks[block].foreign == self.foreign {
+            Ok(())
+        } else {
+            Err(self.reject("A block opens and closes svg and math equally", at.0, at.1))
+        }
+    }
+
+    /// The offset after the `>` of a declaration, bogus comment or end tag,
+    /// none of which fills a slot.
+    fn skip(&self, at: usize) -> Result<usize, Bad> {
+        let rest = &self.source[at..];
+        let Some(n) = rest.find('>') else {
+            return Err(self.reject("This markup is not closed", at, at + 2));
+        };
+        if holds_brace(&rest[..n]) {
+            return Err(self.reject("A slot cannot appear here", at, at + n + 1));
+        }
+        Ok(at + n + 1)
+    }
+
+    fn markup(&mut self, at: usize) -> Result<usize, Bad> {
+        let source = self.source;
+        let rest = &source[at..];
+        if let Some(body) = rest.strip_prefix("<!--") {
+            let len = comment_len(body);
+            let closed = body.starts_with('>')
+                || body.starts_with("->")
+                || body[..len].ends_with("-->")
+                || body[..len].ends_with("--!>");
+            if !closed {
+                return Err(self.reject("A comment is not closed", at, at + 4));
             }
-            // `<` here starts markup, or is a literal `<`.
-            let rest = &self.source[at..];
-            if let Some(body) = rest.strip_prefix("<!--") {
-                at += 4 + comment_len(body);
-            } else if rest.starts_with("<![CDATA[") {
-                return Err(self.reject("KS_VIEW", "A view holds no CDATA section", at, at + 9));
-            } else if rest.starts_with("<!") || rest.starts_with("<?") {
-                at += rest.find('>').map_or(rest.len(), |n| n + 1);
-            } else if rest.starts_with("</")
-                && rest[2..].starts_with(|c: char| c.is_ascii_alphabetic())
-            {
-                // An end tag closes the innermost element only if it names it.
-                // Any other end tag leaves the content foreign, the safe side.
+            return Ok(at + 4 + len);
+        }
+        if rest.starts_with("<![CDATA[") {
+            return Err(self.reject("A view holds no CDATA section", at, at + 9));
+        }
+        if rest.starts_with("<!") || rest.starts_with("<?") {
+            return self.skip(at);
+        }
+        if let Some(tail) = rest.strip_prefix("</") {
+            let next = self.skip(at)?;
+            if tail.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                // A quoted `>` would not end the tag in a browser.
+                if source[at + 2..next - 1].contains(['"', '\'', '<']) {
+                    return Err(self.reject("An end tag holds only its name", at, next));
+                }
                 for name in ["svg", "math"] {
-                    if closes(self.source, at, name)
+                    if closes(source, at, name)
                         && self.foreign.last().is_some_and(|open| open == name)
                     {
                         self.foreign.pop();
                     }
                 }
-                at += rest.find('>').map_or(rest.len(), |n| n + 1);
-            } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
-                let (next, name) = self.tag(at + 1)?;
-                let start = at;
-                at = next;
-                if !self.foreign.is_empty() {
-                    if matches!(name.as_str(), "title" | "desc") {
-                        at = plain_label(self.source, next, &name)
-                            .ok_or_else(|| self.reject("KS_VIEW", LABEL, start, next))?;
-                        continue;
-                    }
-                    if foreign_refused(&name) {
-                        return Err(self.reject("KS_VIEW", FOREIGN, start, next));
-                    }
-                }
-                match name.as_str() {
-                    "svg" | "math" => {
-                        if self.foreign.len() >= MAX_PATH {
-                            return Err(self.reject(
-                                "KS_VIEW",
-                                "svg and math nest too deeply",
-                                at,
-                                next,
-                            ));
-                        }
-                        self.foreign.push(name.clone());
-                    }
-                    "script" | "style" => {
-                        let body = at;
-                        at = self.text(at, Some(&name))?;
-                        // `<!--` changes where the parser thinks a script ends.
-                        if name == "script" && self.source[body..at].contains("<!--") {
-                            return Err(self.reject(
-                                "KS_VIEW",
-                                "A script holds no <!-- comment opener",
-                                body,
-                                at,
-                            ));
-                        }
-                    }
-                    "textarea" | "title" => {
-                        // Slots are text here, but tags are not markup.
-                        at = self.rcdata(at, &name)?;
-                    }
-                    _ => {}
-                }
-            } else {
-                at += 1;
+            }
+            return Ok(next);
+        }
+        if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return Ok(at + 1);
+        }
+        let (next, name) = self.tag(at)?;
+        if !self.foreign.is_empty() {
+            // The one exception, for icons: `title` and `desc` holding literal
+            // text with no markup and no slot.
+            if matches!(name.as_str(), "title" | "desc") {
+                return plain_label(source, next, &name).ok_or_else(|| {
+                    self.reject("A title or desc in svg holds only plain text", at, next)
+                });
+            }
+            // HTML's raw text elements, which a browser parses as markup
+            // here, and the elements whose content it parses as HTML again.
+            if listed(
+                "script style xmp iframe noembed noframes noscript plaintext textarea foreignobject mi mo mn ms mtext annotation-xml",
+                &name,
+            ) {
+                return Err(self.reject(
+                    "svg and math hold no raw text or HTML elements",
+                    at,
+                    next,
+                ));
             }
         }
-        Ok(())
+        match name.as_str() {
+            "svg" | "math" => {
+                if self.foreign.len() >= MAX_FOREIGN {
+                    return Err(self.reject("svg and math nest too deeply", at, next));
+                }
+                self.foreign.push(name);
+                Ok(next)
+            }
+            _ if listed(
+                "script style xmp iframe noembed noframes noscript plaintext",
+                &name,
+            ) =>
+            {
+                self.raw(next, &name)
+            }
+            "textarea" | "title" => self.rcdata(next, &name),
+            _ => Ok(next),
+        }
+    }
+
+    /// A body copied as written, up to `</name`.
+    fn raw(&self, from: usize, name: &str) -> Result<usize, Bad> {
+        let source = self.source;
+        for (at, c) in source[from..].char_indices().map(|(i, c)| (from + i, c)) {
+            if c == '<' && closes(source, at, name) {
+                if name == "script" && source[from..at].contains("<!--") {
+                    return Err(self.reject("A script holds no <!-- comment opener", from, at));
+                }
+                return Ok(at);
+            }
+            if c == '{' && !source[..at].ends_with('\\') {
+                let found = word(&source[at + 1..]);
+                let after = &source[at + 1 + found.len()..];
+                if self.typed && matches!(found, "end" | "else") && after.starts_with('}')
+                    || (self.names.iter().any(|n| n == found) || self.handlers.contains(&found))
+                        && after.starts_with(['}', '.'])
+                {
+                    return Err(self.reject(
+                        "A raw text body takes no slots or directives",
+                        at,
+                        at + found.len() + 2,
+                    ));
+                }
+            }
+        }
+        Err(self.reject("A raw text element is not closed", from, from))
     }
 
     /// Text that holds slots but no markup, up to `</name`.
-    fn rcdata(&mut self, mut at: usize, name: &str) -> Result<usize, Rejection> {
-        let bytes = self.source.as_bytes();
-        while at < bytes.len() {
-            match bytes[at] {
-                b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
-                b'{' => {
-                    if splits_end(self.source, at, name)
-                        && reference(self.source, at).is_ok_and(|r| r.is_some())
-                    {
-                        return Err(self.reject(
-                            "KS_VIEW",
-                            "A slot cannot finish an end tag",
-                            at,
-                            at + 1,
-                        ));
+    fn rcdata(&mut self, mut at: usize, name: &str) -> Result<usize, Bad> {
+        let source = self.source;
+        let end = format!("</{name}");
+        while at < source.len() {
+            match source.as_bytes()[at] {
+                b'\\' if source.as_bytes().get(at + 1) == Some(&b'{') => at += 2,
+                b'{' if opens(source, at) => {
+                    let before = &source.as_bytes()[..at];
+                    let end = end.as_bytes();
+                    if (1..=end.len()).any(|n| {
+                        before.len() >= n
+                            && before[before.len() - n..].eq_ignore_ascii_case(&end[..n])
+                    }) {
+                        return Err(self.reject("A slot cannot finish an end tag", at, at + 1));
                     }
-                    at = self.take(at, Site::Text)?;
+                    at = self.slot(at, Site::Rcdata)?;
                 }
-                b'<' if closes(self.source, at, name) => return Ok(at),
-                _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
+                b'<' if closes(source, at, name) => return Ok(at),
+                _ => at += source[at..].chars().next().map_or(1, char::len_utf8),
             }
         }
-        Ok(at)
+        Err(self.reject("A title or textarea is not closed", at, at))
     }
 
-    /// Read a start tag whose name begins at `at`. Returns the index after
-    /// `>` and the lower-case tag name.
-    fn tag(&mut self, mut at: usize) -> Result<(usize, String), Rejection> {
-        let bytes = self.source.as_bytes();
-        let from = at;
-        while at < bytes.len() && !blank(bytes[at]) && bytes[at] != b'/' && bytes[at] != b'>' {
+    /// A start tag at `at`, which holds `<`. Returns the index after `>` and
+    /// the lower-case tag name.
+    fn tag(&mut self, start: usize) -> Result<(usize, String), Bad> {
+        let source = self.source;
+        let bytes = source.as_bytes();
+        let mut at = start + 1;
+        while at < bytes.len() && !blank(bytes[at]) && !matches!(bytes[at], b'/' | b'>') {
             at += 1;
         }
-        let name = self.source[from..at].to_ascii_lowercase();
+        if holds_brace(&source[start..at]) {
+            return Err(self.reject("A slot cannot name a tag", start, at));
+        }
+        let name = source[start + 1..at].to_ascii_lowercase();
         loop {
             while at < bytes.len() && (blank(bytes[at]) || bytes[at] == b'/') {
                 at += 1;
             }
             if at >= bytes.len() {
-                return Ok((at, name));
+                return Err(self.reject("A tag is not closed", start, start + 1));
             }
             if bytes[at] == b'>' {
                 return Ok((at + 1, name));
             }
-            // An attribute name runs to whitespace, `=`, `/` or `>`.
-            let start = at;
+            let from = at;
+            // A stray `=` starts a name in HTML.
+            at += 1;
             while at < bytes.len() && !blank(bytes[at]) && !matches!(bytes[at], b'=' | b'/' | b'>')
             {
                 at += 1;
             }
-            if at == start {
-                // A stray `=` starts a name in HTML.
-                at += 1;
-                continue;
+            if holds_brace(&source[from..at]) {
+                return Err(self.reject("A slot cannot name an attribute", from, at));
             }
-            if at - start > MAX_ATTRIBUTE {
-                return Err(self.reject("KS_VIEW", "Attribute name is too long", start, at));
+            if at - from > MAX_ATTRIBUTE {
+                return Err(self.reject("Attribute name is too long", from, at));
             }
-            let attribute = self.source[start..at].to_ascii_lowercase();
+            let attribute = source[from..at].to_ascii_lowercase();
             while at < bytes.len() && blank(bytes[at]) {
                 at += 1;
             }
@@ -450,44 +647,35 @@ impl Scan<'_> {
                 at += 1;
             }
             match bytes.get(at) {
-                Some(&q @ (b'"' | b'\'')) => {
+                Some(&quote @ (b'"' | b'\'')) => {
                     at += 1;
                     let value = at;
-                    while at < bytes.len() && bytes[at] != q {
-                        match bytes[at] {
-                            b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
-                            b'{' => {
-                                let site = self.attribute_site(&name, &attribute, value, at, q)?;
-                                at = self.take(at, site)?;
-                            }
-                            _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
+                    while at < bytes.len() && bytes[at] != quote {
+                        if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'{') {
+                            at += 2;
+                        } else if opens(source, at) {
+                            let context = self.quoted(&name, &attribute, value, at, quote)?;
+                            at = self.slot(at, context)?;
+                        } else {
+                            at += source[at..].chars().next().map_or(1, char::len_utf8);
                         }
+                    }
+                    if at >= bytes.len() {
+                        return Err(self.reject("A tag is not closed", start, start + 1));
                     }
                     at += 1;
                 }
+                Some(_) if opens(source, at) => at = self.bare(&attribute, from, at)?,
                 Some(_) => {
-                    // Unquoted: quotes are ordinary characters here.
-                    let value = at;
                     while at < bytes.len() && !blank(bytes[at]) && bytes[at] != b'>' {
-                        if bytes[at] == b'{'
-                            && reference(self.source, at).is_ok_and(|r| r.is_some())
-                        {
-                            if attribute == "on" && at == value {
-                                at = self.take(at, Site::Handler)?;
-                                continue;
-                            }
-                            let end = reference(self.source, at)
-                                .ok()
-                                .flatten()
-                                .map_or(at + 1, |r| r.0);
+                        if opens(source, at) {
                             return Err(self.reject(
-                                "KS_VIEW",
-                                "Quote an attribute value that holds a reference",
+                                "A slot is the whole of an unquoted value",
                                 at,
-                                end,
+                                at + 1,
                             ));
                         }
-                        at += self.source[at..].chars().next().map_or(1, char::len_utf8);
+                        at += source[at..].chars().next().map_or(1, char::len_utf8);
                     }
                 }
                 None => {}
@@ -495,74 +683,201 @@ impl Scan<'_> {
         }
     }
 
-    fn attribute_site(
+    /// `attribute={value}`, which starts at `name` and whose brace is at `at`.
+    fn bare(&mut self, attribute: &str, name: usize, at: usize) -> Result<usize, Bad> {
+        let close = self.close(at)?;
+        let end = close + 1;
+        let tail = &self.source[end..];
+        let ends =
+            tail.starts_with("/>") || tail.bytes().next().is_some_and(|b| blank(b) || b == b'>');
+        let flag = self.typed && listed(BOOLEAN, attribute);
+        let takes = if self.typed {
+            (flag || allowed(attribute)) && keyword(&self.source[at + 1..close]).is_none()
+        } else {
+            attribute == "on"
+        };
+        if !ends || !takes {
+            return Err(self.reject("Quote an attribute value that holds a slot", at, end));
+        }
+        if !self.typed {
+            return self.slot(at, Site::Handler);
+        }
+        if !self.foreign.is_empty() {
+            return Err(self.reject("A slot cannot appear inside svg or math", at, end));
+        }
+        self.flush(name);
+        let code = (at + 1, close);
+        let attribute = attribute.to_owned();
+        let piece = if flag {
+            Piece::Bool(attribute, code)
+        } else {
+            Piece::Nullable(attribute, code)
+        };
+        self.push(piece, at, end)?;
+        Ok(end)
+    }
+
+    /// The context of a slot at `at` in the quoted value starting at `value`.
+    fn quoted(
         &self,
         tag: &str,
         attribute: &str,
         value: usize,
         at: usize,
         quote: u8,
-    ) -> Result<Site, Rejection> {
+    ) -> Result<Site, Bad> {
         if allowed(attribute) {
             return Ok(Site::Attribute(attribute.to_owned()));
         }
-        if matches!(
+        let source = self.source;
+        let refused = || {
+            self.reject(
+                "A slot cannot appear in this attribute",
+                at,
+                self.close(at).map_or(at + 1, |c| c + 1),
+            )
+        };
+        if !matches!(
             (tag, attribute),
             ("a", "href") | ("img", "src") | ("form", "action")
         ) {
-            let head = &self.source[value..];
-            // A slot that opens the value picks the scheme, so the library
-            // checks it. After that, or after a literal prefix that cannot
-            // hold a scheme, a slot is only a path part and is encoded.
-            if at == value {
-                // The literal text after the slot cannot add a scheme: the
-                // library checks the slot's value alone.
-                let (end, _) = reference(self.source, at)
-                    .ok()
-                    .flatten()
-                    .unwrap_or((at + 1, vec![]));
-                let mut i = end;
-                while i < self.source.len() && self.source.as_bytes()[i] != quote {
-                    let b = self.source.as_bytes()[i];
-                    if b == b'{'
-                        && let Ok(Some((next, _))) = reference(self.source, i)
-                    {
-                        i = next;
-                        continue;
-                    }
-                    match b {
-                        b'/' | b'?' | b'#' => break,
-                        b':' => {
-                            return Err(self.reject(
-                                "KS_VIEW",
-                                "A URL slot cannot be followed by a colon",
-                                at,
-                                i + 1,
-                            ));
-                        }
-                        _ => i += 1,
-                    }
-                }
-                return Ok(Site::Url(attribute.to_owned()));
+            return Err(refused());
+        }
+        if at != value {
+            // Browsers decode references and drop tabs and newlines before
+            // they read a URL, so the literal prefix holds neither.
+            let head = &source[value..source[value..at].find('{').map_or(at, |n| value + n)];
+            let rooted = head.starts_with('/') && !head[1..].starts_with(['/', '\\'])
+                || head.starts_with(['#', '?']);
+            let clean = !head.contains(|c: char| c == '&' || c.is_control());
+            return if clean && (rooted || opens(source, value)) {
+                Ok(Site::Path(attribute.to_owned()))
+            } else {
+                Err(refused())
+            };
+        }
+        let after = self.close(at)? + 1;
+        let next = match source[after..].chars().next() {
+            Some(c) if c as u32 == u32::from(quote) || opens(source, after) => String::new(),
+            Some('\\') if source[after + 1..].starts_with('{') => "{".to_owned(),
+            Some(c) => c.to_string(),
+            None => String::new(),
+        };
+        // The literal text after the slot cannot add a scheme or an authority:
+        // the library checks the slot's value alone.
+        let mut i = after;
+        while i < source.len() && source.as_bytes()[i] != quote {
+            if opens(source, i) {
+                i = self.close(i)? + 1;
+                continue;
             }
-            let rooted = head.starts_with('/') && !head[1..].starts_with(['/', '\\']);
-            let opened = reference(self.source, value).is_ok_and(|r| r.is_some());
-            if rooted || head.starts_with(['#', '?']) || opened {
-                return Ok(Site::Path(attribute.to_owned()));
+            let c = source[i..].chars().next().unwrap_or(' ');
+            match c {
+                '/' | '?' | '#' => break,
+                _ if c == ':' || c == '&' || c.is_control() => {
+                    return Err(self.reject(
+                        "A URL slot cannot be followed by this character",
+                        at,
+                        i + 1,
+                    ));
+                }
+                _ => i += c.len_utf8(),
             }
         }
-        let end = self.source[at..].find('}').map_or(at + 1, |n| at + n + 1);
-        Err(self.reject(
-            "KS_VIEW",
-            "A reference cannot appear in this attribute",
-            at,
-            end,
-        ))
+        Ok(Site::Url(attribute.to_owned(), next))
+    }
+
+    fn run(&mut self) -> Result<(), Bad> {
+        let source = self.source;
+        let bytes = source.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'{') {
+                at += 2;
+            } else if opens(source, at) {
+                at = self.unit(at)?;
+            } else if bytes[at] == b'<' {
+                at = self.markup(at)?;
+            } else {
+                at += source[at..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        self.flush(source.len());
+        if let Some(block) = self.blocks.last() {
+            return Err(self.reject("This block has no end", block.at.0, block.at.1));
+        }
+        if !self.foreign.is_empty() {
+            return Err(self.reject("svg or math is not closed", source.len(), source.len()));
+        }
+        let text = source.trim_end_matches(|c: char| c.is_ascii_whitespace());
+        if partial(text) {
+            return Err(self.reject("The view ends inside markup", text.len(), text.len()));
+        }
+        Ok(())
     }
 }
 
+/// Split and check `source`, which starts at byte `base` of its file. The
+/// outer literal text is trimmed.
+fn scan(
+    source: &str,
+    base: usize,
+    typed: bool,
+    params: &[&str],
+    handlers: &[&str],
+) -> Result<Vec<Piece>, Rejection> {
+    let mut scan = Scan {
+        source,
+        base,
+        typed,
+        handlers,
+        names: params.iter().map(|p| (*p).to_owned()).collect(),
+        pieces: vec![],
+        from: 0,
+        count: 0,
+        foreign: vec![],
+        blocks: vec![],
+    };
+    if source.len() > MAX_SOURCE {
+        return Err(*scan.reject("The view is too large", 0, 1));
+    }
+    scan.run().map_err(|rejection| *rejection)?;
+    Ok(scan.pieces)
+}
+
+/// Split and check a typed view's `source`, which starts at byte `base` of its
+/// file. The outer literal text is trimmed.
+pub(crate) fn typed(source: &str, base: usize, params: &[&str]) -> Result<Vec<Piece>, Rejection> {
+    let mut pieces = scan(source, base, true, params, &[])?;
+    let space = |c: char| c.is_ascii_whitespace();
+    if let Some(Piece::Static(text)) = pieces.first_mut() {
+        *text = text.trim_start_matches(space).to_owned();
+    }
+    // Text before `layout` is blank, so the content starts after it.
+    let layout = pieces
+        .iter()
+        .position(|p| matches!(p, Piece::Block(Directive::Layout, ..)));
+    if let Some(Piece::Static(text)) = layout.and_then(|i| pieces.get_mut(i + 1)) {
+        *text = text.trim_start_matches(space).to_owned();
+    }
+    if let Some(Piece::Static(text)) = pieces.last_mut() {
+        *text = text.trim_end_matches(space).to_owned();
+    }
+    Ok(pieces)
+}
+
+/// Where the `</name` that ends literal text with no markup or slot starts.
+fn plain_label(source: &str, from: usize, name: &str) -> Option<usize> {
+    let end = from + source[from..].find('<')?;
+    let text = &source[from..end];
+    let literal = !text
+        .match_indices('{')
+        .any(|(at, _)| !text[..at].ends_with('\\') && opens(text, at));
+    (literal && closes(source, end, name)).then_some(end)
+}
+
 /// Whether `</name` (any case) followed by a tag end starts at `at`.
-pub(crate) fn closes(source: &str, at: usize, name: &str) -> bool {
+fn closes(source: &str, at: usize, name: &str) -> bool {
     let tail = source.as_bytes();
     let n = name.len();
     tail.get(at..at + 2 + n).is_some_and(|w| {
@@ -572,55 +887,9 @@ pub(crate) fn closes(source: &str, at: usize, name: &str) -> bool {
         .is_none_or(|b| blank(*b) || matches!(b, b'>' | b'/'))
 }
 
-/// Whether the text before `at` ends in part of `</name`, which a value that is
-/// empty or continues the name would finish.
-pub(crate) fn splits_end(source: &str, at: usize, name: &str) -> bool {
-    let before = &source.as_bytes()[..at];
-    let end = format!("</{name}");
-    (1..=end.len()).any(|n| {
-        before.len() >= n && before[before.len() - n..].eq_ignore_ascii_case(&end.as_bytes()[..n])
-    })
-}
-
-/// Start tags refused inside svg and math: HTML's raw text elements, which a
-/// browser parses as markup there, and the elements whose content it parses as
-/// HTML again.
-pub(crate) fn foreign_refused(name: &str) -> bool {
-    matches!(
-        name,
-        "script"
-            | "style"
-            | "xmp"
-            | "iframe"
-            | "noembed"
-            | "noframes"
-            | "noscript"
-            | "plaintext"
-            | "textarea"
-            | "foreignobject"
-            | "mi"
-            | "mo"
-            | "mn"
-            | "ms"
-            | "mtext"
-            | "annotation-xml"
-    )
-}
-
-/// The one exception, for icons: `title` and `desc` holding literal text with
-/// no markup and no reference. Returns where their end tag starts.
-pub(crate) fn plain_label(source: &str, from: usize, name: &str) -> Option<usize> {
-    let end = from + source[from..].find('<')?;
-    let text = &source[from..end];
-    let literal = !text
-        .match_indices('{')
-        .any(|(at, _)| !text[..at].ends_with('\\') && text[at + 1..].starts_with(name_start));
-    (literal && closes(source, end, name)).then_some(end)
-}
-
 /// Length of a comment body after `<!--`, including its end. HTML ends it at
 /// `-->` or `--!>`, and `<!-->` and `<!--->` close at once.
-pub(crate) fn comment_len(body: &str) -> usize {
+fn comment_len(body: &str) -> usize {
     if body.starts_with('>') {
         return 1;
     }
@@ -653,23 +922,25 @@ pub(crate) fn check(
     slots: &[&str],
     handlers: &[&str],
 ) -> Result<Vec<Reference>, Rejection> {
-    if source.len() > MAX_SOURCE {
-        return Err(Rejection {
-            code: "KS_VIEW",
-            message: "The view is too large",
-            span: (base, base + source.len().min(1)),
+    let mut found = vec![];
+    for piece in scan(source, base, false, slots, handlers)? {
+        let Piece::Slot((from, to), site) = piece else {
+            continue;
+        };
+        let mut parts = source[from..to].split('.');
+        found.push(Reference {
+            name: parts.next().unwrap_or_default().to_owned(),
+            path: parts.map(str::to_owned).collect(),
+            span: (base + from - 1, base + to + 1),
+            // A view kept as source has one kind of text.
+            site: if site == Site::Rcdata {
+                Site::Text
+            } else {
+                site
+            },
         });
     }
-    let mut scan = Scan {
-        source,
-        base,
-        slots,
-        handlers,
-        found: vec![],
-        foreign: vec![],
-    };
-    scan.run()?;
-    Ok(scan.found)
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -750,17 +1021,17 @@ mod tests {
     fn a_url_slot_is_a_url_first_and_a_path_part_after_a_literal_root() {
         let sites =
             |source: &str| -> Vec<Site> { ok(source).into_iter().map(|r| r.site).collect() };
-        let url = |a: &str| Site::Url(a.into());
+        let url = |a: &str, next: &str| Site::Url(a.into(), next.into());
         let path = |a: &str| Site::Path(a.into());
-        assert_eq!(sites("<a href=\"{label}\">x</a>"), [url("href")]);
+        assert_eq!(sites("<a href=\"{label}\">x</a>"), [url("href", "")]);
         assert_eq!(
             sites("<a href=\"{label}/{count}\">x</a>"),
-            [url("href"), path("href")]
+            [url("href", "/"), path("href")]
         );
         assert_eq!(sites("<a href=\"/b/{label}\">x</a>"), [path("href")]);
         assert_eq!(sites("<a href='#{label}'>x</a>"), [path("href")]);
         assert_eq!(sites("<a href=\"?q={label}\">x</a>"), [path("href")]);
-        assert_eq!(sites("<img src=\"{label}\">"), [url("src")]);
+        assert_eq!(sites("<img src=\"{label}\">"), [url("src", "")]);
         assert_eq!(
             sites("<form action=\"/go/{label}\"></form>"),
             [path("action")]
@@ -945,7 +1216,10 @@ mod review {
             "<A HREF=\"{x}\">",
         ] {
             let found = check(source, 0, SLOTS, &["go"]).unwrap();
-            assert_eq!(found[0].site, Site::Url("href".into()), "{source}");
+            assert!(
+                matches!(&found[0].site, Site::Url(a, _) if a == "href"),
+                "{source}"
+            );
         }
     }
 
