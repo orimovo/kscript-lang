@@ -530,6 +530,13 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
         # The default refuses a catalogue other than the pinned one.
         self.pinned = "0" * 64
         self.bootstrap(ok=False, error="catalogue does not match")
+        # Nor may the pinned digest satisfy the check from another file's line.
+        manifest = self.home / "libraries/SHA256SUMS"
+        listed = manifest.read_bytes()
+        for decoy in ("kscript-libraries-v1xjson", "kscript-libraries-v1.json.bak"):
+            manifest.write_bytes(listed + f"{self.pinned}  {decoy}\n".encode())
+            self.bootstrap(ok=False, error="catalogue does not match")
+        manifest.write_bytes(listed)
         self.pinned = None
 
         tag = "catalog/1234567.2"

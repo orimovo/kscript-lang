@@ -183,7 +183,7 @@ try {
         Remove-Item -LiteralPath (Join-Path $temp 'SHA256SUMS')
         Get-KScriptAsset SHA256SUMS 65536
         Get-VerifiedAsset kscript-libraries-v1.json 4194304
-        if (-not $LibrariesTag -and -not (Select-String -LiteralPath (Join-Path $temp 'SHA256SUMS') -CaseSensitive -SimpleMatch -Pattern "$pinnedSha256  kscript-libraries-v1.json" -Quiet)) {
+        if (-not $LibrariesTag -and -not (@(Get-Content -LiteralPath (Join-Path $temp 'SHA256SUMS')) -ccontains "$pinnedSha256  kscript-libraries-v1.json")) {
             throw "The library catalogue does not match $pinnedTag"
         }
         Get-VerifiedAsset kscript-ide.vsix 131072

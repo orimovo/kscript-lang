@@ -104,7 +104,8 @@ install_kscript() (
         base="$libraries/download/${tag:-$pinned_tag}"
         download SHA256SUMS 65536
         verified kscript-libraries-v1.json 4194304
-        [ -n "$tag" ] || grep -q "^$pinned_sha256  kscript-libraries-v1.json\$" "$temp/SHA256SUMS" ||
+        # verified leaves the digest it checked the file against in $expected.
+        [ -n "$tag" ] || [ "$expected" = "$pinned_sha256" ] ||
             fail "The library catalogue does not match $pinned_tag"
         verified kscript-ide.vsix 131072
         # A signed catalogue lists its index and signature. The CLI verifies them.
