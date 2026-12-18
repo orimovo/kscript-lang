@@ -106,10 +106,10 @@
       },
       "manifest": {
         "name": "kscript/markdown",
-        "sha256": "e06dae70c247f9927bf8e5e65f33e58c9826acd1dbf1156028a9bdbdd542f298",
-        "version": "0.1.0-rc.3"
+        "sha256": "30fd9e559a5ce9ee80b322a35a63b342b47626908f0a4ba8e7b5bed31f48a89b",
+        "version": "0.1.0-rc.4"
       },
-      "sha256": "608ebed4689a752dd135cae8a94da0925f4c208e01cb56d50793a22ccf74618b"
+      "sha256": "202e658b4982d4f07a0634b02a094178c8f25a0e447a1bcfda1a3189984c4271"
     },
     "main.kscript": {
       "imports": {
