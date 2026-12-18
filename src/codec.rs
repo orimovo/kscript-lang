@@ -8,6 +8,8 @@ use crate::{
 use std::collections::BTreeMap;
 
 const MAX_DEPTH: usize = 64;
+// Below the runtime's depth cap, so a script can still wrap what it parsed.
+const PARSE_DEPTH: usize = 48;
 // Bounds memory: a small body can otherwise hold hundreds of thousands of values.
 const MAX_NODES: usize = 100_000;
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -321,7 +323,7 @@ impl Parser<'_> {
         self.space();
         Some(match self.peek()? {
             b'"' => Val::Str(self.string()?.into()),
-            b'[' if depth < MAX_DEPTH => {
+            b'[' if depth < PARSE_DEPTH => {
                 self.at += 1;
                 let mut items = Vec::new();
                 self.space();
@@ -334,7 +336,7 @@ impl Parser<'_> {
                 }
                 Val::List(Shared::new(items))
             }
-            b'{' if depth < MAX_DEPTH => {
+            b'{' if depth < PARSE_DEPTH => {
                 self.at += 1;
                 let mut items = BTreeMap::new();
                 self.space();
