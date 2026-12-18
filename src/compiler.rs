@@ -2011,6 +2011,64 @@ impl Compiler<'_, '_> {
             ..Loop::default()
         });
     }
+    /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`.
+    fn assign_path(&mut self, b: &Binding, path: &[Expr], op: &str, value: &Expr) -> Result<()> {
+        // Declared shapes keep their invariants by being rebuilt, never patched.
+        let mut kind = b.kind.clone();
+        // A union names no single item type: `int | list<string>` is not a list
+        // of `int | list`, so no index write can be checked against it.
+        let mut typed = b.model.is_none() && !b.kind.contains('|');
+        for _ in path {
+            kind = match kind.strip_suffix("[]") {
+                Some(item) => item.into(),
+                None if matches!(kind.as_str(), "any" | "list" | "map") => "any".into(),
+                None => {
+                    typed = false;
+                    break;
+                }
+            };
+        }
+        if !typed {
+            return Err(err(
+                "KS_TYPE",
+                self.at,
+                "Assign into a plain list or map, or rebuild the value",
+            ));
+        }
+        let mut temps = vec![];
+        for key in path {
+            self.expr(key)?;
+            if op != "=" {
+                // Evaluate each key once, for both the read and the write.
+                let slot = self.slot()?;
+                self.emit(Op::Store(slot));
+                temps.push(slot);
+            }
+        }
+        for &slot in &temps {
+            self.emit(Op::Load(slot));
+        }
+        let actual = if op == "=" {
+            if kind == "any" {
+                self.expr(value)?
+            } else {
+                self.expr_for(value, &kind)?
+            }
+        } else {
+            self.emit(Op::Load(b.slot));
+            for &slot in &temps {
+                self.emit(Op::Load(slot));
+                self.emit(Op::Index);
+            }
+            let rhs = self.expr(value)?;
+            self.binary(&kind, op.trim_end_matches('='), &rhs)?
+        };
+        if kind != "any" {
+            self.cast(&actual, &kind, (op == "=").then_some(value))?;
+        }
+        self.emit(Op::SetPath(b.slot, path.len()));
+        Ok(())
+    }
     fn statements(&mut self, body: &[Stmt]) -> Result<()> {
         for stmt in body {
             self.at = (stmt.start, stmt.end);
@@ -2100,7 +2158,12 @@ impl Compiler<'_, '_> {
                     }
                     self.emit(Op::Store(slot));
                 }
-                S::Assign { name, op, value } => {
+                S::Assign {
+                    name,
+                    path,
+                    op,
+                    value,
+                } => {
                     let b = self.find(name)?;
                     if !b.mutable {
                         return Err(err(
@@ -2108,6 +2171,10 @@ impl Compiler<'_, '_> {
                             self.at,
                             "Use var for a mutable binding",
                         ));
+                    }
+                    if !path.is_empty() {
+                        self.assign_path(&b, path, op, value)?;
+                        continue;
                     }
                     let actual = if op == "=" {
                         self.expr_for(value, &b.kind)?

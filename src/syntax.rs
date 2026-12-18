@@ -29,6 +29,8 @@ pub enum S {
     },
     Assign {
         name: String,
+        /// Index and field keys under `name`, outermost first.
+        path: Vec<Expr>,
         op: String,
         value: Expr,
     },
@@ -1490,6 +1492,7 @@ impl<'a> Parser<'a> {
             {
                 S::Assign {
                     name: self.name()?,
+                    path: vec![],
                     op: self.bump().text.into(),
                     value: self.expr(0)?,
                 }
@@ -1508,7 +1511,20 @@ impl<'a> Parser<'a> {
                     S::Fn(self.named_builder()?)
                 }
             }
-            _ => S::Expr(self.expr(0)?),
+            _ => {
+                let target = self.expr(0)?;
+                if matches!(self.text(), "=" | "+=" | "-=" | "*=" | "/=" | "%=") {
+                    let (name, path) = self.path(target)?;
+                    S::Assign {
+                        name,
+                        path,
+                        op: self.bump().text.into(),
+                        value: self.expr(0)?,
+                    }
+                } else {
+                    S::Expr(target)
+                }
+            }
         };
         self.depth -= 1;
         Ok(Stmt {
@@ -1516,6 +1532,31 @@ impl<'a> Parser<'a> {
             start,
             end: self.end(),
         })
+    }
+    /// Splits `xs[i].name` into its binding and keys.
+    fn path(&mut self, mut target: Expr) -> Result<(String, Vec<Expr>)> {
+        let mut path = vec![];
+        loop {
+            target = match target.kind {
+                E::Index(base, key) => {
+                    path.push(*key);
+                    *base
+                }
+                E::Property(base, name, false, _) => {
+                    path.push(Expr {
+                        kind: E::Str(name),
+                        start: target.start,
+                        end: target.end,
+                    });
+                    *base
+                }
+                E::Name(name) if !path.is_empty() => {
+                    path.reverse();
+                    return Ok((name, path));
+                }
+                _ => return Err(self.peek().error("Cannot assign to this expression")),
+            };
+        }
     }
     fn refinement(&mut self, export: bool) -> Result<Refinement> {
         if self.text() == "enum" {

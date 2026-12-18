@@ -336,8 +336,11 @@ fn site_at<'a>(
                         .iter()
                         .find_map(|(test, _)| enclosing_call(test, at)),
                     S::For(l) => enclosing_call(&l.items, at),
+                    S::Assign { path, value, .. } => path
+                        .iter()
+                        .chain([value])
+                        .find_map(|e| enclosing_call(e, at)),
                     S::Bind { value, .. }
-                    | S::Assign { value, .. }
                     | S::While(value, _)
                     | S::Expr(value)
                     | S::Echo(value)

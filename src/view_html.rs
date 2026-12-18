@@ -134,6 +134,7 @@ fn append(body: &mut Vec<Stmt>, parts: &mut Vec<Expr>, at: Range) {
     };
     let kind = S::Assign {
         name: OUT.into(),
+        path: Vec::new(),
         op: "+=".into(),
         value,
     };
