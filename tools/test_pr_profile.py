@@ -19,7 +19,8 @@ class ProfileTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.out = Path(temp.name)
+        # Resolve: the profiler resolves binary paths, and macOS temp dirs are symlinks.
+        self.out = Path(temp.name).resolve()
         self.job = self.out / "job.md"
         self.base = self.out / "base"
         self.candidate = self.out / "candidate"

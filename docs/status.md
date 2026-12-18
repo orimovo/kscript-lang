@@ -43,9 +43,11 @@ With rustup installed, the repository pins Rust 1.91.1. Run the same checks as C
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked
-# For service tests, point to a verified catalogue from a developer install.
-export KSCRIPT_CATALOG="$HOME/.kscript/bin/kscript-libraries-v1.json"
-cargo test --locked --features host,lsp,mcp,fmt,debug,ide --bin kscript --test catalogue --test commands --test connect --test process --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test cli
+# Service tests need the catalogue named by catalogue.json. An older developer
+# install fails them.
+python3 -B tools/catalogue.py fetch --output target
+export KSCRIPT_CATALOG="$PWD/target/kscript-libraries-v1.json"
+cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
 cargo test --locked --features fmt --test formatter
 cargo run --locked -- check examples/copy.kscript --json
 cargo run --locked -- explain examples/copy.kscript

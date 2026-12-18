@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · Main health.** Fixed: a standalone native build of a composed interface emitted invalid Rust (`KS_BUILD`) when host features were on without `fast-build`; CI now runs every test target with the full feature set instead of a list of files, which had left feature-gated files such as `bootstrap_folders` and `view_decl` unrun, and `tools/check.py` keeps it that way; the service timeout test no longer races child startup; the Cachegrind gate test passes on macOS. Checked on macOS only.
+
 **18 December · JSON and base64url built-ins (experiment, unreleased, `host` builds).** `parseJson`, `toJson`, `toBase64Url` and `fromBase64Url` live in [src/codec.rs](src/codec.rs), std only so standalone programs compile it, and only programs that call them carry it. The production CLI keeps the signatures and returns `KS_METHOD`. Check: `cargo test --features host --test codec`. Not done: independent review, JSON request bodies in `kscript/routes`, a parse benchmark.
 
 **18 December · `:name*` route parameters (unreleased).** A handler or guard parameter `rest` matches a `:rest*` segment, including in the `url()` compile check. In `host` builds `*` before the end of a literal path, or on a group prefix, is `KS_ROUTE_PARAM`. Matching lives in `kscript/routes` (not yet released). Check: `cargo test --all-features --test guarded_params --test named_routes`. Not checked: Linux, Windows.
@@ -65,7 +67,7 @@ Current state first, then dated entries from the last few days. Older entries li
 | Migration from C# | Parity map and gates | [status](docs/status.md) |
 | Performance | Latest results, budgets, history | [performance](docs/performance.md) |
 
-Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/status.md). Known failures on a clean main: three `tests/commands.rs` tests with a stale local catalogue, `test_pr_profile` on macOS.
+Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/status.md). No known failures with the catalogue named by `catalogue.json`. A stale installed catalogue or an old sibling kscript-libraries checkout fails catalogue and home-sample tests.
 
 ## Recent changes
 
