@@ -22,7 +22,11 @@ mod docs_guide;
 // The production CLI leaves JSON and base64url out to stay inside its size budget.
 #[cfg(not(feature = "host"))]
 mod codec {
-    pub fn method(_: &crate::values::Val, _: &str, _: usize) -> Result<crate::values::Val, String> {
+    pub fn method(
+        _: &crate::values::Val,
+        _: &str,
+        _: &[crate::values::Val],
+    ) -> Result<crate::values::Val, String> {
         Err("KS_METHOD".into())
     }
 }
