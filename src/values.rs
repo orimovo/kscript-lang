@@ -191,15 +191,6 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("money", "toString", 0, "string"),
     ("duration", "toString", 0, "string"),
     ("filePath", "toString", 0, "string"),
-    ("string", "parseJson", 0, "any"),
-    ("string", "toBase64Url", 0, "string"),
-    ("string", "fromBase64Url", 0, "string?"),
-    ("string", "toJson", 0, "string"),
-    ("int", "toJson", 0, "string"),
-    ("float", "toJson", 0, "string"),
-    ("bool", "toJson", 0, "string"),
-    ("list", "toJson", 0, "string"),
-    ("map", "toJson", 0, "string"),
 ];
 
 // Index the signature catalogue at compile time. A collision costs another
@@ -1254,12 +1245,10 @@ impl Val {
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
         if !accepts_method(self.ty(), name, args.len()) {
-            return Err("KS_METHOD".into());
+            // JSON and base64url stay outside this table and the production CLI.
+            return crate::codec::method(&self, name, args.len());
         }
         match (self, name, args) {
-            (v, "parseJson" | "toJson" | "toBase64Url" | "fromBase64Url", _) => {
-                crate::codec::method(&v, name)
-            }
             (Uuid(s), "toString", _) => Ok(Str(s)),
             (v, "toString", _) => Ok(Str(v.checked_text()?.into())),
             (Int(n), "abs", _) => Ok(Int(n.checked_abs().ok_or(OVERFLOW)?)),

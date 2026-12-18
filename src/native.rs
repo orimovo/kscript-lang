@@ -143,7 +143,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
-    let codec = r#"pub fn method(_: &crate::values::Val, _: &str) -> Result<crate::values::Val, String> {
+    let codec = r#"pub fn method(_: &crate::values::Val, _: &str, _: usize) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
             }"#;
     // JSON and base64url ship only with programs that call them.

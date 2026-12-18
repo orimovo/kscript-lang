@@ -7,9 +7,37 @@ use crate::{
 use std::collections::BTreeMap;
 
 const MAX_DEPTH: usize = 64;
+// Bounds memory: a small body can otherwise hold hundreds of thousands of values.
+const MAX_NODES: usize = 100_000;
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-pub fn method(value: &Val, name: &str) -> Result<Val, String> {
+pub const METHODS: &[(&str, &str, usize, &str)] = &[
+    ("string", "parseJson", 0, "any"),
+    ("string", "toBase64Url", 0, "string"),
+    ("string", "fromBase64Url", 0, "string?"),
+    ("string", "toJson", 0, "string"),
+    ("int", "toJson", 0, "string"),
+    ("float", "toJson", 0, "string"),
+    ("bool", "toJson", 0, "string"),
+    ("list", "toJson", 0, "string"),
+    ("map", "toJson", 0, "string"),
+    ("null", "toJson", 0, "string"),
+    ("money", "toJson", 0, "string"),
+    ("duration", "toJson", 0, "string"),
+    ("email", "toJson", 0, "string"),
+    ("handle", "toJson", 0, "string"),
+    ("uuid", "toJson", 0, "string"),
+    ("filePath", "toJson", 0, "string"),
+];
+
+/// Reached for any method the runtime's own table does not have.
+pub fn method(value: &Val, name: &str, arity: usize) -> Result<Val, String> {
+    if !METHODS
+        .iter()
+        .any(|&(kind, n, count, _)| n == name && count == arity && kind == value.ty())
+    {
+        return Err("KS_METHOD".into());
+    }
     match (name, value) {
         ("toJson", _) => {
             let mut out = String::new();
@@ -23,7 +51,7 @@ pub fn method(value: &Val, name: &str) -> Result<Val, String> {
         ("fromBase64Url", Val::Str(s)) => Ok(from_base64(s.as_bytes())
             .and_then(|b| String::from_utf8(b).ok())
             .map_or(Val::Null, |s| Val::Str(s.into()))),
-        _ => Err("KS_ARGUMENT".into()),
+        _ => Err("KS_METHOD".into()),
     }
 }
 
@@ -126,15 +154,22 @@ fn parse(text: &str) -> Option<Val> {
     if text.len() > MAX_BYTES {
         return None;
     }
-    let mut parser = Parser { text, at: 0 };
+    let mut parser = Parser {
+        text,
+        at: 0,
+        nodes: 0,
+    };
     let value = parser.value(0)?;
     parser.space();
-    (parser.at == text.len()).then_some(value)
+    // The runtime's aggregate size cap is fatal later, so apply it here where
+    // the failure is still catchable.
+    (parser.at == text.len() && value.check_text_limits().is_ok()).then_some(value)
 }
 
 struct Parser<'a> {
     text: &'a str,
     at: usize,
+    nodes: usize,
 }
 
 impl Parser<'_> {
@@ -155,13 +190,14 @@ impl Parser<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Option<Val> {
-        if depth > MAX_DEPTH {
+        self.nodes += 1;
+        if self.nodes > MAX_NODES {
             return None;
         }
         self.space();
         Some(match self.peek()? {
             b'"' => Val::Str(self.string()?.into()),
-            b'[' => {
+            b'[' if depth < MAX_DEPTH => {
                 self.at += 1;
                 let mut items = Vec::new();
                 self.space();
@@ -174,7 +210,7 @@ impl Parser<'_> {
                 }
                 Val::List(Shared::new(items))
             }
-            b'{' => {
+            b'{' if depth < MAX_DEPTH => {
                 self.at += 1;
                 let mut items = BTreeMap::new();
                 self.space();
