@@ -154,7 +154,7 @@ impl Lower<'_> {
     fn invalid(&self, at: Range) -> Rejection {
         Rejection {
             code: "KS_VIEW",
-            message: "Expected a KScript expression or directive",
+            message: "Expected a KScript expression".into(),
             span: at,
         }
     }
@@ -165,7 +165,13 @@ impl Lower<'_> {
         with: impl Fn(&str, usize) -> Result<T, serde_json::Value>,
     ) -> Result<T, Rejection> {
         let code = self.file(code);
-        with(&self.source[..code.1], code.0).map_err(|_| self.invalid(code))
+        with(&self.source[..code.1], code.0).map_err(|error| {
+            let mut rejection = self.invalid(code);
+            if let Some(message) = error["message"].as_str() {
+                rejection.message = message.to_owned().into();
+            }
+            rejection
+        })
     }
 
     fn expr(&self, code: Range) -> Result<Expr, Rejection> {

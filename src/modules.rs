@@ -2892,7 +2892,11 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                     at,
                     rejection.span,
                     rejection.code,
-                    rejection.message,
+                    // A component view parses no expression, so this is fixed text.
+                    match rejection.message {
+                        std::borrow::Cow::Borrowed(message) => message,
+                        std::borrow::Cow::Owned(_) => "Invalid component view",
+                    },
                 )));
             }
         }
@@ -2972,7 +2976,7 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
         }
         if let Some((at, rejection)) = refused {
             return Err(at_span(
-                error(rejection.code, rejection.message),
+                error(rejection.code, &rejection.message),
                 module.statement_file(at),
                 Some(rejection.span),
             ));
@@ -3108,10 +3112,10 @@ fn lower_view_declaration(
     };
     let name = args.first().and_then(Arg::implicit_name)?;
     let (start, end) = (scope.start, scope.end);
-    let reject = |code, message, span| {
+    let reject = |code, message: &'static str, span| {
         Some(Err(Rejection {
             code,
-            message,
+            message: message.into(),
             span,
         }))
     };
@@ -3238,7 +3242,7 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
     if let Some(second) = children.iter().skip(at + 1).find(|c| c.name == "#html") {
         return Err(crate::views::Rejection {
             code: "KS_VIEW",
-            message: "A component has one html view",
+            message: "A component has one html view".into(),
             span: (second.start, second.end),
         });
     }

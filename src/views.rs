@@ -120,7 +120,8 @@ pub(crate) struct Reference {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Rejection {
     pub code: &'static str,
-    pub message: &'static str,
+    /// Fixed text, or what the KScript parser said about an expression.
+    pub message: std::borrow::Cow<'static, str>,
     pub span: (usize, usize),
 }
 
@@ -248,7 +249,7 @@ impl Scan<'_> {
     fn reject(&self, message: &'static str, from: usize, to: usize) -> Bad {
         Box::new(Rejection {
             code: "KS_VIEW",
-            message,
+            message: message.into(),
             span: (self.base + from, self.base + to.max(from)),
         })
     }

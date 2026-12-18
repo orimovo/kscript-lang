@@ -773,7 +773,7 @@ export view Shelf(books: list<Book>) {
 | `<k:raw>` `</k:raw>` | The body is copied as written: braces are literal and no slot or tag is read. It must be complete HTML |
 | `name: T?`, `name: T = value` | Nullable parameters and defaults |
 
-`k:` tags are written in lower case and sit in element text (a comment may mention them). A tag's header is KScript: the first `>` outside brackets and strings ends it, so `->`, `=>` and `>=` do not. So that `a > b` can never end a tag early, an opening tag takes no space before its `>`, the text after it holds no bare `>` up to the next tag (write `&gt;`), and a comparison goes in brackets: `<k:if (a > b)>`. The retired `{if}`, `{for}`, `{end}` and other brace directives are `KS_VIEW` errors that name the new form.
+`k:` tags are written in lower case and sit in element text (a comment may mention them). A tag's header is KScript: the first `>` outside brackets and strings ends it, so `->`, `=>` and `>=` do not. So that `a > b` can never end a tag early, an opening tag takes no space before its `>`, the text after it holds no bare `>` up to the next tag (write `&gt;`), and a comparison goes in brackets: `<k:if (a > b)>`. The retired `{if}`, `{for}`, `{end}` and other brace directives are `KS_VIEW` errors that name the new form. Editors read braces and tag headers as KScript: completion, highlighting and errors work inside them, and each `<k:if>`, `<k:for>` and `<k:match>` pairs with its closing tag.
 
 | Slot | Value |
 | --- | --- |

@@ -2066,6 +2066,67 @@ echo plain";
     }
 
     #[test]
+    fn view_k_tags_pair_complete_and_highlight_as_code() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let main = "file:///folder/app.kscript";
+        let source = "import './view.kscript' as view\nview List(items: list, done: bool = false) {\n    ```html\n    <k:for item in items>\n    <k:if done>{item}</k:if>\n    </k:for><k:raw>{done}</k:raw>\n    ```\n}\n";
+        c.open(main, source);
+        let pair = c.request(
+            "textDocument/documentHighlight",
+            point(main, 3, column(source, 3, "k:for", 1)),
+        );
+        assert_eq!(pair.as_array().unwrap().len(), 2, "{pair}");
+        assert_eq!(pair[0]["range"]["start"]["line"], 3, "{pair}");
+        assert_eq!(pair[1]["range"]["start"]["line"], 5, "{pair}");
+        let folds = c.request("textDocument/foldingRange", json!({"textDocument":{"uri":main}}));
+        assert!(
+            folds
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["startLine"] == 3 && f["endLine"] == 5),
+            "{folds}"
+        );
+        // Code in a header or brace gets tokens; HTML and `k:raw` get none.
+        let tokens = c.request("textDocument/semanticTokens/full", json!({"textDocument":{"uri":main}}));
+        let data = tokens["data"].as_array().unwrap();
+        let mut line = 0;
+        let lines: Vec<u64> = data
+            .chunks(5)
+            .map(|t| {
+                line += t[0].as_u64().unwrap();
+                line
+            })
+            .collect();
+        assert!(lines.contains(&3) && lines.contains(&4), "{tokens}");
+        assert!(!lines.contains(&6), "{tokens}");
+        assert!(lines.iter().filter(|&&l| l == 5).count() == 0, "{tokens}");
+        let mut version = 1;
+        let mut labels_at = |c: &mut Client, edit: &str| {
+            let edited = source.replace("<k:if done>{item}</k:if>", edit);
+            version += 1;
+            c.send(json!({"method":"textDocument/didChange","params":{
+                "textDocument":{"uri":main,"version":version},
+                "contentChanges":[{"text":&edited}]
+            }}));
+            c.read();
+            let found = c.request(
+                "textDocument/completion",
+                point(main, 4, column(&edited, 4, edit, edit.len())),
+            );
+            labels(&found)
+        };
+        // A header, a brace with an expression, a tag name and a closing tag.
+        assert!(labels_at(&mut c, "<k:if do").contains(&"done".to_owned()));
+        assert!(labels_at(&mut c, "{it").contains(&"item".to_owned()));
+        assert!(labels_at(&mut c, "<k:ma").contains(&"match".to_owned()));
+        assert_eq!(labels_at(&mut c, "</"), ["k:for>"]);
+        c.finish();
+    }
+
+    #[test]
     fn component_fields_and_actions_hover_and_complete_in_the_fence() {
         let Some(mut c) = Client::editor() else {
             return;

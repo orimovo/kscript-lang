@@ -45,6 +45,8 @@ pub(super) struct Fence {
     pub body: Span,
     pub slots: Vec<usize>,
     pub actions: Vec<usize>,
+    /// `for` and `let` names.
+    pub locals: Vec<usize>,
 }
 
 pub(super) struct Usage {
@@ -136,6 +138,12 @@ pub(super) struct Analysis<'a> {
     pub links: HashMap<(usize, usize), Link>,
     /// Html fences of `view` and `component` blocks, for completion.
     pub fences: Vec<Fence>,
+    /// KScript tokens inside fences, for highlighting.
+    pub fence_tokens: Vec<(usize, &'a str)>,
+    /// The name spans of each `<k:…>` and its `</k:…>`.
+    pub pairs: Vec<(Span, Span)>,
+    /// `for` and `let` names of the fence being read.
+    locals: Vec<usize>,
     lines: Vec<usize>,
     utf16_prefix: Vec<usize>,
     scopes: Vec<Scope>,
@@ -218,6 +226,9 @@ impl<'a> Analysis<'a> {
             blocks: vec![],
             links: HashMap::new(),
             fences: vec![],
+            fence_tokens: vec![],
+            pairs: vec![],
+            locals: vec![],
             builtin: HashMap::new(),
             functions: Scope::new(),
             types: Scope::new(),
@@ -1048,6 +1059,7 @@ impl<'a> Analysis<'a> {
             body: base..base + text.len(),
             slots,
             actions,
+            locals: std::mem::take(&mut self.locals),
         });
     }
 
@@ -1091,6 +1103,7 @@ impl<'a> Analysis<'a> {
         let mut padded = " ".repeat(base);
         padded.push_str(text);
         let depth = self.scopes.len();
+        let mut open: Vec<Span> = vec![];
         let mut at = 0;
         while at < text.len() {
             if text.as_bytes()[at..].starts_with(b"\\{") {
@@ -1132,7 +1145,21 @@ impl<'a> Analysis<'a> {
             let (from, to) = (base + start, base + stop);
             let mut code = from + word.len();
             at = close + 1;
+            // `k:name`, without the angle brackets.
+            let named = base + start - 2..base + start + word.len();
+            if tag != Some("</k:") {
+                let tokens: Vec<_> = syntax::editor_tokens(&self.source[from..to])
+                    .map(|(i, t)| (from + i, t))
+                    .collect();
+                self.fence_tokens.extend(tokens);
+                if matches!(word, "if" | "for" | "match") {
+                    open.push(named.clone());
+                }
+            }
             if tag == Some("</k:") {
+                if let Some(start) = open.pop() {
+                    self.pairs.push((start, named));
+                }
                 if self.scopes.len() > depth {
                     self.scopes.pop();
                 }
@@ -1210,6 +1237,7 @@ impl<'a> Analysis<'a> {
             format!("{name}: {ty}"),
         );
         self.symbols[id].visible = 0..0;
+        self.locals.push(id);
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_owned(), id);
         }
