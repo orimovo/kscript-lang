@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · Windows `host` tests in `optimised-native` (test fix).** Five tests in `bootstrap_folders` and `diagnostics` split or matched the JSON `file` value on `/`. Windows reports native paths (`\\?\C:\…\hello.kscript`), so they failed; optimisation was not the cause and the output is unchanged. The tests now compare path components. Check: `cargo test --locked --features host --test bootstrap_folders --test diagnostics` passed on macOS; Windows: WINDOWS.
+
 **18 December · the release publisher opens a PR to `main` (CI, unreleased).** A repository rule blocks direct writes to `main`, so [the publisher](tools/publish_release.sh) now opens a pull request from the tested release commit, and a new cut is refused while a release tag is missing from `main`. Check: `python3 -B tools/test_publish_release.py` on Linux. Not yet exercised by a live release.
 
 **18 December · required files in deploy plans (unreleased).** A plan's `files` must each be a regular, non-empty file before `deploy --exec` starts the program, else `KS_IO`. CI showed GNU rsync still deletes when a source is missing, so `kscript/static-site` relies on this. Check: `cargo test --all-features --test commands required_file`.
@@ -57,7 +59,7 @@ Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/sta
 
 ## Recent changes
 
-**18 December · faster release runs (not yet run on GitHub).** Release candidate CI now skips `rustc -O` for test programs like main CI, and `package` runs alongside it. `publish` still needs packaging, compatibility and candidate CI. The v0.5.0 run took 26.6 min: candidate CI 20 min, then up to 5.6 min of packaging. ⚠️ Optimised test programs now run only in the nightly `optimised-native` job, which does not block a release and on 18 December failed on Windows (`bootstrap_folders`, `diagnostics` with `host` features). Detail: [CI/CD](docs/ci-cd.md#test-run-time).
+**18 December · faster release runs (not yet run on GitHub).** Release candidate CI now skips `rustc -O` for test programs like main CI, and `package` runs alongside it. `publish` still needs packaging, compatibility and candidate CI. The v0.5.0 run took 26.6 min: candidate CI 20 min, then up to 5.6 min of packaging. ⚠️ Optimised test programs now run only in the nightly `optimised-native` job, which does not block a release. Detail: [CI/CD](docs/ci-cd.md#test-run-time).
 
 **18 December · faster CI tests.** Debug builds of `kscript` skip `rustc -O` under `KSCRIPT_TEST_NO_OPT=1`, and CI runs tests with a pinned `cargo-nextest`. A nightly `optimised-native` job stays optimised. Local `cargo test --locked` (15-core Mac): 183 s → 89 s without `-O` → about 30 s with nextest, 443 passed each way. ⚠️ Each nextest test is its own process, so in-process locks no longer serialise tests. Detail: [CI/CD](docs/ci-cd.md#test-run-time).
 
