@@ -1,5 +1,6 @@
-//! Bounded JSON (RFC 8259) and unpadded base64url. Std alone, because
-//! standalone programs compile this file with `rustc`.
+//! Bounded JSON (RFC 8259), unpadded base64url, a seeded generator and the maths
+//! it needs. Std alone, because standalone programs compile this file with
+//! `rustc`.
 use crate::{
     gc::Shared,
     values::{MAX_BYTES, MAX_ITEMS, Val},
@@ -30,13 +31,30 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("handle", "toJson", 0, "string"),
     ("uuid", "toJson", 0, "string"),
     ("filePath", "toJson", 0, "string"),
+    ("string", "randomGenerator", 0, "string"),
+    ("string", "randomNext", 0, "map"),
+    ("string", "randomFloat", 0, "map"),
+    ("string", "randomInt", 2, "map"),
+    ("string", "randomPick", 1, "map"),
+    ("string", "randomShuffle", 1, "map"),
+    ("float", "exp", 0, "float"),
+    ("float", "atan2", 1, "float"),
+    ("float", "min", 1, "float"),
+    ("float", "max", 1, "float"),
+    ("int", "min", 1, "int"),
+    ("int", "max", 1, "int"),
 ];
 
+// sfc32's state is text, so a generator is an ordinary immutable value.
+const STATE: &str = "sfc32:";
+// The largest whole number a double holds exactly, as C# limits `int`.
+const SAFE: i64 = 1 << 53;
+
 /// Reached for any method the runtime's own table does not have.
-pub fn method(value: &Val, name: &str, arity: usize) -> Result<Val, String> {
+pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
     if !METHODS
         .iter()
-        .any(|&(kind, n, count, _)| n == name && count == arity && kind == value.ty())
+        .any(|&(kind, n, count, _)| n == name && count == args.len() && kind == value.ty())
     {
         return Err("KS_METHOD".into());
     }
@@ -53,8 +71,114 @@ pub fn method(value: &Val, name: &str, arity: usize) -> Result<Val, String> {
         ("fromBase64Url", Val::Str(s)) => Ok(from_base64(s.as_bytes())
             .and_then(|b| String::from_utf8(b).ok())
             .map_or(Val::Null, |s| Val::Str(s.into()))),
+        ("randomGenerator", Val::Str(seed)) => {
+            let mut state = seeded(seed).ok_or("KS_TYPE")?;
+            for _ in 0..15 {
+                next(&mut state);
+            }
+            Ok(Val::Str(text(state).into()))
+        }
+        (_, Val::Str(s)) => draw(s, name, args).ok_or_else(|| "KS_TYPE".into()),
+        ("exp", Val::Float(n)) => float(n.exp()),
+        ("atan2", Val::Float(y)) => match args {
+            [Val::Float(x)] => float(y.atan2(*x)),
+            _ => Err("KS_TYPE".into()),
+        },
+        ("min" | "max", _) => match (value, args) {
+            (Val::Int(a), [Val::Int(b)]) => {
+                Ok(Val::Int(if name == "min" { *a.min(b) } else { *a.max(b) }))
+            }
+            (Val::Float(a), [Val::Float(b)]) => {
+                float(if name == "min" { a.min(*b) } else { a.max(*b) })
+            }
+            _ => Err("KS_TYPE".into()),
+        },
         _ => Err("KS_METHOD".into()),
     }
+}
+
+fn float(n: f64) -> Result<Val, String> {
+    if n.is_finite() {
+        Ok(Val::Float(n))
+    } else {
+        Err("KS_TYPE".into())
+    }
+}
+
+/// The first 16 bytes of hex text, as four big-endian words.
+fn seeded(seed: &str) -> Option<[u32; 4]> {
+    let hex = seed.trim().as_bytes();
+    if hex.len() < 32 || hex.len() & 1 != 0 || !hex.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    words(&hex[..32])
+}
+
+fn words(hex: &[u8]) -> Option<[u32; 4]> {
+    if hex.len() != 32 || !hex.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let mut state = [0; 4];
+    for (word, digits) in state.iter_mut().zip(hex.chunks(8)) {
+        *word = u32::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?;
+    }
+    Some(state)
+}
+
+fn text([a, b, c, d]: [u32; 4]) -> String {
+    format!("{STATE}{a:08x}{b:08x}{c:08x}{d:08x}")
+}
+
+fn next([a, b, c, d]: &mut [u32; 4]) -> u32 {
+    let t = a.wrapping_add(*b);
+    *a = *b ^ (*b >> 9);
+    *b = c.wrapping_add(*c << 3);
+    *c = c.rotate_left(21);
+    *d = d.wrapping_add(1);
+    let r = t.wrapping_add(*d);
+    *c = c.wrapping_add(r);
+    r
+}
+
+fn fraction(state: &mut [u32; 4]) -> f64 {
+    f64::from(next(state)) / 4294967296.0
+}
+
+/// A whole number from low to high, computed in doubles so it matches C#.
+fn between(state: &mut [u32; 4], low: i64, high: i64) -> i64 {
+    let (low, high) = (low as f64, high as f64);
+    (low + (fraction(state) * (high - low + 1.0)).floor()) as i64
+}
+
+/// One draw: `{value, next}`, where `next` is the generator to use afterwards.
+fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
+    let mut state = words(generator.strip_prefix(STATE)?.as_bytes())?;
+    let value = match (name, args) {
+        ("randomNext", []) => Val::Int(next(&mut state).into()),
+        ("randomFloat", []) => Val::Float(fraction(&mut state)),
+        ("randomInt", [Val::Int(low), Val::Int(high)])
+            if low <= high && *low >= -SAFE && *high <= SAFE =>
+        {
+            Val::Int(between(&mut state, *low, *high))
+        }
+        ("randomPick", [Val::List(items)]) if !items.is_empty() => {
+            items[between(&mut state, 0, items.len() as i64 - 1) as usize].clone()
+        }
+        ("randomShuffle", [Val::List(items)]) => {
+            let mut copy = items.to_vec();
+            for i in (1..copy.len()).rev() {
+                let j = between(&mut state, 0, i as i64) as usize;
+                copy.swap(i, j);
+            }
+            Val::List(Shared::new(copy))
+        }
+        _ => return None,
+    };
+    let result = BTreeMap::from([
+        ("next".into(), Val::Str(text(state).into())),
+        ("value".into(), value),
+    ]);
+    Some(Val::Map(Shared::new(result)))
 }
 
 fn to_base64(bytes: &[u8]) -> Result<Val, String> {
