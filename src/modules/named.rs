@@ -147,8 +147,13 @@ impl Walk<'_> {
                 self.declare(name, start, end);
                 self.expr(value);
             }
-            S::Assign { name, value, .. } => {
+            S::Assign {
+                name, path, value, ..
+            } => {
                 self.declare(name, start, end);
+                for key in path {
+                    self.expr(key);
+                }
                 self.expr(value);
             }
             S::Type(decl) => {

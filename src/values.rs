@@ -462,7 +462,7 @@ impl PartialEq for FunctionValue {
 type ValueResult = Result<Val, String>;
 use Val::*;
 
-const LIMIT: &str = "KS_VALUE_LIMIT";
+pub(crate) const LIMIT: &str = "KS_VALUE_LIMIT";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
 pub(crate) const MAX_BYTES: usize = 1 << 20;
@@ -643,7 +643,7 @@ impl TextOutput for String {
 
 // Renderer checks each value's byte budget before forwarding a fragment.
 // Construction needs those checks without storing a second copy of the value.
-struct Discard;
+pub(crate) struct Discard;
 impl TextOutput for Discard {
     fn push_checked(&mut self, _: &str) -> Result<(), &'static str> {
         Ok(())
@@ -653,10 +653,10 @@ impl TextOutput for Discard {
 // Track the current operand independently from the aggregate. Once the
 // aggregate fills, validate the rest of this operand without copying it.
 // A malformed or oversized operand must still win over a full join.
-struct Renderer<'a, T> {
-    out: &'a mut T,
-    remaining: usize,
-    overflowed: bool,
+pub(crate) struct Renderer<'a, T> {
+    pub(crate) out: &'a mut T,
+    pub(crate) remaining: usize,
+    pub(crate) overflowed: bool,
 }
 
 impl<T: TextOutput> Write for Renderer<'_, T> {
@@ -849,7 +849,11 @@ impl Val {
         Ok(())
     }
 
-    fn render(&self, out: &mut Renderer<'_, impl TextOutput>, depth: usize) -> Result<(), String> {
+    pub(crate) fn render(
+        &self,
+        out: &mut Renderer<'_, impl TextOutput>,
+        depth: usize,
+    ) -> Result<(), String> {
         if depth > 64 {
             return Err(LIMIT.into());
         }

@@ -671,9 +671,14 @@ impl<'a> Analysis<'a> {
                     self.symbols[id].visible = s.end..end + 1;
                     self.scopes.last_mut().unwrap().insert(name.clone(), id);
                 }
-                S::Assign { name, value, .. } => {
+                S::Assign {
+                    name, path, value, ..
+                } => {
                     if let Some(id) = self.lookup(name) {
                         self.record(s.start..s.start + name.len(), id, true);
+                    }
+                    for key in path {
+                        self.expr(key);
                     }
                     self.expr(value);
                 }
