@@ -292,5 +292,5 @@ fn a_listed_name_works_as_an_assignment_key() {
         "import \"./lib.kscript\" { LIMIT }\nvar xs = {}\nxs[\"{LIMIT}\"] = LIMIT\n\
          var ys = [0, 0, 0, 0, 0, 0, 0, 0]\nys[LIMIT] += 2\necho \"{xs} {ys[LIMIT]}\"\n",
     )
-    .parity("{\"7\":7} 2");
+    .parity("{7: 7} 2");
 }
