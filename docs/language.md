@@ -8,6 +8,8 @@ The [helper script](../examples/helpers.kscript) uses text splitting, immutable 
 
 Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. The 10,000-item limit counts bytes here, so `'é'->utf8Bytes()` uses two items. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
 
+Host builds add JSON and base64url; the production CLI reports `KS_METHOD`. `text->parseJson()` reads strict RFC 8259 JSON into `null`, `bool`, `int`, `float`, text, lists and maps. Integers keep every digit or fail. Malformed input, a repeated key, a lone surrogate, more than 48 levels, more than 10,000 items in one container, more than 100,000 values in all, a result over the runtime's aggregate size limit or an integer outside `int` all throw `Type`, so `text->parseJson() catch Type => null` handles a hostile body. `value->toJson()` writes text, numbers, booleans, lists and maps with keys in order; a function throws `Type`, and output past the text limit is `KS_VALUE_LIMIT`. `text->toBase64Url()` encodes the UTF-8 bytes without padding. `text->fromBase64Url()` returns `string?`: null for padding, other characters, a non-canonical ending or bytes that are not UTF-8. See the [codec tests](../tests/codec.rs).
+
 Use `n->divFloor(divisor)` for exact integer division rounded towards negative infinity. For example, `(-7)->divFloor(3)` returns −3. Zero and signed overflow produce `KS_DIV_ZERO` and `KS_OVERFLOW` respectively. `n->modFloor(divisor)` is its remainder and takes the sign of the divisor, so `(-7)->modFloor(3)` returns 2. The `%` operator pairs with truncating division instead: `-7 % 3` is −1.
 
 Use `value->containsOnly(allowed)` to check that every Unicode scalar in a string belongs to a set of allowed characters. It is case sensitive. Empty text passes, so a required digit sequence needs `value != "" and value->containsOnly("0123456789")`.
@@ -630,6 +632,7 @@ routes {
 | Rule | Detail |
 | --- | --- |
 | Source | `param(self, name)` returns the text for each parameter. `kscript/routes` reads the path segment, then the query |
+| Rest of path | A final `:name*` segment names the parameter `name`. In `host` builds a literal path with `*` before the end, or on a group prefix, is `KS_ROUTE_PARAM`. Matching it is the routing library's job |
 | Types | `int`, `float`, `bool`, `string`, every text-compatible [native type](native-types.md) and refinements of `int`, `string` or `handle`. Integers are canonical decimal text in 64-bit range, so `+7` and `007` reject. Booleans are `true` or `false`. Other types report `KS_TYPE` at the handler reference |
 | Absent | A default applies. A nullable or optional parameter receives `null`. A required parameter rejects |
 | Invalid | Text that fails conversion or a refinement rejects, even for a nullable parameter. It never raises `KS_TYPE` or `KS_OVERFLOW` |

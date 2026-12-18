@@ -129,7 +129,7 @@ export fn bold(text: string): Html {
 | Run time | A map converted to an interface with a sealed field fails like any refinement (`KS_REFINEMENT`, or `Type` under `catch`). No dynamic data ever becomes a sealed value |
 | Use | It reads as a `string`. Any string operation returns a plain `string` |
 | Declaration | Base `string`, no rules (`KS_REFINEMENT`) |
-| Limits | A `list<T>` of a sealed type cannot be built yet. An interface holding one cannot be rebuilt from a `map` or `any` |
+| Limits | A `list<T>` of a sealed type cannot be built yet. An interface holding one cannot be rebuilt from a `map` or `any`, and so cannot go into a list either, even inside the declaring module |
 
 ⚠️ The declaring module is the trust boundary: review every function that returns its sealed type. The [tests](../tests/sealed.rs) cover both backends.
 

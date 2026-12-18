@@ -313,10 +313,10 @@ impl Domain {
 
 // Native methods share their descriptors with the compiler, editor and MCP.
 pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'static str)> {
-    crate::values::METHODS
-        .iter()
-        .chain(METHODS)
-        .copied()
+    let own = crate::values::METHODS.iter().chain(METHODS);
+    #[cfg(feature = "host")]
+    let own = own.chain(crate::codec::METHODS);
+    own.copied()
         .chain(
             crate::values::TYPES
                 .iter()

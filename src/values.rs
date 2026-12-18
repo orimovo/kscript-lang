@@ -466,7 +466,7 @@ const LIMIT: &str = "KS_VALUE_LIMIT";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
 pub(crate) const MAX_BYTES: usize = 1 << 20;
-const MAX_ITEMS: usize = 10000;
+pub(crate) const MAX_ITEMS: usize = 10000;
 const UNITS: &[(&str, i64)] = &[
     ("w", 604800000),
     ("d", 86400000),
@@ -1245,7 +1245,8 @@ impl Val {
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
         if !accepts_method(self.ty(), name, args.len()) {
-            return Err("KS_METHOD".into());
+            // JSON and base64url stay outside this table and the production CLI.
+            return crate::codec::method(&self, name, args.len());
         }
         match (self, name, args) {
             (Uuid(s), "toString", _) => Ok(Str(s)),
