@@ -29,6 +29,9 @@ struct Host {
     service: crate::service::Service,
     read: Option<PathBuf>,
     write: Option<PathBuf>,
+    // Static files the HTTP adapter may serve, and their remembered hashes.
+    assets: Option<PathBuf>,
+    files: crate::files::Files,
     listen: Option<SocketAddrV4>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
     serve: bool,
@@ -130,6 +133,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 env: host.env.clone(),
                 read: host.read.clone(),
                 write: host.write.clone(),
+                assets: host.assets.clone(),
                 listen: host.listen,
                 listener: host.listener.clone(),
                 serve: true,
@@ -237,6 +241,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             }
             "--read" if host.read.is_none() => host.read = Some(root(value)?),
             "--write" if host.write.is_none() => host.write = Some(root(value)?),
+            "--public" if host.assets.is_none() => host.assets = Some(root(value)?),
             "--port" if serve_command && host.listen.is_none() => {
                 let port = value
                     .parse::<u16>()
@@ -262,6 +267,12 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             }
             _ => return Err(DENIED.into()),
         }
+    }
+    // A writable public folder would publish whatever the program stores.
+    if let (Some(public), Some(write)) = (&host.assets, &host.write)
+        && (public.starts_with(write) || write.starts_with(public))
+    {
+        return Err(DENIED.into());
     }
     if serve_command {
         host.listen
@@ -318,7 +329,8 @@ fn named(value: &str) -> Result<SocketAddrV4, String> {
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostService" | "hostProcess" | "hostRead" | "hostReceive" | "hostReceiveBytes"
-        | "hostByteLength" | "hostSend" => 1,
+        | "hostByteLength" | "hostSend" | "hostFileInfo" => 1,
+        "hostSendFile" => 3,
         "hostExchange" | "hostWrite" => 2,
         "hostEnv" => 1,
         "hostClock" => 0,
@@ -410,6 +422,26 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
+        ("hostFileInfo", [Val::Str(file)]) => {
+            let root = host.assets.as_deref().ok_or(DENIED)?;
+            host.files.info(root, file, deadline)
+        }
+        ("hostSendFile", [Val::Str(head), Val::Str(file), Val::Str(sha256)]) => {
+            host.listen.ok_or(DENIED)?;
+            let root = host.assets.as_deref().ok_or(DENIED)?;
+            let head = payload(head)?;
+            // A changed file leaves the reply socket for an error response.
+            let Some((body, seen)) = host.files.unchanged(root, file, sha256, deadline) else {
+                return Ok(Val::Bool(false));
+            };
+            let stream = host.stream.take().ok_or("KS_STREAM")?;
+            let started = Instant::now();
+            crate::files::stream(&stream.socket, head, body, seen)?;
+            // Sending is not charged to the script, and grants it nothing more.
+            host.deadline = host.deadline.map(|d| d + started.elapsed());
+            finish_reply(&stream.socket, Instant::now() + TIMEOUT)?;
+            Ok(Val::Bool(true))
+        }
         ("hostSend", [Val::Str(text)]) => {
             host.listen.ok_or(DENIED)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
@@ -482,7 +514,7 @@ pub(crate) fn root(value: &str) -> Checked<PathBuf> {
     path.canonicalize().map_err(|_| DENIED)
 }
 
-fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<PathBuf> {
+pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<PathBuf> {
     let mut path = root.as_ref().ok_or(DENIED)?.clone();
     if name.len() > MAX_BYTES {
         return Err(LIMIT);
@@ -639,7 +671,7 @@ fn check(deadline: Instant) -> Checked<()> {
 
 // Let the kernel wake us when bytes arrive. Recompute the remaining time
 // before every partial transfer so slow peers cannot renew a request budget.
-struct TimedSocket<'a>(&'a TcpStream, Instant);
+pub(crate) struct TimedSocket<'a>(pub(crate) &'a TcpStream, pub(crate) Instant);
 
 impl TimedSocket<'_> {
     fn remaining(&self) -> io::Result<Duration> {
@@ -738,7 +770,6 @@ pub(crate) fn read_text(
 // A close with unread input can reset the connection on macOS and discard
 // a queued reply. Half-close first, then discard only bytes already available.
 // Never wait for a peer to close or let a sender occupy a worker indefinitely.
-#[cfg(any(not(target_os = "linux"), test))]
 fn finish_reply(mut stream: &TcpStream, deadline: Instant) -> Checked<()> {
     stream
         .shutdown(std::net::Shutdown::Write)
