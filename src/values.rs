@@ -947,6 +947,7 @@ impl Val {
         }
     }
 
+    #[cfg_attr(not(any(feature = "host", feature = "fast-build")), allow(dead_code))]
     /// Bytes this value renders to, refusing one too deep or too large to hold.
     fn measure(&self, depth: usize) -> Result<usize, String> {
         let mut out = Discard;
@@ -960,6 +961,7 @@ impl Val {
     }
 
     /// `root[k1][k2] = value`, in place wherever nothing else holds the
+    #[cfg_attr(not(any(feature = "host", feature = "fast-build")), allow(dead_code))]
     /// container. Returns the steps to charge. Nothing changes on failure.
     pub(crate) fn set_path(&mut self, keys: &[Val], value: Val) -> Result<usize, String> {
         let added = value.measure(keys.len())?;

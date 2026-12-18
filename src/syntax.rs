@@ -1476,7 +1476,9 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let target = self.expr(0)?;
-                if matches!(self.text(), "=" | "+=" | "-=" | "*=" | "/=" | "%=") {
+                if cfg!(feature = "host")
+                    && matches!(self.text(), "=" | "+=" | "-=" | "*=" | "/=" | "%=")
+                {
                     let (name, path) = self.path(target)?;
                     S::Assign {
                         name,

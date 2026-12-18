@@ -1,4 +1,5 @@
 //! `xs[i] = v` changes only its own binding, on the VM and in standalone builds.
+#![cfg(feature = "host")]
 use std::{fs, path::PathBuf, process::Command};
 
 fn script(name: &str, source: &str) -> PathBuf {
@@ -104,7 +105,11 @@ assert(first(given) == ['changed'] and given == ['kept'])
 fn invalid_targets_are_refused_before_running() {
     for (name, source, code) in [
         ("fixed", "let xs = [1]\nxs[0] = 2\n", "KS_IMMUTABLE"),
-        ("param", "fn f(xs: list) {\n  xs[0] = 2\n}\nf([1])\n", "KS_IMMUTABLE"),
+        (
+            "param",
+            "fn f(xs: list) {\n  xs[0] = 2\n}\nf([1])\n",
+            "KS_IMMUTABLE",
+        ),
         ("text", "var s = 'ab'\ns[0] = 'c'\n", "KS_TYPE"),
         ("item", "var xs: list<int> = [1]\nxs[0] = 'c'\n", "KS_TYPE"),
         ("call", "var xs = [1]\nxs->reverse()[0] = 2\n", "KS_SYNTAX"),

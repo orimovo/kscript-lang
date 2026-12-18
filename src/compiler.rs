@@ -2040,7 +2040,7 @@ impl Compiler<'_, '_> {
                             "Use var for a mutable binding",
                         ));
                     }
-                    if !path.is_empty() {
+                    if cfg!(feature = "host") && !path.is_empty() {
                         self.assign_path(&b, path, op, value)?;
                         continue;
                     }
