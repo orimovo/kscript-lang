@@ -3072,6 +3072,23 @@ pub(crate) fn closing_brace(source: &str, from: usize) -> Option<usize> {
     lexer.interpolation(0).ok()
 }
 
+/// The `>` closing the `k:` tag header that starts at `from`: the first bare
+/// one outside brackets, strings and comments, so `->`, `=>` and `>=` pass.
+pub(crate) fn closing_angle(source: &str, from: usize) -> Option<usize> {
+    let mut lexer = Lexer { source, pos: from };
+    let mut depth = 0usize;
+    loop {
+        let token = lexer.next(0).ok()?;
+        match token.text {
+            "" => return None,
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
+            ">" if depth == 0 => return Some(token.start),
+            _ => {}
+        }
+    }
+}
+
 /// One expression from `from` to the end of `source`, with `source`'s spans.
 pub(crate) fn fragment(source: &str, from: usize) -> Result<Expr> {
     let mut p = Parser::new(source, from, 0)?;

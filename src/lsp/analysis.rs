@@ -1097,36 +1097,55 @@ impl<'a> Analysis<'a> {
                 at += 2;
                 continue;
             }
-            let mut limit = text.len().min(at + 1026);
+            let tag = ["<k:", "</k:"]
+                .into_iter()
+                .find(|open| text[at..].starts_with(open));
+            let brace = crate::views::opens(text, at);
+            if tag.is_none() && !brace {
+                at += 1;
+                continue;
+            }
+            let mut limit = text.len().min(at + 1028);
             while !text.is_char_boundary(limit) {
                 limit -= 1;
             }
-            let Some(close) = crate::views::opens(text, at)
-                .then(|| syntax::closing_brace(&text[..limit], at + 1))
-                .flatten()
-            else {
+            // The keyword of a `k:` tag, and where its code starts and stops.
+            let start = at + tag.map_or(1, str::len);
+            let close = if tag.is_some() {
+                syntax::closing_angle(&text[..limit], start)
+            } else {
+                syntax::closing_brace(&text[..limit], start)
+            };
+            let Some(close) = close else {
                 at += 1;
                 continue;
             };
-            let inner = &text[at + 1..close];
-            let word = inner
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .next()
-                .unwrap_or_default();
-            let (from, to) = (base + at + 1, base + close);
+            let word = if tag.is_some() {
+                text[start..close]
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .next()
+                    .unwrap_or_default()
+            } else {
+                ""
+            };
+            let stop = close - usize::from(tag.is_some() && text[..close].ends_with('/'));
+            let (from, to) = (base + start, base + stop);
             let mut code = from + word.len();
             at = close + 1;
+            if tag == Some("</k:") {
+                if self.scopes.len() > depth {
+                    self.scopes.pop();
+                }
+                continue;
+            }
             match word {
-                "end" | "else" | "case" => {
+                "else" | "case" => {
                     if self.scopes.len() > depth {
                         self.scopes.pop();
                     }
-                    if word == "end" {
-                        continue;
-                    }
                     self.scopes.push(Scope::new());
                     if word == "else" {
-                        let Some(found) = inner.find("if") else {
+                        let Some(found) = text[start..stop].find("if") else {
                             continue;
                         };
                         code = from + found + 2;
@@ -1155,13 +1174,16 @@ impl<'a> Analysis<'a> {
                     }
                     continue;
                 }
+                "raw" => {
+                    at += text[at..].find("</k:raw>").unwrap_or(0);
+                    continue;
+                }
                 "if" | "match" | "layout" => {}
                 _ => {
                     if let Some(path) = paths.get(&(from - base)) {
                         self.fence_path(base, text, path, actions);
                         continue;
                     }
-                    code = from;
                 }
             }
             if let Ok(value) = syntax::fragment(&padded[..to], code) {

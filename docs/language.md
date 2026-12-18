@@ -756,8 +756,8 @@ export view Card(book: Book, note: string?, done: bool = false, content: view.Ht
 }
 export view Shelf(books: list<Book>) {
     ```html
-    {layout Site(title: "Books")}
-    {if books.length == 0}<p>None</p>{else}{for book in books}{Card(book, null)}{end}{end}
+    <k:layout Site(title: "Books") />
+    <k:if (books.length == 0)><p>None</p><k:else /><k:for book in books>{Card(book, null)}</k:for></k:if>
     ```
 }
 ````
@@ -765,14 +765,15 @@ export view Shelf(books: list<Book>) {
 | Written | Meaning |
 | --- | --- |
 | `{expr}` | Any expression that starts with a name, calls included. `{ x`, `{1}` and `\{` are literal |
-| `{if c}` `{else if c}` `{else}` `{end}` | Branches |
-| `{for x in xs}`, `{for i in 0..n}`, `{for key, value in map}` | The meaning of KScript `for`. A list has no index form |
-| `{match e}{case p}…{else}…{end}` | The first case equal to `e` |
-| `{let n = e}` | A local of the enclosing block |
-| `{layout V(args)}` | First in the fence. The rest becomes `content:` of `V`, which declares `content: view.Html`. At most 8 deep |
+| `<k:if c>` `<k:else if c />` `<k:else />` `</k:if>` | Branches |
+| `<k:for x in xs>`, `<k:for i in 0..n>`, `<k:for key, value in map>` `</k:for>` | The meaning of KScript `for`. A list has no index form |
+| `<k:match e>` `<k:case p />` … `<k:else />` `</k:match>` | The first case equal to `e` |
+| `<k:let n = e />` | A local of the enclosing block |
+| `<k:layout V(args) />` | First in the fence. The rest becomes `content:` of `V`, which declares `content: view.Html`. At most 8 deep |
+| `<k:raw>` `</k:raw>` | The body is copied as written: braces are literal and no slot or tag is read. It must be complete HTML |
 | `name: T?`, `name: T = value` | Nullable parameters and defaults |
 
-`if`, `else`, `end`, `for`, `match`, `case`, `let` and `layout` open a directive, so a parameter with one of those names cannot open a brace.
+`k:` tags are written in lower case and sit in element text (a comment may mention them). A tag's header is KScript: the first `>` outside brackets and strings ends it, so `->`, `=>` and `>=` do not. So that `a > b` can never end a tag early, an opening tag takes no space before its `>`, the text after it holds no bare `>` up to the next tag (write `&gt;`), and a comparison goes in brackets: `<k:if (a > b)>`. The retired `{if}`, `{for}`, `{end}` and other brace directives are `KS_VIEW` errors that name the new form.
 
 | Slot | Value |
 | --- | --- |

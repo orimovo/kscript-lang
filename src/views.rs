@@ -12,12 +12,14 @@
 //! | No slot or integration point inside `svg` or `math` | Browsers parse them by other rules |
 //! | No `<` in a raw text, `title` or `textarea` body inside `svg`, `math` or `select` | A browser may read it as markup there |
 //! | No `plaintext`, no `template` in `select`, only complete plain tags in `noscript` | Parsers disagree about where they end |
-//! | Directives only in element text | Each branch is checked once |
+//! | `k:` tags only in element text | Each branch is checked once |
+//! | No space before an opening `k:` tag's `>`, and no bare `>` in the text after it | A comparison cannot silently end the tag |
+//! | `k:raw` holds complete markup | Nothing after it can finish it |
 //! | A block ends with the `svg`/`math` depth it started with | The same |
 //! | Every tag, comment, raw text element and block is closed | The result is safe to put in another view |
 //! | No braces in tag names, attribute names, end tags or declarations | A slot there is never filled |
 
-use crate::syntax::closing_brace;
+use crate::syntax::{closing_angle, closing_brace};
 
 pub(crate) const MAX_SOURCE: usize = 1 << 20;
 const MAX_ATTRIBUTE: usize = 64;
@@ -184,10 +186,29 @@ fn word(text: &str) -> &str {
     &text[..end]
 }
 
-/// The word a directive opens with, when the brace holds one.
-fn keyword(code: &str) -> Option<&str> {
-    let word = word(code);
-    listed("if else end for match case let layout", word).then_some(word)
+/// The fix for a brace that opens with a retired directive word.
+fn retired(code: &str) -> Option<&'static str> {
+    Some(match word(code) {
+        "if" => "Write <k:if condition> and </k:if>, not {if}",
+        "else" => "Write <k:else /> or <k:else if condition />, not {else}",
+        "end" => "Close a block with </k:if>, </k:for> or </k:match>, not {end}",
+        "for" => "Write <k:for item in items> and </k:for>, not {for}",
+        "match" => "Write <k:match value> and </k:match>, not {match}",
+        "case" => "Write <k:case pattern />, not {case}",
+        "let" => "Write <k:let name = value />, not {let}",
+        "layout" => "Write <k:layout Name() />, not {layout}",
+        _ => return None,
+    })
+}
+
+/// Whether `<k:` or `</k:`, in any case, starts at `at`.
+fn k_tag(source: &str, at: usize) -> bool {
+    let tail = &source.as_bytes()[at..];
+    let name = match tail {
+        [b'<', b'/', rest @ ..] | [b'<', rest @ ..] => rest,
+        _ => return false,
+    };
+    matches!(name, [b'k' | b'K', b':', ..])
 }
 
 /// Whether `{` followed by a name, which opens a slot or directive, is at `at`.
@@ -306,8 +327,10 @@ impl Scan<'_> {
     fn slot(&mut self, at: usize, context: Site) -> Result<usize, Bad> {
         let close = self.close(at)?;
         let end = close + 1;
-        if self.typed && keyword(&self.source[at + 1..close]).is_some() {
-            return Err(self.reject("A directive belongs in element text", at, end));
+        if self.typed
+            && let Some(fix) = retired(&self.source[at + 1..close])
+        {
+            return Err(self.reject(fix, at, end));
         }
         if partial(&self.source[..at]) {
             return Err(self.reject("A slot cannot follow <", at, end));
@@ -323,33 +346,102 @@ impl Scan<'_> {
         Ok(end)
     }
 
-    /// A directive or slot in element text.
+    /// A slot in element text.
     fn unit(&mut self, at: usize) -> Result<usize, Bad> {
-        let close = self.close(at)?;
-        let end = close + 1;
-        let source = self.source;
-        let inner = &source[at + 1..close];
-        let Some(found) = keyword(inner).filter(|_| self.typed) else {
-            // Markup built elsewhere could hold what a select refuses, so
-            // here a slot is escaped and `Html` is a type error.
-            let site = if self.select {
-                Site::Rcdata
-            } else {
-                Site::Text
-            };
-            return self.slot(at, site);
+        // Markup built elsewhere could hold what a select refuses, so here a
+        // slot is escaped and `Html` is a type error.
+        let site = if self.select {
+            Site::Rcdata
+        } else {
+            Site::Text
         };
-        if partial(&source[..at]) {
-            return Err(self.reject("A directive cannot follow <", at, end));
+        self.slot(at, site)
+    }
+
+    /// A `<k:…>` or `</k:…>` tag in element text.
+    fn directive(&mut self, at: usize) -> Result<usize, Bad> {
+        let source = self.source;
+        let closing = source[at + 1..].starts_with('/');
+        let start = at + if closing { 4 } else { 3 };
+        if !self.typed {
+            return Err(self.reject("k: tags need a view that returns Html", at, start));
         }
-        let rest = inner[found.len()..].trim();
+        if !source[at..start].ends_with("k:") {
+            return Err(self.reject("Write k: tags in lower case", at, start));
+        }
+        let name = word(&source[start..]);
+        let after = start + name.len();
+        let mut limit = source.len().min(after + MAX_EXPRESSION + 2);
+        while !source.is_char_boundary(limit) {
+            limit -= 1;
+        }
+        let Some(angle) = closing_angle(&source[..limit], after) else {
+            return Err(self.reject("Expected > to close this k: tag within 1 KiB", at, after));
+        };
+        let end = angle + 1;
         let span = (at, end);
-        let after = (at + 1 + found.len(), close);
+        if partial(&source[..at]) {
+            return Err(self.reject("A k: tag cannot follow <", at, end));
+        }
         self.flush(at);
-        let piece = match found {
+        if closing {
+            if !source[after..angle].trim().is_empty() {
+                return Err(self.reject("A closing k: tag holds only its name", at, end));
+            }
+            let kind = match name {
+                "if" => Kind::If,
+                "for" => Kind::For,
+                "match" => Kind::Match,
+                _ => return Err(self.reject("Only k:if, k:for and k:match are closed", at, end)),
+            };
+            let Some(index) = self.innermost(kind) else {
+                return Err(self.reject("This tag does not close the open block", at, end));
+            };
+            if self.blocks[index].kind == Kind::Match && self.blocks[index].cases == 0 {
+                return Err(self.reject("k:match needs a k:case", at, end));
+            }
+            self.balanced(index, span)?;
+            self.blocks.pop();
+            self.push(Piece::End, at, end)?;
+            return Ok(end);
+        }
+        let single = listed("else case let layout", name);
+        let closed = source[..angle].ends_with('/');
+        let to = if closed { angle - 1 } else { angle };
+        let code = &source[after..to];
+        let rest = code.trim();
+        if !closed && code.ends_with(|c: char| c.is_ascii_whitespace()) {
+            return Err(self.reject(
+                "No space before > in a k: tag. Put a comparison in brackets",
+                at,
+                end,
+            ));
+        }
+        if closed != single {
+            let message = if single {
+                "End this k: tag with />"
+            } else {
+                "This k: tag has a body, so it does not end with />"
+            };
+            return Err(self.reject(message, at, end));
+        }
+        if name == "raw" {
+            if !rest.is_empty() {
+                return Err(self.reject("k:raw takes nothing", at, end));
+            }
+            return self.literal(at, end);
+        }
+        if let Some(found) = self.bare_angle(end) {
+            return Err(self.reject(
+                "Write &gt; here, or put a comparison in the k: tag in brackets",
+                at,
+                found + 1,
+            ));
+        }
+        let piece = match name {
             "if" => {
                 self.open(Kind::If, span)?;
-                Piece::Block(Directive::If, after, span)
+                Piece::Block(Directive::If, (after, to), span)
             }
             "for" => {
                 self.open(Kind::For, span)?;
@@ -358,36 +450,37 @@ impl Scan<'_> {
                 if let Some(tail) = tail.strip_prefix(',') {
                     self.names.push(word(tail.trim_start()).to_owned());
                 }
-                Piece::Block(Directive::For, (at + 1, close), span)
+                // `for x in xs`, keyword included.
+                Piece::Block(Directive::For, (start, to), span)
             }
             "match" => {
                 self.open(Kind::Match, span)?;
-                Piece::Block(Directive::Match, after, span)
+                Piece::Block(Directive::Match, (after, to), span)
             }
             "case" => {
                 let Some(index) = self.innermost(Kind::Match) else {
-                    return Err(self.reject("case belongs in match", at, end));
+                    return Err(self.reject("k:case belongs in k:match", at, end));
                 };
                 self.balanced(index, span)?;
                 if self.blocks[index].otherwise {
-                    return Err(self.reject("case cannot follow else", at, end));
+                    return Err(self.reject("k:case cannot follow k:else", at, end));
                 }
                 self.blocks[index].cases += 1;
                 if self.blocks[index].cases == 1 {
-                    // Only blank text sits between `match` and its first case.
-                    let start = self.blocks[index].at.1;
-                    if !source[start..at].trim().is_empty() {
-                        return Err(self.reject("Expected case after match", start, at));
+                    // Only blank text sits between `k:match` and its first case.
+                    let from = self.blocks[index].at.1;
+                    if !source[from..at].trim().is_empty() {
+                        return Err(self.reject("Expected k:case after k:match", from, at));
                     }
                     if matches!(self.pieces.last(), Some(Piece::Static(_))) {
                         self.pieces.pop();
                     }
                 }
-                Piece::Block(Directive::Case, after, span)
+                Piece::Block(Directive::Case, (after, to), span)
             }
             "let" => {
                 self.names.push(word(rest).to_owned());
-                Piece::Block(Directive::Let, (at + 1, close), span)
+                Piece::Block(Directive::Let, (start, to), span)
             }
             "else" => {
                 let chained = word(rest) == "if";
@@ -400,39 +493,89 @@ impl Scan<'_> {
                             Kind::For => false,
                         }
                 }) else {
-                    return Err(self.reject("else does not belong here", at, end));
+                    return Err(self.reject("k:else does not belong here", at, end));
                 };
                 self.balanced(index, span)?;
                 if chained {
-                    let from = at + 1 + inner.find("if").unwrap_or(0) + 2;
-                    Piece::Block(Directive::ElseIf, (from, close), span)
+                    let from = after + code.find("if").unwrap_or(0) + 2;
+                    Piece::Block(Directive::ElseIf, (from, to), span)
                 } else {
                     self.blocks[index].otherwise = true;
                     Piece::Else
                 }
             }
-            "end" => {
-                if !rest.is_empty() {
-                    return Err(self.reject("end takes nothing", at, end));
-                }
-                let Some(index) = self.blocks.len().checked_sub(1) else {
-                    return Err(self.reject("end closes no block", at, end));
-                };
-                if self.blocks[index].kind == Kind::Match && self.blocks[index].cases == 0 {
-                    return Err(self.reject("match needs a case", at, end));
-                }
-                self.balanced(index, span)?;
-                self.blocks.pop();
-                Piece::End
-            }
-            _ => {
+            "layout" => {
                 if self.count != 0 || !source[..at].trim().is_empty() {
-                    return Err(self.reject("layout opens the view", at, end));
+                    return Err(self.reject("k:layout opens the view", at, end));
                 }
-                Piece::Block(Directive::Layout, after, span)
+                Piece::Block(Directive::Layout, (after, to), span)
             }
+            _ => return Err(self.reject("Unknown k: tag", at, end)),
         };
         self.push(piece, at, end)?;
+        Ok(end)
+    }
+
+    /// A `>` in the literal text after a tag, before the next tag. It would
+    /// follow a tag that an unbracketed comparison closed early.
+    fn bare_angle(&self, mut at: usize) -> Option<usize> {
+        let source = self.source;
+        while let Some(c) = source[at..].chars().next() {
+            match c {
+                '>' => return Some(at),
+                '<' if source[at + 1..]
+                    .starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!') =>
+                {
+                    break;
+                }
+                '{' if opens(source, at) => at = self.close(at).ok()? + 1,
+                // A string of the comparison may hold `<`.
+                '"' => {
+                    let line = source[at + 1..].split('\n').next().unwrap_or_default();
+                    at += line.find('"').map_or(1, |n| n + 2);
+                }
+                _ => at += c.len_utf8(),
+            }
+        }
+        None
+    }
+
+    /// `<k:raw>`, whose tag spans `at..from`: the body is copied as written.
+    /// It is checked as markup with its braces masked, so it opens nothing that
+    /// a following slot could be part of.
+    fn literal(&mut self, at: usize, from: usize) -> Result<usize, Bad> {
+        let source = self.source;
+        let Some(len) = source[from..].find("</k:raw>") else {
+            return Err(self.reject("k:raw is not closed", at, from));
+        };
+        let to = from + len;
+        let masked = source[..to].replace('{', "_");
+        let mut body = Scan {
+            source: &masked,
+            base: self.base,
+            typed: true,
+            handlers: &[],
+            names: vec![],
+            pieces: vec![],
+            from,
+            count: 0,
+            foreign: self.foreign.clone(),
+            select: self.select,
+            blocks: vec![],
+        };
+        let mut next = from;
+        while let Some(found) = masked[next..].find('<') {
+            next = body.element(next + found)?;
+        }
+        if body.foreign != self.foreign || body.select != self.select || partial(&masked) {
+            return Err(self.reject("k:raw holds complete markup", at, to));
+        }
+        // The empty text on each side takes the trimming of the outer text.
+        for text in ["", &source[from..to], ""] {
+            self.pieces.push(Piece::Static(text.to_owned()));
+        }
+        let end = to + "</k:raw>".len();
+        self.from = end;
         Ok(end)
     }
 
@@ -482,7 +625,19 @@ impl Scan<'_> {
         Ok(at + n + 1)
     }
 
+    /// Markup at `at`. Only a comment may hold the text of a `k:` tag.
     fn markup(&mut self, at: usize) -> Result<usize, Bad> {
+        let next = self.element(at)?;
+        let source = self.source;
+        if !source[at..].starts_with("<!--")
+            && let Some(found) = (at..next).find(|&i| k_tag(source, i))
+        {
+            return Err(self.reject("A k: tag belongs in element text", found, found + 3));
+        }
+        Ok(next)
+    }
+
+    fn element(&mut self, at: usize) -> Result<usize, Bad> {
         let source = self.source;
         let rest = &source[at..];
         if let Some(body) = rest.strip_prefix("<!--") {
@@ -634,12 +789,11 @@ impl Scan<'_> {
             if c == '{' && !source[..at].ends_with('\\') {
                 let found = word(&source[at + 1..]);
                 let after = &source[at + 1 + found.len()..];
-                if self.typed && matches!(found, "end" | "else") && after.starts_with('}')
-                    || (self.names.iter().any(|n| n == found) || self.handlers.contains(&found))
-                        && after.starts_with(['}', '.'])
+                if (self.names.iter().any(|n| n == found) || self.handlers.contains(&found))
+                    && after.starts_with(['}', '.'])
                 {
                     return Err(self.reject(
-                        "A raw text body takes no slots or directives",
+                        "A raw text body takes no slots",
                         at,
                         at + found.len() + 2,
                     ));
@@ -767,7 +921,7 @@ impl Scan<'_> {
             tail.starts_with("/>") || tail.bytes().next().is_some_and(|b| blank(b) || b == b'>');
         let flag = self.typed && listed(BOOLEAN, attribute);
         let takes = if self.typed {
-            (flag || allowed(attribute)) && keyword(&self.source[at + 1..close]).is_none()
+            (flag || allowed(attribute)) && retired(&self.source[at + 1..close]).is_none()
         } else {
             attribute == "on"
         };
@@ -871,6 +1025,8 @@ impl Scan<'_> {
                 at += 2;
             } else if opens(source, at) {
                 at = self.unit(at)?;
+            } else if k_tag(source, at) {
+                at = self.directive(at)?;
             } else if bytes[at] == b'<' {
                 at = self.markup(at)?;
             } else {
@@ -879,7 +1035,7 @@ impl Scan<'_> {
         }
         self.flush(source.len());
         if let Some(block) = self.blocks.last() {
-            return Err(self.reject("This block has no end", block.at.0, block.at.1));
+            return Err(self.reject("This k: block is not closed", block.at.0, block.at.1));
         }
         if !self.foreign.is_empty() {
             return Err(self.reject("svg or math is not closed", source.len(), source.len()));
@@ -1286,7 +1442,7 @@ mod review {
         ] {
             assert!(typed(source, 0, SLOTS).is_ok(), "{source}");
         }
-        both_refuse("{if x}<select>{end}<title><p></title>");
+        both_refuse("<k:if x><select></k:if><title><p></title>");
     }
 
     #[test]

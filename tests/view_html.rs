@@ -50,17 +50,18 @@ export view Card(book: Book, note: string?, tone: string = "plain", done: bool =
 
 export view Shelf(books: list<Book>, counts: map, mode: string, link: string) {
     ```html
-    {layout Site(title: mode)}
-    {let total = books.length}
+    <k:layout Site(title: mode) />
+    <k:let total = books.length />
     <p>{total}</p>
-    {if total == 0}none{else if total == 1}one{else}many{end}
-    {for book in books}{Card(book, null)}{end}
-    {for name, count in counts}<i>{name}={count}</i>{end}
-    {for i in 0..2}<b>{i}</b>{end}
-    {match mode}{case "a"}A{case "b"}B{else}?{end}
+    <k:if total == 0>none<k:else if total == 1 />one<k:else />many</k:if>
+    <k:for book in books>{Card(book, null)}</k:for>
+    <k:for name, count in counts><i>{name}={count}</i></k:for>
+    <k:for i in 0..2><b>{i}</b></k:for>
+    <k:match mode><k:case "a" />A<k:case "b" />B<k:else />?</k:match>
     <a href="{link}">x</a><img src="{link}/{mode}">
     <textarea>{link}</textarea>
     <p>\{literal} {link ?? "none"}</p>
+    <k:raw><code>{raw} <k-x></code></k:raw>
     <script>var a = {ok: 1};</script>
     ```
 }
@@ -160,6 +161,7 @@ fn views_compile_to_escaped_html_on_both_backends() {
         "<b>0</b><b>1</b>",
         "<textarea>https://e.test/&lt;/textarea&gt;&lt;!--</textarea>",
         "<p>{literal} https:",
+        "<code>{raw} <k-x></code>",
         "<script>var a = {ok: 1};</script></main>",
         "\ntrue",
         // `Html?` passes unchanged when it holds a value.
@@ -198,9 +200,9 @@ fn nothing_but_a_view_or_the_library_makes_html() {
         "export fn f() { let h: view.Html = \"x\"; echo h }",
         "export view Page(content: view.Html) {\n```html\n{content}\n```\n}\nexport fn f(s: string) { echo Page(s) }",
         // A layout result is cast like any other.
-        "export fn Frame(content: view.Html): string => content\nexport view V() {\n```html\n{layout Frame()}\nx\n```\n}",
+        "export fn Frame(content: view.Html): string => content\nexport view V() {\n```html\n<k:layout Frame() />\nx\n```\n}",
         // An early return inside a slot's recovery is still the view's result.
-        "fn fail(): int => throw \"x\"\nexport view V(s: string) {\n```html\n{let n = fail() catch => return s}\n```\n}",
+        "fn fail(): int => throw \"x\"\nexport view V(s: string) {\n```html\n<k:let n = fail() catch => return s />\n```\n}",
     ] {
         let (code, _) = p.diagnostic(body);
         assert_eq!(code, "KS_SEALED", "{body}");
@@ -256,14 +258,24 @@ fn a_package_cannot_call_unsafe_raw() {
 fn a_slot_or_directive_in_an_unsafe_place_is_refused() {
     let p = Project::new("places");
     for (body, spanned) in [
-        // Directives outside element text.
-        ("<p {if x}class=\"a\"{end}>", "{if"),
-        ("<p class=\"{if x}a{end}\">", "{if x}"),
-        ("<title>{if x}a{end}</title>", "{if x}"),
-        ("<script>{if x}a{end}</script>", "{end}"),
+        // k: tags outside element text.
+        ("<p <k:if x>class=\"a\"</k:if>>", "<k:"),
+        ("<p class=\"<k:if x>a</k:if>\">", "<k:"),
+        ("<p title=\"a\" data-k=<k:else />>", "<k:"),
+        ("<title><k:if x>a</k:if></title>", "<k:"),
+        ("<textarea></k:if></textarea>", "</k"),
+        ("<script><k:if x>a</k:if></script>", "<k:"),
+        ("<style></k:for></style>", "</k"),
+        ("<noscript><k:if x>a</k:if></noscript>", "<k:"),
+        ("<svg><desc><k:if x></desc></svg>", "<"),
+        ("<p></p <k:if x>>", "<"),
+        // Retired forms, and slots in raw text.
+        ("{if x}a{end}", "{if x}"),
+        ("a{end}", "{end}"),
+        ("<p class=\"{if x}\">", "{if x}"),
         ("<style>p { color: {x} }</style>", "{x}"),
         // A branch or slot that finishes a tag or an end tag.
-        ("<{if x}{end}script>", "{if x}"),
+        ("<<k:if x></k:if>script>", "<k:if x>"),
         ("<{x}>", "{x}"),
         ("</{x}>", "{x}"),
         ("<!{x}>", "{x}"),
@@ -274,14 +286,44 @@ fn a_slot_or_directive_in_an_unsafe_place_is_refused() {
         ("<!DOCTYPE {x}>", "{x}"),
         ("<p></p a=\">\">{x}", "</p"),
         // Blocks that end in another state.
-        ("{if x}<svg>{end}</svg>", "{end}"),
-        ("<svg>{if x}</svg>{else}{end}", "{else}"),
-        ("{if x}<!--{end}-->", "{if x}"),
-        ("{if x}<p title=\"{end}\">", "{end}"),
-        ("{if x}a", "{if x}"),
-        ("a{end}", "{end}"),
-        ("{for y in x}{else}{end}", "{else}"),
-        ("{match x} a {case \"a\"}{end}", "a"),
+        ("<k:if x><svg></k:if></svg>", "</k:if>"),
+        ("<svg><k:if x></svg><k:else /></k:if>", "<k:else />"),
+        ("<k:if x><!--</k:if>-->", "<k:if x>"),
+        ("<k:if x><p title=\"</k:if>\">", "</k"),
+        ("<k:if x>a", "<k:if x>"),
+        ("a</k:if>", "</k:if>"),
+        ("<k:for y in x></k:if>", "</k:if>"),
+        ("<k:for y in x><k:else /></k:for>", "<k:else />"),
+        ("<k:match x> a <k:case \"a\" /></k:match>", "a"),
+        ("<k:match x></k:match>", "</k:match>"),
+        ("<k:case \"a\" />", "<k:case"),
+        // Malformed k: tags.
+        ("<k:if x />a", "<k:if x />"),
+        ("<k:if x><k:else></k:if>", "<k:else>"),
+        ("<k:let n = x>", "<k:let n = x>"),
+        ("<k:iff x></k:iff>", "<k:iff x>"),
+        ("<K:if x></k:if>", "<K:"),
+        ("<k:if x></K:if>", "</K:"),
+        ("<k:if x></k:if x>", "</k:if x>"),
+        ("<k:else></k:else>", "<k:else>"),
+        ("<k:if x", "<k:if"),
+        ("<k:if \"x></k:if>", "<k:if"),
+        ("<k:raw>a", "<k:raw>"),
+        ("<k:raw x></k:raw>", "<k:raw x>"),
+        // Raw content cannot leave anything open for a later slot.
+        ("<k:raw><p title=\"</k:raw>{x}\">", "<"),
+        ("<k:raw><svg></k:raw>{x}</svg>", "<k:raw>"),
+        ("<k:raw><!--</k:raw>{x}-->", "<!--"),
+        ("<k:raw><script></k:raw>{x}</script>", ""),
+        ("<k:raw><</k:raw>{x}>", "<k:raw>"),
+        ("<select><k:raw></select></k:raw>", "<k:raw>"),
+        // A comparison cannot end a tag early.
+        ("<k:if x > \"b\"></k:if>", "<k:if x >"),
+        ("<k:if x>\"b\"></k:if>", "<k:if x>"),
+        ("<k:if x>x</p><k:else if x > x /></k:if>", "<"),
+        ("<k:for c in x->split(\"\")>{c}> 0</k:for>", "<k:for"),
+        ("<k:let n = x.length > 1 />", "<k:let n = x.length >"),
+        ("<k:match x>0><k:case \"a\" /></k:match>", "<k:match x>"),
         // Unclosed markup would swallow whatever follows the view.
         ("<p title=\"{x}\"", "<"),
         ("<script>", ""),
@@ -324,23 +366,45 @@ fn a_slot_or_directive_in_an_unsafe_place_is_refused() {
 }
 
 #[test]
+fn a_k_tag_header_is_read_as_kscript() {
+    let p = Project::new("header");
+    p.put(
+        "pages.kscript",
+        "import './view.kscript' as view\nexport view V(n: int, s: string) {\n```html\n<k:if (n > 1) and n >= 2>big</k:if><k:for c in s->split(\">\")><i>{c}</i></k:for><k:let m = (n > 0) ? \"}>\" : \"\" />{m}<b>1 &gt; 0</b><!-- <k:if> -->\n```\n}\n",
+    );
+    p.put(
+        "main.test.kscript",
+        "import './pages.kscript' as pages\necho pages.V(3, \"a>b\")\n",
+    );
+    p.ok(&["lock", "main.test.kscript"]);
+    let output = p.ok(&["run", "main.test.kscript", "--locked"])["output"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        output,
+        "big<i>a</i><i>b</i>}&gt;<b>1 &gt; 0</b><!-- <k:if> -->"
+    );
+}
+
+#[test]
 fn views_are_bounded() {
     let p = Project::new("bounds");
-    let deep = "{if x}".repeat(33) + &"{end}".repeat(33);
-    p.refused("x: bool", &deep, "KS_VIEW", "{if x}");
+    let deep = "<k:if x>".repeat(33) + &"</k:if>".repeat(33);
+    p.refused("x: bool", &deep, "KS_VIEW", "<k:if x>");
     let long = format!("<p>{{x + \"{}\"}}</p>", "a".repeat(1100));
     p.refused("x: string", &long, "KS_VIEW", "{");
     // A layout that wraps itself never ends.
     p.refused(
         "content: view.Html",
-        "{layout V()}\n{content}",
+        "<k:layout V() />\n{content}",
         "KS_VIEW",
-        "{layout V()}",
+        "<k:layout V() />",
     );
     let mut chain = String::new();
     for i in 0..10 {
         chain += &format!(
-            "export view L{i}(content: view.Html) {{\n```html\n{{layout L{}()}}\n{{content}}\n```\n}}\n",
+            "export view L{i}(content: view.Html) {{\n```html\n<k:layout L{}() />\n{{content}}\n```\n}}\n",
             i + 1
         );
     }
@@ -349,7 +413,7 @@ fn views_are_bounded() {
     // A runaway loop ends at the runtime limits.
     p.put(
         "pages.kscript",
-        "import './view.kscript' as view\nexport view V(n: int) {\n```html\n{for i in 0..n}{end}\n```\n}\n",
+        "import './view.kscript' as view\nexport view V(n: int) {\n```html\n<k:for i in 0..n></k:for>\n```\n}\n",
     );
     p.put(
         "main.test.kscript",
@@ -367,7 +431,7 @@ fn svg_and_math_hold_no_raw_text_or_integration_points() {
     for (body, spanned) in [
         ("<svg><title><script>/*</title></svg>*/{x}</script>", "<"),
         ("<svg><title>{x}</title></svg>", "{x}"),
-        ("<svg><title>{if true}a{end}</title></svg>", "{if true}"),
+        ("<svg><title><k:if true>a</k:if></title></svg>", "<"),
         ("<svg><style><a></style></svg>", "<"),
         (
             "<svg><foreignObject></foreignObject></svg>",

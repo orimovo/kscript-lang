@@ -2044,7 +2044,7 @@ echo plain";
             return;
         };
         let main = "file:///folder/app.kscript";
-        let source = "import './view.kscript' as view\nview List(items: list, done: bool = false, note: string?) {\n    ```html\n    {if done}{note ?? \"none\"}{end}{for item in items}<p title={note}>{item}</p>{end}\n    ```\n}\n";
+        let source = "import './view.kscript' as view\nview List(items: list, done: bool = false, note: string?) {\n    ```html\n    <k:if done>{note ?? \"none\"}</k:if><k:for item in items><p title={note}>{item}</p></k:for>\n    ```\n}\n";
         c.open(main, source);
         let at = column(source, 1, "note:", 0);
         let refs = c.request("textDocument/references", point(main, 1, at + 1));
@@ -2052,7 +2052,7 @@ echo plain";
         let done = column(source, 1, "done:", 0);
         let definition = c.request(
             "textDocument/definition",
-            point(main, 3, column(source, 3, "done}", 1)),
+            point(main, 3, column(source, 3, "done>", 1)),
         );
         assert_eq!(definition["range"], span(1, done, done + 4));
         // A loop variable is declared by its directive.
