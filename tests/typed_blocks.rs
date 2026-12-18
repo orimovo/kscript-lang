@@ -1480,6 +1480,41 @@ export fn field(self: Job, name: string, type: FieldType): Job => self\n",
     );
 }
 
+// Anonymous block headers, exported blocks that name each other and
+// `alias.Block->verb` also work across modules.
+#[test]
+fn an_exported_block_is_usable_from_another_module() {
+    let p = Project::new();
+    p.put(
+        "queue.kscript",
+        "export interface Queue { name: string }\n\
+export fn block(name: string, tries: int = 3): Queue => {name: name}\n\
+export fn label(self: Queue): string => 'queue ' + self.name\n",
+    );
+    p.put(
+        "work.kscript",
+        "import './queue.kscript' as q\nexport fn block(queue: q.Queue, others: list<q.Queue>): string {\n    return queue.name + others[0].name\n}\n",
+    );
+    p.put(
+        "job.kscript",
+        "import './queue.kscript' as q\nexport interface Job { queue: string }\n\
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\n\
+export fn block(name: string, queue: q.Queue): Job => {queue: queue.name}\n\
+export fn field(self: Job, name: string, type: FieldType): Job => self\n",
+    );
+    p.put(
+        "shared.kscript",
+        "import './queue.kscript' as q\nimport './job.kscript' as j\n\
+export q Reading(tries: 5) {}\nexport j Plan(queue: Reading) { n: int }\n",
+    );
+    p.parity(
+        "import './queue.kscript' as q\nimport './work.kscript' as work\nimport './shared.kscript' as s\n\
+let done = work(queue: s.Reading, others: [s.Reading]) { }\necho done\n\
+echo s.Reading->label()\nlet plan = s.Plan()\necho plan.queue",
+        "ReadingReading\nqueue Reading\nReading",
+    );
+}
+
 // A method hook's `Self` parameter stands for the record the block declares.
 #[test]
 fn a_method_hook_self_parameter_is_the_blocks_record() {
