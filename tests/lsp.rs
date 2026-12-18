@@ -2080,7 +2080,10 @@ echo plain";
         assert_eq!(pair.as_array().unwrap().len(), 2, "{pair}");
         assert_eq!(pair[0]["range"]["start"]["line"], 3, "{pair}");
         assert_eq!(pair[1]["range"]["start"]["line"], 5, "{pair}");
-        let folds = c.request("textDocument/foldingRange", json!({"textDocument":{"uri":main}}));
+        let folds = c.request(
+            "textDocument/foldingRange",
+            json!({"textDocument":{"uri":main}}),
+        );
         assert!(
             folds
                 .as_array()
@@ -2090,7 +2093,10 @@ echo plain";
             "{folds}"
         );
         // Code in a header or brace gets tokens; HTML and `k:raw` get none.
-        let tokens = c.request("textDocument/semanticTokens/full", json!({"textDocument":{"uri":main}}));
+        let tokens = c.request(
+            "textDocument/semanticTokens/full",
+            json!({"textDocument":{"uri":main}}),
+        );
         let data = tokens["data"].as_array().unwrap();
         let mut line = 0;
         let lines: Vec<u64> = data

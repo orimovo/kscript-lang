@@ -367,9 +367,11 @@ impl Analysis<'_> {
             }
             let mut open = vec![];
             for (i, _) in before[..lead].match_indices('k') {
-                let block = ["if", "for", "match"]
-                    .into_iter()
-                    .find(|name| before[i..].strip_prefix("k:").is_some_and(|t| t.starts_with(name)));
+                let block = ["if", "for", "match"].into_iter().find(|name| {
+                    before[i..]
+                        .strip_prefix("k:")
+                        .is_some_and(|t| t.starts_with(name))
+                });
                 match (&before[..i], block) {
                     (head, Some(name)) if head.ends_with("</") => {
                         open.pop_if(|last| *last == name);
