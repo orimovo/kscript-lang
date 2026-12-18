@@ -1,11 +1,14 @@
 //! Named environment values in a command plan.
 //!
-//! A plan is pure: it holds only the markers `${env:NAME}` and `${file:NAME}`.
+//! A plan is pure: it holds only the markers `${env:NAME}`, `${file:NAME}`,
+//! `${host:NAME}` and `${dir:NAME}`.
 //! `kscript deploy --exec` replaces them just before the process starts, and
 //! only for names the caller granted with `--pass-env`. `env` puts the value
 //! into one argument or into the JSON input. `file` writes it to a private
 //! file and puts that file's path there, for a key that a program reads from
-//! disk. A missing value stops the command before it starts. Values never
+//! disk. `host` and `dir` are `env` with a checked shape, for a value that a
+//! program parses itself: a DNS name or IPv4 address, and an absolute folder.
+//! A missing value stops the command before it starts. Values never
 //! reach plan output, errors or the child's environment.
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +24,8 @@ const MAX_EXPANDED: usize = 1 << 20;
 pub(crate) enum Kind {
     Env,
     File,
+    Host,
+    Dir,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -42,6 +47,10 @@ fn scan(text: &str) -> Option<Vec<(usize, usize, Kind, &str)>> {
             (Kind::Env, t)
         } else if let Some(t) = rest.strip_prefix("file:") {
             (Kind::File, t)
+        } else if let Some(t) = rest.strip_prefix("host:") {
+            (Kind::Host, t)
+        } else if let Some(t) = rest.strip_prefix("dir:") {
+            (Kind::Dir, t)
         } else {
             at = start + 2;
             continue;
@@ -191,10 +200,23 @@ fn private_dir() -> Result<PathBuf, &'static str> {
 }
 
 fn value_ok(value: &str, kind: Kind) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_VALUE
-        && !value.contains('\0')
-        && (kind == Kind::File || !value.contains(['\n', '\r']))
+    let shaped = match kind {
+        Kind::File => true,
+        Kind::Env => !value.contains(['\n', '\r']),
+        // No ':', '/', '@' or space: nothing a program could split or run.
+        Kind::Host => {
+            value.len() <= 253
+                && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        }
+        Kind::Dir => value.strip_prefix('/').is_some_and(|rest| {
+            !value.chars().any(char::is_control)
+                && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        }),
+    };
+    !value.is_empty() && value.len() <= MAX_VALUE && !value.contains('\0') && shaped
 }
 
 /// The expanded arguments and input. `lookup` returns a variable's value.
@@ -231,7 +253,7 @@ pub(crate) fn expand(
         for (start, stop, kind, name) in scan(text).ok_or("KS_GRANT")? {
             out.push_str(&text[at..start]);
             let piece = match kind {
-                Kind::Env => values[name].clone(),
+                Kind::Env | Kind::Host | Kind::Dir => values[name].clone(),
                 Kind::File => files.paths[name].to_str().ok_or("KS_GRANT")?.to_owned(),
             };
             if json {
@@ -262,7 +284,7 @@ pub(crate) fn expand(
         args.push(text);
     }
     let template = request["input"].as_str().ok_or("KS_GRANT")?;
-    if template.contains("${env:") || template.contains("${file:") {
+    if !scan(template).ok_or("KS_GRANT")?.is_empty() {
         serde_json::from_str::<Value>(template).map_err(|_| "KS_GRANT")?;
     }
     let input = substitute(template, true)?;
@@ -353,6 +375,34 @@ mod tests {
         let many = "${env:HOST}".repeat(100_000);
         let request = json!({"args":[many],"input":""});
         assert_eq!(expand(&request, lookup).err(), Some("KS_GRANT"));
+    }
+
+    #[test]
+    fn host_and_dir_values_are_checked_before_they_reach_an_argument() {
+        for (marker, value, ok) in [
+            ("host", "stage-1.example.org", true),
+            ("host", "10.0.0.1", true),
+            ("host", "h:;touch x;#", false),
+            ("host", "h/path", false),
+            ("host", "user@h", false),
+            ("host", "2001:db8::1", false),
+            ("host", "a b", false),
+            ("host", ".example", false),
+            ("dir", "/home/runner/work/site", true),
+            ("dir", "/tmp/a b", true),
+            ("dir", "/", false),
+            ("dir", "..", false),
+            ("dir", "relative/path", false),
+            ("dir", "/a/../b", false),
+            ("dir", "/a/./b", false),
+            ("dir", "/a//b", false),
+            ("dir", "/a/", false),
+            ("dir", "/a\nb", false),
+        ] {
+            let request = json!({"args":[format!("x@${{{marker}:VALUE}}:/srv")],"input":""});
+            let result = expand(&request, |_| Some(value.into()));
+            assert_eq!(result.is_ok(), ok, "{marker} {value:?}");
+        }
     }
 
     #[test]
