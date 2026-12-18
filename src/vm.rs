@@ -356,9 +356,11 @@ impl Program {
                 SetPath(i, n) => {
                     let value = pop!();
                     let at = stack.len().checked_sub(n).ok_or("KS_STACK")?;
-                    let cost = locals[f.base + i].set_path(&stack[at..], value)?;
+                    let mut cost = 0;
+                    let done = locals[f.base + i].set_path(&stack[at..], value, &mut cost);
                     stack.truncate(at);
                     charge!(cost);
+                    done?;
                     continue;
                 }
                 Clear(start, end) => {

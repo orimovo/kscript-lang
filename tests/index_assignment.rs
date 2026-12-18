@@ -151,3 +151,27 @@ fn a_refused_write_changes_nothing_and_limits_hold() {
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
+
+#[test]
+fn replacing_a_large_value_is_charged() {
+    let dir = std::env::temp_dir().join(format!("ks-assign-{}-charge", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let script = dir.join("main.kscript");
+    // Each pass replaces about 600 KB, which unpaid took minutes.
+    fs::write(
+        &script,
+        "var inner = []\nfor j in 0..10000 {\n    inner[j] = 0\n}\nvar a = []\nfor k in 0..30 {\n    a[k] = inner\n}\nvar h = [a]\nh[1] = 0\nfor i in 0..20000 {\n    var b = h\n    b[0] = 0\n}\necho 'finished'\n",
+    )
+    .unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("run")
+        .arg(&script)
+        .output()
+        .unwrap();
+    assert!(!run.status.success(), "{run:?}");
+    assert!(
+        String::from_utf8_lossy(&run.stdout).contains("KS_STEP"),
+        "{run:?}"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}

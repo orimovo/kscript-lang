@@ -179,9 +179,16 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
                 }
                 visit(cleanup, f);
             }
-            S::Bind { value, .. } | S::Assign { value, .. } | S::Constant { value, .. } => {
+            #[cfg(not(kscript_slim))]
+            S::Assign { path, value, .. } => {
+                for key in path {
+                    expr(key, f)
+                }
                 expr(value, f)
             }
+            #[cfg(kscript_slim)]
+            S::Assign { value, .. } => expr(value, f),
+            S::Bind { value, .. } | S::Constant { value, .. } => expr(value, f),
             S::If(branches, no) => {
                 for (test, yes) in branches {
                     expr(test, f);

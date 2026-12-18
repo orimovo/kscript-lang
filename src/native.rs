@@ -804,7 +804,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                 Store(i) => format!("s.locals[base+{i}]=s.pop()?;"),
                 #[cfg(not(kscript_slim))]
                 SetPath(i, n) => format!(
-                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let cost=s.locals[base+{i}].set_path(&s.stack[at..],v)?;s.stack.truncate(at);s.charge(cost)?;}}"
+                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=s.locals[base+{i}].set_path(&s.stack[at..],v,&mut cost);s.stack.truncate(at);s.charge(cost)?;done?;}}"
                 ),
                 Clear(start, end) => {
                     format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")

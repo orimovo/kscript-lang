@@ -18,12 +18,24 @@ impl Val {
         Ok(MAX_BYTES - target.remaining)
     }
 
+    /// Measures, adding the walk to `cost`, including one that fails.
+    fn charged(&self, depth: usize, cost: &mut usize) -> Result<usize, String> {
+        let size = self.measure(depth);
+        *cost += size.as_ref().map_or(MAX_BYTES, |n| *n) / 16;
+        size
+    }
+
     /// `root[k1][k2] = value`, in place wherever nothing else holds the
-    /// container. Returns the steps to charge. Nothing changes on failure.
-    pub(crate) fn set_path(&mut self, keys: &[Val], value: Val) -> Result<usize, String> {
-        let added = value.measure(keys.len())?;
-        // Check the whole path before writing any of it.
-        let (mut at, mut removed, mut extra) = (&*self, 0, 0);
+    /// container. Nothing changes on failure. The caller charges `cost` either
+    /// way, so failed writes cannot do unpaid work.
+    pub(crate) fn set_path(
+        &mut self,
+        keys: &[Val],
+        value: Val,
+        cost: &mut usize,
+    ) -> Result<(), String> {
+        // Check the whole path before measuring or writing any of it.
+        let (mut at, mut removed, mut extra) = (&*self, None, 0);
         for (depth, key) in keys.iter().enumerate() {
             let last = depth + 1 == keys.len();
             let next = match (at, key) {
@@ -55,21 +67,23 @@ impl Val {
                 _ => return Err("KS_INDEX".into()),
             };
             match next {
-                Some(v) if last => removed = v.measure(keys.len())?,
+                Some(v) if last => removed = Some(v),
                 Some(v) => at = v,
                 None => {}
             }
         }
-        let mut cost = 0;
+        let added = value.charged(keys.len(), cost)?;
+        let removed = match removed {
+            Some(v) => v.charged(keys.len(), cost)?,
+            None => 0,
+        };
         let held = match self {
             List(xs) => xs.size().get(),
             Map(xs) => xs.size().get(),
             _ => 0,
         };
         let held = if held == 0 {
-            let size = self.measure(0)?;
-            cost += size / 16;
-            size
+            self.charged(0, cost)?
         } else {
             held
         };
@@ -77,7 +91,6 @@ impl Val {
         if total > MAX_BYTES {
             return Err(LIMIT.into());
         }
-        cost += added / 16;
         let mut at = self;
         let mut size = total;
         let mut value = Some(value);
@@ -87,7 +100,7 @@ impl Val {
                 (List(xs), Int(n)) => {
                     let n = *n as usize;
                     if xs.is_shared() {
-                        cost += xs.len();
+                        *cost += xs.len();
                     }
                     xs.make_mut();
                     xs.size().set(size);
@@ -105,7 +118,7 @@ impl Val {
                 }
                 (Map(xs), Str(k)) => {
                     if xs.is_shared() {
-                        cost += xs.len();
+                        *cost += xs.len();
                     }
                     xs.make_mut();
                     xs.size().set(size);
@@ -122,6 +135,6 @@ impl Val {
             // Only the root keeps a size: an inner one would miss later writes.
             size = 0;
         }
-        Ok(cost)
+        Ok(())
     }
 }
