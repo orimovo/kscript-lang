@@ -12,7 +12,7 @@ Updated 17 December 2026. **3 of 8 implemented** in this repository. An experime
 | 4 | [Connection reuse and request verification](#4-reuse-outbound-connections-and-verify-every-signed-request) | In progress | 5 | The [outbound client](https://github.com/orimovo/kscript-libraries/blob/main/services/src/client.rs) reuses connections per worker. Test signed request verification and pool isolation. The token optimisation has inconclusive results. |
 | 5 | [Interrupted writes](#5-treat-interrupted-writes-as-a-correctness-gate) | Proposed | 4, 5 | Exercise disconnects and rollback against the future database host. Verify rows and pool recovery after every burst. |
 | 6 | [Abort on panic](#6-abort-on-panic-in-the-production-cli) | Implemented | 4 | −169,888 CLI bytes, VM geomean 0.95. [Measurements](docs/performance.md#production-cli-size-opt-level-and-panic-strategy), [worker threads](src/system.rs), [worker regression](tests/service_workers.rs), [raw data](evidence/2026-12-17/opt-level-panic.json) |
-| 7 | [Prune unreachable library functions from fast images](#7-prune-unreachable-library-functions-from-fast-images) | Proposed | 4 | Unused exports add about 640 bytes each to developer fast builds. Native builds already drop them. |
+| 7 | [Prune unreachable library functions from fast images](#7-prune-unreachable-library-functions-from-fast-images) | Implemented | 4 | Unused exports add about 640 bytes each to developer fast builds. Native builds already drop them. |
 | 8 | [Entropy-coded runtime sources](#8-entropy-code-the-runtime-sources-embedded-for-native-builds) | Implemented | 4 | −28,864 CLI bytes. [Codec](src/pack_codec.rs), [native build tests](tests/native.rs), [measurements](evidence/2026-12-17/runtime-source-pack.json) |
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
@@ -94,14 +94,16 @@ Define cancellation at the host interface. Preserve cancellation before work sta
 
 ## 7. Prune unreachable library functions from fast images
 
-**Status:** Proposed. Measured gap, no change yet.
+**Status:** Implemented.
 
 | Question | Result |
 | --- | --- |
-| Problem | The developer fast image encodes every body of every imported module. 400 unused functions add 256,512 bytes |
+| Problem | The developer fast image encoded every body of every imported module. 400 unused functions add 256,512 bytes |
 | Native builds | Unaffected: `rustc` removes them (equal SHA-256) |
-| Fix | Keep bodies reachable from the entry, renumber `Call` targets in [image.rs](src/image.rs) |
-| Next test | Synthetic library, a function reached only by a handler value, and the issues app size before and after |
+| Change | [prune.rs](src/prune.rs) keeps the bodies and argument layouts reachable from the entry before the image is emitted |
+| Result | 400 unused functions: image 1,039,296 → 793,056 bytes, median peak RSS 2,179,072 → 1,867,776 (macOS arm64) |
+| Limits | Unused strings and rules stay. `kscript run` is unchanged. The issues app was not re-measured |
+| Reproduce | `cargo test --features fast-build --test fast_build unused_functions` |
 
 ## 8. Entropy-code the runtime sources embedded for native builds
 

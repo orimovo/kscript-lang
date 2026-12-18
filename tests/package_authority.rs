@@ -322,7 +322,10 @@ fn a_named_import_carries_the_same_grants_as_an_alias() {
     let why = a.cli(&["tree", "main.kscript", "--why", "acme/reader"], "");
     assert_eq!(why["effectiveGrants"], json!(["read"]));
     a.cli(&["run", "main.kscript"], "KS_GRANT");
-    a.cli(&["run", "main.kscript", "--read", "private", "--locked"], "");
+    a.cli(
+        &["run", "main.kscript", "--read", "private", "--locked"],
+        "",
+    );
     // The wrapper was never given the right, whichever way it imports.
     a.put("main.kscript", "import 'acme/wrapper' { get }\necho get()");
     a.put(

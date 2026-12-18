@@ -6,8 +6,6 @@ mod cycle;
 mod integers;
 mod nested;
 pub(crate) mod periodic;
-#[cfg(any(test, feature = "fast-build"))]
-mod prune;
 pub(crate) mod reduction;
 mod text;
 

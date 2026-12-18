@@ -508,12 +508,15 @@ fn listing(
     });
     let graph = project(&decls)?;
     let owner = *graph[0].imports.get(&alias)?;
-    let names = graph[owner].stmts.iter().filter_map(|stmt| match &stmt.kind {
-        S::Fn(f) if f.export && !f.name.contains(['#', '.']) => Some(&f.name),
-        S::Type(t) if t.export && !t.name.contains(['#', '.']) => Some(&t.name),
-        S::Constant { name, .. } => Some(name),
-        _ => None,
-    });
+    let names = graph[owner]
+        .stmts
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            S::Fn(f) if f.export && !f.name.contains(['#', '.']) => Some(&f.name),
+            S::Type(t) if t.export && !t.name.contains(['#', '.']) => Some(&t.name),
+            S::Constant { name, .. } => Some(name),
+            _ => None,
+        });
     Some(
         names
             .filter(|n| !listed.contains(&n.as_str()))

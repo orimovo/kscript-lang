@@ -177,8 +177,11 @@ fn a_clash_with_a_local_or_another_import_fails() {
         "double",
     );
     // One statement per module: list the names beside its alias instead.
-    Script::new("import \"./lib.kscript\" as lib\nimport \"./lib.kscript\" { double }\n")
-        .invoke("check", &[], 3);
+    Script::new("import \"./lib.kscript\" as lib\nimport \"./lib.kscript\" { double }\n").invoke(
+        "check",
+        &[],
+        3,
+    );
 }
 
 #[test]
@@ -235,11 +238,7 @@ fn completion_offers_exports_parameters_and_listed_types() {
     for (source, offered, hidden) in [
         ("import \"./lib.kscript\" { |", "quad", "hidden"),
         ("import \"./lib.kscript\" { double, |", "Colour", "double"),
-        (
-            "import \"./lib.kscript\" { double }\ndouble(|",
-            "n",
-            "quad",
-        ),
+        ("import \"./lib.kscript\" { double }\ndouble(|", "n", "quad"),
         (
             "import \"./lib.kscript\" { Name }\nlet x: |\n",
             "Name",

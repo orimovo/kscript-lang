@@ -1,5 +1,9 @@
 # KScript implementation progress
 
+**18 December · named imports (unreleased).** `import "x" { a, b }`, alone or after `as y`, brings only the listed exports into scope ([rules](docs/language.md#imports)). A listed name is resolved as `alias.name` after module linking, so both backends, grants and locks are unchanged. Check: `cargo test --features host,fmt,lsp,mcp,testing --test named_imports`, `--test package_authority`, and `--features ide --test lsp listed_names`. Open: listed names are not visible inside view or html fences; the editor grammar in kscript-libraries was not checked; Linux and Windows are left to CI.
+
+**18 December · fast images drop unreachable functions (unreleased, developer CLI).** 400 unused library functions no longer add 246 KB ([measurement](docs/performance.md#unused-library-functions-in-applications)). Function numbers in a fast image's runtime fault text now count only the kept functions. Check: `cargo test --features fast-build --test fast_build`.
+
 **18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources. ⚠️ `cli_bytes` is 2,250,000, approved by the user. Check: `cargo test --test codec`.
 
 **18 December · production CLI budget (unreleased).** `cli_bytes` rises to 2,250,000, approved by the user, so typed views can ship in every build profile ([why](docs/performance.md#active-linux-x64-budgets)). No code change. Check: `python3 -B tools/performance.py --target x86_64-unknown-linux-musl`.

@@ -102,6 +102,28 @@ echo {up: fn(s) => s->upper()}.up("hi")
 
 A function that is not a value of one parameter reports `KS_ARGUMENT` as a callback. A library that calls a function value needs every host delegation that any function value in the program requires, as for block methods. The check does not follow which values reach the library, so a generic helper such as `apply(f)` fails to lock with `KS_GRANT` once the application creates any function value that uses a granted library.
 
+## Imports
+
+`import "x" as y` reaches a module's exports as `y.name`. `import "x" { a, b }` brings only the listed exports into scope as `a` and `b`. `import "x" as y { a }` does both. A module is imported by one statement.
+
+```kscript fragment
+import "./prices.kscript" { total, Price, Currency }
+import "./cart.kscript" as cart {
+    Item,
+}
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| What can be listed | Exported functions, types, records, interfaces, enums, constants and block-declared models |
+| Unknown or private name | `KS_IMPORT` or `KS_PRIVATE` at the name |
+| Listed twice, or equal to an import alias | `KS_DUPLICATE_IMPORT` at the name |
+| A local declaration, binding, parameter or block field with a listed name | `KS_DUPLICATE`. A listed name is never shadowed |
+| Unlisted exports | Not in scope, including as `->name` methods. A type's own methods follow the type |
+| Forms keyed on an alias | `alias { }` blocks, docblock fences, builders, views, member hooks and command providers need `as`. Listing `block` or `docblock` imports an ordinary function |
+| Fence bodies | A listed name is not visible inside a view or html fence. Use an alias there |
+| Grants and locks | The same as an alias import. Listed names are not recorded in the lock |
+
 ## Naming and bindings
 
 | Existing idiom | Proposed spelling |

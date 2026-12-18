@@ -1,6 +1,6 @@
 //! Drop the bodies an executable can never enter, before it is emitted.
 
-use super::{Body, Op, Program};
+use crate::vm::{Body, Op, Program};
 
 impl Program {
     /// Keep the bodies reachable from the entry, and the argument layouts they

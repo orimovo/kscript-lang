@@ -19,7 +19,8 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
                 continue;
             };
             for (name, start, end) in names {
-                let fail = |code, message| Err(at(&graph[id], index, code, message, (*start, *end)));
+                let fail =
+                    |code, message| Err(at(&graph[id], index, code, message, (*start, *end)));
                 let Some(&target) = graph[id].imports.get(alias) else {
                     continue;
                 };

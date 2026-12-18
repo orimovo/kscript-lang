@@ -332,7 +332,9 @@ fn unused_functions_stay_out_of_the_image() {
     };
     let small = size(USED);
     let unused: String = (0..400)
-        .map(|i| format!("export fn unused{i}(n: int): int {{ let a = n * {i}\n return a + {i} }}\n"))
+        .map(|i| {
+            format!("export fn unused{i}(n: int): int {{ let a = n * {i}\n return a + {i} }}\n")
+        })
         .collect();
     let large = size(&format!("{unused}{USED}"));
     // Each kept function costs hundreds of bytes.

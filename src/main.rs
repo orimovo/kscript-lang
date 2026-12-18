@@ -47,6 +47,8 @@ mod native;
 mod pack_codec;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(any(test, feature = "fast-build"))]
+mod prune;
 mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
