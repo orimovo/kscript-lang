@@ -54,11 +54,20 @@ gh release download "$tag" --dir "$verify"
 cmp SHA256SUMS "$verify/SHA256SUMS"
 (cd "$verify" && sha256sum --check --strict SHA256SUMS)
 test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$target"
-if [[ -n ${CANDIDATE:-} ]]; then
-    bash "$guard"
-    gh api --method PATCH "$repo/git/refs/heads/main" -f sha="$target" -F force=false
-    git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-        push --force-with-lease="refs/heads/$BRANCH:$target" origin ":refs/heads/$BRANCH" \
-        || echo "::warning::Could not clean up $BRANCH. Check the branch before deleting it."
-fi
 echo "Published [KScript $tag](https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag) at $target. Verified all 24 downloads." >> "$GITHUB_STEP_SUMMARY"
+
+# main takes changes only through a pull request, so never write to it from here.
+if [[ -n ${CANDIDATE:-} ]]; then
+    body="Moves the version and installer pins to $tag, which is already published and verified.
+
+Head must be \`$target\`, the commit that passed this run's checks. Merge with a merge commit so the tag stays in history, then delete \`$BRANCH\`:
+
+    gh pr merge $BRANCH --merge --delete-branch --match-head-commit $target"
+    if [[ $(gh api "$repo/git/ref/heads/$BRANCH" --jq .object.sha) != "$target" ]] ||
+        ! pr=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+            --title "Release $tag" --body "$body"); then
+        echo "::error title=Release pull request not opened::$tag is published but main is unchanged. Push a release/ branch at commit $target, open a pull request into main and merge it with a merge commit."
+        exit 1
+    fi
+    echo "Merge $pr with a merge commit to move the installers to $tag." >> "$GITHUB_STEP_SUMMARY"
+fi
