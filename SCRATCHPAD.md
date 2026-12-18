@@ -34,6 +34,18 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 | The persistent listener needs a fresh per-request budget after a disconnected client | Static | Exercise with `tests/web.py` |
 | Windows link counts and Linux/Windows CI for the grant and editor reviews | Not run | Verify on CI |
 
+**18 December · HTTP headers, cookies, redirects · security review.** Branches `feat/http-headers-pin` and kscript-libraries `feat/http-headers-cookies`. An independent review found no critical, high or medium findings. `tests/http_policy.py` (VM and standalone), the `http_policy` tests, adapter pins and cookie type probes were executed. Windows and the full Rust suite were not. Owner: Outcoded gap coordinator.
+
+| Open finding | Severity | Next check |
+| --- | --- | --- |
+| Response cookies allow 8 x 3800 bytes but a request header line over 8192 gets 431, so a handler can lock a browser out | Low | Cap total `Set-Cookie` below the request limit |
+| A routed dependency without `listen` can return cookies with any host-only name except `__Host-kscript*` | Low | Decide whether cookie names need declaring, or document it |
+| A declared CSP replaces the default, dropping `form-action` and `base-uri` | Low | Document it or use a fuller example |
+| A root app with `httpPolicy` and no lock can add `redirectOrigins` with no review | Low | Require a lock when a policy is present, or qualify the docs |
+| Docs still say generic server failures although `expose: true` exists | Info | Fix the sentence in docs/security.md |
+| The cookie cache guard is a substring test | Info | Parse the directives |
+| Host-only and domain cookies may share a name; a public `Cache-Control` can be selected on an authenticated page | Info | Document |
+
 **18 December · first-batch security review (clock/env grants, listen by name, HMAC).** Branches `feat/clock-env-grants`, `feat/listen-by-name`, kscript-libraries `feat/crypto-hmac`. An independent review found no critical, high or medium findings. Owner: Outcoded gap coordinator.
 
 | Open finding | Severity | Next check |
