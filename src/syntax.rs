@@ -1409,14 +1409,17 @@ impl<'a> Parser<'a> {
             "export"
                 if top
                     && (matches!(self.ahead(1), "type" | "interface" | "enum")
-                        || self.ahead(1) == "sealed" && self.ahead(2) == "type") =>
+                        || cfg!(feature = "host")
+                            && self.ahead(1) == "sealed"
+                            && self.ahead(2) == "type") =>
             {
                 self.bump();
                 S::Type(self.refinement(true)?)
             }
             // `sealed` stays an ordinary name anywhere else.
             "sealed"
-                if self.ahead(1) == "type"
+                if cfg!(feature = "host")
+                    && self.ahead(1) == "type"
                     && self.tokens.get(self.at + 2).is_some_and(|next| {
                         next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
                     }) =>
@@ -1548,7 +1551,7 @@ impl<'a> Parser<'a> {
                 spans: vec![],
             });
         }
-        let sealed = self.take("sealed");
+        let sealed = cfg!(feature = "host") && self.take("sealed");
         self.need("type")?;
         let name = self.type_name()?;
         self.need("with")?;

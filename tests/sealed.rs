@@ -1,3 +1,6 @@
+//! `sealed type` exists in `host` builds only.
+#![cfg(feature = "host")]
+
 use serde_json::Value;
 use std::{
     fs,

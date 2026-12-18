@@ -402,7 +402,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     };
     // A sealed type compiles to a rule that no runtime value satisfies (an
     // empty `oneOf`), so dynamic data can never become one in either backend.
-    if decl.sealed
+    let sealed = cfg!(feature = "host") && decl.sealed;
+    if sealed
         && (base != "string"
             || decl.min.or(decl.max).is_some()
             || decl.fold != 0
@@ -420,7 +421,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         base,
         min: decl.min,
         max: decl.max,
-        one_of: decl.one_of || decl.sealed,
+        one_of: decl.one_of || sealed,
         fold: decl.fold,
         pattern,
         text: vec![],
@@ -709,7 +710,7 @@ impl<'a> Context<'a> {
     }
     // Rules made for lists have no declaration and are never sealed.
     fn sealed(&self, id: usize) -> bool {
-        self.declarations.get(id).is_some_and(|d| d.sealed)
+        cfg!(feature = "host") && self.declarations.get(id).is_some_and(|d| d.sealed)
     }
     // The module that declares type `id`.
     fn owner_of(&self, id: usize) -> usize {
@@ -1346,7 +1347,7 @@ fn compile_with_root(
                     descriptor["kind"] = json!("type");
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
-                    if decl.sealed {
+                    if cfg!(feature = "host") && decl.sealed {
                         descriptor["sealed"] = json!(true);
                     }
                     descriptor[if rule.one_of { "oneOf" } else { "not" }] = if rule.base == "int" {
@@ -1406,7 +1407,7 @@ fn compile_with_root(
             let (m, f) = cx.functions[id - 1];
             (m, Some(f))
         };
-        let copied = cx.stamped.values().any(|&(_, stamp)| stamp == id);
+        let copied = cfg!(feature = "host") && cx.stamped.values().any(|&(_, stamp)| stamp == id);
         let mut c = Compiler::blank(&mut cx, m, function);
         c.copied = copied;
         #[cfg(feature = "lsp")]

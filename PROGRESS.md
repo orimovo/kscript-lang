@@ -1,6 +1,6 @@
 # KScript implementation progress
 
-**18 December · `sealed type` (experiment, unreleased, all builds).** Only the declaring module can turn a string into the type. Everything else is `KS_SEALED` while compiling, and the sealed rule accepts no runtime value, so neither backend needs new runtime code. Gaps: a `list<T>` of a sealed type cannot be built yet. This is phase 1 of the `view` gap for the Outcoded port. Check: `cargo test --locked --test sealed`.
+**18 December · `sealed type` (experiment, unreleased, `host` builds).** Only the declaring module can turn a string into the type. Everything else is `KS_SEALED` while compiling, and the sealed rule accepts no runtime value, so neither backend needs new runtime code. Gaps: a `list<T>` of a sealed type cannot be built yet. This is phase 1 of the `view` gap for the Outcoded port. Check: `cargo test --locked --test sealed`.
 
 **18 December · root-declared HTTP policy (unreleased, `host` builds).** The application manifest takes an `http` object (CSP, caching, referrer, opener and permissions values, cookie domains, redirect origins), and the reviewed `kscript/http` 0.3.0-rc.1 reads it through a compile-time `hostPolicy()`. The policy code is compiled out of builds without `host`, which refuse `http` as `KS_MANIFEST`, so the production size budget is unchanged. See [security](docs/security.md#loosening-http-defaults). Check: `cargo test --features host --test http_policy`, and `python3 -B tests/http_policy.py <kscript>` in kscript-libraries (locked VM and standalone, macOS only so far).
 
