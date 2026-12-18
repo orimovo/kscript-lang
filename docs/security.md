@@ -131,7 +131,7 @@ echo issues.read(ticket, viewerTeam: 9) == null
 
 ```mermaid
 flowchart LR
-    A["Application entry"] --> B{"Reviewed adapter bytes and package name?"}
+    A["Application file"] --> B{"Reviewed adapter bytes and package name?"}
     B -- no --> C["No host call"]
     B -- yes --> D{"Explicit read, write or listen grant?"}
     D -- no --> E["KS_GRANT"]
@@ -139,15 +139,30 @@ flowchart LR
     G["Ordinary dependency"] --> E
 ```
 
-The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Calls into pinned adapters are restricted to the entry module, with the explicit service delegation described below. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
+The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Calls into pinned adapters are restricted to the application's own files, with the explicit service delegation described below for libraries. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
 
 [Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers. This conservative check can reject an unprivileged library even when a particular request would never reach the privileged method. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
 
 `--read DIR` permits regular UTF-8 files up to 1 MiB. `--write DIR` creates new files only. Use trusted, stationary directories. The portable checks reject links and traversal but cannot prevent concurrent replacement. Hard link checks currently use Unix metadata. The five-second file deadline applies between synchronous OS calls. This prototype is unsuitable for hostile directory trees.
 
+#### Which files are the application
+
+The application is the entry and every file of its own package that relative imports or `bootstrap` listings reach. Its files share one set of rights: each may call any service, adapter or granted library the entry may call. Review them as one program, including files copied in from elsewhere. They still cannot use raw host operations.
+
+| Not the application | Enforced by |
+| --- | --- |
+| Installed packages and `path` dependencies, with their own relative imports | Each file keeps the package it was loaded from |
+| A declared dependency folder, or any folder with its own `kscript.json` | A relative import into it is `KS_IMPORT_PATH` |
+| Files outside the project, through `..` or a symbolic link | `KS_IMPORT_PATH` |
+| A library's own files while its documentation examples run | The example loader |
+
+A library cannot borrow these rights through a function value or block method that an application file gave it. See the [boundary tests](../tests/app_file_grants.rs).
+
+Before this rule, only the entry and listed routes files had these rights. An imported or `policies` file that was refused with `KS_GRANT` now runs with them.
+
 ### Third-party host operations
 
-For a new non-`kscript/` package, the application can [delegate specific operations](packages.md#give-an-independently-authored-library-a-host-operation). Only direct local package entry files at the exact declared path qualify. The compiler rejects duplicate, unknown and library-supplied grants. The graph must have a matching lock, including the application's manifest, delegated operations and package bytes. A caller outside the application entry must have every delegation of its callee, including on extension methods and fenced blocks. Recheck source before renewing any lock.
+For a new non-`kscript/` package, the application can [delegate specific operations](packages.md#give-an-independently-authored-library-a-host-operation). Only direct local package entry files at the exact declared path qualify. The compiler rejects duplicate, unknown and library-supplied grants. The graph must have a matching lock, including the application's manifest, delegated operations and package bytes. A caller outside the application must have every delegation of its callee, including on extension methods and fenced blocks. Recheck source before renewing any lock.
 
 | Application delegation | Operations available to that package entry | Additional runtime limit |
 | --- | --- | --- |
@@ -312,7 +327,7 @@ The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/lib
 
 ## Optional service processes
 
-The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application entry itself is trusted. Neither installation nor a manifest alone starts a process.
+The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application's own files are trusted. Neither installation nor a manifest alone starts a process.
 
 ```mermaid
 flowchart LR
