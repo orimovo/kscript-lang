@@ -202,6 +202,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     ("devDependencies", "Packages only tests and tools import."),
     ("capabilities", "Reserved. A package must list none."),
     (
+        "http",
+        "HTTP header, cookie domain and redirect origin values the application allows.",
+    ),
+    (
         "commands",
         "Commands the package provides to `kscript run`.",
     ),

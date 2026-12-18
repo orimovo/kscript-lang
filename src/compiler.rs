@@ -2780,6 +2780,17 @@ impl Compiler<'_, '_> {
                     && (self.cx.modules[self.module].grants.any()
                         || self.cx.modules[self.module].host_adapter()) =>
             {
+                // The root application's HTTP policy, fixed at compile time
+                // so a standalone build carries what was reviewed. Only the
+                // reviewed HTTP adapter can read it.
+                if n == "hostPolicy"
+                    && args.is_empty()
+                    && self.cx.modules[self.module].http_adapter()
+                {
+                    let key = self.key(&crate::modules::policy_lines(&self.cx.modules[0]));
+                    self.emit(Op::String(key));
+                    return Ok("string".into());
+                }
                 let (count, result) = match n.as_str() {
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReceiveBytes" => (1, "string?"),
