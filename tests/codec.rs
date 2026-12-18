@@ -237,6 +237,21 @@ fn a_self_extension_on_a_type_counts() {
 }
 
 #[test]
+fn a_block_method_hook_counts() {
+    for hook in ["optionalToJson", "requiredToJson"] {
+        let lib = format!(
+            "export interface Model {{ name: string\n secret: string }}\nexport fn block(name: string): Model => {{name: name, secret: 'hidden'}}\nexport fn {hook}(self: Model): string => self.name\n"
+        );
+        let main = "import './lib.kscript' as m\n\nm User { fn toJson() => 'safe' }\nlet a: any = User\necho a->toJson()\n";
+        let (codes, reply) = check(
+            hook,
+            &[("lib.kscript", lib), ("main.kscript", main.to_owned())],
+        );
+        assert_eq!(codes, ["KS_TO_JSON"], "{hook}: {reply}");
+    }
+}
+
+#[test]
 fn own_methods_scalars_and_programs_without_one_still_work() {
     let own = format!(
         "{USER}let u: User = {{name: 'ann', secret: 'hidden'}}\necho u->toJson()\necho u.name->toJson()\necho 1->toJson()\n"

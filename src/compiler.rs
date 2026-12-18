@@ -751,8 +751,8 @@ impl<'a> Context<'a> {
     // A method of the type itself, else of an interface it composes. The
     // latter is a copy compiled for this type, so `this` has the composing
     // type, while its names resolve in the interface's own module.
-    /// A declared type with its own `toJson`, as a method or a `self`
-    /// extension, anywhere in the program including dependencies.
+    /// A type with its own `toJson`, as a method, a `self` extension or a
+    /// block method hook, anywhere in the program including dependencies.
     fn declares_to_json(&self) -> Option<&str> {
         self.functions.iter().find_map(|&(module, f)| {
             if let Some(method) = f.name.strip_prefix('#') {
@@ -760,7 +760,10 @@ impl<'a> Context<'a> {
             }
             let own = f.params.first().filter(|p| p.name == "self")?;
             let ty = own.ty.trim_end_matches('?');
-            (f.name == "toJson" && self.lookup(module, ty).is_some()).then_some(ty)
+            // A block hook serves whatever its block returns, so any type counts.
+            (matches!(f.name.as_str(), "requiredToJson" | "optionalToJson")
+                || (f.name == "toJson" && self.lookup(module, ty).is_some()))
+            .then_some(ty)
         })
     }
     fn method_of(&self, caller: usize, id: usize, name: &str) -> Option<(usize, usize)> {
