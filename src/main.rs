@@ -508,8 +508,14 @@ fn command(
             Ok(result)
         }
         "explain" | "describe" => {
+            let mut types = compiled.types.clone();
+            types
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .for_each(omit_hidden);
             #[allow(unused_mut)]
-            let mut result = json!({"modules":module_info(),"functions":compiled.symbols,"types":compiled.types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()});
+            let mut result = json!({"modules":module_info(),"functions":compiled.symbols,"types":types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()});
             #[cfg(feature = "lsp")]
             {
                 result["docs"] = doc::describe(&modules);
@@ -1110,6 +1116,29 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     terminal::result(&args, &data, human);
     Ok(ExitCode::SUCCESS)
+}
+
+// A description never shows a hidden field, or the values a hidden type lists.
+fn omit_hidden(descriptor: &mut Value) {
+    let mut omitted = Vec::new();
+    if let Some(fields) = descriptor["fields"].as_object_mut() {
+        fields.retain(|name, kind| {
+            let hidden = kind.as_str().is_some_and(|k| k.starts_with("hidden "));
+            if hidden {
+                omitted.push(name.clone());
+            }
+            !hidden
+        });
+    }
+    if let Some(optional) = descriptor["optional"].as_array_mut() {
+        optional.retain(|name| !omitted.iter().any(|o| name == o.as_str()));
+    }
+    if descriptor["hidden"] == true
+        && let Some(map) = descriptor.as_object_mut()
+    {
+        map.remove("oneOf");
+        map.remove("not");
+    }
 }
 
 fn main() -> ExitCode {

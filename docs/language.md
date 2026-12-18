@@ -131,6 +131,8 @@ Model fields take the same spelling. Marking twice is allowed. No declaration re
 | `+`, interpolation, templates, `join`, `toString`, other methods, `.length`, index | `KS_HIDDEN` |
 | Host calls (files, SQL, state, cache, queue, send) | `KS_HIDDEN` until revealed |
 | Copy, field read, spread, `set`, `merge`, `push`, closure | Stays hidden |
+| `set` or `merge` over a hidden entry | The new value is hidden too |
+| A plain value added by `push`, `insert` or a new key | Not hidden until checked as its type, for example by passing it to a typed parameter |
 | `->type()` | `"hidden"` |
 
 | Method | Meaning |

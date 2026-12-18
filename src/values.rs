@@ -2056,7 +2056,12 @@ fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResu
                         return Err(LIMIT.into());
                     }
                 }
-                copy.insert(key.to_string(), value.clone());
+                // Replacing a hidden entry keeps it hidden.
+                let value = match copy.get(key) {
+                    Some(Hidden(_)) => value.clone().hide(),
+                    _ => value.clone(),
+                };
+                copy.insert(key.to_string(), value);
                 Ok(())
             };
             match args {

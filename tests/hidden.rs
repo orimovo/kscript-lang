@@ -383,3 +383,38 @@ export fn field(self: Model, name: string, type: FieldType): Model {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn replacing_a_hidden_entry_keeps_it_hidden() {
+    passes(
+        "replace",
+        "let a: any = u\n\
+         assert(a->set('password', 'n3w-pw').password->isHidden())\n\
+         assert(a->merge({password: 'n3w-pw'}).password->isHidden())\n\
+         assert(not a->set('name', 'bo').name->isHidden())\n\
+         assert(not a->set('password', 'n3w-pw')->toJson()->contains('n3w-pw'))",
+    );
+}
+
+#[test]
+fn explain_never_lists_hidden_fields_or_values() {
+    let dir = project(
+        "explain",
+        "type S with [string] { hidden: true\n oneOf: ['tk-one', 'tk-two'] }\n\
+         interface User {\n  name: string\n  secretfield: hidden string\n  token: S\n}\n",
+    );
+    for command in ["explain", "describe"] {
+        let output = kscript(&dir, &[command, "main.test.kscript"]);
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        for value in ["tk-one", "tk-two"] {
+            assert!(!text.contains(value), "{command} {value}: {text}");
+        }
+        // Constructor parameters are inputs and stay listed; type fields do not.
+        let reply: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let types = reply["result"]["types"].to_string();
+        assert!(types.contains("\"name\""), "{types}");
+        assert!(!types.contains("secretfield"), "{command}: {types}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

@@ -81,7 +81,7 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
             continue;
         }
         let mut item = descriptor.clone();
-        omit_hidden(&mut item);
+        crate::omit_hidden(&mut item);
         if let Some(map) = item.as_object_mut() {
             map.remove("id");
             map.remove("module");
@@ -112,29 +112,6 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
     info["types"] = json!(types);
     info["constants"] = json!(constants);
     Ok(info)
-}
-
-// A description never shows a hidden field, or the values a hidden type lists.
-fn omit_hidden(descriptor: &mut Value) {
-    let mut omitted = Vec::new();
-    if let Some(fields) = descriptor["fields"].as_object_mut() {
-        fields.retain(|name, kind| {
-            let hidden = kind.as_str().is_some_and(|k| k.starts_with("hidden "));
-            if hidden {
-                omitted.push(name.clone());
-            }
-            !hidden
-        });
-    }
-    if let Some(optional) = descriptor["optional"].as_array_mut() {
-        optional.retain(|name| !omitted.iter().any(|o| name == o.as_str()));
-    }
-    if descriptor["hidden"] == true
-        && let Some(map) = descriptor.as_object_mut()
-    {
-        map.remove("oneOf");
-        map.remove("not");
-    }
 }
 
 // Find the declaration's own file text, which differs for contract parts.
@@ -903,7 +880,7 @@ mod tests {
         let compiled = crate::compiler::compile(&graph).unwrap();
         for descriptor in compiled.types.as_array().unwrap() {
             let mut item = descriptor.clone();
-            super::omit_hidden(&mut item);
+            crate::omit_hidden(&mut item);
             let text = item.to_string();
             match item["kind"].as_str() {
                 Some("interface") => {
