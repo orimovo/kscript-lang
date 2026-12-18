@@ -209,3 +209,18 @@ fn application_files_gain_no_raw_host_operations() {
     let (status, data) = p.run("check");
     assert_ne!(status, Some(0), "{data}");
 }
+
+// The public file calls have no delegation name, so sharing the application's
+// rights can never reach them.
+#[test]
+fn application_files_cannot_reach_the_public_file_calls() {
+    let p = Project::new("public");
+    for call in ["hostFileInfo('a.css')", "hostSendFile('h', 'a.css', 's')"] {
+        p.put(
+            "app/lib/a.kscript",
+            &format!("export fn name(): any => {call}\n"),
+        );
+        p.reject(MAIN, "KS_CALL", "lib/a.kscript");
+        p.reject(&format!("echo {call}\n"), "KS_CALL", "main.kscript");
+    }
+}

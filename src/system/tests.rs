@@ -466,3 +466,72 @@ fn an_expired_run_deadline_fails_the_next_check() {
     configure(&[]).unwrap();
     assert!(check_run().is_ok());
 }
+
+#[test]
+fn public_files_need_their_own_grant_and_reject_a_changed_file() {
+    let dir = Temp::new();
+    let file = dir.0.join("a.css");
+    fs::write(&file, "one").unwrap();
+    let root = dir.0.to_str().unwrap();
+    flags(&["--read", root, "--listen", "127.0.0.1:0"]).unwrap();
+    assert_eq!(invoke("hostFileInfo", &["a.css"]), Err(DENIED.into()));
+    assert_eq!(
+        invoke("hostSendFile", &["head", "a.css", ""]),
+        Err(DENIED.into())
+    );
+
+    flags(&["--public", root, "--listen", "127.0.0.1:0"]).unwrap();
+    let Ok(Val::Map(info)) = invoke("hostFileInfo", &["a.css"]) else {
+        panic!("a plain file is described");
+    };
+    let Val::Str(hash) = &info["sha256"] else {
+        panic!("the hash is text");
+    };
+    assert_eq!(invoke("hostFileInfo", &["missing.css"]), Ok(Val::Null));
+    fs::write(&file, "three").unwrap();
+    // The reply socket is left alone, so no listener is needed to see this.
+    assert_eq!(
+        invoke("hostSendFile", &["head", "a.css", hash]),
+        Ok(Val::Bool(false))
+    );
+    assert_eq!(invoke("hostRead", &["a.css"]), Err(DENIED.into()));
+}
+
+#[test]
+fn sending_a_file_does_not_raise_the_request_budget() {
+    let dir = Temp::new();
+    fs::write(dir.0.join("a.css"), "one").unwrap();
+    let root = dir.0.to_str().unwrap();
+    // A writable public folder is refused in either direction.
+    for write in [root.to_string(), format!("{root}/sub")] {
+        assert_eq!(
+            flags(&["--public", root, "--write", &write]),
+            Err(DENIED.into())
+        );
+    }
+    flags(&["--public", root, "--listen", "127.0.0.1:0"]).unwrap();
+    let address = HOST.with_borrow_mut(|h| h.listener().unwrap().local_addr().unwrap());
+    let client = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.write_all(b"head\n").unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    });
+    assert_eq!(invoke("hostReceive", &["\n"]), Ok(text("head\n")));
+    let budget = Instant::now() + TIMEOUT;
+    HOST.with_borrow_mut(|h| h.deadline = Some(budget));
+    let Ok(Val::Map(info)) = invoke("hostFileInfo", &["a.css"]) else {
+        panic!("a plain file is described");
+    };
+    let Val::Str(hash) = &info["sha256"] else {
+        panic!("the hash is text");
+    };
+    assert_eq!(
+        invoke("hostSendFile", &["reply:", "a.css", hash]),
+        Ok(Val::Bool(true))
+    );
+    let after = HOST.with_borrow_mut(|h| h.deadline.take().unwrap());
+    assert!(after >= budget && after < budget + Duration::from_secs(2));
+    assert_eq!(client.join().unwrap(), "reply:one");
+}
