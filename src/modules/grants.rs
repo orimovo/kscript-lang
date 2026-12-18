@@ -2,26 +2,43 @@
 //! operations, never paths, connections or runtime authority.
 use super::{Result, manifest_error};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Grants(u8);
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Grants {
+    bits: u8,
+    // Each name is its own delegation. There is no wildcard.
+    env: BTreeSet<String>,
+}
 
-const NAMES: [&str; 6] = ["read", "write", "connect", "listen", "exec", "service"];
+const NAMES: [&str; 7] = [
+    "read", "write", "connect", "listen", "exec", "service", "clock",
+];
+const MAX_ENV: usize = 16;
 
 impl Grants {
     pub(super) fn parse(value: &Value) -> Result<Self> {
         let list = value
             .as_array()
-            .filter(|v| !v.is_empty() && v.len() <= NAMES.len())
+            .filter(|v| !v.is_empty() && v.len() <= NAMES.len() + MAX_ENV)
             .ok_or_else(manifest_error)?;
         let mut grants = Self::default();
         for name in list {
-            let bit =
-                Self::bit(name.as_str().ok_or_else(manifest_error)?).ok_or_else(manifest_error)?;
-            if grants.0 & bit != 0 {
+            let name = name.as_str().ok_or_else(manifest_error)?;
+            if let Some(name) = name.strip_prefix("env:") {
+                if !crate::system::env_name(name)
+                    || grants.env.len() == MAX_ENV
+                    || !grants.env.insert(name.into())
+                {
+                    return Err(manifest_error());
+                }
+                continue;
+            }
+            let bit = Self::bit(name).ok_or_else(manifest_error)?;
+            if grants.bits & bit != 0 {
                 return Err(manifest_error());
             }
-            grants.0 |= bit;
+            grants.bits |= bit;
         }
         Ok(grants)
     }
@@ -30,27 +47,36 @@ impl Grants {
         NAMES.iter().position(|&n| n == name).map(|i| 1 << i)
     }
 
-    pub(super) fn names(self) -> Vec<&'static str> {
-        NAMES.into_iter().filter(|n| self.has(n)).collect()
+    pub(super) fn names(&self) -> Vec<String> {
+        NAMES
+            .into_iter()
+            .filter(|n| self.has(n))
+            .map(str::to_owned)
+            .chain(self.env.iter().map(|n| format!("env:{n}")))
+            .collect()
     }
 
-    pub(crate) fn listens(self) -> bool {
+    pub(crate) fn listens(&self) -> bool {
         self.has("listen")
     }
 
-    pub(crate) fn any(self) -> bool {
-        self.0 != 0
+    pub(crate) fn any(&self) -> bool {
+        self.bits != 0 || !self.env.is_empty()
     }
 
-    pub(crate) fn covers(self, called: Self) -> bool {
-        self.0 & called.0 == called.0
+    pub(crate) fn covers(&self, called: &Self) -> bool {
+        self.bits & called.bits == called.bits && called.env.is_subset(&self.env)
     }
 
-    fn has(self, grant: &str) -> bool {
-        Self::bit(grant).is_some_and(|bit| self.0 & bit != 0)
+    fn has(&self, grant: &str) -> bool {
+        Self::bit(grant).is_some_and(|bit| self.bits & bit != 0)
     }
 
-    pub(crate) fn allows(self, primitive: &str) -> bool {
+    pub(crate) fn reads_env(&self, name: &str) -> bool {
+        self.env.contains(name)
+    }
+
+    pub(crate) fn allows(&self, primitive: &str) -> bool {
         match primitive {
             "hostRead" => self.has("read"),
             "hostWrite" => self.has("write"),
@@ -58,8 +84,19 @@ impl Grants {
             "hostReceive" | "hostReceiveBytes" | "hostSend" => self.has("listen"),
             "hostProcess" => self.has("exec"),
             "hostService" => self.has("service"),
+            "hostClock" => self.has("clock"),
+            "hostEnv" => !self.env.is_empty(),
             "hostByteLength" => self.any(),
             _ => false,
         }
     }
+}
+
+#[test]
+fn a_caller_needs_each_environment_name() {
+    let parse = |v| Grants::parse(&v).unwrap();
+    let callee = parse(serde_json::json!(["env:A"]));
+    assert!(!parse(serde_json::json!(["env:B"])).covers(&callee));
+    assert!(!parse(serde_json::json!(["clock"])).covers(&callee));
+    assert!(parse(serde_json::json!(["env:A", "env:B"])).covers(&callee));
 }

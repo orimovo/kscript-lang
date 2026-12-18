@@ -1517,7 +1517,7 @@ impl<'a> Graph<'a> {
         let service_access = direct.is_some_and(|d| d.service);
         let listen_access = direct.is_some_and(|d| d.listen);
         #[cfg(feature = "host")]
-        let grants = direct.map(|d| d.grants).unwrap_or_default();
+        let grants = direct.map(|d| d.grants.clone()).unwrap_or_default();
         #[cfg(feature = "host")]
         if grants.any()
             && let Some(info) = manifest.as_mut()
