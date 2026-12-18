@@ -1,0 +1,8 @@
+{
+  "host": "macOS arm64",
+  "case": "one imported library with 400 unused integer functions, one call",
+  "runs": 7,
+  "statistic": "median peak RSS; file size",
+  "bytes": {"noUnused": 793056, "unusedBefore": 1039296, "unusedAfter": 793056},
+  "peakRssBytes": {"noUnusedBefore": 1884160, "noUnusedAfter": 1867776, "unusedBefore": 2179072, "unusedAfter": 1867776}
+}
