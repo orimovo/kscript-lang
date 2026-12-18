@@ -130,21 +130,6 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
     );
     let packed = packed_sources();
-<<<<<<< HEAD
-    let [values, domain, version, email, gc, refinement, runtime] =
-        <[&str; 7]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-            .expect("seven packed runtime sources");
-    // Only programs that assign under a binding carry the code for it.
-    #[cfg(not(kscript_slim))]
-    if program
-        .bodies
-        .iter()
-        .any(|b| b.ops.iter().any(|op| matches!(op, Op::SetPath(..))))
-    {
-        let code = include_str!("assign.rs");
-        writeln!(source, "mod assign {{\n{code}\n}}").unwrap();
-    }
-=======
     let [
         values,
         domain,
@@ -156,7 +141,16 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         codec_source,
     ] = <[&str; 8]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
         .expect("eight packed runtime sources");
->>>>>>> a53c5fa992e546850b8ab8d7e1bccfc38176cd86
+    // Only programs that assign under a binding carry the code for it.
+    #[cfg(not(kscript_slim))]
+    if program
+        .bodies
+        .iter()
+        .any(|b| b.ops.iter().any(|op| matches!(op, Op::SetPath(..))))
+    {
+        let code = include_str!("assign.rs");
+        writeln!(source, "mod assign {{\n{code}\n}}").unwrap();
+    }
     for (name, code) in [
         ("domain", domain),
         ("version", version),
