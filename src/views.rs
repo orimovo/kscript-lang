@@ -178,6 +178,8 @@ struct Scan<'a> {
     /// from HTML's, so no reference is allowed. A depth, not a flag: a nested
     /// element's end tag must not end the outer one.
     foreign: Vec<String>,
+    /// Inside `<select>`, where older parsers ignore most start tags.
+    select: bool,
 }
 
 impl Scan<'_> {
@@ -273,7 +275,7 @@ impl Scan<'_> {
                     {
                         return Err(self.reject(
                             "KS_VIEW",
-                            "A script or style body takes no references",
+                            "A raw text body takes no references",
                             at,
                             end,
                         ));
@@ -324,7 +326,16 @@ impl Scan<'_> {
                         self.foreign.pop();
                     }
                 }
-                at += rest.find('>').map_or(rest.len(), |n| n + 1);
+                // A browser reads quoted values here too, so a `>` inside
+                // one would not end the tag. No end tag needs a quote.
+                let end = rest.find('>').map_or(rest.len(), |n| n + 1);
+                if rest[..end].contains(['"', '\'']) {
+                    return Err(self.reject("KS_VIEW", "An end tag holds no quote", at, at + end));
+                }
+                if closes(self.source, at, "select") {
+                    self.select = false;
+                }
+                at += end;
             } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
                 let (next, name) = self.tag(at + 1)?;
                 at = next;
@@ -340,7 +351,17 @@ impl Scan<'_> {
                         }
                         self.foreign.push(name.clone());
                     }
-                    "script" | "style" => {
+                    "select" => self.select = true,
+                    "plaintext" => {
+                        return Err(self.reject(
+                            "KS_VIEW",
+                            "A view holds no plaintext element",
+                            at,
+                            next,
+                        ));
+                    }
+                    // Raw text to a browser (`noscript` when scripting is on).
+                    "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" => {
                         let body = at;
                         at = self.text(at, Some(&name))?;
                         self.foreign_body(body, at)?;
@@ -382,15 +403,15 @@ impl Scan<'_> {
         Ok(())
     }
 
-    /// Inside `svg` and `math` a browser may read `title`, `style` and the like
+    /// Inside `svg`, `math` and `select` a browser may read `title`, `style` and the like
     /// as markup, not text. Without a `<` both readings agree.
     fn foreign_body(&self, from: usize, to: usize) -> Result<(), Rejection> {
-        if !self.foreign.is_empty()
+        if (self.select || !self.foreign.is_empty())
             && let Some(at) = self.source[from..to].find('<')
         {
             return Err(self.reject(
                 "KS_VIEW",
-                "Inside svg or math this element holds no markup",
+                "This element holds no markup here",
                 from + at,
                 from + at + 1,
             ));
@@ -631,6 +652,7 @@ pub(crate) fn check(
         handlers,
         found: vec![],
         foreign: vec![],
+        select: false,
     };
     scan.run()?;
     Ok(scan.found)
@@ -877,6 +899,33 @@ mod review {
         ] {
             assert_eq!(code(source), None, "{source}");
         }
+    }
+
+    #[test]
+    fn every_raw_text_element_and_end_tag_reads_as_a_browser_does() {
+        for name in ["xmp", "iframe", "noembed", "noframes", "noscript", "XMP"] {
+            // The `</name>` in the attribute value closes the element.
+            let source = format!("<{name}><p title=\"</{name}><a href={{x}}>\">");
+            assert_eq!(code(&source), Some("KS_VIEW"), "{source}");
+            let source = format!("<{name}><p title=\"{{x}}\"></{name}>");
+            assert_eq!(code(&source), Some("KS_VIEW"), "{source}");
+            let source = format!("<{name}><p>words</p></{name}><p>{{x}}</p>");
+            assert_eq!(code(&source), None, "{source}");
+        }
+        for source in [
+            "<plaintext><p>{x}</p>",
+            "<p>a</p a=\"><i title='\"><a href={x}>'>z</i>",
+            "<p></p title='>'>",
+            "<textarea></textarea a=\">\">{x}",
+            "<select><title></select><a href=\"{x}\">q</a></title>",
+            "<select><style><a></style></select>",
+        ] {
+            assert_eq!(code(source), Some("KS_VIEW"), "{source}");
+        }
+        assert_eq!(
+            code("<select><option>a</option></select><title>a < {x}</title>"),
+            None
+        );
     }
 
     #[test]
