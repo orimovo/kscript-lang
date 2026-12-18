@@ -274,7 +274,8 @@ fn https_origin(value: &str) -> bool {
 
 // The adapter, its types and its status constants are reviewed together.
 // 0.3.0-rc.1 adds checked headers, typed cookies, declared redirect origins,
-// an explicit failure body and the `Cookie` type.
+// an explicit failure body and the `Cookie` type. 0.3.0-rc.2 adds
+// `serveFile` over the two public file calls.
 #[cfg(feature = "host")]
 fn http_set(types: &str, status: &str, source: &str) -> bool {
     match types {
@@ -283,7 +284,11 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
         }
         "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d" => {
             status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
-                && source == "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0"
+                && matches!(
+                    source,
+                    "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0"
+                        | "cd97561eb60fd2ceec8abac945d9f54bbef829fdb186807e7ea321dfe2e444cf"
+                )
         }
         _ => false,
     }

@@ -260,6 +260,19 @@ fn a_type_method_cannot_lend_authority_to_a_caller_without_the_grant() {
     a.cli(&["lock", "main.kscript"], "KS_GRANT");
 }
 
+#[test]
+fn a_package_cannot_reach_the_public_file_calls() {
+    let a = App::new();
+    a.grant(json!(["listen", "read"]));
+    for call in ["hostFileInfo('x')", "hostSendFile('h','x','s')"] {
+        a.put(
+            "reader/index.kscript",
+            &format!("export fn load(): any => {call}"),
+        );
+        a.cli(&["lock", "main.kscript"], "KS_CALL");
+    }
+}
+
 // A host right and a delegation can share a name. Gaining the delegation
 // must still count as new authority.
 #[test]
