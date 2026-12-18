@@ -327,7 +327,13 @@ fn command(
         modules
             .iter()
             .enumerate()
-            .map(|(i, m)| json!({"id":i,"file":m.path,"imports":m.imports}))
+            .map(|(i, m)| {
+                let mut info = json!({"id":i,"file":m.path,"imports":m.imports});
+                if !m.named.is_empty() {
+                    info["names"] = json!(m.named);
+                }
+                info
+            })
             .collect::<Vec<_>>()
     };
     if action == "tree" {

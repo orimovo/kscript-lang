@@ -53,7 +53,19 @@ pub enum S {
     Import {
         path: String,
         alias: String,
+        /// The listed names of `import "x" { a, b }`, with their spans.
+        names: Vec<(String, usize, usize)>,
     },
+}
+
+/// The alias of an import that only lists names. No source name starts with
+/// `#`, and a qualified type splits on its first `.`.
+pub(crate) fn hidden_alias(spec: &str) -> String {
+    format!("#import:{}", spec.replace('%', "%25").replace('.', "%2E"))
+}
+
+pub(crate) fn is_hidden_alias(alias: &str) -> bool {
+    alias.starts_with("#import:")
 }
 
 /// `for name in items`, `for key, value in map` or a stepped range
@@ -1437,11 +1449,27 @@ impl<'a> Parser<'a> {
                 } else {
                     return Err(t.error("Expected a literal import path"));
                 };
-                self.need("as")?;
-                S::Import {
-                    path,
-                    alias: self.name()?,
+                let alias = if self.take("as") {
+                    Some(self.name()?)
+                } else {
+                    None
+                };
+                let mut names = Vec::new();
+                if self.text() == "{" && !(alias.is_some() && self.peek().newline) {
+                    self.bump();
+                    loop {
+                        let t = self.peek();
+                        names.push((self.name()?, t.start, t.end));
+                        if !self.take(",") || self.text() == "}" {
+                            break;
+                        }
+                    }
+                    self.need("}")?;
+                } else if alias.is_none() {
+                    return Err(self.peek().error("Expected as or names in braces"));
                 }
+                let alias = alias.unwrap_or_else(|| hidden_alias(&path));
+                S::Import { path, alias, names }
             }
             "export" if self.ahead(1) != "fn" => {
                 self.bump();
@@ -3419,7 +3447,7 @@ mod tests {
         let src = r#"import "acme/math" as math; export fn twice(i: int) => math.double(i)"#;
         let nodes = parse(src).unwrap();
         assert!(
-            matches!(&nodes[0].kind,S::Import{path,alias} if path=="acme/math" && alias=="math")
+            matches!(&nodes[0].kind,S::Import{path,alias,..} if path=="acme/math" && alias=="math")
         );
         assert!(matches!(&nodes[1].kind,S::Fn(f) if f.export));
         for bad in [

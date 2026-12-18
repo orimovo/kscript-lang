@@ -147,11 +147,11 @@ impl<'a> Registry<'a> {
                 .stmts
                 .iter()
                 .filter_map(|stmt| {
-                    let S::Import { path, alias } = &stmt.kind else {
+                    let S::Import { path, alias, .. } = &stmt.kind else {
                         return None;
                     };
-                    specs
-                        .contains_key(path)
+                    // A provider is addressed by the alias the file writes.
+                    (specs.contains_key(path) && !syntax::is_hidden_alias(alias))
                         .then_some((alias.as_str(), path.as_str()))
                 })
                 .collect();

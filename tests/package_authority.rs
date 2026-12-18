@@ -311,3 +311,31 @@ fn a_delegation_is_not_hidden_by_a_host_right_of_the_same_name() {
         a.cli(&["check", "main.kscript", "--locked"], "");
     }
 }
+
+#[test]
+fn a_named_import_carries_the_same_grants_as_an_alias() {
+    let a = App::new();
+    fs::create_dir(a.0.join("private")).unwrap();
+    a.put("private/sample", "hello");
+    a.put("main.kscript", "import 'acme/reader' { load }\necho load()");
+    a.cli(&["lock", "main.kscript"], "");
+    let why = a.cli(&["tree", "main.kscript", "--why", "acme/reader"], "");
+    assert_eq!(why["effectiveGrants"], json!(["read"]));
+    a.cli(&["run", "main.kscript"], "KS_GRANT");
+    a.cli(&["run", "main.kscript", "--read", "private", "--locked"], "");
+    // The wrapper was never given the right, whichever way it imports.
+    a.put("main.kscript", "import 'acme/wrapper' { get }\necho get()");
+    a.put(
+        "wrapper/index.kscript",
+        "import 'acme/reader' { load }\nexport fn get(): string => load()",
+    );
+    a.cli(&["lock", "main.kscript"], "KS_GRANT");
+    // Without a delegation, listing a name grants nothing.
+    a.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/reader":{"path":"reader"}}}"#,
+    );
+    a.put("main.kscript", "import 'acme/reader' { load }\necho load()");
+    // The host call does not even exist in the library.
+    a.cli(&["lock", "main.kscript"], "KS_CALL");
+}
