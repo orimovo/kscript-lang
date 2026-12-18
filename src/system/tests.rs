@@ -40,6 +40,24 @@ fn only_serve_command_grants_loopback_by_default() {
 }
 
 #[test]
+fn public_listener_accepts_a_name_for_a_local_address() {
+    flags(&["--listen-public", "localhost:8000"]).unwrap();
+    HOST.with_borrow(|host| {
+        assert!(host.public);
+        assert_eq!(host.listen, Some("127.0.0.1:8000".parse().unwrap()));
+    });
+}
+
+#[test]
+fn public_listener_accepts_every_interface_when_asked() {
+    flags(&["--listen-public", "0.0.0.0:8000"]).unwrap();
+    HOST.with_borrow(|host| {
+        assert!(host.public);
+        assert_eq!(host.listen, Some("0.0.0.0:8000".parse().unwrap()));
+    });
+}
+
+#[test]
 fn failed_configuration_revokes_all_grants() {
     for invalid in [
         &["--read"][..],
@@ -71,8 +89,10 @@ fn failed_configuration_revokes_all_grants() {
             "--workers",
             "2",
         ],
-        &["--listen-public", "0.0.0.0:80"],
         &["--listen-public", "224.0.0.1:80"],
+        &["--listen-public", "0:80"],
+        &["--listen-public", "no-such-host.invalid:80"],
+        &["--listen-public", "localhost"],
         &["--listen-public", "255.255.255.255:80"],
         &["--listen-public", "127.0.0.1:0", "--listen", "127.0.0.1:0"],
     ] {
