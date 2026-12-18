@@ -2727,14 +2727,19 @@ impl Compiler<'_, '_> {
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
+                    "hostClock" => (0, "int"),
+                    "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
                     "hostProcess" | "hostService" => (1, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostSend" => (1, "bool"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
                 };
-                let grants = self.cx.modules[self.module].grants;
-                if grants.any() && !grants.allows(n) {
+                let grants = &self.cx.modules[self.module].grants;
+                // A reviewed adapter has no record of its own delegations.
+                // The clock and the environment always need an explicit one.
+                let explicit = matches!(n.as_str(), "hostClock" | "hostEnv");
+                if (explicit || grants.any()) && !grants.allows(n) {
                     return Err(err(
                         "KS_GRANT",
                         span(target),
@@ -2743,6 +2748,23 @@ impl Compiler<'_, '_> {
                 }
                 if args.len() != count || args.iter().any(|a| a.label.is_some()) {
                     return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                }
+                if n == "hostEnv" {
+                    // Only a literal name can be checked against the delegation.
+                    let E::Str(name) = &args[0].value.kind else {
+                        return Err(err(
+                            "KS_ARGUMENT",
+                            span(target),
+                            "hostEnv takes a literal variable name",
+                        ));
+                    };
+                    if !grants.reads_env(name) {
+                        return Err(err(
+                            "KS_GRANT",
+                            span(target),
+                            "Application did not delegate this environment variable",
+                        ));
+                    }
                 }
                 for arg in args {
                     self.expr(&arg.value)?;

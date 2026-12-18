@@ -156,8 +156,18 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `connect` | `hostExchange` | One approved network endpoint |
 | `exec` | `hostProcess` | One absolute executable |
 | `service` | `hostService` | Every operation enabled on the chosen provider |
+| `clock` | `hostClock` | None. The delegation is the whole grant |
+| `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
 
 Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only.
+
+#### Clock and environment
+
+`hostClock()` returns Unix time in milliseconds as an `int`. It reads the system clock, which can jump.
+
+`hostEnv("NAME")` returns `string?`. It is `null` when the variable is unset. The name must be a literal, so `check` rejects a name the package was not delegated (`KS_GRANT`). One `env:NAME` entry covers one name. Names are 1 to 64 uppercase letters, digits or underscores, starting with a letter, at most 16 per dependency. There is no wildcard or listing. Reviewed adapters get neither operation implicitly.
+
+The run also needs `--read-env NAME`, on the VM and on a built program. The value is read at the call and is not stored in the lock, image, emitted Rust or executable. Over 16 KiB is `KS_VALUE_LIMIT`; non-UTF-8 is `KS_UTF8`. Diagnostics carry the code only. ⚠️ A package that holds a secret can echo, send or write it with its other grants. Review it as you would the secret. The [tests](../tests/clock_env.rs) cover these cases.
 
 ### Serving HTTP
 

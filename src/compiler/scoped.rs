@@ -2492,7 +2492,7 @@ impl Context<'_> {
         if !self.application(caller) && owner != caller {
             let target = &self.modules[owner];
             let caller = &self.modules[caller];
-            if !caller.grants.covers(target.grants)
+            if !caller.grants.covers(&target.grants)
                 || (target.service_access && !caller.service_access)
                 || (target.listen_access && !caller.listen_access)
                 || (target.host_adapter() && !caller.allows_adapter(target))

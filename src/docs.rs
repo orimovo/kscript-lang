@@ -203,6 +203,8 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostExchange" => "connect",
                         "hostService" => "service",
                         "hostProcess" => "exec",
+                        "hostClock" => "clock",
+                        "hostEnv" => "env",
                         _ => "listen",
                     });
                 }
