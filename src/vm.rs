@@ -127,7 +127,7 @@ impl Ranges {
             return;
         }
         #[cfg(feature = "host")]
-        if crate::system::deadline_active() {
+        if crate::system::timed() {
             return;
         }
         if let Some((_, plan)) = self.cached.filter(|(key, _)| *key == site) {

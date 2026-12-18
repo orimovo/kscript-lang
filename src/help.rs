@@ -53,14 +53,9 @@ Options
 
 const FOOTER: &str = "\nTry 'kscript help build' or 'kscript lib --help'.\n";
 
-pub(crate) fn topic(name: &str) -> Result<&'static str> {
-    Ok(match name {
-        "help" => "kscript help [COMMAND]\n  kscript COMMAND --help",
-        "update" => {
-            "kscript update\n\nVerify and install the latest prebuilt release in the same directory and profile."
-        }
-        "run" => {
-            r#"kscript run FILE [--gc-stats] [--locked]
+macro_rules! run_usage {
+    () => {
+        r#"kscript run FILE [--gc-stats] [--locked]
   kscript FILE.kscript
 
 Named environments (developer CLI with kscript/run)
@@ -80,9 +75,27 @@ Permissions for host programs
   --listen-public IPV4:PORT
   --serve [--workers 1..32]
 
-Example
-  kscript run main.kscript --gc-stats"#
+"#
+    };
+}
+
+pub(crate) fn topic(name: &str) -> Result<&'static str> {
+    Ok(match name {
+        "help" => "kscript help [COMMAND]\n  kscript COMMAND --help",
+        "update" => {
+            "kscript update\n\nVerify and install the latest prebuilt release in the same directory and profile."
         }
+        #[cfg(not(feature = "host"))]
+        "run" => concat!(run_usage!(), "Example\n  kscript run main.kscript --gc-stats"),
+        #[cfg(feature = "host")]
+        "run" => concat!(
+            run_usage!(),
+            r#"Budgets for trusted workers (not with --serve or a listener)
+  --deadline SECONDS   Stop the whole run after 1..900 seconds
+
+"#,
+            "Example\n  kscript run main.kscript --gc-stats"
+        ),
         #[cfg(feature = "host")]
         "serve" => {
             r#"kscript serve [FILE] [OPTIONS] [--env NAME] [--locked]

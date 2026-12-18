@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · operator run deadline for trusted workers (unreleased, `host` builds).** `kscript run … --deadline SECONDS` (1 to 900), also read by built programs with host calls, stops a run with `KS_TIMEOUT`. Refused with `--serve` and listeners; defaults are unchanged. [Tests](tests/budgets.rs): `cargo test --features host --test budgets` (4 passed, macOS). ⚠️ Linux and Windows not run locally.
+
 **18 December · JSON and base64url built-ins (experiment, unreleased, `host` builds).** `parseJson`, `toJson`, `toBase64Url` and `fromBase64Url` live in [src/codec.rs](src/codec.rs), std only so standalone programs compile it, and only programs that call them carry it. The production CLI keeps the signatures and returns `KS_METHOD`. Check: `cargo test --features host --test codec`. Not done: independent review, JSON request bodies in `kscript/routes`, a parse benchmark.
 
 **18 December · `:name*` route parameters (unreleased).** A handler or guard parameter `rest` matches a `:rest*` segment, including in the `url()` compile check. In `host` builds `*` before the end of a literal path, or on a group prefix, is `KS_ROUTE_PARAM`. Matching lives in `kscript/routes` (not yet released). Check: `cargo test --all-features --test guarded_params --test named_routes`. Not checked: Linux, Windows.
