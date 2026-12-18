@@ -50,6 +50,9 @@ jobs:
       # The release named by catalogue.json, verified by tag and SHA-256.
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      # Debug builds of kscript skip rustc -O for the programs tests build. A
+      # release candidate keeps it; compatibility.yml covers it nightly.
+      KSCRIPT_TEST_NO_OPT: ${{ inputs.candidate && '0' || '1' }}
     strategy:
       fail-fast: false
       matrix:
@@ -67,16 +70,19 @@ jobs:
         run: rustup target add x86_64-unknown-linux-musl
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --locked
+      - name: Install cargo-nextest by digest
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
+      # nextest runs the test binaries in parallel. There are no doctests.
+      - run: cargo nextest run --locked --no-fail-fast
       - name: Run the catalogue tests offline with the stand-ins each test builds
         shell: bash
         run: |
           unset KSCRIPT_CATALOG
-          cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
+          cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
       - env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test agents --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test package_authority --test service_workers --test cli --test typed_blocks --test records --test block_editor --test handler_params --test app_bootstrap --test docs --test docs_drift --test policy_block --test component_block
-      - run: cargo test --locked --features fmt --test formatter
+        run: cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bin kscript --test help --test update --test projects --test entry --test discovery --test make --test agents --test fast_build --test catalogue --test commands --test process --test connect --test debug --test test_runner --test mcp --test formatter --test profiles --test lsp --test io --test package_authority --test service_workers --test cli --test typed_blocks --test records --test block_editor --test handler_params --test app_bootstrap --test docs --test docs_drift --test policy_block --test component_block
+      - run: cargo nextest run --locked --features fmt --test formatter
       - run: cargo run --locked -- check examples/copy.kscript --json
       - run: cargo run --locked -- run examples/email.kscript --json
       - run: cargo build --locked --release --no-default-features

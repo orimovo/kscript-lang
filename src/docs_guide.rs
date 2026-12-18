@@ -174,6 +174,11 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "KSCRIPT_UPDATE_VERSION",
         "Internal: the updater passes the running version to its helper.",
     ),
+    #[cfg(debug_assertions)]
+    (
+        "KSCRIPT_TEST_NO_OPT",
+        "Debug builds only: 1 builds native programs without rustc optimisation, for tests.",
+    ),
 ];
 
 /// The `kscript.json` fields a package may use.

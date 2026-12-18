@@ -100,8 +100,24 @@ fn compile(
         arg.push(path);
         cmd.arg("--extern").arg(arg);
     }
-    cmd.arg("-O");
+    if optimise() {
+        cmd.arg("-O");
+    } else {
+        // Without -O rustc turns these on, which would change what a program does.
+        cmd.args(["-C", "debug-assertions=no"]);
+    }
     link(cmd, code, output)
+}
+
+// A test-only saving of rustc time. A release build of kscript has no such knob.
+#[cfg(debug_assertions)]
+fn optimise() -> bool {
+    std::env::var_os("KSCRIPT_TEST_NO_OPT").is_none_or(|value| value != "1")
+}
+
+#[cfg(not(debug_assertions))]
+fn optimise() -> bool {
+    true
 }
 
 fn link(mut cmd: Command, code: &str, output: &Path) -> Result<(), String> {
