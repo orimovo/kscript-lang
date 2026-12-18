@@ -1,5 +1,6 @@
 """Validate the six release pins and plan a local version bump offline."""
 import argparse
+import json
 from pathlib import Path
 import re
 import tomllib
@@ -83,6 +84,20 @@ def plan(requested):
     # The updater also assigns $version dynamically from the downloaded shell pin.
     replace_pin(files, "install.ps1", r"(?i)^[ \t]*\$version[ \t]*=(?![ \t]*\$lines\[0\])([^\r\n]*)",
                 f" '{current}'", f" '{target}'")
+    # A release installs the catalogue it was tested with, never "latest".
+    pin = json.loads((ROOT / "catalogue.json").read_text(encoding="utf-8"))
+    tag, digest = pin["tag"], pin["sha256"]
+    if not re.fullmatch(r"catalog/[0-9]+[.][0-9]+", tag) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("catalogue.json needs a catalog/RUN.ATTEMPT tag and a SHA-256")
+    for path, patterns in (
+            ("install.sh", (r"^ *pinned_tag=([^\r\n]*)", r"^ *pinned_sha256=([^\r\n]*)")),
+            ("install.ps1", (r"^ *\$pinnedTag = '([^'\r\n]*)'", r"^ *\$pinnedSha256 = '([^'\r\n]*)'"))):
+        for pattern, value in zip(patterns, (tag, digest)):
+            matches = list(re.finditer(pattern, files[path], re.MULTILINE))
+            if len(matches) != 1:
+                raise ValueError(f"{path} needs exactly one catalogue pin")
+            start, end = matches[0].span(1)
+            files[path] = files[path][:start] + value + files[path][end:]
     return target, files
 
 
