@@ -19,6 +19,8 @@ pub enum Op {
     Literal(usize),
     Load(usize),
     Store(usize),
+    /// Assign under a local: the stack holds the keys, then the value.
+    SetPath(usize, usize),
     /// Drop roots in the frame-relative, half-open interval [start, end).
     Clear(usize, usize),
     Pop,
@@ -360,6 +362,16 @@ impl Program {
                 Load(i) => locals[f.base + i].clone(),
                 Store(i) => {
                     locals[f.base + i] = pop!();
+                    continue;
+                }
+                SetPath(i, n) => {
+                    let value = pop!();
+                    let at = stack.len().checked_sub(n).ok_or("KS_STACK")?;
+                    let mut cost = 0;
+                    let done = locals[f.base + i].set_path(&stack[at..], value, &mut cost);
+                    stack.truncate(at);
+                    charge!(cost);
+                    done?;
                     continue;
                 }
                 Clear(start, end) => {

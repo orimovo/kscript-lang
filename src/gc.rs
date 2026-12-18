@@ -1,5 +1,6 @@
-// Immutable lists and maps can only point to older values, so reference
-// counting collects their entire graph. A shared object has no mutable API.
+// Lists and maps are values: the one mutation, `make_mut`, copies a shared
+// object first and writes a value evaluated while the old one was still held,
+// so no cycle can form and reference counting collects the entire graph.
 use std::{cell::Cell, ops::Deref, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -8,13 +9,39 @@ pub struct Shared<T, M = ()> {
     pub(crate) metadata: M,
 }
 
-#[derive(Debug, PartialEq)]
-struct Object<T>(T);
+#[derive(Debug)]
+struct Object<T> {
+    value: T,
+    // Rendered size, kept by index assignment. Zero means unknown.
+    size: Cell<usize>,
+}
+
+impl<T: PartialEq> PartialEq for Object<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl<T: Clone> Clone for Object<T> {
+    fn clone(&self) -> Self {
+        record(|stats| {
+            stats.created += 1;
+            stats.peak_live = stats.peak_live.max(stats.live());
+        });
+        Self {
+            value: self.value.clone(),
+            size: self.size.clone(),
+        }
+    }
+}
 
 impl<T, M: Default> Shared<T, M> {
     pub fn new(value: T) -> Self {
         let handle = Self {
-            value: Rc::new(Object(value)),
+            value: Rc::new(Object {
+                value,
+                size: Cell::new(0),
+            }),
             metadata: M::default(),
         };
         record(|stats| {
@@ -28,7 +55,22 @@ impl<T, M: Default> Shared<T, M> {
 impl<T, M> Deref for Shared<T, M> {
     type Target = T;
     fn deref(&self) -> &T {
-        &self.value.0
+        &self.value.value
+    }
+}
+
+impl<T: Clone, M> Shared<T, M> {
+    pub fn is_shared(&self) -> bool {
+        Rc::strong_count(&self.value) > 1
+    }
+
+    /// The contents, copied first when another handle also holds them.
+    pub fn make_mut(&mut self) -> &mut T {
+        &mut Rc::make_mut(&mut self.value).value
+    }
+
+    pub fn size(&self) -> &Cell<usize> {
+        &self.value.size
     }
 }
 
