@@ -127,7 +127,7 @@ impl Ranges {
             return;
         }
         #[cfg(feature = "host")]
-        if crate::system::deadline_active() {
+        if crate::system::timed() {
             return;
         }
         if let Some((_, plan)) = self.cached.filter(|(key, _)| *key == site) {
@@ -295,6 +295,10 @@ impl Program {
         }
         // Copying captures checks every captured value. Charge that work
         // as steps, so creating values in a loop stays within the budget.
+        // Charges and fused operations can step over any one value, so poll
+        // once the count has passed a threshold.
+        #[cfg(feature = "host")]
+        let mut next_check = remaining.saturating_sub(1) / 1024 * 1024;
         macro_rules! charge {
             ($cost:expr) => {{
                 let cost: usize = $cost;
@@ -308,8 +312,9 @@ impl Program {
         while remaining > 0 {
             remaining -= 1;
             #[cfg(feature = "host")]
-            if remaining & 1023 == 0 {
+            if remaining <= next_check {
                 crate::system::check_deadline()?;
+                next_check = remaining.saturating_sub(1) / 1024 * 1024;
             }
             if stack.len() > 65_536 {
                 return Err(LIMIT.into());
@@ -323,7 +328,12 @@ impl Program {
             }
             f.pc += 1;
             let value = match op {
-                Halt => return Ok(stack.pop()),
+                Halt => {
+                    // Work that ran past a run deadline is not a success.
+                    #[cfg(feature = "host")]
+                    crate::system::check_run()?;
+                    return Ok(stack.pop());
+                }
                 Int(n) => Val::Int(n),
                 Float(n) => Val::Float(n),
                 Bool(b) => Val::Bool(b),
