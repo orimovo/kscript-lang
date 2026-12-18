@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · ecosystem job on Linux and Windows (CI, unreleased).** The root workspace now excludes `target`, so the libraries' `services` crate builds there. On Windows the job calls kscript-libraries' `kscript-ide/build.py` directly, because `builds.py` starts a bare `bash` that resolves to the WSL stub. Check: dispatch `Catalogue compatibility`; [run 50327244605](https://github.com/orimovo/kscript-lang/actions/runs/50327244605) gave 0 broken on Linux and macOS. Open: on Windows kscript-libraries' `tests/builds.py` fails 2 of 8 cases for the same `bash` reason.
+
 **18 December · the release publisher opens a PR to `main` (CI, unreleased).** A repository rule blocks direct writes to `main`, so [the publisher](tools/publish_release.sh) now opens a pull request from the tested release commit, and a new cut is refused while a release tag is missing from `main`. Check: `python3 -B tools/test_publish_release.py` on Linux. Not yet exercised by a live release.
 
 **18 December · required files in deploy plans (unreleased).** A plan's `files` must each be a regular, non-empty file before `deploy --exec` starts the program, else `KS_IO`. CI showed GNU rsync still deletes when a source is missing, so `kscript/static-site` relies on this. Check: `cargo test --all-features --test commands required_file`.
