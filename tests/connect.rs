@@ -39,7 +39,6 @@ impl Project {
         command
     }
 
-    #[cfg(feature = "host")]
     fn accepted(&self, source: &str) {
         self.write("main.test.kscript", source);
         let output = self.cli("check").output().unwrap();
