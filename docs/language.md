@@ -744,7 +744,7 @@ An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as
 
 **Experiment.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
 
-```kscript fragment
+````kscript fragment
 export view Card(book: Book, note: string?, done: bool = false, content: view.Html? = null) {
     ```html
     <li title={note}><input checked={done}><a href="/b/{book.id}">{book.title->upper()}</a>{content}</li>
@@ -756,7 +756,7 @@ export view Shelf(books: list<Book>) {
     {if books.length == 0}<p>None</p>{else}{for book in books}{Card(book, null)}{end}{end}
     ```
 }
-```
+````
 
 | Written | Meaning |
 | --- | --- |
