@@ -352,6 +352,10 @@ impl Scan<'_> {
                         self.foreign.push(name.clone());
                     }
                     "select" => self.select = true,
+                    // An older parser ignores `</select>` inside a template.
+                    "template" if self.select => {
+                        return Err(self.reject("KS_VIEW", "A select holds no template", at, next));
+                    }
                     "plaintext" => {
                         return Err(self.reject(
                             "KS_VIEW",
@@ -374,6 +378,9 @@ impl Scan<'_> {
                                 at,
                             ));
                         }
+                        if name == "noscript" {
+                            self.noscript(body, at)?;
+                        }
                     }
                     "textarea" | "title" => {
                         // Slots are text here, but tags are not markup.
@@ -386,6 +393,55 @@ impl Scan<'_> {
             } else {
                 at += 1;
             }
+        }
+        Ok(())
+    }
+
+    /// With scripting off a `noscript` body is markup, so both readings must
+    /// end it at the same `</noscript`: every tag closes inside the body, and
+    /// nothing in it starts a comment or another raw text element.
+    fn noscript(&mut self, mut at: usize, to: usize) -> Result<(), Rejection> {
+        while let Some(found) = self.source[at..to].find('<') {
+            at += found;
+            let rest = &self.source[at..to];
+            let next = if let Some(name) = rest.strip_prefix("</") {
+                if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    at += 1;
+                    continue;
+                }
+                rest.find('>')
+                    .filter(|&end| !rest[..end].contains(['"', '\'']))
+                    .map(|end| at + end + 1)
+            } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+                let (next, name) = self.tag(at + 1)?;
+                let raw = matches!(
+                    name.as_str(),
+                    "script"
+                        | "style"
+                        | "xmp"
+                        | "iframe"
+                        | "noembed"
+                        | "noframes"
+                        | "textarea"
+                        | "title"
+                        | "plaintext"
+                        | "svg"
+                        | "math"
+                );
+                (next <= to && !raw).then_some(next)
+            } else if rest.starts_with("<!") || rest.starts_with("<?") {
+                None
+            } else {
+                Some(at + 1)
+            };
+            at = next.ok_or_else(|| {
+                self.reject(
+                    "KS_VIEW",
+                    "A noscript body holds only complete plain tags",
+                    at,
+                    to,
+                )
+            })?;
         }
         Ok(())
     }
@@ -913,6 +969,10 @@ mod review {
             assert_eq!(code(&source), None, "{source}");
         }
         for source in [
+            "<noscript><img src=\"</noscript><i title='\" x{x}'>",
+            "<noscript><style></noscript><p title=\"{x}\">",
+            "<noscript><!--</noscript><p title=\"{x}\">",
+            "<select><template></select></template><title></select><a href=\"{x}\">",
             "<plaintext><p>{x}</p>",
             "<p>a</p a=\"><i title='\"><a href={x}>'>z</i>",
             "<p></p title='>'>",
@@ -924,6 +984,10 @@ mod review {
         }
         assert_eq!(
             code("<select><option>a</option></select><title>a < {x}</title>"),
+            None
+        );
+        assert_eq!(
+            code("<noscript><img src=\"/pixel.gif\" alt=\"a > b\"> 1 < 2</noscript>{x}"),
             None
         );
     }
