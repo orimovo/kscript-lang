@@ -22,7 +22,11 @@ For deployments use isolated build directories. Select with `kscript lib get --o
 
 CI runs tests with [cargo-nextest](https://nexte.st), installed by [tools/nextest.py](../tools/nextest.py) at a pinned version and SHA-256, so test binaries run in parallel. [.config/nextest.toml](../.config/nextest.toml) runs timing-sensitive tests alone.
 
-`KSCRIPT_TEST_NO_OPT=1` makes a debug build of `kscript` compile native programs without `rustc -O`. A release build ignores it. Release candidates keep optimisation, and the `optimised-native` job in [compatibility](../.github/workflows/compatibility.yml) runs the tests optimised nightly.
+`KSCRIPT_TEST_NO_OPT=1` makes a debug build of `kscript` compile native programs without `rustc -O`. A release build ignores it. CI sets it for every run, release candidates included. Only the `optimised-native` job in [compatibility](../.github/workflows/compatibility.yml) runs the tests optimised, nightly and on manual dispatch.
+
+⚠️ A fault that appears only in an optimised native program can reach a release if it lands after the last nightly run. That job does not block a release. Before a cut that changes native code generation, dispatch Catalogue compatibility on `main` and check `optimised-native`.
+
+In [release.yml](../.github/workflows/release.yml), `package` runs alongside the candidate CI after the compatibility gate. `publish` needs packaging, compatibility and candidate CI to succeed. A failed candidate can leave workflow artifacts, never a tag or release.
 
 ### Library catalogue
 
