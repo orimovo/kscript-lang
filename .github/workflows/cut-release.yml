@@ -41,6 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/require_release_base.sh
+          bash tools/require_merged_releases.sh
           current=$(python3 -B tools/cut_release.py --current)
           version=$(python3 -B tools/cut_release.py --version="$REQUEST")
           if git show-ref --verify --quiet "refs/tags/v$version"; then
@@ -56,7 +57,7 @@ jobs:
             echo "Source \`$GITHUB_SHA\` · GitHub prerelease · dry run \`$PREVIEW\`"
             echo
             echo 'Development and production builds for Linux, macOS and Windows on x64 and ARM64.'
-            echo 'Installer pins move on main only after the release is verified.'
+            echo 'A pull request moves the installer pins on main after the release is verified.'
             echo
             echo '```diff'
             git diff -- Cargo.toml image/Cargo.toml Cargo.lock install.sh install.ps1
@@ -100,6 +101,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      pull-requests: write
     uses: ./.github/workflows/release.yml
     with:
       candidate: ${{ needs.stage.outputs.sha }}

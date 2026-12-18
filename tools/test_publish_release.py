@@ -17,9 +17,10 @@ echo "$*" >> "$RUNNER_TEMP/calls"
 case "$*" in
     "api repos/test/lang/git/ref/heads/main "*)
         if [[ $FAULT = early || ( $FAULT = stale && -f "$RUNNER_TEMP/upload" ) ]]; then echo changed; else echo "$GITHUB_SHA"; fi ;;
-    "api repos/test/lang/git/ref/heads/release/"*) echo "$CANDIDATE" ;;
+    "api repos/test/lang/git/ref/heads/release/"*)
+        if [[ $FAULT = branch && -f "$RUNNER_TEMP/upload" ]]; then echo changed; else echo "$CANDIDATE"; fi ;;
     "api repos/test/lang/git/refs -f ref=refs/tags/"*)
-        [[ $FAULT != existing ]]
+        [[ $FAULT != existing ]] || exit 1
         echo "${*: -1}" > "$RUNNER_TEMP/tag" ;;
     "api repos/test/lang/git/ref/tags/"*)
         if [[ $FAULT = moved ]]; then echo changed; else cut -d= -f2 "$RUNNER_TEMP/tag"; fi ;;
@@ -32,7 +33,9 @@ case "$*" in
     "release download "*)
         cp SHA256SUMS kscript-* "$5/"
         if [[ $FAULT = download ]]; then echo wrong > "$5/kscript-setup-linux-x64-dev"; fi ;;
-    "api --method PATCH repos/test/lang/git/refs/heads/main -f sha=$CANDIDATE -F force=false") ;;
+    "pr create --repo test/lang --base main --head release/kscript-41-1 "*)
+        [[ $FAULT != refused ]] || exit 1
+        echo https://example.org/pull/1 ;;
     *) echo "unexpected gh call $*" >&2; exit 1 ;;
 esac
 '''
@@ -90,26 +93,41 @@ class PublishReleaseTests(unittest.TestCase):
                                 cwd=self.root, text=True, capture_output=True, timeout=15)
         self.assertEqual(result.returncode == 0, not fault, result.stdout + result.stderr)
         calls = (self.root / "calls").read_text()
-        if fault:
-            self.assertNotIn("PATCH", calls)
+        self.assertNotIn("PATCH", calls)
+        if fault and fault not in ("branch", "refused"):
+            self.assertNotIn("pr create", calls)
             if fault != "download":
                 self.assertNotIn("release edit", calls)
         return calls
 
-    def test_verified_candidate_promotes_once_and_removes_its_own_branch(self):
+    def test_verified_candidate_opens_one_pull_request_and_keeps_its_branch(self):
         workflow = (TOOLS.parent / ".github/workflows/cut-release.yml").read_text()
         # The organisation enforces a branch prefix. Exercise that same name below.
         self.assertIn('branch="release/kscript-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"', workflow)
         calls = self.publish()
         self.assertIn("ref=refs/tags/v1.9.9 -f sha=" + self.env["CANDIDATE"], calls)
-        self.assertLess(calls.index("release download"), calls.index("PATCH"))
-        self.assertEqual(calls.count("PATCH"), 1)
-        self.assertEqual(self.git("branch", "--list", self.env["BRANCH"]), "")
+        self.assertLess(calls.index("release download"), calls.index("pr create"))
+        self.assertEqual(calls.count("pr create"), 1)
+        self.assertEqual(self.git("rev-parse", self.env["BRANCH"]), self.env["CANDIDATE"])
+        self.assertEqual(self.git("rev-parse", "main"), self.env["GITHUB_SHA"])
+        # A called workflow cannot exceed the permissions its caller grants.
+        for name in ("cut-release.yml", "release.yml"):
+            self.assertIn("pull-requests: write", (TOOLS.parent / ".github/workflows" / name).read_text())
 
-    def test_manual_release_never_writes_main(self):
+    def test_next_cut_waits_until_the_release_tag_is_on_main(self):
+        self.publish()
+        self.git("tag", "v1.9.9", self.env["CANDIDATE"])
+        check = lambda: subprocess.run(["bash", TOOLS / "require_merged_releases.sh"], cwd=self.root,
+                                       env=self.env, text=True, capture_output=True)
+        self.assertEqual(check().returncode, 1)
+        self.git("reset", "--quiet", "--hard")  # the publisher stages the version it verifies
+        self.git("merge", "--no-ff", "-m", "release", self.env["CANDIDATE"])
+        self.assertEqual(check().returncode, 0)
+
+    def test_manual_release_opens_no_pull_request(self):
         calls = self.publish(manual=True)
         self.assertIn("ref=refs/tags/v1.9.8 -f sha=" + self.env["GITHUB_SHA"], calls)
-        self.assertNotIn("PATCH", calls)
+        self.assertNotIn("pr create", calls)
 
     def test_rejects_unrelated_candidate_edits(self):
         self.assertNotIn("refs/tags", self.publish("unrelated"))
@@ -135,6 +153,16 @@ class PublishReleaseTests(unittest.TestCase):
 
     def test_draft_asset_mismatch(self):
         self.publish("digest")
+
+    def test_branch_moved_after_publication_opens_no_pull_request(self):
+        calls = self.publish("branch")
+        self.assertIn("release edit", calls)
+        self.assertNotIn("pr create", calls)
+
+    def test_refused_pull_request_fails_after_publication(self):
+        calls = self.publish("refused")
+        self.assertIn("release edit", calls)
+        self.assertEqual(calls.count("pr create"), 1)
 
     def test_download_mismatch(self):
         self.publish("download")
