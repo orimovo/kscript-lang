@@ -234,7 +234,7 @@ fn composition_conflicts_and_unknown_names_are_declaration_errors() {
     );
 }
 
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", feature = "lsp"))]
 #[test]
 fn completion_offers_methods_from_composed_interfaces() {
     let script = Script::new("");

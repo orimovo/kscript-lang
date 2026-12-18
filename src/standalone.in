@@ -97,7 +97,7 @@ fn execute(slots: usize) -> Execution {
         methods: runtime::MethodScope::default(),
         thrown: None,
         rules: rules(), locals: vec![Val::Null; slots], stack: Vec::with_capacity(32),
-        output: String::new(), depth: 0, remaining: runtime::STEPS, next_check: State::next_check(runtime::STEPS), location: (0, 0)
+        output: String::new(), depth: 0, remaining: step_budget(), next_check: State::next_check(step_budget()), location: (0, 0)
     };
     f0(&mut state, 0).map_err(|code| (code, state.location))?;
     check_run().map_err(|code| (code.into(), state.location))?;

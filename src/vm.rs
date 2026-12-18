@@ -252,6 +252,9 @@ impl Program {
         }
         let strings = &self.strings;
         let mut ops = &self.bodies[0].ops;
+        #[cfg(feature = "host")]
+        let mut remaining = crate::system::steps();
+        #[cfg(not(feature = "host"))]
         let mut remaining = runtime::STEPS;
         let mut ranges = Ranges::default();
         let mut literals: Vec<Option<Val>> = Vec::new();
