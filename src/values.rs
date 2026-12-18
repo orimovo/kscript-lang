@@ -1249,7 +1249,7 @@ impl Val {
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
         if !accepts_method(self.ty(), name, args.len()) {
-            // JSON and base64url stay outside this table and the production CLI.
+            // JSON and base64url keep their own table, so they pack separately.
             return crate::codec::method(&self, name, args.len());
         }
         match (self, name, args) {
