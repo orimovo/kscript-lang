@@ -163,7 +163,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          export PATH="$(pg_config --bindir):$PATH"
+          bindir=$(pg_config --bindir)
+          export PATH="$bindir:$PATH"
           dir="$RUNNER_TEMP/pg"
           mkdir -p "$dir"
           initdb --auth-local=trust --auth-host=reject -D "$dir/data"

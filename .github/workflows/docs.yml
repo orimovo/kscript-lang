@@ -65,12 +65,12 @@ jobs:
         run: |
           node --check site/assets/site.js
           node --check site/assets/docs-menu.js
-          args=""
-          [ -d target/releases ] && args="--releases target/releases"
-          [ "${GITHUB_REF_TYPE}" = tag ] && args="$args --version ${GITHUB_REF_NAME#v}"
-          [ -f target/previous.json ] && args="$args --versions-file target/previous.json"
+          args=()
+          [ -d target/releases ] && args+=(--releases target/releases)
+          [ "${GITHUB_REF_TYPE}" = tag ] && args+=(--version "${GITHUB_REF_NAME#v}")
+          [ -f target/previous.json ] && args+=(--versions-file target/previous.json)
           python3 -B tools/test_docs_site.py
-          python3 -B tools/docs_site.py $args
+          python3 -B tools/docs_site.py "${args[@]}"
       # Pull requests and merge groups stop here. They never upload.
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: steps.library.outputs.present == 'true' && github.event_name == 'push'

@@ -34,12 +34,10 @@ jobs:
     permissions:
       contents: read
 
+  # Runs alongside candidate_ci to save time. publish requires both.
   package:
-    needs: [compatibility, candidate_ci]
-    if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/main' &&
-      needs.compatibility.result == 'success' &&
-      (inputs.candidate == '' || needs.candidate_ci.result == 'success')
+    needs: compatibility
+    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -94,8 +92,13 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: package
-    if: always() && !cancelled() && needs.package.result == 'success' && github.ref == 'refs/heads/main'
+    needs: [package, compatibility, candidate_ci]
+    # always() because candidate_ci is skipped when there is no candidate.
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      needs.package.result == 'success' &&
+      needs.compatibility.result == 'success' &&
+      (inputs.candidate == '' || needs.candidate_ci.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

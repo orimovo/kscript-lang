@@ -50,9 +50,9 @@ jobs:
       # The release named by catalogue.json, verified by tag and SHA-256.
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
-      # Debug builds of kscript skip rustc -O for the programs tests build. A
-      # release candidate keeps it; compatibility.yml covers it nightly.
-      KSCRIPT_TEST_NO_OPT: ${{ inputs.candidate && '0' || '1' }}
+      # Debug builds of kscript skip rustc -O for the programs tests build,
+      # release candidates included. compatibility.yml runs them optimised nightly.
+      KSCRIPT_TEST_NO_OPT: '1'
     strategy:
       fail-fast: false
       matrix:
