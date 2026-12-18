@@ -186,3 +186,4 @@ KS_VALUE_LIMIT	Value size limit exceeded	Values are capped on size, item count a
 KS_VIEW	Invalid view reference	View markup references must be closed with } and cannot sit inside svg or math, with a bounded path length.	Close the reference with } and move it outside svg or math content.
 KS_WRITE	Cannot save package	Adding a library must write the reviewed package files into the project without error.	Check the folder is writable and has free space, then rerun kscript lib add.
 KS_LOCK_UPDATED	Dependency lock refreshed	Your own manifest or imports changed, so the lock was rewritten. This is a notice, not a failure.	Review the lock diff before committing. A widened grant or a changed package never refreshes this way; run kscript lock to accept it.
+KS_SEALED	Sealed type created outside its module	Only the module that declares a sealed type can turn a string into it.	Call a function exported by that module that returns the type.
