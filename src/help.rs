@@ -73,6 +73,7 @@ Permissions for host programs
   --read DIR           Allow reads below a directory
   --write DIR          Allow writes below a directory
   --exec ABSOLUTE_FILE Allow a specific executable
+  --read-env NAME      Allow reading one environment variable (repeatable)
   --service FILE       Grant a trusted service by absolute path
   --connect IP:PORT    Allow an outbound connection
   --listen 127.0.0.1:PORT

@@ -15,6 +15,8 @@ const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const DENIED: &str = "KS_GRANT";
 const LIMIT: &str = "KS_VALUE_LIMIT";
+const MAX_ENV: usize = 16;
+const MAX_ENV_BYTES: usize = 16 * 1024;
 type Checked<T> = Result<T, &'static str>;
 
 #[derive(Default)]
@@ -31,10 +33,20 @@ struct Host {
     announce_http: bool,
     public: bool,
     workers: Option<usize>,
+    // Names granted with --read-env. Values are never stored.
+    env: Vec<String>,
     #[cfg(feature = "ide")]
     pending: Option<(TcpStream, std::net::SocketAddr)>,
     stream: Option<Connection>,
     deadline: Option<Instant>,
+}
+
+// One rule for manifest delegations and runtime grants. No wildcard matches.
+pub fn env_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    name.len() <= 64
+        && bytes.next().is_some_and(|b| b.is_ascii_uppercase())
+        && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
 struct Connection {
@@ -93,6 +105,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 connect: host.connect,
                 exec: host.exec.clone(),
                 provider: host.provider.clone(),
+                env: host.env.clone(),
                 read: host.read.clone(),
                 write: host.write.clone(),
                 listen: host.listen,
@@ -191,6 +204,11 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                 host.provider = Some(crate::process::grant(value)?)
             }
             "--exec" if host.exec.is_none() => host.exec = Some(crate::process::grant(value)?),
+            "--read-env"
+                if host.env.len() < MAX_ENV && env_name(value) && !host.env.contains(value) =>
+            {
+                host.env.push(value.clone())
+            }
             "--read" if host.read.is_none() => host.read = Some(root(value)?),
             "--write" if host.write.is_none() => host.write = Some(root(value)?),
             "--port" if serve_command && host.listen.is_none() => {
@@ -233,13 +251,22 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostService" | "hostProcess" | "hostRead" | "hostReceive" | "hostReceiveBytes"
         | "hostByteLength" | "hostSend" => 1,
         "hostExchange" | "hostWrite" => 2,
+        "hostEnv" => 1,
+        "hostClock" => 0,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let args = stack.drain(start..);
     // Before the first receive, all workers must follow the same startup path.
     // In particular do not duplicate an effect for every idle worker.
-    if parallel() && !deadline_active() && !matches!(name, "hostReceive" | "hostByteLength") {
+    // Reading the clock or a granted variable is not an effect.
+    if parallel()
+        && !deadline_active()
+        && !matches!(
+            name,
+            "hostReceive" | "hostByteLength" | "hostClock" | "hostEnv"
+        )
+    {
         return Err(DENIED.into());
     }
     let deadline = HOST
@@ -255,6 +282,26 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         ("hostProcess", [args]) => {
             crate::process::run(host.exec.as_deref().ok_or(DENIED)?, args, deadline)
+        }
+        ("hostClock", []) => std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .map(Val::Int)
+            .ok_or("KS_IO"),
+        // Read at the call, never at build time. Errors carry codes only.
+        ("hostEnv", [Val::Str(name)]) => {
+            if !host.env.iter().any(|n| n.as_str() == &**name) {
+                return Err(DENIED);
+            }
+            match std::env::var_os(&**name) {
+                None => Ok(Val::Null),
+                Some(value) if value.len() > MAX_ENV_BYTES => Err(LIMIT),
+                Some(value) => value
+                    .into_string()
+                    .map(|v| Val::Str(v.into()))
+                    .map_err(|_| "KS_UTF8"),
+            }
         }
         ("hostRead", [Val::Str(file)]) => {
             let path = resolve(&host.read, file, deadline)?;
