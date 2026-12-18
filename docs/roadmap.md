@@ -48,7 +48,7 @@ Treat migrations as explicit application projects. Inventory current behaviour a
 | `view Name(params) { … }` declarations and `Page<T>` | Follow the `component` view checker and generics |
 | `routes` and `policies` loaded through the library folder hook instead of the loader | Needs a library-side registration form |
 | ORM `UNIQUE` and `CHECK` mapping from value rules | Libraries change |
-| Production CLI size budget (2,100,000 bytes) | Raised once on user approval. Review before the next compiler feature |
+| Production CLI size budget (2,250,000 bytes) | Raised twice on user approval. Review before the next compiler feature |
 
 ## Decisions before freezing version 1
 
