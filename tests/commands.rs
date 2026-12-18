@@ -1317,7 +1317,8 @@ fn chrome_requires_a_verified_selected_registration() {
     assert_eq!(p.invoke(&["chrome", "extension"], false), "KS_LOCK_DRIFT");
 }
 
-#[cfg(feature = "host")]
+// `${folder:}` takes `/` paths only, so a Windows folder is refused outright.
+#[cfg(all(feature = "host", unix))]
 #[test]
 fn a_plan_with_an_unmet_required_file_never_starts_the_program() {
     let p = Project::new("required-files");

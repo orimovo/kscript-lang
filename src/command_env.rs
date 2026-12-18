@@ -446,6 +446,7 @@ mod tests {
             ("folder", "/a//b", false),
             ("folder", "/a/", false),
             ("folder", "/a\nb", false),
+            ("folder", "C:\\site", false),
         ] {
             let request = json!({"args":[format!("x@${{{marker}:VALUE}}:/srv")],"input":""});
             let result = expand(&request, |_| Some(value.into()));
@@ -453,6 +454,8 @@ mod tests {
         }
     }
 
+    // `${folder:}` takes `/` paths only.
+    #[cfg(unix)]
     #[test]
     fn required_files_must_be_regular_and_not_empty() {
         let root = std::env::temp_dir().join(format!("ks-required-{}", std::process::id()));
