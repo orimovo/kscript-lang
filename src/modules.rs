@@ -15,6 +15,7 @@ use std::{
 #[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
+mod named;
 #[cfg(feature = "host")]
 use grants::Grants;
 
@@ -34,6 +35,8 @@ pub struct Module {
     dev: bool,
     pub source: String,
     pub imports: BTreeMap<String, usize>,
+    /// Each listed name and the alias of the import that lists it.
+    pub(crate) named: BTreeMap<String, String>,
     pub stmts: Vec<Stmt>,
     // Statement offsets are relative to each part, not the package entry.
     part_starts: Vec<(usize, PathBuf)>,
@@ -43,6 +46,13 @@ pub struct Module {
     pub(crate) listen_access: bool,
     #[cfg(feature = "host")]
     pub(crate) grants: Grants,
+}
+
+impl Module {
+    /// Whether a method lookup sees `name` through the import `alias`.
+    pub(crate) fn exposes(&self, alias: &str, name: &str) -> bool {
+        !syntax::is_hidden_alias(alias) || self.named.get(name).is_some_and(|a| a == alias)
+    }
 }
 
 /// Test status belongs to the defining file, never a directory, import
@@ -413,6 +423,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         grants: Grants::default(),
         source: source.into(),
         imports: BTreeMap::new(),
+        named: BTreeMap::new(),
         stmts,
     })
 }
@@ -475,6 +486,7 @@ pub(crate) fn catalogue_graph(
         modules.push(root);
     }
     catalogue_visit(catalogue, name, analysis, 0, &mut modules, &mut seen)?;
+    named::bind(&mut modules)?;
     Ok(modules)
 }
 
@@ -547,6 +559,7 @@ fn catalogue_visit(
         dev: false,
         source: source.to_owned(),
         imports: BTreeMap::new(),
+        named: BTreeMap::new(),
         listed: Vec::new(),
         stmts: Vec::new(),
         part_starts,
@@ -559,7 +572,10 @@ fn catalogue_visit(
     });
     let mut imports = BTreeMap::new();
     for stmt in &stmts {
-        if let S::Import { path: spec, alias } = &stmt.kind {
+        if let S::Import {
+            path: spec, alias, ..
+        } = &stmt.kind
+        {
             let here = |e| at(e, &path, Some(stmt));
             if imports.contains_key(alias) {
                 return Err(here(error(
@@ -1690,6 +1706,7 @@ impl<'a> Graph<'a> {
             path: path.clone(),
             source,
             imports: BTreeMap::new(),
+            named: BTreeMap::new(),
             stmts: Vec::new(),
         });
         let mut imports = BTreeMap::new();
@@ -1699,7 +1716,9 @@ impl<'a> Graph<'a> {
         for stmt in &stmts {
             let here = |e| at(e, &path, Some(stmt));
             match &stmt.kind {
-                S::Import { path: spec, alias } => {
+                S::Import {
+                    path: spec, alias, ..
+                } => {
                     let duplicate = || {
                         here(error(
                             "KS_DUPLICATE_IMPORT",
@@ -2261,7 +2280,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
         })
         .collect();
     let mut budget = MAX_BYTES as usize;
-    for module in graph {
+    for module in &mut *graph {
         for stmt in &mut module.stmts {
             let S::Fn(f) = &mut stmt.kind else { continue };
             if (f.export || f.result.as_deref() == Some(MODEL_FACTORY))
@@ -2289,7 +2308,8 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
             }
         }
     }
-    Ok(())
+    // Last, so that generated types can be listed and lowered code binds.
+    named::bind(graph)
 }
 
 /// A top-level `alias Book(...) { id: int }` whose library has a typed

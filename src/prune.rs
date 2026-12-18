@@ -1,0 +1,119 @@
+//! Drop the bodies an executable can never enter, before it is emitted.
+
+use crate::vm::{Body, Op, Program};
+
+impl Program {
+    /// Keep the bodies reachable from the entry, and the argument layouts they
+    /// use, in their original order. Every operand that names a body or a
+    /// layout must be listed here: a new one left out is a miscompile.
+    pub(crate) fn prune(&mut self) {
+        let mut ids = vec![usize::MAX; self.bodies.len()];
+        let mut pending = vec![0];
+        while let Some(body) = pending.pop() {
+            if ids[body] == 0 {
+                continue;
+            }
+            ids[body] = 0;
+            for op in &self.bodies[body].ops {
+                match *op {
+                    Op::Call(id, _) | Op::Invoke(id, _, _) | Op::Closure(id, _, _) => {
+                        pending.push(id)
+                    }
+                    // The first operand is the method's key, which is also
+                    // its fallback body.
+                    Op::Attach(key, body, _) => pending.extend([key, body]),
+                    _ => {}
+                }
+            }
+        }
+        for (new, id) in ids.iter_mut().filter(|id| **id == 0).enumerate() {
+            *id = new;
+        }
+        let mut layouts = vec![usize::MAX; self.slots.len()];
+        let mut slots = Vec::new();
+        let mut layout = |old: &mut usize, all: &mut Vec<Vec<usize>>| {
+            if layouts[*old] == usize::MAX {
+                layouts[*old] = slots.len();
+                slots.push(std::mem::take(&mut all[*old]));
+            }
+            *old = layouts[*old];
+        };
+        let old = std::mem::take(&mut self.bodies);
+        self.bodies = old
+            .into_iter()
+            .zip(&ids)
+            .filter(|(_, id)| **id != usize::MAX)
+            .map(|(mut body, _): (Body, _)| {
+                for op in &mut body.ops {
+                    match op {
+                        Op::Call(id, at) | Op::Invoke(id, at, _) | Op::Closure(id, at, _) => {
+                            *id = ids[*id];
+                            layout(at, &mut self.slots);
+                        }
+                        Op::Attach(key, body, at) => {
+                            *key = ids[*key];
+                            *body = ids[*body];
+                            layout(at, &mut self.slots);
+                        }
+                        Op::Group(at, _) => layout(at, &mut self.slots),
+                        _ => {}
+                    }
+                }
+                body
+            })
+            .collect();
+        self.slots = slots;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn program(bodies: &[&[Op]], layouts: usize) -> Program {
+        Program {
+            bodies: bodies
+                .iter()
+                .map(|ops| Body {
+                    slots: 0,
+                    ops: ops.to_vec(),
+                })
+                .collect(),
+            slots: (0..layouts).map(|i| vec![i]).collect(),
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    fn keeps_every_reference_and_drops_the_rest() {
+        let mut p = program(
+            &[
+                &[Op::Call(2, 3), Op::Closure(3, 1, 0), Op::Group(1, true)],
+                &[Op::Call(1, 0)],
+                &[Op::Attach(4, 5, 2), Op::Invoke(4, 3, true)],
+                &[Op::Call(3, 1)],
+                &[Op::Return],
+                &[Op::Halt],
+            ],
+            4,
+        );
+        for _ in 0..2 {
+            p.prune();
+            let ops: Vec<_> = p.bodies.iter().map(|b| b.ops.clone()).collect();
+            assert_eq!(
+                format!("{ops:?}"),
+                format!(
+                    "{:?}",
+                    [
+                        vec![Op::Call(1, 0), Op::Closure(2, 1, 0), Op::Group(1, true)],
+                        vec![Op::Attach(3, 4, 2), Op::Invoke(3, 0, true)],
+                        vec![Op::Call(2, 1)],
+                        vec![Op::Return],
+                        vec![Op::Halt],
+                    ]
+                )
+            );
+            assert_eq!(p.slots, [vec![3], vec![1], vec![2]]);
+        }
+    }
+}

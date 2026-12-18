@@ -52,7 +52,7 @@ KS_DOCS_PAGE	Docs library returned an invalid page	Every route and page produced
 KS_DOCS_PORT	Docs port unavailable	The docs server must be able to listen on the requested local port.	Pick a free port with kscript docs --port N, or stop the process using it.
 KS_DOC_LINK	Doc link names nothing in scope	Doc comment links must resolve to a declaration visible from that comment.	Correct the link name, or import or declare the target so it is in scope.
 KS_DUPLICATE	Duplicate argument or method	Each argument may be given once, and composed interfaces cannot supply the same method twice.	Remove the repeated argument, or rename or remove the conflicting method.
-KS_DUPLICATE_IMPORT	Duplicate import or module alias	Each module may be imported once and each alias or listed file may be used only once.	Remove the repeated import, or give the second module a distinct alias.
+KS_DUPLICATE_IMPORT	Duplicate import or module alias	Each module may be imported by one statement, and each alias, listed name or listed file may be used only once.	Remove the repeated import or name. To list names and keep an alias, write import "x" as y { a }.
 KS_DURATION	Invalid duration value	Durations are whole numbers followed by a unit such as ms, s, m, h, d or w.	Write the duration as digits plus a valid unit, for example 90s.
 KS_DURATION_PRECISION	Duration is too precise	Duration literals are held in whole milliseconds and cannot carry finer fractions.	Round the duration to whole milliseconds.
 KS_EDITOR_INSTALL	VS Code extension install failed	The KScript editor extension must install successfully into VS Code.	Make sure the code command works and VS Code can install extensions, then retry the install.

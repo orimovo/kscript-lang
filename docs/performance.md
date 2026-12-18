@@ -249,14 +249,20 @@ Not measured: HTTP requests per second. `hostReceive` runs only on Linux, so the
 
 An app that imports a library but calls one function:
 
-| Path | Unused exports shipped? | Evidence |
-| --- | --- | --- |
-| Native build (prod CLI, `rustc`) | No | 400 unused functions: byte-identical executable (SHA-256 equal) |
-| Fast image build (developer CLI) | **Yes** | 400 unused functions: 724,416 → 980,928 bytes (+256,512, about 640 per function) |
-| `kscript run` (VM bytecode) | Loaded, not shipped | `bytecode` output 3,279 → 583,342 bytes |
-| Real app ([issues](../benchmarks/application/issues.kscript) with `kscript/http`) | Yes, fast image | 15 of 32 function bodies, 39% of instructions, unreachable from the entry by `Call` edges (upper bound) |
+| Path | Unused exports shipped? |
+| --- | --- |
+| Native build (`rustc`) | No |
+| Fast image build (developer CLI) | No since the [prune pass](../src/prune.rs) |
+| `kscript run` (VM bytecode) | Loaded, not shipped |
 
-Smallest fix: before `image::emit`, keep only bodies reachable from body 0 through `Call` (and any function-value) operands and renumber the call targets. Test with the synthetic library above and a function reached only through a handler value. Not implemented here: production bytes are unaffected and F20 will change the call encoding.
+400 unused functions in one imported library, macOS arm64, median of 7 runs:
+
+| Fast image | Size (bytes) | Peak RSS (bytes) |
+| --- | ---: | ---: |
+| No unused functions | 793,056 → 793,056 | 1,884,160 → 1,867,776 |
+| 400 unused, before → after | 1,039,296 → 793,056 | 2,179,072 → 1,867,776 |
+
+The pass keeps bodies reachable from the entry through calls, function values and method tables, with their argument layouts. It is compiled only into `fast-build`, so the production CLI is unchanged. Strings and rules of unused code stay.
 
 ### Embedded runtime sources
 
