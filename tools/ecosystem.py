@@ -57,6 +57,9 @@ SCRIPTS = [
     *(script(f"providers/kscript-{name}/tests/check.py", "--native", needs=SERVICE_NEED)
       for name in ("server", "systemd")),
     script("providers/kscript-docs-site/tests/check.py", needs=SERVICE_NEED),
+    script("providers/kscript-static-site/tests/check.py", needs=SERVICE_NEED),
+    script("tests/view_render.py", needs=SERVICE_NEED),
+    *(script(f"tests/{name}.py", SERVICE, needs=SERVICE_NEED) for name in ("shared_state", "job_blocks")),
     *(script(f"providers/kscript-{name}/tests/plans.py", needs=SERVICE_NEED)
       for name in ("fly", "kubernetes", "backups")),
     *(script(f"libraries/kscript-{name}/tests/plans.py", needs=SERVICE_NEED)
@@ -180,7 +183,8 @@ def unlisted(workflow_text):
     known = {item["path"] for item in SCRIPTS}
     seen = {m.group(1) for m in SCRIPT.finditer(workflow_text) if "$" not in m.group(1)}
     # Not compiler checks: they build or test the libraries' own tooling and registry binary.
-    tooling = {"tools/catalog.py", "tools/editor_update.py", "tools/builds.py", "tests/registry.py"}
+    tooling = {"tools/catalog.py", "tools/editor_update.py", "tools/builds.py", "tests/registry.py",
+               "tests/cut_release.py"}
     return sorted(seen - known - tooling)
 
 

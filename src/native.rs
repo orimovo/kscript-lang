@@ -439,7 +439,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 ));
             }
         }
-        source.push_str("}\n_=>return Err(\"KS_BRANCH\".into())}}");
+        // A reserved body, such as an interface method only its composing types
+        // can call, has no instructions and so opened no arm.
+        if !body.ops.is_empty() {
+            source.push_str("}\n");
+        }
+        source.push_str("_=>return Err(\"KS_BRANCH\".into())}}");
         if guarded {
             // The handler may re-enter a loop this exception interrupted.
             let reset = if periodic.is_empty() {

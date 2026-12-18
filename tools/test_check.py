@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import check_catalogue_pins, check_doc, check_suggestions
+from check import check_catalogue_pins, check_doc, check_feature_tests, check_suggestions
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -49,6 +49,20 @@ class ImplementedSuggestionChecks(unittest.TestCase):
         for broken in ("no links", "[code](src/a.rs)", "[bench](benchmarks/b.py)"):
             with self.subTest(broken), self.assertRaises(ValueError):
                 check_suggestions(self.body(broken))
+
+
+class FeatureTestChecks(unittest.TestCase):
+    def test_ci_runs_every_test_target_with_the_host_features(self):
+        step = "      - run: cargo nextest run --locked --features host,lsp "
+        with tempfile.TemporaryDirectory() as tmp:
+            workflow = Path(tmp) / "ci.yml"
+            offline = step + "--test catalogue\n"
+            workflow.write_text(offline + step + "--bins --tests\n", encoding="utf-8")
+            check_feature_tests(workflow)
+            for broken in ("--test catalogue --test make", "--bins --tests --test make", "--tests"):
+                workflow.write_text(offline + step + broken + "\n", encoding="utf-8")
+                with self.subTest(broken), self.assertRaises(ValueError):
+                    check_feature_tests(workflow)
 
 
 class CatalogueChecks(unittest.TestCase):
