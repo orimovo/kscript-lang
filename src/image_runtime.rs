@@ -3,6 +3,7 @@
 // The publisher produces separate pure and host-enabled runtimes. Neither
 // accepts external instruction files. Host permissions are always explicit.
 mod assign;
+mod codec;
 #[cfg(feature = "host")]
 mod connect;
 mod domain;
