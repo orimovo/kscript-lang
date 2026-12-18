@@ -4,6 +4,8 @@
 
 **18 December · `sealed type` (experiment, unreleased, all builds).** Only the declaring module can turn a string into the type. Everything else is `KS_SEALED` while compiling, and the sealed rule accepts no runtime value, so neither backend needs new runtime code. Gaps: a `list<T>` of a sealed type cannot be built yet. This is phase 1 of the `view` gap for the Outcoded port. Check: `cargo test --locked --test sealed`.
 
+**18 December · Main health.** Fixed: a standalone native build of a composed interface emitted invalid Rust (`KS_BUILD`) when host features were on without `fast-build`; CI now runs every test target with the full feature set instead of a list of files, which had left feature-gated files such as `bootstrap_folders` and `view_decl` unrun, and `tools/check.py` keeps it that way; the service timeout test no longer races child startup; the Cachegrind gate test passes on macOS. Checked on macOS only.
+
 **18 December · OpenID Connect sign-in (libraries, unreleased).** A relying party in `kscript-services` and a new `kscript/oidc` library, in three stacked kscript-libraries pull requests: provider, sessions and signed messages, then login and sign-out (needs `kscript/http` 0.3.0). No compiler change. Check in that repository: `cargo test --manifest-path services/Cargo.toml oidc` and `python3 -B tests/oidc.py CLI PROVIDER`. Not tested against a real identity provider, TLS, Linux or Windows. See [the security guide](docs/security.md#signing-in-with-openid-connect).
 
 **18 December · static files (experiment, unreleased, `host` builds).** `serve --public DIR` and `http.serveFile(request)` in `kscript/http` 0.3.0-rc.2 serve binary files with a closed MIME list, `ETag`, 304, HEAD and immutable caching for a matching `?v`. New host calls `hostFileInfo` and `hostSendFile` belong to that adapter only. Check: `cargo test --all-features public_file` and, in kscript-libraries, `python3 -B tests/static_files.py KSCRIPT` (VM and standalone; `--public DIR` also compares a real folder). Open: a sealed asset URL type for views, Windows and Linux runtime checks.
@@ -79,7 +81,7 @@ Current state first, then dated entries from the last few days. Older entries li
 | Migration from C# | Parity map and gates | [status](docs/status.md) |
 | Performance | Latest results, budgets, history | [performance](docs/performance.md) |
 
-Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/status.md). Known failures on a clean main: three `tests/commands.rs` tests with a stale local catalogue, `test_pr_profile` on macOS.
+Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/status.md). No known failures with the catalogue named by `catalogue.json`. A stale installed catalogue or an old sibling kscript-libraries checkout fails catalogue and home-sample tests.
 
 ## Recent changes
 
