@@ -108,6 +108,31 @@ cargo test --locked --test refinements
 
 The first two commands expose the same normalised descriptors. The [tests](../tests/refinements.rs) check rejection, byte offsets, control flow, compiler folding, reuse, module identity and editor replacements. The [matched workload](performance.md#pull-request-profiles) separates build time from execution. Reusing a checked value saves runtime work. Declaring a type alone carries no compile-time speed guarantee.
 
+## Sealed types
+
+A `sealed type` is a string that only its declaring module can create. Use it for text another module must not forge, such as trusted HTML.
+
+```kscript
+export sealed type Html with [string] {}
+
+export fn bold(text: string): Html {
+    let safe: string = text->replace("<", "&lt;")
+    return "<b>{safe}</b>"
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Create | The declaring module assigns a value whose static type is `string` |
+| Composed methods | An interface method copied into a composing type creates none. Call a top-level function of the declaring module instead |
+| Elsewhere | Literals, strings, `any`, `map` and other sealed types are `KS_SEALED` at compile time |
+| Run time | A map converted to an interface with a sealed field fails like any refinement (`KS_REFINEMENT`, or `Type` under `catch`). No dynamic data ever becomes a sealed value |
+| Use | It reads as a `string`. Any string operation returns a plain `string` |
+| Declaration | Base `string`, no rules (`KS_REFINEMENT`) |
+| Limits | A `list<T>` of a sealed type cannot be built yet. An interface holding one cannot be rebuilt from a `map` or `any` |
+
+⚠️ The declaring module is the trust boundary: review every function that returns its sealed type. The [tests](../tests/sealed.rs) cover both backends.
+
 ## UUID values today
 
 ```kscript

@@ -273,7 +273,7 @@ Protect source, credentials, user data, filesystem, build runners, signing keys 
 - Bounds and overflow checks in release builds, definite assignment, explicit nullable access, checked conversions, exhaustive matching and explicit handling of fallible results. Isolate and review unsafe runtime code and foreign interfaces.
 - Enforce task lifetimes, safe sharing and cancellation. Test cleanup after errors and bounded recursion, parsing, decompression, regex evaluation and request sizes.
 - Use secret values with redacted output, explicit disclosure and dedicated password hashing APIs. Keep secrets out of generated binaries, fixtures, agent context, crash reports and telemetry.
-- Bind SQL values separately from query text. Allowlist identifiers. Escape HTML by output context. Require explicit reviewable APIs for raw output. Validate request shape and resource ownership independently. Deny unclassified routes until declared public or protected.
+- Bind SQL values separately from query text. Allowlist identifiers. Escape HTML by output context. Require explicit reviewable APIs for raw output. A [sealed type](native-types.md#sealed-types) lets a library make its trusted-output type unforgeable. Validate request shape and resource ownership independently. Deny unclassified routes until declared public or protected.
 - Provide secure session defaults, CSRF controls for cookie-authenticated writes, rate limits, restricted cross-origin defaults, request deadlines and generic production errors. Test with two distinct users and synthetic data.
 
 ## Supply chain and response

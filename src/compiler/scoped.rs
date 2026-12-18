@@ -708,6 +708,7 @@ impl Compiler<'_, '_> {
             cx: self.cx,
             module: self.module,
             function: None,
+            copied: self.copied,
             scopes: vec![HashMap::new(), HashMap::new()],
             model: None,
             receiver_model: None,
