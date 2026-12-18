@@ -230,6 +230,7 @@ mod tests {
             r#"#!/bin/sh
 if [ ! -e starts ]; then
     echo first > starts
+    printf '\004\000\000\000\000\000\000\000'
     read -r ignored
 else
     echo next >> starts
@@ -242,6 +243,10 @@ fi
         fs::set_permissions(&provider, fs::Permissions::from_mode(0o700)).unwrap();
         let mut service = Service::default();
         let args = Val::List(Shared::new(vec![Val::Str("check".into())]));
+        // Only the unanswered call has a short deadline. Answering once first
+        // proves the child is running, so process startup cannot race it.
+        let patient = || Instant::now() + Duration::from_secs(30);
+        assert!(service.call(&provider, &args, patient()).is_ok());
         let start = Instant::now();
         assert!(matches!(
             service.call(&provider, &args, start + Duration::from_millis(500)),
@@ -250,11 +255,7 @@ fi
         assert!(start.elapsed() < Duration::from_secs(3));
         assert!(service.0.is_none());
         assert_eq!(fs::read_to_string(&log).unwrap(), "first\n");
-        assert!(
-            service
-                .call(&provider, &args, Instant::now() + Duration::from_secs(3))
-                .is_ok()
-        );
+        assert!(service.call(&provider, &args, patient()).is_ok());
         assert_eq!(fs::read_to_string(&log).unwrap(), "first\nnext\n");
         fs::remove_dir_all(root).unwrap();
     }
