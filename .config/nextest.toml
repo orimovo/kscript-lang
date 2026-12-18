@@ -1,0 +1,4 @@
+# A provider must start within 500 ms here, so this test runs with nothing else.
+[[profile.default.overrides]]
+filter = "test(=service::tests::timeout_discards_channel_without_replay)"
+threads-required = "num-test-threads"

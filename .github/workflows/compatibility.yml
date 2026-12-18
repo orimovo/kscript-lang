@@ -188,3 +188,29 @@ jobs:
           name: ecosystem-${{ runner.os }}
           path: target/ecosystem
           if-no-files-found: ignore
+
+  # CI builds test programs without rustc -O. This is the optimised run of the
+  # same tests. Nightly and manual only.
+  optimised-native:
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && inputs.ref == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
+      - run: cargo test --locked --no-fail-fast
+      - env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+        run: cargo test --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
