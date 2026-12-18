@@ -2339,6 +2339,8 @@ impl Compiler<'_, '_> {
 pub(super) struct Lambda {
     pub(super) function: Function,
     pub(super) bindings: HashMap<String, Binding>,
+    // The names the body assigns, found once.
+    pub(super) writes: std::cell::OnceCell<HashSet<String>>,
     pub(super) size: usize,
     pub(super) declared: Option<(usize, usize)>,
 }
@@ -2356,6 +2358,7 @@ impl Lambda {
                 body: vec![],
             },
             bindings: HashMap::new(),
+            writes: Default::default(),
             size: 0,
             declared: Some((owner, id)),
         }
@@ -2387,6 +2390,7 @@ impl Compiler<'_, '_> {
         Ok(Lambda {
             function: f.clone(),
             bindings,
+            writes: Default::default(),
             size,
             declared: None,
         })
@@ -2475,6 +2479,9 @@ impl Compiler<'_, '_> {
         if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
             return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
         }
+        // Checks inside the body, which may not run or may return early,
+        // prove nothing to the caller.
+        let entry = self.facts.clone();
         let saved = std::mem::replace(
             &mut self.scopes,
             vec![lambda.bindings.clone(), HashMap::new()],
@@ -2497,6 +2504,8 @@ impl Compiler<'_, '_> {
         self.scopes = saved;
         self.clear_from(first);
         self.live = first;
+        self.facts.retain(|fact| entry.contains(fact));
+        self.forget_assigned(&f.body);
         Ok(ty)
     }
 }

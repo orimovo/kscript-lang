@@ -6,6 +6,10 @@ use crate::naming::{Item, visit};
 
 pub(super) type Facts = BTreeSet<(usize, String)>;
 
+// Branches copy the facts, so their number bounds compile time. A fact left
+// out only means the source has to check again.
+const MOST: usize = 256;
+
 /// Whether a value of this kind may be null. `any` is left unchecked.
 pub(super) fn nullable(kind: &str) -> bool {
     !kind.split('|').any(|part| part.starts_with("any"))
@@ -66,6 +70,21 @@ pub(super) fn merge(all: &mut Option<Facts>, facts: &Facts) {
         Some(all) => all.retain(|fact| facts.contains(fact)),
         None => *all = Some(facts.clone()),
     }
+}
+
+// The names a body assigns, at any depth.
+fn written(body: &[Stmt]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    visit(body, &mut |item| {
+        if let Item::Stmt(Stmt {
+            kind: S::Assign { name, .. },
+            ..
+        }) = item
+        {
+            names.insert(name.clone());
+        }
+    });
+    names
 }
 
 impl Compiler<'_, '_> {
@@ -139,6 +158,15 @@ impl Compiler<'_, '_> {
         }
     }
 
+    pub(super) fn learn(&mut self, facts: Facts) {
+        for fact in facts {
+            if self.facts.len() >= MOST {
+                return;
+            }
+            self.facts.insert(fact);
+        }
+    }
+
     // Compile with extra facts. Facts an assignment removes stay removed.
     pub(super) fn assume<T>(
         &mut self,
@@ -147,7 +175,7 @@ impl Compiler<'_, '_> {
     ) -> Result<T> {
         let added: Vec<_> = facts
             .into_iter()
-            .filter(|fact| self.facts.insert(fact.clone()))
+            .filter(|fact| self.facts.len() < MOST && self.facts.insert(fact.clone()))
             .collect();
         let out = compile(self);
         for fact in added {
@@ -166,19 +194,10 @@ impl Compiler<'_, '_> {
         if self.facts.is_empty() {
             return;
         }
-        let mut names = HashSet::new();
-        let mut note = |item: Item<'_>| {
-            if let Item::Stmt(Stmt {
-                kind: S::Assign { name, .. },
-                ..
-            }) = item
-            {
-                names.insert(name.clone());
-            }
-        };
-        visit(body, &mut note);
+        let mut names = written(body);
         for lambda in self.lambdas.values() {
-            visit(&lambda.function.body, &mut note);
+            let written = lambda.writes.get_or_init(|| written(&lambda.function.body));
+            names.extend(written.iter().cloned());
         }
         let slots: HashSet<usize> = self
             .scopes

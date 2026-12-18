@@ -2049,7 +2049,7 @@ impl Compiler<'_, '_> {
                         && !matches!(actual.as_str(), "null" | "any" | "any?")
                         && !actual.contains('|')
                     {
-                        self.facts.insert((b.slot, String::new()));
+                        self.learn(Facts::from([(b.slot, String::new())]));
                     }
                 }
                 S::Return(v) => self.return_value(v.as_ref())?,
@@ -2058,8 +2058,16 @@ impl Compiler<'_, '_> {
                     self.emit(Op::Echo);
                 }
                 S::Expr(e) => {
+                    let mark = self.assigned.len();
                     self.expr(e)?;
                     self.emit(Op::Pop);
+                    // Only an `assert` statement always runs.
+                    if let E::Call(callee, args) = &e.kind
+                        && matches!(&callee.kind, E::Name(n) if n == "assert")
+                        && let [condition] = args.as_slice()
+                    {
+                        self.learn(self.proves(&condition.value, true, mark));
+                    }
                 }
                 S::If(branches, no) => {
                     // An `else if` chain compiles in one pass, without nesting.
@@ -2071,7 +2079,7 @@ impl Compiler<'_, '_> {
                         let jump = self.emit(Op::BranchFalse(0));
                         let entry = self.facts.clone();
                         let otherwise = self.proves(test, false, mark);
-                        self.facts.extend(self.proves(test, true, mark));
+                        self.learn(self.proves(test, true, mark));
                         self.block(yes)?;
                         if !exits(yes) {
                             merge(&mut after, &self.facts);
@@ -2079,7 +2087,7 @@ impl Compiler<'_, '_> {
                         ends.push(self.emit(Op::Jump(0)));
                         self.patch(jump);
                         self.facts = entry;
-                        self.facts.extend(otherwise);
+                        self.learn(otherwise);
                     }
                     self.block(no)?;
                     if !exits(no) {
@@ -2099,7 +2107,7 @@ impl Compiler<'_, '_> {
                     self.condition(e)?;
                     let end = self.emit(Op::BranchFalse(0));
                     let entry = self.facts.clone();
-                    self.facts.extend(self.proves(e, true, mark));
+                    self.learn(self.proves(e, true, mark));
                     self.begin_loop_body();
                     self.block(stmts)?;
                     self.loop_end(begin, Some(end), None)?;
@@ -2910,10 +2918,8 @@ impl Compiler<'_, '_> {
                 if args.len() != 1 || args[0].label.is_some() {
                     return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
                 }
-                let mark = self.assigned.len();
                 self.condition(&args[0].value)?;
                 self.emit(Op::Assert);
-                self.facts.extend(self.proves(&args[0].value, true, mark));
                 return Ok("null".into());
             }
             E::Name(n) => (self.module, n),
