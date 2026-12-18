@@ -3,9 +3,12 @@
 install_kscript() (
     set -eu
     fail() { printf 'kscript install failed: %s\n' "$*" >&2; exit 1; }
-    version=0.5.0
+    version=0.6.0
     base="https://github.com/orimovo/kscript-lang/releases/download/v$version"
     libraries=https://github.com/orimovo/kscript-libraries/releases
+    # The catalogue this release was tested with. cut_release.py copies it from catalogue.json.
+    pinned_tag=catalog/215.1
+    pinned_sha256=fa8d14cc9bad0769acc2174238ff3034a225cc85c01255ba686f20e81fdf87c0
     profile=dev
     developer=
     no_modify_path=
@@ -98,10 +101,12 @@ install_kscript() (
     if [ "$profile" = prod ]; then
         set -- --production
     else
-        base="$libraries/latest/download"
-        if [ -n "$tag" ]; then base="$libraries/download/$tag"; fi
+        base="$libraries/download/${tag:-$pinned_tag}"
         download SHA256SUMS 65536
         verified kscript-libraries-v1.json 4194304
+        # verified leaves the digest it checked the file against in $expected.
+        [ -n "$tag" ] || [ "$expected" = "$pinned_sha256" ] ||
+            fail "The library catalogue does not match $pinned_tag"
         verified kscript-ide.vsix 131072
         # A signed catalogue lists its index and signature. The CLI verifies them.
         if grep -q '  kscript-registry-v1.json$' "$temp/SHA256SUMS"; then
