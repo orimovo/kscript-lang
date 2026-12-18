@@ -20,7 +20,6 @@ pub enum Op {
     Load(usize),
     Store(usize),
     /// Assign under a local: the stack holds the keys, then the value.
-    #[cfg(not(kscript_slim))]
     SetPath(usize, usize),
     /// Drop roots in the frame-relative, half-open interval [start, end).
     Clear(usize, usize),
@@ -365,7 +364,6 @@ impl Program {
                     locals[f.base + i] = pop!();
                     continue;
                 }
-                #[cfg(not(kscript_slim))]
                 SetPath(i, n) => {
                     let value = pop!();
                     let at = stack.len().checked_sub(n).ok_or("KS_STACK")?;

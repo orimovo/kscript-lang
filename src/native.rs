@@ -95,7 +95,7 @@ fn runtime_source(source: &str) -> &str {
     }
 }
 
-// Inverse of `pack` in build.rs: `values`, then the seven other runtime sources.
+// Inverse of `pack` in build.rs: `values`, then the eight other runtime sources.
 fn packed_sources() -> Vec<String> {
     let bytes =
         crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
@@ -119,10 +119,11 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("refinement.rs"),
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
+        include_str!("assign.rs"),
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 8);
+    assert_eq!(packed.len(), 9);
 }
 
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
@@ -139,17 +140,16 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         refinement,
         runtime,
         codec_source,
-    ] = <[&str; 8]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("eight packed runtime sources");
+        assign,
+    ] = <[&str; 9]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("nine packed runtime sources");
     // Only programs that assign under a binding carry the code for it.
-    #[cfg(not(kscript_slim))]
     if program
         .bodies
         .iter()
         .any(|b| b.ops.iter().any(|op| matches!(op, Op::SetPath(..))))
     {
-        let code = include_str!("assign.rs");
-        writeln!(source, "mod assign {{\n{code}\n}}").unwrap();
+        writeln!(source, "mod assign {{\n{assign}\n}}").unwrap();
     }
     for (name, code) in [
         ("domain", domain),
@@ -844,7 +844,6 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         _ => {
             let stmt = match op {
                 Store(i) => format!("s.locals[base+{i}]=s.pop()?;"),
-                #[cfg(not(kscript_slim))]
                 SetPath(i, n) => format!(
                     "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=s.locals[base+{i}].set_path(&s.stack[at..],v,&mut cost);s.stack.truncate(at);s.charge(cost)?;done?;}}"
                 ),

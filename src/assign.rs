@@ -1,5 +1,5 @@
-//! Index and field assignment. Kept apart from `values` so the production CLI,
-//! which never compiles it, neither links nor embeds it.
+//! Index and field assignment. Kept apart from `values` so a standalone program
+//! that never assigns under a binding does not carry it.
 use crate::values::{
     Discard, LIMIT, MAX_BYTES, MAX_ITEMS, Renderer,
     Val::{self, *},

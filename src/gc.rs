@@ -13,7 +13,6 @@ pub struct Shared<T, M = ()> {
 struct Object<T> {
     value: T,
     // Rendered size, kept by index assignment. Zero means unknown.
-    #[cfg(not(kscript_slim))]
     size: Cell<usize>,
 }
 
@@ -23,7 +22,6 @@ impl<T: PartialEq> PartialEq for Object<T> {
     }
 }
 
-#[cfg(not(kscript_slim))]
 impl<T: Clone> Clone for Object<T> {
     fn clone(&self) -> Self {
         record(|stats| {
@@ -42,7 +40,6 @@ impl<T, M: Default> Shared<T, M> {
         let handle = Self {
             value: Rc::new(Object {
                 value,
-                #[cfg(not(kscript_slim))]
                 size: Cell::new(0),
             }),
             metadata: M::default(),
@@ -62,7 +59,6 @@ impl<T, M> Deref for Shared<T, M> {
     }
 }
 
-#[cfg(not(kscript_slim))]
 impl<T: Clone, M> Shared<T, M> {
     pub fn is_shared(&self) -> bool {
         Rc::strong_count(&self.value) > 1

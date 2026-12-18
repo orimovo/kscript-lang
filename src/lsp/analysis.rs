@@ -657,16 +657,11 @@ impl<'a> Analysis<'a> {
                     self.scopes.last_mut().unwrap().insert(name.clone(), id);
                 }
                 S::Assign {
-                    name,
-                    #[cfg(not(kscript_slim))]
-                    path,
-                    value,
-                    ..
+                    name, path, value, ..
                 } => {
                     if let Some(id) = self.lookup(name) {
                         self.record(s.start..s.start + name.len(), id, true);
                     }
-                    #[cfg(not(kscript_slim))]
                     for key in path {
                         self.expr(key);
                     }

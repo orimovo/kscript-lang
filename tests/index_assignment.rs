@@ -1,5 +1,4 @@
 //! `xs[i] = v` changes only its own binding, on the VM and in standalone builds.
-#![cfg(feature = "host")]
 use std::{fs, path::PathBuf, process::Command};
 
 fn script(name: &str, source: &str) -> PathBuf {
@@ -174,4 +173,50 @@ fn replacing_a_large_value_is_charged() {
         "{run:?}"
     );
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_inlined_local_fn_writes_the_outer_var() {
+    parity(
+        "inlined",
+        r#"
+var xs = [1, 2]
+let bump = fn(): int {
+  xs[0] = 10
+  return 5
+}
+xs[0] += bump()
+assert(xs == [6, 2])
+let alias = bump
+let ignored = alias()
+assert(xs == [10, 2])
+var seen = {}
+let same = xs->map(fn(v: int) {
+  seen['last'] = v
+  return v
+})
+assert(seen.last == 2 and same == xs)
+fn local(): list {
+  var mine = [0]
+  fn mark(): int {
+    mine[1] = 1
+    return 0
+  }
+  let done = mark()
+  return mine
+}
+assert(local() == [0, 1])
+"#,
+    );
+}
+
+#[test]
+fn a_function_value_cannot_write_a_captured_var() {
+    let source =
+        "var xs = [1]\nlet put = fn(): int {\n  xs[0] = 2\n  return 0\n}\nlet held = [put]\n";
+    let path = script("escaped", source);
+    let out = run(&["check", path.to_str().unwrap()]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"KS_IMMUTABLE\""), "{text}");
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
