@@ -136,7 +136,7 @@ fn serve_checks_locks_and_grants_before_listening() {
         &["--port", "0", "--listen", "127.0.0.1:0"],
         &["--listen-public", "127.0.0.1:0", "--port", "1"],
         &["--listen", "192.0.2.7:8000"],
-        &["--listen-public", "0.0.0.0:8000"],
+        &["--listen", "0.0.0.0:8000"],
         &["--workers", "0"],
         &["--workers", "33"],
         &["--serve"],
