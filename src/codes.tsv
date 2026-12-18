@@ -117,6 +117,7 @@ KS_MCP_ENVIRONMENT	MCP server needs a development environment	The MCP server is 
 KS_MCP_IO	MCP server input or output failed	The MCP server talks to its client over stdin and stdout, and that stream broke.	Restart the MCP server from the client.
 KS_MCP_UNAVAILABLE	MCP server not built into this CLI	The MCP server requires a development CLI built with the mcp feature.	Install a development CLI built with the mcp feature.
 KS_METHOD	Unknown method or wrong argument count	A method call must name a method that exists on the value's type, with the right number of arguments.	Check the method name and argument count against the type's documented methods.
+KS_TO_JSON	Type has its own toJson	A type in this program or a dependency declares toJson, and the built-in toJson on this value would write every field of it.	Call toJson on a value typed as that type, or build the JSON from string, number and boolean fields.
 KS_METHOD_AMBIGUOUS	Ambiguous method call	More than one imported library or block scope supplies this method for the same value.	Call the function with its module qualifier, such as module.name(value).
 KS_MISSING	Required argument missing	A call must supply every required argument or one member of a required group.	Add the missing argument to the call.
 KS_MODULE_BODY	Statement not allowed in a module body	Modules and command inputs may contain only imports, types, constants and functions.	Move executable statements into a function or the entry script.

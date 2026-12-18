@@ -59,6 +59,24 @@ pub(crate) fn text_native(ty: &str) -> bool {
             "handle" | "email" | "money" | "duration" | "filePath" | "uuid"
         )
 }
+// Values that hold no record, so the built-in `toJson` cannot skip a type's own.
+fn scalar_json(receiver: &str) -> bool {
+    matches!(
+        receiver,
+        "string"
+            | "int"
+            | "float"
+            | "bool"
+            | "null"
+            | "money"
+            | "duration"
+            | "email"
+            | "handle"
+            | "uuid"
+            | "filePath"
+    )
+}
+
 pub(crate) fn receiver(t: &str) -> &str {
     let base = t.trim_end_matches('?');
     if base.contains('|') {
@@ -739,6 +757,23 @@ impl<'a> Context<'a> {
     // A method of the type itself, else of an interface it composes. The
     // latter is a copy compiled for this type, so `this` has the composing
     // type, while its names resolve in the interface's own module.
+    /// A type with its own `toJson`, as a method, a `self` extension or a
+    /// block method hook, anywhere in the program including dependencies.
+    fn declares_to_json(&self) -> Option<&str> {
+        self.functions.iter().find_map(|&(module, f)| {
+            // `#Type.toJson` is an interface method, `Type.toJson` a
+            // component member.
+            if let Some(owner) = f.name.strip_suffix(".toJson") {
+                return Some(owner.trim_start_matches('#'));
+            }
+            let own = f.params.first().filter(|p| p.name == "self")?;
+            let ty = own.ty.trim_end_matches('?');
+            // A block hook serves whatever its block returns, so any type counts.
+            (matches!(f.name.as_str(), "requiredToJson" | "optionalToJson")
+                || (f.name == "toJson" && self.lookup(module, ty).is_some()))
+            .then_some(ty)
+        })
+    }
     fn method_of(&self, caller: usize, id: usize, name: &str) -> Option<(usize, usize)> {
         let stamp = self.stamped.get(&(id, name.to_owned())).copied();
         // A composed method calling a sibling on `this` stays in its module.
@@ -2683,11 +2718,26 @@ impl Compiler<'_, '_> {
                 {
                     return self.callback_method(&t, name, args);
                 }
+                // JSON and base64url never replace a type's own method: a
+                // `toJson` that leaves a field out must stay the one called.
                 if let Some((owner, method)) = foreign
-                    && !crate::domain::methods()
-                        .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name)
+                    && (crate::codec::METHODS.iter().any(|m| m.1 == name)
+                        || !crate::domain::methods()
+                            .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name))
                 {
                     return self.bind_call(owner, method, args, Some((&t, v)));
+                }
+                if name == "toJson"
+                    && !scalar_json(receiver(&base))
+                    && let Some(declaring) = self.cx.declares_to_json()
+                {
+                    return Err(err(
+                        "KS_TO_JSON",
+                        self.at,
+                        &format!(
+                            "{declaring} declares its own toJson, so the built-in toJson would write its hidden fields here. Call toJson on a value typed {declaring}, or build the JSON from string, number and boolean fields"
+                        ),
+                    ));
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {

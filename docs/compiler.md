@@ -83,6 +83,8 @@ Objects can only reference older objects today. A mutable reference from a child
 
 The runtime stores up to 22 UTF-8 bytes inline and reference-counts larger immutable strings. A short join uses a 128-byte stack buffer before spilling to a bounded string. Both backends check individual value limits and aggregate output limits. The [alias test](../examples/bench/aliases.kscript) keeps a 512 KiB payload live through 48 recursive calls. Collection telemetry counts lists and maps only. Measure process RAM separately using the [performance runner](performance.md#active-linux-x64-budgets).
 
+One language is compiled by every profile. `host`, `lsp` and the other features add capabilities and tools, never syntax or built-in methods. See [the decision](performance.md#one-language-in-every-profile).
+
 ## Proposed pipeline
 
 ```text
