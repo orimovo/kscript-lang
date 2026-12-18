@@ -151,6 +151,7 @@ echo (find(2) ?? "unknown")->upper()
 | `x != null and ...`, `x == null or ...`, `x != null ? ... : ...` | In the right side or branch |
 | `x = value` with a non-null value | Until the next assignment |
 | `x ?? throw ...` | The result has the type of `x` without `?` |
+| `record ?? { ... }` | The literal must have every required field (`KS_FIELD`) |
 
 Assigning a nullable value ends the narrowing, also inside a loop or a local function. A function stored as a value copies the declared type, so check again inside it. `any` is not checked. Interpolating a null value prints `null`. A recovery binding such as `let n: int = x catch => 0` checks `x` at run time.
 

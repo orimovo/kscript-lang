@@ -138,9 +138,15 @@ fn coalesce_keeps_the_left_type() {
         ("let n = maybe(null) ?? 4\necho n + 1", "5"),
         ("let n = maybe(null) ?? maybe(null) ?? 4\necho n + 1", "5"),
     ]);
+    runs(&[("let b = book() ?? {title: \"x\"}\necho b.title", "Dune")]);
     rejects(
         "KS_FIELD",
-        &["let b = book() ?? throw \"none\"\necho b.titel"],
+        &[
+            "let b = book() ?? throw \"none\"\necho b.titel",
+            "let b = book() ?? {}\necho b",
+            "let b = book() ?? {note: \"n\"}\necho b",
+            "let b = book() ?? {title: \"x\"}\necho b.titel",
+        ],
     );
     rejects(
         "KS_NULLABLE",

@@ -3,4 +3,4 @@ echo address.local
 echo address.domain
 echo address->lower()->split('@')->join(' at ')
 let amounts: list<money> = ['GBP 9.50', 'GBP 0.50']
-echo amounts->total()->toString()
+echo (amounts->total() ?? throw "empty")->toString()

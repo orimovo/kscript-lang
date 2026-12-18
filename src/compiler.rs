@@ -2519,7 +2519,12 @@ impl Compiler<'_, '_> {
                     "and" | "&&" => self.proves(a, true, mark),
                     _ => self.proves(a, false, mark),
                 };
-                let r = self.assume(facts, |c| c.expr(b))?;
+                // A literal default for a record must be a whole record.
+                let record = (op == "??" && matches!(b.kind, E::Map(_))).then(|| non_null(&l));
+                let r = self.assume(facts, |c| match record {
+                    Some(record) => c.expr_for(b, &record),
+                    None => c.expr(b),
+                })?;
                 if op != "??" {
                     self.boolean(&r, b)?;
                     self.emit(Op::AssertBool);
