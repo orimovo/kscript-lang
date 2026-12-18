@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources, and every `host` test file now runs in CI (12 did not), enforced by `tools/check.py`. ⚠️ Proposes raising `cli_bytes` to 2,150,000: not approved yet. Check: `cargo test --test codec` and `python3 -B tools/check.py`.
+
 **18 December · JSON and base64url built-ins (experiment, unreleased, `host` builds).** `parseJson`, `toJson`, `toBase64Url` and `fromBase64Url` live in [src/codec.rs](src/codec.rs), std only so standalone programs compile it, and only programs that call them carry it. The production CLI keeps the signatures and returns `KS_METHOD`. Check: `cargo test --features host --test codec`. Not done: independent review, JSON request bodies in `kscript/routes`, a parse benchmark.
 
 **18 December · `:name*` route parameters (unreleased).** A handler or guard parameter `rest` matches a `:rest*` segment, including in the `url()` compile check. In `host` builds `*` before the end of a literal path, or on a group prefix, is `KS_ROUTE_PARAM`. Matching lives in `kscript/routes` (not yet released). Check: `cargo test --all-features --test guarded_params --test named_routes`. Not checked: Linux, Windows.

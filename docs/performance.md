@@ -188,6 +188,18 @@ After the build above, run `python3 -B load.py --workers 4` in the same director
 
 Timing uses the normal release build with counters disabled. Confirm a first missed median with another round and use a third to break a tie. Two misses fail the metric. Never retry incorrect output, missing samples, allocation or file-size failures. CI ceilings allow for shared runners. Use the tighter investigation threshold below for controlled runs. Record evidence, owner and review date for any proposed relaxation. Peer performance is reported separately.
 
+## One language in every profile
+
+Build profiles differ by capability, never by language. A program the developer CLI accepts must mean the same to the production CLI and to a standalone build. JSON and base64url were gated behind `host` to stay under the production size budget, so the production CLI reported `KS_METHOD` for them. They are now in every profile and `cli_bytes` rises from 2,100,000 to 2,150,000.
+
+| Option | Outcome |
+| --- | --- |
+| Gate the feature behind `host` | Rejected. One source file behaves differently by profile |
+| Move it to a library | Right for helpers written in KScript. Parsing untrusted JSON needs the bounded native parser |
+| Raise the budget | Chosen. Standalone programs still carry the parser only when they call it |
+
+Permissions, host services and developer tools stay profile-selected: those are capabilities. CI sizes decide; `tools/check.py` requires every `host` test to run in CI.
+
 ## Measurement plan
 
 1. Pin source and fixture revisions, compiler and runtime versions, dependencies, OS, CPU, memory, power settings and build flags. Include current released KScript on matching inputs, the candidate VM and native builds, Go, PHP, Node and appropriately configured Laravel. Record missing tools as unavailable.

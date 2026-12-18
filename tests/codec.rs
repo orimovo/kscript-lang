@@ -1,4 +1,3 @@
-#![cfg(feature = "host")]
 //! JSON and base64url behave the same on the VM and in standalone builds.
 use std::{fs, process::Command};
 

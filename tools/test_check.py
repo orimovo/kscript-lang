@@ -2,7 +2,26 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import check_catalogue_pins, check_doc, check_suggestions
+from check import check_catalogue_pins, check_doc, check_host_tests, check_suggestions
+
+
+class HostTests(unittest.TestCase):
+    def validate(self, listed):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "gated.rs").write_text('#![cfg(feature = "host")]\n', encoding="utf-8")
+            (root / "plain.rs").write_text("fn a() {}\n", encoding="utf-8")
+            workflow = root / "ci.yml"
+            workflow.write_text(listed, encoding="utf-8")
+            check_host_tests(root, workflow)
+
+    def test_listed_host_test(self):
+        self.validate("run: cargo test --features host,lsp --test gated")
+
+    def test_unlisted_host_test(self):
+        for line in ("run: cargo test --test gated", "run: cargo test --features host --test plain"):
+            with self.assertRaises(ValueError):
+                self.validate(line)
 
 
 class MarkdownChecks(unittest.TestCase):

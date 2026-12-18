@@ -108,6 +108,7 @@ fn main() {
             "src/gc.rs",
             "src/refinement.rs",
             "src/runtime.rs",
+            "src/codec.rs",
         ],
     );
     println!("cargo:rerun-if-changed=build.rs");

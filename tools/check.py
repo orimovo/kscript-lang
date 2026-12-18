@@ -63,6 +63,24 @@ def check_suggestions(body):
         raise ValueError("Stale suggestion count")
 
 
+def check_host_tests(tests=ROOT / "tests", workflow=ROOT / ".github/workflows/ci.yml"):
+    """Every test with `host` configuration is in a CI run that enables it.
+
+    A file gated on `host` compiles to nothing without it, so an unlisted one
+    passes CI without ever running.
+    """
+    listed = set()
+    for line in workflow.read_text(encoding="utf-8").splitlines():
+        if re.search(r"--features \S*\bhost\b", line):
+            listed.update(re.findall(r"--test (\S+)", line))
+    missing = sorted(
+        path.stem for path in tests.glob("*.rs")
+        if re.search(r'feature\s*=\s*"host"', path.read_text(encoding="utf-8"))
+        and path.stem not in listed)
+    if missing:
+        raise ValueError(f"host tests missing from the CI host run: {', '.join(missing)}")
+
+
 def check_catalogue_pins(workflows, pin=ROOT / "catalogue.json"):
     """Workflows select the catalogue by catalogue.json's tag and digest only.
 
@@ -110,6 +128,7 @@ def main():
     if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
         return 1
     check_catalogue_pins(ROOT / ".github/workflows")
+    check_host_tests()
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))
