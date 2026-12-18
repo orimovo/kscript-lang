@@ -640,7 +640,9 @@ fn fast_build(
             bytes: vec![copy.recursive.into()],
         }
     } else {
-        image::emit(&compiler::compile(modules)?.program)?
+        let mut program = compiler::compile(modules)?.program;
+        program.prune();
+        image::emit(&program)?
     };
     runtime
         .link(&source, target, musl)
