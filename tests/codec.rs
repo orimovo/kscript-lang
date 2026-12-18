@@ -237,6 +237,21 @@ fn a_self_extension_on_a_type_counts() {
 }
 
 #[test]
+#[cfg(feature = "host")]
+fn a_component_member_counts() {
+    let lib = "export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Comp { members: int }\nexport fn block(name: string): Comp => {members: 0}\nexport fn field(self: Comp, name: string, type: FieldType): Comp => self\nexport fn member(self: Comp, name: string): Comp => self\n";
+    let main = "import './comp.kscript' as component\ncomponent Counter {\n    count: int = 0\n    secret: string\n    fn toJson() => {}\n}\nlet s: Counter = {count: 1, secret: 'hidden'}\necho s->toJson()\n";
+    let (codes, reply) = check(
+        "member",
+        &[
+            ("comp.kscript", lib.to_owned()),
+            ("main.kscript", main.to_owned()),
+        ],
+    );
+    assert_eq!(codes, ["KS_TO_JSON"], "{reply}");
+}
+
+#[test]
 fn a_block_method_hook_counts() {
     for hook in ["optionalToJson", "requiredToJson"] {
         let lib = format!(

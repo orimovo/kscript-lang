@@ -755,8 +755,10 @@ impl<'a> Context<'a> {
     /// block method hook, anywhere in the program including dependencies.
     fn declares_to_json(&self) -> Option<&str> {
         self.functions.iter().find_map(|&(module, f)| {
-            if let Some(method) = f.name.strip_prefix('#') {
-                return method.strip_suffix(".toJson");
+            // `#Type.toJson` is an interface method, `Type.toJson` a
+            // component member.
+            if let Some(owner) = f.name.strip_suffix(".toJson") {
+                return Some(owner.trim_start_matches('#'));
             }
             let own = f.params.first().filter(|p| p.name == "self")?;
             let ty = own.ty.trim_end_matches('?');
