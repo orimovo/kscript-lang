@@ -19,6 +19,9 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+## 18 December · shared state security review (kscript-libraries `feat/shared-state`)
+Independent review, static plus executed. No critical or high findings. Fixed with tests in `services/src/shared.rs`: a large write could evict rows past the request deadline and never finish (medium), and `lock` could overrun its wait by the busy timeout (low). Documented in the provider README: wall-clock expiry, evictable values and unfenced `put`, full limit tables, unsalted key digests. Not run on Linux or Windows. No handoff.
+
 ## Open findings
 
 | Finding | Evidence | Next check |
