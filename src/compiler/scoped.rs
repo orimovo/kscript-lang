@@ -1979,13 +1979,23 @@ impl Compiler<'_, '_> {
         if matches!(actual, "string" | "any" | "map" | "list") {
             return None;
         }
-        // A view library's sealed `Html` is already markup.
+        // The program's view library's sealed `Html` is already markup. It is
+        // the module application code imports as `view`, so no other sealed
+        // `Html` is served unescaped.
         if let Some(id) = super::rule_id(actual)
             && self.cx.sealed(id)
             && self.cx.declarations[id].name == "Html"
-            && self.cx.names[self.cx.owner_of(id)].contains_key("escapeValue")
         {
-            return Some(None);
+            let owner = self.cx.owner_of(id);
+            if self.cx.names[owner].contains_key("escapeValue")
+                && self
+                    .cx
+                    .modules
+                    .iter()
+                    .any(|m| m.is_local() && m.imports.get("view") == Some(&owner))
+            {
+                return Some(None);
+            }
         }
         self.cx
             .names

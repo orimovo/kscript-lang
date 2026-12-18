@@ -358,3 +358,34 @@ fn views_are_bounded() {
     assert_ne!(status, Some(0), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_STEP_LIMIT", "{data}");
 }
+
+#[test]
+fn svg_and_math_hold_no_raw_text_or_integration_points() {
+    let p = Project::new("foreign");
+    for (body, spanned) in [
+        (
+            "<svg><title><script>/*</title></svg>*/{x}</script>",
+            "<title>",
+        ),
+        ("<svg><title>{x}</title></svg>", "<title>"),
+        ("<svg><title>{if true}a{end}</title></svg>", "<title>"),
+        ("<svg><style></style></svg>", "<style>"),
+        (
+            "<svg><foreignObject></foreignObject></svg>",
+            "<foreignObject>",
+        ),
+        (
+            "<math><annotation-xml></annotation-xml></math>",
+            "<annotation-xml>",
+        ),
+    ] {
+        p.refused("x: string", body, "KS_VIEW", spanned);
+    }
+    p.put(
+        "pages.kscript",
+        "import './view.kscript' as view\nexport view Icon() {\n```html\n<svg><title>Close</title><desc>A cross</desc><path d=\"M0\"/></svg>\n```\n}\n",
+    );
+    p.put("main.test.kscript", "import './pages.kscript' as pages\n");
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+}

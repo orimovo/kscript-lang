@@ -163,6 +163,26 @@ fn a_view_never_reaches_json_or_a_looser_hook() {
     );
 }
 
+// A package's own sealed `Html` is not the program's view library's, so it is
+// never served as markup.
+#[test]
+fn another_sealed_html_is_not_sent_to_handle_html() {
+    let p = Project::new("foreign-html");
+    let library = r#"
+export sealed type Html with [string] {}
+export fn escapeValue(value: any): string => "{value}"
+export fn trusted(value: string): Html => value
+"#;
+    fs::write(p.0.join("pack.kscript"), library).unwrap();
+    let source = "import './menu.kscript' as tag\nimport './pack.kscript' as pack\nfn page(): pack.Html => pack.trusted(\"<script>\")\necho tag { page(\"home\", page) }\n";
+    fs::write(p.0.join("main.test.kscript"), source).unwrap();
+    let (status, data) = p.run(&["lock", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    let (_, data) = p.run(&["run", "main.test.kscript", "--locked"]);
+    let output = data["result"]["output"].as_str().unwrap_or_default();
+    assert!(!output.starts_with("html["), "{data}");
+}
+
 // A typed view is already markup: it is sent as it is.
 #[test]
 fn a_typed_view_reaches_handle_html_unrendered() {

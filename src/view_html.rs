@@ -16,8 +16,8 @@
 
 use crate::syntax::{self, Arg, E, Expr, Markup, S, Stmt, closing_brace};
 use crate::views::{
-    MAX_ATTRIBUTE, MAX_REFERENCES, MAX_SOURCE, Rejection, allowed, blank, closes, comment_len,
-    name_start,
+    FOREIGN, LABEL, MAX_ATTRIBUTE, MAX_REFERENCES, MAX_SOURCE, Rejection, allowed, blank, closes,
+    comment_len, foreign_refused, name_start, plain_label, splits_end,
 };
 
 const MAX_EXPRESSION: usize = 1024;
@@ -405,6 +405,15 @@ impl Scan<'_> {
             return Ok(at + 1);
         }
         let (next, name) = self.tag(at)?;
+        if !self.foreign.is_empty() {
+            if matches!(name.as_str(), "title" | "desc") {
+                return plain_label(source, next, &name)
+                    .ok_or_else(|| self.reject(LABEL, at, next));
+            }
+            if foreign_refused(&name) {
+                return Err(self.reject(FOREIGN, at, next));
+            }
+        }
         match name.as_str() {
             "svg" | "math" => {
                 if self.foreign.len() >= MAX_FOREIGN {
@@ -450,16 +459,11 @@ impl Scan<'_> {
     /// Text that holds slots but no markup, up to `</name`.
     fn rcdata(&mut self, mut at: usize, name: &str) -> Result<usize, Rejection> {
         let source = self.source;
-        let end = format!("</{name}");
         while at < source.len() {
             match source.as_bytes()[at] {
                 b'\\' if source.as_bytes().get(at + 1) == Some(&b'{') => at += 2,
                 b'{' if opens(source, at) => {
-                    let before = &source.as_bytes()[..at];
-                    if (1..=end.len()).any(|n| {
-                        before.len() >= n
-                            && before[before.len() - n..].eq_ignore_ascii_case(&end.as_bytes()[..n])
-                    }) {
+                    if splits_end(source, at, name) {
                         return Err(self.reject("A slot cannot finish an end tag", at, at + 1));
                     }
                     at = self.slot(at, Context::Rcdata)?;

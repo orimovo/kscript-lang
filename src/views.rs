@@ -73,6 +73,8 @@ pub(crate) const MAX_SOURCE: usize = 1 << 20;
 pub(crate) const MAX_ATTRIBUTE: usize = 64;
 pub(crate) const MAX_REFERENCES: usize = 4096;
 const MAX_PATH: usize = 16;
+pub(crate) const FOREIGN: &str = "svg and math hold no raw text or HTML elements";
+pub(crate) const LABEL: &str = "A title or desc in svg holds only plain text";
 
 /// Attributes that may hold a slot. Anything else can reach a URL, style,
 /// script or navigation sink.
@@ -327,7 +329,18 @@ impl Scan<'_> {
                 at += rest.find('>').map_or(rest.len(), |n| n + 1);
             } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
                 let (next, name) = self.tag(at + 1)?;
+                let start = at;
                 at = next;
+                if !self.foreign.is_empty() {
+                    if matches!(name.as_str(), "title" | "desc") {
+                        at = plain_label(self.source, next, &name)
+                            .ok_or_else(|| self.reject("KS_VIEW", LABEL, start, next))?;
+                        continue;
+                    }
+                    if foreign_refused(&name) {
+                        return Err(self.reject("KS_VIEW", FOREIGN, start, next));
+                    }
+                }
                 match name.as_str() {
                     "svg" | "math" => {
                         if self.foreign.len() >= MAX_PATH {
@@ -372,7 +385,19 @@ impl Scan<'_> {
         while at < bytes.len() {
             match bytes[at] {
                 b'\\' if bytes.get(at + 1) == Some(&b'{') => at += 2,
-                b'{' => at = self.take(at, Site::Text)?,
+                b'{' => {
+                    if splits_end(self.source, at, name)
+                        && reference(self.source, at).is_ok_and(|r| r.is_some())
+                    {
+                        return Err(self.reject(
+                            "KS_VIEW",
+                            "A slot cannot finish an end tag",
+                            at,
+                            at + 1,
+                        ));
+                    }
+                    at = self.take(at, Site::Text)?;
+                }
                 b'<' if closes(self.source, at, name) => return Ok(at),
                 _ => at += self.source[at..].chars().next().map_or(1, char::len_utf8),
             }
@@ -545,6 +570,52 @@ pub(crate) fn closes(source: &str, at: usize, name: &str) -> bool {
     }) && tail
         .get(at + 2 + n)
         .is_none_or(|b| blank(*b) || matches!(b, b'>' | b'/'))
+}
+
+/// Whether the text before `at` ends in part of `</name`, which a value that is
+/// empty or continues the name would finish.
+pub(crate) fn splits_end(source: &str, at: usize, name: &str) -> bool {
+    let before = &source.as_bytes()[..at];
+    let end = format!("</{name}");
+    (1..=end.len()).any(|n| {
+        before.len() >= n && before[before.len() - n..].eq_ignore_ascii_case(&end.as_bytes()[..n])
+    })
+}
+
+/// Start tags refused inside svg and math: HTML's raw text elements, which a
+/// browser parses as markup there, and the elements whose content it parses as
+/// HTML again.
+pub(crate) fn foreign_refused(name: &str) -> bool {
+    matches!(
+        name,
+        "script"
+            | "style"
+            | "xmp"
+            | "iframe"
+            | "noembed"
+            | "noframes"
+            | "noscript"
+            | "plaintext"
+            | "textarea"
+            | "foreignobject"
+            | "mi"
+            | "mo"
+            | "mn"
+            | "ms"
+            | "mtext"
+            | "annotation-xml"
+    )
+}
+
+/// The one exception, for icons: `title` and `desc` holding literal text with
+/// no markup and no reference. Returns where their end tag starts.
+pub(crate) fn plain_label(source: &str, from: usize, name: &str) -> Option<usize> {
+    let end = from + source[from..].find('<')?;
+    let text = &source[from..end];
+    let literal = !text
+        .match_indices('{')
+        .any(|(at, _)| !text[..at].ends_with('\\') && text[at + 1..].starts_with(name_start));
+    (literal && closes(source, end, name)).then_some(end)
 }
 
 /// Length of a comment body after `<!--`, including its end. HTML ends it at
@@ -790,6 +861,42 @@ mod tests {
         // Leaving the foreign element restores ordinary slots.
         assert_eq!(ok("<svg></svg><p>{label}</p>").len(), 1);
         assert_eq!(ok("<SVG></SVG><p>{label}</p>").len(), 1);
+    }
+
+    #[test]
+    fn a_slot_cannot_finish_an_rcdata_end_tag() {
+        for source in [
+            "<textarea></textarea{label}><a href=\"{count}\">x</a></textarea>",
+            "<title></TITLE{label}></title>",
+            "<textarea></{label}</textarea>",
+        ] {
+            let at = source.find("{label}").unwrap();
+            let found = check(source, 10, SLOTS, HANDLERS).unwrap_err();
+            assert_eq!((found.code, found.span.0), ("KS_VIEW", at + 10), "{source}");
+        }
+    }
+
+    #[test]
+    fn svg_and_math_refuse_raw_text_and_integration_points() {
+        for source in [
+            "<svg><title><script>/*</title></svg>*/{label}</script>",
+            "<svg><title>{label}</title></svg>",
+            "<svg><desc><p></desc></svg>",
+            "<svg><title>icon</svg>",
+            "<svg><style>a{}</style></svg>",
+            "<svg><foreignObject></foreignObject></svg>",
+            "<math><mi></mi></math>",
+            "<math><annotation-xml></annotation-xml></math>",
+            "<svg><textarea></textarea></svg>",
+        ] {
+            assert_eq!(code(source), "KS_VIEW", "{source}");
+        }
+        ok(
+            "<svg role=\"img\"><title>Close \\{x} { }</title><desc>A cross</desc><path d=\"M0\"/></svg>",
+        );
+        let found = check("<svg><style>a</style></svg>", 0, SLOTS, HANDLERS).unwrap_err();
+        assert_eq!(found.span, (5, 12));
+        assert_eq!(ok("<svg></svg><title>{label}</title>").len(), 1);
     }
 
     #[test]
