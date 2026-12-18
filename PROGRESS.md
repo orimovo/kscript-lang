@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**18 December · static files (experiment, unreleased, `host` builds).** `serve --public DIR` and `http.serveFile(request)` in `kscript/http` 0.3.0-rc.2 serve binary files with a closed MIME list, `ETag`, 304, HEAD and immutable caching for a matching `?v`. New host calls `hostFileInfo` and `hostSendFile` belong to that adapter only. Check: `cargo test --all-features public_file` and, in kscript-libraries, `python3 -B tests/static_files.py KSCRIPT` (VM and standalone; `--public DIR` also compares a real folder). Open: a sealed asset URL type for views, Windows and Linux runtime checks.
+
 **18 December · JSON and base64url built-ins (experiment, unreleased, `host` builds).** `parseJson`, `toJson`, `toBase64Url` and `fromBase64Url` live in [src/codec.rs](src/codec.rs), std only so standalone programs compile it, and only programs that call them carry it. The production CLI keeps the signatures and returns `KS_METHOD`. Check: `cargo test --features host --test codec`. Not done: independent review, JSON request bodies in `kscript/routes`, a parse benchmark.
 
 **18 December · `:name*` route parameters (unreleased).** A handler or guard parameter `rest` matches a `:rest*` segment, including in the `url()` compile check. In `host` builds `*` before the end of a literal path, or on a group prefix, is `KS_ROUTE_PARAM`. Matching lives in `kscript/routes` (not yet released). Check: `cargo test --all-features --test guarded_params --test named_routes`. Not checked: Linux, Windows.

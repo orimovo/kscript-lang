@@ -94,6 +94,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --listen 127.0.0.1:PORT    Specify the loopback address and port
   --listen-public IPV4:PORT  Expose plain HTTP on an IPv4 address, 0.0.0.0 or NAME:PORT
   --workers 1..32            Set the number of workers (default 1)
+  --public DIR               Let http.serveFile send static files below DIR
   --locked                   Require the matching dependency lock
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.

@@ -2723,7 +2723,12 @@ impl Compiler<'_, '_> {
                     self.emit(Op::String(key));
                     return Ok("string".into());
                 }
+                // Public files are for the reviewed HTTP adapter alone, so
+                // there is no delegation name for them.
+                let adapter = self.cx.modules[self.module].http_adapter();
                 let (count, result) = match n.as_str() {
+                    "hostFileInfo" if adapter => (1, "map?"),
+                    "hostSendFile" if adapter => (3, "bool"),
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
@@ -2739,7 +2744,8 @@ impl Compiler<'_, '_> {
                 // A reviewed adapter has no record of its own delegations.
                 // The clock and the environment always need an explicit one.
                 let explicit = matches!(n.as_str(), "hostClock" | "hostEnv");
-                if (explicit || grants.any()) && !grants.allows(n) {
+                let files = matches!(n.as_str(), "hostFileInfo" | "hostSendFile");
+                if !files && (explicit || grants.any()) && !grants.allows(n) {
                     return Err(err(
                         "KS_GRANT",
                         span(target),
