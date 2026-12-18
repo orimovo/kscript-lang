@@ -15,6 +15,8 @@ const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 // The longest run deadline an operator can set.
 const MAX_RUN_SECONDS: u64 = 900;
+// The largest step budget an operator can set.
+const MAX_RUN_STEPS: u64 = 4_000_000_000;
 const DENIED: &str = "KS_GRANT";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const MAX_ENV: usize = 16;
@@ -43,6 +45,7 @@ struct Host {
     deadline: Option<Instant>,
     // Operator budget for a whole run. Unlike `deadline` it never marks a request.
     until: Option<Instant>,
+    steps: Option<usize>,
 }
 
 // One rule for manifest delegations and runtime grants. No wildcard matches.
@@ -90,6 +93,11 @@ pub fn check_deadline() -> Checked<()> {
 /// Fails once the operator's run deadline has passed.
 pub(crate) fn check_run() -> Checked<()> {
     HOST.with_borrow(|host| host.until.map_or(Ok(()), check))
+}
+
+/// The step budget for one execution.
+pub(crate) fn steps() -> usize {
+    HOST.with_borrow(|host| host.steps.unwrap_or(crate::runtime::STEPS))
 }
 
 // A request is in flight.
@@ -214,6 +222,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                 let seconds = budget(value, MAX_RUN_SECONDS)?;
                 host.until = Some(Instant::now() + Duration::from_secs(seconds));
             }
+            "--steps" if host.steps.is_none() => {
+                let steps = budget(value, MAX_RUN_STEPS)?;
+                host.steps = Some(usize::try_from(steps).map_err(|_| DENIED)?);
+            }
             "--workers" if host.workers.is_none() => {
                 host.workers = Some(
                     value
@@ -271,6 +283,8 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     if (host.serve && host.listen.is_none())
         || (host.workers.is_some() && !host.serve)
         || (host.until.is_some() && (host.serve || host.listen.is_some()))
+        // More work needs a clock that ends it.
+        || (host.steps.is_some() && host.until.is_none())
     {
         return Err(DENIED.into());
     }
@@ -289,7 +303,7 @@ fn budget(value: &str, ceiling: u64) -> Checked<u64> {
 
 /// Run flags that change a budget. They need configuration even without host calls.
 pub fn budget_flag(flag: &str) -> bool {
-    matches!(flag, "--deadline")
+    matches!(flag, "--deadline" | "--steps")
 }
 
 fn unicast(ip: Ipv4Addr) -> bool {

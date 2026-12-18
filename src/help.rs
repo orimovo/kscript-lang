@@ -95,6 +95,7 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
             run_usage!(),
             r#"Budgets for trusted workers (not with --serve or a listener)
   --deadline SECONDS   Stop the whole run after 1..900 seconds
+  --steps N            Run up to 4000000000 steps (needs --deadline)
 
 "#,
             "Example\n  kscript run main.kscript --gc-stats"
