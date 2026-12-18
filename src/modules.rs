@@ -2637,14 +2637,28 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
             })
         })
         .collect();
-    for module in graph {
+    // A view library that exports `sealed type Html with [string]` has its
+    // views compiled to code.
+    let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
+    let mut layouts = std::collections::BTreeMap::new();
+    for (number, module) in graph.iter_mut().enumerate() {
         let imports = &module.imports;
         let mut lifted = vec![];
         let mut unknown = None;
         let mut views: Vec<(usize, String)> = vec![];
+        let mut wrapped = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
-            match lower_view_declaration(stmt, imports, &declares) {
-                Some(Ok(function)) => {
+            match lower_view_declaration(stmt, imports, &declares, &html) {
+                Some(Ok((function, layout))) => {
+                    if let Some(layout) = layout {
+                        let target = match &layout.alias {
+                            Some(alias) => imports.get(alias).copied(),
+                            None => Some(number),
+                        };
+                        if let Some(target) = target {
+                            wrapped.push((function.name.clone(), target, layout, at));
+                        }
+                    }
                     stmt.kind = S::Fn(function);
                     continue;
                 }
@@ -2855,6 +2869,10 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
             }
         }
+        for (name, target, layout, at) in wrapped {
+            let written = (module.statement_file(at).to_path_buf(), layout.span);
+            layouts.insert((number, name), ((target, layout.name), written));
+        }
         // The checked view becomes the library's `view(self, source, refs)` hook.
         for (at, block) in &views {
             let at = *at;
@@ -2900,6 +2918,41 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 if *first >= at {
                     *first += 1;
                 }
+            }
+        }
+    }
+    check_layouts(&layouts)
+}
+
+/// Whether the module exports `sealed type Html with [string]`.
+#[cfg(feature = "host")]
+fn exports_html(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| {
+        matches!(&s.kind, S::Type(t) if t.export && t.sealed && t.name == "Html" && t.base == "string")
+    })
+}
+
+/// Each view and the view it is wrapped in, with where that is written.
+#[cfg(feature = "host")]
+type Layouts =
+    std::collections::BTreeMap<(usize, String), ((usize, String), (PathBuf, (usize, usize)))>;
+
+/// A layout may have a layout, eight deep. A cycle is deeper than any limit.
+#[cfg(feature = "host")]
+fn check_layouts(layouts: &Layouts) -> Result<()> {
+    for (next, (file, span)) in layouts.values() {
+        let mut next = next;
+        for depth in 1.. {
+            let Some((after, _)) = layouts.get(next) else {
+                break;
+            };
+            next = after;
+            if depth >= 8 {
+                return Err(at_span(
+                    error("KS_VIEW", "Layouts nest at most 8 deep"),
+                    file,
+                    Some(*span),
+                ));
             }
         }
     }
@@ -2954,7 +3007,13 @@ fn lower_view_declaration(
     stmt: &Stmt,
     imports: &std::collections::BTreeMap<String, usize>,
     declares: &[Option<String>],
-) -> Option<std::result::Result<syntax::Function, crate::views::Rejection>> {
+    html: &[bool],
+) -> Option<
+    std::result::Result<
+        (syntax::Function, Option<crate::view_html::Layout>),
+        crate::views::Rejection,
+    >,
+> {
     use crate::views::{Rejection, check};
     use syntax::{Arg, E, Expr, Param};
     let (export, scope) = match &stmt.kind {
@@ -2984,10 +3043,13 @@ fn lower_view_declaration(
     let E::Name(alias) = &target.kind else {
         return None;
     };
-    let result = imports
-        .get(alias)
-        .and_then(|&owner| declares.get(owner))?
-        .as_ref()?;
+    let owner = *imports.get(alias)?;
+    let typed = html[owner];
+    let result = if typed {
+        "Html"
+    } else {
+        declares.get(owner)?.as_deref()?
+    };
     let name = args.first().and_then(Arg::implicit_name)?;
     let (start, end) = (scope.start, scope.end);
     let reject = |code, message, span| {
@@ -3030,6 +3092,22 @@ fn lower_view_declaration(
             end: arg.end,
         });
     }
+    // `?` types and defaults travel in hidden children of the header.
+    for child in children.iter().filter(|c| c.name.starts_with('#')) {
+        for arg in &child.args {
+            let Some(param) = params
+                .iter_mut()
+                .find(|p| Some(&p.name) == arg.label.as_ref())
+            else {
+                continue;
+            };
+            match child.name.as_str() {
+                "#optional" => param.ty.push('?'),
+                "#default" => param.default = Some(arg.value.clone()),
+                _ => {}
+            }
+        }
+    }
     let mut html = children.iter().filter(|c| c.name == "#html");
     let (Some(fence), None) = (html.next(), html.next()) else {
         return reject(
@@ -3038,7 +3116,10 @@ fn lower_view_declaration(
             (start, end),
         );
     };
-    if let Some(other) = children.iter().find(|c| c.name != "#html") {
+    if let Some(other) = children
+        .iter()
+        .find(|c| !matches!(c.name.as_str(), "#html" | "#optional" | "#default"))
+    {
         return reject(
             "KS_VIEW",
             "A view holds only its html fence",
@@ -3054,6 +3135,21 @@ fn lower_view_declaration(
         }
     }
     let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    if typed {
+        let lowered = crate::view_html::lower(&source, offset, &slots, alias, (start, end));
+        return Some(lowered.map(|(body, layout)| {
+            let function = syntax::Function {
+                builder: None,
+                name: name.to_string(),
+                export,
+                params,
+                result: Some(format!("{alias}.{result}")),
+                body,
+                generic: None,
+            };
+            (function, layout)
+        }));
+    }
     let refs = match check(&source, offset, &slots, &[]) {
         Ok(refs) => refs,
         Err(rejection) => return Some(Err(rejection)),
@@ -3136,7 +3232,7 @@ fn lower_view_declaration(
         start,
         end,
     });
-    Some(Ok(syntax::Function {
+    let function = syntax::Function {
         builder: None,
         name: name.to_string(),
         export,
@@ -3144,7 +3240,8 @@ fn lower_view_declaration(
         result: Some(format!("{alias}.{result}")),
         body,
         generic: None,
-    }))
+    };
+    Some(Ok((function, None)))
 }
 
 #[cfg(feature = "host")]

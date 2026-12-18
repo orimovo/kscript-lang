@@ -1037,32 +1037,11 @@ impl<'a> Analysis<'a> {
             scope.insert(self.symbols[id].name.clone(), id);
         }
         self.scopes.push(scope);
+        #[cfg(feature = "host")]
+        self.fence_code(base, text, &actions);
+        #[cfg(not(feature = "host"))]
         for r in fence_references(text) {
-            let at = base + r.start;
-            if r.handler {
-                let name = &text[r.start..r.start + r.names[0].len()];
-                if let Some(&id) = actions.iter().find(|&&id| self.symbols[id].name == name) {
-                    self.record(at..at + name.len(), id, false);
-                }
-                continue;
-            }
-            // `{a.b.c}` is the expression `a.b.c`, each part with its span.
-            let mut end = at + r.names[0].len();
-            let mut expr = Expr {
-                kind: E::Name(r.names[0].to_owned()),
-                start: at,
-                end,
-            };
-            for name in &r.names[1..] {
-                let name_at = end + 1;
-                end = name_at + name.len();
-                expr = Expr {
-                    kind: E::Property(Box::new(expr), (*name).to_owned(), false, name_at),
-                    start: at,
-                    end,
-                };
-            }
-            self.expr(&expr);
+            self.fence_path(base, text, &r, &actions);
         }
         self.scopes.pop();
         self.fences.push(Fence {
@@ -1070,6 +1049,151 @@ impl<'a> Analysis<'a> {
             slots,
             actions,
         });
+    }
+
+    /// `{name.path}` and `on={action}` in fence text that starts at `base`.
+    fn fence_path(&mut self, base: usize, text: &str, r: &FenceRef<'_>, actions: &[usize]) {
+        let at = base + r.start;
+        if r.handler {
+            let name = &text[r.start..r.start + r.names[0].len()];
+            if let Some(&id) = actions.iter().find(|&&id| self.symbols[id].name == name) {
+                self.record(at..at + name.len(), id, false);
+            }
+            return;
+        }
+        // `{a.b.c}` is the expression `a.b.c`, each part with its span.
+        let mut end = at + r.names[0].len();
+        let mut expr = Expr {
+            kind: E::Name(r.names[0].to_owned()),
+            start: at,
+            end,
+        };
+        for name in &r.names[1..] {
+            let name_at = end + 1;
+            end = name_at + name.len();
+            expr = Expr {
+                kind: E::Property(Box::new(expr), (*name).to_owned(), false, name_at),
+                start: at,
+                end,
+            };
+        }
+        self.expr(&expr);
+    }
+
+    /// Reads a view's slots and directives as code, so a name used in
+    /// `{if done}` renames with its parameter. `for` and `let` names are
+    /// locals of their block. A brace that does not parse is skipped.
+    #[cfg(feature = "host")]
+    fn fence_code(&mut self, base: usize, text: &str, actions: &[usize]) {
+        let paths: HashMap<usize, FenceRef<'_>> = fence_references(text)
+            .into_iter()
+            .map(|r| (r.start, r))
+            .collect();
+        let mut padded = " ".repeat(base);
+        padded.push_str(text);
+        let depth = self.scopes.len();
+        let mut at = 0;
+        while at < text.len() {
+            if text.as_bytes()[at..].starts_with(b"\\{") {
+                at += 2;
+                continue;
+            }
+            let mut limit = text.len().min(at + 1026);
+            while !text.is_char_boundary(limit) {
+                limit -= 1;
+            }
+            let Some(close) = crate::view_html::opens(text, at)
+                .then(|| syntax::closing_brace(&text[..limit], at + 1))
+                .flatten()
+            else {
+                at += 1;
+                continue;
+            };
+            let inner = &text[at + 1..close];
+            let word = inner
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .next()
+                .unwrap_or_default();
+            let (from, to) = (base + at + 1, base + close);
+            let mut code = from + word.len();
+            at = close + 1;
+            match word {
+                "end" | "else" | "case" => {
+                    if self.scopes.len() > depth {
+                        self.scopes.pop();
+                    }
+                    if word == "end" {
+                        continue;
+                    }
+                    self.scopes.push(Scope::new());
+                    if word == "else" {
+                        let Some(found) = inner.find("if") else {
+                            continue;
+                        };
+                        code = from + found + 2;
+                    }
+                }
+                "for" => {
+                    let Ok(loops) = syntax::for_fragment(&padded[..to], from) else {
+                        self.scopes.push(Scope::new());
+                        continue;
+                    };
+                    self.expr(&loops.items);
+                    self.scopes.push(Scope::new());
+                    let mut after = code;
+                    for name in [Some(&loops.name), loops.value.as_ref()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        after = self.fence_local(after..loops.items.start, name, "any");
+                    }
+                    continue;
+                }
+                "let" => {
+                    if let Ok((name, value)) = syntax::let_fragment(&padded[..to], from) {
+                        let ty = self.expr(&value);
+                        self.fence_local(code..value.start, &name, &ty);
+                    }
+                    continue;
+                }
+                "if" | "match" | "layout" => {}
+                _ => {
+                    if let Some(path) = paths.get(&(from - base)) {
+                        self.fence_path(base, text, path, actions);
+                        continue;
+                    }
+                    code = from;
+                }
+            }
+            if let Ok(value) = syntax::fragment(&padded[..to], code) {
+                self.expr(&value);
+            }
+            if matches!(word, "if" | "match") {
+                self.scopes.push(Scope::new());
+            }
+        }
+        self.scopes.truncate(depth);
+    }
+
+    /// Declares a `for` or `let` name written in `range` and returns its end.
+    #[cfg(feature = "host")]
+    fn fence_local(&mut self, range: Span, name: &str, ty: &str) -> usize {
+        let Some(selection) = name_span(self.source, range.clone(), name) else {
+            return range.start;
+        };
+        let end = selection.end;
+        let id = self.declare(
+            selection.clone(),
+            selection,
+            "variable",
+            ty,
+            format!("{name}: {ty}"),
+        );
+        self.symbols[id].visible = 0..0;
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_owned(), id);
+        }
+        end
     }
 
     fn link(

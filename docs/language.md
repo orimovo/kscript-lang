@@ -720,7 +720,7 @@ An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as
 
 ### View declarations
 
-**Experiment, `host` builds.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`. The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
+**Experiment, `host` builds.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`, or one with a sealed `Html` ([typed views](#typed-views)). The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
 
 | Aspect | Detail |
 |---|---|
@@ -733,9 +733,57 @@ An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as
 | Refused markup | A slot inside `<svg>` or `<math>` (the parser's rules differ there), a `<!--` inside `<script>`, and a reference path over 16 segments are `KS_VIEW` |
 | Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
 | Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`, `url`, `path`; `handler` in a component), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
-| Limits | Parameter types are a name or `alias.Name`. No `?`, generics or defaults yet |
+| Parameters | Types as for functions, `T?` and `= default` included. No named choices |
 | Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
 | Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
+
+### Typed views
+
+**Experiment, `host` builds.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
+
+```kscript fragment
+export view Card(book: Book, note: string?, done: bool = false, content: view.Html? = null) {
+    ```html
+    <li title={note}><input checked={done}><a href="/b/{book.id}">{book.title->upper()}</a>{content}</li>
+    ```
+}
+export view Shelf(books: list<Book>) {
+    ```html
+    {layout Site(title: "Books")}
+    {if books.length == 0}<p>None</p>{else}{for book in books}{Card(book, null)}{end}{end}
+    ```
+}
+```
+
+| Written | Meaning |
+| --- | --- |
+| `{expr}` | Any expression that starts with a name, calls included. `{ x`, `{1}` and `\{` are literal |
+| `{if c}` `{else if c}` `{else}` `{end}` | Branches |
+| `{for x in xs}`, `{for i in 0..n}`, `{for key, value in map}` | The meaning of KScript `for`. A list has no index form |
+| `{match e}{case p}…{else}…{end}` | The first case equal to `e` |
+| `{let n = e}` | A local of the enclosing block |
+| `{layout V(args)}` | First in the fence. The rest becomes `content:` of `V`, which declares `content: view.Html`. At most 8 deep |
+| `name: T?`, `name: T = value` | Nullable parameters and defaults |
+
+`if`, `else`, `end`, `for`, `match`, `case`, `let` and `layout` open a directive, so a parameter with one of those names cannot open a brace.
+
+| Slot | Value |
+| --- | --- |
+| Element text | `Html` unchanged (`Html?` shows nothing when null). Anything else is escaped |
+| `title`, `textarea`, a quoted allowlisted attribute | Escaped. `Html` is `KS_TYPE` |
+| `href`, `src`, `action` | As above: the value that opens the URL is checked, later parts are percent-encoded |
+| `disabled={done}` and other boolean attributes, unquoted | A `bool`. The attribute is left out when false |
+| `title={note}` and other allowlisted attributes, unquoted | Quoted and escaped, left out when null |
+
+The library contract, besides the sealed type:
+
+| Export | Use |
+| --- | --- |
+| `escapeValue(value: any): string` | Text, `title`, `textarea`, attributes |
+| `escapeUrl(value: any, attribute: string, next: string): string` | The value that opens a URL. `next` is the literal character after it. Refuses unsafe schemes, `//host`, and an empty or `/` value before a slash |
+| `escapePath(value: any): string` | Later URL parts, percent-encoded, never empty |
+
+Errors are `KS_VIEW` unless a row says otherwise. Every tag, comment, block, `svg` and raw text element must be closed. Limits: 32 nested blocks, 1 KiB per expression, 4096 slots and directives, 1 MiB of source and of output. A routes or `handleHtml` handler may return `view.Html`. [`tests/view_html.rs`](../tests/view_html.rs) covers both backends.
 
 ### Named builders
 

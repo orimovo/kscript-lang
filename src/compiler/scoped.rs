@@ -1909,7 +1909,9 @@ impl Compiler<'_, '_> {
                     "A result hook must return the type of handle",
                 ));
             }
-            self.emit(Op::Call(render, s.one));
+            if let Some(render) = render {
+                self.emit(Op::Call(render, s.one));
+            }
             Some(hook)
         } else {
             self.named_result(c, &actual, value, text)?
@@ -1958,10 +1960,18 @@ impl Compiler<'_, '_> {
     /// The `render(self: T): string` of the view library whose `declare`
     /// returns exactly `actual` (never text, `any` or `map`), when there is one.
     #[cfg(feature = "host")]
-    fn view_render(&self, actual: &str) -> Option<usize> {
+    fn view_render(&self, actual: &str) -> Option<Option<usize>> {
         let actual = actual.trim_end_matches('?');
         if matches!(actual, "string" | "any" | "map" | "list") {
             return None;
+        }
+        // A view library's sealed `Html` is already markup.
+        if let Some(id) = super::rule_id(actual)
+            && self.cx.sealed(id)
+            && self.cx.declarations[id].name == "Html"
+            && self.cx.names[self.cx.owner_of(id)].contains_key("escapeValue")
+        {
+            return Some(None);
         }
         self.cx
             .names
@@ -1986,7 +1996,7 @@ impl Compiler<'_, '_> {
                     && f.params.len() == 1
                     && f.result.as_deref() == Some("string")
                     && self.cx.resolve(module, &f.params[0].ty) == actual)
-                    .then_some(render)
+                    .then_some(Some(render))
             })
     }
 

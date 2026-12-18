@@ -2038,6 +2038,35 @@ echo plain";
         c.finish();
     }
 
+    // The header syntax and directives only exist where views compile.
+    #[cfg(feature = "host")]
+    #[test]
+    fn view_directives_and_expressions_reach_parameters_and_locals() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let main = "file:///folder/app.kscript";
+        let source = "import './view.kscript' as view\nview List(items: list, done: bool = false, note: string?) {\n    ```html\n    {if done}{note ?? \"none\"}{end}{for item in items}<p title={note}>{item}</p>{end}\n    ```\n}\n";
+        c.open(main, source);
+        let at = column(source, 1, "note:", 0);
+        let refs = c.request("textDocument/references", point(main, 1, at + 1));
+        assert_eq!(refs.as_array().unwrap().len(), 3, "{refs}");
+        let done = column(source, 1, "done:", 0);
+        let definition = c.request(
+            "textDocument/definition",
+            point(main, 3, column(source, 3, "done}", 1)),
+        );
+        assert_eq!(definition["range"], span(1, done, done + 4));
+        // A loop variable is declared by its directive.
+        let item = column(source, 3, "item in", 0);
+        let definition = c.request(
+            "textDocument/definition",
+            point(main, 3, column(source, 3, "{item}", 2)),
+        );
+        assert_eq!(definition["range"], span(3, item, item + 4));
+        c.finish();
+    }
+
     #[test]
     fn component_fields_and_actions_hover_and_complete_in_the_fence() {
         let Some(mut c) = Client::editor() else {

@@ -69,14 +69,14 @@ pub(crate) struct Rejection {
     pub span: (usize, usize),
 }
 
-const MAX_SOURCE: usize = 1 << 20;
-const MAX_ATTRIBUTE: usize = 64;
-const MAX_REFERENCES: usize = 4096;
+pub(crate) const MAX_SOURCE: usize = 1 << 20;
+pub(crate) const MAX_ATTRIBUTE: usize = 64;
+pub(crate) const MAX_REFERENCES: usize = 4096;
 const MAX_PATH: usize = 16;
 
 /// Attributes that may hold a slot. Anything else can reach a URL, style,
 /// script or navigation sink.
-fn allowed(attribute: &str) -> bool {
+pub(crate) fn allowed(attribute: &str) -> bool {
     matches!(
         attribute,
         "class"
@@ -127,15 +127,15 @@ fn script_gadget(attribute: &str) -> bool {
     .any(|prefix| attribute.starts_with(prefix))
 }
 
-fn name_start(c: char) -> bool {
+pub(crate) fn name_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
-fn name_part(c: char) -> bool {
+pub(crate) fn name_part(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-fn blank(b: u8) -> bool {
+pub(crate) fn blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 
@@ -537,7 +537,7 @@ impl Scan<'_> {
 }
 
 /// Whether `</name` (any case) followed by a tag end starts at `at`.
-fn closes(source: &str, at: usize, name: &str) -> bool {
+pub(crate) fn closes(source: &str, at: usize, name: &str) -> bool {
     let tail = source.as_bytes();
     let n = name.len();
     tail.get(at..at + 2 + n).is_some_and(|w| {
@@ -549,7 +549,7 @@ fn closes(source: &str, at: usize, name: &str) -> bool {
 
 /// Length of a comment body after `<!--`, including its end. HTML ends it at
 /// `-->` or `--!>`, and `<!-->` and `<!--->` close at once.
-fn comment_len(body: &str) -> usize {
+pub(crate) fn comment_len(body: &str) -> usize {
     if body.starts_with('>') {
         return 1;
     }
