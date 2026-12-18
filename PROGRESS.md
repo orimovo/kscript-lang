@@ -1,8 +1,11 @@
 # KScript implementation progress
 
-**18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources. ⚠️ `cli_bytes` rises to 2,150,000, approved by the user. Check: `cargo test --test codec`.
+**18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources. ⚠️ `cli_bytes` is 2,250,000, approved by the user. Check: `cargo test --test codec`.
+
+**18 December · production CLI budget (unreleased).** `cli_bytes` rises to 2,250,000, approved by the user, so typed views can ship in every build profile ([why](docs/performance.md#active-linux-x64-budgets)). No code change. Check: `python3 -B tools/performance.py --target x86_64-unknown-linux-musl`.
 
 **18 December · operator run deadline for trusted workers (unreleased, `host` builds).** `kscript run … --deadline SECONDS` (1 to 900), also read by built programs with host calls, stops a run with `KS_TIMEOUT`. Refused with `--serve` and listeners; defaults are unchanged. [Tests](tests/budgets.rs): `cargo test --features host --test budgets` (macOS). `--steps N` (at most 4,000,000,000, needs `--deadline`) replaces the 50,000,000-step budget. ⚠️ Linux and Windows not run locally.
+
 **18 December · operator run deadline for trusted workers (unreleased, `host` builds).** `kscript run … --deadline SECONDS` (1 to 900), also read by built programs with host calls, stops a run with `KS_TIMEOUT`. Refused with `--serve` and listeners; defaults are unchanged. [Tests](tests/budgets.rs): `cargo test --features host --test budgets` (4 passed, macOS). ⚠️ Linux and Windows not run locally.
 
 **18 December · Main health.** Fixed: a standalone native build of a composed interface emitted invalid Rust (`KS_BUILD`) when host features were on without `fast-build`; CI now runs every test target with the full feature set instead of a list of files, which had left feature-gated files such as `bootstrap_folders` and `view_decl` unrun, and `tools/check.py` keeps it that way; the service timeout test no longer races child startup; the Cachegrind gate test passes on macOS. Checked on macOS only.
