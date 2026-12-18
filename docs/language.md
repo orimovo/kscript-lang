@@ -630,6 +630,7 @@ routes {
 | Rule | Detail |
 | --- | --- |
 | Source | `param(self, name)` returns the text for each parameter. `kscript/routes` reads the path segment, then the query |
+| Rest of path | A final `:name*` segment names the parameter `name`. In `host` builds a literal path with `*` before the end, or on a group prefix, is `KS_ROUTE_PARAM`. Matching it is the routing library's job |
 | Types | `int`, `float`, `bool`, `string`, every text-compatible [native type](native-types.md) and refinements of `int`, `string` or `handle`. Integers are canonical decimal text in 64-bit range, so `+7` and `007` reject. Booleans are `true` or `false`. Other types report `KS_TYPE` at the handler reference |
 | Absent | A default applies. A nullable or optional parameter receives `null`. A required parameter rejects |
 | Invalid | Text that fails conversion or a refinement rejects, even for a nullable parameter. It never raises `KS_TYPE` or `KS_OVERFLOW` |

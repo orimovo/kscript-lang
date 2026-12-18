@@ -228,3 +228,15 @@ fn too_many_names_fail_early_with_a_span() {
     let line = "->name(n256)";
     p.reject(&main, "KS_MODULE_LIMIT", (line, "n256"), "main.kscript");
 }
+
+#[test]
+fn a_wildcard_route_name_takes_its_parameter() {
+    let p = Project::new("wildcard");
+    let main = MAIN.replace(
+        "get(\"/books/:id\", show)->name(bookPage)",
+        "get(\"/books/:id*\", show)->name(bookPage)",
+    );
+    p.put("main.kscript", &main);
+    let (status, data, _) = p.invoke(&["check", "main.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+}
