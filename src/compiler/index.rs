@@ -72,7 +72,7 @@ impl Compiler<'_, '_> {
             && parts
                 .split(['\n', '/'])
                 .filter_map(|s| s.strip_prefix(':'))
-                .any(|p| !given.contains(&p))
+                .any(|p| !given.contains(&p.trim_end_matches('*')))
         {
             return Err(err(
                 "KS_ROUTE_PARAM",
