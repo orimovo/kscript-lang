@@ -1943,7 +1943,9 @@ impl Compiler<'_, '_> {
     fn assign_path(&mut self, b: &Binding, path: &[Expr], op: &str, value: &Expr) -> Result<()> {
         // Declared shapes keep their invariants by being rebuilt, never patched.
         let mut kind = b.kind.clone();
-        let mut typed = b.model.is_none();
+        // A union names no single item type: `int | list<string>` is not a list
+        // of `int | list`, so no index write can be checked against it.
+        let mut typed = b.model.is_none() && !b.kind.contains('|');
         for _ in path {
             kind = match kind.strip_suffix("[]") {
                 Some(item) => item.into(),

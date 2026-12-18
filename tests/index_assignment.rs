@@ -112,6 +112,21 @@ fn invalid_targets_are_refused_before_running() {
         ("text", "var s = 'ab'\ns[0] = 'c'\n", "KS_TYPE"),
         ("item", "var xs: list<int> = [1]\nxs[0] = 'c'\n", "KS_TYPE"),
         ("call", "var xs = [1]\nxs->reverse()[0] = 2\n", "KS_SYNTAX"),
+        (
+            "union",
+            "var x: int | list<string> = ['s']\nx[0] = 5\n",
+            "KS_TYPE",
+        ),
+        (
+            "lists",
+            "var x: list<int> | list<string> = [1]\nx[0] = 'a'\n",
+            "KS_TYPE",
+        ),
+        (
+            "maps",
+            "var x: map | list<int> = [1]\nx[0] = {a: 1}\n",
+            "KS_TYPE",
+        ),
     ] {
         let path = script(name, source);
         let out = run(&["check", path.to_str().unwrap()]);
