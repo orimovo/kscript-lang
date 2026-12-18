@@ -5,7 +5,7 @@ use std::{
     cell::RefCell,
     fs,
     io::{self, Read, Write},
-    net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -220,12 +220,14 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                 host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
             }
             "--listen" | "--listen-public" if host.listen.is_none() => {
-                let addr = value.parse::<SocketAddrV4>().map_err(|_| DENIED)?;
+                let addr = match value.parse::<SocketAddrV4>() {
+                    Ok(addr) => addr,
+                    Err(_) if flag == "--listen-public" => named(value)?,
+                    Err(_) => return Err(DENIED.into()),
+                };
                 let ip = *addr.ip();
                 if (flag == "--listen" && ip != Ipv4Addr::LOCALHOST)
-                    || ip.is_unspecified()
-                    || ip.is_multicast()
-                    || ip.is_broadcast()
+                    || !(unicast(ip) || flag == "--listen-public" && ip.is_unspecified())
                 {
                     return Err(DENIED.into());
                 }
@@ -244,6 +246,29 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     }
     HOST.set(host);
     Ok(())
+}
+
+fn unicast(ip: Ipv4Addr) -> bool {
+    !(ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast())
+}
+
+/// Resolves `NAME:PORT` to the one address of this machine that the name points at.
+fn named(value: &str) -> Result<SocketAddrV4, String> {
+    let mut local: Vec<SocketAddrV4> = value
+        .to_socket_addrs()
+        .map_err(|_| DENIED)?
+        .filter_map(|addr| match addr {
+            std::net::SocketAddr::V4(addr) => Some(addr),
+            _ => None,
+        })
+        .filter(|addr| unicast(*addr.ip()) && std::net::UdpSocket::bind((*addr.ip(), 0)).is_ok())
+        .collect();
+    local.sort();
+    local.dedup();
+    match local[..] {
+        [addr] => Ok(addr),
+        _ => Err(DENIED.into()),
+    }
 }
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
