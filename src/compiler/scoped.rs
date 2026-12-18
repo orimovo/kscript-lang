@@ -893,6 +893,21 @@ impl Compiler<'_, '_> {
             reference = Some(&last.value);
         }
         self.bind_call(c.owner, id, args, Some((&c.state, c.alias)))?;
+        // `:name*` takes the rest of the path, so only a leaf may end in one.
+        #[cfg(feature = "host")]
+        if let Some(path) = literal_path(args)
+            && path.starts_with('/')
+            && path
+                .rsplit('/')
+                .enumerate()
+                .any(|(i, s)| (i > 0 || group) && s.starts_with(':') && s.ends_with('*'))
+        {
+            return Err(err(
+                "KS_ROUTE_PARAM",
+                member,
+                "A :name* segment must end a route",
+            ));
+        }
         if group {
             if !child.modifiers.is_empty() {
                 return Err(err(

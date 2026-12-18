@@ -134,3 +134,40 @@ fn a_guarded_handler_parameter_without_a_path_segment_is_an_error() {
         assert_eq!(d["end"], start + "destroy".len(), "{data}");
     }
 }
+
+fn serving(routes: &str) -> String {
+    format!(
+        "{HEAD}fn tree(ctx: string, rest: string): string => \"tree \" + rest\nfn other(ctx: string, rest2: string): string => rest2\nfn any(ctx: string, rest: string): bool => true\nfn serve(url: string, values: map): string {{\n    return routes(url, values) {{\n        {routes}\n    }}\n}}\n"
+    )
+}
+
+#[test]
+fn a_wildcard_segment_names_its_parameter_and_must_end_the_route() {
+    let p = Project::new("wildcard");
+    let valid = serving(
+        "get(\"/t/:rest*\", tree)\n        get(\"/g/:rest*\", tree)->can(any)\n        group(\"/a\") {\n            get(\"/:rest*\", tree)\n        }",
+    );
+    p.put(
+        "main.test.kscript",
+        &format!("{valid}echo serve(\"/g/:rest*\", {{rest: \"x/y\"}})"),
+    );
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "tree x/y");
+    // Placement of `*` is checked in host builds only, which keeps the
+    // production CLI inside its size budget.
+    let misplaced = if cfg!(feature = "host") { 5 } else { 1 };
+    for route in [
+        "get(\"/t/:rest*\", other)",
+        "get(\"/t/:rest*/x\", tree)",
+        "get(\"/t/:rest*/\", tree)",
+        "get(\"/:a*/:rest*\", tree)",
+        "group(\"/:rest*\") {\n            get(\"/x\", tree)\n        }",
+    ]
+    .into_iter()
+    .take(misplaced)
+    {
+        p.put("main.test.kscript", &serving(route));
+        let (status, data) = p.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(3), "{route} {data}");
+        assert_eq!(data["diagnostics"][0]["code"], "KS_ROUTE_PARAM", "{data}");
+    }
+}
