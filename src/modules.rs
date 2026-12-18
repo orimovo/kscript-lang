@@ -115,6 +115,7 @@ impl Module {
         self.listen_access || self.grants.listens()
     }
 
+    #[cfg(feature = "host")]
     pub(crate) fn http_adapter(&self) -> bool {
         self.host_adapter()
             && self
@@ -198,6 +199,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
 
 // The root manifest's `http` object. Every entry is an exact value the
 // reviewed HTTP adapter may emit beyond its strict defaults.
+#[cfg(feature = "host")]
 fn http_policy(policy: &Value) -> bool {
     let Some(fields) = policy.as_object() else {
         return false;
@@ -224,6 +226,7 @@ fn http_policy(policy: &Value) -> bool {
     })
 }
 
+#[cfg(feature = "host")]
 // Printable ASCII only, so a value can never end a header or a policy line.
 fn header_text(value: &str) -> bool {
     (1..=4096).contains(&value.len())
@@ -231,6 +234,7 @@ fn header_text(value: &str) -> bool {
         && value.trim() == value
 }
 
+#[cfg(feature = "host")]
 // A lowercase DNS name with at least two labels. No IP address, wildcard,
 // leading dot or trailing dot.
 fn domain_name(value: &str) -> bool {
@@ -250,6 +254,7 @@ fn domain_name(value: &str) -> bool {
             .is_some_and(|last| last.bytes().any(|b| b.is_ascii_lowercase()))
 }
 
+#[cfg(feature = "host")]
 // `https://host` or `https://host:port` in canonical form. No path, query,
 // user information or default port.
 fn https_origin(value: &str) -> bool {
@@ -1053,6 +1058,7 @@ impl Package {
                 )
             })
             || member_count(text) != member_count(&data.to_string())
+            || (!cfg!(feature = "host") && fields.contains_key("http"))
             || (expected.is_some() && fields.contains_key("devDependencies"))
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
@@ -1138,7 +1144,10 @@ impl Package {
             return Err(manifest_error());
         }
         self.name = name.map(str::to_owned);
+        #[cfg_attr(not(feature = "host"), allow(unused_mut))]
         let mut info = json!({"name":name,"version":data["version"],"sha256":digest(text)});
+        // A build without `host` refuses `http` above as an unknown field.
+        #[cfg(feature = "host")]
         if let Some(policy) = fields.get("http") {
             // Only the root application may loosen HTTP policy. A dependency
             // manifest that declares it is refused, never ignored.
@@ -4444,6 +4453,7 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
         let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for file in files.values() {
             let m = &file["manifest"];
+            #[cfg(feature = "host")]
             for (key, values) in m["httpPolicy"].as_object().into_iter().flatten() {
                 by_name
                     .entry("the application".to_owned())
@@ -4885,6 +4895,20 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "host"))]
+    #[test]
+    fn a_build_without_host_refuses_an_http_policy() {
+        let project = Project::new();
+        for policy in [r#"{"cookieDomains":["example.org"]}"#, "{}"] {
+            project.write(
+                MANIFEST,
+                &format!(r#"{{"schemaVersion":1,"http":{policy}}}"#),
+            );
+            project.denied("echo 1", "KS_MANIFEST");
+        }
+    }
+
+    #[cfg(feature = "host")]
     #[test]
     fn http_policy_is_declared_only_by_the_application() {
         let project = Project::new();

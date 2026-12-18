@@ -1,5 +1,6 @@
 //! The root manifest's `http` policy is authority. Widening it needs an
 //! explicit `kscript lock`, like a new host grant.
+#![cfg(feature = "host")]
 use serde_json::{Value, json};
 use std::{fs, process::Command};
 
