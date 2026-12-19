@@ -2493,6 +2493,14 @@ impl Compiler<'_, '_> {
             }
         }
         self.emit(Op::Map(items.len()));
+        // Extra keys are evaluated as written, then left off the typed value.
+        if let Some(id) = interface
+            && keys
+                .iter()
+                .any(|key| !self.cx.program.rules[id].fields.contains_key(*key))
+        {
+            self.emit(Op::Refine(id, false, false));
+        }
         Ok(())
     }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
