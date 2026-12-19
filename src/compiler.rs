@@ -746,6 +746,87 @@ impl<'a> Context<'a> {
             _ => None,
         }
     }
+    // What a parameter default means in the module that wrote it, before it
+    // is held to the parameter's type.
+    fn default_value(
+        &self,
+        owner: usize,
+        default: &Expr,
+        expected: &str,
+    ) -> Result<std::result::Result<Val, String>> {
+        Ok(
+            if let Some(index) = self.exported_constant(owner, default) {
+                let constant = &self.constant_values[index];
+                let value = constant.value.clone();
+                if text_native(&constant.kind) {
+                    value.coerce(&constant.kind)
+                } else {
+                    Ok(value)
+                }
+            } else if let E::Name(member) = &default.kind
+                && rule_id(expected).is_some_and(|id| {
+                    self.program.rules[id]
+                        .variants
+                        .binary_search(member)
+                        .is_ok()
+                })
+            {
+                Ok(Val::Str(member.as_str().into()))
+            } else if let E::Property(_, member, _, _) = &default.kind
+                && self.enum_member(owner, default)?.is_some()
+            {
+                Ok(Val::Str(member.as_str().into()))
+            } else {
+                rule_literal(default, &self.blocks[owner])
+                    .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
+            },
+        )
+    }
+    // Composed interfaces may give one field several defaults. One that
+    // composes another overrides it. The rest must agree.
+    fn check_composed_defaults(&self, traits: &[usize], own: &[&str], at: Span) -> Result<()> {
+        let mut found: Vec<(&str, usize, Val)> = vec![];
+        for &t in traits {
+            let owner = self.owner_of(t);
+            let name = self.declarations[t].name.as_str();
+            let params = self.modules[owner]
+                .stmts
+                .iter()
+                .find_map(|s| match &s.kind {
+                    S::Fn(f) if f.name == name => Some(&f.params),
+                    _ => None,
+                });
+            for p in params.into_iter().flatten() {
+                let Some(default) = &p.default else { continue };
+                if own.contains(&p.name.as_str()) {
+                    continue;
+                }
+                let expected = self.resolve(owner, &p.ty);
+                // An invalid default already failed its declaration.
+                if let Ok(value) = self.default_value(owner, default, &expected)? {
+                    let value = match rule_id(&expected) {
+                        Some(_) => value,
+                        None => value.clone().coerce(&expected).unwrap_or(value),
+                    };
+                    found.push((&p.name, t, value));
+                }
+            }
+        }
+        let mut kept: HashMap<&str, &Val> = HashMap::new();
+        for (field, t, value) in &found {
+            let overridden = found.iter().any(|(other, s, _)| {
+                other == field && s != t && self.traits(*s, at).is_ok_and(|all| all.contains(t))
+            });
+            if !overridden && kept.insert(field, value).is_some_and(|v| v != value) {
+                return Err(err(
+                    "KS_DUPLICATE",
+                    at,
+                    &format!("Composed defaults differ for {field}"),
+                ));
+            }
+        }
+        Ok(())
+    }
     fn lookup(&self, owner: usize, t: &str) -> Option<usize> {
         let (module, name) = type_owner(self.modules, owner, t)?;
         let id = *self.type_ids[module].get(name)?;
@@ -933,7 +1014,6 @@ impl<'a> Context<'a> {
     fn signatures(&self, owner: usize) -> Result<HashMap<&'a str, usize>> {
         let module = &self.modules[owner];
         let first_id = self.functions.len() + 1;
-        let blocks = &self.blocks[owner];
         let mut names = HashMap::new();
         for stmt in &module.stmts {
             let S::Fn(function) = &stmt.kind else {
@@ -985,32 +1065,7 @@ impl<'a> Context<'a> {
                     if p.group.is_some() {
                         return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
                     }
-                    let literal = if let Some(index) = self.exported_constant(owner, default) {
-                        let constant = &self.constant_values[index];
-                        let value = constant.value.clone();
-                        if text_native(&constant.kind) {
-                            value.coerce(&constant.kind)
-                        } else {
-                            Ok(value)
-                        }
-                    } else if let E::Name(member) = &default.kind
-                        && rule_id(&expected).is_some_and(|id| {
-                            self.program.rules[id]
-                                .variants
-                                .binary_search(member)
-                                .is_ok()
-                        })
-                    {
-                        Ok(Val::Str(member.as_str().into()))
-                    } else if let E::Property(_, member, _, _) = &default.kind
-                        && self.enum_member(owner, default)?.is_some()
-                    {
-                        Ok(Val::Str(member.as_str().into()))
-                    } else {
-                        rule_literal(default, blocks).ok_or_else(|| {
-                            err("KS_DEFAULT", span(default), "Expected a literal default")
-                        })?
-                    };
+                    let literal = self.default_value(owner, default, &expected)?;
                     literal
                         .and_then(|v| match rule_id(&expected) {
                             Some(id) => self.program.rules[id].check(
@@ -1250,7 +1305,7 @@ fn command_program(compiled: Compiled) -> Result<Program> {
 // Copies of composed methods for each composing type, and the constructor of
 // a composed type. A stamp is `(module compiled in, function, composing type,
 // composed parameters with a default and the module that declared it)`.
-type Stamp = (usize, Function, Option<usize>, Vec<(usize, usize)>);
+type Stamp = (usize, Function, Option<usize>, Vec<(usize, usize, usize)>);
 #[inline(never)]
 fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
     let mut stamps: Vec<Stamp> = vec![];
@@ -1307,20 +1362,40 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
         else {
             continue;
         };
-        let mut defaults = vec![];
+        let fields: Vec<&str> = copy.params.iter().map(|p| p.name.as_str()).collect();
+        let stmt = cx.modules[module]
+            .stmts
+            .iter()
+            .find(|s| matches!(&s.kind, S::Fn(f) if f.name == decl.name));
+        let at = stmt.map_or((0, 0), |s| (s.start, s.end));
+        cx.check_composed_defaults(&traits, &fields, at)
+            .map_err(|e| in_module(&cx.modules[module], e))?;
+        // (parameter, declaring module, interface that gave the default)
+        let mut defaults: Vec<(usize, usize, usize)> = vec![];
         for &t in &traits {
             let owner = cx.owner_of(t);
             for p in ctor(owner, &cx.declarations[t].name)
                 .iter()
                 .flat_map(|f| &f.params)
             {
-                if copy.params.iter().any(|q| q.name == p.name) {
+                if let Some(i) = copy.params.iter().position(|q| q.name == p.name) {
+                    // A later interface that composes the one which gave
+                    // the default overrides it.
+                    let over = defaults.iter_mut().find(|d| {
+                        d.0 == i
+                            && p.default.is_some()
+                            && cx.traits(t, (0, 0)).is_ok_and(|all| all.contains(&d.2))
+                    });
+                    if let Some(d) = over {
+                        (d.1, d.2) = (owner, t);
+                        copy.params[i].default.clone_from(&p.default);
+                    }
                     continue;
                 }
                 let mut p = p.clone();
                 p.ty = cx.resolve(owner, &p.ty);
                 if p.default.is_some() {
-                    defaults.push((copy.params.len(), owner));
+                    defaults.push((copy.params.len(), owner, t));
                 }
                 values.push((
                     p.name.clone(),
@@ -1442,7 +1517,7 @@ fn compile_with_root(
             None => {
                 cx.names[*m].insert(&f.name, id);
                 cx.default_owners
-                    .extend(defaults.iter().map(|&(p, owner)| ((id, p), owner)));
+                    .extend(defaults.iter().map(|&(p, owner, _)| ((id, p), owner)));
             }
         }
     }
