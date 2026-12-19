@@ -298,6 +298,8 @@ struct Context<'a> {
     entry: Option<usize>,
     blocks: Vec<Blocks<'a>>,
     functions: Vec<(usize, &'a Function)>,
+    // `(constructor, parameter)` to the module that declared its default.
+    default_owners: HashMap<(usize, usize), usize>,
     // Trait methods compiled once per composing type, by (type id, method).
     stamped: HashMap<(usize, String), (usize, usize)>,
     // Methods of a composed interface that read fields only a composing type
@@ -550,6 +552,7 @@ impl<'a> Context<'a> {
             entry: None,
             functions: vec![],
             stamped: HashMap::new(),
+            default_owners: HashMap::new(),
             self_only: vec![],
             blocks: vec![],
             names: vec![],
@@ -1244,8 +1247,9 @@ fn command_program(compiled: Compiled) -> Result<Program> {
 }
 
 // Copies of composed methods for each composing type, and the constructor of
-// a composed type. A stamp is `(module compiled in, function, composing type)`.
-type Stamp = (usize, Function, Option<usize>);
+// a composed type. A stamp is `(module compiled in, function, composing type,
+// composed parameters with a default and the module that declared it)`.
+type Stamp = (usize, Function, Option<usize>, Vec<(usize, usize)>);
 #[inline(never)]
 fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
     let mut stamps: Vec<Stamp> = vec![];
@@ -1274,7 +1278,7 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
                 let mut copy = f.clone();
                 copy.name = format!("#{}.{method}", decl.name);
                 copy.params[0].ty = format!("#{id}");
-                stamps.push((owner, copy, Some(id)));
+                stamps.push((owner, copy, Some(id), vec![]));
             }
         }
         let ctor = |m: usize, name: &str| {
@@ -1302,6 +1306,7 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
         else {
             continue;
         };
+        let mut defaults = vec![];
         for &t in &traits {
             let owner = cx.owner_of(t);
             for p in ctor(owner, &cx.declarations[t].name)
@@ -1313,12 +1318,8 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
                 }
                 let mut p = p.clone();
                 p.ty = cx.resolve(owner, &p.ty);
-                // A default is evaluated in the composing module, so only a
-                // literal keeps its meaning. Any other default becomes required.
-                if p.default.as_ref().is_some_and(|d| {
-                    !matches!(d.kind, E::Int(_) | E::Str(_) | E::Bool(_) | E::Null)
-                }) {
-                    p.default = None;
+                if p.default.is_some() {
+                    defaults.push((copy.params.len(), owner));
                 }
                 values.push((
                     p.name.clone(),
@@ -1331,7 +1332,7 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
                 copy.params.push(p);
             }
         }
-        stamps.push((module, copy, None));
+        stamps.push((module, copy, None, defaults));
     }
     Ok(stamps)
 }
@@ -1429,7 +1430,7 @@ fn compile_with_root(
         cx.names.push(names)
     }
     let built = stamp_all(&cx)?;
-    for (m, f, composer) in arena.get_or_init(|| built) {
+    for (m, f, composer, defaults) in arena.get_or_init(|| built) {
         let id = cx.functions.len() + 1;
         cx.functions.push((*m, f));
         match composer {
@@ -1439,6 +1440,8 @@ fn compile_with_root(
             }
             None => {
                 cx.names[*m].insert(&f.name, id);
+                cx.default_owners
+                    .extend(defaults.iter().map(|&(p, owner)| ((id, p), owner)));
             }
         }
     }
@@ -3595,7 +3598,10 @@ impl Compiler<'_, '_> {
                 continue;
             }
             if let Some(d) = &p.default {
-                self.default_argument(owner, p, d)?;
+                // A composed default means what it meant in the module that
+                // declared it.
+                let from = self.cx.default_owners.get(&(id, i));
+                self.default_argument(from.copied().unwrap_or(owner), p, d)?;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err("KS_MISSING", self.at, &format!("Missing {}", p.name)));

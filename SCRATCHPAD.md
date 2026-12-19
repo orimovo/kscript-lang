@@ -29,7 +29,7 @@ interface Item with [Price] { name: string }
 echo Item(name: "a").rate
 ```
 
-`Price().rate` gives `1.5`. The composed call gives `KS_MISSING`. Check default preservation in `src/compiler.rs` and add cross-module parity cases to `tests/records.rs`.
+`Price().rate` gives `1.5`. The composed call gave `KS_MISSING`. **Closed** (19 December, step 02): both give `1.5`, checked by `cargo test --locked --test records composed`.
 
 ```text
 interface User { name: string, active?: bool }

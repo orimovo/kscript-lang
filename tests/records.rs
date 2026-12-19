@@ -434,15 +434,6 @@ echo Price(count: 3).count
         "interface S { title: string }\necho S(title: 'x', nope: 1).title",
         "KS_LABEL",
     );
-    // A composed float default is dropped, so the argument becomes required.
-    fails(
-        r#"
-interface Price { rate: float = 1.5 }
-interface Item with [Price] { name: string }
-echo Item(name: "a").rate
-"#,
-        "KS_MISSING",
-    );
     // A constructor default never fills a field of a source literal.
     fails(
         "interface S { closed: bool = false }\nlet s: S = {}\necho s.closed",
@@ -502,5 +493,85 @@ echo take(B())
 echo B()->name()
 "#,
         "a2\nb2",
+    );
+}
+
+// Step 02: a composed default means what it meant where it was written.
+#[test]
+fn composed_defaults_keep_their_value_whatever_their_kind() {
+    parity(
+        r#"
+export const limit: int = 7
+enum Colour { red, green }
+type Pages with [int] { min: 1 }
+interface Price {
+    rate: float = 1.5
+    floor: int = -3
+    cap: int = limit
+    colour: Colour = green
+    pages: Pages = 2
+    wait: duration = 5s
+    fee: money = GBP1.50
+    note: string? = null
+}
+interface Item with [Price] { name: string }
+let item = Item(name: "a")
+echo item.rate
+echo item.floor
+echo item.cap
+echo item.colour
+echo item.pages
+echo item.wait
+echo item.fee
+echo item.note
+echo Item(name: "b", rate: 2.5).rate
+"#,
+        "1.5\n-3\n7\ngreen\n2\n5s\nGBP1.50\nnull\n2.5",
+    );
+}
+
+#[test]
+fn an_imported_composed_default_resolves_in_its_own_module() {
+    let script = Script::new(
+        r#"
+import "./price.kscript" as price
+export const limit: int = 100
+enum Colour { blue }
+interface Item with [price.Priced] { name: string }
+fn make(limit: int): Item => Item(name: "a")
+let item = make(9)
+echo item.rate
+echo item.cap
+echo item.colour
+echo Item(name: "b", cap: 1).cap
+"#,
+    );
+    script.write(
+        "price.kscript",
+        r#"
+export const limit: int = 7
+export enum Colour { red, green }
+export interface Priced { rate: float = 1.5, cap: int = limit, colour: Colour = Colour.green }
+"#,
+    );
+    let expected = "1.5\n7\ngreen\n1";
+    assert_eq!(script.invoke("run", &[], 0)["output"], expected);
+    let native = script.native();
+    assert_eq!(String::from_utf8_lossy(&native.stdout).trim_end(), expected);
+}
+
+#[test]
+fn an_invalid_composed_override_or_default_is_rejected() {
+    let source = "type Pages with [int] { min: 1 }\ninterface Price { pages: Pages = 2 }\ninterface Item with [Price] { name: string }\necho Item(name: 'a', pages: 0).pages";
+    let error = fails(source, "KS_REFINEMENT");
+    assert_eq!(
+        error["start"].as_u64().unwrap() as usize,
+        source.rfind('0').unwrap()
+    );
+    // A default the declaring module cannot resolve never becomes a required
+    // argument instead.
+    fails(
+        "interface Price { rate: float = 1.0 + 0.5 }\ninterface Item with [Price] { name: string }\necho Item(name: 'a').rate",
+        "KS_DEFAULT",
     );
 }
