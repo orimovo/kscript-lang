@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**19 December · docs code colouring with the newer editor grammar (unreleased).** `catalog/328.1` uses `\G` and includes `text.html.basic`, and either one left every block uncoloured. The highlighter now supports the anchor and skips other languages' grammars. Check: `cargo test --locked --features host,debug,ide --bin kscript highlight`, then `--test docs_drift` against that catalogue.
+
 **19 December · plan step 01, record baseline (tests and docs only).** [Baseline and inventory](plans/plan-release.md#record-baseline-step-01). No catalogue package composes records or declares a field default. Check: `cargo test --locked --test records baseline_`.
 
 **19 December · CI can run on runner-warden (CI, unreleased, off until enabled).** `frontend` and `package` move to `home-ci-*` when `WARDEN_LINUX`, `WARDEN_WINDOWS` or `WARDEN_MACOS` is set; fork PRs stay on GitHub's runners ([rules](docs/ci-cd.md#pipeline-mechanics)). Open: the org runner group refuses public repos and runner-warden must be set up with `--allow-public` for this repo; no job has run on home-ci yet. Check: `actionlint .github/workflows/ci.yml`.
