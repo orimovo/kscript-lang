@@ -147,7 +147,7 @@ pub(super) struct Analysis<'a> {
     lines: Vec<usize>,
     utf16_prefix: Vec<usize>,
     scopes: Vec<Scope>,
-    constants: Scope,
+    pub(super) constants: Scope,
     builder: Option<Rc<str>>,
     parent: Option<usize>,
     /// Names an import lists, with the alias that imports them.
@@ -243,6 +243,7 @@ impl<'a> Analysis<'a> {
         };
         let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
         this.declarations(&tree);
+        this.export_lists();
         if let Some((server, uri)) = project
             && source.contains('{')
         {
@@ -359,6 +360,28 @@ impl<'a> Analysis<'a> {
             .rev()
             .find_map(|scope| scope.get(name).copied())
             .or_else(|| self.constants.get(name).copied())
+    }
+
+    /// A name in `export { … }` is a use of its declaration, for definition,
+    /// references and rename. The parser keeps the lists out of the tree.
+    fn export_lists(&mut self) {
+        let mut found = vec![];
+        for (span, name) in export_list_names(self.source) {
+            let id = self
+                .types
+                .get(name)
+                .or_else(|| self.functions.get(name))
+                .or_else(|| self.constants.get(name))
+                .copied()
+                .or_else(|| self.symbols.iter().position(|s| s.name == name));
+            if let Some(id) = id {
+                self.symbols[id].exported = true;
+                found.push((span, id));
+            }
+        }
+        for (span, id) in found {
+            self.record(span, id, false);
+        }
     }
 
     fn declarations(&mut self, tree: &[Stmt]) {
@@ -623,6 +646,7 @@ impl<'a> Analysis<'a> {
                     // No top-level captures inside a function.
                     let outside = std::mem::replace(&mut self.scopes, vec![params]);
                     self.parent = Some(id);
+                    self.returned_view(f, id);
                     for p in &f.params {
                         if let Some(default) = &p.default {
                             self.expr(default);
@@ -1078,6 +1102,29 @@ impl<'a> Analysis<'a> {
         });
     }
 
+    /// A function that returns an html fence, in a file that imports a view
+    /// library, names its parameters in `{…}` as a `view` block does.
+    fn returned_view(&mut self, f: &syntax::Function, id: usize) {
+        if !self.imports.iter().any(|(_, _, alias)| alias == "view") {
+            return;
+        }
+        let Some(("html", base, text)) = syntax::returned_fence(f) else {
+            return;
+        };
+        if f.result.as_deref().is_some_and(|t| t != "view.Html")
+            || self.source.get(base..base + text.len()) != Some(text)
+        {
+            return;
+        }
+        self.fence_code(base, text, &[]);
+        self.fences.push(Fence {
+            body: base..base + text.len(),
+            slots: self.symbols[id].parameters.clone(),
+            actions: vec![],
+            locals: std::mem::take(&mut self.locals),
+        });
+    }
+
     /// `{name.path}` and `on={action}` in fence text that starts at `base`.
     fn fence_path(&mut self, base: usize, text: &str, r: &FenceRef<'_>, actions: &[usize]) {
         let at = base + r.start;
@@ -1502,6 +1549,30 @@ pub(super) struct FenceRef<'t> {
     pub names: Vec<&'t str>,
     /// The reference is the value of `on=`.
     pub handler: bool,
+}
+
+/// Each name in a top-level `export { … }` list, with its span.
+pub(super) fn export_list_names(source: &str) -> Vec<(Span, &str)> {
+    let mut found = vec![];
+    let (mut depth, mut before, mut inside) = (0usize, "", false);
+    for (i, token) in syntax::editor_tokens(source).filter(|(_, t)| !comment(t)) {
+        match token {
+            "{" if depth == 0 && before == "export" => {
+                inside = true;
+                depth += 1;
+            }
+            "{" | "(" | "[" => depth += 1,
+            "}" | ")" | "]" => {
+                depth = depth.saturating_sub(1);
+                inside &= depth != 0;
+            }
+            "," => {}
+            name if inside => found.push((i..i + name.len(), name)),
+            _ => {}
+        }
+        before = token;
+    }
+    found
 }
 
 /// The references in fence text, tolerant of an unfinished document: a brace

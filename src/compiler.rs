@@ -2694,7 +2694,10 @@ impl Compiler<'_, '_> {
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
         }
-        if let E::Fence { label, start, body } = &e.kind {
+        if let E::Fence {
+            label, start, body, ..
+        } = &e.kind
+        {
             let key = self.key(body);
             self.emit(Op::String(key));
             let Some(&owner) = self.blocks().get(label.as_str()) else {

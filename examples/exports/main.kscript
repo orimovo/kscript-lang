@@ -1,0 +1,4 @@
+import "./shapes.kscript" { area, stylesheet }
+
+echo area({width: 3, height: 4})
+echo stylesheet()

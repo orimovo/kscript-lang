@@ -150,11 +150,48 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
         found: vec![],
     };
     lint.statements(&entry.stmts);
+    redundant_types(entry, &mut lint.found);
     lint.found
         .sort_by_key(|w| (w["start"].as_u64(), w["end"].as_u64()));
     // Shared class handlers are copied into every method.
     lint.found.dedup();
     lint.found
+}
+
+/// A function that returns a fence needs no result type. Read the source,
+/// since loading fills the type in.
+fn redundant_types(module: &Module, found: &mut Vec<Value>) {
+    // Most files hold no fence, and a second parse would cost `check` a fifth.
+    if !module.source.contains("```") {
+        return;
+    }
+    let Ok(tree) = crate::syntax::parse(&module.source) else {
+        return;
+    };
+    for stmt in &tree {
+        let S::Fn(f) = &stmt.kind else { continue };
+        let Some((label, from, _)) = crate::syntax::returned_fence(f) else {
+            continue;
+        };
+        if f.result.is_none()
+            || module.imports.contains_key(label)
+            || !["html", "css", "javascript"].contains(&label)
+        {
+            continue;
+        }
+        let kept = label == "html"
+            && module.imports.contains_key("view")
+            && f.result.as_deref() != Some("view.Html");
+        let message = if kept {
+            "A declared type keeps this html fence as plain text. Remove the type for a view"
+        } else {
+            "A function that returns a fence needs no result type"
+        };
+        found.push(json!({
+            "code":"KS_RETURN_TYPE","severity":"warning","message":message,
+            "file":module.path.to_string_lossy(),"start":stmt.start,"end":from
+        }));
+    }
 }
 
 pub(crate) enum Item<'a> {
