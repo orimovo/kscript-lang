@@ -70,6 +70,8 @@ jobs:
         run: |
           node --check site/assets/site.js
           node --check site/assets/docs-menu.js
+          # The build cache restores target/, and the generator refuses to replace output it did not write.
+          rm -rf target/site
           args=()
           [ -d target/releases ] && args+=(--releases target/releases)
           [ "${GITHUB_REF_TYPE}" = tag ] && args+=(--version "${GITHUB_REF_NAME#v}")
