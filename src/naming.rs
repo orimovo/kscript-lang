@@ -257,6 +257,7 @@ fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
             expr(fallback, f);
         }
         E::Throw(Some(x)) | E::Unary(_, x) | E::Property(x, ..) => expr(x, f),
+        E::Markup(_, _, x) => expr(x, f),
         E::Fn(function) => function_parts(function, f),
         E::Catch(x, _, y) | E::Binary(x, _, y) | E::Index(x, y) => {
             expr(x, f);

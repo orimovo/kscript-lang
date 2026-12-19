@@ -45,6 +45,8 @@ pub(super) struct Fence {
     pub body: Span,
     pub slots: Vec<usize>,
     pub actions: Vec<usize>,
+    /// `for` and `let` names.
+    pub locals: Vec<usize>,
 }
 
 pub(super) struct Usage {
@@ -136,6 +138,12 @@ pub(super) struct Analysis<'a> {
     pub links: HashMap<(usize, usize), Link>,
     /// Html fences of `view` and `component` blocks, for completion.
     pub fences: Vec<Fence>,
+    /// KScript tokens inside fences, for highlighting.
+    pub fence_tokens: Vec<(usize, &'a str)>,
+    /// The name spans of each `<k:…>` and its `</k:…>`.
+    pub pairs: Vec<(Span, Span)>,
+    /// `for` and `let` names of the fence being read.
+    locals: Vec<usize>,
     lines: Vec<usize>,
     utf16_prefix: Vec<usize>,
     scopes: Vec<Scope>,
@@ -220,6 +228,9 @@ impl<'a> Analysis<'a> {
             blocks: vec![],
             links: HashMap::new(),
             fences: vec![],
+            fence_tokens: vec![],
+            pairs: vec![],
+            locals: vec![],
             builtin: HashMap::new(),
             functions: Scope::new(),
             types: Scope::new(),
@@ -1057,39 +1068,200 @@ impl<'a> Analysis<'a> {
             scope.insert(self.symbols[id].name.clone(), id);
         }
         self.scopes.push(scope);
-        for r in fence_references(text) {
-            let at = base + r.start;
-            if r.handler {
-                let name = &text[r.start..r.start + r.names[0].len()];
-                if let Some(&id) = actions.iter().find(|&&id| self.symbols[id].name == name) {
-                    self.record(at..at + name.len(), id, false);
-                }
-                continue;
-            }
-            // `{a.b.c}` is the expression `a.b.c`, each part with its span.
-            let mut end = at + r.names[0].len();
-            let mut expr = Expr {
-                kind: E::Name(r.names[0].to_owned()),
-                start: at,
-                end,
-            };
-            for name in &r.names[1..] {
-                let name_at = end + 1;
-                end = name_at + name.len();
-                expr = Expr {
-                    kind: E::Property(Box::new(expr), (*name).to_owned(), false, name_at),
-                    start: at,
-                    end,
-                };
-            }
-            self.expr(&expr);
-        }
+        self.fence_code(base, text, &actions);
         self.scopes.pop();
         self.fences.push(Fence {
             body: base..base + text.len(),
             slots,
             actions,
+            locals: std::mem::take(&mut self.locals),
         });
+    }
+
+    /// `{name.path}` and `on={action}` in fence text that starts at `base`.
+    fn fence_path(&mut self, base: usize, text: &str, r: &FenceRef<'_>, actions: &[usize]) {
+        let at = base + r.start;
+        if r.handler {
+            let name = &text[r.start..r.start + r.names[0].len()];
+            if let Some(&id) = actions.iter().find(|&&id| self.symbols[id].name == name) {
+                self.record(at..at + name.len(), id, false);
+            }
+            return;
+        }
+        // `{a.b.c}` is the expression `a.b.c`, each part with its span.
+        let mut end = at + r.names[0].len();
+        let mut expr = Expr {
+            kind: E::Name(r.names[0].to_owned()),
+            start: at,
+            end,
+        };
+        for name in &r.names[1..] {
+            let name_at = end + 1;
+            end = name_at + name.len();
+            expr = Expr {
+                kind: E::Property(Box::new(expr), (*name).to_owned(), false, name_at),
+                start: at,
+                end,
+            };
+        }
+        self.expr(&expr);
+    }
+
+    /// Reads a view's slots and directives as code, so a name used in
+    /// `{if done}` renames with its parameter. `for` and `let` names are
+    /// locals of their block. A brace that does not parse is skipped.
+    fn fence_code(&mut self, base: usize, text: &str, actions: &[usize]) {
+        let paths: HashMap<usize, FenceRef<'_>> = fence_references(text)
+            .into_iter()
+            .map(|r| (r.start, r))
+            .collect();
+        let mut padded = " ".repeat(base);
+        padded.push_str(text);
+        let depth = self.scopes.len();
+        let mut open: Vec<Span> = vec![];
+        let mut at = 0;
+        while at < text.len() {
+            if text.as_bytes()[at..].starts_with(b"\\{") {
+                at += 2;
+                continue;
+            }
+            // By byte: `at` may be inside a character.
+            let tag = ["<k:", "</k:"]
+                .into_iter()
+                .find(|open| text.as_bytes()[at..].starts_with(open.as_bytes()));
+            let brace = crate::views::opens(text, at);
+            if tag.is_none() && !brace {
+                at += 1;
+                continue;
+            }
+            let mut limit = text.len().min(at + 1028);
+            while !text.is_char_boundary(limit) {
+                limit -= 1;
+            }
+            // The keyword of a `k:` tag, and where its code starts and stops.
+            let start = at + tag.map_or(1, str::len);
+            let close = if tag.is_some() {
+                syntax::closing_angle(&text[..limit], start)
+            } else {
+                syntax::closing_brace(&text[..limit], start)
+            };
+            let Some(close) = close else {
+                at += 1;
+                continue;
+            };
+            let word = if tag.is_some() {
+                text[start..close]
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .next()
+                    .unwrap_or_default()
+            } else {
+                ""
+            };
+            let stop = close - usize::from(tag.is_some() && text[..close].ends_with('/'));
+            let (from, to) = (base + start, base + stop);
+            let mut code = from + word.len();
+            at = close + 1;
+            // `k:name`, without the angle brackets.
+            let named = base + start - 2..base + start + word.len();
+            if tag != Some("</k:") {
+                let tokens: Vec<_> = syntax::editor_tokens(&self.source[from..to])
+                    .map(|(i, t)| (from + i, t))
+                    .collect();
+                self.fence_tokens.extend(tokens);
+                if matches!(word, "if" | "for" | "match") {
+                    open.push(named.clone());
+                }
+            }
+            if tag == Some("</k:") {
+                if let Some(start) = open.pop() {
+                    self.pairs.push((start, named));
+                }
+                if self.scopes.len() > depth {
+                    self.scopes.pop();
+                }
+                continue;
+            }
+            match word {
+                "else" | "case" => {
+                    if self.scopes.len() > depth {
+                        self.scopes.pop();
+                    }
+                    self.scopes.push(Scope::new());
+                    if word == "else" {
+                        let Some(found) = text[start..stop].find("if") else {
+                            continue;
+                        };
+                        code = from + found + 2;
+                    }
+                }
+                "for" => {
+                    let Ok(loops) = syntax::for_fragment(&padded[..to], from) else {
+                        self.scopes.push(Scope::new());
+                        continue;
+                    };
+                    self.expr(&loops.items);
+                    self.scopes.push(Scope::new());
+                    let mut after = code;
+                    for name in [Some(&loops.name), loops.value.as_ref()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        after = self.fence_local(after..loops.items.start, name, "any");
+                    }
+                    continue;
+                }
+                "let" => {
+                    if let Ok((name, value)) = syntax::let_fragment(&padded[..to], from) {
+                        let ty = self.expr(&value);
+                        self.fence_local(code..value.start, &name, &ty);
+                    }
+                    continue;
+                }
+                "raw" => {
+                    // An unclosed body ends the scan, so it is searched once.
+                    let Some(body) = text[at..].find("</k:raw>") else {
+                        break;
+                    };
+                    at += body;
+                    continue;
+                }
+                "if" | "match" | "layout" => {}
+                _ => {
+                    if let Some(path) = paths.get(&(from - base)) {
+                        self.fence_path(base, text, path, actions);
+                        continue;
+                    }
+                }
+            }
+            if let Ok(value) = syntax::fragment(&padded[..to], code) {
+                self.expr(&value);
+            }
+            if matches!(word, "if" | "match") {
+                self.scopes.push(Scope::new());
+            }
+        }
+        self.scopes.truncate(depth);
+    }
+
+    /// Declares a `for` or `let` name written in `range` and returns its end.
+    fn fence_local(&mut self, range: Span, name: &str, ty: &str) -> usize {
+        let Some(selection) = name_span(self.source, range.clone(), name) else {
+            return range.start;
+        };
+        let end = selection.end;
+        let id = self.declare(
+            selection.clone(),
+            selection,
+            "variable",
+            ty,
+            format!("{name}: {ty}"),
+        );
+        self.symbols[id].visible = 0..0;
+        self.locals.push(id);
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_owned(), id);
+        }
+        end
     }
 
     fn link(

@@ -45,6 +45,9 @@ impl Analysis<'_> {
                 _ => {}
             }
         }
+        for (open, close) in &self.pairs {
+            pairs.push((open.start, close.start, false));
+        }
         pairs.sort_unstable();
         let items: Vec<_> = pairs
             .into_iter()
@@ -72,7 +75,23 @@ impl Analysis<'_> {
         let names = legend["tokenTypes"].as_array()?;
         let mut output = Vec::new();
         let mut previous = (0, 0);
-        for &(i, t) in &self.tokens {
+        // A view's fence is HTML to the grammar, so only its KScript gets
+        // tokens, not one string over the whole fence.
+        let mut tokens: Vec<(usize, &str)> = self
+            .tokens
+            .iter()
+            .filter(|&&(i, t)| {
+                !(t.starts_with("```")
+                    && self
+                        .fences
+                        .iter()
+                        .any(|f| i <= f.body.start && f.body.end <= i + t.len()))
+            })
+            .chain(&self.fence_tokens)
+            .copied()
+            .collect();
+        tokens.sort_unstable_by_key(|&(i, _)| i);
+        for (i, t) in tokens {
             let usage = self
                 .uses
                 .binary_search_by_key(&i, |u| u.span.start)
