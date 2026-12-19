@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -114,6 +115,16 @@ class CatalogueTest(unittest.TestCase):
 
     def test_repository_pin_is_valid(self):
         c.load_pin()
+
+    def test_no_job_fetches_the_catalogue_before_restoring_a_build_cache(self):
+        # rust-cache empties target/ after a partial restore, catalogue included.
+        root = Path(__file__).resolve().parents[1]
+        for workflow in sorted((root / ".github/workflows").glob("*.yml")):
+            for job in re.split(r"(?m)^(?=  [\w-]+:$)", workflow.read_text(encoding="utf-8")):
+                fetch = job.find("catalogue.py fetch")
+                if fetch >= 0:
+                    with self.subTest(workflow=workflow.name, job=job.split(":", 1)[0].strip()):
+                        self.assertNotIn("Swatinem/rust-cache@", job[fetch:])
 
 
 if __name__ == "__main__":

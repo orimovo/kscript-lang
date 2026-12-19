@@ -101,8 +101,6 @@ jobs:
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
-      - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -110,6 +108,9 @@ jobs:
           key: frontend
           # Both shards build the same targets; one saves the shared cache.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+      # After rust-cache: a partial cache restore empties target/.
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - if: matrix.shard == 1
         run: cargo fmt --all --check
       - if: matrix.shard == 1
@@ -155,14 +156,15 @@ jobs:
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
-      - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: package
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # After rust-cache: a partial cache restore empties target/.
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - run: cargo build --locked --release --no-default-features
       - name: Rehearse unsigned production preview
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py

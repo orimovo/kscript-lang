@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**19 December · CI kept the catalogue (fix).** rust-cache empties `target/` after a partial restore, so the Documentation `site` job lost the fetched catalogue and failed with `KS_CATALOG`. Jobs now restore the cache before fetching (`docs.yml`, `ci.yml` frontend and package). Check: `python3 -B tools/test_catalogue.py`.
+
 **19 December · docs code colouring with the newer editor grammar (unreleased).** `catalog/328.1` uses `\G` and includes `text.html.basic`, and either one left every block uncoloured. The highlighter now supports the anchor and skips other languages' grammars. Check: `cargo test --locked --features host,debug,ide --bin kscript highlight`, then `--test docs_drift` against that catalogue.
 
 **19 December · `rust-toolchain.toml` lists the musl target (CI, unreleased).** runner-warden reads this file and installs the toolchain once into its per-repo cache before Linux jobs start (orimovo/runner-warden branch `feat/repo-rust-toolchain`). Listing the target keeps parallel shards from each running `rustup target add` into that shared cache. Measured with rustup 1.29.3 on macOS: 3 parallel first-use installs into one empty `RUSTUP_HOME` failed 2 of 3; after one serial install, 4 of 4 parallel jobs passed. ⚠️ Local `cargo` now also installs the musl std (small). Not yet run on home-ci.
