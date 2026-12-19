@@ -121,6 +121,12 @@ impl Compiler<'_, '_> {
                     self.expr_for(input, expected)?
                 };
                 let before = self.body.ops.len();
+                // The boundary checks a possibly null value at run time.
+                let actual = if nullable(&actual) && !accepts_null(expected) {
+                    "any".into()
+                } else {
+                    actual
+                };
                 self.cast(&actual, expected, Some(input))?;
                 if self.body.ops.len() > before
                     && matches!(self.body.ops.last(), Some(Op::Refine(..) | Op::Cast(_)))
@@ -198,7 +204,16 @@ impl Compiler<'_, '_> {
             pending: vec![],
         });
         let guard = self.emit(Op::Guard(0));
+        let entry = self.facts.clone();
+        let mut after = None;
         self.block(body)?;
+        if !exits(body) {
+            merge(&mut after, &self.facts);
+        }
+        // A catch can start after any part of the body.
+        self.facts = entry;
+        self.forget_assigned(body);
+        let failed_entry = self.facts.clone();
         let mut success = vec![self.emit(Op::Jump(0))];
         self.patch(guard);
         // A catch may itself throw. Save the original independently of
@@ -207,6 +222,7 @@ impl Compiler<'_, '_> {
         // Establish the handler with a clean operand stack.
         let second = self.emit(Op::Guard(0));
         for catch in catches {
+            self.facts = failed_entry.clone();
             self.scopes.push(HashMap::new());
             let slot = self.declare(&catch.name, "map".into(), false)?;
             self.emit(Op::Load(payload));
@@ -220,6 +236,9 @@ impl Compiler<'_, '_> {
                 None
             };
             self.scoped_statements(&catch.body)?;
+            if !exits(&catch.body) {
+                merge(&mut after, &self.facts);
+            }
             self.caught.pop();
             self.pop_scope();
             self.live = slot;
@@ -246,7 +265,15 @@ impl Compiler<'_, '_> {
         for &(_, i) in &region.pending {
             self.patch(i)
         }
+        self.facts = failed_entry;
+        for catch in catches {
+            self.forget_assigned(&catch.body);
+        }
         self.block(cleanup)?;
+        if let Some(after) = after {
+            self.facts = after;
+            self.forget_assigned(cleanup);
+        }
         let eq = self.key("==");
         for exit in [Exit::Return, Exit::Break, Exit::Continue] {
             if !region.pending.iter().any(|&(e, _)| e == exit) {

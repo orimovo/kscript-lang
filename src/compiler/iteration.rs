@@ -26,6 +26,8 @@ impl Compiler<'_, '_> {
         if range.is_some() && l.value.is_some() {
             return Err(err("KS_TYPE", span(e), "Use for key, value with a map"));
         }
+        self.forget_assigned(&l.body);
+        let entry = self.facts.clone();
         self.scopes.push(HashMap::new());
         let (counter, bound) = (self.slot()?, self.slot()?);
         let mut collection = None;
@@ -109,6 +111,7 @@ impl Compiler<'_, '_> {
         }
         self.live = counter;
         self.pop_scope();
+        self.facts = entry;
         Ok(())
     }
 
@@ -120,6 +123,7 @@ impl Compiler<'_, '_> {
         e: &Expr,
         pairs: bool,
     ) -> Result<(Option<&'static str>, String)> {
+        present(t, span(e))?;
         let underlying = self.cx.underlying(t);
         let base = underlying.trim_end_matches('?');
         let dynamic = base == "any" || base.contains('|');
@@ -153,6 +157,7 @@ impl Compiler<'_, '_> {
         if crate::syntax::money_literal(name) {
             return Err(err("KS_DUPLICATE", self.at, "Reserved for a money literal"));
         }
+        self.forget(counter);
         self.scopes.last_mut().unwrap().insert(
             name.into(),
             Binding {
@@ -208,6 +213,8 @@ impl Compiler<'_, '_> {
             self.emit(Op::Store(slot));
         }
         self.range_variable(&l.name, counter)?;
+        self.forget_assigned(&l.body);
+        let entry = self.facts.clone();
         let compare = match (n > 0, inclusive) {
             (true, false) => "<",
             (true, true) => "<=",
@@ -237,6 +244,7 @@ impl Compiler<'_, '_> {
         }
         self.live = counter;
         self.pop_scope();
+        self.facts = entry;
         Ok(())
     }
 
@@ -301,6 +309,10 @@ impl Compiler<'_, '_> {
         } else {
             "list".to_owned()
         };
+        // The callback repeats for each item.
+        if let Some(lambda) = &inline {
+            self.forget_assigned(&lambda.function.body);
+        }
         let start = self.live;
         self.cast(t, "list", None)?;
         let items = self.slot()?;
