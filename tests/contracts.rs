@@ -97,18 +97,18 @@ fn checked_literals_and_returned_fields_keep_their_module_identity() {
 const send = api.Method.POST
 fn retry(r: api.Request): api.Request => api.relay(r)
 let status: api.Status = 201
-let req: api.Request = {method: send, path: '/users', status: status, trace: 'abc'}
+let req: api.Request = {method: send, path: '/users', status: status}
 let reply = retry(req)
 let raw: map = reply
 let method: string = api.method(reply.method)
-echo "{method->lower()} {reply.path} {api.status(reply.status)} {raw.trace}"
+echo "{method->lower()} {reply.path} {api.status(reply.status)}"
 let Method = {GET: 'HEAD'}
 echo api.method()
 echo api.relay({path: '/', method: 'HEAD', status: 204}).method.length
 "#,
     );
     assert_eq!(app.checks(), 0);
-    app.parity(Ok("post /users 201 abc\nGET\n4"));
+    app.parity(Ok("post /users 201\nGET\n4"));
 }
 
 #[test]

@@ -105,6 +105,7 @@ impl Compiler<'_, '_> {
             scopes: vec![HashMap::new(), HashMap::new()],
             model: None,
             receiver_model: None,
+            self_checks: vec![],
             result_model: None,
             live: 0,
             body: Body {
