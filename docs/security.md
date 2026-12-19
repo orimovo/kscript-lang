@@ -267,6 +267,19 @@ The provider uses [rustls server certificate verification](https://docs.rs/rustl
 
 Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.
 
+## HTML from `view` declarations
+
+With a [typed view library](language.md#typed-views), `view.Html` is a sealed string. It comes from the library's own functions, or from the compiler joining a fence's literal markup with escaped slots. No source can spell that compiler step, and slot expressions have no extra privilege: a raw `string` is always escaped, and returning one as `Html` is `KS_SEALED`.
+
+| Guard | Effect |
+| --- | --- |
+| Refused positions | Event, style, `srcdoc`, `meta`, `srcset`, `script src`, `link href`, slots, raw text elements and HTML integration points inside `svg`/`math`, a slot that could finish a `title` or `textarea` end tag, script and style bodies, tag and attribute names, after `<` |
+| Directives | Element text only, so no branch can finish a tag |
+| `unsafeRaw` | `KS_GRANT` when a package calls it |
+| `handleHtml` | Takes `Html` as markup only from the library application code imports as `view`. Another module's sealed `Html` is plain text |
+
+⚠️ Trusted: the view library's escapers, and every view's literal markup, a dependency's included. Escaping is no defence against a client-side template engine that reads the page's DOM.
+
 ## Comparisons worth proving
 
 | Reference behaviour | Proposed KScript guarantee | Release evidence |

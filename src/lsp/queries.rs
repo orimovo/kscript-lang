@@ -266,14 +266,28 @@ impl Analysis<'_> {
         let before = &self.source[fence.body.start..at];
         let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
         let typed = before.trim_end_matches(word);
-        let open = typed.strip_suffix('{').filter(|t| !t.ends_with('\\'))?;
         let path = &before[typed.len()..];
+        if let Some(answer) = self.tag_complete(before, at) {
+            return Some(answer);
+        }
+        // After `{`, or anywhere in an unfinished `{…}` or `<k:…>` header.
+        let brace = typed.strip_suffix('{').filter(|t| !t.ends_with('\\'));
+        let inside = before.rfind('{').is_some_and(|i| {
+            !before[..i].ends_with('\\') && syntax::closing_brace(before, i + 1).is_none()
+        });
+        let header = before
+            .rfind("<k:")
+            .is_some_and(|i| syntax::closing_angle(before, i + 3).is_none());
+        if brace.is_none() && !(header || inside && !path.is_empty()) {
+            return None;
+        }
         let (names, prefix) = path.rsplit_once('.').unwrap_or(("", path));
         let start = at - prefix.len();
-        let handler = open
-            .trim_end()
-            .strip_suffix('=')
-            .is_some_and(|t| t.trim_end().ends_with("on"));
+        let handler = brace.is_some_and(|open| {
+            open.trim_end()
+                .strip_suffix('=')
+                .is_some_and(|t| t.trim_end().ends_with("on"))
+        });
         let mut items = vec![];
         let mut push = |s: &Symbol| {
             items.push(rich_item(&s.name, s.kind, &s.signature, &s.docs));
@@ -292,9 +306,18 @@ impl Analysis<'_> {
             fence
                 .slots
                 .iter()
+                .chain(&fence.locals)
                 .map(|&id| &self.symbols[id])
-                .filter(|s| s.name.starts_with(prefix))
+                .filter(|s| s.selection.start < at && s.name.starts_with(prefix))
                 .for_each(&mut push);
+            // Functions and views, once there is something to match.
+            if !prefix.is_empty() {
+                self.functions
+                    .values()
+                    .map(|&id| &self.symbols[id])
+                    .filter(|s| s.name.starts_with(prefix))
+                    .for_each(&mut push);
+            }
         } else {
             let mut parts = names.split('.');
             let root = parts.next()?;
@@ -324,6 +347,47 @@ impl Analysis<'_> {
             found.into_iter().for_each(&mut push);
         }
         items.truncate(256);
+        Some(json!({"items":items,"range":self.range(&(start..at)),"incomplete":false}))
+    }
+
+    /// The tag names after `<k:`, and the closing tag of the open block after
+    /// `</`.
+    fn tag_complete(&self, before: &str, at: usize) -> Option<Value> {
+        let typed = before.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let mut prefix = &before[typed.len()..];
+        let mut labels: Vec<String> = vec![];
+        if typed.ends_with("<k:") {
+            let tags = ["if", "else", "for", "match", "case", "let", "layout", "raw"];
+            labels.extend(tags.map(str::to_owned));
+        } else {
+            let lead = before.rfind("</")?;
+            prefix = &before[lead + 2..];
+            if !"k:".starts_with(prefix) && !prefix.starts_with("k:") {
+                return None;
+            }
+            let mut open = vec![];
+            for (i, _) in before[..lead].match_indices('k') {
+                let block = ["if", "for", "match"].into_iter().find(|name| {
+                    before[i..]
+                        .strip_prefix("k:")
+                        .is_some_and(|t| t.starts_with(name))
+                });
+                match (&before[..i], block) {
+                    (head, Some(name)) if head.ends_with("</") => {
+                        open.pop_if(|last| *last == name);
+                    }
+                    (head, Some(name)) if head.ends_with('<') => open.push(name),
+                    _ => {}
+                }
+            }
+            labels.push(format!("k:{}>", open.last()?));
+        }
+        let items: Vec<_> = labels
+            .iter()
+            .filter(|label| label.starts_with(prefix))
+            .map(|label| rich_item(label, "keyword", label, ""))
+            .collect();
+        let start = at - prefix.len();
         Some(json!({"items":items,"range":self.range(&(start..at)),"incomplete":false}))
     }
 
@@ -582,6 +646,17 @@ impl Analysis<'_> {
     ) -> Option<Value> {
         if method == "textDocument/signatureHelp" {
             return Some(self.signature(at, docs));
+        }
+        // Both halves of a `<k:…></k:…>` pair.
+        if method == "textDocument/documentHighlight"
+            && let Some((open, close)) = self.pairs.iter().find(|(open, close)| {
+                [open, close]
+                    .iter()
+                    .any(|span| span.start <= at && at <= span.end)
+            })
+        {
+            let half = |span: &Span| json!({"range":self.range(span),"write":false});
+            return Some(json!([half(open), half(close)]));
         }
         let Some(u) = self.selected(at) else {
             if matches!(method, "textDocument/hover" | "kscript/docsAt")

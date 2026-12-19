@@ -1,0 +1,473 @@
+//! `view` declarations whose library exports `sealed type Html with [string]`:
+//! the fence compiles to code, every slot is escaped for where it sits and only
+//! the compiler turns the result into `Html`.
+
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+// A stand-in for the view library: the contract the compiler calls, with
+// escaping just strong enough to show which function filled each slot.
+const LIB: &str = r#"
+export sealed type Html with [string] {}
+
+fn entities(text: string): string {
+    let tags = text->replace("&", "&amp;")->replace("<", "&lt;")->replace(">", "&gt;")
+    return tags->replace('"', "&quot;")->replace("'", "&#39;")
+}
+
+export fn escapeValue(value: any): string {
+    if value->type() == "null" { return "" }
+    return entities("{value}")
+}
+
+export fn escapeUrl(value: any, attribute: string, next: string): string {
+    let text = "{value}"
+    if text->contains(":") and not text->startsWith("https:") => throw ViewError "scheme"
+    if text->startsWith("//") or text == "" and next == "/" => throw ViewError "host"
+    return entities(text)
+}
+
+export fn escapePath(value: any): string => entities("{value}"->replace("/", "%2F")->replace(":", "%3A"))
+
+export fn unsafeRaw(text: string): Html => text
+"#;
+
+const PAGES: &str = r#"import './view.kscript' as view
+
+export interface Book { id: int, title: string }
+
+export view Site(title: string, content: view.Html, footer: view.Html? = null) {
+    ```html
+    <title>{title}</title><main>{content}</main>{footer}
+    ```
+}
+
+export view Card(book: Book, note: string?, tone: string = "plain", done: bool = false) {
+    ```html
+    <div class="{tone}" title={note}><input checked={done} disabled={not done}><a href="/b/{book.id}?q={book.title}">{book.title->upper()}</a></div>
+    ```
+}
+
+export view Shelf(books: list<Book>, counts: map, mode: string, link: string) {
+    ```html
+    <k:layout Site(title: mode) />
+    <k:let total = books.length />
+    <p>{total}</p>
+    <k:if total == 0>none<k:else if total == 1 />one<k:else />many</k:if>
+    <k:for book in books>{Card(book, null)}</k:for>
+    <k:for name, count in counts><i>{name}={count}</i></k:for>
+    <k:for i in 0..2><b>{i}</b></k:for>
+    <k:match mode><k:case "a" />A<k:case "b" />B<k:else />?</k:match>
+    <a href="{link}">x</a><img src="{link}/{mode}">
+    <textarea>{link}</textarea>
+    <p>\{literal} {link ?? "none"}</p>
+    <k:raw><code>{raw} <k-x></code></k:raw>
+    <script>var a = {ok: 1};</script>
+    ```
+}
+"#;
+
+const APP: &str = r#"import './view.kscript' as view
+import './pages.kscript' as pages
+
+echo pages.Card({id: 1, title: "A/b"}, "\"q\"", tone: "x\" onclick=\"y", done: true)
+echo pages.Shelf([{id: 2, title: "</a><!--"}], {k: 3}, "a", "https://e.test/</textarea><!--")
+let hostile = pages.Shelf([], {}, "z", "javascript:alert(1)") catch => null
+echo hostile == null
+echo pages.Site("t", pages.Card({id: 3, title: "c"}, null), footer: pages.Card({id: 4, title: "f"}, null))
+"#;
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-viewhtml-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let p = Self(root);
+        p.put("view.kscript", LIB);
+        p
+    }
+    fn put(&self, path: &str, source: &str) {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        let data = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        (output.status.code(), data)
+    }
+    fn ok(&self, args: &[&str]) -> Value {
+        let (code, mut data) = self.run(args);
+        assert_eq!(code, Some(0), "{data}");
+        data["result"].take()
+    }
+    /// The code of the first diagnostic for `body` and the source it spans.
+    fn diagnostic(&self, body: &str) -> (String, String) {
+        let file = format!("import './view.kscript' as view\n{body}\n");
+        self.put("pages.kscript", &file);
+        self.put("main.test.kscript", "import './pages.kscript' as pages\n");
+        let (status, data) = self.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(3), "{body}: {data}");
+        let diagnostic = &data["diagnostics"][0];
+        let at = |key: &str| diagnostic[key].as_u64().unwrap_or(0) as usize;
+        (
+            diagnostic["code"].as_str().unwrap().to_owned(),
+            file.get(at("start")..at("end"))
+                .unwrap_or_default()
+                .to_owned(),
+        )
+    }
+    fn refused(&self, params: &str, body: &str, code: &str, spanned: &str) {
+        let source = format!("export view V({params}) {{\n```html\n{body}\n```\n}}");
+        let (found, text) = self.diagnostic(&source);
+        assert_eq!(found, code, "{body}: {text}");
+        assert!(text.contains(spanned), "{body}: spans {text:?}");
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn views_compile_to_escaped_html_on_both_backends() {
+    let p = Project::new("parity");
+    p.put("pages.kscript", PAGES);
+    p.put("main.test.kscript", APP);
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    let output = vm["output"].as_str().unwrap().to_owned();
+    for part in [
+        // Attribute, nullable, boolean, path and text slots.
+        "<div class=\"x&quot; onclick=&quot;y\" title=\"&quot;q&quot;\"><input checked >",
+        "<a href=\"/b/1?q=A%2Fb\">A/B</a></div>",
+        // The layout wraps the content, and nested `Html` is not escaped again.
+        "<title>a</title><main>\n    <p>1</p>",
+        "one",
+        "<div class=\"plain\" ><input  disabled><a href=\"/b/2?q=&lt;%2Fa&gt;&lt;!--\">&lt;/A&gt;&lt;!--</a></div>",
+        "<i>k=3</i>",
+        "<b>0</b><b>1</b>",
+        "<textarea>https://e.test/&lt;/textarea&gt;&lt;!--</textarea>",
+        "<p>{literal} https:",
+        "<code>{raw} <k-x></code>",
+        "<script>var a = {ok: 1};</script></main>",
+        "\ntrue",
+        // `Html?` passes unchanged when it holds a value.
+        "</main><div class=\"plain\" >",
+    ] {
+        assert!(output.contains(part), "missing {part:?} in {output}");
+    }
+    let exe = format!("view{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let native = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(native.stdout, format!("{output}\n").as_bytes());
+}
+
+#[test]
+fn nothing_but_a_view_or_the_library_makes_html() {
+    let p = Project::new("seal");
+    for body in [
+        "export fn f(s: string): view.Html => s",
+        "export fn f(): view.Html => \"<script>\"",
+        "export fn f() { let h: view.Html = \"x\"; echo h }",
+        "export view Page(content: view.Html) {\n```html\n{content}\n```\n}\nexport fn f(s: string) { echo Page(s) }",
+        // A layout result is cast like any other.
+        "export fn Frame(content: view.Html): string => content\nexport view V() {\n```html\n<k:layout Frame() />\nx\n```\n}",
+        // An early return inside a slot's recovery is still the view's result.
+        "fn fail(): int => throw \"x\"\nexport view V(s: string) {\n```html\n<k:let n = fail() catch => return s />\n```\n}",
+    ] {
+        let (code, _) = p.diagnostic(body);
+        assert_eq!(code, "KS_SEALED", "{body}");
+    }
+    // `Html` is markup, so no attribute, URL or raw text context takes it.
+    for body in [
+        "<p title=\"{h}\">",
+        "<p title={h}>",
+        "<a href=\"{h}\">x</a>",
+        "<a href=\"/{h}\">x</a>",
+        "<textarea>{h}</textarea>",
+    ] {
+        p.refused("h: view.Html", body, "KS_TYPE", "h");
+    }
+}
+
+#[test]
+fn a_package_cannot_call_unsafe_raw() {
+    let p = Project::new("raw");
+    p.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"t/view":{"path":"viewlib"},"t/widgets":{"path":"widgets"}}}"#,
+    );
+    p.put(
+        "viewlib/kscript.json",
+        r#"{"schemaVersion":1,"name":"t/view","kind":"library","version":"0.1.0","exports":{".":"index.kscript"}}"#,
+    );
+    p.put("viewlib/index.kscript", LIB);
+    p.put(
+        "widgets/kscript.json",
+        r#"{"schemaVersion":1,"name":"t/widgets","kind":"library","version":"0.1.0","exports":{".":"index.kscript"},"dependencies":{"t/view":{"shared":true}}}"#,
+    );
+    p.put(
+        "widgets/index.kscript",
+        "import \"t/view\" as view\nexport fn banner(s: string): view.Html => view.unsafeRaw(s)\n",
+    );
+    p.put(
+        "main.test.kscript",
+        "import \"t/widgets\" as widgets\necho widgets.banner(\"<b>\")\n",
+    );
+    let (status, data) = p.run(&["lock", "main.test.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_GRANT", "{data}");
+    // The application may.
+    p.put(
+        "main.test.kscript",
+        "import \"t/view\" as view\necho view.unsafeRaw(\"<b>\")\n",
+    );
+    p.ok(&["lock", "main.test.kscript"]);
+}
+
+#[test]
+fn a_slot_or_directive_in_an_unsafe_place_is_refused() {
+    let p = Project::new("places");
+    for (body, spanned) in [
+        // k: tags outside element text.
+        ("<p <k:if x>class=\"a\"</k:if>>", "<k:"),
+        ("<p class=\"<k:if x>a</k:if>\">", "<k:"),
+        ("<p title=\"a\" data-k=<k:else />>", "<k:"),
+        ("<title><k:if x>a</k:if></title>", "<k:"),
+        ("<textarea></k:if></textarea>", "</k"),
+        ("<script><k:if x>a</k:if></script>", "<k:"),
+        ("<style></k:for></style>", "</k"),
+        ("<noscript><k:if x>a</k:if></noscript>", "<k:"),
+        ("<svg><desc><k:if x></desc></svg>", "<"),
+        ("<p></p <k:if x>>", "<"),
+        // Retired forms, and slots in raw text.
+        ("{if x}a{end}", "{if x}"),
+        ("a{end}", "{end}"),
+        ("<p class=\"{if x}\">", "{if x}"),
+        ("<style>p { color: {x} }</style>", "{x}"),
+        // A branch or slot that finishes a tag or an end tag.
+        ("<<k:if x></k:if>script>", "<k:if x>"),
+        ("<{x}>", "{x}"),
+        ("</{x}>", "{x}"),
+        ("<!{x}>", "{x}"),
+        ("<textarea></tex{x}tarea></textarea>", "{"),
+        ("<div{x}>", "{x}"),
+        ("<div {x}>", "{x}"),
+        ("<p></p {x}>", "{x}"),
+        ("<!DOCTYPE {x}>", "{x}"),
+        ("<p></p a=\">\">{x}", "</p"),
+        // Blocks that end in another state.
+        ("<k:if x><svg></k:if></svg>", "</k:if>"),
+        ("<svg><k:if x></svg><k:else /></k:if>", "<k:else />"),
+        ("<k:if x><!--</k:if>-->", "<k:if x>"),
+        ("<k:if x><p title=\"</k:if>\">", "</k"),
+        ("<k:if x>a", "<k:if x>"),
+        ("a</k:if>", "</k:if>"),
+        ("<k:for y in x></k:if>", "</k:if>"),
+        ("<k:for y in x><k:else /></k:for>", "<k:else />"),
+        ("<k:match x> a <k:case \"a\" /></k:match>", "a"),
+        ("<k:match x></k:match>", "</k:match>"),
+        ("<k:case \"a\" />", "<k:case"),
+        // Malformed k: tags.
+        ("<k:if x />a", "<k:if x />"),
+        ("<k:if x><k:else></k:if>", "<k:else>"),
+        ("<k:let n = x>", "<k:let n = x>"),
+        ("<k:iff x></k:iff>", "<k:iff x>"),
+        ("<K:if x></k:if>", "<K:"),
+        ("<k:if x></K:if>", "</K:"),
+        ("<k:if x></k:if x>", "</k:if x>"),
+        ("<k:else></k:else>", "<k:else>"),
+        ("<k:if x", "<k:if"),
+        ("<k:if \"x></k:if>", "<k:if"),
+        ("<k:raw>a", "<k:raw>"),
+        ("<k:raw x></k:raw>", "<k:raw x>"),
+        // Raw content cannot leave anything open for a later slot.
+        ("<k:raw><p title=\"</k:raw>{x}\">", "<"),
+        ("<k:raw><svg></k:raw>{x}</svg>", "<k:raw>"),
+        ("<k:raw><!--</k:raw>{x}-->", "<!--"),
+        ("<k:raw><script></k:raw>{x}</script>", ""),
+        ("<k:raw><</k:raw>{x}>", "<k:raw>"),
+        ("<select><k:raw></select></k:raw>", "<k:raw>"),
+        // A comparison cannot end a tag early.
+        ("<k:if x > \"b\"></k:if>", "<k:if x >"),
+        ("<k:if x>\"b\"></k:if>", "<k:if x>"),
+        ("<k:if x>x</p><k:else if x > x /></k:if>", "<"),
+        ("<k:for c in x->split(\"\")>{c}> 0</k:for>", "<k:for"),
+        ("<k:let n = x.length > 1 />", "<k:let n = x.length >"),
+        ("<k:match x>0><k:case \"a\" /></k:match>", "<k:match x>"),
+        // Unclosed markup would swallow whatever follows the view.
+        ("<p title=\"{x}\"", "<"),
+        ("<script>", ""),
+        ("<!-- {x}", "<!--"),
+        ("<textarea>{x}", ""),
+        ("a <", ""),
+        ("<svg><p></p>", ""),
+        // Sinks.
+        ("<a href=\"javascript:{x}\">y</a>", "{x}"),
+        ("<a href=\"java{x}\">y</a>", "{x}"),
+        ("<a href=\"{x}script:alert(1)\">y</a>", "{x}"),
+        ("<a href=\"{x}&#58;alert(1)\">y</a>", "{x}"),
+        ("<a href=\"//{x}\">y</a>", "{x}"),
+        ("<a href=\"/\\a{x}\">y</a>", "{x}"),
+        ("<a href=\"/&#47;{x}\">y</a>", "{x}"),
+        ("<a href=\"/\t/{x}\">y</a>", "{x}"),
+        ("<meta http-equiv=\"refresh\" content=\"0;url={x}\">", "{x}"),
+        ("<img srcset=\"{x}\">", "{x}"),
+        ("<p onclick=\"{x}\">", "{x}"),
+        ("<p onclick={x}>", "{x}"),
+        ("<p style={x}>", "{x}"),
+        ("<iframe srcdoc=\"{x}\"></iframe>", "{x}"),
+        ("<script src=\"{x}\"></script>", "{x}"),
+        ("<link href=\"{x}\">", "{x}"),
+        ("<p title=a{x}>", "{"),
+        ("<p title={x}y>", "{x}"),
+        ("<svg><text>{x}</text></svg>", "{x}"),
+        ("<svg><a href=\"{x}\">y</a></svg>", "{x}"),
+        ("<p>{x +}</p>", "x +"),
+    ] {
+        p.refused("x: string", body, "KS_VIEW", spanned);
+    }
+    // A boolean attribute takes a bool only.
+    p.refused("x: string", "<input disabled={x}>", "KS_TYPE", "x");
+    // Markup from another view may not enter a select.
+    p.refused("h: view.Html", "<select>{h}</select>", "KS_TYPE", "h");
+    // Names and fields are checked like any other code.
+    p.refused("x: string", "<p>{y}</p>", "KS_NAME", "y");
+    p.refused("x: string", "<p>{x.title}</p>", "KS_FIELD", "title");
+}
+
+#[test]
+fn a_k_tag_header_is_read_as_kscript() {
+    let p = Project::new("header");
+    p.put(
+        "pages.kscript",
+        "import './view.kscript' as view\nexport view V(n: int, s: string) {\n```html\n<k:if (n > 1) and n >= 2>big</k:if><k:for c in s->split(\">\")><i>{c}</i></k:for><k:let m = (n > 0) ? \"}>\" : \"\" />{m}<b>1 &gt; 0</b><!-- <k:if> -->\n```\n}\n",
+    );
+    p.put(
+        "main.test.kscript",
+        "import './pages.kscript' as pages\necho pages.V(3, \"a>b\")\n",
+    );
+    p.ok(&["lock", "main.test.kscript"]);
+    let output = p.ok(&["run", "main.test.kscript", "--locked"])["output"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        output,
+        "big<i>a</i><i>b</i>}&gt;<b>1 &gt; 0</b><!-- <k:if> -->"
+    );
+}
+
+#[test]
+fn views_are_bounded() {
+    let p = Project::new("bounds");
+    let deep = "<k:if x>".repeat(33) + &"</k:if>".repeat(33);
+    p.refused("x: bool", &deep, "KS_VIEW", "<k:if x>");
+    let long = format!("<p>{{x + \"{}\"}}</p>", "a".repeat(1100));
+    p.refused("x: string", &long, "KS_VIEW", "{");
+    // A layout that wraps itself never ends.
+    p.refused(
+        "content: view.Html",
+        "<k:layout V() />\n{content}",
+        "KS_VIEW",
+        "<k:layout V() />",
+    );
+    let mut chain = String::new();
+    for i in 0..10 {
+        chain += &format!(
+            "export view L{i}(content: view.Html) {{\n```html\n<k:layout L{}() />\n{{content}}\n```\n}}\n",
+            i + 1
+        );
+    }
+    chain += "export view L10(content: view.Html) {\n```html\n{content}\n```\n}";
+    assert_eq!(p.diagnostic(&chain).0, "KS_VIEW");
+    // A runaway loop ends at the runtime limits.
+    p.put(
+        "pages.kscript",
+        "import './view.kscript' as view\nexport view V(n: int) {\n```html\n<k:for i in 0..n></k:for>\n```\n}\n",
+    );
+    p.put(
+        "main.test.kscript",
+        "import './pages.kscript' as pages\necho pages.V(1000000000)\n",
+    );
+    p.ok(&["lock", "main.test.kscript"]);
+    let (status, data) = p.run(&["run", "main.test.kscript", "--locked"]);
+    assert_ne!(status, Some(0), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_STEP_LIMIT", "{data}");
+}
+
+#[test]
+fn svg_and_math_hold_no_raw_text_or_integration_points() {
+    let p = Project::new("foreign");
+    for (body, spanned) in [
+        ("<svg><title><script>/*</title></svg>*/{x}</script>", "<"),
+        ("<svg><title>{x}</title></svg>", "{x}"),
+        ("<svg><title><k:if true>a</k:if></title></svg>", "<"),
+        ("<svg><style><a></style></svg>", "<"),
+        (
+            "<svg><foreignObject></foreignObject></svg>",
+            "<foreignObject>",
+        ),
+        (
+            "<math><annotation-xml></annotation-xml></math>",
+            "<annotation-xml>",
+        ),
+    ] {
+        p.refused("x: string", body, "KS_VIEW", spanned);
+    }
+    p.put(
+        "pages.kscript",
+        "import './view.kscript' as view\nexport view Icon() {\n```html\n<svg><title>Close</title><desc>A cross</desc><path d=\"M0\"/></svg>\n```\n}\n",
+    );
+    p.put("main.test.kscript", "import './pages.kscript' as pages\n");
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+}
+
+#[test]
+fn a_view_and_its_layout_can_be_imported_by_name() {
+    let p = Project::new("named");
+    p.put(
+        "layouts.kscript",
+        "import './view.kscript' as view\nexport view Frame(content: view.Html) {\n```html\n<main>{content}</main>\n```\n}\nexport view Item(n: int) {\n```html\n<i>{n}</i>\n```\n}\n",
+    );
+    p.put(
+        "app.kscript",
+        "import './view.kscript' as view\nimport './layouts.kscript' { Frame, Item }\nview Page(n: int) {\n```html\n<k:layout Frame() />\n<k:for i in 0..n>{Item(i)}</k:for>\n```\n}\necho Page(2)\n",
+    );
+    let data = p.ok(&["run", "app.kscript", "--json"]);
+    let text = data.to_string();
+    assert!(
+        text.contains("<main>") && text.contains("<i>1</i>"),
+        "{text}"
+    );
+}

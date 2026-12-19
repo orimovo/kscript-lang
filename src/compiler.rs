@@ -19,6 +19,7 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 mod index;
 mod iteration;
+mod markup;
 mod queries;
 mod scoped;
 use exceptions::Exit;
@@ -3055,6 +3056,7 @@ impl Compiler<'_, '_> {
             E::Call(target, args) => return self.call(target, args),
             E::Scope(alias, args, children) => return self.scoped_call(alias, args, children),
             E::Fn(_) => return Ok(self.function_expression(e)?.unwrap_or_default()),
+            E::Markup(kind, alias, value) => return self.markup(kind, alias, value),
             _ => unreachable!(),
         };
         Ok(kind.into())
@@ -3072,6 +3074,21 @@ impl Compiler<'_, '_> {
         self.cx.check_grants(self.module, owner, at)?;
         if owner != self.module && !f.export {
             return Err(err("KS_PRIVATE", at, "Function is private to its module"));
+        }
+        // Unescaped markup is for application code. A package gets `Html`
+        // from views and the library's escaping helpers only.
+        if owner != self.module
+            && f.name == "unsafeRaw"
+            && !self.cx.modules[self.module].is_local()
+            && self.cx.type_ids[owner]
+                .get("Html")
+                .is_some_and(|&t| self.cx.declarations[t].sealed)
+        {
+            return Err(err(
+                "KS_GRANT",
+                at,
+                "Only application code may call unsafeRaw",
+            ));
         }
         Ok(())
     }
