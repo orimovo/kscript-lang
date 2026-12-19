@@ -1,0 +1,17 @@
+// One list says what the file shares. `product` stays private.
+export {
+    area,
+    Size,
+    stylesheet,
+}
+
+interface Size { width: int, height: int }
+
+fn area(size: Size): int => product(size.width, size.height)
+
+fn product(a: int, b: int): int => a * b
+
+// The fence gives the result type.
+fn stylesheet() => ```css
+.shape { display: grid; }
+```

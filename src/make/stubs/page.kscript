@@ -1,4 +1,4 @@
-export fn render(): string {
+export fn render() {
     return ```html
 <!doctype html>
 <html lang="en">

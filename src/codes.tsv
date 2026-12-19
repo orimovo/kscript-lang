@@ -145,6 +145,7 @@ KS_REFINEMENT	Value violates a refinement constraint	A refined type only accepts
 KS_RENAMED	Renamed setting or block	This syntax was renamed and the older spelling is no longer accepted.	Replace the old spelling with the one shown in the fix field (for example list<T> instead of T[]).
 KS_RESOURCE_LIMIT	Resource limit exceeded	Execution and value validation are capped on steps, depth and size.	Reduce the input size or nesting, or stop unbounded recursion and loops.
 KS_RETURN	Function ended without returning a value	A function with a return type must return a value on every path.	Add a return statement for every path through the function.
+KS_RETURN_TYPE	Redundant result type on a fence function	A function whose body returns an html, css or javascript fence gets its result type from the fence.	Remove the declared result type.
 KS_ROUTE_NAME	Route name needs literal arguments	A named route nested in groups needs literal arguments in every enclosing group so its path can be built.	Use literal path arguments in the named route and its groups.
 KS_ROUTE_PARAM	Route has no matching path segment	A guarded route parameter must match a :name segment in the route path.	Add the :name segment to the path, or rename the parameter to match it.
 KS_SCOPE	Import or function declared in a nested scope	Imports and functions must be declared at the top level of a module.	Move the import or function to the top level of the file.

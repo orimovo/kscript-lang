@@ -542,6 +542,38 @@ mod protocol {
     }
 
     #[test]
+    fn export_lists_and_returned_views_share_the_symbol_model() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:lists";
+        let text = "import 'view.kscript' as view\nexport { page }\nfn page(title: string) => ```html\n<p>{title}</p>\n```\nfn other(): int => 1\nexport { o }";
+        c.open(uri, text);
+        // The listed name and the slot lead to their declarations.
+        let listed = c.request("textDocument/definition", point(uri, 1, 10));
+        assert_eq!(
+            listed["range"]["start"],
+            json!({"line":2,"character":3}),
+            "{listed}"
+        );
+        let slot = c.request("textDocument/definition", point(uri, 3, 5));
+        assert_eq!(
+            slot["range"]["start"],
+            json!({"line":2,"character":8}),
+            "{slot}"
+        );
+        let found = c.request("textDocument/completion", point(uri, 6, 10));
+        let labels: Vec<&str> = found["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["other"]);
+        c.finish();
+    }
+
+    #[test]
     fn lexical_rename_disallows_capture_and_tracks_interpolation_and_named_parameters() {
         let Some(mut c) = Client::editor() else {
             return;
