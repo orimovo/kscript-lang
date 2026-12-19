@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**19 December · plan step 01, record baseline (tests and docs only).** [Baseline and inventory](plans/plan-release.md#record-baseline-step-01). No catalogue package composes records or declares a field default. Check: `cargo test --locked --test records baseline_`.
+
 **19 December · approved features added to the plan (design only).** [Plan index](plans/plan-index.md#approved-features-folded-into-this-plan) now covers field visibility, derived types, JSON mappings, typed route literals, guards, add-ons and models. No behaviour changed. Check with `python3 -B tools/check.py`.
 
 **19 December · implementation plan through 1.0 (design only).** The [sequence](plans/plan-index.md) links the proposed grammar and migration, tooling, application, web, runtime, acceptance and release work. No new feature is enabled. Start with the two [record cases](SCRATCHPAD.md). Check the guide links and chapter registration with `python3 -B tools/check.py`. Compiler and package gates remain future work.

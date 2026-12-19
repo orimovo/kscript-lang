@@ -416,3 +416,91 @@ export interface Authable {
     let expected = "4\n10";
     assert_eq!(script.invoke("run", &[], 0)["output"], expected);
 }
+
+// Step 01 baseline (plan-index): what constructors, projection, callbacks and
+// dispatch do before the record changes. A later step that changes one of
+// these changes its assertion here.
+#[test]
+fn baseline_constructor_defaults_and_labels() {
+    parity(
+        r#"
+interface Price { rate: float = 1.5, count: int = 2 }
+echo Price().rate
+echo Price(count: 3).count
+"#,
+        "1.5\n3",
+    );
+    fails(
+        "interface S { title: string }\necho S(title: 'x', nope: 1).title",
+        "KS_LABEL",
+    );
+    // A composed float default is dropped, so the argument becomes required.
+    fails(
+        r#"
+interface Price { rate: float = 1.5 }
+interface Item with [Price] { name: string }
+echo Item(name: "a").rate
+"#,
+        "KS_MISSING",
+    );
+    // A constructor default never fills a field of a source literal.
+    fails(
+        "interface S { closed: bool = false }\nlet s: S = {}\necho s.closed",
+        "KS_FIELD",
+    );
+}
+
+#[test]
+fn baseline_projection_drops_undeclared_keys() {
+    parity(
+        r#"
+interface S { title: string }
+interface Wide { title: string, secret: string }
+let wide: Wide = {title: "w", secret: "s"}
+let narrow: S = wide
+let dynamic: S = '{"title":"j","extra":1}'->parseJson()
+let typo: S = {title: "t", titel: "u"}
+let listed: list<S> = [{title: "l", titel: "u"}]
+let c = true
+let either: S = c ? {title: "c", titel: "u"} : {title: "d"}
+echo narrow->toJson()
+echo dynamic->toJson()
+echo typo->toJson()
+echo listed->toJson()
+echo either->toJson()
+"#,
+        r#"{"title":"w"}
+{"title":"j"}
+{"title":"t"}
+[{"title":"l"}]
+{"title":"c"}"#,
+    );
+}
+
+#[test]
+fn baseline_callbacks_are_untyped() {
+    // Neither the parameters nor the result of a `function` value is checked.
+    parity(
+        "fn keep(f: function): any => f(1)\necho keep(fn(a: int) => 's')",
+        "s",
+    );
+    let arity = Script::new("fn keep(f: function): any => f(1, 2)\necho keep(fn(a: int) => a)");
+    arity.invoke("check", &[], 0);
+    assert_eq!(arity.invoke("run", &[], 3)["code"], "KS_ARGUMENT");
+}
+
+#[test]
+fn baseline_methods_dispatch_on_the_declared_type() {
+    // Records with the same fields substitute for each other, and the method
+    // comes from the type the value is held as, not the one that built it.
+    parity(
+        r#"
+interface A { n: int = 1, fn name(): string => "a{this.n}" }
+interface B { n: int = 2, fn name(): string => "b{this.n}" }
+fn take(a: A): string => a->name()
+echo take(B())
+echo B()->name()
+"#,
+        "a2\nb2",
+    );
+}
