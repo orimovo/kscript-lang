@@ -98,6 +98,20 @@ impl Compiler<'_, '_> {
         }
         self.finish_exit(Exit::Return)
     }
+    // Turn the check just emitted into one that raises a catchable failure.
+    fn catchable(&mut self, expected: &str) {
+        // A list of a declared type is checked through its own synthetic
+        // rule, so name that rule.
+        let named = match self.body.ops.last() {
+            Some(Op::Refine(id, nullable, _)) => {
+                format!("#{id}{}", if *nullable { "?" } else { "" })
+            }
+            Some(Op::Cast(_)) => expected.to_owned(),
+            _ => return,
+        };
+        let k = self.key(&named);
+        *self.body.ops.last_mut().unwrap() = Op::Boundary(k);
+    }
     // A boundary inside the guard checks the input against the declared type
     // and raises a catchable `Type` failure. The fallback is checked outside
     // the guard, so a fallback of the wrong type stays fatal. `statement`
@@ -120,21 +134,16 @@ impl Compiler<'_, '_> {
                 } else {
                     self.expr_for(input, expected)?
                 };
+                // A library `Self` result was checked inside the input
+                // expression. That check belongs to this boundary too.
+                let last = self.body.ops.len().checked_sub(1);
+                if self.self_check.is_some() && self.self_check == last {
+                    self.catchable(expected);
+                }
                 let before = self.body.ops.len();
                 self.cast(&actual, expected, Some(input))?;
-                if self.body.ops.len() > before
-                    && matches!(self.body.ops.last(), Some(Op::Refine(..) | Op::Cast(_)))
-                {
-                    // A list of a declared type is checked through its own
-                    // synthetic rule, so name that rule.
-                    let named = match self.body.ops.last() {
-                        Some(Op::Refine(id, nullable, _)) => {
-                            format!("#{id}{}", if *nullable { "?" } else { "" })
-                        }
-                        _ => expected.to_owned(),
-                    };
-                    let k = self.key(&named);
-                    *self.body.ops.last_mut().unwrap() = Op::Boundary(k);
+                if self.body.ops.len() > before {
+                    self.catchable(expected);
                 }
                 expected.to_owned()
             }

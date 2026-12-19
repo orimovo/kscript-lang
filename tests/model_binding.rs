@@ -198,6 +198,45 @@ assert(js(Note->bind("5")) == 'null')
 }
 
 #[test]
+fn a_bad_library_self_result_is_catchable_at_a_typed_boundary() {
+    let p = Project::new("self-catch");
+    p.put(
+        "main.test.kscript",
+        r#"import './orm.kscript' as model
+model Note(table: "notes") {
+    id: int,
+    owner: string
+}
+let n: Note = Note->bind("66") catch Type => {id: 0, owner: "fallback"}
+assert(n.owner == 'fallback')
+let m: Note? = Note->bind("66") catch Type => null
+assert(m == null)
+let absent: Note = Note->bind("5") catch Type => {id: 0, owner: "absent"}
+assert(absent.owner == 'absent')
+"#,
+    );
+    p.ok(&["run", "main.test.kscript"]);
+    let exe = format!("caught{}", std::env::consts::EXE_SUFFIX);
+    p.ok(&["build", "main.test.kscript", "--out", &exe]);
+    let output = Command::new(p.0.join(&exe)).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    // Without such a boundary it stays fatal.
+    p.put(
+        "main.test.kscript",
+        r#"import './orm.kscript' as model
+model Note(table: "notes") {
+    id: int,
+    owner: string
+}
+let n = Note->bind("66")
+"#,
+    );
+    let (status, data) = p.run(&["run", "main.test.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
+}
+
+#[test]
 fn a_malformed_bound_record_fails_closed() {
     let p = Project::new("shape");
     let source = APP.split("echo ").next().unwrap().to_owned()

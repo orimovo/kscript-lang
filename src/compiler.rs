@@ -1535,6 +1535,9 @@ struct Compiler<'a, 'b> {
     // call and the model a method result keeps (F8).
     model: Option<queries::Model>,
     receiver_model: Option<queries::Model>,
+    // Where the latest library `Self` result was checked, so a boundary around
+    // that call can make the check catchable.
+    self_check: Option<usize>,
     result_model: Option<queries::Model>,
     // Nested scopes use the live prefix of a frame. The locals budget
     // limits this peak, so slots of ended blocks are reused.
@@ -1563,6 +1566,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             scopes: vec![HashMap::new()],
             model: None,
             receiver_model: None,
+            self_check: None,
             result_model: None,
             live: 0,
             body: Body {
@@ -3529,6 +3533,7 @@ impl Compiler<'_, '_> {
         if model.is_some() && declared.trim_end_matches('?') == "Self" {
             let checked = self.own_type(declared);
             self.cast(&checked, result, None)?;
+            self.self_check = Some(self.body.ops.len() - 1);
         }
         Ok(())
     }
