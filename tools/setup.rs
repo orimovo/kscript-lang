@@ -248,7 +248,9 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
             {
                 // Say so before waiting: stopping mid-swap leaves a manual restore.
                 if delay == Duration::from_millis(10) {
-                    eprintln!(
+                    // eprintln would panic on a closed stderr and skip the rollback.
+                    let _ = writeln!(
+                        io::stderr(),
                         "Waiting for another process to release {}. Do not stop setup.",
                         from.display()
                     );
