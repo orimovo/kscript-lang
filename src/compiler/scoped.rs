@@ -723,7 +723,7 @@ impl Compiler<'_, '_> {
             scopes: vec![HashMap::new(), HashMap::new()],
             model: None,
             receiver_model: None,
-            self_check: None,
+            self_checks: vec![],
             result_model: None,
             live: 0,
             body: Body {
@@ -2288,6 +2288,7 @@ impl Compiler<'_, '_> {
         if matches!(self.body.ops.last(), Some(Op::Refine(..))) {
             self.body.ops.pop();
             self.spans.pop();
+            self.self_checks.pop();
         }
         let key = self.key(record);
         let pc = self.emit(Op::Parse(key));

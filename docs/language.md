@@ -514,7 +514,7 @@ echo parsed->toJson()                             // {"name":"b"}
 | --- | --- |
 | Typed `let`, `var`, parameter, function or route result, `list<T>` item, nested field, map literal, library `Self` result | Extra keys dropped |
 | The source value | Unchanged: `user` still has `password` |
-| A library `Self` result that breaks the record | Fails in a script's own call. `catch Type` on a typed binding catches it. A bound route parameter rejects instead. A record with another library's sealed field cannot pass |
+| A library `Self` result that breaks the record | Fails in a script's own call. `catch Type` on a typed binding catches it when the call is written in the bound expression, not inside a function it calls. A bound route parameter rejects instead. A record with another library's sealed field cannot pass |
 | A library `Self[]` result | An untyped `list`: rows keep every key until bound as `list<T>` |
 | A narrowed value checked as the wider type again | `KS_FIELD`, since the field is gone |
 | Untyped `parseJson`, `map`, `any`, or the result of `set`, `merge` and `push` | Keeps every key until checked |

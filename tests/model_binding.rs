@@ -214,6 +214,19 @@ let m: Note? = Note->bind("66") catch Type => null
 assert(m == null)
 let absent: Note = Note->bind("5") catch Type => {id: 0, owner: "absent"}
 assert(absent.owner == 'absent')
+// Every check inside the bound expression belongs to the boundary.
+fn pick(first: bool): string {
+    let c: Note = first ? Note->bind("66") : Note->bind("7") catch Type => {id: 0, owner: "fallback"}
+    let d: Note = first ? Note->bind("7") : Note->bind("66") catch Type => {id: 0, owner: "fallback"}
+    return c.owner + " " + d.owner
+}
+assert(pick(true) == 'fallback ann')
+assert(pick(false) == 'ann fallback')
+let coalesced: Note = Note->bind("66") ?? {id: 0, owner: "none"} catch Type => {id: 0, owner: "fallback"}
+assert(coalesced.owner == 'fallback')
+fn owner(n: Note?): string => n?.owner ?? "-"
+let passed: string = owner(Note->bind("66")) catch Type => "fallback"
+assert(passed == 'fallback')
 "#,
     );
     p.ok(&["run", "main.test.kscript"]);
