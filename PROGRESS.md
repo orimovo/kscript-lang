@@ -4,6 +4,8 @@
 
 **19 December · composed defaults (unreleased, every profile).** A composing constructor keeps float, negative, constant, enum, money and duration defaults, resolved in the declaring module ([rules](docs/language.md#composition-with-with-a-b)). ⚠️ An argument that was wrongly required is now optional. ⚠️ Composed interfaces that disagree on a default are now `KS_DUPLICATE`. Check: `cargo test --locked --test records composed`. Not run on Linux or Windows locally.
 
+**19 December · docs code colouring with the newer editor grammar (unreleased).** `catalog/328.1` uses `\G` and includes `text.html.basic`, and either one left every block uncoloured. The highlighter now supports the anchor and skips other languages' grammars. Check: `cargo test --locked --features host,debug,ide --bin kscript highlight`, then `--test docs_drift` against that catalogue.
+
 **19 December · `rust-toolchain.toml` lists the musl target (CI, unreleased).** runner-warden reads this file and installs the toolchain once into its per-repo cache before Linux jobs start (orimovo/runner-warden branch `feat/repo-rust-toolchain`). Listing the target keeps parallel shards from each running `rustup target add` into that shared cache. Measured with rustup 1.29.3 on macOS: 3 parallel first-use installs into one empty `RUSTUP_HOME` failed 2 of 3; after one serial install, 4 of 4 parallel jobs passed. ⚠️ Local `cargo` now also installs the musl std (small). Not yet run on home-ci.
 
 **19 December · plan step 01, record baseline (tests and docs only).** [Baseline and inventory](plans/plan-release.md#record-baseline-step-01). No catalogue package composes records or declares a field default. Check: `cargo test --locked --test records baseline_`.
