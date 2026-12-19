@@ -232,14 +232,53 @@ fn verify(stage: &Path) -> Result<Option<String>> {
     Ok((!tag.is_empty()).then(|| tag.to_owned()))
 }
 
+/// Windows refuses to move a file, or a directory holding one, while another
+/// process has it open. Scanners do that briefly to a just-run executable, so
+/// wait for them. A lock that stays still fails the install.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let start = Instant::now();
+    let mut delay = Duration::from_millis(10);
+    loop {
+        match fs::rename(from, to) {
+            // Access denied and sharing violation.
+            Err(e)
+                if cfg!(windows)
+                    && matches!(e.raw_os_error(), Some(5 | 32))
+                    && start.elapsed() < Duration::from_secs(10) =>
+            {
+                // Say so before waiting: stopping mid-swap leaves a manual restore.
+                if delay == Duration::from_millis(10) {
+                    // eprintln would panic on a closed stderr and skip the rollback.
+                    let _ = writeln!(
+                        io::stderr(),
+                        "Waiting for another process to release {}. Do not stop setup.",
+                        from.display()
+                    );
+                }
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(Duration::from_millis(500));
+            }
+            result => return result,
+        }
+    }
+}
+
 fn replace(bin: &Path, stage: &Path) -> Result<()> {
     let previous = stage.with_file_name("previous");
     let upgrading = check_destination(bin)?;
     if upgrading {
-        fs::rename(bin, &previous)?;
+        rename(bin, &previous).map_err(|e| format!("Cannot move aside {} ({e})", bin.display()))?;
+        // The move can wait on a lock, and `previous` is deleted below, so
+        // check again what was actually moved.
+        if let Err(error) = check_destination(&previous) {
+            rename(&previous, bin).map_err(|e| {
+                format!("{error}. Restore {} to {} ({e}).", previous.display(), bin.display())
+            })?;
+            return Err(error);
+        }
     }
-    if let Err(error) = fs::rename(stage, bin) {
-        if upgrading && let Err(restore) = fs::rename(&previous, bin) {
+    if let Err(error) = rename(stage, bin) {
+        if upgrading && let Err(restore) = rename(&previous, bin) {
             return Err(format!(
                 "Upgrade failed ({error}). Rollback failed ({restore}). Restore {} to {}.",
                 previous.display(),
@@ -247,7 +286,7 @@ fn replace(bin: &Path, stage: &Path) -> Result<()> {
             )
             .into());
         }
-        return Err(error.into());
+        return Err(format!("Cannot install into {} ({error})", bin.display()).into());
     }
     if upgrading {
         fs::remove_dir_all(&previous).map_err(|e| {
@@ -266,7 +305,7 @@ fn replace_running(bin: &Path, stage: &Path) -> Result<()> {
     // the updater exits. Keep it outside both directories being swapped.
     let cli = bin.join(CLI);
     let running = stage.with_file_name("running.exe");
-    fs::rename(&cli, &running)?;
+    rename(&cli, &running).map_err(|e| format!("Cannot move aside {} ({e})", cli.display()))?;
     if let Err(error) = replace(bin, stage) {
         // If rollback failed too, keep the original image with the backup.
         let backup = stage.with_file_name("previous").join(CLI);
@@ -275,7 +314,7 @@ fn replace_running(bin: &Path, stage: &Path) -> Result<()> {
         } else {
             &backup
         };
-        fs::rename(&running, restore)
+        rename(&running, restore)
             .map_err(|e| format!("{error}. Restore {} manually ({e}).", running.display()))?;
         return Err(error);
     }
@@ -668,6 +707,80 @@ mod tests {
         assert!(replace(&bin, &work.0.join("missing")).is_err());
         assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
         assert_eq!(fs::read_to_string(bin.join(MARKER))?, "0.0.1\n");
+        assert!(!work.0.join("previous").exists());
+        Ok(())
+    }
+
+    /// An installed `bin` and a staged replacement for it.
+    #[cfg(windows)]
+    fn staged_upgrade(root: &Path) -> Result<(PathBuf, Work, PathBuf)> {
+        let bin = root.join("bin");
+        fs::create_dir(&bin)?;
+        fs::write(bin.join(MARKER), "0.0.1\n")?;
+        fs::write(bin.join(CLI), "old")?;
+        let work = Work::create(root)?;
+        let stage = work.0.join("bin");
+        fs::create_dir(&stage)?;
+        fs::write(stage.join(MARKER), format!("{VERSION}\n"))?;
+        fs::write(stage.join(CLI), "new")?;
+        Ok((bin, work, stage))
+    }
+
+    /// An open handle makes Windows refuse to move the directory holding it.
+    #[cfg(windows)]
+    fn hold(file: PathBuf, then: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
+        let held = fs::File::open(file).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            then();
+            drop(held);
+        })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn upgrade_waits_for_a_briefly_open_installed_or_staged_file() -> Result<()> {
+        for staged in [false, true] {
+            let root = Root::new();
+            let (bin, work, stage) = staged_upgrade(&root.0)?;
+            let dir = if staged { &stage } else { &bin };
+            let release = hold(dir.join(CLI), || {});
+            assert!(fs::rename(dir, root.0.join("moved")).is_err());
+            replace(&bin, &stage)?;
+            release.join().unwrap();
+            assert_eq!(fs::read_to_string(bin.join(CLI))?, "new");
+            assert!(!work.0.join("previous").exists());
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn file_added_while_waiting_is_never_deleted() -> Result<()> {
+        let root = Root::new();
+        let (bin, work, stage) = staged_upgrade(&root.0)?;
+        let added = bin.join("mytool.exe");
+        let release = hold(bin.join(CLI), {
+            let added = added.clone();
+            move || fs::write(added, "keep").unwrap()
+        });
+        assert!(replace(&bin, &stage).is_err());
+        release.join().unwrap();
+        assert_eq!(fs::read_to_string(added)?, "keep");
+        assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
+        assert!(!work.0.join("previous").exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_that_stays_fails_and_keeps_the_install() -> Result<()> {
+        let root = Root::new();
+        let (bin, work, stage) = staged_upgrade(&root.0)?;
+        let held = fs::File::open(bin.join(CLI))?;
+        assert!(replace(&bin, &stage).is_err());
+        drop(held);
+        assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
         assert!(!work.0.join("previous").exists());
         Ok(())
     }
