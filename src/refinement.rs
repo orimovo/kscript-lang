@@ -127,6 +127,7 @@ impl Rule {
                 return Err("KS_RESOURCE_LIMIT".into());
             }
             let mut copy = None;
+            let mut present = 0;
             for (key, kind) in &self.fields {
                 let Some(raw) = items.get(key) else {
                     // An absent optional field stays absent and reads as null.
@@ -135,6 +136,7 @@ impl Rule {
                     }
                     return Err("KS_FIELD".into());
                 };
+                present += 1;
                 if raw.ty() == kind.trim_end_matches('?')
                     || kind == "any"
                     || kind.ends_with('?') && matches!(raw, Val::Null)
@@ -148,6 +150,18 @@ impl Rule {
                     copy.get_or_insert_with(|| (**items).clone())
                         .insert(key.clone(), checked);
                 }
+            }
+            // A checked value holds only its declared fields, so nothing
+            // undeclared travels on into JSON, state or a response.
+            if items.len() > present {
+                let source = copy.as_ref().unwrap_or(items);
+                let declared = self
+                    .fields
+                    .keys()
+                    .filter_map(|key| source.get_key_value(key))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                copy = Some(declared);
             }
             if let Some(fields) = copy {
                 let mut checked = Shared::new(fields);

@@ -518,6 +518,32 @@ echo van->describe()
 echo literal->describe()
 ```
 
+### Declared fields only
+
+A value checked against an interface is a copy holding only its declared fields. Anything else is dropped, so `toJson`, `echo`, state and SQL never see it.
+
+```kscript
+interface Pub { name: string }
+interface User { name: string, password: string }
+let user: User = {name: 'ann', password: 'pw'}
+let shown: Pub = user
+echo shown->toJson()                              // {"name":"ann"}
+let parsed: Pub = '{"name":"b","admin":true}'->parseJson()
+echo parsed->toJson()                             // {"name":"b"}
+```
+
+| Case | Result |
+| --- | --- |
+| Typed `let`, `var`, parameter, function or route result, `list<T>` item, nested field, map literal, library `Self` result | Extra keys dropped |
+| The source value | Unchanged: `user` still has `password` |
+| A library `Self` result that breaks the record | Fails in a script's own call. `catch Type` on a typed binding catches it when the call is written in the bound expression, not inside a function it calls. A bound route parameter rejects instead. A record with another library's sealed field cannot pass |
+| A library `Self[]` result | An untyped `list`: rows keep every key until bound as `list<T>` |
+| A narrowed value checked as the wider type again | `KS_FIELD`, since the field is gone |
+| Untyped `parseJson`, `map`, `any`, or the result of `set`, `merge` and `push` | Keeps every key until checked |
+| Unknown keys in JSON | Dropped. Rejecting or keeping them is not offered yet |
+
+A missing or wrong declared field still fails. The [tests](../tests/declared_fields.rs) run on the VM and standalone.
+
 An exported record with methods or defaults also exports its constructor. A plain exported data shape exports only its type. Every `catch` level works in a record: a handler after the closing brace, a handler after a method, and `catch` on a function, block, expression, lambda or typed boundary.
 
 ### Composition with `with [A, B]`
@@ -1136,6 +1162,6 @@ fn status(request: http.Request): http.StatusCode {
 
 In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with a scalar literal value. It cannot capture any other binding from the top-level script body.
 
-A declared field must be present even when its value may be null, unless it is declared optional: `interface Reply { status: int, location?: string }`. A literal or input may omit an optional field, or give `null`. The checked value is left as it was, without the field, and `r.location` has type `string?` and reads `null` when absent (`r.location ?? "/"`). A given optional field keeps its declared type, which a failed check reports as `expected`. The interface description lists optional fields under `optional`. Only interface fields can be optional. Extra fields are preserved. Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
+A declared field must be present even when its value may be null, unless it is declared optional: `interface Reply { status: int, location?: string }`. A literal or input may omit an optional field, or give `null`. The checked value stays without the field, and `r.location` has type `string?` and reads `null` when absent (`r.location ?? "/"`). A given optional field keeps its declared type, which a failed check reports as `expected`. The interface description lists optional fields under `optional`. Only interface fields can be optional. A checked value holds [only its declared fields](#declared-fields-only). Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
 
 An exported function can declare a required first parameter such as `self: Setup` for arrow calls. A named receiver matches its defining declaration across aliases. A different package declaring its own `Setup` does not receive those methods. Built-in method conflicts still need an explicit qualified function call. Project completion follows the same visibility and graph lock rules. The [contract tests](../tests/contracts.rs) and [method tests](../tests/extensions.rs) exercise both backends.
