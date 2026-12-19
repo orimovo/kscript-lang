@@ -1635,7 +1635,7 @@ struct Compiler<'a, 'b> {
     facts: Facts,
     assigned: Vec<usize>,
     // Record literals already held to their type: module, span and rule.
-    checked: std::cell::RefCell<HashSet<(usize, Span, usize)>>,
+    checked: std::cell::RefCell<Vec<(usize, Span, usize)>>,
     expanding: usize,
     // Slots of each required named alternative. One of them holds a value.
     required: Vec<Vec<usize>>,

@@ -572,6 +572,14 @@ fn a_misspelt_literal_key_fails_at_the_key_with_a_suggestion() {
         assert_eq!(error["start"].as_u64().unwrap() as usize, at, "{literal}");
         assert_eq!(error["fix"], "active", "{literal}");
     }
+    // A changed letter and a swapped pair are near misses too.
+    for key in ["actove", "atcive"] {
+        let error = fails(
+            &format!("{typed}let u: User = {{name: 'Ann', {key}: false}}"),
+            "KS_FIELD",
+        );
+        assert_eq!(error["fix"], "active", "{key}");
+    }
     // Nothing close: no replacement is offered.
     let error = fails(
         "interface User { name: string }\nlet u: User = {name: 'Ann', zebra: 1}",

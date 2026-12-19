@@ -546,7 +546,7 @@ A missing or wrong declared field still fails. The [tests](../tests/declared_fie
 
 #### Literals are strict
 
-A map literal written where an interface is expected must use only its fields. An unknown key is `KS_FIELD` at the key, and a near miss carries a `fix` the editor applies.
+A map literal written where an interface is expected must use only its fields. An unknown key is `KS_FIELD` at the key, and a near miss (one letter added, dropped, changed or swapped with its neighbour) carries a `fix` the editor applies.
 
 ```text
 interface User { name: string, active?: bool }

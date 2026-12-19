@@ -46,29 +46,30 @@ impl Compiler<'_, '_> {
                 let seen = (self.module, span(e), id);
                 if rule.base != "map"
                     || items.len() > 10000
-                    || self.checked.borrow().contains(&seen)
+                    || self.checked.borrow().binary_search(&seen).is_ok()
                 {
                     return Ok(());
                 }
-                let written: HashSet<&str> = items.iter().map(|(k, _)| k.as_str()).collect();
+                // The key set `map` uses, so the production CLI carries one.
+                let written: HashSet<&String> = items.iter().map(|(k, _)| k).collect();
                 let fields = || rule.fields.keys().filter(|k| !k.starts_with('#'));
                 for ((key, value), &at) in items.iter().zip(keys) {
                     let Some(kind) = rule.fields.get(key).filter(|_| !key.starts_with('#')) else {
-                        let unused = fields().filter(|f| !written.contains(f.as_str()));
+                        let unused = fields().filter(|f| !written.contains(f));
                         return Err(unknown_field(at, key, unused));
                     };
                     self.strict_literal(value, kind)?;
                 }
-                match fields()
-                    .find(|f| !rule.optional.contains(*f) && !written.contains(f.as_str()))
-                {
+                match fields().find(|f| !rule.optional.contains(*f) && !written.contains(f)) {
                     Some(missing) => Err(err(
                         "KS_FIELD",
                         span(e),
                         &format!("Missing required field {missing}"),
                     )),
                     None => {
-                        self.checked.borrow_mut().insert(seen);
+                        let mut checked = self.checked.borrow_mut();
+                        let slot = checked.binary_search(&seen).unwrap_or_else(|slot| slot);
+                        checked.insert(slot, seen);
                         Ok(())
                     }
                 }
@@ -79,44 +80,32 @@ impl Compiler<'_, '_> {
 }
 
 fn unknown_field<'a>(at: Span, key: &str, fields: impl Iterator<Item = &'a String>) -> Value {
-    // Only a near miss earns a suggestion, and a long key is not compared.
-    let near = fields
-        .filter(|_| key.len() <= 64)
-        .filter(|field| field.len() <= 64)
-        .map(|field| (distance(key, field), field))
-        .filter(|&(d, field)| d <= 2 && d < field.chars().count())
-        .min_by_key(|&(d, _)| d);
     let mut message = "Unknown field".to_owned();
-    if key.len() <= 64 {
-        message = format!("Unknown field {key}");
+    if key.len() > 64 {
+        return err("KS_FIELD", at, &message);
+    }
+    message = message + " " + key;
+    // Only a near miss earns a suggestion.
+    let near = { fields }.find(|field| near_miss(key.as_bytes(), field.as_bytes()));
+    if let Some(field) = near {
+        message = message + ". Did you mean " + field + "?";
     }
     let mut error = err("KS_FIELD", at, &message);
-    if let Some((_, field)) = near {
-        error["message"] = json!(format!("{message}. Did you mean {field}?"));
+    if let Some(field) = near {
         error["fix"] = json!(field);
     }
     error
 }
 
-// Edits to turn one name into the other, counting a swapped pair as one.
-fn distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
-    for i in 0..=a.len() {
-        for j in 0..=b.len() {
-            rows[i][j] = if i == 0 || j == 0 {
-                i + j
-            } else {
-                let swap = usize::from(a[i - 1] != b[j - 1]);
-                let mut best = (rows[i - 1][j] + 1)
-                    .min(rows[i][j - 1] + 1)
-                    .min(rows[i - 1][j - 1] + swap);
-                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                    best = best.min(rows[i - 2][j - 2] + 1);
-                }
-                best
-            };
-        }
-    }
-    rows[a.len()][b.len()]
+// One letter added, dropped or changed, or a neighbouring pair swapped.
+fn near_miss(a: &[u8], b: &[u8]) -> bool {
+    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[start..], &b[start..]);
+    let same = a.iter().rev().zip(b.iter().rev());
+    let end = same.take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[..a.len() - end], &b[..b.len() - end]);
+    // Something must be shared, so one letter never suggests another.
+    start + end > 0
+        && (a.len() <= 1 && b.len() <= 1
+            || a.len() == 2 && b.len() == 2 && a[0] == b[1] && a[1] == b[0])
 }
