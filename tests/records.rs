@@ -575,3 +575,37 @@ fn an_invalid_composed_override_or_default_is_rejected() {
         "KS_DEFAULT",
     );
 }
+
+#[test]
+fn two_composed_interfaces_cannot_disagree_on_a_default() {
+    let error = fails(
+        "interface A { n: int = 1 }\ninterface B { n: int = 2 }\ninterface C with [A, B] { s: string }\necho C(s: 'x').n",
+        "KS_DUPLICATE",
+    );
+    assert_eq!(error["span"]["line"], 3, "{error}");
+    // Unused types are checked too.
+    fails(
+        "interface A { n: int = 1 }\ninterface B { n: int = 2 }\ninterface C with [A, B] { s: string }",
+        "KS_DUPLICATE",
+    );
+    parity(
+        r#"
+export const two: int = 2
+interface A { n: int = 2 }
+interface B { n: int = two }
+interface Same with [A, B] { s: string }
+interface Low { m: int = 1 }
+interface Mid with [Low] { m: int = 5 }
+interface Own with [A, Mid] { s: string }
+interface Before with [Low, Mid] { s: string }
+interface After with [Mid, Low] { s: string }
+interface Wins with [Low, Other] { m: int = 9 }
+interface Other { m: int = 3 }
+echo Same(s: "x").n
+echo Before(s: "x").m
+echo After(s: "x").m
+echo Wins().m
+"#,
+        "2\n5\n5\n9",
+    );
+}

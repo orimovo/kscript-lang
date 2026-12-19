@@ -550,7 +550,7 @@ An exported record with methods or defaults also exports its constructor. A plai
 
 `interface User with [Authable] { name: string }` composes the interfaces in the list, the same `with [...]` as `type X with [string]`. Each must be an exported interface in a direct import, or a local one. The composing type gets their fields, so a literal needs them (`KS_FIELD` when missing). It also gets their methods: `user->verify(pw)` calls the method declared by `Authable`. Everything is resolved while compiling, so no method appears at run time unless the declaration names its interface.
 
-The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. Defaults still fill constructor calls only, never a literal. When two composed interfaces give one field different defaults, the first named wins. Check: `cargo test --locked --test records composed`.
+The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. Defaults still fill constructor calls only, never a literal. When composed interfaces give one field different defaults it is `KS_DUPLICATE`, unless the type declares the field itself or one interface composes the other, whose default it then overrides. Check: `cargo test --locked --test records composed`.
 
 ```kscript
 interface Authable {
