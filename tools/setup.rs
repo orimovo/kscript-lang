@@ -232,14 +232,36 @@ fn verify(stage: &Path) -> Result<Option<String>> {
     Ok((!tag.is_empty()).then(|| tag.to_owned()))
 }
 
+/// Windows refuses to move a file, or a directory holding one, while another
+/// process has it open. Scanners do that briefly to a just-run executable, so
+/// wait for them. A lock that stays still fails the install.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let start = Instant::now();
+    let mut delay = Duration::from_millis(10);
+    loop {
+        match fs::rename(from, to) {
+            // Access denied and sharing violation.
+            Err(e)
+                if cfg!(windows)
+                    && matches!(e.raw_os_error(), Some(5 | 32))
+                    && start.elapsed() < Duration::from_secs(10) =>
+            {
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(Duration::from_millis(500));
+            }
+            result => return result,
+        }
+    }
+}
+
 fn replace(bin: &Path, stage: &Path) -> Result<()> {
     let previous = stage.with_file_name("previous");
     let upgrading = check_destination(bin)?;
     if upgrading {
-        fs::rename(bin, &previous)?;
+        rename(bin, &previous).map_err(|e| format!("Cannot move aside {} ({e})", bin.display()))?;
     }
-    if let Err(error) = fs::rename(stage, bin) {
-        if upgrading && let Err(restore) = fs::rename(&previous, bin) {
+    if let Err(error) = rename(stage, bin) {
+        if upgrading && let Err(restore) = rename(&previous, bin) {
             return Err(format!(
                 "Upgrade failed ({error}). Rollback failed ({restore}). Restore {} to {}.",
                 previous.display(),
@@ -247,7 +269,7 @@ fn replace(bin: &Path, stage: &Path) -> Result<()> {
             )
             .into());
         }
-        return Err(error.into());
+        return Err(format!("Cannot install into {} ({error})", bin.display()).into());
     }
     if upgrading {
         fs::remove_dir_all(&previous).map_err(|e| {
@@ -266,7 +288,7 @@ fn replace_running(bin: &Path, stage: &Path) -> Result<()> {
     // the updater exits. Keep it outside both directories being swapped.
     let cli = bin.join(CLI);
     let running = stage.with_file_name("running.exe");
-    fs::rename(&cli, &running)?;
+    rename(&cli, &running).map_err(|e| format!("Cannot move aside {} ({e})", cli.display()))?;
     if let Err(error) = replace(bin, stage) {
         // If rollback failed too, keep the original image with the backup.
         let backup = stage.with_file_name("previous").join(CLI);
@@ -275,7 +297,7 @@ fn replace_running(bin: &Path, stage: &Path) -> Result<()> {
         } else {
             &backup
         };
-        fs::rename(&running, restore)
+        rename(&running, restore)
             .map_err(|e| format!("{error}. Restore {} manually ({e}).", running.display()))?;
         return Err(error);
     }
@@ -668,6 +690,30 @@ mod tests {
         assert!(replace(&bin, &work.0.join("missing")).is_err());
         assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
         assert_eq!(fs::read_to_string(bin.join(MARKER))?, "0.0.1\n");
+        assert!(!work.0.join("previous").exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn upgrade_waits_for_a_briefly_open_installed_file() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        install(&root.0, false)?;
+        // An open handle inside bin makes Windows refuse to move the directory.
+        let held = fs::File::open(bin.join(CLI))?;
+        assert!(fs::rename(&bin, root.0.join("moved")).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            drop(held);
+        });
+        let work = Work::create(&root.0)?;
+        let stage = work.0.join("bin");
+        fs::create_dir(&stage)?;
+        fs::write(stage.join(CLI), "new")?;
+        replace(&bin, &stage)?;
+        release.join().unwrap();
+        assert_eq!(fs::read_to_string(bin.join(CLI))?, "new");
         assert!(!work.0.join("previous").exists());
         Ok(())
     }
