@@ -1,0 +1,86 @@
+# KScript implementation plan through 1.0
+
+[Delivery milestones](../docs/roadmap.md) · [Current language](../docs/language.md) · [Current libraries](https://github.com/orimovo/kscript-libraries/tree/main/libraries)
+
+**Start with record correctness and typed functions.** Keep old projects running while adding concrete structs and behaviour contracts. Use one issue tracker to prove the language, packages and execution modes work together. The release target is a small CLI that can check a single script offline and ship the same code as part of a service.
+
+This is the agreed design direction. The syntax, commands, package APIs and tests marked proposed are implementation targets. They are not a reference for the installed compiler. The [assessment evidence](#assessment-evidence), [baseline](plan-release.md#baseline-and-package-selection) and [reproductions](../SCRATCHPAD.md) document the starting point.
+
+## Assessment evidence
+
+The original assessment was a read-only review, with no versioned report to modify. Its scope was the [Rust main snapshot](https://github.com/orimovo/kscript-lang/tree/9faf20f), 661 commits beyond the local audit branch at `a80ab35`. The [records tests](https://github.com/orimovo/kscript-lang/blob/9faf20f/tests/records.rs), [composition rule](https://github.com/orimovo/kscript-lang/blob/9faf20f/src/compiler.rs#L1314-L1322) and [callback example](https://github.com/orimovo/kscript-lang/blob/9faf20f/docs/language.md#typed-function-types-proposed-not-implemented) explain why steps 01–03 come first. The [historical HTTP results](https://github.com/orimovo/kscript-lang/blob/9faf20f/docs/performance.md#http) use an older development build and a PHP CLI server. Repeat the application workload before drawing conclusions about current releases.
+
+## Read by change
+
+| Workstream | Start here | Result to demonstrate |
+| --- | --- | --- |
+| Compiler and standard values | [Language](plan-language.md) | Construct an Issue, pass a fake through a behavioural contract and catch a missing match case before execution |
+| Developer experience | [Editor and agent tooling](plan-agent-tooling.md) | Discover the installed dialect, repair a typo and rerun one test offline |
+| Application conventions | [Application structure and packages](plan-application.md) | Locate each route, policy, store, migration and job without a container or implicit globals |
+| Server-rendered UI | [Views and actions](plan-web.md) | Render an escaped page and close an issue with or without browser scripting |
+| Execution and hardware | [Runtime and measurements](plan-runtime.md) | Match sequential results and measure a real service under equivalent resource limits |
+| Shared acceptance | [Integration tests](plan-integration.md) | Two submissions result in one update and one notification |
+| Distribution | [Release gates](plan-release.md) | Run the migration twice, promote a verified catalogue and restore the prior application |
+
+## Reviewable changes in dependency order
+
+Each row is a review boundary. Split compiler and library work into linked PRs and keep dependency upgrades separate. A stage is complete only when its observable result is recorded. The [release gates](plan-release.md) govern when a new spelling becomes the default.
+
+| Order | Depends on | Change and owner | Exit evidence |
+| --- | --- | --- | --- |
+| 01 | Current main | Language maintainer records current constructor, projection, callback and dispatch behaviour. Library maintainer inventories exported records and generated models | Baseline fixtures and a list of affected packages, including the selected catalogue |
+| 02 | 01 | Compiler fixes inherited defaults and introduces strict literal diagnostics under the existing record spelling | Imported float default survives. A misspelling fails at its key. Narrowing still drops private data |
+| 03 | 01 | Compiler adds typed function values. Tooling exposes callback parameter and result types | A provider returning the wrong type fails checking. Dynamic callers receive a precise runtime error |
+| 04 | 02 | Add dual record reader, explicit composition requirements and migration preview | Both grammars work on the same graph. Reapplying a reviewed migration produces no edit |
+| 05 | 03, 04 | Bind implicit behaviour contracts, generic record arguments and typed callback bounds | Real and fake stores satisfy the same interface. Incompatible signatures fail at their declarations or use sites |
+| 06 | 04 | Add tagged enums, coverage checks and typed exception payloads in separate changes | Missing variants and malformed exceptions fail early. Fatal limits remain fatal |
+| 07 | 01, then each syntax change | Extend offline discovery, diagnostics, formatter, IDE, MCP and docs in step with the compiler | One source of signatures and effects. Old installations never suggest unsupported syntax |
+| 08 | 01 | Libraries build a plain form, scoped store and outbox with current syntax. Start release compatibility checks for typed views | An authorised edit works without scripts. A denied edit has no effects |
+| 09 | 04–08 | Libraries migrate model, job and view contracts. Compiler checks explicit component actions. Bind the typed result to the form adapter | Old forms and new components pass the same HTTP tests |
+| 10 | 09 | Add the optional client module and starter preset | Loading, focus, retry and conflict cases pass with scripts on and off |
+| 11 | 01, 03 | Runtime builds a sequential reference, bounded joins and versioned IR experiments | Backend parity, verified limits, denied effects and cancellation cleanup |
+| 12 | 08–11 | Run application benchmarks, architecture matrix and held-out coding tasks | Reproducible evidence, limitations and unsuccessful trials published together |
+| 13 | All required gates | Release maintainers freeze grammar, publish the supported matrix and rehearse upgrades | Independent reviews complete, rollback proven, no unresolved mandatory failures |
+
+The hardware experiments can proceed independently. WASI, RISC-V and accelerator prototypes do not block 1.0 unless promoted into the supported matrix.
+
+## Syntax decisions
+
+Keep `type` for single-value rules, `struct` for concrete data and methods, `interface` for behaviour, `fn` for executable code and `enum` for finite alternatives including payloads. Composition declares its dependencies. Avoid class inheritance, interchangeable record spellings after migration, magic property queries and automatic remote exposure.
+
+Proposed example for the first compiler and tooling changes:
+
+```text
+type Quantity with [int] { min: 1 }
+
+struct Invoice {
+    amount: money
+    quantity: Quantity = 1
+    fn total(): money => this.amount * this.quantity
+}
+
+interface PaymentProvider {
+    fn charge(amount: money): string
+}
+
+fn checkout(provider: PaymentProvider, invoice: Invoice): string =>
+    provider->charge(invoice->total())
+
+let invoice = Invoice(amount: GBP12.50, quantity: 2)
+echo invoice->total()
+```
+
+Expect `GBP25.00`. Reject zero quantity, a provider accepting a different type and a result other than string. Use a tagged result instead of string when consumers need to distinguish declines from pending charges. Keep payment transport and credentials out of the fixture.
+
+## First implementation session
+
+1. Start at the current language main with a separate worktree for library changes. Recheck [catalogue.json](../catalogue.json), find consumers of composed defaults and save the selected CLI and package versions.
+2. Add the failing Price and Item case from the scratch pad to [records.rs](../tests/records.rs). Add an imported declaration, an explicitly supplied rate and an invalid override. Preserve the existing integer-default case.
+3. Resolve defaults in the defining module, then run the following focused checks from the language root. Proceed to literal diagnostics as a separate change. Never fix a regression by weakening projection, loosening grants or disabling a required fixture.
+
+```sh
+cargo test --locked --test records --test declared_fields --test methods
+python3 -B tools/check.py
+```
+
+4. Run the [full Rust checks](../docs/status.md#checks) for frontend changes. Include exact spans, editor corrections, examples, VM and standalone results, catalogue compatibility and independent security review. Update the owning chapter and [progress](../PROGRESS.md) as each behaviour becomes available.

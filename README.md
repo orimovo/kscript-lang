@@ -172,6 +172,12 @@ Read the [contribution guide](CONTRIBUTING.md). Progress is in [PROGRESS.md](PRO
 
 ## Read the plan
 
+Start with the [implementation sequence](plans/plan-index.md) for the proposed changes before 1.0. Examples in these plans describe future syntax. Use the language guide below for the installed dialect.
+
+- [Language](plans/plan-language.md), [application structure](plans/plan-application.md) and [views and actions](plans/plan-web.md)
+- [Runtime and platforms](plans/plan-runtime.md) and [tools for developers and agents](plans/plan-agent-tooling.md)
+- [Integration tests](plans/plan-integration.md) and [release and migration](plans/plan-release.md)
+
 | Document | Question it answers |
 | --- | --- |
 | [Installation](docs/install.md) | How do I install, update or uninstall KScript? |

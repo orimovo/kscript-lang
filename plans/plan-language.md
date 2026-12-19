@@ -1,0 +1,172 @@
+# Language implementation plan
+
+This proposal revises [records and calls](../docs/language.md) for [milestone 1](../docs/roadmap.md) and carries the same contracts through execution. The examples describe proposed syntax. Each builds on the issue tracker or shows an alternative declaration. Today `interface` declares concrete records, `function` loses the signature and every `match` requires a final wildcard.
+
+Start with record boundaries and refinements. Add callable signatures before behaviour, resolve composition before checking conformance, then add generics. Typed errors can proceed after records. Land tagged values and coverage checking together.
+
+Paths starting with `libraries/` refer to kscript-libraries. Other paths refer to kscript-lang. Use the existing issue tracker in `examples/issues/` and `tests/issues.rs` for the integrated example. Keep implementation and release work separate from this plan.
+
+## 1. Concrete records
+
+```text
+struct Issue { id: int, title: string, closed: bool }
+let issue = Issue(id: 7, title: "Broken link", closed: false)
+```
+
+Use `struct` for stored fields, optional fields, defaults and methods with bodies. Retain named construction, typed structural literals, dot reads, arrow calls and `this`. A method belongs to its declared receiver. Keep data compatibility and the existing restrictions on substituting records with methods. No inheritance or classes.
+
+Split declaration kinds in `src/syntax.rs`, descriptors in `src/compiler.rs` and generated models in `src/modules.rs`. First accept both concrete spellings. Offer a declaration fix for old field or method-body interfaces, including exported and composed records. Migrate `Policy` in `examples/issues/packages/issues/src/policy.kscript` and `Store` and `Entry` in `libraries/kscript-cache/src/index.kscript`. Review ambiguous empty declarations manually. Retire the old spelling only after catalogue consumers migrate.
+
+**Accept** in `tests/records.rs` when constructors and literals produce identical fields across imports, missing `closed` reports `KS_FIELD` and duplicate fields fail at the second declaration.
+
+## 2. Projection and defaults
+
+```text
+struct Summary { title: string, closed: bool = false }
+let summary = Summary(title: "Broken link")
+let publicIssue: Summary = issue
+// Invalid source literal. The compiler highlights clsoed.
+let typo: Summary = {title: "Broken link", clsoed: true}
+```
+
+Keep construction, validation and projection distinct. Share one field checker with an explicit mode for the root and each nested boundary.
+
+| Input | Missing field | Extra field |
+| --- | --- | --- |
+| Named constructor | Evaluate a declared default once in its defining scope, otherwise allow an optional field or reject | Reject at the label |
+| Direct source literal against a known record | Require every non-optional field, even one with a constructor default | Reject at the key with a spelling suggestion |
+| Already typed record assigned to a narrower shape | Validate required fields without adding defaults | Copy only declared fields, preserving the source |
+| Dynamic map or external JSON | Validate required fields without adding defaults | Preserve existing projection by default. Add explicit strict decoding for requests, rejecting unknown keys at any depth |
+
+Keep absent distinct from explicit null. Preserve today's optional-field null rules. Never run a default for supplied null. Preserve hidden and sealed restrictions through nested fields, lists, results and recovery. Never serialize discarded keys. A typed literal spread with unknown keys needs a checked runtime boundary.
+
+Reproduce the [two baseline cases](../SCRATCHPAD.md) before editing. Replace the literal whitelist in `src/compiler.rs` with references to the defining module's checked default expression. Include float, negative, refined and imported constants. Reject a default that cannot be resolved at declaration time instead of converting the argument to required. Keep default evaluation at construction time. If a source literal intentionally discarded keys, construct a narrower literal or bind the wider value to its actual record first. Review publicly consumed JSON before opting into strict decoding.
+
+Trace defaults from `src/compiler.rs` through `src/vm.rs` and the standalone runtime. First reproduce any divergence in `tests/declared_fields.rs` and `tests/boundary.rs`. Retain explicit library defaults until parity holds. Exercise missing, null and extra request fields against the typed input example in `libraries/kscript-web/README.md`.
+
+**Accept** when construction supplies false, narrowing drops id, explicit true survives and the typo fails before execution. Check that a literal missing closed fails separately and both backends report the same nested path. Check JSON, state and SQL projections.
+
+## 3. Single-value refinements
+
+```text
+type IssueId with [int] { min: 1 }
+let id: IssueId = issue.id
+```
+
+Keep `type` for constraints on one underlying value. Preserve native operations and text compatibility. Check dynamic values before use and recheck results when crossing back into a refined slot. Never implicitly parse numeric strings. Keep sealed creation local.
+
+Retain the rules in `src/refinement.rs` and distinguish record renames from valid refinements in `src/syntax.rs`. Leave `Capacity` in `libraries/kscript-cache/src/index.kscript` unchanged while migrating its containing struct.
+
+**Accept** in `tests/refinements.rs` and `libraries/kscript-cache/src/cache.test.kscript` when 1 succeeds, 0 fails the minimum, text fails the integer check and typed recovery preserves the field path without exposing input.
+
+### Native values and library boundaries
+
+Before adding a built-in, implement a library prototype and document its canonical text, equality, hashing, ordering, JSON, invalid input and resource bounds. Promote only semantics that need compiler support across packages. Register each accepted type once in the [native descriptor model](../docs/native-types.md#one-declaration-for-every-consumer). Exercise `src/domain.rs`, `src/values.rs`, compiler folding, `tests/native.rs`, descriptions and editor completion together.
+
+| Value | Compiler work | Package work and regression |
+| --- | --- | --- |
+| Money and exact decimal | Retain currency tags. Prototype bounded base-10 arithmetic with explicit rounding on division, checked overflow and no implicit float mixing | Round-trip through `kscript/json` and `kscript/sql` without a binary float. Test a midpoint, negative values, mismatched currencies and a sum over a typed empty list |
+| Civil date, instant and duration | Keep a calendar day distinct from an instant. Require a unit on durations. Specify precision and canonical offset handling | Reuse `kscript/calendar` for arithmetic. Keep time-zone databases in packages and pin their version. Test leap days, ambiguous and missing local times and offset round trips |
+| URL, domain, IP and path | Preserve IP and CIDR checks. Specify URL parsing separately from permission to use a destination. A checked path conveys no authority | Compare `kscript/view`, `kscript/http` and `kscript/io` around relative URLs, invalid schemes and platform paths. Repeat grant checks after resolution |
+| Identifiers, text and secrets | Preserve refinement identity and hidden fields. Exercise sealed values across callbacks, lists, composition and narrowing | Check logs, generated docs, state, database mapping and errors for leakage. Keep provider-specific formats and credentials in packages |
+
+Proposed conversions for a pure fixture:
+
+```text
+let tax: decimal = "0.20"
+let due: date = "2028-02-29"
+let receipt: url = "https://example.test/invoices/7"
+```
+
+Review conversion conflicts against existing text compatibility. Reject an invalid leap day and a malformed decimal at the same span in folded and dynamic cases. Migrate existing calendar or string wrappers only after differential fixtures agree. Introduce new types separately so size and execution regressions can be attributed.
+
+## 4. Typed functions
+
+```text
+fn select(issue: Issue, keep: fn(Issue): bool): bool => keep(issue)
+echo select(issue, fn(i: Issue) => not i.closed)
+```
+
+Implement the existing [signature proposal](../docs/language.md#typed-function-types-proposed-not-implemented). Require identical parameter count and types and an assignable result. Infer lambda parameters from the slot. Omitted results mean `any`. Check dynamic callable parameters on entry and results on each call. Preserve grant checks.
+
+Carry signatures through `src/syntax.rs`, `src/compiler/closures.rs` and `src/compiler/arguments.rs`. Retain `function` for dynamic callers. Migrate predicates in `libraries/kscript-collections/src/index.kscript` once item types can be expressed.
+
+**Accept** when the example returns true, static arity and result mistakes fail at the callback, a dynamic wrong result raises `KS_TYPE` and completion knows `i.closed`. Cover captured and imported functions.
+
+## 5. Explicit composition dependencies
+
+```text
+struct Label {
+    requires title: string
+    fn label(): string => this.title
+}
+struct Ticket with [Label] { title: string }
+```
+
+Make a composed method's receiver dependencies explicit. A requirement contributes no storage. Resolve imported and nested contributors in dependency order and require an exact field or method signature on the final receiver. An unsatisfied contributor cannot be constructed alone. Keep lexical helper lookup, own method precedence, duplicate checks and cycle and size limits.
+
+Replace implicit reads of host fields in `tests/records.rs` with requirements. Resolve them in `src/compiler.rs` and carry flattened fields and defaults through model generation in `src/modules.rs`. Add a composition fixture beside `Store` in `libraries/kscript-cache/src/cache.test.kscript` requiring its capacity.
+
+**Accept** when the label reads the host title, a missing or incompatible dependency points to both declarations, a cycle fails and each inherited field reaches the model hook once.
+
+## 6. Implicit behavioural interfaces
+
+```text
+interface Labelled { fn label(): string }
+fn caption(item: Labelled): string => item->label()
+echo caption(Ticket(title: "Broken link"))
+```
+
+Reserve `interface` for bodyless method signatures. Match visible receiver methods implicitly after composition, including names, argument labels, optionality, types and results. Exclude unrelated extensions. Expose only required methods. Preserve the concrete receiver behind a checked dispatch table. Reject plain maps, fabricated method slots and implicit serialization of the hidden receiver.
+
+Bind signatures in `src/compiler.rs` and dispatch in `src/vm.rs`. Keep callback records usable. Trial a real and fake reader in `libraries/kscript-cache/src/cache.test.kscript` using struct methods wrapping existing lookup calls.
+
+**Accept** in `tests/records.rs` when both implementations dispatch correctly through an imported contract, wrong signatures fail before execution and an undeclared method is inaccessible. Confirm dispatch cannot bypass grants.
+
+## 7. Generics
+
+```text
+struct Page<T> { items: list<T> }
+fn name<T: Labelled>(item: T): string => item->label()
+fn find<T>(self: list<T>, test: fn(T): bool): T?
+```
+
+Extend existing function inference to parameterized records and nested signatures. Substitute invariant arguments through fields, calls and returns. Check bodies against bounds. Diagnose conflicting substitutions. Require explicit arguments for unresolved record construction and preserve existing unbound function behaviour.
+
+Extend `src/compiler.rs` and `src/compiler/arguments.rs`. Migrate `find` in `libraries/kscript-collections/src/index.kscript` with its existing null-on-miss behaviour.
+
+**Accept** in `tests/generics.rs` and `libraries/kscript-collections/src/collections.test.kscript` when searching a typed issue page yields `Issue?`, an unrelated predicate fails and malformed nested items fail at the boundary.
+
+## 8. Errors
+
+```text
+error MissingIssue { id: IssueId }
+throw MissingIssue "Issue missing" { id: id }
+```
+
+Declare checked payloads on existing named exceptions. Preserve message, cause, typed catch, rethrow and finally. Bind declared fields in a matching handler. Keep fatal resource and permission failures outside recovery. Avoid requiring failure annotations on every function.
+
+Extend `src/compiler/exceptions.rs` and `src/vm.rs`. Keep legacy throws valid. Pilot a declaration for `CacheError` in `libraries/kscript-cache/src/index.kscript` without breaking existing catches.
+
+**Accept** in `tests/methods.rs` and `tests/boundary.rs` when invalid payloads fail, a handler can read the refined ID, unrelated errors propagate and cleanup runs once even on rethrow.
+
+## 9. Tagged unions and exhaustive match
+
+```text
+enum Lookup { found(issue: Issue), missing }
+let result: Lookup = Lookup.found(issue: issue)
+let title = match result {
+    Lookup.found(item) => item.title
+    Lookup.missing => "No issue"
+}
+```
+
+Extend the existing enum grammar for tagged unions. Preserve string-backed enums and their wire representation. Require explicit codecs for payload variants. Bind closed variants to their declaring enum. Check payloads at construction and bind them only inside the selected arm. Reject forged maps. Evaluate the subject once and join arm result types. Require all variants or a final wildcard for closed unions and enums. Use nullable values for ordinary absence, tagged results for expected alternatives and exceptions for exceptional failures. Keep the wildcard for open inputs. Reject duplicate and unreachable arms. Guards alone cannot cover a variant.
+
+Extend `src/syntax.rs`, `src/compiler.rs` and `src/vm.rs`. Trial explicit hit and miss values in `libraries/kscript-cache/src/cache.test.kscript` behind the nullable public lookup. Migrate wildcard arms only where coverage is proven.
+
+**Accept** in `tests/language.rs` when both cases run, an added variant names the missing arm at the closing brace, completion offers that arm and unselected branches have no effects.
+
+## Release checks
+
+For each step add positive and negative fixtures, precise spans, formatter round trips, editor and offline discovery checks, then compare VM and standalone output. Update the owning chapters and run `python3 -B tools/check.py` and the [Rust checks](../docs/status.md). Run affected package tests against the candidate compiler. Verify the previous catalogue during migration, then advance [catalogue.json](../catalogue.json) through the compatibility job with its tag and digest.
