@@ -2463,15 +2463,22 @@ impl Compiler<'_, '_> {
         if items.len() > 10000 {
             return Err(err("KS_LIMIT", self.at, "Too many keys"));
         }
+        let mut kept = 0;
         for (key, item) in items {
             if !keys.insert(key) {
                 return Err(err("KS_DUPLICATE", span(item), "Duplicate map key"));
             }
+            let kind = interface.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned());
+            // An extra key is evaluated as written, then left off the typed value.
+            if interface.is_some() && kind.is_none() {
+                self.expr(item)?;
+                self.emit(Op::Pop);
+                continue;
+            }
+            kept += 1;
             let k = self.key(key);
             self.emit(Op::String(k));
-            if let Some(kind) =
-                interface.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned())
-            {
+            if let Some(kind) = kind {
                 let actual = self.expr_for(item, &kind)?;
                 self.cast(&actual, &kind, Some(item))?;
             } else {
@@ -2492,15 +2499,7 @@ impl Compiler<'_, '_> {
                 ));
             }
         }
-        self.emit(Op::Map(items.len()));
-        // Extra keys are evaluated as written, then left off the typed value.
-        if let Some(id) = interface
-            && keys
-                .iter()
-                .any(|key| !self.cx.program.rules[id].fields.contains_key(*key))
-        {
-            self.emit(Op::Refine(id, false, false));
-        }
+        self.emit(Op::Map(kept));
         Ok(())
     }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
@@ -3511,9 +3510,27 @@ impl Compiler<'_, '_> {
                     self.cast(&erased, &result, None)?;
                 }
             }
+            self.check_self_result(model, f.result.as_deref().unwrap_or("any"), &result)?;
             return Ok(result);
         }
-        self.bound_type(owner, model, f.result.as_deref().unwrap_or("any"))
+        let declared = f.result.as_deref().unwrap_or("any");
+        let result = self.bound_type(owner, model, declared)?;
+        self.check_self_result(model, declared, &result)?;
+        Ok(result)
+    }
+    // A library checks its `Self` result only as a plain map. Check it as the
+    // caller's record, which also drops any field the record does not declare.
+    fn check_self_result(
+        &mut self,
+        model: Option<queries::Model>,
+        declared: &str,
+        result: &str,
+    ) -> Result<()> {
+        if model.is_some() && declared.trim_end_matches('?') == "Self" {
+            let checked = self.own_type(declared);
+            self.cast(&checked, result, None)?;
+        }
+        Ok(())
     }
 }
 // Match a generic parameter spelling against an argument's type, binding the

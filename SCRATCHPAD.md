@@ -26,6 +26,7 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 
 | Finding | Evidence | Next check |
 | --- | --- | --- |
+| A library `Self.Field` result is typed as the caller's field enum but the library checks it only as `string` (19 December) | Read only | Probe with a library verb returning an unlisted name, then check it at the caller as `Self` results are |
 | A `fn` bound with `let` and called by name is inlined, so it reads later values of an outer `var` and can assign it, though [language](docs/language.md) says captures are copies and assigning one is `KS_IMMUTABLE` (main 48248ad, 18 December) | `var h = 1` / `let f = fn() { h = 2` newline `return 0 }` / `f()` / `echo h` prints 2 | Reject or copy captures in the inlined form; unowned |
 | A child that exits without reading stdin makes [`collect`](src/process.rs) report `KS_IO` | Read only | Decide whether `EPIPE` on stdin is a failure, then add a `tests/process.rs` case |
 | The [editor launcher](src/commands.rs) excludes only the exact working directory from its PATH search | Read only | Exclude every directory under the project root |

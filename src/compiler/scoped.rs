@@ -2271,7 +2271,11 @@ impl Compiler<'_, '_> {
         // Inside the library `Self` is plain data. Check the record at this
         // boundary. A record that fails its declaration reads as null, so the
         // reject hook answers like any other unusable input and the block
-        // keeps running.
+        // keeps running. That replaces the fatal check a script's own call gets.
+        if matches!(self.body.ops.last(), Some(Op::Refine(..))) {
+            self.body.ops.pop();
+            self.spans.pop();
+        }
         let key = self.key(record);
         let pc = self.emit(Op::Parse(key));
         self.spans[pc] = at;

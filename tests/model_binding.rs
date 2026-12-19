@@ -11,7 +11,7 @@ export interface Model { table: string }
 export fn block(name: string, table: string): Model => {table: table}
 export fn field(self: Model, name: string, type: FieldType): Model => self
 export fn bind(self: Model, key: string): Self? {
-    if key == "7" => return {id: 7, owner: "ann"}
+    if key == "7" => return {id: 7, owner: "ann", password: "s3cret"}
     if key == "8" => return {id: 8, owner: "bob"}
     if key == "66" => return {id: "bad"}
     if key == "99" => throw Unavailable "store down"
@@ -167,6 +167,34 @@ fn models_bind_for_handlers_and_guards_on_both_backends() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, format!("{EXPECTED}\n").as_bytes());
+}
+
+// A library checks `Self` only as a plain map, so the caller checks it as the
+// record. Row "7" carries a `password` the model does not declare.
+#[test]
+fn a_library_self_result_holds_declared_fields_only() {
+    let p = Project::new("self-result");
+    p.put(
+        "main.test.kscript",
+        r#"import './orm.kscript' as model
+model Note(table: "notes") {
+    id: int,
+    owner: string
+}
+fn js(n: Note?): string => n->toJson()
+let row: Note? = Note->bind("7")
+assert(js(row) == '{"id":7,"owner":"ann"}')
+let inferred = Note->bind("7")
+assert(js(inferred) == '{"id":7,"owner":"ann"}')
+assert(Note->bind("7")->toJson() == '{"id":7,"owner":"ann"}')
+assert(js(Note->bind("5")) == 'null')
+"#,
+    );
+    p.ok(&["run", "main.test.kscript"]);
+    let exe = format!("self{}", std::env::consts::EXE_SUFFIX);
+    p.ok(&["build", "main.test.kscript", "--out", &exe]);
+    let output = Command::new(p.0.join(&exe)).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
 }
 
 #[test]

@@ -135,3 +135,35 @@ assert(check('{"name":1,"other":1}') == 'KS_TYPE name')
 "#,
     );
 }
+
+// An extra key is still evaluated, and never makes a declared field be checked
+// again: a sealed value would fail that second check.
+#[test]
+fn extra_keys_leave_sealed_fields_alone() {
+    let dir = std::env::temp_dir().join(format!("ks-fields-{}-sealed", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("lib.kscript"),
+        "export sealed type Html with [string] {}\nexport fn rule(): Html => '<hr>'\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.test.kscript"),
+        "import './lib.kscript' as lib
+interface Card { body: lib.Html }
+fn noisy(): int {
+    echo 'evaluated'
+    return 1
+}
+let c: Card = {body: lib.rule(), extra: noisy()}
+echo c.body
+echo c->has('extra')
+",
+    )
+    .unwrap();
+    let vm = kscript(&dir, &["run", "main.test.kscript"]);
+    assert!(vm.status.success(), "{vm:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&vm.stdout).unwrap();
+    assert_eq!(reply["result"]["output"], "evaluated\n<hr>\nfalse");
+    fs::remove_dir_all(&dir).unwrap();
+}

@@ -482,10 +482,11 @@ echo parsed->toJson()                             // {"name":"b"}
 
 | Case | Result |
 | --- | --- |
-| Typed `let`, `var`, parameter, function or route result, `list<T>` item, nested field, map literal | Extra keys dropped |
+| Typed `let`, `var`, parameter, function or route result, `list<T>` item, nested field, map literal, library `Self` result | Extra keys dropped |
 | The source value | Unchanged: `user` still has `password` |
+| A library `Self` result that breaks the record | Fatal in a script's own call, as at any typed boundary. A bound route parameter still rejects |
 | A narrowed value checked as the wider type again | `KS_FIELD`, since the field is gone |
-| Untyped `parseJson`, `map`, `any`, or the result of `set` and `merge` | Keeps every key until checked |
+| Untyped `parseJson`, `map`, `any`, or the result of `set`, `merge` and `push` | Keeps every key until checked |
 | Unknown keys in JSON | Dropped. Rejecting or keeping them is not offered yet |
 
 A missing or wrong declared field still fails. The [tests](../tests/declared_fields.rs) run on the VM and standalone.
