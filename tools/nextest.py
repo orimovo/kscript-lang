@@ -44,9 +44,31 @@ def main():
         member = archive.extractfile(name)
         if member is None:
             sys.exit("cargo-nextest archive holds no binary")
-        dest.write_bytes(member.read())
-    dest.chmod(0o755)
-    print(f"Installed cargo-nextest {VERSION}")
+        binary = member.read()
+    if install(binary, dest):
+        print(f"Installed cargo-nextest {VERSION}")
+    else:
+        print(f"cargo-nextest {VERSION} is already installed")
+
+
+def install(binary, dest):
+    """Put binary at dest; return False when dest already holds it.
+
+    Jobs sharing a machine share Cargo's bin directory. On Windows a running
+    executable cannot be replaced, so a job must not rewrite the binary
+    another job is running: an identical file is left alone, and a new one is
+    written beside it and moved into place.
+    """
+    if dest.is_file() and dest.read_bytes() == binary:
+        return False
+    tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(binary)
+        tmp.chmod(0o755)
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return True
 
 
 if __name__ == "__main__":

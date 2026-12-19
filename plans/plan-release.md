@@ -19,6 +19,32 @@ This is a historical observation. Always read the current file before starting. 
 
 Use [compatibility.yml](../.github/workflows/compatibility.yml) to test the pinned catalogue, newest released catalogue and catalogue built from libraries main. Use [compatibility-publish.yml](../.github/workflows/compatibility-publish.yml) for the promotion PR. Select only a released `catalog/*` tag and its verified SHA-256. Never lower the pin or substitute a library commit or action. A missing helper must disable the new path or give an actionable diagnostic. Never fall back to unchecked HTML.
 
+## Record baseline (step 01)
+
+Taken 19 December at main `7a07097` with compiler 0.7.0 and `catalog/297.1`. The `baseline_*` cases in [records tests](../tests/records.rs) hold the constructor, projection, callback and dispatch behaviour. A later step that changes one of them changes its assertion there.
+
+| Behaviour | Baseline |
+| --- | --- |
+| Composed literal default (`int`, `string`, `bool`, `null`) | Kept |
+| Composed float, negative, constant or enum default | Dropped, so the argument becomes required (`KS_MISSING`) |
+| Unknown constructor label | `KS_LABEL` |
+| Source literal omitting a field that has a default | `KS_FIELD` |
+| Unknown key in a source literal, narrowed value or parsed JSON | Silently dropped |
+| `function` parameter | Result unchecked. Arity fails at run time (`KS_ARGUMENT`) |
+| Method call | Chosen from the declared type, not the type that built the value |
+
+Inventory of the `catalog/297.1` tree, `libraries/` and `providers/`, with its examples and tests:
+
+| Item | Result |
+| --- | --- |
+| Record declarations | 143 in 67 files, 135 exported |
+| Records composed with `with [...]` | None, so no catalogue package consumes a composed default |
+| Records declaring a field default | None. Constructors rely on optional fields |
+| Generated models | Block-declared records from builder libraries such as `orm`, `job`, `mail` and `live` ([queries](../src/compiler/queries.rs)). They compose nothing |
+| Packages affected by the composed default fix | None |
+
+In this repository only [the invoice starter](../src/starters/api/invoice.kscript) exports a record, without defaults or composition.
+
 ## Order of changes
 
 | Stage | Prerequisite and change | Promotion evidence | Recovery if it fails |

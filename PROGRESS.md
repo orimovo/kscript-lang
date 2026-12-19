@@ -1,5 +1,11 @@
 # KScript implementation progress
 
+**19 December · docs code colouring with the newer editor grammar (unreleased).** `catalog/328.1` uses `\G` and includes `text.html.basic`, and either one left every block uncoloured. The highlighter now supports the anchor and skips other languages' grammars. Check: `cargo test --locked --features host,debug,ide --bin kscript highlight`, then `--test docs_drift` against that catalogue.
+
+**19 December · `rust-toolchain.toml` lists the musl target (CI, unreleased).** runner-warden reads this file and installs the toolchain once into its per-repo cache before Linux jobs start (orimovo/runner-warden branch `feat/repo-rust-toolchain`). Listing the target keeps parallel shards from each running `rustup target add` into that shared cache. Measured with rustup 1.29.3 on macOS: 3 parallel first-use installs into one empty `RUSTUP_HOME` failed 2 of 3; after one serial install, 4 of 4 parallel jobs passed. ⚠️ Local `cargo` now also installs the musl std (small). Not yet run on home-ci.
+
+**19 December · plan step 01, record baseline (tests and docs only).** [Baseline and inventory](plans/plan-release.md#record-baseline-step-01). No catalogue package composes records or declares a field default. Check: `cargo test --locked --test records baseline_`.
+
 **19 December · CI can run on runner-warden (CI, unreleased, off until enabled).** `frontend` and `package` move to `home-ci-*` when `WARDEN_LINUX`, `WARDEN_WINDOWS` or `WARDEN_MACOS` is set; fork PRs stay on GitHub's runners ([rules](docs/ci-cd.md#pipeline-mechanics)). Open: the org runner group refuses public repos and runner-warden must be set up with `--allow-public` for this repo; no job has run on home-ci yet. Check: `actionlint .github/workflows/ci.yml`.
 
 **19 December · CI tests in two shards, packaging beside them (CI, unreleased).** `frontend` runs each OS's nextest steps as `--partition hash:N/2` shards; release builds, packaging and installer checks move to a new `package` job, also required by `required` and `ci-ok`. Measured before: Windows `frontend` 11.7–13.2 min, Linux 7.4 min, tests CPU-bound (≈3.9 of 4 cores busy). Check: `actionlint .github/workflows/ci.yml`, `python3 -B tools/check.py`; timings and per-shard test counts on this PR's run.
