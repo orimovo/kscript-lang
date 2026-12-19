@@ -410,7 +410,10 @@ fn site_at<'a>(
         }
         Binding::Call(target) => {
             let (owner, stmts, name) = match target {
-                E::Name(name) => (0, decls, name),
+                E::Name(name) => match graph.and_then(|g| listed_owner(g, name)) {
+                    Some(owner) => (owner, graph?[owner].stmts.as_slice(), name),
+                    None => (0, decls, name),
+                },
                 E::Property(alias, name, false, _) => {
                     let E::Name(alias) = &alias.kind else {
                         return None;
@@ -461,6 +464,70 @@ fn site_at<'a>(
     })
 }
 
+// The module a listed name of the edited file comes from.
+fn listed_owner(graph: &[Module], name: &str) -> Option<usize> {
+    let entry = graph.first()?;
+    entry.imports.get(entry.named.get(name)?).copied()
+}
+
+fn listed_alias<'a>(decls: &'a [Stmt], name: &str) -> Option<&'a str> {
+    decls.iter().find_map(|stmt| match &stmt.kind {
+        S::Import { alias, names, .. } if names.iter().any(|(n, ..)| n == name) => {
+            Some(alias.as_str())
+        }
+        _ => None,
+    })
+}
+
+// Inside `import "x" {`, the exports not yet listed. The recovered statement
+// takes the whole module so that the project resolves and locks as usual.
+fn listing(
+    tokens: &[&str],
+    decls: &[Stmt],
+    project: impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> Option<Vec<String>> {
+    let open = tokens.iter().rposition(|t| *t == "{")?;
+    let (head, listed) = tokens.split_at(open);
+    let (spec, alias) = match head {
+        [.., "import", spec] => (spec, None),
+        [.., "import", spec, "as", alias] => (spec, Some(*alias)),
+        _ => return None,
+    };
+    if listed.contains(&"}") || !matches!(listed.last(), Some(&"{" | &",")) {
+        return None;
+    }
+    let path = spec.trim_matches(['"', '\'']).to_owned();
+    let alias = alias.map_or_else(|| syntax::hidden_alias(&path), str::to_owned);
+    let mut decls = decls.to_vec();
+    decls.retain(|s| !matches!(&s.kind, S::Import { alias: a, .. } if *a == alias));
+    decls.push(Stmt {
+        kind: S::Import {
+            path,
+            alias: alias.clone(),
+            names: Vec::new(),
+        },
+        start: 0,
+        end: 0,
+    });
+    let graph = project(&decls)?;
+    let owner = *graph[0].imports.get(&alias)?;
+    let names = graph[owner]
+        .stmts
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            S::Fn(f) if f.export && !f.name.contains(['#', '.']) => Some(&f.name),
+            S::Type(t) if t.export && !t.name.contains(['#', '.']) => Some(&t.name),
+            S::Constant { name, .. } => Some(name),
+            _ => None,
+        });
+    Some(
+        names
+            .filter(|n| !listed.contains(&n.as_str()))
+            .cloned()
+            .collect(),
+    )
+}
+
 fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Function> {
     stmts.iter().filter_map(move |stmt| match &stmt.kind {
         S::Fn(f) if !public || f.export => Some(f),
@@ -496,10 +563,14 @@ fn visible_type(graph: &[Module], owner: usize, ty: &str) -> Option<String> {
     } else {
         return Some(ty.to_owned());
     };
+    if listed_owner(graph, name.trim_end_matches('?').trim_end_matches("[]")) == Some(module) {
+        return Some(name.to_owned());
+    }
     let alias = graph[0]
         .imports
         .iter()
         .filter_map(|(alias, &id)| (id == module).then_some(alias))
+        .filter(|alias| !syntax::is_hidden_alias(alias))
         .min()?;
     Some(format!("{alias}.{name}"))
 }
@@ -528,7 +599,9 @@ fn extensions<'a>(
     rule: Option<&Refinement>,
 ) -> BTreeMap<String, Extension<'a>> {
     let exports = graph[0].imports.iter().flat_map(|(alias, &owner)| {
-        functions(&graph[owner].stmts, true).map(move |f| (alias.as_str(), owner, f))
+        functions(&graph[owner].stmts, true)
+            .filter(|f| graph[0].exposes(alias, &f.name))
+            .map(move |f| (alias.as_str(), owner, f))
     });
     let mut blocks = HashMap::new();
     let mut methods = BTreeMap::new();
@@ -1060,6 +1133,12 @@ pub(crate) fn complete_with(
             }
         }
     };
+    if let Some(names) = listing(&tokens, &decls, &project) {
+        for name in names {
+            offer(&name, "");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
     // Only offer exception clauses after a complete body at this depth.
     if !needle.is_empty() {
         let mut keywords: &[&str] = &[];
@@ -1206,7 +1285,23 @@ pub(crate) fn complete_with(
                 {
                     offer(ty, "");
                 }
+                if !dotted {
+                    for (name, alias) in &graph[0].named {
+                        let owner = graph[0].imports.get(alias);
+                        if owner.is_some_and(|&o| {
+                            graph[o]
+                                .stmts
+                                .iter()
+                                .any(|s| matches!(&s.kind, S::Type(d) if d.name == *name))
+                        }) {
+                            offer(name, "");
+                        }
+                    }
+                }
                 for (alias, &owner) in &graph[0].imports {
+                    if syntax::is_hidden_alias(alias) {
+                        continue;
+                    }
                     if graph[owner]
                         .stmts
                         .iter()
@@ -1506,6 +1601,19 @@ pub(crate) fn complete_with(
                 };
                 graph = g;
                 let Some(&owner) = graph[0].imports.get(*alias) else {
+                    return Ok(empty);
+                };
+                param_owner = owner;
+                functions(&graph[owner].stmts, true)
+                    .find(|f| f.name == *name)
+                    .map(|f| f.params.as_slice())
+            }
+            [.., name] if !block && listed_alias(&decls, name).is_some() => {
+                let Some(g) = project(&syntax::parse(s).unwrap_or(decls)) else {
+                    return Ok(empty);
+                };
+                graph = g;
+                let Some(owner) = listed_owner(&graph, name) else {
                     return Ok(empty);
                 };
                 param_owner = owner;

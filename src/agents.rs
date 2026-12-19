@@ -139,7 +139,7 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
     let mut names = BTreeMap::new();
     for module in graph {
         for stmt in &module.stmts {
-            if let S::Import { path, alias } = &stmt.kind
+            if let S::Import { path, alias, .. } = &stmt.kind
                 && !path.starts_with('.')
             {
                 names.insert(module.imports[alias], path);
@@ -175,7 +175,14 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
                     Some(name) => (*name).clone(),
                     None => relative(root, &graph[*target].path)?,
                 };
-                writeln!(output, "- Imports `{name}` as `{alias}`").unwrap();
+                write!(output, "- Imports `{name}`").unwrap();
+                if !syntax::is_hidden_alias(alias) {
+                    write!(output, " as `{alias}`").unwrap();
+                }
+                for (listed, _) in module.named.iter().filter(|(_, a)| *a == alias) {
+                    write!(output, ", `{listed}`").unwrap();
+                }
+                writeln!(output).unwrap();
             }
         }
         for (i, stmt) in module.stmts.iter().enumerate() {

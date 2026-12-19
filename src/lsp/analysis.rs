@@ -142,6 +142,8 @@ pub(super) struct Analysis<'a> {
     constants: Scope,
     builder: Option<Rc<str>>,
     parent: Option<usize>,
+    /// Names an import lists, with the alias that imports them.
+    pub listed: HashMap<String, Rc<str>>,
 }
 
 pub(crate) fn doc_comment(source: &str, at: usize) -> String {
@@ -226,6 +228,7 @@ impl<'a> Analysis<'a> {
             constants: Scope::new(),
             builder: None,
             parent: None,
+            listed: HashMap::new(),
         };
         let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
         this.declarations(&tree);
@@ -392,7 +395,7 @@ impl<'a> Analysis<'a> {
                     }
                     continue;
                 }
-                S::Import { path, alias } => {
+                S::Import { path, alias, names } => {
                     if let Some((i, t)) = syntax::editor_tokens(&self.source[span.clone()])
                         .find(|(_, t)| t.starts_with(['\'', '"']))
                     {
@@ -401,6 +404,18 @@ impl<'a> Analysis<'a> {
                             path.clone(),
                             alias.clone(),
                         ));
+                    }
+                    let module: Rc<str> = alias.as_str().into();
+                    for (name, start, end) in names {
+                        let span = *start..*end;
+                        self.listed.insert(name.clone(), module.clone());
+                        self.external.push(External {
+                            name: &self.source[span.clone()],
+                            span,
+                            alias: Some(module.clone()),
+                            call: true,
+                            scoped: false,
+                        });
                     }
                     continue;
                 }
@@ -511,7 +526,7 @@ impl<'a> Analysis<'a> {
                         call: false,
                         scoped: false,
                     });
-                } else if let Some(alias) = &self.builder {
+                } else if let Some(alias) = self.listed.get(token).or(self.builder.as_ref()) {
                     self.external.push(External {
                         span,
                         name: token,
@@ -1120,7 +1135,7 @@ impl<'a> Analysis<'a> {
                         self.external.push(External {
                             name: &self.source[at.clone()],
                             span: at,
-                            alias: self.builder.clone(),
+                            alias: self.listed.get(name).or(self.builder.as_ref()).cloned(),
                             call: false,
                             scoped: false,
                         });
@@ -1195,6 +1210,14 @@ impl<'a> Analysis<'a> {
                             ty = self.symbols[id].ty.clone();
                         } else if matches!(name.as_str(), "assert" | "change") {
                             self.builtin.insert(at.start, (at, name.clone()));
+                        } else if let Some(alias) = self.listed.get(name).cloned() {
+                            self.external.push(External {
+                                name: &self.source[at.clone()],
+                                span: at,
+                                alias: Some(alias),
+                                call: true,
+                                scoped: false,
+                            });
                         }
                     }
                 } else if !self.qualified_member(target, true) {

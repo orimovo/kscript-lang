@@ -128,7 +128,9 @@ impl Server {
                 })
                 .collect();
             for usage in &other_doc.external {
-                if usage.call == (symbol.kind == "function")
+                // A listed name does not say which kind it is.
+                if (usage.call == (symbol.kind == "function")
+                    || other_doc.listed.contains_key(usage.name))
                     && (!usage.scoped || symbol.scope_child)
                     && usage.name == symbol.name
                     && usage
@@ -327,8 +329,14 @@ impl Server {
             }
         {
             target = owner;
-            let Some((file, analysis, id)) =
-                self.declaration(&target, u.name, u.call, u.alias.is_some())
+            let public = u.alias.is_some();
+            let Some((file, analysis, id)) = self
+                .declaration(&target, u.name, u.call, public)
+                .or_else(|| {
+                    a.listed
+                        .contains_key(u.name)
+                        .then(|| self.declaration(&target, u.name, !u.call, public))?
+                })
             else {
                 return a.at(method, uri, params, at, &self.docs);
             };
