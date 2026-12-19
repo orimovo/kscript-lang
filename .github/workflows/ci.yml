@@ -89,7 +89,12 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.platforms.outputs.os) }}
-    runs-on: ${{ matrix.os }}
+        # The tests are CPU-bound on the runner's 4 cores, so two shards each run
+        # half of every nextest step. Together they run every test once.
+        shard: [1, 2]
+    # runner-warden (home-ci) when the repo variable for that OS is set, never for
+    # fork pull requests: their code always runs on GitHub's runners.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -103,26 +108,61 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: frontend
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          # Both shards build the same targets; one saves the shared cache.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+      - if: matrix.shard == 1
+        run: cargo fmt --all --check
+      - if: matrix.shard == 1
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Install cargo-nextest by digest
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       # nextest runs the test binaries in parallel. There are no doctests.
-      - run: cargo nextest run --locked --no-fail-fast
+      - run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/2
       - name: Run the catalogue tests offline with the stand-ins each test builds
         shell: bash
         run: |
           unset KSCRIPT_CATALOG
-          cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
+          cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/2 --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
       # Every target, never a list of names, so a feature-gated test file cannot
       # be left out. tools/check.py holds this step to that.
       - env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - run: cargo nextest run --locked --features fmt --test formatter
-      - run: cargo run --locked -- check examples/copy.kscript --json
-      - run: cargo run --locked -- run examples/email.kscript --json
+        run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/2 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      - if: matrix.shard == 1
+        run: cargo nextest run --locked --features fmt --test formatter
+      - if: matrix.shard == 1
+        run: cargo run --locked -- check examples/copy.kscript --json
+      - if: matrix.shard == 1
+        run: cargo run --locked -- run examples/email.kscript --json
+
+  # Release builds, packaging and installs run beside the tests, not after them.
+  package:
+    needs: platforms
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      KSCRIPT_TEST_NO_OPT: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.platforms.outputs.os) }}
+    # runner-warden (home-ci) when the repo variable for that OS is set, never for
+    # fork pull requests: their code always runs on GitHub's runners.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: package
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: cargo build --locked --release --no-default-features
       - name: Rehearse unsigned production preview
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
@@ -235,21 +275,22 @@ jobs:
 
   required:
     if: always()
-    needs: [platforms, quick, frontend, performance, profile]
+    needs: [platforms, quick, frontend, package, performance, profile]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PERFORMANCE" = success && test "$PROFILE" = success
+      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && test "$PERFORMANCE" = success && test "$PROFILE" = success
         env:
           PLATFORMS: ${{ needs.platforms.result }}
           PROFILE: ${{ needs.profile.result }}
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
+          PACKAGE: ${{ needs.package.result }}
           QUICK: ${{ needs.quick.result }}
 
   ci-ok:
     if: always()
-    needs: [platforms, quick, frontend, performance, profile]
+    needs: [platforms, quick, frontend, package, performance, profile]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
