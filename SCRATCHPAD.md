@@ -21,7 +21,7 @@ Evidence, remaining checks and next owner
 
 ### PLAN-1 · Record construction and projection · Open
 
-19 December · Compiler and library maintainers · base `9faf20f`. The [language plan](docs/plan-language.md) owns proposed semantics. On the development CLI save each case separately as `main.kscript` and run `kscript main.kscript`.
+19 December · Compiler and library maintainers · base `9faf20f`. The [language plan](plans/plan-language.md) owns proposed semantics. On the development CLI save each case separately as `main.kscript` and run `kscript main.kscript`.
 
 ```text
 interface Price { rate: float = 1.5 }

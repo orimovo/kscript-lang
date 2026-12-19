@@ -1,6 +1,6 @@
 # KScript implementation plan through 1.0
 
-[Delivery milestones](roadmap.md) · [Current language](language.md) · [Current libraries](https://github.com/orimovo/kscript-libraries/tree/main/libraries)
+[Delivery milestones](../docs/roadmap.md) · [Current language](../docs/language.md) · [Current libraries](https://github.com/orimovo/kscript-libraries/tree/main/libraries)
 
 **Start with record correctness and typed functions.** Keep old projects running while adding concrete structs and behaviour contracts. Use one issue tracker to prove the language, packages and execution modes work together. The release target is a small CLI that can check a single script offline and ship the same code as part of a service.
 
@@ -83,4 +83,4 @@ cargo test --locked --test records --test declared_fields --test methods
 python3 -B tools/check.py
 ```
 
-4. Run the [full Rust checks](status.md#checks) for frontend changes. Include exact spans, editor corrections, examples, VM and standalone results, catalogue compatibility and independent security review. Update the owning chapter and [progress](../PROGRESS.md) as each behaviour becomes available.
+4. Run the [full Rust checks](../docs/status.md#checks) for frontend changes. Include exact spans, editor corrections, examples, VM and standalone results, catalogue compatibility and independent security review. Update the owning chapter and [progress](../PROGRESS.md) as each behaviour becomes available.

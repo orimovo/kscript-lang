@@ -1,6 +1,6 @@
 # Compiler tools for people and coding agents
 
-[Implementation sequence](plan-index.md) · [Current tooling and evaluation protocol](llm.md)
+[Implementation sequence](plan-index.md) · [Current tooling and evaluation protocol](../docs/llm.md)
 
 A new contributor must be able to discover how to close an issue, make one edit and check it offline. A model with no KScript training should get the same answers as the editor. Build this alongside each language change. A proposal in these pages must never appear as an available capability in an older compiler.
 
@@ -59,6 +59,6 @@ Never execute project or dependency code for discovery. Do not include literal s
 
 ## Measure the outcome
 
-Extend the [evaluation suite](llm.md#prove-a-new-model-can-use-it) with held-out issue CRUD, a migration, a checkout provider fake, a reactive validation form, field rename, version skew, queue retries and a broken compiler diagnostic. Compare equivalent tasks in Go, PHP, Laravel with Livewire and TypeScript. Track framework tasks separately. Use the same outcome tests, model version, time and token budgets, fresh workspaces and at least five trials per condition. Separate no-guide, short-guide and full-tool runs.
+Extend the [evaluation suite](../docs/llm.md#prove-a-new-model-can-use-it) with held-out issue CRUD, a migration, a checkout provider fake, a reactive validation form, field rename, version skew, queue retries and a broken compiler diagnostic. Compare equivalent tasks in Go, PHP, Laravel with Livewire and TypeScript. Track framework tasks separately. Use the same outcome tests, model version, time and token budgets, fresh workspaces and at least five trials per condition. Separate no-guide, short-guide and full-tool runs.
 
 Publish task-level first-pass checks, hidden-test success before and after up to three repairs, total tokens, latency, cost, calls, invented APIs, unauthorised effects and sample uncertainty. Treat 90% first-pass checks and 85% completion within three repairs as pilot goals pending calibration. A single unauthorised effect blocks release. Run deterministic transcript and redaction tests on PRs. Keep live-model trials opt-in, capped and isolated from private code.

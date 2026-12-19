@@ -1,6 +1,6 @@
 # Migration and release gates
 
-[Implementation sequence](plan-index.md) · [Integration tests](plan-integration.md) · [Current release procedure](ci-cd.md#cut-a-release)
+[Implementation sequence](plan-index.md) · [Integration tests](plan-integration.md) · [Current release procedure](../docs/ci-cd.md#cut-a-release)
 
 Treat these as evidence gates, with no release date implied. Ship small increments. A language PR can add compatible support before a package uses it. Keep dependency upgrades separate from behavioural changes. The existing gated workflows own publication.
 
@@ -44,4 +44,4 @@ Use [compatibility.yml](../.github/workflows/compatibility.yml) to test the pinn
 
 Publish a normative grammar, typing and evaluation rules, effect and failure semantics, platform exceptions and a conformance corpus. Version source compatibility, public library APIs, tool JSON, host ABI and executable image formats separately. Define the supported reader/writer pairs and the deprecation window before removing any alias. Require release notes with before/after examples, automated fixes where safe and an explicit list of manual decisions.
 
-Run the [current CI and release checks](ci-cd.md), including optimised native cases, installer integrity, production omission, developer and CI profiles, archive verification and offline rollback. Recheck every supported OS and architecture. Require an independent security review for compiler, grants, package trust, host, installer, authentication, ownership and deployment changes. Track open findings in the scratch pad until covered. Record measured performance, model trial conditions and unsupported targets. Publish only when every mandatory gate has evidence.
+Run the [current CI and release checks](../docs/ci-cd.md), including optimised native cases, installer integrity, production omission, developer and CI profiles, archive verification and offline rollback. Recheck every supported OS and architecture. Require an independent security review for compiler, grants, package trust, host, installer, authentication, ownership and deployment changes. Track open findings in the scratch pad until covered. Record measured performance, model trial conditions and unsupported targets. Publish only when every mandatory gate has evidence.

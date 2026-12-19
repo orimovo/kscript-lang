@@ -4,7 +4,7 @@ Milestone 5, applications. A developer should be able to return a page from a ro
 
 ## Starting point
 
-[Typed views](language.md#typed-views) already lower to sealed `view.Html`, with expressions, branches, loops and a layout. The host component experiment in [src/modules.rs](../src/modules.rs) instead generates a data view and a dispatcher returning the rendered state. Every member is eligible. A rendered result cannot tell a repository which state to persist.
+[Typed views](../docs/language.md#typed-views) already lower to sealed `view.Html`, with expressions, branches, loops and a layout. The host component experiment in [src/modules.rs](../src/modules.rs) instead generates a data view and a dispatcher returning the rendered state. Every member is eligible. A rendered result cannot tell a repository which state to persist.
 
 In `kscript-libraries` on `origin/main`, `libraries/kscript-view/src/index.kscript` exports both `declare` and sealed `Html`. Separately, `libraries/kscript-live/src/index.kscript` provides server-defined components, form bindings and the `open → saved → refresh → reply` lifecycle. Its scoped snapshots already carry revisions. Reuse those checks. Neither a method name in markup nor an incoming action string grants permission.
 

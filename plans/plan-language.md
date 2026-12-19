@@ -1,6 +1,6 @@
 # Language implementation plan
 
-This proposal revises [records and calls](language.md) for [milestone 1](roadmap.md) and carries the same contracts through execution. The examples describe proposed syntax. Each builds on the issue tracker or shows an alternative declaration. Today `interface` declares concrete records, `function` loses the signature and every `match` requires a final wildcard.
+This proposal revises [records and calls](../docs/language.md) for [milestone 1](../docs/roadmap.md) and carries the same contracts through execution. The examples describe proposed syntax. Each builds on the issue tracker or shows an alternative declaration. Today `interface` declares concrete records, `function` loses the signature and every `match` requires a final wildcard.
 
 Start with record boundaries and refinements. Add callable signatures before behaviour, resolve composition before checking conformance, then add generics. Typed errors can proceed after records. Land tagged values and coverage checking together.
 
@@ -61,7 +61,7 @@ Retain the rules in `src/refinement.rs` and distinguish record renames from vali
 
 ### Native values and library boundaries
 
-Before adding a built-in, implement a library prototype and document its canonical text, equality, hashing, ordering, JSON, invalid input and resource bounds. Promote only semantics that need compiler support across packages. Register each accepted type once in the [native descriptor model](native-types.md#one-declaration-for-every-consumer). Exercise `src/domain.rs`, `src/values.rs`, compiler folding, `tests/native.rs`, descriptions and editor completion together.
+Before adding a built-in, implement a library prototype and document its canonical text, equality, hashing, ordering, JSON, invalid input and resource bounds. Promote only semantics that need compiler support across packages. Register each accepted type once in the [native descriptor model](../docs/native-types.md#one-declaration-for-every-consumer). Exercise `src/domain.rs`, `src/values.rs`, compiler folding, `tests/native.rs`, descriptions and editor completion together.
 
 | Value | Compiler work | Package work and regression |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ fn select(issue: Issue, keep: fn(Issue): bool): bool => keep(issue)
 echo select(issue, fn(i: Issue) => not i.closed)
 ```
 
-Implement the existing [signature proposal](language.md#typed-function-types-proposed-not-implemented). Require identical parameter count and types and an assignable result. Infer lambda parameters from the slot. Omitted results mean `any`. Check dynamic callable parameters on entry and results on each call. Preserve grant checks.
+Implement the existing [signature proposal](../docs/language.md#typed-function-types-proposed-not-implemented). Require identical parameter count and types and an assignable result. Infer lambda parameters from the slot. Omitted results mean `any`. Check dynamic callable parameters on entry and results on each call. Preserve grant checks.
 
 Carry signatures through `src/syntax.rs`, `src/compiler/closures.rs` and `src/compiler/arguments.rs`. Retain `function` for dynamic callers. Migrate predicates in `libraries/kscript-collections/src/index.kscript` once item types can be expressed.
 
@@ -169,4 +169,4 @@ Extend `src/syntax.rs`, `src/compiler.rs` and `src/vm.rs`. Trial explicit hit an
 
 ## Release checks
 
-For each step add positive and negative fixtures, precise spans, formatter round trips, editor and offline discovery checks, then compare VM and standalone output. Update the owning chapters and run `python3 -B tools/check.py` and the [Rust checks](status.md). Run affected package tests against the candidate compiler. Verify the previous catalogue during migration, then advance [catalogue.json](../catalogue.json) through the compatibility job with its tag and digest.
+For each step add positive and negative fixtures, precise spans, formatter round trips, editor and offline discovery checks, then compare VM and standalone output. Update the owning chapters and run `python3 -B tools/check.py` and the [Rust checks](../docs/status.md). Run affected package tests against the candidate compiler. Verify the previous catalogue during migration, then advance [catalogue.json](../catalogue.json) through the compatibility job with its tag and digest.

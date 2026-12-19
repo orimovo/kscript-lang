@@ -2,7 +2,7 @@
 
 [Implementation sequence](plan-index.md) · [Page and component](plan-web.md) · [End-to-end checks](plan-integration.md)
 
-Retain `kscript main.kscript` for a single script. Today [the generators](scaffolding.md) can create CLI, web, API and full-stack starters. Add the following as a full-stack example and an optional generator preset once it passes the integration checks. Never require this layout to resolve imports.
+Retain `kscript main.kscript` for a single script. Today [the generators](../docs/scaffolding.md) can create CLI, web, API and full-stack starters. Add the following as a full-stack example and an optional generator preset once it passes the integration checks. Never require this layout to resolve imports.
 
 ## Application-owned files
 

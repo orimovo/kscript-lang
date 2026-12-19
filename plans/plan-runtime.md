@@ -1,10 +1,10 @@
 # Runtime implementation plan
 
-These proposals cover [milestones 4–6](roadmap.md). Start with a sequential reference and record its results before changing scheduling or code generation. Each stage can ship independently behind a development switch. Keep release defaults unchanged until parity, independent security review and the [performance gates](performance.md) pass. Paths below belong to kscript-lang unless prefixed with kscript-libraries.
+These proposals cover [milestones 4–6](../docs/roadmap.md). Start with a sequential reference and record its results before changing scheduling or code generation. Each stage can ship independently behind a development switch. Keep release defaults unchanged until parity, independent security review and the [performance gates](../docs/performance.md) pass. Paths below belong to kscript-lang unless prefixed with kscript-libraries.
 
 ## 1. Join independent expressions within one scope
 
-Prototype one expression in [the grammar](language.md). The functions below stand for independent, pure calculations over a previously authorised issue.
+Prototype one expression in [the grammar](../docs/language.md). The functions below stand for independent, pure calculations over a previously authorised issue.
 
 ```text
 let summary = parallel {
@@ -34,7 +34,7 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 
 ## 2. Define a portable intermediate representation
 
-[Today's compiler](compiler.md) exposes inspection JSON and a private image codec in src/image_codec.rs. Keep both separate from the proposed interchange format. Introduce src/ir/ between checked lowering and backend emission. Start with constants, local slots, branches, checked arithmetic, typed calls and returns. Add exceptions, refinements, structured groups, cancellation checkpoints and effect declarations before moving applications. Cross-check each migrated operation against the existing path. Reject unsupported programs explicitly in the prototype.
+[Today's compiler](../docs/compiler.md) exposes inspection JSON and a private image codec in src/image_codec.rs. Keep both separate from the proposed interchange format. Introduce src/ir/ between checked lowering and backend emission. Start with constants, local slots, branches, checked arithmetic, typed calls and returns. Add exceptions, refinements, structured groups, cancellation checkpoints and effect declarations before moving applications. Cross-check each migrated operation against the existing path. Reject unsupported programs explicitly in the prototype.
 
 Specify fixed-width little-endian fields, UTF-8 strings, stable numeric operation IDs, symbolic host imports, typed block parameters and module-relative byte ranges. Exclude pointers, native enum layouts, credentials and resolved permissions. Include magic, major/minor version, required features, host ABI, section lengths and integrity digest. Reject incompatible majors, unsupported semantics and unknown required sections. Skip only length-delimited optional metadata within a compatible major. Never reuse retired IDs. Publish reader/writer fixtures for each supported pair and test older readers against newer output. Rebuild incompatible caches from trusted locked sources. Keep the prior runtime and matching image together for rollback.
 
@@ -57,10 +57,10 @@ Run cold starts separately. Warm all peers equally, alternate trial order and re
 
 ## 4. Qualify platforms and acceleration
 
-Use the [platform matrix](compiler.md#platform-contract) to track compiler host, executable target and library service support separately. Run golden programs on Linux GNU and musl, macOS and Windows across x64 and ARM64 where available. Check integer overflow, floating-point edge cases, Unicode, line endings, path case and symlinks, clocks, process exits and cancellation. Preserve language results and expose documented OS differences through host adapters. Return an explicit unsupported operation before effects when capabilities are absent.
+Use the [platform matrix](../docs/compiler.md#platform-contract) to track compiler host, executable target and library service support separately. Run golden programs on Linux GNU and musl, macOS and Windows across x64 and ARM64 where available. Check integer overflow, floating-point edge cases, Unicode, line endings, path case and symlinks, clocks, process exits and cancellation. Preserve language results and expose documented OS differences through host adapters. Return an explicit unsupported operation before effects when capabilities are absent.
 
 Prototype WASI with pure programs, a single-worker join and explicitly preopened directories. Test denied traversal, absent sockets and unavailable process creation. Compare RISC-V 64 Linux under emulation for correctness, then require real hardware, toolchain ownership and archive smoke tests before support or performance claims. Verify install, offline execution and rollback on every promoted target.
 
 Profile first. Prototype runtime-selected SIMD for a demonstrated hot loop with a portable scalar fallback. Test forced fallback, unsupported CPUs, unaligned input, tails, overflow and cancellation against the reference. Evaluate GPU offload only for sufficiently large pure batches through an optional provider. Include setup, copies, synchronisation, memory limits and device loss. Require end-to-end gains beyond measurement noise without correctness, size or latency regressions. Otherwise retain the scalar implementation.
 
-For each implementation stage run `python3 -B tools/check.py`, the [Rust checks](status.md) and applicable [CI budgets](ci-cd.md). Record executed targets, gaps and rollback evidence in PROGRESS.md. Publish library changes through the catalogue compatibility workflow.
+For each implementation stage run `python3 -B tools/check.py`, the [Rust checks](../docs/status.md) and applicable [CI budgets](../docs/ci-cd.md). Record executed targets, gaps and rollback evidence in PROGRESS.md. Publish library changes through the catalogue compatibility workflow.
