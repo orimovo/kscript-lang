@@ -462,15 +462,7 @@ impl Program {
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
                 Parse(k) => runtime::parse_op(pop!(), &strings[k], &self.rules)?,
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
-                Cast(k) => {
-                    let val = pop!();
-                    let ty = &strings[k];
-                    if val == Val::Null && ty.ends_with('?') {
-                        val
-                    } else {
-                        val.coerce(ty.trim_end_matches('?'))?
-                    }
-                }
+                Cast(k) => runtime::cast(pop!(), &strings[k], &self.rules)?,
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());

@@ -158,3 +158,8 @@ Independent review of `src/command_env.rs` and `execute`. Static plus a scratch 
 
 ## 17 December · docs translate job + pieces (`.github/workflows/docs.yml`, `tools/docs_pieces.py`), independent review done
 F1 (High) artifact name poisoning from a PR run: fixed, the seed comes only from an unexpired artifact of a tag push in this repository. F2 (High) `apply` inserted stored translations unchecked: fixed, each value must keep the source's tags and code and add none, else English and counted missing. F4 batch id from state validated, F6 unzip uses fullmatch, never overwrites, F8 symlinks kept as links. F3 open (needs the owner): `OPENAI_API_KEY` is an org secret, so a collaborator with write access could add a workflow on a branch that reads it. Move it to an Environment limited to `v*` tags with required reviewers. F5 and F7 are availability only.
+
+### HIDDEN-1 · hidden values · open (documented limit)
+18 December, `feat/hidden-fields`.
+`src/refinement.rs` `Rule::kind`: converting a record with an already hidden field to a refined field type (`oneOf`, `min`, `pattern`) validates the content, so success or a `Type` failure answers a question about it without `->reveal()`.
+Kept because re-checking a record must revalidate its hidden fields, and writing the type is as deliberate as `reveal` ([limits](docs/language.md#hidden-fields)). Next owner: the user, if `hidden` should ever bind script authors.

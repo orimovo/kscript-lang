@@ -318,6 +318,9 @@ impl Compiler<'_, '_> {
             let Some(kind) = self.cx.program.rules[record].fields.get(label).cloned() else {
                 return Err(err("KS_LABEL", range, "Unknown field of this model"));
             };
+            // A query compares what is stored, so it takes the plain value. A
+            // hidden one must be revealed here.
+            let kind = kind.strip_prefix("hidden ").unwrap_or(&kind).to_owned();
             let expected = if kind.ends_with('?') {
                 kind
             } else {

@@ -103,6 +103,8 @@ pub struct Refinement {
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
+    /// `hidden: true`: every value of this type is covered.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1031,6 +1033,7 @@ impl<'a> Parser<'a> {
                 with,
                 pattern: None,
                 choices: vec![],
+                hidden: false,
                 spans: vec![],
             }),
         });
@@ -1614,6 +1617,7 @@ impl<'a> Parser<'a> {
                 with: vec![],
                 pattern: None,
                 choices: vec![],
+                hidden: false,
                 spans: vec![],
             });
         }
@@ -1630,10 +1634,20 @@ impl<'a> Parser<'a> {
         let mut one_of = false;
         let mut fold = 0u8;
         let mut pattern = None;
+        let mut hidden = false;
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             let rule = self.bump();
             match rule.text {
+                // Saying it twice is allowed. `false` cannot uncover a type.
+                "hidden" => {
+                    self.need(":")?;
+                    let value = self.bump();
+                    if value.text != "true" {
+                        return Err(value.error("Expected true"));
+                    }
+                    hidden = true;
+                }
                 "min" if min.is_some() => return Err(rule.error("Duplicate min rule")),
                 "max" if max.is_some() => return Err(rule.error("Duplicate max rule")),
                 "pattern" if pattern.is_some() => {
@@ -1712,6 +1726,7 @@ impl<'a> Parser<'a> {
             with: vec![],
             pattern,
             choices: choices.unwrap_or_default(),
+            hidden,
             spans: vec![],
         })
     }
@@ -1737,6 +1752,12 @@ impl<'a> Parser<'a> {
         }
     }
     fn ty(&mut self) -> Result<String> {
+        // `hidden T` marks the whole type. A repeat changes nothing.
+        let mut hidden = false;
+        while self.text() == "hidden" && self.word_follows() {
+            self.bump();
+            hidden = true;
+        }
         let mut ty = String::new();
         loop {
             let first = self.peek();
@@ -1760,7 +1781,11 @@ impl<'a> Parser<'a> {
                 let item = self.ty();
                 self.depth -= 1;
                 let item = item?;
-                if item.contains('|') || item.contains('?') || item.contains('<') {
+                if item.contains('|')
+                    || item.contains('?')
+                    || item.contains('<')
+                    || item.starts_with("hidden ")
+                {
                     return Err(at.error("Expected one plain element type"));
                 }
                 self.tokens[self.at].left = true;
@@ -1808,7 +1833,12 @@ impl<'a> Parser<'a> {
             self.join();
             ty.push('|');
         }
-        Ok(ty)
+        Ok(if hidden { format!("hidden {ty}") } else { ty })
+    }
+    fn word_follows(&self) -> bool {
+        self.tokens
+            .get(self.at + 1)
+            .is_some_and(|next| next.word() && !next.newline)
     }
     fn join(&mut self) {
         self.tokens[self.at].left = true;
@@ -3394,6 +3424,7 @@ mod tests {
                 with: vec![],
                 pattern: None,
                 choices: vec![],
+                hidden: false,
                 spans: vec![],
             })
         );

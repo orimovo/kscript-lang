@@ -168,6 +168,8 @@ Every type in this table is implemented. `kscript describe` lists it under `type
 
 ## Planned types
 
+[Hidden fields](language.md#hidden-fields) already mask and omit a field such as `password: hidden string`. A built-in `password` type is a follow-up.
+
 None of these exists yet. A binding such as `let d: date = "2026-01-01"` fails with `KS_TYPE`. Keep them out of examples until `kscript describe` reports them. The [language tests](../tests/language.rs) check both rules.
 
 | Type | Required cases |
