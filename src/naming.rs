@@ -161,6 +161,10 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
 /// A function that returns a fence needs no result type. Read the source,
 /// since loading fills the type in.
 fn redundant_types(module: &Module, found: &mut Vec<Value>) {
+    // Most files hold no fence, and a second parse would cost `check` a fifth.
+    if !module.source.contains("```") {
+        return;
+    }
     let Ok(tree) = crate::syntax::parse(&module.source) else {
         return;
     };

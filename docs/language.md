@@ -891,11 +891,11 @@ Comments (`<!-- -->`), `k:` tag headers and `<k:raw>` bodies keep their braces. 
 
 A function whose whole body returns one `html`, `css` or `javascript` fence needs no result type, and `kscript check` warns (`KS_RETURN_TYPE`) when one is written. `css` and `javascript` fences are `string`s. In a file that imports a typed view library as `view`, an html fence is a [typed view](#typed-views) returning `view.Html`:
 
-```kscript fragment
+````kscript fragment
 fn greeting(name: string) => ```html
 <p>Hello {name}</p>
 ```
-```
+````
 
 | Case | Result |
 | --- | --- |
