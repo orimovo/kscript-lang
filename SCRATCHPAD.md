@@ -19,6 +19,26 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### PLAN-1 · Record construction and projection · Open
+
+19 December · Compiler and library maintainers · base `9faf20f`. The [language plan](docs/plan-language.md) owns proposed semantics. On the development CLI save each case separately as `main.kscript` and run `kscript main.kscript`.
+
+```text
+interface Price { rate: float = 1.5 }
+interface Item with [Price] { name: string }
+echo Item(name: "a").rate
+```
+
+`Price().rate` gives `1.5`. The composed call gives `KS_MISSING`. Check default preservation in `src/compiler.rs` and add cross-module parity cases to `tests/records.rs`.
+
+```text
+interface User { name: string, active?: bool }
+let u: User = {name: "Ann", actve: false}
+echo u->toJson()
+```
+
+The extra key disappears, as expected under today's projection rule. Before changing source literals, protect deliberate projection of already typed values in `tests/declared_fields.rs`. Check catalogue consumers for intentional extra fields. Close each case after its regression and migration checks land.
+
 ## 18 December · shared state security review (kscript-libraries `feat/shared-state`)
 Independent review, static plus executed. No critical or high findings. Fixed with tests in `services/src/shared.rs`: a large write could evict rows past the request deadline and never finish (medium), and `lock` could overrun its wait by the busy timeout (low). Documented in the provider README: wall-clock expiry, evictable values and unfenced `put`, full limit tables, unsalted key digests. Not run on Linux or Windows. No handoff.
 

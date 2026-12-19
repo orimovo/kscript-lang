@@ -4,6 +4,8 @@
 
 ## Delivery order
 
+The [implementation plan](plan-index.md) breaks milestones 1, 4, 5 and 6 into reviewable changes across the compiler and libraries. Keep the existing record grammar until the migration gate passes. The proposed split between concrete records and behaviour contracts supersedes the earlier design direction for new work. [Language and calls](language.md) still describes current behaviour.
+
 Each milestone ends in runnable evidence. Build the new language independently. The original C# implementation supplies examples and historical measurements. Milestones are dependencies, without calendar estimates.
 
 | Milestone | Work | Exit evidence |

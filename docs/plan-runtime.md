@@ -1,0 +1,66 @@
+# Runtime implementation plan
+
+These proposals cover [milestones 4–6](roadmap.md). Start with a sequential reference and record its results before changing scheduling or code generation. Each stage can ship independently behind a development switch. Keep release defaults unchanged until parity, independent security review and the [performance gates](performance.md) pass. Paths below belong to kscript-lang unless prefixed with kscript-libraries.
+
+## 1. Join independent expressions within one scope
+
+Prototype one expression in [the grammar](language.md). The functions below stand for independent, pure calculations over a previously authorised issue.
+
+```text
+let summary = parallel {
+    heading: formatHeading(issue),
+    estimate: estimatePoints(issue)
+}
+return "{summary.heading} ({summary.estimate})"
+```
+
+In src/syntax.rs recognise contextual `parallel` before a brace in expression position. Require at least one unique name and a value per entry. In src/compiler.rs bind every expression against the enclosing environment. Infer a record with the declared field order and individual result types, including nullability and refinements. A sibling is never in scope. Reject duplicate fields, mutable captures, shared handles, escaping control flow and effects that cannot be proved safe, including through indirect calls. Keep existing identifiers and scoped library blocks working. Test byte spans, formatter round trips, completions in src/lsp/ and offline explanations in src/agents.rs.
+
+Lower each entry to a child function with explicit immutable inputs and a result slot. Implement sequential execution first, then a bounded executor shared by src/vm.rs, src/image_runtime.rs and generated code through src/native.rs and src/standalone.in. Keep heap ownership local to each worker. Copy bounded values across the join until immutable sharing has a measured benefit. Preserve child references during pruning in src/prune.rs. Never expose thread identity, completion order or task handles.
+
+- Charge queued work, live children, depth, instructions, allocation, copied bytes and host calls against shared request limits. Reserve capacity before allocation. Reject over-limit groups before dispatch. On worker saturation let the caller run ready work so nested joins can progress on one worker. Bound the global queue and apply admission backpressure across requests.
+- Propagate the earliest deadline, request disconnect and parent cancellation to descendants. Poll at dispatch, loop back edges, calls and bounded intervals inside long operations. Stop admitting work on failure, signal siblings, join all children and release reservations before returning. Report the first failing field in declaration order among observed failures with its source range. Preserve secondary failures in that order and exclude sibling cancellation noise. External cancellation takes precedence. Return no partial record.
+- Initially allow pure work only. Later admit explicitly cancellable reads through src/host.rs with the caller's effective grants intersected with package policy. Require bounded I/O, cancellation acknowledgement and cleanup in kscript-libraries/services/src/storage/pg.rs before enabling database reads. Exclude transaction sharing and irreversible writes. Keep durable dispatch in kscript-libraries/libraries/kscript-job and kscript-worker.
+
+Add tests/parallel.rs with controlled barriers and a fake clock. Force reversed completions, simultaneous errors, cancellation before dispatch and during work, exhausted budgets and a disconnected client. Assert zero surviving children, returned pool capacity and an unaffected next request. Compare VM, fast and native results with sequential fixtures. Migrate only independent bindings. Leave dependent calls in sequence.
+
+```text
+let issue = readVisibleIssue(viewer, id)
+let heading = formatHeading(issue)
+let estimate = estimatePoints(issue)
+```
+
+Keep the visibility check outside the group. Roll back by restoring the two individual bindings.
+
+## 2. Define a portable intermediate representation
+
+[Today's compiler](compiler.md) exposes inspection JSON and a private image codec in src/image_codec.rs. Keep both separate from the proposed interchange format. Introduce src/ir/ between checked lowering and backend emission. Start with constants, local slots, branches, checked arithmetic, typed calls and returns. Add exceptions, refinements, structured groups, cancellation checkpoints and effect declarations before moving applications. Cross-check each migrated operation against the existing path. Reject unsupported programs explicitly in the prototype.
+
+Specify fixed-width little-endian fields, UTF-8 strings, stable numeric operation IDs, symbolic host imports, typed block parameters and module-relative byte ranges. Exclude pointers, native enum layouts, credentials and resolved permissions. Include magic, major/minor version, required features, host ABI, section lengths and integrity digest. Reject incompatible majors, unsupported semantics and unknown required sections. Skip only length-delimited optional metadata within a compatible major. Never reuse retired IDs. Publish reader/writer fixtures for each supported pair and test older readers against newer output. Rebuild incompatible caches from trusted locked sources. Keep the prior runtime and matching image together for rollback.
+
+Before execution, bound total and decoded sizes, counts, nesting and verifier work. Validate indices, control-flow joins, initialisation, result types, captures, limits and transitive effects. Recheck provenance, lock and host grants independently of the digest. Keep external loading disabled pending review. In tests/portable_ir.rs compare reproducible encodings across machines, round trips and differential execution. Fuzz truncation, overflow, invalid branches, forged effects and malformed source maps. Require bounded rejection before any host call.
+
+## 3. Compare the same issue tracker
+
+Retain benchmarks/application/run.py and its in-memory GET fixtures as a separate series. Its PHP development server cannot supply PHP-FPM results. Add benchmarks/application/tracker/ with a shared seed, migrations, golden responses and a driver adapted from benchmarks/application/client.go. Reuse the team boundary in examples/issues/packages/issues/src/index.kscript and test routing through kscript-libraries/libraries/kscript-routes. Agree the following fixture contract with the application owner before timing.
+
+| Request | Required work and assertion |
+| --- | --- |
+| GET /issues/7 | Authenticate, resolve membership, query by team and ID, render escaped issue details and verify status, content type and response bytes. Seed a second team with the same ID and a distinct title. |
+| POST /issues/7/close | Authenticate, verify CSRF and permission, conditionally close the open row and insert one IssueClosed outbox event in one transaction. Verify the committed row and event after a successful response. A repeated close must produce 409 for the stale revision with no extra event. |
+
+Exercise denial, missing records, concurrent closes, rollback and disconnects outside timing. For write throughput give each request a distinct seeded team with its own open issue 7. Reset between batches outside the timed interval. Count actual transitions. Report hot-row contention and retries separately. Reject samples with incorrect responses, cross-team leakage or unexpected final state.
+
+Compare KScript VM, fast and native builds with Go net/http, plain PHP and Laravel on PHP-FPM behind a FastCGI proxy and Laravel Octane with a pinned server. Use the same ingress, PostgreSQL snapshot, isolation, query semantics, authentication, rendering, logging, connection limits and CPU/RAM quotas. Document worker counts, OPcache, pool reuse, framework middleware and unavoidable proxy differences. Disable response caches. Validate persistent workers across alternating identities.
+
+Run cold starts separately. Warm all peers equally, alternate trial order and repeat paired read, write and fixed mixed loads at one client and increasing concurrency through saturation. Record offered load, completed requests per second, p50/p95/p99, timeouts, errors, CPU per success, whole-service peak memory, database calls and pool waits. Check client headroom. Store commands, revisions, versions, hardware, raw samples and spread under evidence/. Report overlapping noise as inconclusive. Keep build time and archive size separate. No speedup is assumed.
+
+## 4. Qualify platforms and acceleration
+
+Use the [platform matrix](compiler.md#platform-contract) to track compiler host, executable target and library service support separately. Run golden programs on Linux GNU and musl, macOS and Windows across x64 and ARM64 where available. Check integer overflow, floating-point edge cases, Unicode, line endings, path case and symlinks, clocks, process exits and cancellation. Preserve language results and expose documented OS differences through host adapters. Return an explicit unsupported operation before effects when capabilities are absent.
+
+Prototype WASI with pure programs, a single-worker join and explicitly preopened directories. Test denied traversal, absent sockets and unavailable process creation. Compare RISC-V 64 Linux under emulation for correctness, then require real hardware, toolchain ownership and archive smoke tests before support or performance claims. Verify install, offline execution and rollback on every promoted target.
+
+Profile first. Prototype runtime-selected SIMD for a demonstrated hot loop with a portable scalar fallback. Test forced fallback, unsupported CPUs, unaligned input, tails, overflow and cancellation against the reference. Evaluate GPU offload only for sufficiently large pure batches through an optional provider. Include setup, copies, synchronisation, memory limits and device loss. Require end-to-end gains beyond measurement noise without correctness, size or latency regressions. Otherwise retain the scalar implementation.
+
+For each implementation stage run `python3 -B tools/check.py`, the [Rust checks](status.md) and applicable [CI budgets](ci-cd.md). Record executed targets, gaps and rollback evidence in PROGRESS.md. Publish library changes through the catalogue compatibility workflow.
