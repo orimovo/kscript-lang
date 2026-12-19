@@ -126,8 +126,8 @@ fn required_fields_and_types_stay_checked() {
     // Reading it gives `string?`, which a `string` binding refuses.
     p.reject(
         &format!("{head}let r: R = {{a: 1}}\nlet s: string = r.b"),
-        "KS_TYPE",
-        "let s: string = r.b",
+        "KS_NULLABLE",
+        "r.b",
     );
     // An unknown field is still unknown.
     p.reject(

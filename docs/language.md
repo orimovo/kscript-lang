@@ -145,6 +145,8 @@ Model fields take the same spelling. Marking twice is allowed. No declaration re
 | `->withHidden()->toJson()` | JSON with every hidden value, for that output only |
 | `->withHidden([.password, .token])->toJson()` | Only those fields of a declared interface, or of each item of a `list<T>` of one |
 
+`reveal`, `hide` and `isHidden` accept `T?` without a check. `reveal` and `hide` give `T?` back.
+
 `withHidden` is valid only directly before `toJson()`. `.field` is checked at compile time: an unknown field is `KS_FIELD`, a repeat `KS_DUPLICATE`, an empty list `KS_ARGUMENT` and an untyped receiver `KS_TYPE`. It never changes what `echo` or logs show. It calls the built-in `toJson`, not a type's own.
 
 `kscript describe` lists no hidden field and none of a hidden type's `oneOf` or `not` values. A library's typed `field` hook receives `hidden: true` if its `FieldType` declares `hidden?: bool`. A query compares plain values, so reveal a hidden value before passing it.
@@ -199,6 +201,34 @@ A known [currency code](../src/syntax.rs) followed by a digit is a money literal
 Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Decide collection mutation separately. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
 Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`; models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+
+### Null safety
+
+A `T?` value may be compared, read with `?.`, defaulted with `??` or passed where `T?` or `any` is expected. Operators, `->` methods, indexing, `for`, conditions and `T` arguments report `KS_NULLABLE` until a check narrows it. A check works on a binding or a field path such as `book.author`.
+
+```kscript
+fn find(id: int): string? => id == 1 ? "Dune" : null
+
+fn show(id: int): string {
+    let title = find(id)
+    if title == null { return "none" }
+    return title->upper()
+}
+
+echo show(1)
+echo (find(2) ?? "unknown")->upper()
+```
+
+| Narrowed by | Holds |
+| --- | --- |
+| `if x != null`, `while x != null`, `assert(x != null)` | Inside the branch or body, after `assert` |
+| `if x == null { return }` (or `throw`, `break`, `continue`) | After the `if` |
+| `x != null and ...`, `x == null or ...`, `x != null ? ... : ...` | In the right side or branch |
+| `x = value` with a non-null value | Until the next assignment |
+| `x ?? throw ...` | The result has the type of `x` without `?` |
+| `record ?? { ... }` | The literal must have every required field (`KS_FIELD`) |
+
+Assigning a nullable value ends the narrowing, also inside a loop or a local function. A function stored as a value copies the declared type, so check again inside it. `any` is not checked. Interpolating a null value prints `null`. A recovery binding such as `let n: int = x catch => 0` checks `x` at run time.
 
 ## Calls are a language feature
 
