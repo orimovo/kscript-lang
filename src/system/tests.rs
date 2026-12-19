@@ -535,3 +535,19 @@ fn sending_a_file_does_not_raise_the_request_budget() {
     assert!(after >= budget && after < budget + Duration::from_secs(2));
     assert_eq!(client.join().unwrap(), "reply:one");
 }
+
+#[test]
+fn host_calls_refuse_hidden_values_before_anything_else() {
+    // No grant is set, so only the earlier refusal can answer KS_HIDDEN.
+    let hidden = Val::Str("secret".into()).hide();
+    let nested = Val::List(crate::gc::Shared::new(vec![hidden.clone()]));
+    for (name, args) in [
+        ("hostRead", vec![hidden.clone()]),
+        ("hostSend", vec![nested.clone()]),
+        ("hostService", vec![nested]),
+        ("hostWrite", vec![Val::Str("a.txt".into()), hidden]),
+    ] {
+        let mut stack = args;
+        assert_eq!(call(name, &mut stack), Err("KS_HIDDEN".into()), "{name}");
+    }
+}

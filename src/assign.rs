@@ -1,7 +1,7 @@
 //! Index and field assignment. Kept apart from `values` so a standalone program
 //! that never assigns under a binding does not carry it.
 use crate::values::{
-    Discard, LIMIT, MAX_BYTES, MAX_ITEMS, Renderer,
+    Discard, LIMIT, MAX_BYTES, MAX_ITEMS, Renderer, SECRET, Secrets,
     Val::{self, *},
 };
 
@@ -10,6 +10,7 @@ impl Val {
     fn measure(&self, depth: usize) -> Result<usize, String> {
         let mut out = Discard;
         let mut target = Renderer {
+            secrets: Secrets::Count,
             out: &mut out,
             remaining: MAX_BYTES,
             overflowed: false,
@@ -64,6 +65,7 @@ impl Val {
                     }
                     found
                 }
+                (Hidden(_), _) | (_, Hidden(_)) => return Err(SECRET.into()),
                 _ => return Err("KS_INDEX".into()),
             };
             match next {
@@ -107,10 +109,9 @@ impl Val {
                     let items = xs.make_mut();
                     if last {
                         let value = value.take().ok_or("KS_STACK")?;
-                        if n == items.len() {
-                            items.push(value);
-                        } else {
-                            items[n] = value;
+                        match items.get_mut(n) {
+                            Some(slot) => *slot = covered(slot, value),
+                            None => items.push(value),
                         }
                         break;
                     }
@@ -125,6 +126,10 @@ impl Val {
                     let items = xs.make_mut();
                     if last {
                         let value = value.take().ok_or("KS_STACK")?;
+                        let value = match items.get(&**k) {
+                            Some(old) => covered(old, value),
+                            None => value,
+                        };
                         items.insert(k.to_string(), value);
                         break;
                     }
@@ -136,5 +141,13 @@ impl Val {
             size = 0;
         }
         Ok(())
+    }
+}
+
+// Replacing a hidden entry keeps it hidden, as `set` does.
+fn covered(old: &Val, value: Val) -> Val {
+    match old {
+        Hidden(_) => value.hide(),
+        _ => value,
     }
 }
