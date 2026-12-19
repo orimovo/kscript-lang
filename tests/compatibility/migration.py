@@ -71,24 +71,67 @@ def fixture(cli, project, name, packages, expected):
     print(f"{name} passed on the locked VM and standalone")
 
     if name == "outcoded":
-        # If a package starts accepting either spelling, review dispatch
-        # precedence and empty-tail behaviour before removing the blocker.
-        for label, method, path in (("tail", "GET", "/tasks/:id/:rest*"),
-                                    ("wildcard", "ANY", "/tasks/:id")):
-            probe = label + ".kscript"
-            (project / probe).write_text(
-                'import "kscript/router" as router\n'
-                f'let routes = router.table([router.route("{method}", "{path}", "task")])\n',
-                encoding="utf-8",
-            )
-            binary = project / (label + ".exe" if os.name == "nt" else label)
-            run(cli, "lock", probe)
-            run(cli, "build", probe, "--out", binary, "--fast", "--locked")
-            rejected = run(cli, probe, "--locked", code=3)
-            if (json.loads(rejected.stdout)["diagnostics"][0]["code"] != "KS_THROW"
-                    or not run(binary, code=3).stderr.startswith(b"KS_THROW")):
-                raise AssertionError(f"Review {label} route support")
-        print("Router still rejects multi-segment captures and wildcard methods")
+        check_routes(cli, project, run)
+
+
+# `:name*` takes the rest of a path, including none of it. A literal wins over a
+# capture, a capture over the end of a path, and the end of a path over `:name*`.
+ROUTES = """import "kscript/router" as router
+let routes = router.table([
+    router.get("/tasks/:id/:rest*", "tail"),
+    router.get("/tasks/:id", "show"),
+    router.get("/tasks/new", "form"),
+    router.get("/tasks/:id/edit", "edit"),
+    router.post("/files/:path*", "store"),
+    router.get("/files/index", "index")
+])
+fn seen(routes: router.Router, method: string, path: string): string {
+    let found = router.match(routes, method: method, path: path)
+    return "{found.status} {found.name} {found.params->get('id', '-')} [{found.params->get('rest', '-')}] {found.allow}"
+}
+assert(seen(routes, 'GET', '/tasks/7') == '200 show 7 [-] ')
+assert(seen(routes, 'GET', '/tasks/new') == '200 form - [-] ')
+assert(seen(routes, 'GET', '/tasks/7/edit') == '200 edit 7 [-] ')
+assert(seen(routes, 'GET', '/tasks/7/a') == '200 tail 7 [a] ')
+assert(seen(routes, 'GET', '/tasks/7/edit/a') == '200 tail 7 [edit/a] ')
+assert(seen(routes, 'GET', '/tasks/7/a/b') == '200 tail 7 [a/b] ')
+assert(seen(routes, 'POST', '/tasks/7/a') == '405  - [-] GET')
+assert(seen(routes, 'GET', '/tasks/7/') == '400  - [-] ')
+assert(seen(routes, 'GET', '/tasks/7/../8') == '400  - [-] ')
+assert(seen(routes, 'GET', '/tasks') == '404  - [-] ')
+assert(router.match(routes, method: 'POST', path: '/files')->parameter('path') == '')
+assert(seen(routes, 'GET', '/files/index') == '200 index - [-] ')
+assert(seen(routes, 'POST', '/files/index') == '405  - [-] GET')
+let tail = router.table([router.get("/tasks/:id/:rest*", "tail")])
+let empty = router.match(tail, method: 'GET', path: '/tasks/7')
+assert(empty.status == 200 and empty->parameter('rest') == '')
+echo "routes matched"
+"""
+
+
+def check_routes(cli, project, run):
+    """Check tail precedence and that wildcard methods stay rejected."""
+    def compiled(label, source, code=0):
+        probe = label + ".test.kscript"
+        (project / probe).write_text(source, encoding="utf-8")
+        binary = project / (label + ".exe" if os.name == "nt" else label)
+        run(cli, "lock", probe)
+        run(cli, "build", probe, "--out", binary, "--fast", "--locked")
+        return run(cli, probe, "--locked", code=code), run(binary, code=code)
+
+    for result in compiled("tail", ROUTES):
+        if result.stdout != b"routes matched\n":
+            raise AssertionError(("tail", result.stdout, result.stderr))
+    # A package that starts accepting ANY needs its precedence reviewed first.
+    for label, method, path in (("wildcard", "ANY", "/tasks/:id"),
+                                ("inner_tail", "GET", "/tasks/:rest*/edit")):
+        source = ('import "kscript/router" as router\n'
+                  f'let routes = router.table([router.route("{method}", "{path}", "task")])\n')
+        rejected, built = compiled(label, source, code=3)
+        if (json.loads(rejected.stdout)["diagnostics"][0]["code"] != "KS_THROW"
+                or not built.stderr.startswith(b"KS_THROW")):
+            raise AssertionError(f"Review {label} route support")
+    print("Router tail routes match; wildcard methods stay rejected")
 
 
 def main():
