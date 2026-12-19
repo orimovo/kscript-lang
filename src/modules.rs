@@ -157,6 +157,34 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
+// Adapters that apply `http.sessionSameSite`. An older one would ignore the
+// key and send Lax cookies, so the application is refused instead.
+#[cfg(feature = "host")]
+const SESSION_POLICY_ADAPTERS: [&str; 1] =
+    // 0.3.0-rc.3
+    ["b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"];
+
+#[cfg(feature = "host")]
+fn session_policy(modules: &[Module]) -> Result<()> {
+    let declared = modules[0]
+        .manifest
+        .as_ref()
+        .is_some_and(|m| m["httpPolicy"].get("sessionSameSite").is_some());
+    let ignored = modules.iter().any(|module| {
+        module.manifest.as_ref().is_some_and(|m| {
+            m["name"] == "kscript/http"
+                && !SESSION_POLICY_ADAPTERS.contains(&digest(&module.source).as_str())
+        })
+    });
+    if declared && ignored {
+        return Err(error(
+            "KS_MANIFEST",
+            "http.sessionSameSite needs kscript/http 0.3.0-rc.3 or later",
+        ));
+    }
+    Ok(())
+}
+
 // Authority belongs to the compiler. Installing a new catalogue cannot
 // whitelist an altered host adapter, even if it reuses a package name.
 #[cfg(feature = "host")]
@@ -223,17 +251,26 @@ fn http_policy(policy: &Value) -> bool {
             | "permissionsPolicy" => header_text,
             "cookieDomains" => domain_name,
             "redirectOrigins" => https_origin,
+            "sessionSameSite" => same_site,
             _ => return false,
         };
         let Some(list) = values.as_array() else {
             return false;
         };
         let mut seen = BTreeSet::new();
-        (1..=16).contains(&list.len())
+        // One answer only, so a manifest can never hold both.
+        let limit = if key == "sessionSameSite" { 1 } else { 16 };
+        (1..=limit).contains(&list.len())
             && list
                 .iter()
                 .all(|v| v.as_str().is_some_and(|v| valid(v) && seen.insert(v)))
     })
+}
+
+#[cfg(feature = "host")]
+// The sign-in cookies' SameSite. `None` and other spellings are never accepted.
+fn same_site(value: &str) -> bool {
+    matches!(value, "Lax" | "Strict")
 }
 
 #[cfg(feature = "host")]
@@ -298,6 +335,8 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
                     source,
                     "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0"
                         | "cd97561eb60fd2ceec8abac945d9f54bbef829fdb186807e7ea321dfe2e444cf"
+                    // 0.3.0-rc.3 allows a Lax or Strict session cookie.
+                    | "b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"
                 )
         }
         _ => false,
@@ -358,6 +397,11 @@ fn http_adapter_status_and_source_are_reviewed_together() {
     );
     assert!(http_set(old_types, auth_status, auth_source));
     assert!(http_set(types, auth_status, source));
+    assert!(http_set(
+        types,
+        auth_status,
+        "b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"
+    ));
     assert!(!http_set(old_types, auth_status, source));
     assert!(!http_set(types, auth_status, auth_source));
     assert!(!http_set(types, new_status, source));
@@ -2104,6 +2148,8 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
     graph.visit(&app, app.entry.clone(), 0)?;
     link_factories(&mut graph.modules)?;
+    #[cfg(feature = "host")]
+    session_policy(&graph.modules)?;
     Ok(graph.modules)
 }
 
@@ -5031,6 +5077,23 @@ mod tests {
 
     #[cfg(feature = "host")]
     #[test]
+    fn a_session_policy_refuses_an_adapter_that_would_ignore_it() {
+        let project = Project::new();
+        project.write(INDEX, "fn foo() {}");
+        project.write(MANIFEST_PATH, &LIB.replace("acme/math", "kscript/http"));
+        let app = APP.replace("acme/math", "kscript/http");
+        let import = IMPORT.replace("acme/math", "kscript/http");
+        project.write(MANIFEST, &app);
+        project.parse(&import).unwrap();
+        for site in ["Lax", "Strict"] {
+            let policy = format!(r#"1,"http":{{"sessionSameSite":["{site}"]}},"#);
+            project.write(MANIFEST, &app.replacen("1,", &policy, 1));
+            project.denied(&import, "KS_MANIFEST");
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
     fn http_policy_is_declared_only_by_the_application() {
         let project = Project::new();
         let good = r#""contentSecurityPolicy":["default-src 'self'"],"cacheControl":["public, max-age=60"],"cookieDomains":["example.org"],"redirectOrigins":["https://git.example.org","https://example.org:8443"]"#;
@@ -5039,9 +5102,23 @@ mod tests {
             &format!(r#"{{"schemaVersion":1,"http":{{{good}}}}}"#),
         );
         project.parse("echo 1").unwrap();
+        for site in ["Lax", "Strict"] {
+            project.write(
+                MANIFEST,
+                &format!(r#"{{"schemaVersion":1,"http":{{"sessionSameSite":["{site}"]}}}}"#),
+            );
+            project.parse("echo 1").unwrap();
+        }
         for bad in [
             r#"[]"#,
             r#"{"unknown":["a"]}"#,
+            r#"{"sessionSameSite":["None"]}"#,
+            r#"{"sessionSameSite":["lax"]}"#,
+            r#"{"sessionSameSite":["STRICT"]}"#,
+            r#"{"sessionSameSite":["Strict "]}"#,
+            r#"{"sessionSameSite":["Lax\r\nX-Injected: 1"]}"#,
+            r#"{"sessionSameSite":["Lax","Strict"]}"#,
+            r#"{"sessionSameSite":"Strict"}"#,
             r#"{"cacheControl":[]}"#,
             r#"{"cacheControl":"no-cache"}"#,
             r#"{"cacheControl":["a","a"]}"#,

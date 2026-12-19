@@ -321,10 +321,7 @@ fn hostile_view_markup_stays_bounded() {
         assert_eq!(p.refused(&source).0, "KS_SYNTAX", "{opener}");
     }
     // Many comments, none ending in `--!>`, under the source limit.
-    let comments = format!(
-        "{USE}export view V {{\n{}\n}}\n",
-        "<!---->".repeat(100_000)
-    );
+    let comments = format!("{USE}export view V {{\n{}\n}}\n", "<!---->".repeat(100_000));
     assert_eq!(p.output(&comments, "echo pages.V()->type()"), "string");
     // Only an ASCII name or `_` opens a slot, as in a fence.
     let accent = format!("{USE}export view V {{\n<p>{{é}}</p>\n}}\n");
