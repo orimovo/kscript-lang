@@ -153,6 +153,28 @@ Model fields take the same spelling. Marking twice is allowed. No declaration re
 
 Limits. This guards against accidental disclosure, not against the script's author, who can call `reveal`. A conversion to a refined type checks the hidden content, so a deliberate check can answer questions about it. A field is only protected if it is marked: the built-in `toJson` on an `any` writes every unmarked field, including ones a type's own `toJson` would leave out.
 
+## Exports
+
+A declaration is private to its file unless it is exported, either at the declaration (`export fn`, `export type`, `export view`) or by name in a list.
+
+```kscript fragment
+export { total, Price, Card }
+export {
+    Currency,
+    checkout,
+}
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| What can be listed | `fn`, `type`, `interface`, `enum`, `const` and named blocks such as `view` and `policy`, declared in the same file. A list may come before or after them |
+| Shape | One or more names in braces. It may wrap lines and end with a trailing comma, like `import "x" { a, b }` |
+| Unknown name | `KS_NAME` at the name. An imported name cannot be listed again |
+| Listed twice, or already exported at its declaration | `KS_DUPLICATE` at the name |
+| A `let`, `var` or nested function | `KS_SYNTAX` |
+| Constants | `export const` and a list both work. A constant is public as before |
+| Editor | A listed name is a reference: definition, references, rename and completion inside the braces use it |
+
 ## Imports
 
 `import "x" as y` reaches a module's exports as `y.name`. `import "x" { a, b }` brings only the listed exports into scope as `a` and `b`. `import "x" as y { a }` does both. A module is imported by one statement.
@@ -496,6 +518,32 @@ echo van->describe()
 echo literal->describe()
 ```
 
+### Declared fields only
+
+A value checked against an interface is a copy holding only its declared fields. Anything else is dropped, so `toJson`, `echo`, state and SQL never see it.
+
+```kscript
+interface Pub { name: string }
+interface User { name: string, password: string }
+let user: User = {name: 'ann', password: 'pw'}
+let shown: Pub = user
+echo shown->toJson()                              // {"name":"ann"}
+let parsed: Pub = '{"name":"b","admin":true}'->parseJson()
+echo parsed->toJson()                             // {"name":"b"}
+```
+
+| Case | Result |
+| --- | --- |
+| Typed `let`, `var`, parameter, function or route result, `list<T>` item, nested field, map literal, library `Self` result | Extra keys dropped |
+| The source value | Unchanged: `user` still has `password` |
+| A library `Self` result that breaks the record | Fails in a script's own call. `catch Type` on a typed binding catches it when the call is written in the bound expression, not inside a function it calls. A bound route parameter rejects instead. A record with another library's sealed field cannot pass |
+| A library `Self[]` result | An untyped `list`: rows keep every key until bound as `list<T>` |
+| A narrowed value checked as the wider type again | `KS_FIELD`, since the field is gone |
+| Untyped `parseJson`, `map`, `any`, or the result of `set`, `merge` and `push` | Keeps every key until checked |
+| Unknown keys in JSON | Dropped. Rejecting or keeping them is not offered yet |
+
+A missing or wrong declared field still fails. The [tests](../tests/declared_fields.rs) run on the VM and standalone.
+
 An exported record with methods or defaults also exports its constructor. A plain exported data shape exports only its type. Every `catch` level works in a record: a handler after the closing brace, a handler after a method, and `catch` on a function, block, expression, lambda or typed boundary.
 
 ### Composition with `with [A, B]`
@@ -601,6 +649,58 @@ An unknown field is `KS_LABEL`, an unknown `.word` is `KS_ENUM`, a wrong value i
 ## Other proposals to prototype
 
 Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Evaluate static failure annotations such as `T!` separately. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
+
+### Typed function types (proposed, not implemented)
+
+Lets a real provider and a fake be checked before the program runs. `interface` stays as it is. It gains no new keyword, `implements` or classes.
+
+Today every function value has the one type `function`. This passes `kscript check` and fails when run with `KS_TYPE`.
+
+```kscript fragment
+interface Payments { charge: function }
+fn checkout(p: Payments): string {
+    let id: string = p.charge(1)
+    return id
+}
+echo checkout(Payments(charge: fn(amount: int) => amount))
+```
+
+Proposed. The mistake above becomes a `check` error at `charge:`.
+
+```kscript fragment
+interface Payments { charge: fn(int): string }
+```
+
+| Question | Proposed rule |
+| --- | --- |
+| Spelling | `fn(T, U): R` wherever a type is written. Without `: R` the result is `any`. `function` stays for any function |
+| Nullable | `fn(int): string?` has a nullable result. An optional field is written `charge?: fn(int): string`. A nullable function elsewhere stays `function?` |
+| Match | The same parameter count and types. The result must be assignable to `R`. No variance in the first version |
+| Calling | Arguments are checked while compiling and the call has type `R`, so null safety applies to it |
+| Function with no declared result | `R` is checked when the call returns, as other typed boundaries are |
+| From `function` or `any` | Parameters are checked when the value crosses into the typed slot, the result at each call. Failure is `KS_TYPE` |
+| Permissions | No change. A type never grants access, and the `KS_GRANT` over-approximation stays |
+| Sealed types | A signature may name one. A fake outside the declaring module still cannot create its values |
+| Editor | Hover and signature help show the signature. Completion works on the result |
+
+**Not in this step: methods without a body in `interface`.** `fn charge(amount: int): string` alone is `KS_SYNTAX` today. Parsing it would not be enough for Go-style interfaces: a record's method is chosen from its static type, and passing one record with methods where another is expected is `KS_FIELD`, even when both declare the same methods. Plain data records with the same fields are already accepted for each other. A record of typed functions covers swapping and faking without dynamic dispatch.
+
+| Also considered | Why not first |
+| --- | --- |
+| Structural method interfaces | Needs dynamic dispatch. A larger change to the compiler and both backends |
+| Nominal `implements` | A second way to describe a shape |
+| Keep `function` only | Mistakes in a fake appear only on the path that runs it |
+
+Acceptance cases:
+
+- A matching declared function and lambda are accepted. A wrong count, parameter type or result type is rejected with the span of the value.
+- A call's result is typed, including `T?` narrowing.
+- A dynamic value with the wrong signature fails with `KS_TYPE` on both backends.
+- Granting, locking and `sealed` tests are unchanged.
+- The formatter, hover and completion handle the new spelling.
+- The production CLI size change is measured against its budget. Not estimated here.
+
+Open: whether a nullable function needs its own spelling, and whether a named alias for a long signature is worth adding later.
 
 ## Typed blocks from libraries
 
@@ -843,6 +943,45 @@ An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as
 | Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
 | Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
 
+#### Markup without a fence
+
+A view's block may hold the markup itself. It is the same text as the fence: the same checks, escaping and `k:` tags, and errors at the same places.
+
+```kscript fragment
+export view Card(title: string) {
+    <article><h1>{title}</h1></article>
+}
+```
+
+The block is markup when it starts with `<` or `{name`. Its closing `}` ends the last line (`view Site { <hr> }` on one line also works). Where a brace could be read two ways the compiler refuses it:
+
+| Written in the block | Result |
+| --- | --- |
+| A literal `}` in view text | Write `&#125;`, or use the fence |
+| A literal `{` that opens no slot | Write `&#123;` or `\{` |
+| `{` or `}` inside a tag, other than `attribute={value}` or a slot in a quoted value | `KS_VIEW` |
+| `{` or `}` inside `<style>`, `<script>`, `xmp`, `iframe`, `noembed` or `noframes` | `KS_VIEW`. Use the fence |
+| A `}` in text, comments aside, that does not end a line, or has `<` after it | `KS_VIEW` |
+
+Comments (`<!-- -->`), `k:` tag headers and `<k:raw>` bodies keep their braces. The formatter leaves the markup, indentation included, as written.
+
+#### A function that returns a fence
+
+A function whose whole body returns one `html`, `css` or `javascript` fence needs no result type, and `kscript check` warns (`KS_RETURN_TYPE`) when one is written. `css` and `javascript` fences are `string`s. In a file that imports a typed view library as `view`, an html fence is a [typed view](#typed-views) returning `view.Html`:
+
+````kscript fragment
+fn greeting(name: string) => ```html
+<p>Hello {name}</p>
+```
+````
+
+| Case | Result |
+| --- | --- |
+| No result type, or `view.Html`, with a typed `view` import | A typed view: the same checks, escaping and `k:` tags |
+| Another result type, such as `string` | The fence's text, unchanged, for templates a library fills in |
+| No typed `view` import | The fence's text, a `string` |
+| Statements before the `return`, or a generic function | An ordinary function: the fence is text |
+
 ### Typed views
 
 **Experiment.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
@@ -1023,6 +1162,6 @@ fn status(request: http.Request): http.StatusCode {
 
 In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with a scalar literal value. It cannot capture any other binding from the top-level script body.
 
-A declared field must be present even when its value may be null, unless it is declared optional: `interface Reply { status: int, location?: string }`. A literal or input may omit an optional field, or give `null`. The checked value is left as it was, without the field, and `r.location` has type `string?` and reads `null` when absent (`r.location ?? "/"`). A given optional field keeps its declared type, which a failed check reports as `expected`. The interface description lists optional fields under `optional`. Only interface fields can be optional. Extra fields are preserved. Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
+A declared field must be present even when its value may be null, unless it is declared optional: `interface Reply { status: int, location?: string }`. A literal or input may omit an optional field, or give `null`. The checked value stays without the field, and `r.location` has type `string?` and reads `null` when absent (`r.location ?? "/"`). A given optional field keeps its declared type, which a failed check reports as `expected`. The interface description lists optional fields under `optional`. Only interface fields can be optional. A checked value holds [only its declared fields](#declared-fields-only). Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
 
 An exported function can declare a required first parameter such as `self: Setup` for arrow calls. A named receiver matches its defining declaration across aliases. A different package declaring its own `Setup` does not receive those methods. Built-in method conflicts still need an explicit qualified function call. Project completion follows the same visibility and graph lock rules. The [contract tests](../tests/contracts.rs) and [method tests](../tests/extensions.rs) exercise both backends.

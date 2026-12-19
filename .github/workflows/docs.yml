@@ -42,6 +42,11 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.library.outputs.present == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: docs
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: steps.library.outputs.present == 'true'
         run: cargo build --locked --features docs --bin kscript
       - name: Earlier releases, for the version picker
         if: steps.library.outputs.present == 'true' && github.event_name == 'push'

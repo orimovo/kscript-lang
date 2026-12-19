@@ -19,6 +19,26 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### PLAN-1 · Record construction and projection · Open
+
+19 December · Compiler and library maintainers · base `9faf20f`. The [language plan](plans/plan-language.md) owns proposed semantics. On the development CLI save each case separately as `main.kscript` and run `kscript main.kscript`.
+
+```text
+interface Price { rate: float = 1.5 }
+interface Item with [Price] { name: string }
+echo Item(name: "a").rate
+```
+
+`Price().rate` gives `1.5`. The composed call gives `KS_MISSING`. Check default preservation in `src/compiler.rs` and add cross-module parity cases to `tests/records.rs`.
+
+```text
+interface User { name: string, active?: bool }
+let u: User = {name: "Ann", actve: false}
+echo u->toJson()
+```
+
+The extra key disappears, as expected under today's projection rule. Before changing source literals, protect deliberate projection of already typed values in `tests/declared_fields.rs`. Check catalogue consumers for intentional extra fields. Close each case after its regression and migration checks land.
+
 ## 18 December · shared state security review (kscript-libraries `feat/shared-state`)
 Independent review, static plus executed. No critical or high findings. Fixed with tests in `services/src/shared.rs`: a large write could evict rows past the request deadline and never finish (medium), and `lock` could overrun its wait by the busy timeout (low). Documented in the provider README: wall-clock expiry, evictable values and unfenced `put`, full limit tables, unsalted key digests. Not run on Linux or Windows. No handoff.
 
@@ -26,6 +46,7 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 
 | Finding | Evidence | Next check |
 | --- | --- | --- |
+| A library `Self.Field` result is typed as the caller's field enum but the library checks it only as `string` (19 December) | Read only | Probe with a library verb returning an unlisted name, then check it at the caller as `Self` results are |
 | A `fn` bound with `let` and called by name is inlined, so it reads later values of an outer `var` and can assign it, though [language](docs/language.md) says captures are copies and assigning one is `KS_IMMUTABLE` (main 48248ad, 18 December) | `var h = 1` / `let f = fn() { h = 2` newline `return 0 }` / `f()` / `echo h` prints 2 | Reject or copy captures in the inlined form; unowned |
 | A child that exits without reading stdin makes [`collect`](src/process.rs) report `KS_IO` | Read only | Decide whether `EPIPE` on stdin is a failure, then add a `tests/process.rs` case |
 | The [editor launcher](src/commands.rs) excludes only the exact working directory from its PATH search | Read only | Exclude every directory under the project root |

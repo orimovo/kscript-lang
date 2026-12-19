@@ -162,7 +162,7 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 #[cfg(feature = "host")]
 const SESSION_POLICY_ADAPTERS: [&str; 1] =
     // 0.3.0-rc.3
-    ["b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"];
+    ["d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"];
 
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
@@ -336,7 +336,7 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
                     "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0"
                         | "cd97561eb60fd2ceec8abac945d9f54bbef829fdb186807e7ea321dfe2e444cf"
                     // 0.3.0-rc.3 allows a Lax or Strict session cookie.
-                    | "b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"
+                    | "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
                 )
         }
         _ => false,
@@ -400,7 +400,7 @@ fn http_adapter_status_and_source_are_reviewed_together() {
     assert!(http_set(
         types,
         auth_status,
-        "b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"
+        "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
     ));
     assert!(!http_set(old_types, auth_status, source));
     assert!(!http_set(types, auth_status, auth_source));
@@ -1792,6 +1792,8 @@ impl<'a> Graph<'a> {
                     imports.insert(alias.clone(), target);
                 }
                 S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
+                // A view that is not exported is still only a function.
+                S::Bind { value, .. } if views_block(value) => {}
                 #[cfg(feature = "host")]
                 S::Expr(e) if part && matches!(e.kind, E::Scope(..)) && !block => block = true,
                 // A policy block (F16 B) only names functions, so an imported
@@ -2986,6 +2988,14 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
     Ok(())
 }
 
+/// Whether `value` is a `view Name(…) { … }` block, which `link_views` turns
+/// into a function or `reject_stray_views` refuses.
+fn views_block(value: &syntax::Expr) -> bool {
+    matches!(&value.kind, syntax::E::Scope(target, _, children)
+        if matches!(&target.kind, syntax::E::Name(n) if n == "view")
+            && children.iter().any(|c| c.name == "#html"))
+}
+
 /// A view library exports `declare(source, refs, values)`. Its result type
 /// names the value a `view Name(params) { … }` declaration builds.
 fn view_libraries(graph: &[Module]) -> Vec<Option<String>> {
@@ -3023,6 +3033,15 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
         let mut refused = None;
         let mut wrapped = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
+            match lower_fence_function(stmt, imports, &html) {
+                Some(Ok(Some(layout))) => {
+                    if let S::Fn(f) = &stmt.kind {
+                        wrapped.push((f.name.clone(), layout, at));
+                    }
+                }
+                Some(Err(rejection)) => refused = refused.or(Some((at, rejection))),
+                _ => {}
+            }
             match lower_view_declaration(stmt, imports, &declares, &html) {
                 Some(Ok((function, layout))) => {
                     if let Some(layout) = layout {
@@ -3128,6 +3147,42 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `fn page(x: T) => ```html … ```` returns a fence, so its result type needs
+/// no writing. In a module that imports a typed view library as `view`, an
+/// html one is a typed view: the same checks, escaping and `view.Html`. Any
+/// other is the fence's text, a `string`. A declared type other than
+/// `view.Html` keeps the text.
+fn lower_fence_function(
+    stmt: &mut Stmt,
+    imports: &std::collections::BTreeMap<String, usize>,
+    html: &[bool],
+) -> Option<std::result::Result<Option<crate::view_html::Layout>, crate::views::Rejection>> {
+    let at = (stmt.start, stmt.end);
+    let S::Fn(f) = &mut stmt.kind else {
+        return None;
+    };
+    let (label, from, body) = syntax::returned_fence(f)?;
+    // A block language of a library's own reads its fences itself.
+    if imports.contains_key(label) || !["html", "css", "javascript"].contains(&label) {
+        return None;
+    }
+    let typed = label == "html"
+        && imports.get("view").is_some_and(|&owner| html[owner])
+        && f.result.as_deref().is_none_or(|t| t == "view.Html");
+    if !typed {
+        f.result.get_or_insert_with(|| "string".into());
+        return Some(Ok(None));
+    }
+    let slots: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
+    Some(
+        crate::view_html::lower(body, from, &slots, "view", at).map(|(body, layout)| {
+            f.body = body;
+            f.result = Some("view.Html".into());
+            layout
+        }),
+    )
 }
 
 /// `view BookPage(book: Book) { ```html … ``` }` in a file that imports a view

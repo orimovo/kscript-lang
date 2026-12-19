@@ -255,10 +255,48 @@ impl Analysis<'_> {
         json!({"signatures":signatures,"activeSignature":best,"activeParameter":active.min(n.saturating_sub(1))})
     }
 
+    /// Inside `export { … }`: the file's declarations not yet listed.
+    fn export_complete(&self, at: usize) -> Option<Value> {
+        let before = self.source.get(..at)?;
+        let prefix = before
+            .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()?;
+        let start = at - prefix.len();
+        let head = &before[..before.rfind("export")?];
+        let list = before[head.len() + 6..].trim_start().strip_prefix('{')?;
+        if list.contains('}') || !(head.is_empty() || head.ends_with('\n')) {
+            return None;
+        }
+        let listed: Vec<&str> = list.split(',').map(str::trim).collect();
+        let mut items: Vec<_> = self
+            .functions
+            .values()
+            .chain(self.types.values())
+            .chain(self.constants.values())
+            .map(|&id| &self.symbols[id])
+            .filter(|s| {
+                !s.exported
+                    && !s.name.contains(['#', '.'])
+                    && s.name.starts_with(prefix)
+                    && !listed.contains(&s.name.as_str())
+            })
+            .collect();
+        items.sort_unstable_by_key(|s| &s.name);
+        items.dedup_by_key(|s| &s.name);
+        let items: Vec<_> = items
+            .iter()
+            .map(|s| rich_item(&s.name, s.kind, &s.signature, &s.docs))
+            .collect();
+        Some(json!({"items":items,"range":self.range(&(start..at)),"incomplete":false}))
+    }
+
     /// Completion inside the `{…}` of an html fence: slot names (view
     /// parameters, component fields), then the fields of the slot's type after
     /// a `.`, and the component's actions after `on={`.
     pub fn fence_complete(&self, at: usize) -> Option<Value> {
+        if let Some(answer) = self.export_complete(at) {
+            return Some(answer);
+        }
         let fence = self
             .fences
             .iter()

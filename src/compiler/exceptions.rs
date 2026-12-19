@@ -98,6 +98,20 @@ impl Compiler<'_, '_> {
         }
         self.finish_exit(Exit::Return)
     }
+    // Turn the check at `at` into one that raises a catchable failure.
+    fn catchable(&mut self, at: usize, expected: &str) {
+        // A list of a declared type is checked through its own synthetic
+        // rule, so name that rule.
+        let named = match self.body.ops.get(at) {
+            Some(Op::Refine(id, nullable, _)) => {
+                format!("#{id}{}", if *nullable { "?" } else { "" })
+            }
+            Some(Op::Cast(_)) => expected.to_owned(),
+            _ => return,
+        };
+        let k = self.key(&named);
+        self.body.ops[at] = Op::Boundary(k);
+    }
     // A boundary inside the guard checks the input against the declared type
     // and raises a catchable `Type` failure. The fallback is checked outside
     // the guard, so a fallback of the wrong type stays fatal. `statement`
@@ -120,6 +134,15 @@ impl Compiler<'_, '_> {
                 } else {
                     self.expr_for(input, expected)?
                 };
+                // Library `Self` results checked anywhere in the input,
+                // such as in either branch of a ternary, belong to this
+                // boundary too. Bodies compiled apart keep their own checks.
+                for i in 0..self.self_checks.len() {
+                    let at = self.self_checks[i];
+                    if at > guard {
+                        self.catchable(at, expected);
+                    }
+                }
                 let before = self.body.ops.len();
                 // The boundary checks a possibly null value at run time.
                 let actual = if nullable(&actual) && !accepts_null(expected) {
@@ -128,19 +151,8 @@ impl Compiler<'_, '_> {
                     actual
                 };
                 self.cast(&actual, expected, Some(input))?;
-                if self.body.ops.len() > before
-                    && matches!(self.body.ops.last(), Some(Op::Refine(..) | Op::Cast(_)))
-                {
-                    // A list of a declared type is checked through its own
-                    // synthetic rule, so name that rule.
-                    let named = match self.body.ops.last() {
-                        Some(Op::Refine(id, nullable, _)) => {
-                            format!("#{id}{}", if *nullable { "?" } else { "" })
-                        }
-                        _ => expected.to_owned(),
-                    };
-                    let k = self.key(&named);
-                    *self.body.ops.last_mut().unwrap() = Op::Boundary(k);
+                if self.body.ops.len() > before {
+                    self.catchable(self.body.ops.len() - 1, expected);
                 }
                 expected.to_owned()
             }

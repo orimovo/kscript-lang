@@ -225,6 +225,8 @@ pub enum E {
     Fence {
         label: String,
         start: usize,
+        /// Where `body` starts.
+        from: usize,
         body: String,
     },
     Interpolate(Vec<Expr>),
@@ -374,6 +376,51 @@ pub(crate) const ATTRIBUTES: [&str; 7] = [
     "throws",
 ];
 
+/// The label, body offset and body of a function whose whole body returns one
+/// labelled fence, such as `fn page() => ```html …```.
+pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str)> {
+    let [
+        Stmt {
+            kind: S::Return(Some(value)),
+            ..
+        },
+    ] = f.body.as_slice()
+    else {
+        return None;
+    };
+    match &value.kind {
+        E::Fence {
+            label, from, body, ..
+        } if f.builder.is_none() && f.generic.is_none() => Some((label, *from, body)),
+        _ => None,
+    }
+}
+
+/// An exported named block. Imported files cannot execute top-level code, so
+/// it constructs a fresh value per call. The loader links its result to the
+/// block type.
+fn factory(name: String, value: Expr) -> Function {
+    Function {
+        builder: None,
+        generic: None,
+        name,
+        export: true,
+        params: vec![],
+        result: None,
+        body: vec![Stmt {
+            start: value.start,
+            end: value.end,
+            kind: S::Return(Some(value)),
+        }],
+    }
+}
+
+/// Whether `value` is the block that declares `name`, as `route name(…) {}` is.
+fn declares(value: &Expr, name: &str) -> bool {
+    matches!(&value.kind, E::Scope(_, args, _)
+        if matches!(args.first().map(|a| &a.value.kind), Some(E::Str(s)) if s == name))
+}
+
 // Attributes and `///` docs describe declarations only.
 fn documented(kind: &S) -> bool {
     match kind {
@@ -481,9 +528,32 @@ impl Token<'_> {
 struct Lexer<'a> {
     source: &'a str,
     pos: usize,
+    /// How much of `view Name(…) {` has just been read. A view block that
+    /// then opens with `<` or a slot holds markup, not tokens.
+    view: u8,
+    parens: u32,
+}
+
+/// The `view` state in which the next text may be markup.
+const MARKUP: u8 = 5;
+
+/// Whether the token is the markup of an unfenced view. No other token that
+/// starts with `<` or `{` is longer than two bytes.
+pub(crate) fn is_markup(token: &str) -> bool {
+    // It keeps the indentation of its first line.
+    let text = token.trim_start_matches([' ', '\t']);
+    text.len() > 2 && text.starts_with(['<', '{'])
 }
 
 impl<'a> Lexer<'a> {
+    fn new(source: &'a str, pos: usize) -> Self {
+        Self {
+            source,
+            pos,
+            view: 0,
+            parens: 0,
+        }
+    }
     fn rest(&self) -> &'a str {
         &self.source[self.pos..]
     }
@@ -547,6 +617,8 @@ impl<'a> Lexer<'a> {
     // read as part of the expression, so report the brace that opened it.
     fn interpolation(&mut self, level: usize) -> Result<usize> {
         let open = self.pos - 1;
+        // Tokens inside a slot say nothing about an enclosing view header.
+        let state = (std::mem::take(&mut self.view), self.parens);
         let unclosed = || {
             diagnostic_at(
                 "KS_SYNTAX",
@@ -564,12 +636,33 @@ impl<'a> Lexer<'a> {
             match token.text {
                 "" => return Err(unclosed()),
                 "{" => braces += 1,
-                "}" if braces == 0 => return Ok(token.start),
+                "}" if braces == 0 => {
+                    (self.view, self.parens) = state;
+                    return Ok(token.start);
+                }
                 "}" => braces -= 1,
                 _ => {}
             }
         }
     }
+    /// The next `>` outside brackets, or `None` when the header has none.
+    fn angle(&mut self, level: usize) -> Result<Option<usize>> {
+        let mut depth = 0usize;
+        loop {
+            let token = self.next(level)?;
+            depth = match token.text {
+                "" => return Ok(None),
+                "(" | "[" | "{" => depth + 1,
+                ")" | "]" | "}" => match depth.checked_sub(1) {
+                    Some(depth) => depth,
+                    None => return Ok(None),
+                },
+                ">" if depth == 0 => return Ok(Some(token.start)),
+                _ => depth,
+            };
+        }
+    }
+
     fn next(&mut self, level: usize) -> Result<Token<'a>> {
         let from = self.pos;
         self.take(char::is_whitespace);
@@ -579,6 +672,14 @@ impl<'a> Lexer<'a> {
         };
         if level > LIMIT {
             return Err(self.token(start).error("Nesting limit exceeded"));
+        }
+        if self.view == MARKUP {
+            self.pos = start;
+            if self.markup_ahead() {
+                self.view = 0;
+                return self.markup(from, level);
+            }
+            self.pos = start + c.len_utf8();
         }
         let ident = |x: char| x.is_alphanumeric() || x == '_';
         if c == '/' && self.eat("/") {
@@ -665,11 +766,254 @@ impl<'a> Lexer<'a> {
         } else {
             return Err(self.token(start).error("Unexpected character"));
         }
-        Ok(Token {
+        let token = Token {
             newline: self.source[from..start].contains(['\r', '\n']),
+            ..self.token(start)
+        };
+        if !token.comment() {
+            self.track(token);
+        }
+        Ok(token)
+    }
+
+    /// Follow `view Name(…) {` through the tokens.
+    fn track(&mut self, token: Token<'a>) {
+        if self.view == 3 {
+            match token.text {
+                "(" => self.parens += 1,
+                ")" => {
+                    self.parens -= 1;
+                    if self.parens == 0 {
+                        self.view = 4;
+                    }
+                }
+                "" => self.view = 0,
+                _ => {}
+            }
+            return;
+        }
+        self.view = match (self.view, token.text) {
+            (1, _) if token.word() && !token.newline => 2,
+            (2, "(") => {
+                self.parens = 1;
+                3
+            }
+            (2 | 4, "{") => MARKUP,
+            (_, "view") => 1,
+            _ => 0,
+        };
+    }
+
+    fn markup_ahead(&self) -> bool {
+        let rest = self.rest().as_bytes();
+        match rest.first() {
+            Some(b'<') => true,
+            Some(b'{') => opens_slot(&self.source[self.pos..]),
+            _ => false,
+        }
+    }
+
+    /// The markup of an unfenced view, as one token, up to the block's `}`.
+    /// This only finds the end of the text and refuses any brace that could
+    /// be read two ways. The view checker reads the text as it reads a fence.
+    fn markup(&mut self, from: usize, level: usize) -> Result<Token<'a>> {
+        let source = self.source;
+        let first = self.pos;
+        // The first line keeps its indentation, as a fence does.
+        let start = source[from..first]
+            .rfind('\n')
+            .map_or(first, |n| from + n + 1);
+        let close = loop {
+            let at = self.pos;
+            let rest = self.rest();
+            let Some(c) = rest.chars().next() else {
+                return Err(diagnostic_at(
+                    "KS_SYNTAX",
+                    "Expected } to close this view, or a { in it is still open",
+                    first,
+                    first + 1,
+                ));
+            };
+            match c {
+                '}' => break at,
+                '{' => self.markup_slot(level)?,
+                '\\' if rest[1..].starts_with('{') => self.pos += 2,
+                '<' => self.markup_tag(level)?,
+                _ => self.pos += c.len_utf8(),
+            }
+        };
+        let body = &source[start..close];
+        let line = body.rfind('\n');
+        let after = source[close + 1..]
+            .split('\n')
+            .next()
+            .unwrap_or_default()
+            .trim();
+        let alone = source[from..close].contains('\n')
+            && line.is_none_or(|n| !body[n + 1..].trim().is_empty())
+            || !(after.is_empty() || ["}", ";", "//", "/*"].iter().any(|s| after.starts_with(s)))
+            || source[close + 1..].trim_start().starts_with('<');
+        if alone {
+            return Err(diagnostic_at(
+                "KS_VIEW",
+                "Write &#125; for a } in view text. The } that closes a view ends its line",
+                close,
+                close + 1,
+            ));
+        }
+        let text = body.trim_end_matches([' ', '\t']);
+        let text = text
+            .strip_suffix("\r\n")
+            .or_else(|| text.strip_suffix('\n'))
+            .unwrap_or(text);
+        self.pos = start + text.len();
+        Ok(Token {
+            newline: source[from..first].contains(['\r', '\n']),
             ..self.token(start)
         })
     }
+
+    /// The `{…}` of a slot in markup. Any other `{` is refused.
+    fn markup_slot(&mut self, level: usize) -> Result<()> {
+        let at = self.pos;
+        if !opens_slot(self.rest()) {
+            return Err(diagnostic_at(
+                "KS_VIEW",
+                "Write &#123; for a literal { in an unfenced view",
+                at,
+                at + 1,
+            ));
+        }
+        self.pos += 1;
+        // A slot may itself hold a view block, so nesting counts.
+        self.interpolation(level + 1)?;
+        Ok(())
+    }
+
+    /// A comment, `k:` tag or HTML tag at `<`, or a `<` that opens nothing.
+    fn markup_tag(&mut self, level: usize) -> Result<()> {
+        let start = self.pos;
+        let rest = self.rest();
+        let unclosed = |message| diagnostic_at("KS_VIEW", message, start, start + 1);
+        if let Some(body) = rest.strip_prefix("<!--") {
+            let end = if body.starts_with('>') {
+                1
+            } else if body.starts_with("->") {
+                2
+            } else {
+                // One forward scan, so many comments stay linear.
+                let bytes = body.as_bytes();
+                (0..bytes.len())
+                    .find_map(|n| {
+                        let tail = &bytes[n..];
+                        if tail.starts_with(b"-->") {
+                            Some(n + 3)
+                        } else {
+                            tail.starts_with(b"--!>").then_some(n + 4)
+                        }
+                    })
+                    .ok_or_else(|| unclosed("A comment is not closed"))?
+            };
+            self.pos += 4 + end;
+            return Ok(());
+        }
+        let closing = rest[1..].starts_with('/');
+        let tail = &rest[1 + usize::from(closing)..];
+        if !tail.starts_with(|c: char| c.is_ascii_alphabetic() || c == '!' || c == '?') {
+            self.pos += 1;
+            return Ok(());
+        }
+        if tail.starts_with("k:") || tail.starts_with("K:") {
+            let after = start + rest.len() - tail.len() + 2;
+            let end = Lexer::new(self.source, after)
+                .angle(level + 1)?
+                .ok_or_else(|| unclosed("Expected > to close this k: tag"))?;
+            self.pos = end + 1;
+            let raw = !closing && self.source[after..end].trim() == "raw";
+            if raw {
+                let len = self
+                    .rest()
+                    .find("</k:raw>")
+                    .ok_or_else(|| unclosed("k:raw is not closed"))?;
+                self.pos += len;
+            }
+            return Ok(());
+        }
+        let name: String = tail
+            .chars()
+            .take_while(|c| !c.is_ascii_whitespace() && !matches!(c, '/' | '>'))
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        self.pos += 1;
+        let mut quote = None;
+        loop {
+            let rest = self.rest();
+            let Some(c) = rest.chars().next() else {
+                return Err(unclosed("A tag is not closed"));
+            };
+            match c {
+                '{' if opens_slot(rest) => {
+                    self.markup_slot(level)?;
+                    continue;
+                }
+                '\\' if rest[1..].starts_with('{') => self.pos += 1,
+                '{' | '}' => {
+                    let at = self.pos;
+                    return Err(diagnostic_at(
+                        "KS_VIEW",
+                        "Write &#123; or &#125; for a brace inside a tag",
+                        at,
+                        at + 1,
+                    ));
+                }
+                '>' if quote.is_none() => break,
+                '"' | '\'' if quote == Some(c) => quote = None,
+                // A quote opens a value only after `=`.
+                '"' | '\''
+                    if quote.is_none()
+                        && self.source[start..self.pos].trim_end().ends_with('=') =>
+                {
+                    quote = Some(c)
+                }
+                _ => {}
+            }
+            self.pos += self.rest().chars().next().map_or(0, char::len_utf8);
+        }
+        self.pos += 1;
+        if closing || !["script", "style", "xmp", "iframe", "noembed", "noframes"].contains(&&*name)
+        {
+            return Ok(());
+        }
+        // A brace here is code, and could as well close the view.
+        let body = self.rest().as_bytes();
+        let end = format!("</{name}");
+        let mut len = 0;
+        while len < body.len()
+            && !body[len..]
+                .get(..end.len())
+                .is_some_and(|w| w.eq_ignore_ascii_case(end.as_bytes()))
+        {
+            if matches!(body[len], b'{' | b'}') {
+                let at = self.pos + len;
+                return Err(diagnostic_at(
+                    "KS_VIEW",
+                    "Braces in <style> or <script> need the fenced ```html form",
+                    at,
+                    at + 1,
+                ));
+            }
+            len += 1;
+        }
+        self.pos += len;
+        Ok(())
+    }
+}
+
+/// Whether `text` starts with `{` and a name, which opens a slot.
+fn opens_slot(text: &str) -> bool {
+    text.strip_prefix('{')
+        // The same names as the view checker's.
+        .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
 }
 
 struct Parser<'a> {
@@ -689,13 +1033,17 @@ struct Parser<'a> {
     anonymous: bool,
     // The next atom is the implicit receiver of a shorthand callback.
     implicit: bool,
+    // The names of the file's `export { … }` lists, with their spans.
+    listed: Vec<(String, usize, usize)>,
+    // Records whose constructor stays private when the record is listed.
+    plain_records: Vec<String>,
     // Token index just past the braced body of the latest statement or
     // function. An arrow body clears it, even when it ends in a brace.
     braced: usize,
 }
 impl<'a> Parser<'a> {
     fn new(source: &'a str, start: usize, depth: usize) -> Result<Self> {
-        let mut lexer = Lexer { source, pos: start };
+        let mut lexer = Lexer::new(source, start);
         let mut tokens = Vec::new();
         let mut comments = Vec::new();
         let mut newline = false;
@@ -729,6 +1077,8 @@ impl<'a> Parser<'a> {
             legacy: false,
             anonymous: false,
             implicit: false,
+            listed: Vec::new(),
+            plain_records: Vec::new(),
             braced: usize::MAX,
         })
     }
@@ -824,7 +1174,12 @@ impl<'a> Parser<'a> {
         while !self.text().is_empty() && (top || self.text() != "}") {
             self.tokens[self.at].statement = true;
             let attributed = top && self.attributes()?;
-            if top && self.record_ahead() {
+            if top && self.text() == "export" && self.ahead(1) == "{" {
+                if attributed {
+                    return Err(self.attribute_error("Attributes must precede a declaration"));
+                }
+                self.export_list()?;
+            } else if top && self.record_ahead() {
                 self.class(&mut result)?;
             } else {
                 let stmt = self.statement(top)?;
@@ -842,7 +1197,104 @@ impl<'a> Parser<'a> {
                 return Err(self.peek().error("Expected a newline or ;"));
             }
         }
+        if top {
+            self.export_listed(&mut result)?;
+        }
         Ok(result)
+    }
+    /// `export { a, b }`. The declarations it names are marked once the whole
+    /// file is read, so the list may come before or after them.
+    fn export_list(&mut self) -> Result<()> {
+        self.bump();
+        self.need("{")?;
+        loop {
+            let t = self.peek();
+            let name = self.name()?;
+            if self.listed.iter().any(|(n, ..)| *n == name) {
+                return Err(diagnostic_at(
+                    "KS_DUPLICATE",
+                    "This name is already exported",
+                    t.start,
+                    t.end,
+                ));
+            }
+            self.listed.push((name, t.start, t.end));
+            if !self.take(",") || self.text() == "}" {
+                break;
+            }
+        }
+        self.need("}")
+    }
+    /// Mark each listed declaration as exported. A list names declarations of
+    /// its own file.
+    fn export_listed(&mut self, stmts: &mut [Stmt]) -> Result<()> {
+        for (name, start, end) in std::mem::take(&mut self.listed) {
+            let (mut found, mut repeated, mut private) = (false, false, false);
+            for stmt in stmts.iter_mut() {
+                // A named block, view or constant that is not exported yet
+                // takes the form its `export` spelling parses to.
+                let replace = match &mut stmt.kind {
+                    S::Fn(f) if f.name == name => {
+                        repeated |= f.export;
+                        f.export = !self.plain_records.contains(&name);
+                        found = true;
+                        None
+                    }
+                    S::Type(t) if t.name == name => {
+                        repeated |= t.export;
+                        t.export = true;
+                        found = true;
+                        None
+                    }
+                    // `export const` already made this one public.
+                    S::Constant { name: n, .. } if *n == name => {
+                        repeated = true;
+                        None
+                    }
+                    S::Bind {
+                        mode,
+                        name: n,
+                        ty,
+                        value,
+                    } if *n == name && mode == "const" => Some(S::Constant {
+                        name: n.clone(),
+                        ty: ty.take(),
+                        value: value.clone(),
+                    }),
+                    S::Bind {
+                        mode,
+                        name: n,
+                        value,
+                        ..
+                    } if *n == name && mode == "let" && declares(value, n) => {
+                        Some(S::Fn(factory(n.clone(), value.clone())))
+                    }
+                    S::Bind { name: n, .. } | S::Lambda(n, _) if *n == name => {
+                        private = true;
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = replace {
+                    stmt.kind = kind;
+                    found = true;
+                }
+            }
+            let (code, message) = if repeated {
+                ("KS_DUPLICATE", "This name is already exported")
+            } else if found {
+                continue;
+            } else if private {
+                (
+                    "KS_SYNTAX",
+                    "Export a fn, type, interface, enum, const or named declaration",
+                )
+            } else {
+                ("KS_NAME", "An export list names a declaration of this file")
+            };
+            return Err(diagnostic_at(code, message, start, end));
+        }
+        Ok(())
     }
     #[cold]
     fn attribute_error(&self, message: &str) -> Value {
@@ -1018,7 +1470,11 @@ impl<'a> Parser<'a> {
         let end = self.end();
         // A plain data shape exports only its type. A record with behaviour
         // also exports the constructor.
-        let public = export && (defaults || !methods.is_empty());
+        let behaviour = defaults || !methods.is_empty();
+        if !behaviour {
+            self.plain_records.push(name.clone());
+        }
+        let public = export && behaviour;
         // A composed type has no constructor or marker: its fields come from
         // the interfaces it names.
         let plain = with.is_empty();
@@ -1974,21 +2430,7 @@ impl<'a> Parser<'a> {
             end: self.end(),
         };
         if export {
-            // Imported files cannot execute top-level code. Construct a fresh
-            // value per call. The loader links its result to the block type.
-            return Ok(S::Fn(Function {
-                builder: None,
-                generic: None,
-                name,
-                export,
-                params: vec![],
-                result: None,
-                body: vec![Stmt {
-                    start: value.start,
-                    end: value.end,
-                    kind: S::Return(Some(value)),
-                }],
-            }));
+            return Ok(S::Fn(factory(name, value)));
         }
         Ok(S::Bind {
             mode: "let".into(),
@@ -2001,7 +2443,8 @@ impl<'a> Parser<'a> {
     // Whether the block after the argument list opens with an html fence.
     fn fenced_body(&self) -> bool {
         let end = self.after_args(0);
-        self.ahead(end) == "{" && self.ahead(end + 1).starts_with("```html")
+        let body = self.ahead(end + 1);
+        self.ahead(end) == "{" && (body.starts_with("```html") || is_markup(body))
     }
 
     // `view Name(title: string?, count: int = 0)`. Plain types stay the
@@ -2360,10 +2803,7 @@ impl<'a> Parser<'a> {
             unescape(&self.source[a..b]).ok_or_else(|| t.error("Invalid string escape"))
         };
         let mut parts = vec![];
-        let mut cursor = Lexer {
-            source: self.source,
-            pos: start,
-        };
+        let mut cursor = Lexer::new(self.source, start);
         while cursor.pos < end {
             match cursor.advance() {
                 Some('\\') => cursor.escape(),
@@ -2591,6 +3031,7 @@ impl<'a> Parser<'a> {
                     E::Fence {
                         label: label.into(),
                         start: t.start + 3,
+                        from: t.start + 4 + s[3..].find('\n').unwrap_or_default(),
                         body: body.into(),
                     }
                 })
@@ -2716,18 +3157,28 @@ impl<'a> Parser<'a> {
             if self.text().starts_with('@') {
                 return Err(self.attribute_error("Block fields take /// docs, not attributes"));
             }
-            let mut child = if typed && self.text().starts_with("```") {
+            let markup = is_markup(self.text());
+            let mut child = if typed && (markup || self.text().starts_with("```")) {
                 // A fenced view (F14 B): `html` text the compiler checks. The
                 // child keeps the text and the byte offset where it starts.
+                // Markup written directly in a view block is the same text.
                 let token = self.peek();
-                let value = self.expr(0)?;
-                let E::Fence { label, body, .. } = value.kind else {
-                    return Err(token.error("Expected an html view"));
+                let (from, body) = if markup {
+                    self.bump();
+                    (token.start, token.text.to_owned())
+                } else {
+                    let value = self.expr(0)?;
+                    let E::Fence {
+                        label, from, body, ..
+                    } = value.kind
+                    else {
+                        return Err(token.error("Expected an html view"));
+                    };
+                    if label != "html" {
+                        return Err(token.error("Expected an html view"));
+                    }
+                    (from, body)
                 };
-                if label != "html" {
-                    return Err(token.error("Expected an html view"));
-                }
-                let from = token.start + 3 + token.text[3..].find('\n').map_or(0, |n| n + 1);
                 // `#html` cannot be spelled, so no library hook can take its name.
                 let mut child = Child::new("#html".into(), start, self.end());
                 let source = |kind, text: &str| Expr {
@@ -3100,7 +3551,7 @@ pub fn read(file: &Path) -> Result<String> {
 /// comments, strings and fences as whole tokens, even in incomplete buffers.
 #[cfg(any(feature = "lsp", feature = "testing"))]
 pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut lexer = Lexer { source, pos: 0 };
+    let mut lexer = Lexer::new(source, 0);
     std::iter::from_fn(move || {
         let token = lexer.next(0).ok()?;
         (!token.text.is_empty()).then_some((token.start, token.text))
@@ -3126,25 +3577,14 @@ pub(crate) fn money_literal(word: &str) -> bool {
 /// The `}` that closes a fence brace whose text starts at `from`, past any
 /// strings, comments and nested braces.
 pub(crate) fn closing_brace(source: &str, from: usize) -> Option<usize> {
-    let mut lexer = Lexer { source, pos: from };
+    let mut lexer = Lexer::new(source, from);
     lexer.interpolation(0).ok()
 }
 
 /// The `>` closing the `k:` tag header that starts at `from`: the first bare
 /// one outside brackets, strings and comments, so `->`, `=>` and `>=` pass.
 pub(crate) fn closing_angle(source: &str, from: usize) -> Option<usize> {
-    let mut lexer = Lexer { source, pos: from };
-    let mut depth = 0usize;
-    loop {
-        let token = lexer.next(0).ok()?;
-        match token.text {
-            "" => return None,
-            "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
-            ">" if depth == 0 => return Some(token.start),
-            _ => {}
-        }
-    }
+    Lexer::new(source, from).angle(0).ok().flatten()
 }
 
 /// One expression from `from` to the end of `source`, with `source`'s spans.
@@ -3233,7 +3673,8 @@ pub fn format(source: &str) -> Result<String> {
         if !out.is_empty() {
             if newline {
                 out.push('\n');
-                for _ in 0..indent {
+                // The indentation of view markup is part of its text.
+                for _ in 0..if is_markup(t.text) { 0 } else { indent } {
                     out.push_str("    ")
                 }
             } else if !t.left
@@ -3272,7 +3713,12 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
     }
     let mut declarations = vec![];
     while !parser.text().is_empty() {
-        if parser.record_ahead() {
+        // The list marks nothing here: a half-typed file keeps its names.
+        if parser.text() == "export" && parser.ahead(1) == "{" {
+            if parser.export_list().is_err() {
+                break;
+            }
+        } else if parser.record_ahead() {
             let mut lowered = vec![];
             if parser.class(&mut lowered).is_err() {
                 break;
@@ -3556,7 +4002,7 @@ mod tests {
             let program = format!("echo ```html{eol}{markup}{eol}  ```");
             let stmts = parse(&program).unwrap();
             assert!(matches!(&stmts[0].kind, S::Echo(Expr {
-                    kind: E::Fence { label, start: 8, body }, ..
+                    kind: E::Fence { label, start: 8, body, .. }, ..
                 }) if label == "html" && body == markup));
             assert_eq!(format(&program).unwrap(), program);
             assert!(cursor(&program[..program.len() - 3]).is_none());
