@@ -8,7 +8,7 @@ The [helper script](../examples/helpers.kscript) uses text splitting, immutable 
 
 Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. The 10,000-item limit counts bytes here, so `'é'->utf8Bytes()` uses two items. Decode with `bytes->utf8Text()`. It returns null for non-integers, values outside 0 through 255 or malformed UTF-8. Empty input round-trips and embedded zero bytes are preserved.
 
-JSON and base64url are built in. A type that declares its own method with one of these names keeps it. Once any type in the program or its dependencies has its own `toJson`, the built-in `toJson` works only on text, numbers, booleans and other values without fields: on a `map`, list, `any` or a record without its own it is `KS_TO_JSON`, even where no such value could reach it. Write `value->toJson()` on a value typed as that type, or build the JSON from scalar fields. A type's own method is chosen from the static type, so an interface with its own `toJson` writes whatever that method writes. An imported extension function with one of these names on the same receiver is `KS_METHOD_AMBIGUOUS`. `text->parseJson()` reads strict RFC 8259 JSON into `null`, `bool`, `int`, `float`, text, lists and maps. Integers keep every digit or fail. Malformed input, a repeated key, a lone surrogate, more than 48 levels, more than 10,000 items in one container, more than 100,000 values in all, a result over the runtime's aggregate size limit or an integer outside `int` all throw `Type`, so `text->parseJson() catch Type => null` handles a hostile body. `value->toJson()` writes text, numbers, booleans, lists and maps with keys in order; a function throws `Type`, and output past the text limit is `KS_VALUE_LIMIT`. `text->toBase64Url()` encodes the UTF-8 bytes without padding. `text->fromBase64Url()` returns `string?`: null for padding, other characters, a non-canonical ending or bytes that are not UTF-8. See the [codec tests](../tests/codec.rs).
+JSON and base64url are built in. A type that declares its own method with one of these names keeps it. A type's own method is chosen from the static type, so an interface with its own `toJson` writes whatever that method writes. An imported extension function with one of these names on the same receiver is `KS_METHOD_AMBIGUOUS`. `text->parseJson()` reads strict RFC 8259 JSON into `null`, `bool`, `int`, `float`, text, lists and maps. Integers keep every digit or fail. Malformed input, a repeated key, a lone surrogate, more than 48 levels, more than 10,000 items in one container, more than 100,000 values in all, a result over the runtime's aggregate size limit or an integer outside `int` all throw `Type`, so `text->parseJson() catch Type => null` handles a hostile body. `value->toJson()` writes text, numbers, booleans, lists and maps with keys in order; a function throws `Type`, and output past the text limit is `KS_VALUE_LIMIT`. `text->toBase64Url()` encodes the UTF-8 bytes without padding. `text->fromBase64Url()` returns `string?`: null for padding, other characters, a non-canonical ending or bytes that are not UTF-8. See the [codec tests](../tests/codec.rs).
 
 Every build also gives a seeded generator that matches C# `KScript.Math` bit for bit. `seed->randomGenerator()` takes at least 32 hex characters and returns the generator as a string. A generator never changes: `randomNext()`, `randomFloat()`, `randomInt(low, high)`, `randomPick(list)` and `randomShuffle(list)` each return `{value, next}`, and `next` is the generator for the following draw. The same hosts add `exp()`, `atan2(x)`, `min(other)` and `max(other)` on numbers. Bad input throws `Type`. These are not cryptographic: never use them for secrets or tokens.
 
@@ -103,6 +103,53 @@ echo {up: fn(s) => s->upper()}.up("hi")
 | Cost | Creating a value checks every captured value and counts that work against the step limit |
 
 A function that is not a value of one parameter reports `KS_ARGUMENT` as a callback. A library that calls a function value needs every host delegation that any function value in the program requires, as for block methods. The check does not follow which values reach the library, so a generic helper such as `apply(f)` fails to lock with `KS_GRANT` once the application creates any function value that uses a granted library.
+
+## Hidden fields
+
+Mark a field, or a whole type, to keep it out of output:
+
+```kscript
+type Token with [string] { hidden: true }
+interface User {
+  name: string
+  password: hidden string
+  token: Token
+}
+let user: User = {name: 'ann', password: 'pw', token: 'tk'}
+
+echo user->toJson()                          // {"name":"ann"}
+echo user                                    // {name: ann, password: <hidden>, token: <hidden>}
+echo user.password->reveal()                 // pw
+echo user->withHidden([.password])->toJson() // {"name":"ann","password":"pw"}
+```
+
+Model fields take the same spelling. Marking twice is allowed. No declaration removes a mark.
+
+| Use of a hidden value | Result |
+| --- | --- |
+| `echo`, logs, debugger | `<hidden>` |
+| `toJson`, however the value is typed (`any`, `map`, list, nested) | Map entry left out, list element `null`. A hidden value on its own is `KS_HIDDEN` |
+| `==`, `<`, `sortBy`, `in`, `contains`, `indexOf`, `unique`, set methods | `KS_HIDDEN`. `== null` is allowed |
+| `+`, interpolation, templates, `join`, `toString`, other methods, `.length`, index | `KS_HIDDEN` |
+| Host calls (files, SQL, state, cache, queue, send) | `KS_HIDDEN` until revealed |
+| Copy, field read, spread, `set`, `merge`, `push`, closure | Stays hidden |
+| `set` or `merge` over a hidden entry | The new value is hidden too |
+| A plain value added by `push`, `insert` or a new key | Not hidden until checked as its type, for example by passing it to a typed parameter |
+| `->type()` | `"hidden"` |
+
+| Method | Meaning |
+| --- | --- |
+| `->reveal()` | The value. One level only |
+| `->hide()` | Mark any value |
+| `->isHidden()` | Whether it is marked |
+| `->withHidden()->toJson()` | JSON with every hidden value, for that output only |
+| `->withHidden([.password, .token])->toJson()` | Only those fields of a declared interface, or of each item of a `list<T>` of one |
+
+`withHidden` is valid only directly before `toJson()`. `.field` is checked at compile time: an unknown field is `KS_FIELD`, a repeat `KS_DUPLICATE`, an empty list `KS_ARGUMENT` and an untyped receiver `KS_TYPE`. It never changes what `echo` or logs show. It calls the built-in `toJson`, not a type's own.
+
+`kscript describe` lists no hidden field and none of a hidden type's `oneOf` or `not` values. A library's typed `field` hook receives `hidden: true` if its `FieldType` declares `hidden?: bool`. A query compares plain values, so reveal a hidden value before passing it.
+
+Limits. This guards against accidental disclosure, not against the script's author, who can call `reveal`. A conversion to a refined type checks the hidden content, so a deliberate check can answer questions about it. A field is only protected if it is marked: the built-in `toJson` on an `any` writes every unmarked field, including ones a type's own `toJson` would leave out.
 
 ## Imports
 
@@ -324,7 +371,7 @@ Only three failures are catchable: a `throw` with text `type` and `message`, `KS
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT` |
+| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN` |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |

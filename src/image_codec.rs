@@ -2,7 +2,7 @@
 // transmute, enum layout assumptions, public bytecode input.
 pub const LIMIT: usize = 16 * 1024 * 1024;
 #[allow(dead_code)]
-pub const MARKER: &[u8; 32] = b"KScript-application-slot-v1-7Lc!";
+pub const MARKER: &[u8; 32] = b"KScript-application-slot-v2-7Lc!";
 pub const INLINE: usize = 4096;
 
 #[allow(unused_macros)]

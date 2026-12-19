@@ -163,6 +163,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
     let stub = r#"pub const METHODS: &[(&str, &str, usize, &str)] = &[];
+            pub fn shown(_: &crate::values::Val, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
+                Err("KS_METHOD".into())
+            }
             pub fn method(_: &crate::values::Val, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
             }"#;
@@ -172,6 +175,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             program.strings[k].as_ref(),
             "parseJson"
                 | "toJson"
+                | "#toJsonShown"
                 | "toBase64Url"
                 | "fromBase64Url"
                 | "randomGenerator"
@@ -290,7 +294,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for key in &rule.optional {
             write!(source, "{key:?}.to_owned(),").unwrap();
         }
-        write!(source, "]),name:{:?}.to_owned()}},", rule.name).unwrap();
+        write!(
+            source,
+            "]),name:{:?}.to_owned(),hidden:{}}},",
+            rule.name, rule.hidden
+        )
+        .unwrap();
     }
     source.push_str("] }\n");
     let targets: BTreeSet<_> = program
@@ -840,7 +849,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Parse(k) => format!("runtime::parse_op(s.pop()?,{},&s.rules)?", string(k)),
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
-        Cast(k) => format!("s.pop()?.coerce({})?", string(k)),
+        Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) => format!("{{let r=s.pop()?;s.pop()?.binary({},r)?}}", string(k)),
         AddInt | SubInt | MulInt => {

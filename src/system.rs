@@ -352,6 +352,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let args = stack.drain(start..);
+    // Nothing hidden leaves the program: reveal it where it is sent.
+    if args.as_slice().iter().any(Val::holds_hidden) {
+        return Err("KS_HIDDEN".into());
+    }
     // Before the first receive, all workers must follow the same startup path.
     // In particular do not duplicate an effect for every idle worker.
     // Reading the clock or a granted variable is not an effect.

@@ -133,6 +133,7 @@ impl Encoder {
                 self.text(key)?;
             }
             self.text(&rule.name)?;
+            self.bool(rule.hidden)?;
         }
         (self.0.len() <= LIMIT).then_some(self.0)
     }

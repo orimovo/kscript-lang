@@ -340,8 +340,18 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
 }
 
 pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
-    if name == "type" && args.is_empty() {
-        return Ok(Val::Str(receiver.ty().into()));
+    if args.is_empty() {
+        match name {
+            "type" => return Ok(Val::Str(receiver.ty().into())),
+            "reveal" => return Ok(receiver.reveal()),
+            "hide" => return Ok(receiver.hide()),
+            "isHidden" => return Ok(Val::Bool(matches!(receiver, Val::Hidden(_)))),
+            _ => {}
+        }
+    }
+    // `->withHidden(..)->toJson()`, spelled as one call by the compiler.
+    if name == "#toJsonShown" {
+        return crate::codec::shown(&receiver, args);
     }
     // Compiler-owned helpers for loops and callbacks. Source cannot spell them.
     if name.starts_with('#') {

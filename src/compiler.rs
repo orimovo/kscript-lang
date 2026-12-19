@@ -30,6 +30,7 @@ fn span(e: &Expr) -> Span {
     (e.start, e.end)
 }
 fn known(t: &str) -> bool {
+    let t = t.strip_prefix("hidden ").unwrap_or(t);
     t.len() <= 256
         && t.split('|').all(|part| {
             let base = part.trim_end_matches('?').trim_end_matches("[]");
@@ -59,33 +60,44 @@ pub(crate) fn text_native(ty: &str) -> bool {
             "handle" | "email" | "money" | "duration" | "filePath" | "uuid"
         )
 }
-// Values that hold no record, so the built-in `toJson` cannot skip a type's own.
-fn scalar_json(receiver: &str) -> bool {
-    matches!(
-        receiver,
-        "string"
-            | "int"
-            | "float"
-            | "bool"
-            | "null"
-            | "money"
-            | "duration"
-            | "email"
-            | "handle"
-            | "uuid"
-            | "filePath"
-    )
-}
-
 pub(crate) fn receiver(t: &str) -> &str {
     let base = t.trim_end_matches('?');
-    if base.contains('|') {
+    if is_hidden(base) {
+        "hidden"
+    } else if base.contains('|') {
         "any"
     } else if base.ends_with("[]") {
         "list"
     } else {
         base
     }
+}
+/// Whether a type spelling is `hidden T`.
+pub(crate) fn is_hidden(t: &str) -> bool {
+    t.starts_with("hidden ")
+}
+/// The `.name` in `[.name]`, which parses as the shorthand callback.
+fn field_reference(e: &Expr) -> Option<&str> {
+    let E::Fn(f) = &e.kind else { return None };
+    let ([param], [stmt]) = (&f.params[..], &f.body[..]) else {
+        return None;
+    };
+    let S::Return(Some(body)) = &stmt.kind else {
+        return None;
+    };
+    match &body.kind {
+        E::Property(base, name, false, _) if matches!(&base.kind, E::Name(n) if *n == param.name) => {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+fn hidden_error(at: Span) -> Value {
+    err(
+        "KS_HIDDEN",
+        at,
+        "A hidden value is read only through ->reveal()",
+    )
 }
 // Typed lists also expose the generic list operations.
 pub(crate) fn accepts_receiver(declared: &str, actual: &str) -> bool {
@@ -447,6 +459,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         fields: BTreeMap::new(),
         optional: decl.optional.iter().cloned().collect(),
         name: decl.name.clone(),
+        hidden: decl.hidden,
     };
     for (i, (key, kind)) in decl.members.iter().enumerate() {
         if decl.base == "enum" {
@@ -784,23 +797,6 @@ impl<'a> Context<'a> {
     // A method of the type itself, else of an interface it composes. The
     // latter is a copy compiled for this type, so `this` has the composing
     // type, while its names resolve in the interface's own module.
-    /// A type with its own `toJson`, as a method, a `self` extension or a
-    /// block method hook, anywhere in the program including dependencies.
-    fn declares_to_json(&self) -> Option<&str> {
-        self.functions.iter().find_map(|&(module, f)| {
-            // `#Type.toJson` is an interface method, `Type.toJson` a
-            // component member.
-            if let Some(owner) = f.name.strip_suffix(".toJson") {
-                return Some(owner.trim_start_matches('#'));
-            }
-            let own = f.params.first().filter(|p| p.name == "self")?;
-            let ty = own.ty.trim_end_matches('?');
-            // A block hook serves whatever its block returns, so any type counts.
-            (matches!(f.name.as_str(), "requiredToJson" | "optionalToJson")
-                || (f.name == "toJson" && self.lookup(module, ty).is_some()))
-            .then_some(ty)
-        })
-    }
     fn method_of(&self, caller: usize, id: usize, name: &str) -> Option<(usize, usize)> {
         let stamp = self.stamped.get(&(id, name.to_owned())).copied();
         // A composed method calling a sibling on `this` stays in its module.
@@ -820,6 +816,13 @@ impl<'a> Context<'a> {
         }
     }
     fn resolve(&self, owner: usize, t: &str) -> String {
+        if let Some(inner) = t.strip_prefix("hidden ") {
+            let inner = self.resolve(owner, inner);
+            return match is_hidden(&inner) {
+                true => inner,
+                false => format!("hidden {inner}"),
+            };
+        }
         // `Book[]` is a list of the declared type.
         let plain = t.trim_end_matches('?');
         if let Some(item) = plain.strip_suffix("[]")
@@ -829,13 +832,18 @@ impl<'a> Context<'a> {
             return format!("#{id}[]{}", &t[plain.len()..]);
         }
         if let Some(id) = self.lookup(owner, t) {
-            return format!("#{id}{}", if t.ends_with('?') { "?" } else { "" });
+            let mark = match self.declarations[id].hidden {
+                true => "hidden ",
+                false => "",
+            };
+            return format!("{mark}#{id}{}", if t.ends_with('?') { "?" } else { "" });
         }
         t.to_owned()
     }
     fn checked_type(&self, owner: usize, t: &str, at: Span) -> Result<String> {
         let resolved = self.resolve(owner, t);
-        if !known(&resolved) && rule_id(&resolved).is_none() && item_rule(&resolved).is_none() {
+        let plain = resolved.strip_prefix("hidden ").unwrap_or(&resolved);
+        if !known(plain) && rule_id(plain).is_none() && item_rule(plain).is_none() {
             return Err(err("KS_TYPE", at, &unknown_type(t)));
         }
         Ok(resolved)
@@ -1376,7 +1384,11 @@ fn compile_with_root(
                     descriptor["fields"] = json!(
                         decl.members
                             .iter()
-                            .map(|(k, v)| (k, v))
+                            .map(|(k, v)| {
+                                let covered = !is_hidden(v) && is_hidden(&cx.resolve(m, v));
+                                let mark = if covered { "hidden " } else { "" };
+                                (k, format!("{mark}{v}"))
+                            })
                             .collect::<BTreeMap<_, _>>()
                     );
                     if !decl.optional.is_empty() {
@@ -1385,6 +1397,9 @@ fn compile_with_root(
                 }
                 _ => {
                     descriptor["kind"] = json!("type");
+                    if decl.hidden {
+                        descriptor["hidden"] = json!(true);
+                    }
                     descriptor["min"] = json!(rule.min);
                     descriptor["max"] = json!(rule.max);
                     if decl.sealed {
@@ -1814,6 +1829,25 @@ impl Compiler<'_, '_> {
         choice: bool,
     ) -> Result<()> {
         let where_ = value.map_or(self.at, span);
+        if let Some(inner) = expected.strip_prefix("hidden ") {
+            if actual == expected || Some(actual) == expected.strip_suffix('?') {
+                return Ok(());
+            }
+            // Check the types as for `inner`, then let one cast cover the
+            // value. The inner cast would refuse a value already hidden.
+            let from = actual.strip_prefix("hidden ").unwrap_or(actual);
+            let start = self.body.ops.len();
+            self.cast_argument(from, inner, value, choice)?;
+            self.body.ops.truncate(start);
+            self.spans.truncate(start);
+            let k = self.key(expected);
+            let pc = self.emit(Op::Cast(k));
+            self.spans[pc] = where_;
+            return Ok(());
+        }
+        if is_hidden(actual) && expected != "any" {
+            return Err(hidden_error(where_));
+        }
         if let Some(item) = item_rule(expected) {
             // A list of a declared type is checked element by element through
             // a rule of its own.
@@ -1853,6 +1887,7 @@ impl Compiler<'_, '_> {
                         fields: BTreeMap::from([("#item".into(), element)]),
                         optional: Default::default(),
                         name: format!("{}[]", self.cx.declarations[item].name),
+                        hidden: false,
                     });
                     rules.len() - 1
                 }
@@ -1955,6 +1990,92 @@ impl Compiler<'_, '_> {
         self.emit(Op::Cast(k));
         Ok(())
     }
+    // `withHidden()` writes every hidden value, `withHidden([.a, .b])` only
+    // those declared fields of the value or of each listed value.
+    fn with_hidden(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
+        let t = self.expr(target)?;
+        self.model = None;
+        let fields = match args {
+            [] => None,
+            [arg] if arg.label.is_none() => match &arg.value.kind {
+                E::List(items) if !items.is_empty() => Some(items),
+                _ => return Err(err("KS_ARGUMENT", self.at, "Expected [.field, ...]")),
+            },
+            _ => return Err(err("KS_ARGUMENT", self.at, "Expected [.field, ...]")),
+        };
+        if let Some(items) = fields {
+            let base = t.trim_end_matches('?');
+            let rule = rule_id(base)
+                .filter(|_| !base.ends_with("[]"))
+                .or_else(|| item_rule(base))
+                .map(|id| &self.cx.program.rules[id])
+                .filter(|rule| rule.base == "map")
+                .ok_or_else(|| {
+                    err(
+                        "KS_TYPE",
+                        span(target),
+                        "Naming fields needs a value of a declared interface",
+                    )
+                })?;
+            let mut names: Vec<&str> = vec![];
+            for item in items {
+                let name = field_reference(item)
+                    .filter(|name| rule.fields.contains_key(*name))
+                    .ok_or_else(|| err("KS_FIELD", span(item), "Unknown interface field"))?;
+                if names.contains(&name) {
+                    return Err(err("KS_DUPLICATE", span(item), "Duplicate field"));
+                }
+                names.push(name);
+            }
+            for name in &names {
+                let k = self.key(name);
+                self.emit(Op::String(k));
+            }
+            self.emit(Op::List(names.len()));
+        }
+        let k = self.key("#toJsonShown");
+        self.emit(Op::Method(k, usize::from(fields.is_some())));
+        Ok("string".into())
+    }
+    // `reveal`, `hide` and `isHidden` work on any value. A hidden value has no
+    // other method.
+    fn hidden_method(&mut self, base: &str, name: &str, args: &[Arg]) -> Result<Option<String>> {
+        if name == "withHidden" {
+            return Err(err(
+                "KS_HIDDEN",
+                self.at,
+                "Use ->withHidden() only before ->toJson()",
+            ));
+        }
+        let core = matches!(name, "reveal" | "hide" | "isHidden");
+        if !core && !is_hidden(base) {
+            return Ok(None);
+        }
+        if !core && name != "type" {
+            return Err(hidden_error(self.at));
+        }
+        if !args.is_empty() {
+            return Err(err("KS_ARGUMENT", self.at, "Expected no arguments"));
+        }
+        let optional = base.ends_with('?');
+        let plain = base.strip_prefix("hidden ").unwrap_or(base);
+        let kind = match name {
+            "isHidden" => "bool".to_owned(),
+            "type" => "string".to_owned(),
+            "reveal" => plain.to_owned(),
+            _ if plain == "any" || plain == "null" => "any".to_owned(),
+            _ => {
+                let mut kind = format!("hidden {}", plain.trim_end_matches('?'));
+                if optional {
+                    kind.push('?');
+                }
+                kind
+            }
+        };
+        let k = self.key(name);
+        self.emit(Op::Method(k, 0));
+        Ok(Some(kind))
+    }
     fn condition(&mut self, e: &Expr) -> Result<()> {
         let t = self.expr(e)?;
         self.boolean(&t, e)
@@ -2032,6 +2153,12 @@ impl Compiler<'_, '_> {
                     break;
                 }
             };
+        }
+        // A list names a hidden element type by its rule alone; keep the mark.
+        if let Some(id) = rule_id(&kind)
+            && self.cx.program.rules[id].hidden
+        {
+            kind = format!("hidden {kind}");
         }
         if !typed {
             return Err(err(
@@ -2264,6 +2391,12 @@ impl Compiler<'_, '_> {
         let l = self.cx.underlying(left);
         let r = self.cx.underlying(right);
         let (left, right) = (l.as_ref(), r.as_ref());
+        // Only a test for `null` reads a hidden operand.
+        let null_test =
+            matches!(op, "==" | "!=" | "===" | "!==") && (left == "null" || right == "null");
+        if (is_hidden(left) || is_hidden(right)) && !null_test {
+            return Err(hidden_error(self.at));
+        }
         let instruction = match (left, op, right) {
             ("int", "+", "int") => Op::AddInt,
             ("int", "-", "int") => Op::SubInt,
@@ -2583,6 +2716,9 @@ impl Compiler<'_, '_> {
                 let mut money = !items.is_empty();
                 for item in items {
                     let t = self.expr(item)?;
+                    if matches!(e.kind, E::Interpolate(_)) && is_hidden(&t) {
+                        return Err(hidden_error(span(item)));
+                    }
                     money &= self.cx.underlying(&t) == "money";
                 }
                 if matches!(e.kind, E::List(_)) {
@@ -2743,6 +2879,9 @@ impl Compiler<'_, '_> {
                 }
                 let underlying = self.cx.underlying(&t);
                 let base = receiver(&underlying);
+                if base == "hidden" {
+                    return Err(hidden_error(self.at));
+                }
                 if matches!(base, "any" | "map") || base == "null" && *optional {
                     "any"
                 } else {
@@ -2766,6 +2905,15 @@ impl Compiler<'_, '_> {
                     end: v.end,
                 });
                 let v = built.as_ref().unwrap_or(v);
+                // `x->withHidden()->toJson()` is the one way to ask for hidden
+                // values in JSON, for that output only.
+                if name == "toJson"
+                    && args.is_empty()
+                    && let E::Method(inner, with, fields, _) = &v.kind
+                    && with == "withHidden"
+                {
+                    return self.with_hidden(inner, fields);
+                }
                 let t = self.expr(v)?;
                 let model = self.model.take();
                 let base = self.cx.underlying(&t);
@@ -2878,17 +3026,10 @@ impl Compiler<'_, '_> {
                 {
                     return self.bind_call(owner, method, args, Some((&t, v)));
                 }
-                if name == "toJson"
-                    && !scalar_json(receiver(&base))
-                    && let Some(declaring) = self.cx.declares_to_json()
+                if foreign.is_none()
+                    && let Some(kind) = self.hidden_method(&base, name, args)?
                 {
-                    return Err(err(
-                        "KS_TO_JSON",
-                        self.at,
-                        &format!(
-                            "{declaring} declares its own toJson, so the built-in toJson would write its hidden fields here. Call toJson on a value typed {declaring}, or build the JSON from string, number and boolean fields"
-                        ),
-                    ));
+                    return Ok(kind);
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {
