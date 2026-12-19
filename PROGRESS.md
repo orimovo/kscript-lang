@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**19 December · CI tests in two shards, packaging beside them (CI, unreleased).** `frontend` runs each OS's nextest steps as `--partition hash:N/2` shards; release builds, packaging and installer checks move to a new `package` job, also required by `required` and `ci-ok`. Measured before: Windows `frontend` 11.7–13.2 min, Linux 7.4 min, tests CPU-bound (≈3.9 of 4 cores busy). Check: `actionlint .github/workflows/ci.yml`, `python3 -B tools/check.py`; timings and per-shard test counts on this PR's run.
+
 **19 December · approved features added to the plan (design only).** [Plan index](plans/plan-index.md#approved-features-folded-into-this-plan) now covers field visibility, derived types, JSON mappings, typed route literals, guards, add-ons and models. No behaviour changed. Check with `python3 -B tools/check.py`.
 
 **19 December · implementation plan through 1.0 (design only).** The [sequence](plans/plan-index.md) links the proposed grammar and migration, tooling, application, web, runtime, acceptance and release work. No new feature is enabled. Start with the two [record cases](SCRATCHPAD.md). Check the guide links and chapter registration with `python3 -B tools/check.py`. Compiler and package gates remain future work.
