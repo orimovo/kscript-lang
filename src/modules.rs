@@ -162,7 +162,7 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 #[cfg(feature = "host")]
 const SESSION_POLICY_ADAPTERS: [&str; 1] =
     // 0.3.0-rc.3
-    ["b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"];
+    ["d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"];
 
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
@@ -336,7 +336,7 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
                     "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0"
                         | "cd97561eb60fd2ceec8abac945d9f54bbef829fdb186807e7ea321dfe2e444cf"
                     // 0.3.0-rc.3 allows a Lax or Strict session cookie.
-                    | "b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"
+                    | "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
                 )
         }
         _ => false,
@@ -400,7 +400,7 @@ fn http_adapter_status_and_source_are_reviewed_together() {
     assert!(http_set(
         types,
         auth_status,
-        "b0b34ce3c154ed9045f41450bc20b2e332f80a8085989adba3f3bc9e3c0c1e61"
+        "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
     ));
     assert!(!http_set(old_types, auth_status, source));
     assert!(!http_set(types, auth_status, auth_source));
