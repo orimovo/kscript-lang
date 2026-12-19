@@ -602,6 +602,58 @@ An unknown field is `KS_LABEL`, an unknown `.word` is `KS_ENUM`, a wrong value i
 
 Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Evaluate static failure annotations such as `T!` separately. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
 
+### Typed function types (proposed, not implemented)
+
+Lets a real provider and a fake be checked before the program runs. `interface` stays as it is. It gains no new keyword, `implements` or classes.
+
+Today every function value has the one type `function`. This passes `kscript check` and fails when run with `KS_TYPE`.
+
+```kscript fragment
+interface Payments { charge: function }
+fn checkout(p: Payments): string {
+    let id: string = p.charge(1)
+    return id
+}
+echo checkout(Payments(charge: fn(amount: int) => amount))
+```
+
+Proposed. The mistake above becomes a `check` error at `charge:`.
+
+```kscript fragment
+interface Payments { charge: fn(int): string }
+```
+
+| Question | Proposed rule |
+| --- | --- |
+| Spelling | `fn(T, U): R` wherever a type is written. Without `: R` the result is `any`. `function` stays for any function |
+| Nullable | `fn(int): string?` has a nullable result. An optional field is written `charge?: fn(int): string`. A nullable function elsewhere stays `function?` |
+| Match | The same parameter count and types. The result must be assignable to `R`. No variance in the first version |
+| Calling | Arguments are checked while compiling and the call has type `R`, so null safety applies to it |
+| Function with no declared result | `R` is checked when the call returns, as other typed boundaries are |
+| From `function` or `any` | Parameters are checked when the value crosses into the typed slot, the result at each call. Failure is `KS_TYPE` |
+| Permissions | No change. A type never grants access, and the `KS_GRANT` over-approximation stays |
+| Sealed types | A signature may name one. A fake outside the declaring module still cannot create its values |
+| Editor | Hover and signature help show the signature. Completion works on the result |
+
+**Not in this step: methods without a body in `interface`.** `fn charge(amount: int): string` alone is `KS_SYNTAX` today. Parsing it would not be enough for Go-style interfaces: a record's method is chosen from its static type, and passing one record with methods where another is expected is `KS_FIELD`, even when both declare the same methods. Plain data records with the same fields are already accepted for each other. A record of typed functions covers swapping and faking without dynamic dispatch.
+
+| Also considered | Why not first |
+| --- | --- |
+| Structural method interfaces | Needs dynamic dispatch. A larger change to the compiler and both backends |
+| Nominal `implements` | A second way to describe a shape |
+| Keep `function` only | Mistakes in a fake appear only on the path that runs it |
+
+Acceptance cases:
+
+- A matching declared function and lambda are accepted. A wrong count, parameter type or result type is rejected with the span of the value.
+- A call's result is typed, including `T?` narrowing.
+- A dynamic value with the wrong signature fails with `KS_TYPE` on both backends.
+- Granting, locking and `sealed` tests are unchanged.
+- The formatter, hover and completion handle the new spelling.
+- The production CLI size change is measured against its budget. Not estimated here.
+
+Open: whether a nullable function needs its own spelling, and whether a named alias for a long signature is worth adding later.
+
 ## Typed blocks from libraries
 
 A direct import can expose a block by exporting an ordinary function named `block`. For example, save this file as `badge.kscript`.
