@@ -1366,7 +1366,7 @@ impl<'a> Analysis<'a> {
                     self.expr(item);
                 }
             }
-            E::Map(items) => {
+            E::Map(items, _) => {
                 for (_, item) in items {
                     self.expr(item);
                 }

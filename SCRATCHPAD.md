@@ -37,7 +37,7 @@ let u: User = {name: "Ann", actve: false}
 echo u->toJson()
 ```
 
-The extra key disappears, as expected under today's projection rule. Before changing source literals, protect deliberate projection of already typed values in `tests/declared_fields.rs`. Check catalogue consumers for intentional extra fields. Close each case after its regression and migration checks land.
+The extra key disappeared under the projection rule of the time. Before changing source literals, protect deliberate projection of already typed values in `tests/declared_fields.rs`. Check catalogue consumers for intentional extra fields. **Closed** (19 December, step 02): the literal is `KS_FIELD` with `fix: active`, typed values and JSON still project (`cargo test --locked --test records --test declared_fields`).
 
 ## 18 December · shared state security review (kscript-libraries `feat/shared-state`)
 Independent review, static plus executed. No critical or high findings. Fixed with tests in `services/src/shared.rs`: a large write could evict rows past the request deadline and never finish (medium), and `lock` could overrun its wait by the busy timeout (low). Documented in the provider README: wall-clock expiry, evictable values and unfenced `put`, full limit tables, unsalted key digests. Not run on Linux or Windows. No handoff.

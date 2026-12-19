@@ -29,7 +29,7 @@ Taken 19 December at main `7a07097` with compiler 0.7.0 and `catalog/297.1`. The
 | Composed float, negative, constant or enum default | Dropped, so the argument became required (`KS_MISSING`). Fixed in step 02 |
 | Unknown constructor label | `KS_LABEL` |
 | Source literal omitting a field that has a default | `KS_FIELD` |
-| Unknown key in a source literal, narrowed value or parsed JSON | Silently dropped |
+| Unknown key in a source literal, narrowed value or parsed JSON | Silently dropped. Source literals are `KS_FIELD` since step 02 |
 | `function` parameter | Result unchecked. Arity fails at run time (`KS_ARGUMENT`) |
 | Method call | Chosen from the declared type, not the type that built the value |
 

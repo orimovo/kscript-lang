@@ -408,7 +408,7 @@ pub(crate) fn declared(
     let args = vec![
         argument(node(E::Str(source), at)),
         argument(node(E::List(entries), at)),
-        argument(node(E::Map(values), at)),
+        argument(node(E::Map(values, vec![]), at)),
     ];
     let declare = member(name(alias, at), "declare", at);
     let call = node(E::Call(Box::new(declare), args), at);
@@ -443,5 +443,5 @@ pub(crate) fn reference(r: &Reference, source: &str, base: usize, at: Range) -> 
     entry(&mut map, "end", chars(r.span.1));
     entry(&mut map, "kind", string(kind, at));
     entry(&mut map, "attribute", string(attribute, at));
-    node(E::Map(map), at)
+    node(E::Map(map, vec![]), at)
 }

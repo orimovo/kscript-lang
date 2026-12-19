@@ -260,7 +260,7 @@ impl Walk<'_> {
                     self.expr(item);
                 }
             }
-            E::Map(items) => {
+            E::Map(items, _) => {
                 for (_, value) in items {
                     self.expr(value);
                 }

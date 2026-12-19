@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**19 December · strict record literals (unreleased, every profile).** An unknown key in a literal written for an interface is `KS_FIELD` at the key, with an editor fix for a misspelling ([rules](docs/language.md#literals-are-strict)). ⚠️ Source that relied on a literal dropping keys no longer checks. Typed values, maps and JSON project as before. Check: `cargo test --locked --test records --test declared_fields`. Not run on Linux or Windows locally.
+
 **19 December · composed defaults (unreleased, every profile).** A composing constructor keeps float, negative, constant, enum, money and duration defaults, resolved in the declaring module ([rules](docs/language.md#composition-with-with-a-b)). ⚠️ An argument that was wrongly required is now optional. Check: `cargo test --locked --test records composed`. Not run on Linux or Windows locally.
 
 **19 December · plan step 01, record baseline (tests and docs only).** [Baseline and inventory](plans/plan-release.md#record-baseline-step-01). No catalogue package composes records or declares a field default. Check: `cargo test --locked --test records baseline_`.

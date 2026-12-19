@@ -19,6 +19,7 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 mod index;
 mod iteration;
+mod literals;
 mod markup;
 mod nullability;
 mod queries;
@@ -1300,7 +1301,7 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
         }
         let (start, end) = (copy.body[0].start, copy.body[0].end);
         let S::Return(Some(Expr {
-            kind: E::Map(values),
+            kind: E::Map(values, _),
             ..
         })) = &mut copy.body[0].kind
         else {
@@ -1855,6 +1856,9 @@ impl Compiler<'_, '_> {
         choice: bool,
     ) -> Result<()> {
         let where_ = value.map_or(self.at, span);
+        if let Some(value) = value {
+            self.strict_literal(value, expected)?;
+        }
         if let Some(inner) = expected.strip_prefix("hidden ") {
             if actual == expected || Some(actual) == expected.strip_suffix('?') {
                 return Ok(());
@@ -2520,10 +2524,11 @@ impl Compiler<'_, '_> {
     // still have types and spans. Only nonliteral maps need a whole-map check.
     fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
         self.refuse_listed_member(e, expected)?;
+        self.strict_literal(e, expected)?;
         if let Some(kind) = self.contextual(e, expected) {
             return Ok(kind);
         }
-        if let E::Map(items) = &e.kind
+        if let E::Map(items, _) = &e.kind
             && let Some(id) = rule_id(expected)
             && self.cx.program.rules[id].base == "map"
         {
@@ -2640,7 +2645,7 @@ impl Compiler<'_, '_> {
             E::Unary(_, v) => self.constant(v),
             E::Binary(a, _, b) => self.constant(a) && self.constant(b),
             E::List(items) | E::Interpolate(items) => items.iter().all(|e| self.constant(e)),
-            E::Map(items) => items.iter().all(|(_, v)| self.constant(v)),
+            E::Map(items, _) => items.iter().all(|(_, v)| self.constant(v)),
             E::Property(..) => !matches!(self.enum_member(e), Ok(None)),
             _ => literal(e, self.blocks()).is_some(),
         }
@@ -2820,7 +2825,7 @@ impl Compiler<'_, '_> {
                     "string"
                 }
             }
-            E::Map(items) => {
+            E::Map(items, _) => {
                 self.map(items, None)?;
                 "map"
             }
@@ -2863,7 +2868,7 @@ impl Compiler<'_, '_> {
                     _ => self.proves(a, false, mark),
                 };
                 // A literal default for a record must be a whole record.
-                let record = (op == "??" && matches!(b.kind, E::Map(_))).then(|| non_null(&l));
+                let record = (op == "??" && matches!(b.kind, E::Map(..))).then(|| non_null(&l));
                 let r = self.assume(facts, |c| match record {
                     Some(record) => c.expr_for(b, &record),
                     None => c.expr(b),

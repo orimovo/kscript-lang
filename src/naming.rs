@@ -134,7 +134,7 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
         visit(&module.stmts, &mut |item| {
             if let Item::Expr(e) = item
                 && let E::Throw(Some(value)) = &e.kind
-                && let E::Map(fields) = &value.kind
+                && let E::Map(fields, _) = &value.kind
                 && let Some((_, kind)) = fields.iter().find(|(key, _)| key == "type")
                 && let E::Str(kind) = &kind.kind
             {
@@ -310,7 +310,7 @@ fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
                 expr(item, f)
             }
         }
-        E::Map(fields) => {
+        E::Map(fields, _) => {
             for (_, value) in fields {
                 expr(value, f)
             }

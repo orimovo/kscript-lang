@@ -602,7 +602,7 @@ impl Compiler<'_, '_> {
             }
             fields.push((flag.name.clone(), expr(E::Bool(true))));
         }
-        Ok(expr(E::Map(fields)))
+        Ok(expr(E::Map(fields, vec![])))
     }
 
     fn fixed_hook(&self, c: &Contract, name: &str, count: usize) -> Result<usize> {

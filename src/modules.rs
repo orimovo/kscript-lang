@@ -486,7 +486,7 @@ fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
                     matches!(d.kind, E::Null | E::Bool(_) | E::Int(_) | E::Float(_) | E::Str(_))
                 })
             })
-            && matches!(f.body.as_slice(), [Stmt { kind: S::Return(Some(syntax::Expr { kind: E::Map(items), .. })), .. }]
+            && matches!(f.body.as_slice(), [Stmt { kind: S::Return(Some(syntax::Expr { kind: E::Map(items, _), .. })), .. }]
                 if items.iter().all(|(_, v)| matches!(v.kind, E::Name(_) | E::Str(_))))),
         _ => true,
     })
@@ -3411,7 +3411,7 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
 fn unknown_patch_field(body: &[Stmt], fields: &[&str]) -> Option<(usize, usize)> {
     fn literal(e: &syntax::Expr, fields: &[&str]) -> Option<(usize, usize)> {
         match &e.kind {
-            E::Map(entries) if entries.iter().any(|(k, _)| !fields.contains(&k.as_str())) => {
+            E::Map(entries, _) if entries.iter().any(|(k, _)| !fields.contains(&k.as_str())) => {
                 Some((e.start, e.end))
             }
             E::Ternary(_, a, b) => literal(a, fields).or_else(|| literal(b, fields)),
@@ -3595,6 +3595,7 @@ fn lower_component(
                     )
                 })
                 .collect(),
+            vec![],
         ));
         let wrapper = syntax::Function {
             builder: None,
@@ -3771,6 +3772,7 @@ fn lower_dispatch(
             .filter(|(f, _)| plan.refs.iter().any(|r| &r.name == f))
             .map(|(f, _)| (f.clone(), property(local("this"), f)))
             .collect(),
+        vec![],
     ));
     let declare = expr(E::Call(
         Box::new(property(local(&plan.alias), "declare")),
@@ -3877,10 +3879,13 @@ fn lower_dispatch(
 fn invalid_input(start: usize, end: usize) -> syntax::Expr {
     use syntax::{E, Expr};
     let expr = |kind| Expr { kind, start, end };
-    expr(E::Throw(Some(Box::new(expr(E::Map(vec![
-        ("type".into(), expr(E::Str("Validation".into()))),
-        ("message".into(), expr(E::Str("Invalid input".into()))),
-    ]))))))
+    expr(E::Throw(Some(Box::new(expr(E::Map(
+        vec![
+            ("type".into(), expr(E::Str("Validation".into()))),
+            ("message".into(), expr(E::Str("Invalid input".into()))),
+        ],
+        vec![],
+    ))))))
 }
 
 /// The interface and field enum a typed named block declares. The editor

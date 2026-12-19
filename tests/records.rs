@@ -442,33 +442,6 @@ echo Price(count: 3).count
 }
 
 #[test]
-fn baseline_projection_drops_undeclared_keys() {
-    parity(
-        r#"
-interface S { title: string }
-interface Wide { title: string, secret: string }
-let wide: Wide = {title: "w", secret: "s"}
-let narrow: S = wide
-let dynamic: S = '{"title":"j","extra":1}'->parseJson()
-let typo: S = {title: "t", titel: "u"}
-let listed: list<S> = [{title: "l", titel: "u"}]
-let c = true
-let either: S = c ? {title: "c", titel: "u"} : {title: "d"}
-echo narrow->toJson()
-echo dynamic->toJson()
-echo typo->toJson()
-echo listed->toJson()
-echo either->toJson()
-"#,
-        r#"{"title":"w"}
-{"title":"j"}
-{"title":"t"}
-[{"title":"l"}]
-{"title":"c"}"#,
-    );
-}
-
-#[test]
 fn baseline_callbacks_are_untyped() {
     // Neither the parameters nor the result of a `function` value is checked.
     parity(
@@ -573,5 +546,70 @@ fn an_invalid_composed_override_or_default_is_rejected() {
     fails(
         "interface Price { rate: float = 1.0 + 0.5 }\ninterface Item with [Price] { name: string }\necho Item(name: 'a').rate",
         "KS_DEFAULT",
+    );
+}
+
+// Step 02: a key a source literal cannot use is a mistake, not a projection.
+#[test]
+fn a_misspelt_literal_key_fails_at_the_key_with_a_suggestion() {
+    let typed = "interface User { name: string, active?: bool }\n";
+    for literal in [
+        "let u: User = {name: 'Ann', actve: false}",
+        "let u: User = {name: 'Ann', 'actve': false}",
+        "var u: User = {name: 'Ann'}\nu = {name: 'Ann', actve: false}",
+        "let l: list<User> = [{name: 'Ann'}, {name: 'Bo', actve: false}]",
+        "fn take(u: User): string => u.name\necho take({name: 'Ann', actve: false})",
+        "fn make(): User => {name: 'Ann', actve: false}\necho make().name",
+        "interface Box { user: User }\nlet b: Box = {user: {name: 'Ann', actve: false}}",
+        "let c = true\nlet u: User = c ? {name: 'Ann', actve: false} : {name: 'Bo'}",
+        "let c = true\nlet u: User = c ? {name: 'Bo'} : {name: 'Ann', actve: false}",
+        "let a: User? = null\nlet u = a ?? {name: 'Ann', actve: false}",
+    ] {
+        let source = format!("{typed}{literal}");
+        let error = fails(&source, "KS_FIELD");
+        let at = source.rfind("actve").unwrap();
+        let at = at - usize::from(source[..at].ends_with('\''));
+        assert_eq!(error["start"].as_u64().unwrap() as usize, at, "{literal}");
+        assert_eq!(error["fix"], "active", "{literal}");
+    }
+    // Nothing close: no replacement is offered.
+    let error = fails(
+        "interface User { name: string }\nlet u: User = {name: 'Ann', zebra: 1}",
+        "KS_FIELD",
+    );
+    assert!(error.get("fix").is_none(), "{error}");
+}
+
+#[test]
+fn a_literal_still_needs_every_required_field() {
+    for literal in ["let s: S = {title: 't'}", "let l: list<S> = [{title: 't'}]"] {
+        fails(
+            &format!("interface S {{ title: string, closed: bool = false }}\n{literal}"),
+            "KS_FIELD",
+        );
+    }
+}
+
+#[test]
+fn narrowing_and_dynamic_data_still_drop_undeclared_keys() {
+    parity(
+        r#"
+interface S { title: string }
+interface Wide { title: string, secret: string }
+let wide: Wide = {title: "w", secret: "s"}
+let narrow: S = wide
+let wider = {title: "m", extra: 1}
+let fromMap: S = wider
+let dynamic: S = '{"title":"j","extra":1}'->parseJson()
+let listed: list<S> = [wide, wider]
+echo narrow->toJson()
+echo fromMap->toJson()
+echo dynamic->toJson()
+echo listed->toJson()
+"#,
+        r#"{"title":"w"}
+{"title":"m"}
+{"title":"j"}
+[{"title":"w"},{"title":"m"}]"#,
     );
 }

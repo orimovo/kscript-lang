@@ -71,25 +71,27 @@ assert(b->toJson() == '{"item":' + only + ',"items":[' + only + '],"spare":' + o
     );
 }
 
+// A literal with an unknown key is refused (tests/records.rs). The same data
+// already bound to a name still narrows.
 #[test]
-fn literals_copy_declared_fields_only() {
+fn wider_values_copy_declared_fields_only() {
     passes(
-        "literal",
+        "wider",
         r#"
 let only = '{"name":"ann"}'
-let p: Pub = {name: 'ann', password: 's3cret'}
+let wide = {name: 'ann', password: 's3cret'}
+let p: Pub = wide
 assert(p->toJson() == only)
 var v: Pub = p
-v = {name: 'ann', password: 's3cret'}
+v = wide
 assert(v->toJson() == only)
-let b: Box = {item: {name: 'ann', password: 's3cret'}, items: [{name: 'ann', x: 1}], extra: 1}
+let box = {item: wide, items: [{name: 'ann', x: 1}], extra: 1}
+let b: Box = box
 assert(b->toJson() == '{"item":' + only + ',"items":[' + only + ']}')
-fn result(): Pub => {name: 'ann', password: 's3cret'}
-assert(result()->toJson() == only)
-const c: Pub = {name: 'ann', password: 's3cret'}
-assert(c->toJson() == only)
+fn give(given: map): Pub => given
+assert(give(wide)->toJson() == only)
 fn fallback(given: Pub?): string {
-    let shown = given ?? {name: 'ann', password: 's3cret'}
+    let shown = given ?? {name: 'ann'}
     return shown->toJson()
 }
 assert(fallback(null) == only)
@@ -142,10 +144,10 @@ assert(check('{"name":1,"other":1}') == 'KS_TYPE name')
     );
 }
 
-// An extra key is still evaluated, and never makes a declared field be checked
-// again: a sealed value would fail that second check.
+// Checking a literal never makes a sealed field be checked a second time,
+// which would refuse it.
 #[test]
-fn extra_keys_leave_sealed_fields_alone() {
+fn a_literal_keeps_a_sealed_field() {
     let dir = std::env::temp_dir().join(format!("ks-fields-{}-sealed", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     fs::write(
@@ -157,19 +159,14 @@ fn extra_keys_leave_sealed_fields_alone() {
         dir.join("main.test.kscript"),
         "import './lib.kscript' as lib
 interface Card { body: lib.Html }
-fn noisy(): int {
-    echo 'evaluated'
-    return 1
-}
-let c: Card = {body: lib.rule(), extra: noisy()}
+let c: Card = {body: lib.rule()}
 echo c.body
-echo c->has('extra')
 ",
     )
     .unwrap();
     let vm = kscript(&dir, &["run", "main.test.kscript"]);
     assert!(vm.status.success(), "{vm:?}");
     let reply: serde_json::Value = serde_json::from_slice(&vm.stdout).unwrap();
-    assert_eq!(reply["result"]["output"], "evaluated\n<hr>\nfalse");
+    assert_eq!(reply["result"]["output"], "<hr>");
     fs::remove_dir_all(&dir).unwrap();
 }
