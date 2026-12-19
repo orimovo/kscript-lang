@@ -48,9 +48,9 @@ component IssueCard {
 Use ordinary view calls for partials. The layout receives its body as `content`. Named slots are just parameters, for example `Site(title: issue.title, content: card, tools: IssueLinks(issue))`. Absent optional slots emit nothing. Diagnose unknown, repeated, missing or mistyped arguments at the call, including an explicit `content` competing with a layout body. Only sealed HTML belongs in an HTML slot. Escape the title as text, quote and escape attribute values, and apply URL checks in URL contexts. Never convert a submitted string to trusted markup.
 
 ```text
-let routes = router.group("/issues", [
-    router.get("/:id", "show"),
-    router.post("/:id/close", "closeIssue")
+let routes = router.group(/issues, [
+    router.get(/:id<int>, [signedIn, show]),
+    router.post(/:id<int>/close, [signedIn, closeIssue])
 ])
 
 // Within the authorised show handler
@@ -86,6 +86,54 @@ component RenameIssue {
 ```
 
 Here `bind` resolves to the enclosing action's input, never a writable path into the persistent model. Add a diagnostic for an absent, duplicate or unrelated binding. Render a normal named input and native submit button. Enhance only the local draft until submit. Expose an opt-in read-only validation request for debounced previews and associate returned errors with the input. A blank title produces 422 with no mutation. Reject recursive computed dependencies and side effects. Add the unfenced component form only after the fenced version passes the same checks.
+
+## Typed route literals
+
+Routes are unquoted literals with typed segments. There are no string paths or string handler names.
+
+```text
+get(/users/:user<int>, [signedIn, show])
+
+fn show(user: int) => UserPage(user)
+fn signup(form: Signup): Signup => form
+```
+
+A segment type comes from the literal and must match the handler parameter. A `struct` parameter is the request body. The last item in the list is the handler and the earlier items are guards. Route functions are declared by libraries with typed generics, used for checking only. A route with no guard is public and no build or release check changes that. Named errors choose the status.
+
+**Accept** when a mistyped segment fails at the literal, `/users/abc` never reaches the handler, and completion, rename and go-to-definition work inside the literal.
+
+## Guards on any function
+
+```text
+fn toggle(me: auth.User, todo: Todo)->can(update) { ... }
+get(/todos/:todo<int>, edit)->can(update)
+```
+
+A policy returns `bool`. A refusal is 403 and skips the body. The person checked is a named parameter. The guard holds for every caller, not only routes.
+
+**Accept** when a direct call, a route and a component action all refuse the same user, and a refused call has no effects.
+
+## Library add-ons
+
+```text
+export modifier once<T> on fn(): T
+fn rates(): Rates->retry(5)->cache(5m) { ... }
+```
+
+A library declares each add-on, its arguments and which functions it fits. It must be imported, it keeps the function's signature, and using it on an unsupported target fails at the `->`. Add-ons never widen grants.
+
+**Accept** when a wrong target or signature fails checking, and editor and offline discovery list only the add-ons that fit.
+
+## Views, live views and assets
+
+| Form | Use | Status |
+| --- | --- | --- |
+| `view Name(args) { markup }` | A dedicated view file, no fence | Built, unreleased |
+| `fn name(args) => ```html` with no result type | Inline beside other code | Built, unreleased |
+| `fn view() => ```live` | A component's live view | Planned |
+| `fn styles() => ```css` and `fn script() => ```javascript` | The only home for style and script code, placed with `<k:>` | Planned |
+
+The fence names the result type, so declaring one is a compiler warning. `{ }` inserts values. Values reach scripts through `data-` attributes. Unknown `<k:>` names are errors. `json` and `html` are core types, in console programs too. In the component sketch above, the `html` fence is the server-rendered form and `live` is the enhanced one.
 
 ## Request trace
 

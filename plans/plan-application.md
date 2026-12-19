@@ -50,6 +50,30 @@ fn closeIssueRecord(issues: IssueStore, session: Session,
 
 This adapter belongs in the web layer. Move the write and outbox orchestration into `CloseIssue.kscript`. The application layer accepts typed data and has no dependency on component markup. Compose dependencies explicitly in `main.kscript`. Pass a database-backed store in production and a recording fake in tests. An adapter with the wrong revision type must fail at the call site. Check that an unauthorised request never calls the mutation.
 
+## Models, ids and accounts
+
+```text
+model User {
+    id: db.Id
+    profile: HasOne<Profile>
+    posts: HasMany<Post>
+}
+model Comment { target: Post.Id | Video.Id }
+User->with([.posts])->find(id)
+```
+
+| Area | Rule |
+| --- | --- |
+| Ids | A type from the database library that each model's id builds on |
+| Tables | The name comes from the model name |
+| Rows | Typed. `where` and `findBy` take a field |
+| Relations | One to one, one to many, many to many and polymorphic |
+| Returning models | A model must be `exposed`. Unexposed nested models are skipped and the editor says so |
+| Passwords | `kscript/auth` owns them, minimum length 15 |
+| Sign-in cookie | `SameSite=Lax` by default, `Strict` through configuration or parameters |
+
+**Accept** when an unexposed model cannot be returned, a relation loads in a bounded number of queries and the cookie setting changes only through configuration.
+
 ## Package work in kscript-libraries
 
 Each row is a separate reviewable change. Paths below start at `libraries/kscript-`. Reuse current APIs first. Add wrappers only where the new compiler supplies a stronger contract.

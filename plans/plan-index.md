@@ -40,7 +40,14 @@ Each row is a review boundary. Split compiler and library work into linked PRs a
 | 10 | 09 | Add the optional client module and starter preset | Loading, focus, retry and conflict cases pass with scripts on and off |
 | 11 | 01, 03 | Runtime builds a sequential reference, bounded joins and versioned IR experiments | Backend parity, verified limits, denied effects and cancellation cleanup |
 | 12 | 08–11 | Run application benchmarks, architecture matrix and held-out coding tasks | Reproducible evidence, limitations and unsuccessful trials published together |
-| 13 | All required gates | Release maintainers freeze grammar, publish the supported matrix and rehearse upgrades | Independent reviews complete, rollback proven, no unresolved mandatory failures |
+| 13 | All required gates, including 14–19 | Release maintainers freeze grammar, publish the supported matrix and rehearse upgrades | Independent reviews complete, rollback proven, no unresolved mandatory failures |
+
+| 14 | 04 | Field visibility and inline rules on structs, then every-field error reports ([language 10](plan-language.md#10-fields-rules-and-visibility)) | Input cannot set a private field |
+| 15 | 14, 06 | Derived fields, nested variants and unions ([language 11](plan-language.md#11-variations-of-a-struct)) | A variant cannot drop a field |
+| 16 | 14 | `json Name for Type` and unknown-key options ([language 12](plan-language.md#12-json-in-and-out)) | A mapping round trips and two bad fields give two errors |
+| 17 | 03 | Typed route literals and guards on any function ([web](plan-web.md#typed-route-literals)). Needed before 09 | A route and a direct call refuse the same user |
+| 18 | 03, 17 | Library add-ons with declared targets ([web](plan-web.md#library-add-ons)) | A wrong target fails at the `->` |
+| 19 | 14, 17 | Typed models, relations and account defaults ([application](plan-application.md#models-ids-and-accounts)) | An unexposed model cannot be returned |
 
 The hardware experiments can proceed independently. WASI, RISC-V and accelerator prototypes do not block 1.0 unless promoted into the supported matrix.
 
@@ -71,6 +78,26 @@ echo invoice->total()
 ```
 
 Expect `GBP25.00`. Reject zero quantity, a provider accepting a different type and a result other than string. Use a tagged result instead of string when consumers need to distinguish declines from pending charges. Keep payment transport and credentials out of the fixture.
+
+## Approved features folded into this plan
+
+Sections 10–13 of the [language plan](plan-language.md), the route, guard, add-on and view rules in the [web plan](plan-web.md) and the model rules in the [application plan](plan-application.md) were approved by the owner on 18–19 December. Where an earlier sketch used another spelling, this plan's grammar wins:
+
+| Earlier sketch | In this plan |
+| --- | --- |
+| `type User { ... }` or a body `interface` | `struct` |
+| `extends [A]` | `with [A]` |
+| `router.get("/:id", "show")` | `router.get(/:id<int>, show)` |
+
+Already on main, so do not rebuild: `<k:>` tags, hidden fields, named imports, null safety, dropping undeclared keys, `export { }` lists and both view forms. Check [progress](../PROGRESS.md) for the release each reached.
+
+Still open, so prototype before deciding:
+
+- Whether guards always run before add-ons and caches are kept per user.
+- Whether an unguarded write or model route warns, with `->public()` to silence it.
+- How a plain function call gets `me` outside a web request.
+- `export routes`, `serve`, `redirect` and policies that take `me` in place of the request context.
+- Whether a union stays spelled with `type` given that `type` otherwise holds single-value rules.
 
 ## First implementation session
 
