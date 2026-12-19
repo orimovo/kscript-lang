@@ -1,3 +1,5 @@
+//! `sealed type`: only the declaring module creates a value of it.
+
 use serde_json::Value;
 use std::{
     fs,

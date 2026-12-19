@@ -1,5 +1,13 @@
 # KScript implementation progress
 
+**19 December · production CLI budget (unreleased).** `cli_bytes` rises to 2,350,000, approved by the user: typed views plus named imports no longer leave usable room under 2,250,000 ([why](docs/performance.md#active-linux-x64-budgets)). Check: the `performance (x86_64-unknown-linux-musl)` job.
+
+**18 December · typed views (experiment, unreleased).** A view library that exports `sealed type Html with [string]` gets [views compiled to code](docs/language.md#typed-views): expressions, `<k:if>`, `<k:for>`, `<k:match>`, `<k:let />`, `<k:layout />`, `<k:raw>` tags, `?` and default parameters, escaping by context, and `Html` handlers sent to `handleHtml`. Verified: `cargo test --features host,…  --test view_html --test view_decl --test view_handler --test lsp`, and a 274 KB page renders. Gaps: output is capped at the 1 MiB string limit (not 8 MiB); no `KS_RAW_HTML` warning or `describe` listing; completion does not offer names or tags inside a `k:` header; `view` declarations and `sealed type` are now in every build (component blocks stay `host`), within the user-approved 2,250,000 B budget; `kscript-view` with `Html` is not yet published.
+
+**18 December · `sealed type` (experiment, unreleased, all builds).** Only the declaring module can turn a string into the type. Everything else is `KS_SEALED` while compiling, and the sealed rule accepts no runtime value, so neither backend needs new runtime code. Gaps: a `list<T>` of a sealed type cannot be built yet. This is phase 1 of the `view` gap for the Outcoded port. Check: `cargo test --locked --test sealed`.
+
+
+
 **18 December · `hidden` fields (unreleased, every profile).** `password: hidden string` and `type X with [string] { hidden: true }`, with `reveal`, `hide`, `isHidden` and `withHidden(...)->toJson()` ([rules](docs/language.md#hidden-fields)). ⚠️ `KS_TO_JSON` is removed: the built-in `toJson` on `any`, maps and lists now writes every unmarked field. ⚠️ Image slot is v2. Check: `cargo test --test hidden --test codec`. Not done: kscript-libraries ORM `->hide()` and `->reveal()` on write (release together), built-in `password`, declared-fields-only serialisation (not approved). Debugger, MCP and served output masking have no dedicated test.
 
 **18 December · JSON and base64url in every profile (unreleased).** The `host` gate is gone, `codec.rs` is packed with the other standalone runtime sources. ⚠️ `cli_bytes` rises to 2,150,000, approved by the user. Check: `cargo test --test codec`.

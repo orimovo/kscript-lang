@@ -245,6 +245,24 @@ pub enum E {
     /// A function value: `fn(x) => x * 2` or the shorthand `.name`, whose
     /// single parameter is the implicit `#it`.
     Fn(Box<Function>),
+    /// Built only by `view` lowering, never by the parser. The alias names the
+    /// view library whose sealed `Html` and escapers it uses.
+    Markup(Markup, String, Box<Expr>),
+}
+
+/// What [`E::Markup`] does with its value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Markup {
+    /// Retype a string built from fence literals and escaped slots as `Html`.
+    Seal,
+    /// Element text. `Html` passes unchanged, anything else is escaped.
+    Text,
+    /// A `title` or `textarea` slot, or a quoted or unquoted attribute.
+    Attribute,
+    /// The first slot of a URL, with the attribute and the literal after it.
+    Url(String, String),
+    /// A later URL slot.
+    Path,
 }
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.
@@ -1904,10 +1922,16 @@ impl<'a> Parser<'a> {
         });
         let token = self.peek();
         let name = self.name()?;
-        let mut args = if self.text() == "(" {
-            self.args(false)?
-        } else {
+        let mut header = vec![];
+        let mut args = if self.text() != "(" {
             vec![]
+        } else if matches!(&alias.kind, E::Name(n) if n == "view")
+            && self.ahead(2) == ":"
+            && self.fenced_body()
+        {
+            self.view_params(&mut header)?
+        } else {
+            self.args(false)?
         };
         args.insert(
             0,
@@ -1943,6 +1967,7 @@ impl<'a> Parser<'a> {
                 .collect();
             children.insert(0, child);
         }
+        children.extend(header);
         let value = Expr {
             kind: E::Scope(alias, args, children),
             start: t.start,
@@ -1971,6 +1996,101 @@ impl<'a> Parser<'a> {
             ty: None,
             value,
         })
+    }
+
+    // Whether the block after the argument list opens with an html fence.
+    fn fenced_body(&self) -> bool {
+        let end = self.after_args(0);
+        self.ahead(end) == "{" && self.ahead(end + 1).starts_with("```html")
+    }
+
+    // `view Name(title: string?, count: int = 0)`. Plain types stay the
+    // expressions they were. `?` and defaults travel in the hidden
+    // `#optional` and `#default` children, which no source can spell.
+    fn view_params(&mut self, header: &mut Vec<Child>) -> Result<Vec<Arg>> {
+        self.tokens[self.at].left = true;
+        self.need("(")?;
+        let mut args = vec![];
+        let (mut optional, mut defaults) = (vec![], vec![]);
+        while self.text() != ")" {
+            let start = self.peek().start;
+            let label = self.name()?;
+            self.need(":")?;
+            let from = self.peek().start;
+            let first = self.at;
+            let mut ty = self.ty()?;
+            let end = self.end();
+            if ty.ends_with('?') {
+                ty.pop();
+                optional.push(Arg {
+                    label: Some(label.clone()),
+                    value: Expr {
+                        kind: E::Null,
+                        start: from,
+                        end,
+                    },
+                    start,
+                    end,
+                });
+            }
+            // A dotted name keeps a span per part for the editor.
+            let mut value: Option<Expr> = None;
+            for t in &self.tokens[first..self.at] {
+                if !t.word() {
+                    continue;
+                }
+                value = Some(match value {
+                    None => Expr {
+                        kind: E::Name(t.text.into()),
+                        start: t.start,
+                        end: t.end,
+                    },
+                    Some(base) => Expr {
+                        start: base.start,
+                        end: t.end,
+                        kind: E::Property(Box::new(base), t.text.into(), false, t.start),
+                    },
+                });
+            }
+            let plain = ty
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+            let value = match value {
+                Some(value) if plain => value,
+                _ => Expr {
+                    kind: E::Name(ty),
+                    start: from,
+                    end,
+                },
+            };
+            if self.take("=") {
+                let value = self.expr(0)?;
+                defaults.push(Arg {
+                    label: Some(label.clone()),
+                    start,
+                    end: value.end,
+                    value,
+                });
+            }
+            args.push(Arg {
+                label: Some(label),
+                value,
+                start,
+                end: self.end(),
+            });
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        for (name, args) in [("#optional", optional), ("#default", defaults)] {
+            if let Some(first) = args.first() {
+                let mut child = Child::new(name.into(), first.start, first.start);
+                child.args = args;
+                header.push(child);
+            }
+        }
+        Ok(args)
     }
 
     // A named block owns one private callback. Its internal name cannot
@@ -3001,6 +3121,68 @@ pub(crate) const CURRENCIES: [&str; 38] = [
 pub(crate) fn money_literal(word: &str) -> bool {
     word.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
         && word.get(..3).is_some_and(|code| CURRENCIES.contains(&code))
+}
+
+/// The `}` that closes a fence brace whose text starts at `from`, past any
+/// strings, comments and nested braces.
+pub(crate) fn closing_brace(source: &str, from: usize) -> Option<usize> {
+    let mut lexer = Lexer { source, pos: from };
+    lexer.interpolation(0).ok()
+}
+
+/// The `>` closing the `k:` tag header that starts at `from`: the first bare
+/// one outside brackets, strings and comments, so `->`, `=>` and `>=` pass.
+pub(crate) fn closing_angle(source: &str, from: usize) -> Option<usize> {
+    let mut lexer = Lexer { source, pos: from };
+    let mut depth = 0usize;
+    loop {
+        let token = lexer.next(0).ok()?;
+        match token.text {
+            "" => return None,
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
+            ">" if depth == 0 => return Some(token.start),
+            _ => {}
+        }
+    }
+}
+
+/// One expression from `from` to the end of `source`, with `source`'s spans.
+pub(crate) fn fragment(source: &str, from: usize) -> Result<Expr> {
+    let mut p = Parser::new(source, from, 0)?;
+    let value = p.expr(0)?;
+    p.need("")?;
+    Ok(value)
+}
+
+/// `for x in xs` or `for i, x in xs by 2`, without a body.
+pub(crate) fn for_fragment(source: &str, from: usize) -> Result<ForLoop> {
+    let mut p = Parser::new(source, from, 0)?;
+    p.need("for")?;
+    let name = p.name()?;
+    let value = if p.take(",") { Some(p.name()?) } else { None };
+    p.need("in")?;
+    let items = p.expr(0)?;
+    let step = if p.take("by") { Some(p.expr(0)?) } else { None };
+    p.need("")?;
+    Ok(ForLoop {
+        name,
+        value,
+        items,
+        step,
+        body: vec![],
+    })
+}
+
+/// `let name = value`.
+pub(crate) fn let_fragment(source: &str, from: usize) -> Result<(String, Expr)> {
+    let mut p = Parser::new(source, from, 0)?;
+    p.need("let")?;
+    let name = p.name()?;
+    p.need("=")?;
+    let value = p.expr(0)?;
+    p.need("")?;
+    Ok((name, value))
 }
 
 pub fn parse(source: &str) -> Result<Vec<Stmt>> {

@@ -1,6 +1,5 @@
 //! `view Name(params) { ```html … ``` }`: a function that returns the library's
 //! view value. The checker sees the parameters as slots, never as handlers.
-#![cfg(feature = "host")]
 
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};

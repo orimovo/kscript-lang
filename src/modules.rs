@@ -2267,6 +2267,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     link_builders(graph)?;
     index::link(graph)?;
     link_block_types(graph);
+    link_views(graph)?;
     #[cfg(feature = "host")]
     link_policies(graph)?;
     reject_stray_views(graph)?;
@@ -2681,50 +2682,13 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 .collect()
         })
         .collect();
-    // A view library exports `declare(source, refs, values)`. Its result type
-    // names the value every `view Name(params) { … }` declaration builds.
-    let declares: Vec<Option<String>> = graph
-        .iter()
-        .map(|m| {
-            // A library that also exports `block` owns named blocks, so its
-            // `declare` is not taken for a view library's.
-            let blocks = m
-                .stmts
-                .iter()
-                .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == "block"));
-            if blocks {
-                return None;
-            }
-            m.stmts.iter().find_map(|s| match &s.kind {
-                S::Fn(f) if f.export && f.name == "declare" && f.params.len() == 3 => {
-                    f.result.clone()
-                }
-                _ => None,
-            })
-        })
-        .collect();
+    let declares = view_libraries(graph);
     for module in graph {
         let imports = &module.imports;
         let mut lifted = vec![];
         let mut unknown = None;
         let mut views: Vec<(usize, String)> = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
-            match lower_view_declaration(stmt, imports, &declares) {
-                Some(Ok(function)) => {
-                    stmt.kind = S::Fn(function);
-                    continue;
-                }
-                Some(Err(rejection)) => {
-                    unknown = unknown.or(Some((
-                        at,
-                        rejection.span,
-                        rejection.code,
-                        rejection.message,
-                    )));
-                    continue;
-                }
-                None => {}
-            }
             // An exported component is not supported yet: its members would
             // lift into a module nothing can call them through.
             if let S::Fn(f) = &stmt.kind
@@ -2948,7 +2912,11 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                     at,
                     rejection.span,
                     rejection.code,
-                    rejection.message,
+                    // A component view parses no expression, so this is fixed text.
+                    match rejection.message {
+                        std::borrow::Cow::Borrowed(message) => message,
+                        std::borrow::Cow::Owned(_) => "Invalid component view",
+                    },
                 )));
             }
         }
@@ -2966,6 +2934,114 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 if *first >= at {
                     *first += 1;
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A view library exports `declare(source, refs, values)`. Its result type
+/// names the value a `view Name(params) { … }` declaration builds.
+fn view_libraries(graph: &[Module]) -> Vec<Option<String>> {
+    graph
+        .iter()
+        .map(|m| {
+            // A library that also exports `block` owns named blocks, so its
+            // `declare` is not taken for a view library's.
+            let blocks = m
+                .stmts
+                .iter()
+                .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == "block"));
+            if blocks {
+                return None;
+            }
+            m.stmts.iter().find_map(|s| match &s.kind {
+                S::Fn(f) if f.export && f.name == "declare" && f.params.len() == 3 => {
+                    f.result.clone()
+                }
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// Turn every `view` declaration into a function.
+fn link_views(graph: &mut [Module]) -> Result<()> {
+    let declares = view_libraries(graph);
+    // A view library that exports `sealed type Html with [string]` has its
+    // views compiled to code.
+    let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
+    let mut layouts = Layouts::new();
+    for (number, module) in graph.iter_mut().enumerate() {
+        let imports = &module.imports;
+        let mut refused = None;
+        let mut wrapped = vec![];
+        for (at, stmt) in module.stmts.iter_mut().enumerate() {
+            match lower_view_declaration(stmt, imports, &declares, &html) {
+                Some(Ok((function, layout))) => {
+                    if let Some(layout) = layout {
+                        wrapped.push((function.name.clone(), layout, at));
+                    }
+                    stmt.kind = S::Fn(function);
+                }
+                Some(Err(rejection)) => refused = refused.or(Some((at, rejection))),
+                None => {}
+            }
+        }
+        if let Some((at, rejection)) = refused {
+            return Err(at_span(
+                error(rejection.code, &rejection.message),
+                module.statement_file(at),
+                Some(rejection.span),
+            ));
+        }
+        for (name, layout, at) in wrapped {
+            // A layout written bare may be a named import.
+            let alias = layout.alias.as_ref().or_else(|| {
+                module.stmts.iter().find_map(|s| match &s.kind {
+                    S::Import { alias, names, .. } => {
+                        names.iter().any(|n| n.0 == layout.name).then_some(alias)
+                    }
+                    _ => None,
+                })
+            });
+            let target = match alias {
+                Some(alias) => module.imports.get(alias).copied(),
+                None => Some(number),
+            };
+            let Some(target) = target else { continue };
+            let written = (module.statement_file(at).to_path_buf(), layout.span);
+            layouts.push(((number, name), (target, layout.name), written));
+        }
+    }
+    check_layouts(&layouts)
+}
+
+/// Whether the module exports `sealed type Html with [string]`.
+fn exports_html(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| {
+        matches!(&s.kind, S::Type(t) if t.export && t.sealed && t.name == "Html" && t.base == "string")
+    })
+}
+
+/// Each view and the view it is wrapped in, with where that is written.
+type Layouts = Vec<((usize, String), (usize, String), (PathBuf, (usize, usize)))>;
+
+/// A layout may have a layout, eight deep. A cycle is deeper than any limit.
+fn check_layouts(layouts: &Layouts) -> Result<()> {
+    for (_, next, (file, span)) in layouts {
+        let mut next = next;
+        for depth in 1.. {
+            let Some((_, after, _)) = layouts.iter().find(|(view, ..)| view == next) else {
+                break;
+            };
+            next = after;
+            if depth >= 8 {
+                return Err(at_span(
+                    error("KS_VIEW", "Layouts nest at most 8 deep"),
+                    file,
+                    Some(*span),
+                ));
             }
         }
     }
@@ -3015,13 +3091,18 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
 /// parameters as slots and no handlers, and every `{book.title}` becomes a
 /// field access with the reference's span, so the compiler checks the path
 /// against the parameter's type.
-#[cfg(feature = "host")]
 fn lower_view_declaration(
     stmt: &Stmt,
     imports: &std::collections::BTreeMap<String, usize>,
     declares: &[Option<String>],
-) -> Option<std::result::Result<syntax::Function, crate::views::Rejection>> {
-    use crate::views::{Rejection, check};
+    html: &[bool],
+) -> Option<
+    std::result::Result<
+        (syntax::Function, Option<crate::view_html::Layout>),
+        crate::views::Rejection,
+    >,
+> {
+    use crate::views::Rejection;
     use syntax::{Arg, E, Expr, Param};
     let (export, scope) = match &stmt.kind {
         S::Expr(e) => (false, e),
@@ -3050,16 +3131,19 @@ fn lower_view_declaration(
     let E::Name(alias) = &target.kind else {
         return None;
     };
-    let result = imports
-        .get(alias)
-        .and_then(|&owner| declares.get(owner))?
-        .as_ref()?;
+    let owner = *imports.get(alias)?;
+    let typed = html[owner];
+    let result = if typed {
+        "Html"
+    } else {
+        declares.get(owner)?.as_deref()?
+    };
     let name = args.first().and_then(Arg::implicit_name)?;
     let (start, end) = (scope.start, scope.end);
-    let reject = |code, message, span| {
+    let reject = |code, message: &'static str, span| {
         Some(Err(Rejection {
             code,
-            message,
+            message: message.into(),
             span,
         }))
     };
@@ -3096,6 +3180,22 @@ fn lower_view_declaration(
             end: arg.end,
         });
     }
+    // `?` types and defaults travel in hidden children of the header.
+    for child in children.iter().filter(|c| c.name.starts_with('#')) {
+        for arg in &child.args {
+            let Some(param) = params
+                .iter_mut()
+                .find(|p| Some(&p.name) == arg.label.as_ref())
+            else {
+                continue;
+            };
+            match child.name.as_str() {
+                "#optional" => param.ty.push('?'),
+                "#default" => param.default = Some(arg.value.clone()),
+                _ => {}
+            }
+        }
+    }
     let mut html = children.iter().filter(|c| c.name == "#html");
     let (Some(fence), None) = (html.next(), html.next()) else {
         return reject(
@@ -3104,7 +3204,10 @@ fn lower_view_declaration(
             (start, end),
         );
     };
-    if let Some(other) = children.iter().find(|c| c.name != "#html") {
+    if let Some(other) = children
+        .iter()
+        .find(|c| !matches!(c.name.as_str(), "#html" | "#optional" | "#default"))
+    {
         return reject(
             "KS_VIEW",
             "A view holds only its html fence",
@@ -3120,136 +3223,24 @@ fn lower_view_declaration(
         }
     }
     let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
-    let refs = match check(&source, offset, &slots, &[]) {
-        Ok(refs) => refs,
-        Err(rejection) => return Some(Err(rejection)),
+    let at = (start, end);
+    let lowered = if typed {
+        crate::view_html::lower(&source, offset, &slots, alias, at)
+    } else {
+        crate::view_html::declared(source, offset, &slots, alias, at).map(|body| (body, None))
     };
-    let literal = |kind, start, end| Expr { kind, start, end };
-    let local = |text: &str, span: (usize, usize)| literal(E::Name(text.into()), span.0, span.1);
-    let mut body = vec![];
-    // `{book.title}` reads the field, so the compiler checks it. The value is
-    // unused and has no effect.
-    for r in &refs {
-        if r.path.is_empty() {
-            continue;
-        }
-        let mut access = local(&r.name, r.span);
-        for field in &r.path {
-            access = literal(
-                E::Property(Box::new(access), field.clone(), false, r.span.0),
-                r.span.0,
-                r.span.1,
-            );
-        }
-        body.push(Stmt {
-            kind: S::Expr(access),
-            start: r.span.0,
-            end: r.span.1,
-        });
-    }
-    let entries = refs
-        .iter()
-        .map(|r| ref_literal(r, &source, offset, start, end))
-        .collect();
-    let values = literal(
-        E::Map(
-            params
-                .iter()
-                .map(|p| (p.name.clone(), local(&p.name, (start, end))))
-                .collect(),
-        ),
-        start,
-        end,
-    );
-    let call = literal(
-        E::Call(
-            Box::new(literal(
-                E::Property(
-                    Box::new(local(alias, (start, end))),
-                    "declare".into(),
-                    false,
-                    start,
-                ),
-                start,
-                end,
-            )),
-            vec![
-                Arg {
-                    label: None,
-                    value: literal(E::Str(source), start, end),
-                    start,
-                    end,
-                },
-                Arg {
-                    label: None,
-                    value: literal(E::List(entries), start, end),
-                    start,
-                    end,
-                },
-                Arg {
-                    label: None,
-                    value: values,
-                    start,
-                    end,
-                },
-            ],
-        ),
-        start,
-        end,
-    );
-    body.push(Stmt {
-        kind: S::Return(Some(call)),
-        start,
-        end,
-    });
-    Some(Ok(syntax::Function {
-        builder: None,
-        name: name.to_string(),
-        export,
-        params,
-        result: Some(format!("{alias}.{result}")),
-        body,
-        generic: None,
+    Some(lowered.map(|(body, layout)| {
+        let function = syntax::Function {
+            builder: None,
+            name: name.to_string(),
+            export,
+            params,
+            result: Some(format!("{alias}.{result}")),
+            body,
+            generic: None,
+        };
+        (function, layout)
     }))
-}
-
-#[cfg(feature = "host")]
-fn ref_literal(
-    r: &crate::views::Reference,
-    source: &str,
-    offset: usize,
-    start: usize,
-    end: usize,
-) -> syntax::Expr {
-    use crate::views::Site;
-    use syntax::{E, Expr};
-    let literal = |kind| Expr { kind, start, end };
-    let chars = |at: usize| {
-        source
-            .get(..at - offset)
-            .map_or(at - offset, |head| head.chars().count())
-    };
-    let (kind, attribute) = match &r.site {
-        Site::Text => ("text", String::new()),
-        Site::Attribute(name) => ("attribute", name.clone()),
-        Site::Url(name) => ("url", name.clone()),
-        Site::Path(name) => ("path", name.clone()),
-        Site::Handler => ("handler", String::new()),
-    };
-    literal(E::Map(vec![
-        ("name".into(), literal(E::Str(r.name.clone()))),
-        (
-            "path".into(),
-            literal(E::List(
-                r.path.iter().map(|p| literal(E::Str(p.clone()))).collect(),
-            )),
-        ),
-        // Characters, like `slice` and `length`, not bytes.
-        ("start".into(), literal(E::Int(chars(r.span.0) as i64))),
-        ("end".into(), literal(E::Int(chars(r.span.1) as i64))),
-        ("kind".into(), literal(E::Str(kind.into()))),
-        ("attribute".into(), literal(E::Str(attribute))),
-    ]))
 }
 
 /// Replace a component's `html` fence child with the hook call
@@ -3279,7 +3270,7 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
     if let Some(second) = children.iter().skip(at + 1).find(|c| c.name == "#html") {
         return Err(crate::views::Rejection {
             code: "KS_VIEW",
-            message: "A component has one html view",
+            message: "A component has one html view".into(),
             span: (second.start, second.end),
         });
     }
@@ -3296,7 +3287,8 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
     let refs = check(&source, offset, &slots, &handlers)?;
     let (start, end) = (children[at].start, children[at].end);
     let literal = |kind| Expr { kind, start, end };
-    let entry = |r: &crate::views::Reference| ref_literal(r, &source, offset, start, end);
+    let entry =
+        |r: &crate::views::Reference| crate::view_html::reference(r, &source, offset, (start, end));
     let arg = |value| Arg {
         label: None,
         value,
@@ -3670,7 +3662,7 @@ fn lower_dispatch(
     let entries = plan
         .refs
         .iter()
-        .map(|r| ref_literal(r, &plan.source, plan.offset, start, end))
+        .map(|r| crate::view_html::reference(r, &plan.source, plan.offset, (start, end)))
         .collect();
     let values = expr(E::Map(
         fields
