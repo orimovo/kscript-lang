@@ -31,10 +31,19 @@ jobs:
           persist-credentials: false
       - id: select
         # On a PR github.sha is the merge commit and its first parent is the base.
+        # Mergify queue PRs (mergify/*) and non-PR events get every platform.
         env:
           EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
+          full=1
           if [ "$EVENT" = pull_request ]; then
+            case "$HEAD_REF" in
+              mergify/*) ;;
+              *) full=0 ;;
+            esac
+          fi
+          if [ "$full" = 0 ]; then
             echo "os=$(python3 -B tools/ci_platforms.py --base HEAD^1 --head HEAD)" >> "$GITHUB_OUTPUT"
           else
             echo "os=$(python3 -B tools/ci_platforms.py --full)" >> "$GITHUB_OUTPUT"
@@ -237,3 +246,15 @@ jobs:
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
           QUICK: ${{ needs.quick.result }}
+
+  ci-ok:
+    if: always()
+    needs: [platforms, quick, frontend, performance, profile]
+    permissions:
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: orimovo/mergify-config/ci-ok@eed808d357fdbbe002093b094559f65c8a9fa9c0 # v1
+        with:
+          needs: ${{ toJSON(needs) }}
