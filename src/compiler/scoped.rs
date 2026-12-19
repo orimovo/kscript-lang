@@ -739,6 +739,7 @@ impl Compiler<'_, '_> {
             facts: Facts::new(),
             assigned: vec![],
             expanding: 0,
+            checked: Default::default(),
             required: vec![],
             handler: None,
             at: self.at,

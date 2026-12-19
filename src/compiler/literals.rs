@@ -41,26 +41,36 @@ impl Compiler<'_, '_> {
                     return Ok(());
                 };
                 let rule = &self.cx.program.rules[id];
-                if rule.base != "map" {
+                // Each record on the way down asks again, so remember what
+                // passed. `map` refuses an oversized literal itself.
+                let seen = (self.module, span(e), id);
+                if rule.base != "map"
+                    || items.len() > 10000
+                    || self.checked.borrow().contains(&seen)
+                {
                     return Ok(());
                 }
+                let written: HashSet<&str> = items.iter().map(|(k, _)| k.as_str()).collect();
                 let fields = || rule.fields.keys().filter(|k| !k.starts_with('#'));
                 for ((key, value), &at) in items.iter().zip(keys) {
                     let Some(kind) = rule.fields.get(key).filter(|_| !key.starts_with('#')) else {
-                        let unused = fields().filter(|f| items.iter().all(|(k, _)| k != *f));
+                        let unused = fields().filter(|f| !written.contains(f.as_str()));
                         return Err(unknown_field(at, key, unused));
                     };
                     self.strict_literal(value, kind)?;
                 }
                 match fields()
-                    .find(|f| !rule.optional.contains(*f) && items.iter().all(|(k, _)| k != *f))
+                    .find(|f| !rule.optional.contains(*f) && !written.contains(f.as_str()))
                 {
                     Some(missing) => Err(err(
                         "KS_FIELD",
                         span(e),
                         &format!("Missing required field {missing}"),
                     )),
-                    None => Ok(()),
+                    None => {
+                        self.checked.borrow_mut().insert(seen);
+                        Ok(())
+                    }
                 }
             }
             _ => Ok(()),

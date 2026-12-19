@@ -1559,6 +1559,8 @@ struct Compiler<'a, 'b> {
     // depth of inline local functions.
     facts: Facts,
     assigned: Vec<usize>,
+    // Record literals already held to their type: module, span and rule.
+    checked: std::cell::RefCell<HashSet<(usize, Span, usize)>>,
     expanding: usize,
     // Slots of each required named alternative. One of them holds a value.
     required: Vec<Vec<usize>>,
@@ -1595,6 +1597,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             facts: Facts::new(),
             assigned: vec![],
             expanding: 0,
+            checked: Default::default(),
             required: vec![],
             handler: None,
             at: (0, 0),

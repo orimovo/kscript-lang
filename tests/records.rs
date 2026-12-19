@@ -613,3 +613,43 @@ echo listed->toJson()
 [{"title":"w"},{"title":"m"}]"#,
     );
 }
+
+#[test]
+fn a_large_nested_literal_checks_in_linear_time() {
+    // 8193 composed fields inside 40 records. Comparing every field with every
+    // key, again at every level, took 44 s on a debug build.
+    let mut source = String::new();
+    let mut fields = vec!["z".to_owned()];
+    for t in 0..32 {
+        let own: Vec<String> = (0..256).map(|i| format!("a{t}_{i}")).collect();
+        let kids: Vec<String> = (8 + t * 3..11 + t * 3)
+            .filter(|&c| t < 8 && c < 32)
+            .map(|c| format!("T{c}"))
+            .collect();
+        let with = if kids.is_empty() {
+            String::new()
+        } else {
+            format!(" with [{}]", kids.join(","))
+        };
+        source += &format!("interface T{t}{with} {{ {}: int }}\n", own.join(": int, "));
+        fields.extend(own);
+    }
+    source += "interface N0 with [T0,T1,T2,T3,T4,T5,T6,T7] { z: int }\n";
+    let pairs: Vec<String> = fields.iter().map(|f| format!("{f}:1")).collect();
+    let mut literal = format!("{{{}}}", pairs.join(","));
+    for level in 1..=40 {
+        source += &format!("interface N{level} {{ u: N{} }}\n", level - 1);
+        literal = format!("{{u: {literal}}}");
+    }
+    source += &format!("let n: N40 = {literal}\n");
+    let script = Script::new(&source);
+    let started = std::time::Instant::now();
+    Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args([
+            "check",
+            script.0.join("main.test.kscript").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
