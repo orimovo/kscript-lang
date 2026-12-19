@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Choose the OS runners a pull request needs for the frontend job.
+
+Plain source changes run on Linux only. Paths or code that can behave
+differently per platform, and any unknown diff, select every platform.
+The merge queue and pushes always use the full list.
+"""
+import argparse
+import json
+import re
+import subprocess
+
+FULL = ["ubuntu-24.04", "windows-2022", "macos-15"]
+LINUX = FULL[:1]
+
+PATH_PREFIXES = (".github/", ".cargo/", ".config/", "tests/installer/", "rust-toolchain")
+PATH_FILES = {
+    "Cargo.toml",
+    "Cargo.lock",
+    "catalogue.json",
+    "tools/dist.py",
+    "tools/preview.py",
+    "tools/nextest.py",
+    "tools/catalogue.py",
+    "tools/ci_platforms.py",
+}
+PATH_BASENAMES = {"build.rs"}
+PATH_WORDS = ("windows", "win32", "macos", "darwin")
+
+# File suffix -> regex for platform-conditional code in that kind of file.
+RUST = re.compile(r"cfg!?\([^)]*\b(windows|unix|target_os|target_family|target_env)\b")
+PYTHON = re.compile(r"\b(sys\.platform|os\.name|platform\.system)\b")
+SHELL = re.compile(r"\$RUNNER_OS|runner\.os|\.exe\b")
+CONTENT_RULES = {
+    ".rs": RUST,
+    ".py": PYTHON,
+    ".sh": SHELL,
+    ".ps1": SHELL,
+    ".yml": SHELL,
+    ".yaml": SHELL,
+}
+
+
+def sensitive_path(path):
+    lower = path.lower()
+    return (
+        path.startswith(PATH_PREFIXES)
+        or path in PATH_FILES
+        or path.rsplit("/", 1)[-1] in PATH_BASENAMES
+        or any(word in lower for word in PATH_WORDS)
+    )
+
+
+def sensitive_content(path, text):
+    for suffix, pattern in CONTENT_RULES.items():
+        if path.endswith(suffix):
+            return bool(text and pattern.search(text))
+    return False
+
+
+def platforms(paths, read, base="BASE", head="HEAD"):
+    """Return the runner list; read(rev, path) gives file text or None."""
+    if not paths:
+        return list(FULL)
+    for path in paths:
+        if sensitive_path(path):
+            return list(FULL)
+        if any(sensitive_content(path, read(rev, path)) for rev in (base, head)):
+            return list(FULL)
+    return list(LINUX)
+
+
+def git(*args):
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+
+def read_git(rev, path):
+    try:
+        return git("show", f"{rev}:{path}")
+    except subprocess.CalledProcessError:
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base")
+    parser.add_argument("--head")
+    parser.add_argument("--full", action="store_true")
+    args = parser.parse_args()
+    if args.full or not (args.base and args.head):
+        result = list(FULL)
+    else:
+        try:
+            paths = git("diff", "--name-only", "--no-renames", args.base, args.head).split("\n")
+            paths = [p for p in paths if p]
+            result = platforms(paths, read_git, args.base, args.head)
+        except (subprocess.CalledProcessError, OSError):
+            result = list(FULL)
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()
