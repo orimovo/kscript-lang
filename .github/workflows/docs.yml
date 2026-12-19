@@ -30,6 +30,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: docs
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: python3 -B tools/catalogue.py fetch --output target
       - name: Check that the pinned catalogue has kscript/docs
@@ -41,11 +46,6 @@ jobs:
             echo "::notice::The pinned catalogue predates kscript/docs, so the site build is skipped until the pin moves."
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
-      - if: steps.library.outputs.present == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: docs
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - if: steps.library.outputs.present == 'true'
         run: cargo build --locked --features docs --bin kscript
       - name: Earlier releases, for the version picker
