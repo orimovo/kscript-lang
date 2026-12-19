@@ -12,6 +12,7 @@ const MAX_REGEX: usize = 2_048;
 const MAX_TEXT: usize = 256 * 1024;
 const MAX_LINE: usize = 2_000;
 const MAX_DEPTH: usize = 32;
+const MAX_INCLUDES: usize = 4_096;
 
 enum Node {
     Char(char),
@@ -25,6 +26,8 @@ enum Node {
     WordEdge(bool),
     Start,
     End,
+    /// `\G`: where the search started.
+    Anchor,
 }
 
 #[derive(Clone)]
@@ -176,6 +179,7 @@ impl Parser<'_> {
         let c = self.peek()?;
         self.at += 1;
         Some(match c {
+            'G' => Node::Anchor,
             'b' => Node::WordEdge(true),
             'B' => Node::WordEdge(false),
             'w' => Node::Class(vec![Item::Word(true)], false),
@@ -277,6 +281,7 @@ fn item_matches(item: &Item, c: char) -> bool {
 struct Run<'a> {
     text: &'a [char],
     steps: usize,
+    from: usize,
 }
 
 /// What must match after the current node.
@@ -308,7 +313,11 @@ impl Regex {
 
     /// The leftmost match at or after `from`, with capture ranges.
     pub(crate) fn find(&self, text: &[char], from: usize) -> Option<Caps> {
-        let mut run = Run { text, steps: 0 };
+        let mut run = Run {
+            text,
+            steps: 0,
+            from,
+        };
         for start in from..=text.len() {
             let mut caps: Caps = vec![None; self.groups + 1];
             let end = run.node(&self.node, start, &mut caps, &Cont::Done);
@@ -367,6 +376,13 @@ impl<'a> Run<'a> {
                 let before = i > 0 && word(self.text[i - 1]);
                 let after = self.text.get(i).is_some_and(|c| word(*c));
                 if (before != after) == *wanted {
+                    self.cont(k, i, caps)
+                } else {
+                    None
+                }
+            }
+            Node::Anchor => {
+                if i == self.from {
                     self.cont(k, i, caps)
                 } else {
                     None
@@ -508,10 +524,14 @@ impl Grammar {
         let mut found = Vec::new();
         for pattern in patterns.as_array().map_or(&[][..], Vec::as_slice) {
             if let Some(target) = pattern["include"].as_str() {
-                found.push(match target {
-                    "$self" | "$base" => Include::Own,
-                    name => Include::Named(name.strip_prefix('#')?.to_owned()),
-                });
+                match target {
+                    "$self" | "$base" => found.push(Include::Own),
+                    // Another language's grammar is not loaded here, so its
+                    // text stays plain.
+                    name => {
+                        found.extend(name.strip_prefix('#').map(|n| Include::Named(n.to_owned())))
+                    }
+                }
             } else {
                 found.push(Include::Rule(self.add(pattern, depth)?));
             }
@@ -545,11 +565,22 @@ impl Grammar {
         Some(id)
     }
 
-    fn resolve<'a>(&'a self, list: &'a [Include], out: &mut Vec<usize>, depth: usize) {
+    fn resolve<'a>(
+        &'a self,
+        list: &'a [Include],
+        out: &mut Vec<usize>,
+        depth: usize,
+        budget: &mut usize,
+    ) {
         if depth > MAX_DEPTH {
             return;
         }
         for include in list {
+            // Depth alone lets rules that include each other twice run for ever.
+            if *budget == 0 {
+                return;
+            }
+            *budget -= 1;
             match include {
                 Include::Rule(id) => out.push(*id),
                 Include::Named(name) => {
@@ -560,11 +591,11 @@ impl Grammar {
                         if rule.matcher.is_some() || rule.begin.is_some() {
                             out.push(*id);
                         } else {
-                            self.resolve(&rule.patterns, out, depth + 1);
+                            self.resolve(&rule.patterns, out, depth + 1, budget);
                         }
                     }
                 }
-                Include::Own => self.resolve(&self.root, out, depth + 1),
+                Include::Own => self.resolve(&self.root, out, depth + 1, budget),
             }
         }
     }
@@ -615,6 +646,7 @@ impl Grammar {
                         .map_or(&self.root, |id| &self.rules[*id].patterns),
                     &mut candidates,
                     0,
+                    &mut { MAX_INCLUDES },
                 );
                 // (start, captures, rule, closes)
                 let mut best: Option<(usize, Caps, usize, bool)> = None;
@@ -827,6 +859,38 @@ mod tests {
         assert!(scope_of(&tokens, "fn").starts_with("storage.type"));
         assert!(scope_of(&tokens, "run").starts_with("entity.name"));
         assert!(scope_of(&tokens, "true").starts_with("constant.language"));
+    }
+
+    #[test]
+    fn the_search_anchor_matches_only_where_the_search_started() {
+        let chars = "aab".chars().collect::<Vec<_>>();
+        let regex = Regex::new(r"(^|\G)a").unwrap();
+        assert_eq!(regex.find(&chars, 1).unwrap()[0], Some((1, 2)));
+        assert!(Regex::new(r"\Gb").unwrap().find(&chars, 1).is_none());
+    }
+
+    #[test]
+    fn another_languages_grammar_is_skipped() {
+        let grammar = json!({"patterns": [
+            {"include": "text.html.basic"},
+            {"name": "keyword", "match": "let"},
+        ]});
+        let tokens = Grammar::new(&grammar).unwrap().tokenize("let").unwrap();
+        assert_eq!(tokens[0].0, "keyword");
+    }
+
+    #[test]
+    fn rules_that_include_each_other_are_bounded() {
+        let grammar = json!({"patterns": [
+            {"include": "$self"},
+            {"include": "$self"},
+            {"name": "keyword", "match": "let"},
+        ]});
+        let tokens = Grammar::new(&grammar).unwrap().tokenize("let").unwrap();
+        assert_eq!(
+            tokens.iter().map(|(_, t)| t.as_str()).collect::<String>(),
+            "let"
+        );
     }
 
     #[test]
