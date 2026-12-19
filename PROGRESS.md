@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**19 December · approved features added to the plan (design only).** [Plan index](plans/plan-index.md#approved-features-folded-into-this-plan) now covers field visibility, derived types, JSON mappings, typed route literals, guards, add-ons and models. No behaviour changed. Check with `python3 -B tools/check.py`.
+
 **19 December · implementation plan through 1.0 (design only).** The [sequence](plans/plan-index.md) links the proposed grammar and migration, tooling, application, web, runtime, acceptance and release work. No new feature is enabled. Start with the two [record cases](SCRATCHPAD.md). Check the guide links and chapter registration with `python3 -B tools/check.py`. Compiler and package gates remain future work.
 
 **19 December · typed values hold declared fields only (unreleased, every profile).** Fixes two leaks: narrowing (`let p: Pub = user`, parameters, results, literals) and typed `parseJson` kept extra keys, which `toJson` then wrote. ⚠️ A narrowed value can no longer be widened back, and unknown JSON keys are dropped ([rules](docs/language.md#declared-fields-only)). Run `cargo test --locked --test declared_fields`. Not run on Linux or Windows. Rejecting or keeping unknown keys, `private set`, `...rest` and derived types are not built.

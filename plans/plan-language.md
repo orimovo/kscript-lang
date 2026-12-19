@@ -167,6 +167,72 @@ Extend `src/syntax.rs`, `src/compiler.rs` and `src/vm.rs`. Trial explicit hit an
 
 **Accept** in `tests/language.rs` when both cases run, an added variant names the missing arm at the closing brace, completion offers that arm and unselected branches have no effects.
 
+## 10. Fields, rules and visibility
+
+```text
+struct Signup {
+    email: email
+    name: string with { min: 2, max: 50 }
+    age: int with { min: 18 }
+    password: hidden string with { min: 15 }
+}
+```
+
+| Field | Other files read | Other files write | In JSON and logs |
+| --- | --- | --- | --- |
+| `name: string` | yes | yes | yes |
+| `token: hidden string` | yes | yes | only if asked |
+| `balance: int { private set }` | yes | no, including from input | yes |
+| `secret: private string` | no | no | never |
+
+`private hidden` is an error. There is no custom get or set code. `hidden` is built. `private set` and `private` are not.
+
+**Accept** when input cannot set a `private set` or `private` field, inline rules report every failing field, and derived types and JSON mappings keep the marks. Naming a `private` field elsewhere is an error.
+
+## 11. Variations of a struct
+
+```text
+struct PublicUser {
+    id from User
+    displayName from User.name
+    age: int
+}
+user->toJson(PublicUser, {age: 30})
+
+struct WaitlistSignUp {
+    email: email
+    struct Api { source: string }
+}
+
+struct UsaMember with [Member] { country: "US", zip: Zip }
+type AnyMember = UsaMember | GbMember
+```
+
+`from` derives a field and its rules into a separate struct. A nested variant adds fields and never removes them. Per-country shapes compose a base and are joined by a union, told apart by a literal field.
+
+**Accept** when a changed source rule applies to the derived field, a variant cannot drop a field and a union picks its member by the literal.
+
+## 12. JSON in and out
+
+```text
+json MemberApi for Member {
+    email: "email_address"
+    name: "full_name"
+}
+let m: Member = body->parseJson(MemberApi)
+m->toJson(MemberApi)
+```
+
+The mapping changes keys only and rules stay on the struct. Unknown keys are dropped by default, with opt-ins to reject them, keep them in `...rest` or declare them by composing another struct. A failed request returns 422 listing every problem. Output holds declared fields only, leaves `hidden` out and lets a type's own `toJson()` reshape it. A custom type inside `list<any>` needs `JsonSerialisable`, else the build fails. Dropping undeclared keys is built. The rest is not.
+
+**Accept** when a mapping round trips, each unknown-key option behaves as named and two bad fields produce two errors in one response.
+
+## 13. Missing values, errors and placeholders
+
+A missing value must be handled, for example `User->find(id) ?? return "Unknown"`, or by narrowing after `if x == null`. There is no `guard` keyword. A failed `create` or `update` and a database failure raise. Named errors choose the status and can be caught on a function or a type. `_` is only a placeholder: `let _ = 1` is an error and `let [x, _] = extract()` is allowed. Imports may name several items and one `export { a, b }` list may export them (built).
+
+**Accept** when an unchecked nullable use fails checking, `let _ = 1` fails and a raised database error reaches the handler that names it.
+
 ## Release checks
 
 For each step add positive and negative fixtures, precise spans, formatter round trips, editor and offline discovery checks, then compare VM and standalone output. Update the owning chapters and run `python3 -B tools/check.py` and the [Rust checks](../docs/status.md). Run affected package tests against the candidate compiler. Verify the previous catalogue during migration, then advance [catalogue.json](../catalogue.json) through the compatibility job with its tag and digest.
