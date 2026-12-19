@@ -48,6 +48,8 @@ mod native;
 mod pack_codec;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(any(test, feature = "fast-build"))]
+mod prune;
 mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
@@ -320,7 +322,13 @@ fn command(
         modules
             .iter()
             .enumerate()
-            .map(|(i, m)| json!({"id":i,"file":m.path,"imports":m.imports}))
+            .map(|(i, m)| {
+                let mut info = json!({"id":i,"file":m.path,"imports":m.imports});
+                if !m.named.is_empty() {
+                    info["names"] = json!(m.named);
+                }
+                info
+            })
             .collect::<Vec<_>>()
     };
     if action == "tree" {
@@ -639,7 +647,9 @@ fn fast_build(
             bytes: vec![copy.recursive.into()],
         }
     } else {
-        image::emit(&compiler::compile(modules)?.program)?
+        let mut program = compiler::compile(modules)?.program;
+        program.prune();
+        image::emit(&program)?
     };
     runtime
         .link(&source, target, musl)

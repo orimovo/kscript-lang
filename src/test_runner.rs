@@ -92,7 +92,10 @@ fn examples(
         if filter.is_some_and(|selected| selected != name) {
             continue;
         }
-        let prelude = if example.body.contains(&format!("as {alias}\n"))
+        // A module is imported once, so a list in the example replaces ours.
+        let path = import.split(" as ").next().unwrap_or(&import);
+        let prelude = if example.body.contains(path)
+            || example.body.contains(&format!("as {alias}\n"))
             || example.body.contains(&format!("as {alias} "))
         {
             ""

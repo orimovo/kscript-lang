@@ -407,6 +407,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_LABEL", at, "Unknown method option"));
             }
         } else {
+            self.refuse_listed(&arg.value, |word| word == "descending")?;
             let flag = match &arg.value.kind {
                 E::Name(n) => Some((n, true)),
                 E::Unary(op, v) if op == "not" => match &v.kind {

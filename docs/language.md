@@ -151,6 +151,28 @@ Model fields take the same spelling. Marking twice is allowed. No declaration re
 
 Limits. This guards against accidental disclosure, not against the script's author, who can call `reveal`. A conversion to a refined type checks the hidden content, so a deliberate check can answer questions about it. A field is only protected if it is marked: the built-in `toJson` on an `any` writes every unmarked field, including ones a type's own `toJson` would leave out.
 
+## Imports
+
+`import "x" as y` reaches a module's exports as `y.name`. `import "x" { a, b }` brings only the listed exports into scope as `a` and `b`. `import "x" as y { a }` does both. A module is imported by one statement.
+
+```kscript fragment
+import "./prices.kscript" { total, Price, Currency }
+import "./cart.kscript" as cart {
+    Item,
+}
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| What can be listed | Exported functions, types, records, interfaces, enums, constants and block-declared models |
+| Unknown or private name | `KS_IMPORT` or `KS_PRIVATE` at the name |
+| Listed twice, or equal to an import alias | `KS_DUPLICATE_IMPORT` at the name |
+| A local declaration, binding, parameter or block field with a listed name | `KS_DUPLICATE`. A listed name is never shadowed |
+| Unlisted exports | Not in scope, including as `->name` methods. A type's own methods follow the type |
+| Forms keyed on an alias | `alias { }` blocks, docblock fences, builders, views, member hooks and command providers need `as`. Listing `block` or `docblock` imports an ordinary function |
+| Fence bodies | A listed name is not visible inside a view or html fence. Use an alias there |
+| Grants and locks | The same as an alias import. Listed names are not recorded in the lock |
+
 ## Naming and bindings
 
 | Existing idiom | Proposed spelling |

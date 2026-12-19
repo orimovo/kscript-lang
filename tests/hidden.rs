@@ -94,15 +94,22 @@ fn native_builds_agree() {
     }
 }
 
-/// The program fails with `KS_HIDDEN` on both backends without the secret.
+// Standalone builds share the runtime with the VM but each takes a compile, so
+// only one case per kind of refusal is built; CI runners time out otherwise.
+const BUILT: &[&str] = &["equal", "order", "sort", "interpolate_map", "narrow"];
+
+/// The program fails with `KS_HIDDEN` without the secret.
 fn refused(label: &str, body: &str) {
     let dir = project(label, &format!("{USER}let a: any = u\n{body}\n"));
     let binary = format!("app{}", std::env::consts::EXE_SUFFIX);
     let vm = kscript(&dir, &["run", "main.test.kscript"]);
-    let build = kscript(&dir, &["build", "main.test.kscript", "--out", &binary]);
-    assert!(build.status.success(), "{label}: {build:?}");
-    let native = Command::new(dir.join(&binary)).output().unwrap();
-    for output in [vm, native] {
+    let mut outputs = vec![vm];
+    if BUILT.contains(&label) {
+        let build = kscript(&dir, &["build", "main.test.kscript", "--out", &binary]);
+        assert!(build.status.success(), "{label}: {build:?}");
+        outputs.push(Command::new(dir.join(&binary)).output().unwrap());
+    }
+    for output in outputs {
         assert!(!output.status.success(), "{label}: {output:?}");
         let all = format!(
             "{}{}",

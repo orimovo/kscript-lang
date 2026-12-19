@@ -223,7 +223,7 @@ impl Workspace {
         for (uri, module) in uris.iter().zip(&mut graph) {
             let mut imports = HashMap::new();
             for stmt in std::mem::take(&mut module.stmts) {
-                if let S::Import { path, alias } = stmt.kind {
+                if let S::Import { path, alias, .. } = stmt.kind {
                     let target = uris[module.imports[&alias]].clone();
                     imports.insert(alias, (path, target));
                 }
@@ -457,7 +457,7 @@ impl Server {
             let mut remaining = module.imports.clone();
             for stmt in &module.stmts {
                 match &stmt.kind {
-                    S::Import { path, alias } => {
+                    S::Import { path, alias, .. } => {
                         self.workspace.imported(&key, alias, path)?;
                         remaining.remove(alias)?;
                     }

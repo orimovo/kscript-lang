@@ -1,0 +1,303 @@
+//! `import "x" { a, b }`. A listed name `a` means `alias.a` for the import's
+//! alias, hidden when the statement has no `as`. Values are rewritten here;
+//! types resolve through `Module::named`. The compiler and both backends
+//! therefore see only qualified names.
+
+use super::Module;
+use crate::{
+    Result,
+    syntax::{Child, E, Expr, Function, S, Stmt},
+};
+use serde_json::json;
+use std::collections::{BTreeMap, HashMap};
+
+pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
+    for id in 0..graph.len() {
+        let mut named = BTreeMap::new();
+        let mut targets = BTreeMap::new();
+        for (index, stmt) in graph[id].stmts.iter().enumerate() {
+            let S::Import { alias, names, .. } = &stmt.kind else {
+                continue;
+            };
+            for (name, start, end) in names {
+                let fail =
+                    |code, message| Err(at(&graph[id], index, code, message, (*start, *end)));
+                let Some(&target) = graph[id].imports.get(alias) else {
+                    continue;
+                };
+                let known = targets
+                    .entry(target)
+                    .or_insert_with(|| declarations(&graph[target].stmts));
+                match known.get(name.as_str()) {
+                    None => return fail("KS_IMPORT", "The module has no such name"),
+                    Some(false) => return fail("KS_PRIVATE", "The name is not exported"),
+                    Some(true) => {}
+                }
+                if graph[id].imports.contains_key(name)
+                    || named.insert(name.clone(), alias.clone()).is_some()
+                {
+                    return fail("KS_DUPLICATE_IMPORT", "The name is already imported");
+                }
+            }
+        }
+        if !named.is_empty() {
+            let mut stmts = std::mem::take(&mut graph[id].stmts);
+            let mut walk = Walk {
+                named: &named,
+                clash: None,
+            };
+            let mut clash = None;
+            for (index, stmt) in stmts.iter_mut().enumerate() {
+                walk.stmt(stmt);
+                if let Some(span) = walk.clash.take() {
+                    clash = Some((index, span));
+                    break;
+                }
+            }
+            graph[id].stmts = stmts;
+            if let Some((index, span)) = clash {
+                let message = "An imported name is already in scope";
+                return Err(at(&graph[id], index, "KS_DUPLICATE", message, span));
+            }
+        }
+        graph[id].named = named;
+    }
+    Ok(())
+}
+
+/// Each name the module declares, and whether it is exported. Generated names
+/// hold `#` or `.` and can never be listed.
+fn declarations(stmts: &[Stmt]) -> HashMap<&str, bool> {
+    let mut found = HashMap::new();
+    for stmt in stmts {
+        let (name, export) = match &stmt.kind {
+            S::Fn(f) => (&f.name, f.export),
+            S::Type(t) => (&t.name, t.export),
+            // Every top-level constant is exported.
+            S::Constant { name, .. } => (name, true),
+            _ => continue,
+        };
+        *found.entry(name.as_str()).or_insert(false) |= export;
+    }
+    found
+}
+
+fn at(
+    module: &Module,
+    index: usize,
+    code: &str,
+    message: &str,
+    span: (usize, usize),
+) -> serde_json::Value {
+    let path = module
+        .part_starts
+        .iter()
+        .rev()
+        .find(|(start, _)| *start <= index)
+        .map_or(&module.path, |(_, path)| path);
+    let mut diagnostic = crate::diagnostic(code, message);
+    diagnostic["file"] = json!(path.to_string_lossy());
+    diagnostic["start"] = json!(span.0);
+    diagnostic["end"] = json!(span.1);
+    diagnostic
+}
+
+/// Listed names are reserved for the whole module, so no scope is tracked:
+/// a declaration of one is a clash and every other use is the import.
+struct Walk<'a> {
+    named: &'a BTreeMap<String, String>,
+    clash: Option<(usize, usize)>,
+}
+
+impl Walk<'_> {
+    fn declare(&mut self, name: &str, start: usize, end: usize) {
+        if self.named.contains_key(name) {
+            self.clash.get_or_insert((start, end));
+        }
+    }
+
+    fn block(&mut self, stmts: &mut [Stmt]) {
+        for stmt in stmts {
+            self.stmt(stmt);
+        }
+    }
+
+    fn function(&mut self, f: &mut Function) {
+        for p in &mut f.params {
+            self.declare(&p.name, p.start, p.end);
+            if let Some(e) = &mut p.default {
+                self.expr(e);
+            }
+        }
+        self.block(&mut f.body);
+    }
+
+    fn stmt(&mut self, stmt: &mut Stmt) {
+        let (start, end) = (stmt.start, stmt.end);
+        match &mut stmt.kind {
+            S::Lambda(name, f) => {
+                self.declare(name, start, end);
+                self.function(f);
+            }
+            S::Fn(f) => {
+                self.declare(&f.name, start, end);
+                self.function(f);
+            }
+            S::Bind { name, value, .. } | S::Constant { name, value, .. } => {
+                self.declare(name, start, end);
+                self.expr(value);
+            }
+            S::Assign {
+                name, path, value, ..
+            } => {
+                self.declare(name, start, end);
+                for key in path {
+                    self.expr(key);
+                }
+                self.expr(value);
+            }
+            S::Type(decl) => {
+                self.declare(&decl.name, start, end);
+                for e in &mut decl.choices {
+                    self.expr(e);
+                }
+            }
+            S::Try(body, catches, cleanup) => {
+                self.block(body);
+                for c in catches {
+                    self.declare(&c.name, start, end);
+                    if let Some(e) = &mut c.filter {
+                        self.expr(e);
+                    }
+                    self.block(&mut c.body);
+                }
+                self.block(cleanup);
+            }
+            S::If(branches, no) => {
+                for (test, yes) in branches {
+                    self.expr(test);
+                    self.block(yes);
+                }
+                self.block(no);
+            }
+            S::While(test, body) => {
+                self.expr(test);
+                self.block(body);
+            }
+            S::For(each) => {
+                self.declare(&each.name, start, end);
+                if let Some(value) = &each.value {
+                    self.declare(value, start, end);
+                }
+                self.expr(&mut each.items);
+                if let Some(step) = &mut each.step {
+                    self.expr(step);
+                }
+                self.block(&mut each.body);
+            }
+            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) => self.expr(e),
+            S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
+        }
+    }
+
+    fn children(&mut self, children: &mut [Child]) {
+        for child in children {
+            let modifiers = child.modifiers.iter_mut().flat_map(|m| &mut m.args);
+            for arg in child.args.iter_mut().chain(modifiers) {
+                self.expr(&mut arg.value);
+            }
+            // A field is a local of the block's methods.
+            if child.property.is_some() {
+                self.declare(&child.name, child.start, child.end);
+            }
+            if let Some(method) = &mut child.method {
+                self.function(method);
+            }
+            if let Some(nested) = &mut child.children {
+                self.children(nested);
+            }
+            if let Some(body) = &mut child.body {
+                self.block(body);
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &mut Expr) {
+        match &mut e.kind {
+            E::Name(name) => {
+                if let Some(alias) = self.named.get(name.as_str()) {
+                    let module = Expr {
+                        kind: E::Name(alias.clone()),
+                        start: e.start,
+                        end: e.start,
+                    };
+                    let name = std::mem::take(name);
+                    e.kind = E::Property(Box::new(module), name, false, e.start);
+                }
+            }
+            E::Match(value, arms, other) => {
+                self.expr(value);
+                for (a, b) in arms {
+                    self.expr(a);
+                    self.expr(b);
+                }
+                self.expr(other);
+            }
+            E::Throw(value) => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+            }
+            E::Catch(a, name, b) => {
+                if let Some(name) = name {
+                    self.declare(name, e.start, e.end);
+                }
+                self.expr(a);
+                self.expr(b);
+            }
+            E::Interpolate(items) | E::List(items) => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            E::Map(items) => {
+                for (_, value) in items {
+                    self.expr(value);
+                }
+            }
+            E::Unary(_, a) | E::Property(a, ..) => self.expr(a),
+            E::Binary(a, _, b) | E::Index(a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            E::Ternary(a, b, c) => {
+                self.expr(a);
+                self.expr(b);
+                self.expr(c);
+            }
+            E::Method(receiver, _, args, _) | E::Call(receiver, args) => {
+                self.expr(receiver);
+                for arg in args {
+                    self.expr(&mut arg.value);
+                }
+            }
+            E::Scope(target, args, children) => {
+                self.expr(target);
+                for arg in args {
+                    self.expr(&mut arg.value);
+                }
+                self.children(children);
+            }
+            E::Fn(f) => self.function(f),
+            E::Null
+            | E::Bool(_)
+            | E::Int(_)
+            | E::Float(_)
+            | E::Str(_)
+            | E::Fence { .. }
+            | E::Handle(_)
+            | E::Duration(_)
+            | E::Money(_) => {}
+        }
+    }
+}
