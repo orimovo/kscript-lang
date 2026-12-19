@@ -497,12 +497,18 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
 // cross that boundary. The editor can use the same lookup on a partial AST.
 fn type_owner<'a>(graph: &[Module], owner: usize, kind: &'a str) -> Option<(usize, &'a str)> {
     let name = kind.trim_end_matches('?');
-    match name.split_once('.') {
-        Some((alias, rest)) => match graph[owner].imports.get(alias) {
-            Some(&module) => Some((module, rest)),
-            // A block-declared `Book.Field` is a local dotted name.
-            None => Some((owner, name)),
-        },
+    let module = &graph[owner];
+    let split = name.split_once('.');
+    if let Some((alias, rest)) = split
+        && let Some(&target) = module.imports.get(alias)
+    {
+        return Some((target, rest));
+    }
+    // A listed name, or the `Book` of a listed `Book.Field`.
+    let first = split.map_or(name, |(first, _)| first);
+    match module.named.get(first) {
+        Some(alias) => Some((*module.imports.get(alias)?, name)),
+        // A block-declared `Book.Field` is a local dotted name.
         None => Some((owner, name)),
     }
 }
@@ -2303,6 +2309,7 @@ impl Compiler<'_, '_> {
     // Check map literals in source order, while their field expressions
     // still have types and spans. Only nonliteral maps need a whole-map check.
     fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
+        self.refuse_listed_member(e, expected)?;
         if let Some(kind) = self.contextual(e, expected) {
             return Ok(kind);
         }
@@ -2638,6 +2645,9 @@ impl Compiler<'_, '_> {
             }
             E::Binary(a, op, b) => {
                 let l = self.expr(a)?;
+                if matches!(op.as_str(), "==" | "!=" | "===" | "!==") {
+                    self.refuse_listed_member(b, &l)?;
+                }
                 let r = if matches!(op.as_str(), "==" | "!=" | "===" | "!==")
                     && let Some(t) = self.contextual(b, &l)
                 {
@@ -2803,19 +2813,31 @@ impl Compiler<'_, '_> {
                         foreign = Some((owner, method));
                     }
                 }
-                let imports = self.cx.modules[self.module].imports.iter();
-                let candidates = imports.filter_map(|(alias, &owner)| {
+                let module = &self.cx.modules[self.module];
+                let candidates = module.imports.iter().filter_map(|(alias, &owner)| {
+                    if !module.exposes(alias, name) {
+                        return None;
+                    }
                     let id = *self.cx.names[owner].get(name.as_str())?;
                     Some((alias.as_str(), owner, self.cx.functions[id - 1].1))
                 });
                 let rule = rule_id(&t).map(|id| self.cx.declarations[id]);
                 match extensions(self.cx.modules, &base, rule, candidates).get(name.as_str()) {
                     Some(Extension::Conflict(first, second)) => {
+                        // A list-only import has no alias to show.
+                        let shown = |alias: &str| {
+                            if crate::syntax::is_hidden_alias(alias) {
+                                format!("the list that names {name}")
+                            } else {
+                                alias.to_owned()
+                            }
+                        };
+                        let (first, second) = (shown(first), shown(second));
                         return Err(err(
                             "KS_METHOD_AMBIGUOUS",
                             self.at,
                             &format!(
-                                "Method {name} conflicts between {first} and {second}. Qualify the function as {second}.{name}(value, ...)"
+                                "Method {name} conflicts between {first} and {second}. Call one by its qualified or listed name"
                             ),
                         ));
                     }
@@ -3180,6 +3202,13 @@ impl Compiler<'_, '_> {
                 })
             };
             let range = (arg.start, arg.end);
+            if arg.label.is_none() {
+                self.refuse_listed(&arg.value, |word| {
+                    f.params[offset..]
+                        .iter()
+                        .any(|p| p.name == word && p.ty == "bool")
+                })?;
+            }
             // Never turn a permission decision held in a local into a
             // constant flag. A positional expression reads the binding.
             let flag = if let Some((index, _)) = flag

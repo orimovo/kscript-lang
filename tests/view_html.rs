@@ -452,3 +452,22 @@ fn svg_and_math_hold_no_raw_text_or_integration_points() {
     let (status, data) = p.run(&["check", "main.test.kscript"]);
     assert_eq!(status, Some(0), "{data}");
 }
+
+#[test]
+fn a_view_and_its_layout_can_be_imported_by_name() {
+    let p = Project::new("named");
+    p.put(
+        "layouts.kscript",
+        "import './view.kscript' as view\nexport view Frame(content: view.Html) {\n```html\n<main>{content}</main>\n```\n}\nexport view Item(n: int) {\n```html\n<i>{n}</i>\n```\n}\n",
+    );
+    p.put(
+        "app.kscript",
+        "import './view.kscript' as view\nimport './layouts.kscript' { Frame, Item }\nview Page(n: int) {\n```html\n<k:layout Frame() />\n<k:for i in 0..n>{Item(i)}</k:for>\n```\n}\necho Page(2)\n",
+    );
+    let data = p.ok(&["run", "app.kscript", "--json"]);
+    let text = data.to_string();
+    assert!(
+        text.contains("<main>") && text.contains("<i>1</i>"),
+        "{text}"
+    );
+}

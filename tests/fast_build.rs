@@ -316,3 +316,63 @@ fn default_developer_build_works_without_a_toolchain_or_the_sources() {
         assert_eq!(run.stdout, format!("{text}\n").as_bytes());
     }
 }
+
+#[test]
+fn unused_functions_stay_out_of_the_image() {
+    const USED: &str = "export fn used(n: int): int { return helper(n) }\nfn helper(n: int): int { return n + 1 }\n";
+    let project = Project::new("import './lib.kscript' as lib\necho lib.used(41)");
+    let out = format!("app{EXE_SUFFIX}");
+    let size = |library: &str| {
+        project.write("lib.kscript", library);
+        project.invoke("lock", &[], 0);
+        let _ = fs::remove_file(project.0.join(&out));
+        project.invoke("build", &["--out", &out, "--fast", "--locked"], 0);
+        project.verify(&out, Ok("42"));
+        fs::metadata(project.0.join(&out)).unwrap().len()
+    };
+    let small = size(USED);
+    let unused: String = (0..400)
+        .map(|i| {
+            format!("export fn unused{i}(n: int): int {{ let a = n * {i}\n return a + {i} }}\n")
+        })
+        .collect();
+    let large = size(&format!("{unused}{USED}"));
+    // Each kept function costs hundreds of bytes.
+    assert!(large < small + 4096, "{small} -> {large}");
+}
+
+#[test]
+fn pruning_keeps_functions_reached_without_a_direct_call() {
+    let project = Project::new(
+        r#"
+import './lib.kscript' as lib
+fn apply(f: function, n: int) => f(n)
+let f = lib.twice
+echo apply(f, 2)
+echo apply(fn(n: int) => lib.thrice(n), 2)
+let box = lib.Box(size: 5)
+echo box->grown()
+echo lib.run(3)
+"#,
+    );
+    project.write(
+        "lib.kscript",
+        r#"
+export fn unused(): int => 0
+export fn twice(n: int): int => n * 2
+export fn thrice(n: int): int => n * 3
+export fn run(n: int): int {
+    let add = fn(m: int) => twice(m) + 1
+    return add(n)
+}
+export interface Box {
+    size: int
+    fn grown(): int => twice(this.size)
+}
+"#,
+    );
+    project.invoke("lock", &[], 0);
+    let out = format!("app{EXE_SUFFIX}");
+    project.invoke("build", &["--out", &out, "--fast", "--locked"], 0);
+    project.verify(&out, Ok("4\n6\n10\n7"));
+}

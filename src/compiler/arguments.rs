@@ -26,6 +26,7 @@ pub(crate) fn method_words(kind: &str, name: &str) -> Option<Words> {
 impl Compiler<'_, '_> {
     fn word_argument(&mut self, a: &Arg, words: &[&str]) -> Result<()> {
         let at = (a.start, a.end);
+        self.refuse_listed(&a.value, |w| words.contains(&w))?;
         let word = match &a.value.kind {
             E::Name(w) if !self.bound_word(w) => w,
             E::Str(w) => w,
@@ -75,6 +76,47 @@ impl Compiler<'_, '_> {
         let key = self.key(word);
         self.emit(Op::String(key));
         Some(format!("#{id}"))
+    }
+
+    /// The listed name written where a bare word, flag or `not flag` may
+    /// stand. It was rewritten to a property of a zero-width alias.
+    fn listed_word<'e>(&self, value: &'e Expr) -> Option<&'e str> {
+        match &value.kind {
+            E::Unary(op, value) if op == "not" => self.listed_word(value),
+            E::Property(base, name, false, _)
+                if base.start == base.end
+                    && self.cx.modules[self.module].named.contains_key(name) =>
+            {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
+    /// A listed name must not quietly stand for a word the call would read.
+    pub(super) fn refuse_listed(
+        &self,
+        value: &Expr,
+        is_word: impl FnOnce(&str) -> bool,
+    ) -> Result<()> {
+        if self.listed_word(value).is_some_and(is_word) {
+            return Err(err(
+                "KS_ARGUMENT",
+                (value.start, value.end),
+                "An imported name hides this word. Use an explicit label or value",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The same for a word of the expected enum.
+    pub(super) fn refuse_listed_member(&self, value: &Expr, expected: &str) -> Result<()> {
+        self.refuse_listed(value, |word| {
+            rule_id(expected).is_some_and(|id| {
+                let variants = &self.cx.program.rules[id].variants;
+                variants.binary_search_by(|v| v.as_str().cmp(word)).is_ok()
+            })
+        })
     }
 
     pub(super) fn builtin_args(&mut self, base: &str, name: &str, args: &[Arg]) -> Result<usize> {
@@ -134,6 +176,9 @@ impl Compiler<'_, '_> {
                 _ => None,
             };
             let index = |s: &str| flags.iter().position(|f| *f == s);
+            if a.label.is_none() {
+                self.refuse_listed(&a.value, |w| index(w).is_some())?;
+            }
             let (slot, bit) = if let Some(label) = &a.label {
                 named = true;
                 (

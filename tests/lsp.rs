@@ -961,6 +961,45 @@ mod protocol {
     }
 
     #[test]
+    fn listed_names_navigate_like_qualified_ones() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let source = "file:///folder/main.kscript";
+        let lib = "file:///folder/price.kscript";
+        let main = "import './price.kscript' { price, Count }\nlet n: Count = price(2)";
+        assert_eq!(c.open(source, main)[0]["code"], "KS_IMPORT");
+        assert_eq!(
+            c.open(
+                lib,
+                "export type Count with [int] { min: 0 }\nexport fn price(n: int): Count => n"
+            ),
+            json!([])
+        );
+        for (line, character, range) in [
+            (0, 29, span(1, 10, 15)),
+            (1, 16, span(1, 10, 15)),
+            (1, 8, span(0, 12, 17)),
+        ] {
+            assert_eq!(
+                c.request("textDocument/definition", point(source, line, character)),
+                json!({"uri":lib,"range":range}),
+                "{line}:{character}"
+            );
+        }
+        let refs = c.request("textDocument/references", point(lib, 1, 11));
+        for range in [span(0, 27, 32), span(1, 15, 20)] {
+            assert!(
+                refs.as_array()
+                    .unwrap()
+                    .contains(&json!({"uri":source,"range":range})),
+                "{refs}"
+            );
+        }
+        c.finish();
+    }
+
+    #[test]
     fn block_navigation_uses_the_imported_export_without_rewriting_the_alias() {
         let Some(mut c) = Client::editor() else {
             return;
