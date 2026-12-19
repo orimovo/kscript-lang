@@ -42,6 +42,7 @@ Inventory of the `catalog/297.1` tree, `libraries/` and `providers/`, with its e
 | Records declaring a field default | None. Constructors rely on optional fields |
 | Generated models | Block-declared records from builder libraries such as `orm`, `job`, `mail` and `live` ([queries](../src/compiler/queries.rs)). They compose nothing |
 | Packages affected by the composed default fix | None |
+| Consumers affected by strict literals | One: `tests/view_render.py` on libraries main passes a `note` key in a `Book` literal. Remove it before the ecosystem job runs a compiler with step 02 |
 
 In this repository only [the invoice starter](../src/starters/api/invoice.kscript) exports a record, without defaults or composition.
 
