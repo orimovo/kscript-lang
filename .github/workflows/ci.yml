@@ -18,6 +18,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  platforms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      os: ${{ steps.select.outputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        # On a PR github.sha is the merge commit and its first parent is the base.
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "os=$(python3 -B tools/ci_platforms.py --base HEAD^1 --head HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            echo "os=$(python3 -B tools/ci_platforms.py --full)" >> "$GITHUB_OUTPUT"
+          fi
+
   quick:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -46,6 +68,7 @@ jobs:
       - run: python3 -B -m unittest discover -s benchmarks/build -p test_compare.py
 
   frontend:
+    needs: platforms
     env:
       # The release named by catalogue.json, verified by tag and SHA-256.
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
@@ -56,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15]
+        os: ${{ fromJSON(needs.platforms.outputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -68,6 +91,10 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: frontend
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Install cargo-nextest by digest
@@ -117,6 +144,10 @@ jobs:
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: performance-${{ matrix.target }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - if: matrix.target == 'host'
         run: python3 -B tools/performance.py
       - if: matrix.target == 'x86_64-unknown-linux-musl'
@@ -147,6 +178,13 @@ jobs:
           ref: ${{ env.BASE }}
           path: base
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            candidate -> target/candidate-build
+            base -> target/base-build
+          key: profile
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Install the instruction profiler
         run: |
           if ! command -v valgrind >/dev/null; then
@@ -188,12 +226,13 @@ jobs:
 
   required:
     if: always()
-    needs: [quick, frontend, performance, profile]
+    needs: [platforms, quick, frontend, performance, profile]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$QUICK" = success && test "$FRONTEND" = success && test "$PERFORMANCE" = success && test "$PROFILE" = success
+      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PERFORMANCE" = success && test "$PROFILE" = success
         env:
+          PLATFORMS: ${{ needs.platforms.result }}
           PROFILE: ${{ needs.profile.result }}
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}

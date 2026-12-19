@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: compatibility-${{ inputs.ref || github.sha }}-${{ inputs.pinned-only || false }}
+  group: compatibility-${{ inputs.ref || (github.event_name == 'push' && github.ref) || github.sha }}-${{ inputs.pinned-only || false }}
   cancel-in-progress: false
 
 jobs:
