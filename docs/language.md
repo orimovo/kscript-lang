@@ -153,6 +153,28 @@ Model fields take the same spelling. Marking twice is allowed. No declaration re
 
 Limits. This guards against accidental disclosure, not against the script's author, who can call `reveal`. A conversion to a refined type checks the hidden content, so a deliberate check can answer questions about it. A field is only protected if it is marked: the built-in `toJson` on an `any` writes every unmarked field, including ones a type's own `toJson` would leave out.
 
+## Exports
+
+A declaration is private to its file unless it is exported, either at the declaration (`export fn`, `export type`, `export view`) or by name in a list.
+
+```kscript fragment
+export { total, Price, Card }
+export {
+    Currency,
+    checkout,
+}
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| What can be listed | `fn`, `type`, `interface`, `enum`, `const` and named blocks such as `view` and `policy`, declared in the same file. A list may come before or after them |
+| Shape | One or more names in braces. It may wrap lines and end with a trailing comma, like `import "x" { a, b }` |
+| Unknown name | `KS_NAME` at the name. An imported name cannot be listed again |
+| Listed twice, or already exported at its declaration | `KS_DUPLICATE` at the name |
+| A `let`, `var` or nested function | `KS_SYNTAX` |
+| Constants | `export const` and a list both work. A constant is public as before |
+| Editor | A listed name is a reference: definition, references, rename and completion inside the braces use it |
+
 ## Imports
 
 `import "x" as y` reaches a module's exports as `y.name`. `import "x" { a, b }` brings only the listed exports into scope as `a` and `b`. `import "x" as y { a }` does both. A module is imported by one statement.
@@ -894,6 +916,45 @@ An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as
 | Parameters | Types as for functions, `T?` and `= default` included. No named choices |
 | Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
 | Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
+
+#### Markup without a fence
+
+A view's block may hold the markup itself. It is the same text as the fence: the same checks, escaping and `k:` tags, and errors at the same places.
+
+```kscript fragment
+export view Card(title: string) {
+    <article><h1>{title}</h1></article>
+}
+```
+
+The block is markup when it starts with `<` or `{name`. Its closing `}` ends the last line (`view Site { <hr> }` on one line also works). Where a brace could be read two ways the compiler refuses it:
+
+| Written in the block | Result |
+| --- | --- |
+| A literal `}` in view text | Write `&#125;`, or use the fence |
+| A literal `{` that opens no slot | Write `&#123;` or `\{` |
+| `{` or `}` inside a tag, other than `attribute={value}` or a slot in a quoted value | `KS_VIEW` |
+| `{` or `}` inside `<style>`, `<script>`, `xmp`, `iframe`, `noembed` or `noframes` | `KS_VIEW`. Use the fence |
+| A `}` in text, comments aside, that does not end a line, or has `<` after it | `KS_VIEW` |
+
+Comments (`<!-- -->`), `k:` tag headers and `<k:raw>` bodies keep their braces. The formatter leaves the markup, indentation included, as written.
+
+#### A function that returns a fence
+
+A function whose whole body returns one `html`, `css` or `javascript` fence needs no result type, and `kscript check` warns (`KS_RETURN_TYPE`) when one is written. `css` and `javascript` fences are `string`s. In a file that imports a typed view library as `view`, an html fence is a [typed view](#typed-views) returning `view.Html`:
+
+````kscript fragment
+fn greeting(name: string) => ```html
+<p>Hello {name}</p>
+```
+````
+
+| Case | Result |
+| --- | --- |
+| No result type, or `view.Html`, with a typed `view` import | A typed view: the same checks, escaping and `k:` tags |
+| Another result type, such as `string` | The fence's text, unchanged, for templates a library fills in |
+| No typed `view` import | The fence's text, a `string` |
+| Statements before the `return`, or a generic function | An ordinary function: the fence is text |
 
 ### Typed views
 

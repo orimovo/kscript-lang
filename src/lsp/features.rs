@@ -81,7 +81,7 @@ impl Analysis<'_> {
             .tokens
             .iter()
             .filter(|&&(i, t)| {
-                !(t.starts_with("```")
+                !((t.starts_with("```") || crate::syntax::is_markup(t))
                     && self
                         .fences
                         .iter()
