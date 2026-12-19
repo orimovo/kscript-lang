@@ -3,7 +3,7 @@
 
 Plain source changes run on Linux only. Paths or code that can behave
 differently per platform, and any unknown diff, select every platform.
-The merge queue and pushes always use the full list.
+Mergify queue PRs (`mergify/*` head branches) and pushes always use the full list.
 """
 import argparse
 import json
