@@ -7,7 +7,7 @@ use crate::{
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod arguments;
@@ -20,9 +20,11 @@ mod exceptions;
 mod index;
 mod iteration;
 mod markup;
+mod nullability;
 mod queries;
 mod scoped;
 use exceptions::Exit;
+use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
@@ -1549,6 +1551,13 @@ struct Compiler<'a, 'b> {
     regions: Vec<exceptions::Region>,
     caught: Vec<usize>,
     loops: Vec<Loop>,
+    // What null checks currently prove, the slots assigned so far and the
+    // depth of inline local functions.
+    facts: Facts,
+    assigned: Vec<usize>,
+    expanding: usize,
+    // Slots of each required named alternative. One of them holds a value.
+    required: Vec<Vec<usize>>,
     handler: Option<Box<scoped::Handler>>,
     at: Span,
     spans: Vec<Span>,
@@ -1579,6 +1588,10 @@ impl<'a, 'b> Compiler<'a, 'b> {
             regions: vec![],
             caught: vec![],
             loops: vec![],
+            facts: Facts::new(),
+            assigned: vec![],
+            expanding: 0,
+            required: vec![],
             handler: None,
             at: (0, 0),
             spans: vec![],
@@ -1655,6 +1668,10 @@ impl Compiler<'_, '_> {
             }
         }
         for (_, (members, required)) in groups {
+            if required {
+                // Parameters take the first slots in order.
+                self.required.push(members.clone());
+            }
             let i = self.layout(members);
             self.emit(Op::Group(i, required));
         }
@@ -1728,6 +1745,7 @@ impl Compiler<'_, '_> {
     }
     fn bind(&mut self, name: &str, kind: String, mutable: bool) -> Result<usize> {
         let slot = self.slot()?;
+        self.forget(slot);
         if self.cx.modules[self.module].imports.contains_key(name)
             || (self.function.is_none()
                 && self.scopes.len() == 1
@@ -1852,6 +1870,10 @@ impl Compiler<'_, '_> {
         }
         if is_hidden(actual) && expected != "any" {
             return Err(hidden_error(where_));
+        }
+        // A null literal keeps the clearer literal diagnostic.
+        if actual != "null" && !accepts_null(expected) {
+            present(actual, where_)?;
         }
         if let Some(item) = item_rule(expected) {
             // A list of a declared type is checked element by element through
@@ -2145,7 +2167,8 @@ impl Compiler<'_, '_> {
     /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`.
     fn assign_path(&mut self, b: &Binding, path: &[Expr], op: &str, value: &Expr) -> Result<()> {
         // Declared shapes keep their invariants by being rebuilt, never patched.
-        let mut kind = b.kind.clone();
+        let mut kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
+        present(&kind, self.at)?;
         // A union names no single item type: `int | list<string>` is not a list
         // of `int | list`, so no index write can be checked against it.
         let mut typed = b.model.is_none() && !b.kind.contains('|');
@@ -2174,7 +2197,7 @@ impl Compiler<'_, '_> {
         }
         let mut temps = vec![];
         for key in path {
-            self.expr(key)?;
+            self.operand(key, true)?;
             if op != "=" {
                 // Evaluate each key once, for both the read and the write.
                 let slot = self.slot()?;
@@ -2317,8 +2340,9 @@ impl Compiler<'_, '_> {
                         self.expr_for(value, &b.kind)?
                     } else {
                         self.emit(Op::Load(b.slot));
+                        let kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
                         let rhs = self.expr(value)?;
-                        self.binary(&b.kind, op.trim_end_matches('='), &rhs)?
+                        self.binary(&kind, op.trim_end_matches('='), &rhs)?
                     };
                     self.cast(&actual, &b.kind, if op == "=" { Some(value) } else { None })?;
                     for scope in self.scopes.iter_mut().rev() {
@@ -2328,6 +2352,17 @@ impl Compiler<'_, '_> {
                         }
                     }
                     self.emit(Op::Store(b.slot));
+                    self.forget(b.slot);
+                    self.assigned.push(b.slot);
+                    // An inlined function runs where it is called, so only
+                    // a direct assignment can prove the binding present.
+                    if self.expanding == 0
+                        && !nullable(&actual)
+                        && !matches!(actual.as_str(), "null" | "any" | "any?")
+                        && !actual.contains('|')
+                    {
+                        self.learn(Facts::from([(b.slot, String::new())]));
+                    }
                 }
                 S::Return(v) => self.return_value(v.as_ref())?,
                 S::Echo(e) => {
@@ -2335,31 +2370,60 @@ impl Compiler<'_, '_> {
                     self.emit(Op::Echo);
                 }
                 S::Expr(e) => {
+                    let mark = self.assigned.len();
                     self.expr(e)?;
                     self.emit(Op::Pop);
+                    // Only an `assert` statement always runs.
+                    if let E::Call(callee, args) = &e.kind
+                        && matches!(&callee.kind, E::Name(n) if n == "assert")
+                        && let [condition] = args.as_slice()
+                    {
+                        self.learn(self.proves(&condition.value, true, mark));
+                    }
                 }
                 S::If(branches, no) => {
                     // An `else if` chain compiles in one pass, without nesting.
                     let mut ends = Vec::with_capacity(branches.len());
+                    let mut after = None;
                     for (test, yes) in branches {
+                        let mark = self.assigned.len();
                         self.condition(test)?;
                         let jump = self.emit(Op::BranchFalse(0));
+                        let entry = self.facts.clone();
+                        let otherwise = self.proves(test, false, mark);
+                        self.learn(self.proves(test, true, mark));
                         self.block(yes)?;
+                        if !exits(yes) {
+                            merge(&mut after, &self.facts);
+                        }
                         ends.push(self.emit(Op::Jump(0)));
                         self.patch(jump);
+                        self.facts = entry;
+                        self.learn(otherwise);
                     }
                     self.block(no)?;
+                    if !exits(no) {
+                        merge(&mut after, &self.facts);
+                    }
+                    if let Some(after) = after {
+                        self.facts = after;
+                    }
                     for end in ends {
                         self.patch(end);
                     }
                 }
                 S::While(e, stmts) => {
                     let begin = self.body.ops.len();
+                    self.forget_assigned(stmts);
+                    let mark = self.assigned.len();
                     self.condition(e)?;
                     let end = self.emit(Op::BranchFalse(0));
+                    let entry = self.facts.clone();
+                    self.learn(self.proves(e, true, mark));
                     self.begin_loop_body();
                     self.block(stmts)?;
                     self.loop_end(begin, Some(end), None)?;
+                    self.facts = entry;
                 }
                 S::For(l) => self.for_loop(l)?,
                 S::Break => self.finish_exit(Exit::Break)?,
@@ -2402,6 +2466,13 @@ impl Compiler<'_, '_> {
         if (is_hidden(left) || is_hidden(right)) && !null_test {
             return Err(hidden_error(self.at));
         }
+        // Equality and the needle of `in` can compare against null.
+        if !matches!(op, "==" | "!=" | "===" | "!==") {
+            present(right, self.at)?;
+            if op != "in" {
+                present(left, self.at)?;
+            }
+        }
         let instruction = match (left, op, right) {
             ("int", "+", "int") => Op::AddInt,
             ("int", "-", "int") => Op::SubInt,
@@ -2432,7 +2503,6 @@ impl Compiler<'_, '_> {
             ("duration" | "money", "*" | "/", "int" | "float") => left,
             ("int" | "float", "*", "duration" | "money") => right,
             _ if left.contains('|') || right.contains('|') => "any",
-            _ if left.ends_with('?') || right.ends_with('?') => "any",
             _ => {
                 return Err(err(
                     "KS_OPERATOR",
@@ -2591,7 +2661,10 @@ impl Compiler<'_, '_> {
         let saved = self.at;
         self.at = span(e);
         self.model = None;
-        let t = self.expression(e)?;
+        let mut t = self.expression(e)?;
+        if !self.facts.is_empty() && matches!(e.kind, E::Name(_) | E::Property(..)) {
+            t = self.narrowed(self.path(e), t);
+        }
         self.model = match &e.kind {
             E::Name(_) => self.model,
             E::Method(..) => self.result_model.take(),
@@ -2756,6 +2829,8 @@ impl Compiler<'_, '_> {
                 let t = self.expr(a)?;
                 if matches!(op.as_str(), "not" | "!") {
                     self.boolean(&t, a)?
+                } else {
+                    present(&t, span(a))?;
                 }
                 let k = self.key(op);
                 self.emit(Op::Unary(k));
@@ -2766,6 +2841,7 @@ impl Compiler<'_, '_> {
                 });
             }
             E::Binary(a, op, b) if matches!(op.as_str(), "and" | "or" | "&&" | "||" | "??") => {
+                let mark = self.assigned.len();
                 let l = self.expr(a)?;
                 if op != "??" {
                     self.boolean(&l, a)?
@@ -2775,15 +2851,37 @@ impl Compiler<'_, '_> {
                     "??" => Op::KeepValue(0),
                     _ => Op::KeepTrue(0),
                 });
-                let r = self.expr(b)?;
+                let facts = match op.as_str() {
+                    "??" => Facts::new(),
+                    "and" | "&&" => self.proves(a, true, mark),
+                    _ => self.proves(a, false, mark),
+                };
+                // A literal default for a record must be a whole record.
+                let record = (op == "??" && matches!(b.kind, E::Map(_))).then(|| non_null(&l));
+                let r = self.assume(facts, |c| match record {
+                    Some(record) => c.expr_for(b, &record),
+                    None => c.expr(b),
+                })?;
                 if op != "??" {
                     self.boolean(&r, b)?;
                     self.emit(Op::AssertBool);
                 }
                 self.patch(jump);
                 if op == "??" {
-                    return Ok(if l == "null" || l.trim_end_matches('?') == r {
+                    // A `throw` fallback leaves only the left value.
+                    let never = matches!(b.kind, E::Throw(_));
+                    return Ok(if l == "null" {
                         r
+                    } else if never {
+                        non_null(&l)
+                    } else if r == "null" {
+                        l
+                    } else if non_null(&l) == non_null(&r) {
+                        if self.covers_required(e) {
+                            non_null(&r)
+                        } else {
+                            r
+                        }
                     } else {
                         "any".into()
                     });
@@ -2805,18 +2903,20 @@ impl Compiler<'_, '_> {
                 return self.binary(&l, op, &r);
             }
             E::Ternary(cond, a, b) => {
+                let mark = self.assigned.len();
                 self.condition(cond)?;
                 let no = self.emit(Op::BranchFalse(0));
-                let l = self.expr(a)?;
+                let otherwise = self.proves(cond, false, mark);
+                let l = self.assume(self.proves(cond, true, mark), |c| c.expr(a))?;
                 let end = self.emit(Op::Jump(0));
                 self.patch(no);
-                let r = self.expr(b)?;
+                let r = self.assume(otherwise, |c| c.expr(b))?;
                 self.patch(end);
                 return Ok(if l == r { l } else { "any".into() });
             }
             E::Index(v, key) => {
-                self.expr(v)?;
-                self.expr(key)?;
+                self.operand(v, true)?;
+                self.operand(key, true)?;
                 self.emit(Op::Index);
                 "any"
             }
@@ -2838,8 +2938,9 @@ impl Compiler<'_, '_> {
                 {
                     let field = self.at;
                     self.at = span(v);
-                    let binding = self.find(local)?;
+                    let mut binding = self.find(local)?;
                     self.at = field;
+                    binding.kind = self.narrowed(Some((binding.slot, String::new())), binding.kind);
                     if !*optional && self.declared_length(name, &binding.kind) {
                         self.emit(Op::Load(binding.slot));
                         self.emit(Op::String(key));
@@ -2927,6 +3028,10 @@ impl Compiler<'_, '_> {
                     return self.with_hidden(inner, fields);
                 }
                 let t = self.expr(v)?;
+                // These three pass null through, and keep `?` in their result.
+                if !matches!(name.as_str(), "reveal" | "hide" | "isHidden") {
+                    present(&t, span(v))?;
+                }
                 let model = self.model.take();
                 let base = self.cx.underlying(&t);
                 let mut foreign = None;

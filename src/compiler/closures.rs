@@ -118,6 +118,11 @@ impl Compiler<'_, '_> {
             regions: vec![],
             caught: vec![],
             loops: vec![],
+            // A function value is compiled once, so no check carries into it.
+            facts: Facts::new(),
+            assigned: vec![],
+            expanding: 0,
+            required: vec![],
             handler: None,
             at: self.at,
             spans: vec![],
@@ -256,6 +261,7 @@ impl Compiler<'_, '_> {
             ));
         }
         let t = self.expr(target)?;
+        present(&t, span(target))?;
         if !self.callable(&t) {
             return Err(err(
                 "KS_CALL",

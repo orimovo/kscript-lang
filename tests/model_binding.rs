@@ -181,12 +181,13 @@ model Note(table: "notes") {
     id: int,
     owner: string
 }
-fn js(n: Note?): string => n->toJson()
+fn js(n: any): string => n->toJson()
 let row: Note? = Note->bind("7")
 assert(js(row) == '{"id":7,"owner":"ann"}')
 let inferred = Note->bind("7")
 assert(js(inferred) == '{"id":7,"owner":"ann"}')
-assert(Note->bind("7")->toJson() == '{"id":7,"owner":"ann"}')
+let shown = Note->bind("7") ?? {id: 0, owner: "none"}
+assert(shown->toJson() == '{"id":7,"owner":"ann"}')
 assert(js(Note->bind("5")) == 'null')
 "#,
     );

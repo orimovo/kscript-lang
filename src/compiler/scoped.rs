@@ -736,6 +736,10 @@ impl Compiler<'_, '_> {
             regions: vec![],
             caught: vec![],
             loops: vec![],
+            facts: Facts::new(),
+            assigned: vec![],
+            expanding: 0,
+            required: vec![],
             handler: None,
             at: self.at,
             spans: vec![],
@@ -772,6 +776,14 @@ impl Compiler<'_, '_> {
         // Assign stable frame slots in lexical order. Only values read by
         // generated code are retained beyond construction.
         let captures = child.capture_scope(self.scopes.iter().flatten().collect(), false)?;
+        // Captures are copied now, so what is proved now stays true of them.
+        for (source, dest) in &captures {
+            for (slot, path) in &self.facts {
+                if *slot == source.slot {
+                    child.facts.insert((*dest, path.clone()));
+                }
+            }
+        }
         child.at = self.at;
         for (slot, kind) in checked {
             let key = child.key(&kind);
@@ -2363,6 +2375,8 @@ impl Compiler<'_, '_> {
 pub(super) struct Lambda {
     pub(super) function: Function,
     pub(super) bindings: HashMap<String, Binding>,
+    // The names the body assigns, found once.
+    pub(super) writes: std::cell::OnceCell<HashSet<String>>,
     pub(super) size: usize,
     pub(super) declared: Option<(usize, usize)>,
 }
@@ -2380,6 +2394,7 @@ impl Lambda {
                 body: vec![],
             },
             bindings: HashMap::new(),
+            writes: Default::default(),
             size: 0,
             declared: Some((owner, id)),
         }
@@ -2411,6 +2426,7 @@ impl Compiler<'_, '_> {
         Ok(Lambda {
             function: f.clone(),
             bindings,
+            writes: Default::default(),
             size,
             declared: None,
         })
@@ -2499,6 +2515,9 @@ impl Compiler<'_, '_> {
         if self.lambda_depth >= 12 || self.lambda_work > 1_048_576 {
             return Err(err("KS_LIMIT", self.at, "Local function expansion limit"));
         }
+        // Checks inside the body, which may not run or may return early,
+        // prove nothing to the caller.
+        let entry = self.facts.clone();
         let saved = std::mem::replace(
             &mut self.scopes,
             vec![lambda.bindings.clone(), HashMap::new()],
@@ -2511,14 +2530,18 @@ impl Compiler<'_, '_> {
             self.cx
                 .checked_type(self.module, f.result.as_deref().unwrap_or("any"), self.at)?;
         self.lambda_depth += 1;
+        self.expanding += 1;
         let caught = std::mem::take(&mut self.caught);
         self.handler_body(&f.body, ty.clone())?;
+        self.expanding -= 1;
         self.caught = caught;
         self.lambda_depth -= 1;
         self.pop_scope();
         self.scopes = saved;
         self.clear_from(first);
         self.live = first;
+        self.facts.retain(|fact| entry.contains(fact));
+        self.forget_assigned(&f.body);
         Ok(ty)
     }
 }

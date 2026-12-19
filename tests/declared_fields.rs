@@ -88,6 +88,12 @@ fn result(): Pub => {name: 'ann', password: 's3cret'}
 assert(result()->toJson() == only)
 const c: Pub = {name: 'ann', password: 's3cret'}
 assert(c->toJson() == only)
+fn fallback(given: Pub?): string {
+    let shown = given ?? {name: 'ann', password: 's3cret'}
+    return shown->toJson()
+}
+assert(fallback(null) == only)
+assert(fallback(user) == only)
 "#,
     );
 }
