@@ -3392,6 +3392,7 @@ fn lower_component(
             with: vec![],
             choices: vec![],
             spans: vec![],
+            hidden: false,
         })
     };
     let mut declared = vec![];
@@ -3725,6 +3726,7 @@ fn lower_dispatch(
                 with: vec![],
                 choices: vec![],
                 spans: vec![],
+                hidden: false,
             })));
             let invalid = invalid_input(start, end);
             arm.push(stmt(S::Bind {
@@ -3834,6 +3836,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         pattern: None,
         choices: vec![],
         spans: vec![],
+        hidden: false,
     };
     for child in children {
         if let Some((start, ty)) = &child.property
@@ -3987,6 +3990,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         pattern: None,
         choices: vec![],
         spans: vec![],
+        hidden: false,
     })
 }
 

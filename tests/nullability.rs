@@ -291,3 +291,22 @@ fn an_element_write_respects_nullability() {
         ),
     ]);
 }
+
+#[test]
+fn a_hidden_value_follows_the_same_rule() {
+    rejects(
+        "KS_NULLABLE",
+        &[
+            "fn f(s: hidden string?) {\n let t: string = s->reveal()\n}",
+            "fn take(s: hidden string) => 1\nfn f(s: hidden string?) => take(s)",
+        ],
+    );
+    runs(&[(
+        "echo null->hide() == null and not null->isHidden() and null->reveal() == null",
+        "true",
+    )]);
+    runs(&[(
+        "fn f(s: hidden string?): string {\n if s == null { return \"none\" }\n return s->reveal()\n}\necho f(\"shown\")",
+        "shown",
+    )]);
+}

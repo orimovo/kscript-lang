@@ -81,6 +81,7 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
             continue;
         }
         let mut item = descriptor.clone();
+        crate::omit_hidden(&mut item);
         if let Some(map) = item.as_object_mut() {
             map.remove("id");
             map.remove("module");
@@ -868,6 +869,32 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_description_omits_hidden_fields_and_values() {
+        let mut root = crate::modules::memory_source("", true).unwrap();
+        root.source = "type Token with [string] { hidden: true, oneOf: ['tk-1'] }\n\
+                       export interface User {\n  name: string\n  password?: hidden string\n  token: Token\n}\n"
+            .into();
+        root.stmts = crate::syntax::parse(&root.source).unwrap();
+        let graph = vec![root];
+        let compiled = crate::compiler::compile(&graph).unwrap();
+        for descriptor in compiled.types.as_array().unwrap() {
+            let mut item = descriptor.clone();
+            crate::omit_hidden(&mut item);
+            // Nothing is added to a type that had no such entry.
+            let keys = |v: &serde_json::Value| v.as_object().unwrap().len();
+            assert!(keys(&item) <= keys(descriptor), "{item}");
+            let text = item.to_string();
+            match item["kind"].as_str() {
+                Some("interface") => {
+                    assert_eq!(item["fields"].as_object().unwrap().len(), 1, "{text}");
+                    assert_eq!(item["optional"].as_array().map_or(0, Vec::len), 0, "{text}");
+                }
+                _ => assert!(!text.contains("tk-1"), "{text}"),
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -441,6 +441,8 @@ pub enum Val {
     Native(Domain),
     Path(Text),
     Function(FunctionValue),
+    /// A value a `hidden` mark covers. Never wraps `null` or another mark.
+    Hidden(Rc<Val>),
 }
 
 // A function value. Its captures stay private: rendering shows only the
@@ -463,6 +465,7 @@ type ValueResult = Result<Val, String>;
 use Val::*;
 
 pub(crate) const LIMIT: &str = "KS_VALUE_LIMIT";
+pub(crate) const SECRET: &str = "KS_HIDDEN";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
 pub(crate) const MAX_BYTES: usize = 1 << 20;
@@ -653,7 +656,19 @@ impl TextOutput for Discard {
 // Track the current operand independently from the aggregate. Once the
 // aggregate fills, validate the rest of this operand without copying it.
 // A malformed or oversized operand must still win over a full join.
+/// What text does with a hidden value. Rejecting is the default, so a new
+/// consumer of text fails closed.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Secrets {
+    Reject,
+    /// Echo, logs and debugger previews.
+    Mask,
+    /// Size checks count the covered value and never expose it.
+    Count,
+}
+
 pub(crate) struct Renderer<'a, T> {
+    pub(crate) secrets: Secrets,
     pub(crate) out: &'a mut T,
     pub(crate) remaining: usize,
     pub(crate) overflowed: bool,
@@ -705,6 +720,40 @@ impl Val {
             Native(n) => n.ty(),
             Path(_) => "filePath",
             Function(_) => "function",
+            Hidden(_) => "hidden",
+        }
+    }
+
+    pub fn hide(self) -> Val {
+        match self {
+            Null | Hidden(_) => self,
+            v => Hidden(Rc::new(v)),
+        }
+    }
+
+    pub fn reveal(self) -> Val {
+        match self {
+            Hidden(v) => Rc::unwrap_or_clone(v),
+            v => v,
+        }
+    }
+
+    /// Whether comparing or passing on this value would expose a hidden one.
+    pub(crate) fn holds_hidden(&self) -> bool {
+        self.hidden_within(0)
+    }
+
+    pub(crate) fn hidden_within(&self, depth: usize) -> bool {
+        // Past the depth every value allows, assume the worst.
+        if depth > 64 {
+            return true;
+        }
+        match self {
+            Hidden(_) => true,
+            List(xs) => xs.iter().any(|v| v.hidden_within(depth + 1)),
+            Map(xs) => xs.values().any(|v| v.hidden_within(depth + 1)),
+            Function(f) => f.0.holds_hidden(depth + 1),
+            _ => false,
         }
     }
 
@@ -733,7 +782,14 @@ impl Val {
         if ty.ends_with('?') && self == Null {
             return Ok(self);
         }
+        if let Some(inner) = ty.strip_prefix("hidden ") {
+            return self.reveal().coerce(inner).map(Val::hide);
+        }
         let ty = ty.strip_suffix('?').unwrap_or(ty);
+        // A declared type cannot uncover a hidden value.
+        if matches!(self, Hidden(_)) && ty != "any" {
+            return Err(SECRET.into());
+        }
         if ty.contains('|') {
             if ty.split('|').any(|part| part == self.ty()) {
                 return Ok(self);
@@ -817,9 +873,16 @@ impl Val {
         }
     }
 
+    /// Text for a person reading output: hidden values are masked.
     pub fn text(&self) -> String {
-        self.checked_text()
+        self.masked_text()
             .unwrap_or_else(|_| "<value exceeds limit>".into())
+    }
+
+    pub(crate) fn masked_text(&self) -> Result<String, String> {
+        let mut out = String::new();
+        self.append(&mut out, LIMIT, Secrets::Mask)?;
+        Ok(out)
     }
 
     pub fn checked_text(&self) -> Result<String, String> {
@@ -829,7 +892,7 @@ impl Val {
     }
 
     pub(crate) fn check_text_limits(&self) -> Result<(), String> {
-        self.append_text(&mut Discard, LIMIT)
+        self.append(&mut Discard, LIMIT, Secrets::Count)
     }
 
     pub(crate) fn append_text(
@@ -837,7 +900,17 @@ impl Val {
         out: &mut impl TextOutput,
         aggregate_limit: &str,
     ) -> Result<(), String> {
+        self.append(out, aggregate_limit, Secrets::Reject)
+    }
+
+    fn append(
+        &self,
+        out: &mut impl TextOutput,
+        aggregate_limit: &str,
+        secrets: Secrets,
+    ) -> Result<(), String> {
         let mut target = Renderer {
+            secrets,
             out,
             remaining: MAX_BYTES,
             overflowed: false,
@@ -864,6 +937,11 @@ impl Val {
             Null => out.push("null"),
             // Display only. A function has no source form and hides its captures.
             Function(_) => out.push("<function>"),
+            Hidden(v) => match out.secrets {
+                Secrets::Reject => Err(SECRET.into()),
+                Secrets::Mask => out.push("<hidden>"),
+                Secrets::Count => v.render(out, depth + 1),
+            },
             Int(n) => out.format(format_args!("{n}")),
             // Keep the type visible: 3.0 is a float and 3 is an int.
             Float(n) => {
@@ -947,6 +1025,7 @@ impl Val {
             ("-", Float(n)) => finite(-n),
             ("-", Money(c, n)) => Ok(Money(c, n.checked_neg().ok_or(OVERFLOW)?)),
             ("-", Duration(n)) => Ok(Duration(n.checked_neg().ok_or(OVERFLOW)?)),
+            (_, Hidden(_)) => Err(SECRET.into()),
             _ => Err("KS_OPERATOR".into()),
         }
     }
@@ -1003,6 +1082,19 @@ impl Val {
     }
 
     pub fn binary(self, op: &str, right: Self) -> ValueResult {
+        // A hidden value answers only `??` and a test for `null`.
+        match op {
+            "??" => {}
+            "==" | "!=" | "===" | "!==" => {
+                if self != Null && right != Null && (self.holds_hidden() || right.holds_hidden()) {
+                    return Err(SECRET.into());
+                }
+            }
+            _ if matches!(self, Hidden(_)) || matches!(right, Hidden(_)) => {
+                return Err(SECRET.into());
+            }
+            _ => {}
+        }
         match op {
             "==" | "!=" | "===" | "!==" => {
                 let eq = if op.len() == 3 {
@@ -1139,6 +1231,7 @@ impl Val {
 
     pub fn field(&self, name: &str) -> ValueResult {
         match (self, name) {
+            (Hidden(_), _) => Err(SECRET.into()),
             (Native(n), _) => n.field(name),
             (Email(s), "domain" | "local") => {
                 let (local, domain) = s.split_once('@').ok_or("KS_EMAIL")?;
@@ -1194,6 +1287,7 @@ impl Val {
 
     pub fn index(&self, idx: &Self) -> ValueResult {
         match (self, idx) {
+            (Hidden(_), _) | (_, Hidden(_)) => return Err(SECRET.into()),
             (List(xs), Int(n)) => xs
                 .get(usize::try_from(*n).map_err(|_| "KS_INDEX")?)
                 .cloned(),
@@ -1214,6 +1308,8 @@ impl Val {
     /// `#sortBy` orders a list by a parallel list of keys, stably.
     pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
         match (self, name, args) {
+            (Hidden(_), _, _) => Err(SECRET.into()),
+            (_, "#sortBy", [keys, _]) if keys.holds_hidden() => Err(SECRET.into()),
             (v @ List(_), "#items", []) => Ok(v),
             (Map(xs), "#items", []) => list(xs.keys().map(|k| Str(k.as_str().into()))),
             (Str(s), "#items", []) => characters(&s),
@@ -1248,6 +1344,33 @@ impl Val {
     }
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
+        let exposed = match &self {
+            Hidden(_) => true,
+            // Finding, grouping and removing elements compare them.
+            List(_)
+                if matches!(
+                    name,
+                    "contains"
+                        | "countOf"
+                        | "indexOf"
+                        | "remove"
+                        | "split"
+                        | "unique"
+                        | "common"
+                        | "difference"
+                        | "intersect"
+                        | "union"
+                ) =>
+            {
+                self.holds_hidden() || args.iter().any(Val::holds_hidden)
+            }
+            // Collections may store a hidden value. Nothing else reads one.
+            List(_) | Map(_) => false,
+            _ => args.iter().any(|v| matches!(v, Hidden(_))),
+        };
+        if exposed {
+            return Err(SECRET.into());
+        }
         if !accepts_method(self.ty(), name, args.len()) {
             // These keep their own table, so they pack separately.
             return crate::codec::method(&self, name, args);
@@ -1937,7 +2060,12 @@ fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResu
                         return Err(LIMIT.into());
                     }
                 }
-                copy.insert(key.to_string(), value.clone());
+                // Replacing a hidden entry keeps it hidden.
+                let value = match copy.get(key) {
+                    Some(Hidden(_)) => value.clone().hide(),
+                    _ => value.clone(),
+                };
+                copy.insert(key.to_string(), value);
                 Ok(())
             };
             match args {

@@ -516,7 +516,13 @@ impl Compiler<'_, '_> {
         let at = (start, start + kind.len());
         let resolved = self.cx.checked_type(self.module, kind, at)?;
         let nullable = kind.ends_with('?');
-        let plain = kind.trim_end_matches('?');
+        let spelled = kind.trim_end_matches('?');
+        let plain = spelled.strip_prefix("hidden ").unwrap_or(spelled);
+        let covered = resolved.starts_with("hidden ");
+        let resolved = resolved
+            .strip_prefix("hidden ")
+            .unwrap_or(&resolved)
+            .to_owned();
         let expr = |kind| Expr {
             start,
             end: at.1,
@@ -551,6 +557,10 @@ impl Compiler<'_, '_> {
             .cx
             .lookup(owner, FIELD_TYPE)
             .map(|id| self.cx.declarations[id]);
+        // `hidden` belongs to the language. A library sees it only if it asks.
+        if covered && declared.is_some_and(|d| d.optional.iter().any(|n| n == "hidden")) {
+            fields.push(("hidden".into(), expr(E::Bool(true))));
+        }
         // Value rules as data, for a library that can enforce them in storage.
         if let (Some(id), true) = (
             rule_id(&resolved),
@@ -577,12 +587,13 @@ impl Compiler<'_, '_> {
         }
         for flag in &child.modifiers {
             let at = (flag.start, flag.end);
-            let known = declared.is_some_and(|d| {
-                d.optional.contains(&flag.name)
-                    && d.members
-                        .iter()
-                        .any(|(n, t)| *n == flag.name && t == "bool")
-            });
+            let known = flag.name != "hidden"
+                && declared.is_some_and(|d| {
+                    d.optional.contains(&flag.name)
+                        && d.members
+                            .iter()
+                            .any(|(n, t)| *n == flag.name && t == "bool")
+                });
             if !known {
                 return Err(err("KS_ARGUMENT", at, "Unknown field flag"));
             }

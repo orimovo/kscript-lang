@@ -45,7 +45,7 @@ pub fn optional_field(value: Val, key: &str) -> Result<Val, String> {
     }
 }
 pub fn echo(out: &mut String, v: Val) -> Result<(), String> {
-    let text = v.checked_text()?;
+    let text = v.masked_text()?;
     if out.len() + text.len() + 1 > MAX_BYTES {
         return Err(LIMIT.into());
     }
@@ -155,6 +155,20 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     }
     Ok(Val::Str(Text::joined(result.text())))
 }
+/// A checked conversion to a declared type. `hidden T` checks `T` and covers
+/// the result, so only this spelling converts a hidden value.
+pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
+    if value == Val::Null && ty.ends_with('?') {
+        return Ok(value);
+    }
+    if let Some(inner) = ty.strip_prefix("hidden ") {
+        return cast(value.reveal(), inner, rules).map(Val::hide);
+    }
+    match crate::refinement::rule_id(ty) {
+        Some(id) => rules[id].check(value, ty.ends_with('?'), false, rules),
+        None => value.coerce(ty.trim_end_matches('?')),
+    }
+}
 pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
     if matches!(value, Val::Null | Val::Bool(false)) {
         Ok(Val::Null)
@@ -186,6 +200,9 @@ pub fn parse_op(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Resu
 /// absent or invalid text yields null so the block's reject hook answers.
 #[inline(never)]
 pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    if let Some(inner) = ty.strip_prefix("hidden ") {
+        return parse(value, inner, rules).hide();
+    }
     let Val::Str(text) = value else {
         return Val::Null;
     };
@@ -296,10 +313,10 @@ pub fn boundary(
         _ => value,
     };
     let nullable = ty.ends_with('?');
-    let checked = match crate::refinement::rule_id(ty) {
-        Some(id) => rules[id].check(value.clone(), nullable, false, rules),
-        None if nullable && value == Val::Null => Ok(Val::Null),
-        None => value.clone().coerce(ty.trim_end_matches('?')),
+    let checked = if nullable && value == Val::Null {
+        Ok(Val::Null)
+    } else {
+        cast(value.clone(), ty, rules)
     };
     match checked {
         Ok(v) => Ok(Ok(v)),
@@ -356,6 +373,10 @@ impl Drop for Callback {
     }
 }
 impl Callback {
+    pub(crate) fn holds_hidden(&self, depth: usize) -> bool {
+        self.captures.iter().any(|(_, v)| v.hidden_within(depth))
+    }
+
     // Same execution, body and captured values. Capture nesting is bounded.
     pub fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.scope, &other.scope)
@@ -489,6 +510,7 @@ fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(),
                 }
             }
         }
+        Val::Hidden(v) => visit(v, remaining)?,
         Val::Function(f) => {
             f.0.captures
                 .iter()
