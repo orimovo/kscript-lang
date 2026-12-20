@@ -34,6 +34,7 @@ mod help;
 #[cfg(feature = "docs")]
 mod highlight;
 mod host;
+mod migrate;
 #[cfg(feature = "fast-build")]
 mod image;
 #[cfg(feature = "fast-build")]
@@ -105,6 +106,7 @@ const COMMANDS: &[&str] = &[
     "build",
     "bench",
     "tree",
+    "migrate",
     "lock",
     "lib",
     "make",
@@ -292,6 +294,13 @@ fn command(
             offset.parse().map_err(|_| usage())?,
             dev,
         );
+    }
+    if action == "migrate" {
+        // Only the preview exists. Applying a reviewed report comes later.
+        return match extra {
+            [flag] if flag == "--dry-run" => migrate::preview(path, dev),
+            _ => Err(usage()),
+        };
     }
     let locked = extra.last().is_some_and(|s| s == "--locked");
     let extra = if locked {

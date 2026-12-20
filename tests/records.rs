@@ -714,3 +714,152 @@ echo Wins().m
         "2\n5\n5\n9",
     );
 }
+
+// Plan step 04: `struct` and `interface` are two spellings of one record.
+#[test]
+fn struct_and_interface_declare_the_same_record() {
+    parity(
+        r#"
+struct Vehicle {
+    name: string
+    wheels: int = 4
+    fn describe(): string => "{this.name} on {this.wheels}"
+}
+interface Boat { name: string, sails: int = 1 }
+struct Both with [Boat] { crew: int }
+let literal: Vehicle = {name: "cart", wheels: 1}
+echo Vehicle(name: "van")->describe()
+echo literal->describe()
+echo Both(crew: 2, name: "ark").sails
+let shared: Boat = Both(crew: 1, name: "x")
+echo shared.name
+"#,
+        "van on 4\ncart on 1\n1\nx",
+    );
+    // Source spans and strict literals are the same under both keywords.
+    for keyword in ["struct", "interface"] {
+        let error = fails(
+            &format!("{keyword} U {{ name: string }}\nlet u: U = {{nmae: 'x'}}"),
+            "KS_FIELD",
+        );
+        assert_eq!(error["span"]["line"], 2, "{error}");
+    }
+    fails("struct P { x: int\nfn x() => 1 }", "KS_SYNTAX");
+    // A plain name is still a name.
+    parity("let struct = 3\necho struct", "3");
+}
+
+#[test]
+fn a_struct_imports_and_exports_like_an_interface() {
+    let script = Script::new(
+        "import \"./a.kscript\" as a\nlet v: a.Seat = a.Seat(row: 2)\necho v->label()\nlet w: a.Seat = {row: 3, col: 1}\necho w.col",
+    );
+    script.write(
+        "a.kscript",
+        "export struct Seat { row: int, col: int = 7\nfn label(): string => \"r{this.row}c{this.col}\" }",
+    );
+    assert_eq!(script.invoke("run", &[], 0)["output"], "r2c7\n1");
+}
+
+#[test]
+fn requirements_are_checked_on_the_composing_type() {
+    let label = "struct Label {\n  requires title: string\n  fn label(): string => this.title\n}\n";
+    parity(
+        &format!("{label}struct Ticket with [Label] {{ title: string }}\necho Ticket(title: \"hi\")->label()"),
+        "hi",
+    );
+    // A requirement adds no storage and no constructor parameter.
+    parity(
+        &format!(
+            "{label}struct Ticket with [Label] {{ title: string }}\nlet t: Ticket = {{title: 't'}}\necho t->toJson()"
+        ),
+        "{\"title\":\"t\"}",
+    );
+    // A field another composed interface supplies satisfies it.
+    parity(
+        &format!(
+            "{label}struct Named {{ title: string }}\nstruct Ticket with [Label, Named] {{ id: int = 1 }}\necho Ticket(title: \"n\")->label()"
+        ),
+        "n",
+    );
+    let missing = fails(
+        &format!("{label}struct Ticket with [Label] {{ id: int }}"),
+        "KS_FIELD",
+    );
+    assert_eq!(missing["requirement"], "title", "{missing}");
+    assert!(missing["related"]["start"].is_u64(), "{missing}");
+    let wrong = fails(
+        &format!("{label}struct Ticket with [Label] {{ title: int }}"),
+        "KS_FIELD",
+    );
+    assert_eq!(wrong["requirement"], "title", "{wrong}");
+    // An unsatisfied contributor cannot be constructed alone.
+    let alone = Script::new(&format!("{label}echo Label(title: 'x')")).invoke("check", &[], 3);
+    assert_ne!(alone["code"], "", "{alone}");
+    // A requirement may not repeat a field.
+    fails("struct L { requires a: int\na: int }", "KS_SYNTAX");
+    // Requirements cross modules and nest.
+    let script = Script::new(
+        "import \"./l.kscript\" as l\nstruct Mid with [l.Label] { note: string }\nstruct Top with [Mid] { title: string }\necho Top(title: 'deep', note: 'n')->label()",
+    );
+    script.write(
+        "l.kscript",
+        "export struct Label {\n  requires title: string\n  fn label(): string => this.title\n}",
+    );
+    let error = script.invoke("check", &[], 3);
+    assert_eq!(error["code"], "KS_FIELD", "{error}");
+}
+
+#[test]
+fn a_composed_type_with_only_composed_defaults_exports_its_constructor() {
+    let script = Script::new(
+        "import \"./a.kscript\" as a\necho a.Car().wheels\necho a.Car(wheels: 6).wheels",
+    );
+    script.write(
+        "a.kscript",
+        "struct Base { wheels: int = 4 }\nexport struct Car with [Base] { }\n",
+    );
+    // Composition resolves Base locally; the constructor is importable.
+    let result = script.invoke("run", &[], 0);
+    assert_eq!(result["output"], "4\n6", "{result}");
+}
+
+// The preview proposes keyword edits. Reviewed edits, applied once, leave
+// nothing to propose.
+#[test]
+fn migrate_preview_is_reproducible_and_idempotent() {
+    let script = Script::new(
+        "import \"./a.kscript\" as a\nexport interface Seat { row: int }\ninterface Both with [a.Base] { }\nstruct Done { n: int }\nlet s: a.Base = {x: 1}\necho s.x",
+    );
+    script.write("a.kscript", "export interface Base { x: int\nfn f() => this.x }\n");
+    let report = script.invoke("migrate", &["--dry-run"], 0);
+    assert_eq!(report["dryRun"], true, "{report}");
+    assert_eq!(report["edits"], 2, "{report}");
+    assert_eq!(report["blocked"].as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(report["blocked"][0]["name"], "Both", "{report}");
+    // Apply the reviewed edits, last first, to the files they name.
+    for file in report["files"].as_array().unwrap() {
+        let path = file["file"].as_str().unwrap();
+        let mut text = std::fs::read_to_string(path).unwrap();
+        assert_eq!(file["sha256"].as_str().unwrap().len(), 64);
+        let mut edits: Vec<_> = file["edits"].as_array().unwrap().clone();
+        edits.sort_by_key(|e| std::cmp::Reverse(e["start"].as_u64().unwrap()));
+        for edit in edits {
+            let (s, e) = (edit["start"].as_u64().unwrap() as usize, edit["end"].as_u64().unwrap() as usize);
+            assert_eq!(&text[s..e], "interface");
+            text.replace_range(s..e, edit["replace"].as_str().unwrap());
+        }
+        std::fs::write(path, text).unwrap();
+    }
+    let again = script.invoke("migrate", &["--dry-run"], 0);
+    assert_eq!(again["edits"], 0, "{again}");
+    assert_eq!(again["files"].as_array().unwrap().len(), 0, "{again}");
+    // Both grammars still run the same graph.
+    assert_eq!(script.invoke("run", &[], 0)["output"], "1");
+}
+
+#[test]
+fn migrate_requires_the_dry_run_flag() {
+    let script = Script::new("struct A { n: int }");
+    assert_eq!(script.invoke("migrate", &[], 2)["code"], "KS_USAGE");
+}
