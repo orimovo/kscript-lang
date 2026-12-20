@@ -18,7 +18,7 @@ Each milestone ends in runnable evidence. Build the new language independently. 
 | 5 · Ship application workflows | HTTP, data, authentication, jobs, live components, desktop and developer tooling. | Reference issue tracker passes end-to-end, migration, security, accessibility and LLM tasks. |
 | 6 · Preview and stabilise | Upgrade tooling, performance comparisons, documentation, security review and release rehearsals. | Signed preview, rollback proof, compatibility report, no unresolved release blockers and evidence for every supported platform. |
 
-Server sockets and long-poll (milestone 4), Ed25519 and step-up sign-in (milestone 5) are [plan steps 20–25](../plans/plan-index.md#reviewable-changes-in-dependency-order). None is built.
+Server sockets and long-poll (milestone 4), Ed25519 and step-up sign-in (milestone 5) are [plan steps 20–25](../plans/plan-index.md#reviewable-changes-in-dependency-order), with a `bytes` type and binary messages as step 26. None is built.
 
 ## Deliver parity through libraries
 

@@ -88,8 +88,23 @@ Steps 22–24, proposed. Nothing below is built. The HTTP adapter refuses protoc
 
 **Measure before release:** round trip and throughput with 32 KiB messages (a fresh VM per message), memory per idle socket, and production CLI bytes. A production build without sockets must stay within `cli_bytes`.
 
-**Not planned:** binary messages (needs a bytes type, later), a WebSocket client, sharing sockets between processes.
+**Not planned:** a WebSocket client, sharing sockets between processes.
 
 Security rules are in [security](../docs/security.md#planned-server-sockets). Steps 22 and 24 each need an independent review.
 
-For each implementation stage run `python3 -B tools/check.py`, the [Rust checks](../docs/status.md) and applicable [CI budgets](../docs/ci-cd.md). Record executed targets, gaps and rollback evidence in PROGRESS.md. Publish library changes through the catalogue compatibility workflow.
+## 6. Bytes and binary messages
+
+Step 26, proposed, after steps 22 and 23. It removes the base64 overhead of about 33% on relayed SSH bytes. The relay starts on text frames and does not wait for this.
+
+| Part | Rules |
+| --- | --- |
+| Type | Core `bytes`: immutable, bounded, every value 0–255. `length`, slice, join, equality and explicit conversion to and from text and base64. No implicit string conversion. Text decoding fails on bad UTF-8 |
+| Sockets | A route opts in to binary. `message` carries `bytes` or `string`, `send` takes either. Without opting in, binary still closes 1003 |
+| Limits | The step 22 message size and send queue count raw bytes |
+| Boundaries | JSON, views, logs and provider calls refuse `bytes` until converted |
+
+**Accept:** 32 KiB holding all 256 byte values arrives unchanged on VM and standalone, through the step 23 test client. A route that did not opt in closes 1003. Over the limit closes 1009. `bytes` used as `string` fails checking.
+
+**Before release:** compare throughput with the base64 path and keep production CLI bytes within `cli_bytes`. Switching the relay to binary changes its wire contract, which its owners decide.
+
+, the [Rust checks](../docs/status.md) and applicable [CI budgets](../docs/ci-cd.md). Record executed targets, gaps and rollback evidence in PROGRESS.md. Publish library changes through the catalogue compatibility workflow.

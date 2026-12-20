@@ -54,8 +54,9 @@ Each row is a review boundary. Split compiler and library work into linked PRs a
 | 23 | 22 | Socket timers and test client ([runtime](plan-runtime.md#5-server-sockets-and-held-requests)) | A 5 minute idle close passes without waiting |
 | 24 | 23 | Held requests for long-poll ([runtime](plan-runtime.md#5-server-sockets-and-held-requests)) | A 25 s wait holds no worker |
 | 25 | 20–24, a release and catalogue tag | Libraries run a relay fixture ([integration](plan-integration.md#relay-fixture)) | Every relay case passes on the released CLI |
+| 26 | 22, 23 | Compiler adds a `bytes` type, runtime adds binary messages ([runtime](plan-runtime.md#6-bytes-and-binary-messages)) | 32 KiB of any byte values arrives unchanged |
 
-Steps 20–25 serve the runner-warden-cloud relay, which waits for them (owner, 20 December). They need none of 03–19 and can run beside them. 22–24 change the host, so coordinate with 11. Each step extends discovery and docs as 07 requires. Typed route literals (17) apply to socket paths when both exist. They ship in ordinary releases and do not wait for 13.
+Steps 20–26 serve the runner-warden-cloud relay, which waits for 20–25 (owner, 20 December). Step 26 follows and blocks neither. They need none of 03–19 and can run beside them. 22–24 change the host, so coordinate with 11. Each step extends discovery and docs as 07 requires. Typed route literals (17) apply to socket paths when both exist. They ship in ordinary releases and do not wait for 13.
 
 The hardware experiments can proceed independently. WASI, RISC-V and accelerator prototypes do not block 1.0 unless promoted into the supported matrix.
 
