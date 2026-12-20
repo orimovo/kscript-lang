@@ -26,7 +26,7 @@ Taken 19 December at main `7a07097` with compiler 0.7.0 and `catalog/297.1`. The
 | Behaviour | Baseline |
 | --- | --- |
 | Composed literal default (`int`, `string`, `bool`, `null`) | Kept |
-| Composed float, negative, constant or enum default | Dropped, so the argument becomes required (`KS_MISSING`) |
+| Composed float, negative, constant or enum default | Dropped, so the argument became required (`KS_MISSING`). Fixed in step 02 |
 | Unknown constructor label | `KS_LABEL` |
 | Source literal omitting a field that has a default | `KS_FIELD` |
 | Unknown key in a source literal, narrowed value or parsed JSON | Silently dropped |
