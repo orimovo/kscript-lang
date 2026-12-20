@@ -365,6 +365,19 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
 
+## Planned server sockets
+
+Not built. The [plan](../plans/plan-runtime.md#5-server-sockets-and-held-requests) owns the shape. These rules apply when it is.
+
+| Boundary | Rule |
+| --- | --- |
+| Grant | The same `listen` delegation and listener grant as HTTP. No outbound socket |
+| Upgrade | The handler accepts explicitly. A fault, timeout or plain reply means no upgrade |
+| Browser origin | A request with `Origin` is refused unless the app lists it |
+| Reach | Send and close need a handle or an exclusive name. No broadcast |
+| Limits | Message size, socket count, send queue, timers and held requests are bounded. Fragments count towards one message |
+| Revocation | Authority is checked at upgrade only, so the app closes sockets when it revokes a credential |
+
 ## Signing in with OpenID Connect
 
 Sign-in is a library and provider feature. The compiler and the production CLI hold none of it. `kscript-services` runs the code flow and checks tokens, and `kscript/oidc` reads requests and sets cookies. Both live in [kscript-libraries](https://github.com/orimovo/kscript-libraries).

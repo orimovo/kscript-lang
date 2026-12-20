@@ -48,6 +48,14 @@ Each row is a review boundary. Split compiler and library work into linked PRs a
 | 17 | 03 | Typed route literals and guards on any function ([web](plan-web.md#typed-route-literals)). Needed before 09 | A route and a direct call refuse the same user |
 | 18 | 03, 17 | Library add-ons with declared targets ([web](plan-web.md#library-add-ons)) | A wrong target fails at the `->` |
 | 19 | 14, 17 | Typed models, relations and account defaults ([application](plan-application.md#models-ids-and-accounts)) | An unexposed model cannot be returned |
+| 20 | Current main | Library maintainer adds Ed25519 verify, sign and keygen ([application](plan-application.md#relay-crypto-and-step-up-sign-in)) | A changed byte, key or signature is refused |
+| 21 | Current main | Library maintainer adds step-up sign-in with `auth_time` ([application](plan-application.md#relay-crypto-and-step-up-sign-in)) | A stale or missing `auth_time` fails the callback |
+| 22 | Current main | Runtime adds server WebSocket routes and a `kscript/socket` library ([runtime](plan-runtime.md#5-server-sockets-and-held-requests)) | No valid headers, no upgrade. One socket is sent to and closed |
+| 23 | 22 | Socket timers and test client ([runtime](plan-runtime.md#5-server-sockets-and-held-requests)) | A 5 minute idle close passes without waiting |
+| 24 | 23 | Held requests for long-poll ([runtime](plan-runtime.md#5-server-sockets-and-held-requests)) | A 25 s wait holds no worker |
+| 25 | 20–24, a release and catalogue tag | Libraries run a relay fixture ([integration](plan-integration.md#relay-fixture)) | Every relay case passes on the released CLI |
+
+Steps 20–25 serve the runner-warden-cloud relay, which waits for them (owner, 20 December). They need none of 03–19 and can run beside them. 22–24 change the host, so coordinate with 11. Each step extends discovery and docs as 07 requires. Typed route literals (17) apply to socket paths when both exist. They ship in ordinary releases and do not wait for 13.
 
 The hardware experiments can proceed independently. WASI, RISC-V and accelerator prototypes do not block 1.0 unless promoted into the supported matrix.
 

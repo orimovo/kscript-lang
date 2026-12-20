@@ -18,6 +18,8 @@ Each milestone ends in runnable evidence. Build the new language independently. 
 | 5 · Ship application workflows | HTTP, data, authentication, jobs, live components, desktop and developer tooling. | Reference issue tracker passes end-to-end, migration, security, accessibility and LLM tasks. |
 | 6 · Preview and stabilise | Upgrade tooling, performance comparisons, documentation, security review and release rehearsals. | Signed preview, rollback proof, compatibility report, no unresolved release blockers and evidence for every supported platform. |
 
+Server sockets and long-poll (milestone 4), Ed25519 and step-up sign-in (milestone 5) are [plan steps 20–25](../plans/plan-index.md#reviewable-changes-in-dependency-order). None is built.
+
 ## Deliver parity through libraries
 
 The [historical ledger](../tests/compatibility/ledger.json) records comparisons with selected C# examples. There is no backwards compatibility requirement. Use the new language specification and application acceptance tests for release decisions. The CLI has one script format, `.kscript`. Components use fenced text and a front-end package. XML is a data format.

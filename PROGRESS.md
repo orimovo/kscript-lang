@@ -1,5 +1,7 @@
 # KScript implementation progress
 
+**20 December · relay needs added to the plan (design only).** [Steps 20–25](plans/plan-index.md#reviewable-changes-in-dependency-order) cover server sockets, socket tests, long-poll, Ed25519 and step-up sign-in for the runner-warden-cloud relay. HMAC, SHA-256, random tokens and throttling already exist. No behaviour changed. Open: whether long-poll needs step 24, the per-message cost of a fresh VM and the production size budget. Check: `KSCRIPT_LIBRARIES=/nonexistent python3 -B tools/check.py`.
+
 **20 December · release workflow starts again (CI, fix).** `Cut release` ended in `startup_failure` with no jobs: `ci-ok` asks for `actions: read`, and `release.yml`'s `candidate_ci` call granted only `contents: read`. The call now grants both. Check: `python3 -B -m unittest discover -s tools -p test_publish_release.py`.
 
 **19 December · strict record literals (unreleased, every profile).** An unknown key in a literal written for an interface is `KS_FIELD` at the key, with an editor fix for a misspelling ([rules](docs/language.md#literals-are-strict)). ⚠️ Source that relied on a literal dropping keys no longer checks. Typed values, maps and JSON project as before. Production CLI is 5.4 KB smaller than the first cut, which was 1,832 bytes over `cli_bytes`; a suggestion now covers one slip. ⚠️ kscript-libraries `tests/view_render.py` needs one stray `note` key removed or the ecosystem job fails. Check: `cargo test --locked --test records --test declared_fields`. Not run on Linux or Windows locally.
