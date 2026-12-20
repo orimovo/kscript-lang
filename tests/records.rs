@@ -798,6 +798,11 @@ fn requirements_are_checked_on_the_composing_type() {
     // An unsatisfied contributor cannot be constructed alone.
     let alone = Script::new(&format!("{label}echo Label(title: 'x')")).invoke("check", &[], 3);
     assert_ne!(alone["code"], "", "{alone}");
+    // A composing type's own requirement is checked against itself.
+    fails(
+        &format!("{label}struct Own with [Label] {{ requires id: int, title: string }}"),
+        "KS_FIELD",
+    );
     // A requirement may not repeat a field.
     fails("struct L { requires a: int\na: int }", "KS_SYNTAX");
     // Requirements cross modules and nest.
