@@ -1,5 +1,6 @@
 """Run the release transaction against an isolated Git repo and a fake GitHub CLI."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -50,6 +51,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
                      "(inputs.candidate == '' || needs.candidate_ci.result == 'success')"):
             self.assertIn(gate, publish)
         self.assertNotIn("||", publish.replace("(inputs.candidate == '' ||", ""))
+
+    def test_candidate_ci_is_granted_what_ci_asks_for(self):
+        # Asking for more than the caller grants is a startup_failure with no jobs.
+        workflows = TOOLS.parent / ".github/workflows"
+        release = (workflows / "release.yml").read_text()
+        caller = release.split("\n  candidate_ci:\n")[1].split("\n\n")[0]
+        asked = re.findall(r"^      ([a-z-]+: (?:read|write))$", (workflows / "ci.yml").read_text(), re.M)
+        self.assertTrue(asked)
+        for permission in asked:
+            self.assertIn(f"      {permission}", caller)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Ubuntu publication job")
