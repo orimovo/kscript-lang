@@ -19,7 +19,7 @@
     "aliases": 18
   },
   "package_ratio": 1.30,
-  "cli_bytes": 2350000,
+  "cli_bytes": 2450000,
   "native_bytes": 1100000,
   "peak_kib": {
     "types": {"vm": 12288, "native": 10240},
