@@ -418,6 +418,7 @@ static SIGNATURE: Refinement = Refinement {
     choices: Vec::new(),
     spans: Vec::new(),
     hidden: false,
+    requires: Vec::new(),
 };
 
 fn sealed_error(at: Span) -> Value {
