@@ -105,4 +105,4 @@ Step 26, proposed, after steps 22 and 23. It removes the base64 overhead of abou
 
 **Before release:** compare throughput with the base64 path and keep production CLI bytes within `cli_bytes`. Switching the relay to binary changes its wire contract, which its owners decide.
 
-, the [Rust checks](../docs/status.md) and applicable [CI budgets](../docs/ci-cd.md). Record executed targets, gaps and rollback evidence in PROGRESS.md. Publish library changes through the catalogue compatibility workflow.
+For each implementation stage run `python3 -B tools/check.py`, the [Rust checks](../docs/status.md) and applicable [CI budgets](../docs/ci-cd.md). Record executed targets, gaps and rollback evidence in PROGRESS.md. Publish library changes through the catalogue compatibility workflow.
