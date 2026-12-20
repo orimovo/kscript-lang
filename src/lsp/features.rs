@@ -148,6 +148,7 @@ impl Analysis<'_> {
                     | "as"
                     | "export"
                     | "interface"
+                    | "struct"
                     | "enum"
                     | "type"
                     | "with"

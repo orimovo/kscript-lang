@@ -98,6 +98,9 @@ pub struct Refinement {
     pub fold: u8,
     /// Interfaces named by `with [A, B]`, as written (`alias.Name` allowed).
     pub with: Vec<String>,
+    /// `requires name: T` members: receiver fields a composing type must
+    /// have. They add no storage. `(name, type, start, end)`.
+    pub requires: Vec<(String, String, usize, usize)>,
     /// `pattern: "…"` with the literal's span.
     pub pattern: Option<(String, usize, usize)>,
     pub choices: Vec<Expr>,
@@ -1039,6 +1042,8 @@ struct Parser<'a> {
     listed: Vec<(String, usize, usize)>,
     // Records whose constructor stays private when the record is listed.
     plain_records: Vec<String>,
+    // Every record declaration parsed, for `kscript migrate`.
+    sites: Vec<RecordSite>,
     // Token index just past the braced body of the latest statement or
     // function. An arrow body clears it, even when it ends in a brace.
     braced: usize,
@@ -1081,6 +1086,7 @@ impl<'a> Parser<'a> {
             implicit: false,
             listed: Vec::new(),
             plain_records: Vec::new(),
+            sites: Vec::new(),
             braced: usize::MAX,
         })
     }
@@ -1358,10 +1364,10 @@ impl<'a> Parser<'a> {
     // `[export] interface Name {`, or the retired `type`/`class` spelling.
     fn record_ahead(&self) -> bool {
         let at = usize::from(self.text() == "export");
-        matches!(self.ahead(at), "class" | "type" | "interface")
-            && (at == 0 || self.ahead(at) == "interface")
+        matches!(self.ahead(at), "class" | "type" | "interface" | "struct")
+            && (at == 0 || matches!(self.ahead(at), "interface" | "struct"))
             && (self.ahead(at + 2) == "{"
-                || self.ahead(at) == "interface" && self.ahead(at + 2) == "with")
+                || matches!(self.ahead(at), "interface" | "struct") && self.ahead(at + 2) == "with")
             && self.tokens.get(self.at + at + 1).is_some_and(|name| {
                 name.word() && !name.newline && !matches!(name.text, "in" | "and" | "or")
             })
@@ -1372,13 +1378,14 @@ impl<'a> Parser<'a> {
     fn class(&mut self, output: &mut Vec<Stmt>) -> Result<()> {
         let export = self.take("export");
         let keyword = self.bump();
-        if keyword.text != "interface" && !self.legacy {
+        if !matches!(keyword.text, "interface" | "struct") && !self.legacy {
             let mut error = keyword.error("Use interface instead of type or class");
             error["code"] = json!("KS_RENAMED");
             error["replacement"] = json!("interface");
             return Err(error);
         }
         let start = keyword.start;
+        let keyword_site = (keyword.text.to_owned(), keyword.start, keyword.end);
         let name = self.type_name()?;
         let with = self.with_list()?;
         self.tokens[self.at].block = true;
@@ -1390,13 +1397,28 @@ impl<'a> Parser<'a> {
         let mut methods = vec![];
         let mut seen: Vec<String> = vec![];
         let mut defaults = false;
+        let mut requires: Vec<(String, String, usize, usize)> = vec![];
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             if self.attributes()? {
                 self.tokens[self.at].statement = true;
             }
             let token = self.peek();
-            if self.text() == "fn" {
+            if self.text() == "requires"
+                && self.tokens.get(self.at + 1).is_some_and(|n| n.word() && !n.newline)
+                && self.ahead(2) == ":"
+            {
+                self.bump();
+                let field = self.peek();
+                let key = self.name()?;
+                if seen.contains(&key) {
+                    return Err(field.error("Duplicate declaration member"));
+                }
+                seen.push(key.clone());
+                self.need(":")?;
+                let ty = self.ty()?;
+                requires.push((key, ty, token.start, self.end()));
+            } else if self.text() == "fn" {
                 let mut method = self.function()?;
                 if seen.contains(&method.name) {
                     return Err(token.error("Duplicate declaration member"));
@@ -1464,19 +1486,29 @@ impl<'a> Parser<'a> {
                 return Err(self.peek().error("Expected member separator"));
             }
         }
-        if fields.is_empty() && methods.is_empty() && with.is_empty() {
+        if fields.is_empty() && methods.is_empty() && with.is_empty() && requires.is_empty() {
             return Err(self.peek().error("Expected at least one member"));
         }
         self.tokens[self.at].block = true;
         self.need("}")?;
         let end = self.end();
+        self.sites.push(RecordSite {
+            keyword: keyword_site.0,
+            start: keyword_site.1,
+            end: keyword_site.2,
+            name: name.clone(),
+            own_members: fields.len() + methods.len() + requires.len(),
+            composed: !with.is_empty(),
+        });
         // A plain data shape exports only its type. A record with behaviour
         // also exports the constructor.
         let behaviour = defaults || !methods.is_empty();
         if !behaviour {
             self.plain_records.push(name.clone());
         }
-        let public = export && behaviour;
+        // A composed type may take every default from the interfaces it
+        // names, which this parser cannot see, so it exports its constructor.
+        let public = export && (behaviour || !with.is_empty());
         // A composed type has no constructor or marker: its fields come from
         // the interfaces it names.
         let plain = with.is_empty();
@@ -1507,6 +1539,7 @@ impl<'a> Parser<'a> {
                 one_of: false,
                 fold: 0,
                 with,
+                requires: requires.clone(),
                 pattern: None,
                 choices: vec![],
                 hidden: false,
@@ -1524,7 +1557,9 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        {
+        // A record that requires fields has no constructor: it cannot be
+        // built before a composing type supplies them.
+        if requires.is_empty() {
             let body = vec![Stmt {
                 start,
                 end,
@@ -2091,6 +2126,7 @@ impl<'a> Parser<'a> {
                 one_of: false,
                 fold: 0,
                 with: vec![],
+                requires: vec![],
                 pattern: None,
                 choices: vec![],
                 hidden: false,
@@ -2200,6 +2236,7 @@ impl<'a> Parser<'a> {
             one_of,
             fold,
             with: vec![],
+            requires: vec![],
             pattern,
             choices: choices.unwrap_or_default(),
             hidden,
@@ -3633,6 +3670,25 @@ pub fn parse(source: &str) -> Result<Vec<Stmt>> {
     parse_source(source, true)
 }
 
+/// A record declaration and the span of its keyword.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordSite {
+    pub keyword: String,
+    pub start: usize,
+    pub end: usize,
+    pub name: String,
+    /// Fields, methods and requirements the declaration writes itself.
+    pub own_members: usize,
+    pub composed: bool,
+}
+
+/// Every record declaration of a file, in source order, without compiling.
+pub fn record_sites(source: &str) -> Result<Vec<RecordSite>> {
+    let mut parser = Parser::new(source, 0, 0)?;
+    parser.statements(true)?;
+    Ok(parser.sites)
+}
+
 pub(crate) fn assertion_error(start: usize, end: usize) -> Value {
     diagnostic_at(
         "KS_TEST_ONLY",
@@ -4054,6 +4110,7 @@ mod tests {
                 one_of: false,
                 fold: 0,
                 with: vec![],
+                requires: vec![],
                 pattern: None,
                 choices: vec![],
                 hidden: false,

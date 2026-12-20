@@ -827,6 +827,48 @@ impl<'a> Context<'a> {
         }
         Ok(())
     }
+    // Every `requires name: T` of the composed interfaces must be a field of
+    // the final receiver with exactly that type. The error is at the
+    // composing declaration and names the requirement's declaration.
+    fn check_requirements(&self, id: usize, traits: &[usize]) -> Result<()> {
+        let decl = &self.declarations[id];
+        let module = self.owner_of(id);
+        let at = self.modules[module]
+            .stmts
+            .iter()
+            .find(|s| matches!(&s.kind, S::Fn(f) if f.name == decl.name))
+            .map_or((0, 0), |s| (s.start, s.end));
+        for &t in std::iter::once(&id).chain(traits) {
+            let contributor = &self.declarations[t];
+            let owner = self.owner_of(t);
+            for (name, ty, start, end) in &contributor.requires {
+                let want = self.resolve(owner, ty);
+                let have = std::iter::once((id, module))
+                    .chain(traits.iter().map(|&c| (c, self.owner_of(c))))
+                    .find_map(|(c, m)| {
+                        self.declarations[c]
+                            .members
+                            .iter()
+                            .find(|(field, _)| field == name)
+                            .map(|(_, ty)| self.resolve(m, ty))
+                    });
+                if have.as_deref() == Some(want.as_str()) {
+                    continue;
+                }
+                let how = if have.is_some() { "has another type" } else { "is missing" };
+                let mut diag = err(
+                    "KS_FIELD",
+                    at,
+                    &format!("{} requires {name}: {ty}, which {how} on {}", contributor.name, decl.name),
+                );
+                diag["related"] = json!({"start": start, "end": end});
+                diag["relatedFile"] = json!(self.modules[owner].path.to_string_lossy());
+                diag["requirement"] = json!(name);
+                return Err(diag);
+            }
+        }
+        Ok(())
+    }
     fn lookup(&self, owner: usize, t: &str) -> Option<usize> {
         let (module, name) = type_owner(self.modules, owner, t)?;
         let id = *self.type_ids[module].get(name)?;
@@ -1314,6 +1356,8 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
             continue;
         }
         let (module, traits) = (cx.owner_of(id), cx.traits(id, (0, 0))?);
+        cx.check_requirements(id, &traits)
+            .map_err(|e| in_module(&cx.modules[module], e))?;
         let mut shared = vec![];
         let own: Vec<&str> = cx.method_names(id).collect();
         for &t in &traits {

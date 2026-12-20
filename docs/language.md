@@ -564,11 +564,26 @@ To drop keys on purpose, bind the wider value first. A literal in a list, branch
 
 An exported record with methods or defaults also exports its constructor. A plain exported data shape exports only its type. Every `catch` level works in a record: a handler after the closing brace, a handler after a method, and `catch` on a function, block, expression, lambda or typed boundary.
 
+### `struct`, the second spelling
+
+`struct` declares exactly what `interface` declares today, with the same fields, defaults, methods, `with` list and rules, and both can sit in one module graph. A value of one is accepted where the other is named, so packages migrate leaf first without a flag day. `interface` stays valid; the plan retires it only after the catalogue moves. `kscript migrate FILE --dry-run` prints the edits (keyword spans, each file's SHA-256) and lists declarations that need manual review: a record with no members of its own, only a `with` list. Dependencies appear under `prerequisites` and are never edited. Running it again on migrated source finds no edit. Nothing is written yet, and `--apply` is not built. Check: `cargo test --locked --test records migrate`.
+
 ### Composition with `with [A, B]`
 
 `interface User with [Authable] { name: string }` composes the interfaces in the list, the same `with [...]` as `type X with [string]`. Each must be an exported interface in a direct import, or a local one. The composing type gets their fields, so a literal needs them (`KS_FIELD` when missing). It also gets their methods: `user->verify(pw)` calls the method declared by `Authable`. Everything is resolved while compiling, so no method appears at run time unless the declaration names its interface.
 
 The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. Defaults still fill constructor calls only, never a literal. When composed interfaces give one field different defaults it is `KS_DUPLICATE`, unless the type declares the field itself or one interface composes the other, whose default it then overrides. A field one interface requires and an unrelated one defaults stays required, whatever order `with` lists them; the composing one wins over the composed. Check: `cargo test --locked --test records composed`.
+
+A composed method may name what it needs from its receiver with `requires`. A requirement adds no field and no constructor parameter. The composing type must have a field of that name and exactly that type, its own or composed. Otherwise `KS_FIELD` lands on the composing declaration, with `related` giving the requirement's span, `relatedFile` its file and `requirement` its name. A record with a requirement has no constructor, so it cannot be built alone. Reading a host field without `requires` still works. Not built: `requires fn …` for methods.
+
+```kscript
+struct Label {
+    requires title: string
+    fn label(): string => this.title
+}
+struct Ticket with [Label] { title: string }
+echo Ticket(title: "hi")->label()
+```
 
 ```kscript
 interface Authable {
@@ -586,7 +601,7 @@ echo user->verify("x")
 | --- | --- |
 | Conflicts | A field in two interfaces with different types, or a method in two interfaces the type does not define itself, is `KS_DUPLICATE` at the declaration. An own method wins |
 | `this` | In a composed method, `this` has the **composing** type, so `this.name` reads a field only `User` has. The compiler compiles one copy per composing type, and names in the body resolve in the interface's own module. A method that needs such a field is callable on the composing type only, not on a value typed as the bare interface (`KS_METHOD`) |
-| Constructor | A composed type gets one: its own fields first, then the composed ones. `User(name: "ann")`. Composed defaults are resolved in the declaring module |
+| Constructor | A composed type gets one: its own fields first, then the composed ones. `User(name: "ann")`. Composed defaults are resolved in the declaring module. An exported composed type exports its constructor, also when every default is composed |
 | Models | `model User(table: "users") with [Authable] { name: string }` makes the composed fields columns through the library's typed `field` hook, after the model's own. A column the model declares itself must match the composed type (`KS_DUPLICATE`). Composed defaults are not passed to `field` |
 | Limits | At most 8 names in a list and 32 interfaces after nesting. A cycle is `KS_TYPE` |
 
