@@ -197,6 +197,7 @@ fn redundant_types(module: &Module, found: &mut Vec<Value>) {
 pub(crate) enum Item<'a> {
     Stmt(&'a Stmt),
     Expr(&'a Expr),
+    Function(&'a Function),
 }
 
 // Visit every statement and expression, including nested function bodies.
@@ -204,7 +205,10 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
     for stmt in stmts {
         f(Item::Stmt(stmt));
         match &stmt.kind {
-            S::Lambda(_, function) => visit(&function.body, f),
+            S::Lambda(_, function) => {
+                f(Item::Function(function));
+                visit(&function.body, f)
+            }
             S::Fn(function) => function_parts(function, f),
             S::Try(body, catches, cleanup) => {
                 visit(body, f);
@@ -253,6 +257,7 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
 }
 
 fn function_parts<'a>(function: &'a Function, f: &mut dyn FnMut(Item<'a>)) {
+    f(Item::Function(function));
     for p in &function.params {
         if let Some(e) = &p.default {
             expr(e, f)
@@ -414,6 +419,7 @@ impl Lint<'_> {
         for item in items {
             match item {
                 Item::Stmt(stmt) => self.statement(stmt),
+                Item::Function(_) => {}
                 Item::Expr(e) => {
                     if let E::Catch(input, Some(kind), _) = &e.kind {
                         let at = self.word(kind, input.end, e.end, Some("catch"));

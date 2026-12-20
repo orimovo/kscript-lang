@@ -87,7 +87,7 @@ fn select(issue: Issue, keep: fn(Issue): bool): bool => keep(issue)
 echo select(issue, fn(i: Issue) => not i.closed)
 ```
 
-Implement the existing [signature proposal](../docs/language.md#typed-function-types-proposed-not-implemented). Require identical parameter count and types and an assignable result. Infer lambda parameters from the slot. Omitted results mean `any`. Check dynamic callable parameters on entry and results on each call. Preserve grant checks.
+Built (step 03): the [signature rules](../docs/language.md#typed-function-types). Require identical parameter count and types and an assignable result. Infer lambda parameters from the slot. Omitted results mean `any`. Check dynamic callable parameters on entry and results on each call. Preserve grant checks.
 
 Carry signatures through `src/syntax.rs`, `src/compiler/closures.rs` and `src/compiler/arguments.rs`. Retain `function` for dynamic callers. Migrate predicates in `libraries/kscript-collections/src/index.kscript` once item types can be expressed.
 

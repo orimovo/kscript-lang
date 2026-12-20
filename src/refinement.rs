@@ -9,6 +9,9 @@ pub fn rule_id(t: &str) -> Option<usize> {
     t.trim_end_matches('?').strip_prefix('#')?.parse().ok()
 }
 
+/// The key of a function signature's result among its parameter keys.
+pub const RESULT: &str = "#result";
+
 /// A pattern with the text it came from, so images and native builds can
 /// rebuild it.
 #[derive(Clone, Debug)]
@@ -120,6 +123,12 @@ impl Rule {
             return Self::list(item, input, rules, depth);
         }
         let value = input.coerce(self.base)?;
+        if let Val::Function(f) = &value {
+            return match f.0.accepts(self, rules) {
+                true => Ok(value),
+                false => Err("KS_TYPE".into()),
+            };
+        }
         if let Val::Map(items) = &value {
             // Recursive interfaces follow the input, never the declaration
             // graph alone. Bound the stack even for a deeply nested input.

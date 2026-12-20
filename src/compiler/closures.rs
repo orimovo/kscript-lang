@@ -4,6 +4,7 @@
 //! methods. Callbacks and direct calls of a `let` function still expand
 //! inline, so only values that escape pay for a frame.
 use super::*;
+use crate::{refinement::Rule, syntax::signature_types};
 use scoped::Lambda;
 use std::rc::Rc;
 
@@ -36,10 +37,10 @@ impl Compiler<'_, '_> {
             }
             None => None,
         };
-        let arity = match declared {
-            Some((_, _, f)) => f.params.len(),
-            None => lambda.function.params.len(),
-        };
+        let (params, result) = self.signature_of(lambda)?;
+        let arity = params.len();
+        let spelled = self.cx.spell(&params, &result);
+        let signature = self.cx.signature(params, result, spelled);
         let key = match lambda.declared {
             Some((owner, id)) => Key::Declared(self.module, owner, id),
             None => Key::Local(self.module, Rc::as_ptr(lambda) as usize),
@@ -71,12 +72,123 @@ impl Compiler<'_, '_> {
             layout.extend([source, dest]);
         }
         let layout = self.layout(layout);
-        self.emit(Op::Closure(body, layout, arity));
+        self.emit(Op::Closure(body, layout, signature));
         if self.live != first {
             self.clear_from(first);
             self.live = first;
         }
         Ok(FUNCTION.into())
+    }
+
+    // The resolved parameter and result kinds of a function value.
+    fn signature_of(&self, lambda: &Lambda) -> Result<(Vec<String>, String)> {
+        let (owner, f) = match lambda.declared {
+            Some((owner, id)) => (owner, self.cx.functions[id - 1].1),
+            None => (self.module, &lambda.function),
+        };
+        let kind = |t: &str| match lambda.declared {
+            Some(_) => Ok(self.cx.resolve(owner, t)),
+            None => self.cx.checked_type(owner, t, self.at),
+        };
+        let params = f
+            .params
+            .iter()
+            .map(|p| kind(&p.ty))
+            .collect::<Result<_>>()?;
+        Ok((params, kind(f.result.as_deref().unwrap_or("any"))?))
+    }
+
+    // A function value written where a `fn(..)` type is expected. An `fn`
+    // expression takes the parameter and result types it leaves out from the
+    // slot. A mismatch is reported at the value.
+    pub(super) fn typed_function(&mut self, e: &Expr, expected: &str) -> Result<Option<String>> {
+        let Some(id) = rule_id(expected) else {
+            return Ok(None);
+        };
+        if self.cx.program.rules[id].base != FUNCTION {
+            return Ok(None);
+        }
+        let saved = self.at;
+        self.at = span(e);
+        let Some(mut lambda) = self.function_value(e)? else {
+            self.at = saved;
+            return Ok(None);
+        };
+        let (params, result) = self.cx.signature_parts(id);
+        if let E::Fn(f) = &e.kind
+            && f.params.len() == params.len()
+        {
+            let f = &mut Rc::get_mut(&mut lambda).expect("a new lambda").function;
+            for (param, kind) in f.params.iter_mut().zip(&params) {
+                if param.ty == "any" {
+                    param.ty.clone_from(kind);
+                }
+            }
+            if f.result.is_none() && result != "any" {
+                f.result = Some(result);
+            }
+        }
+        let (params, result) = self.signature_of(&lambda)?;
+        let spelled = self.cx.spell(&params, &result);
+        if !self.cx.matches_signature(&params, &result, id) {
+            return Err(self.signature_error(id, &spelled, span(e)));
+        }
+        self.closure(&lambda)?;
+        self.at = saved;
+        Ok(Some(format!("#{id}")))
+    }
+
+    fn signature_error(&self, expected: usize, actual: &str, at: Span) -> Value {
+        let expected = &self.cx.program.rules[expected].name;
+        // Two modules may give different types one name.
+        let note = match expected == actual {
+            true => " from a different declaration",
+            false => "",
+        };
+        err(
+            "KS_TYPE",
+            at,
+            &format!("Expected {expected}, got {actual}{note}"),
+        )
+    }
+
+    // A value that is not written here. A typed one is compared now. Any
+    // other function is checked when it enters the typed slot.
+    pub(super) fn cast_function(
+        &mut self,
+        actual: &str,
+        expected: &str,
+        id: usize,
+        choice: bool,
+        at: Span,
+    ) -> Result<()> {
+        let nullable = expected.ends_with('?');
+        if actual == expected || Some(actual) == expected.strip_suffix('?') {
+            return Ok(());
+        }
+        if let Some(from) = rule_id(actual)
+            && self.cx.program.rules[from].base == FUNCTION
+        {
+            if actual.ends_with('?') && !nullable {
+                present(actual, at)?;
+            }
+            let (params, result) = self.cx.signature_parts(from);
+            if !self.cx.matches_signature(&params, &result, id) {
+                let spelled = self.cx.program.rules[from].name.clone();
+                return Err(self.signature_error(id, &spelled, at));
+            }
+            return Ok(());
+        }
+        if !(self.callable(actual) || actual == "null" && nullable) {
+            return Err(err(
+                "KS_TYPE",
+                at,
+                &format!("Expected {}", self.cx.program.rules[id].name),
+            ));
+        }
+        let pc = self.emit(Op::Refine(id, nullable, choice));
+        self.spans[pc] = at;
+        Ok(())
     }
 
     // Compile the body of a function value. Return it with the captures it reads.
@@ -261,21 +373,58 @@ impl Compiler<'_, '_> {
                 "A function value takes positional arguments",
             ));
         }
+        let called = self.at;
         let t = self.expr(target)?;
         present(&t, span(target))?;
         if !self.callable(&t) {
             return Err(err(
                 "KS_CALL",
                 span(target),
-                &format!("Expected a function, got {t}"),
+                &format!("Expected a function, got {}", self.cx.spell_kind(&t)),
             ));
         }
-        for arg in args {
-            self.expr(&arg.value)?;
+        let signature = self.typed(&t).map(|id| self.cx.signature_parts(id));
+        let Some((params, result)) = signature else {
+            for arg in args {
+                self.expr(&arg.value)?;
+            }
+            let pc = self.emit(Op::Apply(args.len()));
+            self.spans[pc] = span(target);
+            return Ok("any".into());
+        };
+        if args.len() != params.len() {
+            return Err(err(
+                "KS_ARGUMENT",
+                called,
+                &format!("Expected {} arguments", params.len()),
+            ));
+        }
+        for (arg, expected) in args.iter().zip(&params) {
+            let actual = self.expr_for(&arg.value, expected)?;
+            self.cast(&actual, expected, Some(&arg.value))?;
         }
         let pc = self.emit(Op::Apply(args.len()));
         self.spans[pc] = span(target);
-        Ok("any".into())
+        self.cast_result(&result, called)?;
+        Ok(result)
+    }
+
+    // The signature of a kind such as `#3`, when it is a typed function.
+    pub(super) fn typed(&self, kind: &str) -> Option<usize> {
+        rule_id(kind).filter(|&id| self.cx.program.rules[id].base == FUNCTION)
+    }
+
+    // Check the result of a call through a typed slot. A sealed result was
+    // already proven, since only its declaring module can create one.
+    pub(super) fn cast_result(&mut self, result: &str, at: Span) -> Result<()> {
+        if result == "any" || self.cx.sealed_result(result) {
+            return Ok(());
+        }
+        let saved = self.at;
+        self.at = at;
+        self.cast("any", result, None)?;
+        self.at = saved;
+        Ok(())
     }
 
     // Whether a value of this kind may hold a function.
@@ -285,6 +434,202 @@ impl Compiler<'_, '_> {
             .split('|')
             .map(|part| part.trim_end_matches('?'))
             .any(|part| part == FUNCTION || part == "any")
+    }
+}
+
+impl Context<'_> {
+    // Intern every written `fn(..)` type. IDs follow the declared types, and
+    // equal signatures share one, so record fields and values compare by ID.
+    pub(super) fn intern_signatures(&mut self, first: usize) -> Result<Vec<Rule>> {
+        let base = self.declarations.len();
+        let mut rules: Vec<Rule> = vec![];
+        for (owner, module) in self.modules.iter().enumerate().skip(first) {
+            let mut written = vec![];
+            written_signatures(&module.stmts, &mut written);
+            for (spelled, at) in written {
+                self.intern_written(owner, spelled, at, base, &mut rules)
+                    .map_err(|e| in_module(module, e))?;
+            }
+        }
+        Ok(rules)
+    }
+
+    fn intern_written(
+        &mut self,
+        owner: usize,
+        spelled: &str,
+        at: Span,
+        base: usize,
+        rules: &mut Vec<Rule>,
+    ) -> Result<()> {
+        if self.signatures.contains_key(&(owner, spelled.to_owned())) {
+            return Ok(());
+        }
+        let Some((params, result)) = signature_types(spelled) else {
+            return Ok(());
+        };
+        let mut kinds = vec![];
+        for part in params.iter().chain([&result]) {
+            let plain = part.strip_prefix("hidden ").unwrap_or(part);
+            if plain.starts_with("fn(") {
+                self.intern_written(owner, plain, at, base, rules)?;
+            }
+            // `resolve` marks a hidden kind once, whether written or declared.
+            kinds.push(self.checked_type(owner, part, at)?);
+        }
+        let result = kinds.pop().unwrap_or_default();
+        let sealed = self.sealed_result(&result);
+        let rule = signature_rule(kinds, result, sealed, spelled.to_owned());
+        let id = *self
+            .signature_ids
+            .entry(rule.fields.clone())
+            .or_insert_with(|| {
+                rules.push(rule);
+                base + rules.len() - 1
+            });
+        self.signatures.insert((owner, spelled.to_owned()), id);
+        Ok(())
+    }
+
+    // The signature of a function value's own declaration.
+    fn signature(&mut self, params: Vec<String>, result: String, spelled: String) -> usize {
+        let sealed = self.sealed_result(&result);
+        let rule = signature_rule(params, result, sealed, spelled);
+        let rules = &mut self.program.rules;
+        *self
+            .signature_ids
+            .entry(rule.fields.clone())
+            .or_insert_with(|| {
+                rules.push(rule);
+                rules.len() - 1
+            })
+    }
+
+    pub(super) fn signature_parts(&self, id: usize) -> (Vec<String>, String) {
+        let fields = &self.program.rules[id].fields;
+        let params = (0..fields.len() - 1)
+            .map(|i| fields[&i.to_string()].clone())
+            .collect();
+        (params, fields[crate::refinement::RESULT].clone())
+    }
+
+    pub(super) fn sealed_result(&self, result: &str) -> bool {
+        let kind = result.strip_prefix("hidden ").unwrap_or(result);
+        rule_id(kind)
+            .or_else(|| item_rule(kind))
+            .is_some_and(|id| self.sealed(id))
+    }
+
+    // Parameters must be identical. The result must be assignable, and one
+    // left as `any` is checked at each call.
+    pub(super) fn matches_signature(
+        &self,
+        params: &[String],
+        result: &str,
+        expected: usize,
+    ) -> bool {
+        let (wanted, to) = self.signature_parts(expected);
+        if params != wanted {
+            return false;
+        }
+        if result == to || to == "any" || to.strip_suffix('?') == Some(result) {
+            return true;
+        }
+        !self.sealed_result(&to) && result == "any"
+    }
+
+    // The source spelling of resolved kinds, for diagnostics.
+    fn spell(&self, params: &[String], result: &str) -> String {
+        let params: Vec<_> = params.iter().map(|p| self.spell_kind(p)).collect();
+        let result = match result {
+            "any" => String::new(),
+            result => format!(": {}", self.spell_kind(result)),
+        };
+        format!("fn({}){result}", params.join(", "))
+    }
+
+    fn spell_kind(&self, kind: &str) -> String {
+        if let Some(inner) = kind.strip_prefix("hidden ") {
+            return format!("hidden {}", self.spell_kind(inner));
+        }
+        let plain = kind.trim_end_matches('?');
+        let suffix = &kind[plain.len()..];
+        let (item, list) = match plain.strip_suffix("[]") {
+            Some(item) => (item, true),
+            None => (plain, false),
+        };
+        let name = match rule_id(item) {
+            Some(id) => self.program.rules[id].name.clone(),
+            None => item.to_owned(),
+        };
+        match list {
+            true => format!("list<{name}>{suffix}"),
+            false => format!("{name}{suffix}"),
+        }
+    }
+}
+
+fn signature_rule(params: Vec<String>, result: String, sealed: bool, name: String) -> Rule {
+    let mut fields: BTreeMap<String, String> = params
+        .into_iter()
+        .enumerate()
+        .map(|(i, kind)| (i.to_string(), kind))
+        .collect();
+    fields.insert(crate::refinement::RESULT.into(), result);
+    Rule {
+        base: FUNCTION,
+        min: None,
+        max: None,
+        // A sealed result must be declared by the function itself.
+        one_of: sealed,
+        fold: 0,
+        pattern: None,
+        numbers: vec![],
+        text: vec![],
+        variants: vec![],
+        fields,
+        optional: Default::default(),
+        name,
+        hidden: false,
+    }
+}
+
+// Every `fn(..)` type written in a module, with a span to report it at.
+fn written_signatures<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, Span)>) {
+    use crate::naming::{Item, visit};
+    let mut at = (0, 0);
+    fn add<'a>(ty: &'a str, at: Span, found: &mut Vec<(&'a str, Span)>) {
+        let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
+        if ty.starts_with("fn(") {
+            found.push((ty, at));
+        }
+    }
+    visit(stmts, &mut |item| match item {
+        Item::Stmt(stmt) => {
+            at = (stmt.start, stmt.end);
+            match &stmt.kind {
+                S::Bind { ty: Some(ty), .. } | S::Constant { ty: Some(ty), .. } => {
+                    add(ty, at, found)
+                }
+                S::Type(decl) => {
+                    for (i, (_, kind)) in decl.members.iter().enumerate() {
+                        add(kind, decl.spans.get(i).copied().unwrap_or(at), found);
+                    }
+                }
+                S::Fn(f) => function_signatures(f, at, found),
+                _ => {}
+            }
+        }
+        Item::Function(f) => function_signatures(f, at, found),
+        Item::Expr(_) => {}
+    });
+    fn function_signatures<'a>(f: &'a Function, at: Span, found: &mut Vec<(&'a str, Span)>) {
+        for p in &f.params {
+            add(&p.ty, (p.start, p.end), found);
+        }
+        if let Some(result) = &f.result {
+            add(result, at, found);
+        }
     }
 }
 

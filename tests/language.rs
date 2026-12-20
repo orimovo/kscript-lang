@@ -984,7 +984,11 @@ fn types_in_documentation_examples_exist() {
                         .take_while(|c| c.is_ascii_alphanumeric() || *c == '.')
                         .collect();
                     // A qualified name such as http.Request belongs to a package.
-                    if word.starts_with(|c: char| c.is_ascii_lowercase()) && !word.contains('.') {
+                    // `fn` starts a function signature.
+                    if word != "fn"
+                        && word.starts_with(|c: char| c.is_ascii_lowercase())
+                        && !word.contains('.')
+                    {
                         assert!(known.contains(&word.as_str()), "{doc}: {word} in {line}");
                     }
                 }

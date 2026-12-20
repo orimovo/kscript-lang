@@ -480,8 +480,10 @@ impl<'a> Analysis<'a> {
                 self.parent = Some(id);
                 for p in &f.params {
                     let mut ty = p.ty.clone();
+                    // A `?` after `fn(..)` would read as a nullable result.
                     if (p.group.is_some() || p.optional && p.default.is_none())
                         && !ty.ends_with('?')
+                        && !ty.starts_with("fn(")
                     {
                         ty.push('?');
                     }
@@ -518,7 +520,8 @@ impl<'a> Analysis<'a> {
                     } else {
                         let mark = if t.optional.contains(field) { "?" } else { "" };
                         let signature = format!("{}.{field}{mark}: {ty}", t.name);
-                        let read = if mark.is_empty() || ty.ends_with('?') {
+                        let read = if mark.is_empty() || ty.ends_with('?') || ty.starts_with("fn(")
+                        {
                             ty
                         } else {
                             &nullable

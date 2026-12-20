@@ -80,7 +80,7 @@ Pass the function in any of these forms.
 | Local function | `let short = fn(s: string) => s->trim()` then `xs->map(short)` |
 | Declared function | `fn double(x: int): int => x * 2` then `xs->map(double)` or `let twice = double` |
 
-A function is a value wherever an expression is allowed. Store it in a list or map, bind it with `var`, return it, pass it to another function or print it. Its type is `function`.
+A function is a value wherever an expression is allowed. Store it in a list or map, bind it with `var`, return it, pass it to another function or print it. Its type is `function`, or a [typed signature](#typed-function-types) where one is written.
 
 ```kscript
 fn double(x: int): int => x * 2
@@ -97,12 +97,50 @@ echo {up: fn(s) => s->upper()}.up("hi")
 | Captures | A function value copies the bindings it reads when the value is created. Assigning a captured binding inside the body reports `KS_IMMUTABLE` |
 | `let f = fn…` | Still names the function. A call or callback expands it inline and reads the current bindings. Using `f` as a value copies them at that point |
 | Calling a value | `f(x)`, `make()(x)`, `table.key(x)` or a list item such as `fs[0]` followed by its arguments. Arguments are positional. A label reports `KS_LABEL`. A value whose type cannot be a function reports `KS_CALL` |
-| Checks at run time | The wrong argument count reports `KS_ARGUMENT`. An argument that does not match a declared parameter type, or calling a value that is not a function, reports `KS_TYPE`. The result has type `any` |
+| Checks at run time | The wrong argument count reports `KS_ARGUMENT`. An argument that does not match a declared parameter type, or calling a value that is not a function, reports `KS_TYPE`. The result has type `any`, unless the value has a [typed signature](#typed-function-types) |
 | Declared functions | Only functions with required positional parameters are values. Optional, default or grouped parameters report `KS_SIGNATURE`. A private export reports `KS_PRIVATE` |
 | Display and equality | `echo` prints `<function>`. JSON output and sorting reject a function with `KS_TYPE`. `==` is true for the same function with equal captures, so `f == f` and `adder(1) == adder(1)` hold |
 | Cost | Creating a value checks every captured value and counts that work against the step limit |
 
 A function that is not a value of one parameter reports `KS_ARGUMENT` as a callback. A library that calls a function value needs every host delegation that any function value in the program requires, as for block methods. The check does not follow which values reach the library, so a generic helper such as `apply(f)` fails to lock with `KS_GRANT` once the application creates any function value that uses a granted library.
+
+### Typed function types
+
+`fn(T, U): R` is the type of a function with those parameters and that result. Write it wherever a type is written. Without `: R` the result is `any`. A real provider and a fake fill the same slot, and a mismatch is found before the program runs.
+
+```kscript
+interface Issue { id: int, closed: bool }
+interface Payments { charge: fn(int): string }
+fn select(issue: Issue, keep: fn(Issue): bool): bool => keep(issue)
+fn checkout(payments: Payments): string => payments.charge(25)
+
+let issue = Issue(id: 7, closed: false)
+echo select(issue, fn(i) => not i.closed)     // true
+let fake = Payments(charge: fn(amount) => "fake {amount}")
+echo checkout(fake)                           // fake 25
+```
+
+This provider returns the wrong type, so `check` reports `KS_TYPE` at `amount`:
+
+```kscript fragment
+interface Payments { charge: fn(int): string }
+echo Payments(charge: fn(amount: int) => amount)
+```
+
+| Question | Rule |
+| --- | --- |
+| Nullable | `fn(int): string?` has a nullable result. An optional field or parameter is written `charge?: fn(int): string`. A nullable function elsewhere stays `function?` |
+| Match | The same parameter count and types. A declared result must be `R`, or `R` without its `?`. Any result fits an omitted `R` |
+| `fn` written in the slot | Parameters it leaves out or marks `any`, and a result it leaves out, come from the slot. A function held in a `let` keeps its own |
+| Calling | Arguments are checked while compiling and the call has type `R`, so null safety applies to it |
+| No declared result | `R` is checked when the call returns, as other typed boundaries are |
+| From `function` or `any` | Parameters are checked when the value enters the typed slot, the result at each call. Failure is `KS_TYPE` on both backends |
+| Sealed types | A signature may name one. A function value must declare a sealed result itself, so no dynamic value can create one |
+| Permissions | No change. A type never grants access, and the [`KS_GRANT` rule](#function-values-and-callbacks) is the same |
+| Editor | Hover, signature help and `describe` show the signature. Completion works on parameters taken from the slot and on call results |
+| Limits | 16 parameters. Not inside `list<…>` or a union, and not naming a type parameter of a generic function |
+
+Calls through `->map`, `->filter`, `->count` and `->sortBy` are not yet checked against a signature while compiling; a value that does not fit fails as `function` values do. [Tests](../tests/function_types.rs) and a [longer example](../examples/function-types.kscript).
 
 ## Hidden fields
 
@@ -669,58 +707,6 @@ An unknown field is `KS_LABEL`, an unknown `.word` is `KS_ENUM`, a wrong value i
 ## Other proposals to prototype
 
 Use records or structs with methods and composition. Resolve compatibility with existing `type`, joined types, factories and `extend` before introducing `struct` or `impl`. Evaluate static failure annotations such as `T!` separately. Test cleanup on error, return and cancellation. Keep dynamic input possible with explicit checks at typed boundaries.
-
-### Typed function types (proposed, not implemented)
-
-Lets a real provider and a fake be checked before the program runs. `interface` stays as it is. It gains no new keyword, `implements` or classes.
-
-Today every function value has the one type `function`. This passes `kscript check` and fails when run with `KS_TYPE`.
-
-```kscript fragment
-interface Payments { charge: function }
-fn checkout(p: Payments): string {
-    let id: string = p.charge(1)
-    return id
-}
-echo checkout(Payments(charge: fn(amount: int) => amount))
-```
-
-Proposed. The mistake above becomes a `check` error at `charge:`.
-
-```kscript fragment
-interface Payments { charge: fn(int): string }
-```
-
-| Question | Proposed rule |
-| --- | --- |
-| Spelling | `fn(T, U): R` wherever a type is written. Without `: R` the result is `any`. `function` stays for any function |
-| Nullable | `fn(int): string?` has a nullable result. An optional field is written `charge?: fn(int): string`. A nullable function elsewhere stays `function?` |
-| Match | The same parameter count and types. The result must be assignable to `R`. No variance in the first version |
-| Calling | Arguments are checked while compiling and the call has type `R`, so null safety applies to it |
-| Function with no declared result | `R` is checked when the call returns, as other typed boundaries are |
-| From `function` or `any` | Parameters are checked when the value crosses into the typed slot, the result at each call. Failure is `KS_TYPE` |
-| Permissions | No change. A type never grants access, and the `KS_GRANT` over-approximation stays |
-| Sealed types | A signature may name one. A fake outside the declaring module still cannot create its values |
-| Editor | Hover and signature help show the signature. Completion works on the result |
-
-**Not in this step: methods without a body in `interface`.** `fn charge(amount: int): string` alone is `KS_SYNTAX` today. Parsing it would not be enough for Go-style interfaces: a record's method is chosen from its static type, and passing one record with methods where another is expected is `KS_FIELD`, even when both declare the same methods. Plain data records with the same fields are already accepted for each other. A record of typed functions covers swapping and faking without dynamic dispatch.
-
-| Also considered | Why not first |
-| --- | --- |
-| Structural method interfaces | Needs dynamic dispatch. A larger change to the compiler and both backends |
-| Nominal `implements` | A second way to describe a shape |
-| Keep `function` only | Mistakes in a fake appear only on the path that runs it |
-
-Acceptance cases:
-
-- A matching declared function and lambda are accepted. A wrong count, parameter type or result type is rejected with the span of the value.
-- A call's result is typed, including `T?` narrowing.
-- A dynamic value with the wrong signature fails with `KS_TYPE` on both backends.
-- Granting, locking and `sealed` tests are unchanged.
-- The formatter, hover and completion handle the new spelling.
-- The production CLI size change is measured against its budget. Not estimated here.
-
-Open: whether a nullable function needs its own spelling, and whether a named alias for a long signature is worth adding later.
 
 ## Typed blocks from libraries
 

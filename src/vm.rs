@@ -554,10 +554,11 @@ impl Program {
                     ops = &self.bodies[id].ops;
                     continue;
                 }
-                Closure(body, layout, arity) => {
+                Closure(body, layout, signature) => {
                     let (value, cost) = methods.closure(
                         body,
-                        arity,
+                        signature,
+                        self.rules.get(signature).ok_or("KS_INSTRUCTION")?,
                         &locals[f.base..],
                         self.slots.get(layout).ok_or("KS_STACK")?,
                     )?;
