@@ -63,9 +63,9 @@ Prototype WASI with pure programs, a single-worker join and explicitly preopened
 
 Profile first. Prototype runtime-selected SIMD for a demonstrated hot loop with a portable scalar fallback. Test forced fallback, unsupported CPUs, unaligned input, tails, overflow and cancellation against the reference. Evaluate GPU offload only for sufficiently large pure batches through an optional provider. Include setup, copies, synchronisation, memory limits and device loss. Require end-to-end gains beyond measurement noise without correctness, size or latency regressions. Otherwise retain the scalar implementation.
 
-## 5. Server sockets and held requests
+## 5. Server sockets
 
-Steps 22–24, proposed. Nothing below is built. The HTTP adapter refuses protocol upgrades, each worker serves one connection at a time and a request has five seconds.
+Steps 22 and 23, proposed. Step 24 (held requests) is withdrawn: the relay polls instead, so the request deadline is unchanged. Nothing below is built. The HTTP adapter refuses protocol upgrades, each worker serves one connection at a time and a request has five seconds.
 
 **Shape.** The host owns the connection. No worker waits on an idle socket. Each event (`upgrade`, `open`, `message`, `close`, `timer`) runs the entry with a fresh VM and the usual budgets, as a request does today, so no new syntax or callbacks. Events for one socket run in order. Host primitives sit behind the `host` feature and a reviewed `kscript/socket` adapter. Routing lives in the library.
 
@@ -78,19 +78,17 @@ Steps 22–24, proposed. Nothing below is built. The HTTP adapter refuses protoc
 | 22 · Limits | App sets the maximum message size (1009), 1 MiB ceiling | Bounded socket count, send queue and slow-reader timeout |
 | 23 · Timers | Per socket: one-shot and repeating, replace or cancel. Idle timer reset by messages | Repeating covers app-level pings |
 | 23 · Test client | `testing` builds: connect with any headers, send, expect message or close code, advance a fake clock | Drives the real host limits and timers |
-| 24 · Held requests | A handler parks a request with a name and a deadline up to 30 s. A wake by name or the deadline runs one more event that replies | Bounded count. A lost client frees it. Other requests keep their five seconds |
 
 **Accept.**
 
 - 22: bad headers get 401 and no upgrade. A second claim on a name is refused and the first keeps working. An HTTP request closes a named socket and all sockets under a label. 48 KiB arrives intact. Over the app limit closes 1009. VM and standalone agree.
 - 23: idle and one-shot timers fire under the fake clock. A cancelled timer does not.
-- 24: with one worker, a 25 s hold and a second request both complete.
 
 **Measure before release:** round trip and throughput with 32 KiB messages (a fresh VM per message), memory per idle socket, and production CLI bytes. A production build without sockets must stay within `cli_bytes`.
 
 **Not planned:** a WebSocket client, sharing sockets between processes.
 
-Security rules are in [security](../docs/security.md#planned-server-sockets). Steps 22 and 24 each need an independent review.
+Security rules are in [security](../docs/security.md#planned-server-sockets). Step 22 needs an independent review.
 
 ## 6. Bytes and binary messages
 

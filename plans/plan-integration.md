@@ -46,5 +46,5 @@ Step 25, proposed. A synthetic relay in kscript-libraries, run on a released CLI
 | Unpaired 30 s, idle 5 min, frame over 48 KiB | 4408, close, 1009 |
 | Remove a machine over HTTP | Its control, stream and pending sockets close. Next upgrade gets 401 |
 | 9th pending or 17th open stream, 11th join in the window | Refused (10 allowed) |
-| Key check with nothing to report | 204 within 25 s, other requests served meanwhile |
+| Key check with nothing to report | 204 at once. The machine polls again after 2 s |
 | Add machine with old `auth_time`, another `sub` or a reused step-up | Refused |

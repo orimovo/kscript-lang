@@ -367,15 +367,15 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 ## Planned server sockets
 
-Not built. The [plan](../plans/plan-runtime.md#5-server-sockets-and-held-requests) owns the shape. These rules apply when it is.
+Not built. The [plan](../plans/plan-runtime.md#5-server-sockets) owns the shape. These rules apply when it is.
 
 | Boundary | Rule |
 | --- | --- |
 | Grant | The same `listen` delegation and listener grant as HTTP. No outbound socket |
 | Upgrade | The handler accepts explicitly. A fault, timeout or plain reply means no upgrade |
-| Browser origin | A request with `Origin` is refused unless the app lists it |
+| Browser origin | A request with `Origin` is refused unless the app lists it (confirmed by the relay owner, 20 December) |
 | Reach | Send and close need a handle or an exclusive name. No broadcast |
-| Limits | Message size, socket count, send queue, timers and held requests are bounded. Fragments count towards one message |
+| Limits | Message size, socket count, send queue and timers are bounded. Fragments count towards one message |
 | Revocation | Authority is checked at upgrade only, so the app closes sockets when it revokes a credential |
 
 ## Signing in with OpenID Connect

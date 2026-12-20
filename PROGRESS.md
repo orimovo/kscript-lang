@@ -1,6 +1,6 @@
 # KScript implementation progress
 
-**20 December · relay needs added to the plan (design only).** [Steps 20–25](plans/plan-index.md#reviewable-changes-in-dependency-order) cover server sockets, socket tests, long-poll, Ed25519 and step-up sign-in for the runner-warden-cloud relay, and step 26 adds `bytes` and binary messages afterwards. HMAC, SHA-256, random tokens and throttling already exist. No behaviour changed. Open: whether long-poll needs step 24, the per-message cost of a fresh VM and the production size budget. Check: `KSCRIPT_LIBRARIES=/nonexistent python3 -B tools/check.py`.
+**20 December · relay needs added to the plan (design only).** [Steps 20–23 and 25](plans/plan-index.md#reviewable-changes-in-dependency-order) cover server sockets, socket tests, Ed25519 and step-up sign-in for the runner-warden-cloud relay, and step 26 adds `bytes` and binary messages afterwards. HMAC, SHA-256, random tokens and throttling already exist. No behaviour changed. Step 24 (long-poll) is withdrawn: the relay polls every 2 s. Refusing unlisted `Origin` upgrades is confirmed. Open: the per-message cost of a fresh VM and the production size budget. Check: `KSCRIPT_LIBRARIES=/nonexistent python3 -B tools/check.py`.
 
 **20 December · release workflow starts again (CI, fix).** `Cut release` ended in `startup_failure` with no jobs: `ci-ok` asks for `actions: read`, and `release.yml`'s `candidate_ci` call granted only `contents: read`. The call now grants both. Check: `python3 -B -m unittest discover -s tools -p test_publish_release.py`.
 
