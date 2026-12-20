@@ -34,7 +34,6 @@ mod help;
 #[cfg(feature = "docs")]
 mod highlight;
 mod host;
-mod migrate;
 #[cfg(feature = "fast-build")]
 mod image;
 #[cfg(feature = "fast-build")]
@@ -43,6 +42,7 @@ mod image_codec;
 mod lsp;
 #[cfg(feature = "host")]
 mod make;
+mod migrate;
 mod modules;
 mod naming;
 mod native;

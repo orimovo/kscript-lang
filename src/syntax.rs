@@ -1434,7 +1434,10 @@ impl<'a> Parser<'a> {
             }
             let token = self.peek();
             if self.text() == "requires"
-                && self.tokens.get(self.at + 1).is_some_and(|n| n.word() && !n.newline)
+                && self
+                    .tokens
+                    .get(self.at + 1)
+                    .is_some_and(|n| n.word() && !n.newline)
                 && self.ahead(2) == ":"
             {
                 self.bump();
