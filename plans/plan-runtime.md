@@ -63,4 +63,46 @@ Prototype WASI with pure programs, a single-worker join and explicitly preopened
 
 Profile first. Prototype runtime-selected SIMD for a demonstrated hot loop with a portable scalar fallback. Test forced fallback, unsupported CPUs, unaligned input, tails, overflow and cancellation against the reference. Evaluate GPU offload only for sufficiently large pure batches through an optional provider. Include setup, copies, synchronisation, memory limits and device loss. Require end-to-end gains beyond measurement noise without correctness, size or latency regressions. Otherwise retain the scalar implementation.
 
+## 5. Server sockets
+
+Steps 22 and 23, proposed. Step 24 (held requests) is withdrawn: the relay polls instead, so the request deadline is unchanged. Nothing below is built. The HTTP adapter refuses protocol upgrades, each worker serves one connection at a time and a request has five seconds.
+
+**Shape.** The host owns the connection. No worker waits on an idle socket. Each event (`upgrade`, `open`, `message`, `close`, `timer`) runs the entry with a fresh VM and the usual budgets, as a request does today, so no new syntax or callbacks. Events for one socket run in order. Host primitives sit behind the `host` feature and a reviewed `kscript/socket` adapter. Routing lives in the library.
+
+| Step | Adds | Rules |
+| --- | --- | --- |
+| 22 · Routes | Path parameters, request headers at `upgrade`, any HTTP status (401) instead of upgrading | Text frames only. Binary closes 1003, bad UTF-8 1007 |
+| 22 · Send and close | By handle. Close code 1000, 1008, 1009 or 4000–4999 | No rooms, broadcast or multi-socket send |
+| 22 · Names | A socket may claim one exclusive name, atomically (refuse or replace). Any handler, HTTP included, sends to or closes it | At most one socket per name |
+| 22 · Labels | A socket may carry close-only labels. `closeAll(label, code)` | A label can never be sent to |
+| 22 · Limits | App sets the maximum message size (1009), 1 MiB ceiling | Bounded socket count, send queue and slow-reader timeout |
+| 23 · Timers | Per socket: one-shot and repeating, replace or cancel. Idle timer reset by messages | Repeating covers app-level pings |
+| 23 · Test client | `testing` builds: connect with any headers, send, expect message or close code, advance a fake clock | Drives the real host limits and timers |
+
+**Accept.**
+
+- 22: bad headers get 401 and no upgrade. A second claim on a name is refused and the first keeps working. An HTTP request closes a named socket and all sockets under a label. 48 KiB arrives intact. Over the app limit closes 1009. VM and standalone agree.
+- 23: idle and one-shot timers fire under the fake clock. A cancelled timer does not.
+
+**Measure before release:** round trip and throughput with 32 KiB messages (a fresh VM per message), memory per idle socket, and production CLI bytes. A production build without sockets must stay within `cli_bytes`.
+
+**Not planned:** a WebSocket client, sharing sockets between processes.
+
+Security rules are in [security](../docs/security.md#planned-server-sockets). Step 22 needs an independent review.
+
+## 6. Bytes and binary messages
+
+Step 26, proposed, after steps 22 and 23. It removes the base64 overhead of about 33% on relayed SSH bytes. The relay starts on text frames and does not wait for this.
+
+| Part | Rules |
+| --- | --- |
+| Type | Core `bytes`: immutable, bounded, every value 0–255. `length`, slice, join, equality and explicit conversion to and from text and base64. No implicit string conversion. Text decoding fails on bad UTF-8 |
+| Sockets | A route opts in to binary. `message` carries `bytes` or `string`, `send` takes either. Without opting in, binary still closes 1003 |
+| Limits | The step 22 message size and send queue count raw bytes |
+| Boundaries | JSON, views, logs and provider calls refuse `bytes` until converted |
+
+**Accept:** 32 KiB holding all 256 byte values arrives unchanged on VM and standalone, through the step 23 test client. A route that did not opt in closes 1003. Over the limit closes 1009. `bytes` used as `string` fails checking.
+
+**Before release:** compare throughput with the base64 path and keep production CLI bytes within `cli_bytes`. Switching the relay to binary changes its wire contract, which its owners decide.
+
 For each implementation stage run `python3 -B tools/check.py`, the [Rust checks](../docs/status.md) and applicable [CI budgets](../docs/ci-cd.md). Record executed targets, gaps and rollback evidence in PROGRESS.md. Publish library changes through the catalogue compatibility workflow.
