@@ -876,3 +876,113 @@ fn migrate_requires_the_dry_run_flag() {
     let script = Script::new("struct A { n: int }");
     assert_eq!(script.invoke("migrate", &[], 2)["code"], "KS_USAGE");
 }
+
+const STORE: &str = "interface Store {\n    fn read(key: string): string\n    fn write(key: string, value: string): bool\n}\nstruct Real {\n    prefix: string\n    fn read(key: string): string => \"{this.prefix}{key}\"\n    fn write(key: string, value: string): bool => true\n}\nstruct Fake {\n    log: list<string>\n    fn read(key: string): string => \"fake {key}\"\n    fn write(key: string, value: string): bool => false\n    fn extra(): int => 1\n}\nfn use(store: Store): string => \"{store->read(\"a\")} {store->write(key: \"k\", value: \"v\")}\"\n";
+
+#[test]
+fn a_real_and_a_fake_struct_satisfy_one_contract() {
+    parity(
+        &format!(
+            "{STORE}let held: Store = Fake(log: [])\nfn make(): Store => Real(prefix: \"m:\")\nstruct App {{ store: Store }}\necho use(Real(prefix: \"r:\"))\necho use(Fake(log: []))\necho held->read(\"z\")\necho make()->read(\"1\")\nlet app = App(store: Fake(log: []))\necho app.store->read(\"q\")\nvar swap: Store = Real(prefix: \"s:\")\nswap = Fake(log: [])\necho swap->read(\"x\")"
+        ),
+        "r:a true\nfake a false\nfake z\nm:1\nfake q\nfake x",
+    );
+}
+
+#[test]
+fn a_contract_matches_methods_composed_from_another_struct() {
+    parity(
+        "interface Labelled { fn label(): string }\nstruct Label {\n    requires title: string\n    fn label(): string => this.title\n}\nstruct Ticket with [Label] { title: string }\nfn caption(item: Labelled): string => item->label()\necho caption(Ticket(title: \"Broken link\"))",
+        "Broken link",
+    );
+}
+
+#[test]
+fn a_contract_imported_from_another_module_binds_the_same_way() {
+    let script = Script::new(
+        "import \"./ports.kscript\" as ports\nstruct Mine { fn read(key: string): string => \"mine {key}\" }\nfn go(reader: ports.Reader): string => reader->read(\"k\")\necho go(Mine())\n",
+    );
+    script.write(
+        "ports.kscript",
+        "export interface Reader { fn read(key: string): string }\n",
+    );
+    assert_eq!(script.invoke("run", &[], 0)["output"], "mine k");
+}
+
+#[test]
+fn an_incompatible_method_fails_at_the_use_with_the_contract_line() {
+    let wrong = |method: &str| {
+        let error = fails(
+            &format!(
+                "{STORE}struct Bad {{\n    {method}\n    fn write(key: string, value: string): bool => true\n}}\necho use(Bad())"
+            ),
+            "KS_CONTRACT",
+        );
+        assert_eq!(error["requirement"], "read", "{error}");
+        assert!(error["related"]["start"].is_u64(), "{error}");
+        assert!(error["relatedFile"].is_string(), "{error}");
+        assert!(error["start"].as_u64() > error["related"]["start"].as_u64());
+    };
+    wrong("fn read(key: int): string => \"x\"");
+    wrong("fn read(key: string): int => 1");
+    wrong("fn read(name: string): string => \"x\"");
+    wrong("fn read(key: string, more: int): string => \"x\"");
+    wrong("fn read(key?: string): string => \"x\"");
+    let missing = fails(
+        &format!(
+            "{STORE}struct Bad {{ fn read(key: string): string => \"x\" }}\nlet held: Store = Bad()"
+        ),
+        "KS_CONTRACT",
+    );
+    assert_eq!(missing["requirement"], "write", "{missing}");
+}
+
+#[test]
+fn a_contract_exposes_only_its_methods_and_cannot_be_forged() {
+    fails(
+        &format!("{STORE}let held: Store = Fake(log: [])\necho held->extra()"),
+        "KS_METHOD",
+    );
+    fails(
+        &format!("{STORE}let held: Store = Fake(log: [])\necho held->toJson()"),
+        "KS_METHOD",
+    );
+    fails(
+        &format!("{STORE}let held: Store = Fake(log: [])\necho held.log"),
+        "KS_FIELD",
+    );
+    fails(&format!("{STORE}echo Store()"), "KS_CALL");
+    fails(
+        &format!("{STORE}echo use({{read: fn(key) => \"x\", write: fn(key, value) => true}})"),
+        "KS_FIELD",
+    );
+    fails(
+        &format!("{STORE}fn raw(): any => 1\necho use(raw())"),
+        "KS_TYPE",
+    );
+    fails(&format!("{STORE}echo use(null)"), "KS_NULLABLE");
+    fails(
+        &format!("{STORE}let xs: list<Store> = [Real(prefix: \"a\")]"),
+        "KS_CONTRACT",
+    );
+}
+
+#[test]
+fn a_contract_holds_signatures_only() {
+    fails("interface A { fn f(): int\n name: string }", "KS_SYNTAX");
+    fails(
+        "interface A { fn f(): int\n fn g(): int => 1 }",
+        "KS_SYNTAX",
+    );
+    fails("struct A { fn f(): int }", "KS_SYNTAX");
+    fails("interface A { fn f(x?: int): int }", "KS_SYNTAX");
+    fails("interface A { fn f(x: Missing): int }", "KS_TYPE");
+}
+
+#[test]
+fn migrate_leaves_a_contract_spelled_interface() {
+    let script = Script::new(&format!("{STORE}echo 1"));
+    let report = script.invoke("migrate", &["--dry-run"], 0);
+    assert_eq!(report["edits"], 0, "{report}");
+    assert_eq!(report["blocked"].as_array().unwrap().len(), 0, "{report}");
+}

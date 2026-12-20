@@ -138,7 +138,7 @@ echo Payments(charge: fn(amount: int) => amount)
 | Sealed types | A signature may name one. A function value must declare a sealed result itself, so no dynamic value can create one |
 | Permissions | No change. A type never grants access, and the [`KS_GRANT` rule](#function-values-and-callbacks) is the same |
 | Editor | Hover, signature help and `describe` show the signature. Completion works on parameters taken from the slot and on call results |
-| Limits | 16 parameters. Not inside `list<…>` or a union, and not naming a type parameter of a generic function |
+| Limits | 16 parameters. Not inside `list<…>` or a union. A generic function may name its type parameter ([callback bounds](#lists-and-generic-functions)) |
 
 Calls through `->map`, `->filter`, `->count` and `->sortBy` are not yet checked against a signature while compiling; a value that does not fit fails as `function` values do. [Tests](../tests/function_types.rs) and a [longer example](../examples/function-types.kscript).
 
@@ -427,6 +427,8 @@ fn title<T: Named>(item: T): string => item.name
 
 The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
+A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. Not built: generic records such as `struct Page<T>` and type arguments written as `Page<Issue>`. Check: `cargo test --locked --test generics callback`.
+
 ### Test assertions
 
 Use `assert(condition)` only in a file ending in `.test.kscript`. A false condition stops that case with `KS_ASSERT`. The [runner](guide.md#add-a-test) continues with the other cases. A production file cannot import a test module or call the built-in, even inside an unused function or an unreachable branch. The compiler and language server report `KS_TEST_ONLY` at the call. A test importing a library does not change the library's status.
@@ -605,6 +607,39 @@ An exported record with methods or defaults also exports its constructor. A plai
 ### `struct`, the second spelling
 
 `struct` declares exactly what `interface` declares today, with the same fields, defaults, methods, `with` list and rules, and both can sit in one module graph. A value of one is accepted where the other is named, so packages migrate leaf first without a flag day. `interface` stays valid; the plan retires it only after the catalogue moves. `kscript migrate FILE --dry-run` prints the edits (keyword spans, each file's SHA-256) and lists declarations that need manual review: a record with no members of its own, only a `with` list. Dependencies appear under `prerequisites` and are never edited. Running it again on migrated source finds no edit. Nothing is written yet, and `--apply` is not built. Check: `cargo test --locked --test records migrate`.
+
+### Behaviour contracts
+
+`interface` with only bodyless methods is a contract. A struct meets it by having the same methods, so a real store and a fake meet one contract with no declaration naming it.
+
+```kscript
+interface Store {
+    fn read(key: string): string
+}
+struct Real {
+    prefix: string
+    fn read(key: string): string => "{this.prefix}{key}"
+}
+struct Fake {
+    fn read(key: string): string => "fake {key}"
+}
+fn show(store: Store): string => store->read("a")
+echo show(Real(prefix: "real:"))
+echo show(Fake())
+```
+
+| Rule | Detail |
+| --- | --- |
+| Declaring | Only `fn name(a: T): R` lines, no bodies, fields, defaults, `with` or `requires`. A contract has no constructor. `struct` with a bodyless method is `KS_SYNTAX`. `kscript migrate` leaves it as `interface` |
+| Meeting | Where a struct value reaches a slot typed as the contract (argument, `let`, field, result, assignment): every contract method must be visible on the struct, composed ones included, with the same parameter names in order, the same parameter types, all required, and an assignable result (`R`, or `R?` in the contract). Anything else is `KS_CONTRACT` at the use, with `related` pointing at the contract line and `requirement` naming the method |
+| Held value | A dispatch table of function values that call the struct's own methods, the same checked calls as a direct call. The table has only the contract's methods: `->other()` is `KS_METHOD`, there is no field access and no `toJson`. The struct is not exposed or serialized |
+| Not accepted | A map, `any`, `null` for a non-null slot, or a nullable struct (`KS_TYPE`, `KS_FIELD` or `KS_NULLABLE`). A list of a contract is `KS_CONTRACT` for now |
+| Bounds | `fn name<T: Contract>(item: T)` binds the same way. A result of `T` is the contract |
+| Imports | A contract and a struct may come from different modules. Methods follow the visibility they have to a direct call |
+| Grants | Dispatch adds no rights. The table is made in the calling module, and a library that calls it needs the [function value delegations](#function-values-and-callbacks) |
+| Editor | `item->` offers only the contract's methods |
+
+Check: `cargo test --locked --test records contract`, `--test generics bound`, `--test completion contract` and `--features host --test app_file_grants contract`. Not built: optional or defaulted contract parameters, a contract inside `list<…>`, a contract composed with `with`.
 
 ### Composition with `with [A, B]`
 

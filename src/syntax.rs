@@ -101,6 +101,9 @@ pub struct Refinement {
     /// `requires name: T` members: receiver fields a composing type must
     /// have. They add no storage. `(name, type, start, end)`.
     pub requires: Vec<(String, String, usize, usize)>,
+    /// Bodyless method signatures of a behaviour contract. The record has no
+    /// fields, constructor or storage of its own.
+    pub contract: Vec<ContractMethod>,
     /// `pattern: "…"` with the literal's span.
     pub pattern: Option<(String, usize, usize)>,
     pub choices: Vec<Expr>,
@@ -108,6 +111,17 @@ pub struct Refinement {
     pub spans: Vec<(usize, usize)>,
     /// `hidden: true`: every value of this type is covered.
     pub hidden: bool,
+}
+
+/// One `fn name(a: T): R` line of a behaviour contract.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContractMethod {
+    pub name: String,
+    /// Parameter names and written types, in order.
+    pub params: Vec<(String, String)>,
+    pub result: Option<String>,
+    pub start: usize,
+    pub end: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +136,8 @@ pub struct Builder {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Generic {
     pub vars: Vec<String>,
+    /// The written bound of each variable, in the order of `vars`.
+    pub bounds: Vec<Option<String>>,
     pub params: Vec<String>,
     pub result: Option<String>,
 }
@@ -211,6 +227,10 @@ pub(crate) fn signature_types(ty: &str) -> Option<(Vec<&str>, &str)> {
 
 /// The descriptor a typed `field` hook receives for each block field.
 pub const FIELD_TYPE: &str = "FieldType";
+
+/// The member that marks a behaviour contract's dispatch table. No source
+/// name can spell it, so only the compiler builds a value of a contract.
+pub const CONTRACT: &str = "#contract";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
@@ -1071,6 +1091,10 @@ struct Parser<'a> {
     listed: Vec<(String, usize, usize)>,
     // Records whose constructor stays private when the record is listed.
     plain_records: Vec<String>,
+    // A record body may write a method without a body, and the last
+    // function parsed had none.
+    bodyless_ok: bool,
+    bodyless: bool,
     // Every record declaration parsed, for `kscript migrate`.
     sites: Vec<RecordSite>,
     // Token index just past the braced body of the latest statement or
@@ -1115,6 +1139,8 @@ impl<'a> Parser<'a> {
             implicit: false,
             listed: Vec::new(),
             plain_records: Vec::new(),
+            bodyless_ok: false,
+            bodyless: false,
             sites: Vec::new(),
             braced: usize::MAX,
         })
@@ -1427,6 +1453,7 @@ impl<'a> Parser<'a> {
         let mut seen: Vec<String> = vec![];
         let mut defaults = false;
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
+        let mut contract: Vec<ContractMethod> = vec![];
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             if self.attributes()? {
@@ -1451,11 +1478,49 @@ impl<'a> Parser<'a> {
                 let ty = self.ty()?;
                 requires.push((key, ty, token.start, self.end()));
             } else if self.text() == "fn" {
-                let mut method = self.function()?;
+                self.bodyless_ok = keyword_site.0 == "interface";
+                self.bodyless = false;
+                let method = self.function();
+                self.bodyless_ok = false;
+                let mut method = method?;
                 if seen.contains(&method.name) {
                     return Err(token.error("Duplicate declaration member"));
                 }
                 seen.push(method.name.clone());
+                if std::mem::take(&mut self.bodyless) {
+                    if method.generic.is_some()
+                        || method
+                            .params
+                            .iter()
+                            .any(|p| p.optional || p.default.is_some() || p.group.is_some())
+                    {
+                        return Err(token.error(
+                            "A contract method takes required typed parameters and no type parameters",
+                        ));
+                    }
+                    contract.push(ContractMethod {
+                        name: method.name.clone(),
+                        params: method
+                            .params
+                            .iter()
+                            .map(|p| (p.name.clone(), p.ty.clone()))
+                            .collect(),
+                        result: method.result.clone(),
+                        start: token.start,
+                        end: self.end(),
+                    });
+                    if fields.len() + contract.len() > 256 || name.len() > 128 {
+                        return Err(token.error("Record exceeds member or name limit"));
+                    }
+                    if !self.take(",")
+                        && !self.take(";")
+                        && !self.peek().newline
+                        && self.text() != "}"
+                    {
+                        return Err(self.peek().error("Expected member separator"));
+                    }
+                    continue;
+                }
                 method.name = format!("#{name}.{}", method.name);
                 if let Some(g) = method.generic.as_mut() {
                     g.params.insert(0, name.clone());
@@ -1518,14 +1583,49 @@ impl<'a> Parser<'a> {
                 return Err(self.peek().error("Expected member separator"));
             }
         }
-        if fields.is_empty() && methods.is_empty() && with.is_empty() && requires.is_empty() {
+        if fields.is_empty()
+            && methods.is_empty()
+            && with.is_empty()
+            && requires.is_empty()
+            && contract.is_empty()
+        {
             return Err(self.peek().error("Expected at least one member"));
+        }
+        if !contract.is_empty() {
+            // A behaviour contract is only method signatures: it stores
+            // nothing and cannot be built, composed or given behaviour.
+            if !(fields.is_empty() && methods.is_empty() && with.is_empty() && requires.is_empty())
+            {
+                return Err(keyword.error(
+                    "A contract holds only method signatures. Declare data and bodies on a struct",
+                ));
+            }
+            for sig in &contract {
+                let types: Vec<&str> = sig.params.iter().map(|(_, t)| t.as_str()).collect();
+                fields.push((
+                    sig.name.clone(),
+                    format!(
+                        "fn({}){}",
+                        types.join(", "),
+                        sig.result
+                            .as_ref()
+                            .map_or(String::new(), |r| format!(": {r}"))
+                    ),
+                ));
+            }
+            fields.push((CONTRACT.into(), "string".into()));
         }
         self.tokens[self.at].block = true;
         self.need("}")?;
         let end = self.end();
         self.sites.push(RecordSite {
-            keyword: keyword_site.0,
+            // `interface` is the final spelling of a contract, so it never
+            // migrates.
+            keyword: if contract.is_empty() {
+                keyword_site.0
+            } else {
+                "contract".into()
+            },
             start: keyword_site.1,
             end: keyword_site.2,
             name: name.clone(),
@@ -1572,6 +1672,7 @@ impl<'a> Parser<'a> {
                 fold: 0,
                 with,
                 requires: requires.clone(),
+                contract: contract.clone(),
                 pattern: None,
                 choices: vec![],
                 hidden: false,
@@ -1591,7 +1692,7 @@ impl<'a> Parser<'a> {
         };
         // A record that requires fields has no constructor: it cannot be
         // built before a composing type supplies them.
-        if requires.is_empty() {
+        if requires.is_empty() && contract.is_empty() {
             let body = vec![Stmt {
                 start,
                 end,
@@ -2159,6 +2260,7 @@ impl<'a> Parser<'a> {
                 fold: 0,
                 with: vec![],
                 requires: vec![],
+                contract: vec![],
                 pattern: None,
                 choices: vec![],
                 hidden: false,
@@ -2269,6 +2371,7 @@ impl<'a> Parser<'a> {
             fold,
             with: vec![],
             requires: vec![],
+            contract: vec![],
             pattern,
             choices: choices.unwrap_or_default(),
             hidden,
@@ -2820,25 +2923,6 @@ impl<'a> Parser<'a> {
         } else {
             self.result_type()?
         };
-        // Signature types are resolved per module, not per call, so a type
-        // variable inside one has nothing to stand for yet.
-        let inside = |ty: &str| {
-            ty.find("fn(").is_some_and(|at| {
-                ty[at..]
-                    .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-                    .any(|word| vars.iter().any(|(v, _)| v == word))
-            })
-        };
-        if params
-            .iter()
-            .map(|p| &p.ty)
-            .chain(&result)
-            .any(|ty| inside(ty))
-        {
-            return Err(self
-                .peek()
-                .error("A function type cannot name a type parameter yet"));
-        }
         let generic = (!vars.is_empty()).then(|| {
             // The body and the callee's casts see each variable as its bound,
             // or `any`. Call sites read the original spellings to infer.
@@ -2848,6 +2932,7 @@ impl<'a> Parser<'a> {
                 .collect();
             let original = Generic {
                 vars: vars.iter().map(|(v, _)| v.clone()).collect(),
+                bounds: vars.iter().map(|(_, b)| b.clone()).collect(),
                 params: params.iter().map(|p: &Param| p.ty.clone()).collect(),
                 result: result.clone(),
             };
@@ -2883,12 +2968,15 @@ impl<'a> Parser<'a> {
             } else {
                 self.returned_expression()?
             }
+        } else if std::mem::take(&mut self.bodyless_ok) && !lambda && self.text() != "{" {
+            self.bodyless = true;
+            vec![]
         } else {
             let body = self.block()?;
             self.braced = self.at;
             body
         };
-        let body = if matches!(self.text(), "catch" | "finally") {
+        let body = if matches!(self.text(), "catch" | "finally") && !self.bodyless {
             let start = body.first().map_or(self.end(), |s| s.start);
             vec![Stmt {
                 start,
@@ -4196,6 +4284,7 @@ mod tests {
                 fold: 0,
                 with: vec![],
                 requires: vec![],
+                contract: vec![],
                 pattern: None,
                 choices: vec![],
                 hidden: false,

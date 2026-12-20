@@ -1514,6 +1514,12 @@ pub(crate) fn complete_with(
             _ => completion_site(&tree, start, Some((receiver, op)), graph.as_deref()),
         };
         match target {
+            // A behaviour contract exposes only its own methods.
+            Some(Site::Kind(_, Some(rule))) if *op == "->" && !rule.contract.is_empty() => {
+                for sig in &rule.contract {
+                    offer(&sig.name, parens)
+                }
+            }
             Some(Site::Kind(kind, rule)) if *op == "->" => {
                 let methods = graph
                     .as_deref()
