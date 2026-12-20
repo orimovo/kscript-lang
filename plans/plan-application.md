@@ -112,3 +112,24 @@ job NotifyClosed(queues: [Notices]) {
 Extend `src/starters.rs`, `src/web_starter.rs` and `src/make/` after the example stabilises. Use the existing package command host for migration, queue and test commands. A proposed `kscript make app tracker --issues` should produce the minimal tree, show required grants, refuse overwrites and print the next local checks. Add a dry-run listing and deterministic output tests. Never contact a database or enable deployment during generation.
 
 Migrate a hand-written GET first. Introduce the store adapter around the current queries, then switch POST and event delivery under the same policy. Change one route at a time. Preserve existing URLs, cookies, field names and database keys. Remove legacy handlers only after the [rollback rehearsal](plan-release.md).
+
+## Relay crypto and step-up sign-in
+
+Steps 20 and 21, proposed. Both live in kscript-libraries (provider and package). The compiler gains no crypto.
+
+| Step | Adds | Accept |
+| --- | --- | --- |
+| 20 | `kscript/crypto`: `verifyEd25519(publicKey, message, signature)`, `signEd25519`, `ed25519KeyPair`. Public key as `ssh-ed25519 …` text or 32 bytes in base64. Signature in standard base64. The message is UTF-8 text | RFC 8032 vectors with text messages pass. A changed message, key or signature is false. Malformed or other key types are refused without echoing input |
+| 21 | `kscript/oidc`: `begin` takes `prompt: "login"` and `maxAge`. The provider stores them, requires `auth_time` when `maxAge` was sent, and returns it from `finish` | Missing, malformed or old `auth_time` fails. `sub` is still `Account.subject` |
+
+Signing is for apps and test fixtures. The relay only verifies. The app still checks that `sub` is the signed-in user and that `auth_time` is at or after its own step-up start.
+
+Already available, so do not rebuild:
+
+| Need | Use |
+| --- | --- |
+| SHA-256, HMAC, constant-time MAC check | `kscript/crypto` `sha256`, `hmacSha256`, `verifyHmacSha256` |
+| Random ids and nonces (256-bit) | `kscript/crypto` `randomToken`, `randomUrlToken` |
+| base64url of text | Built-in `toBase64Url`. Relayed standard base64 frames pass through undecoded |
+| Route throttle | `shared.take` with the `middleware.throttle` guard |
+| First writer wins | `shared.add` |

@@ -32,3 +32,19 @@ Build this test in stages. The existing `examples/issues/` demonstrates team iso
 4. **Before making the syntax the default.** Confirm typed component output can be passed to the web adapter, that sealed HTML survives a layout call and that existing projects can still run against their old lock. A failed library prerequisite keeps that path experimental. The form-only example must remain usable independently.
 
 The compiler and package changes, browser suite, outbox and benchmark harness above are planned work. A passing Markdown check establishes none of those application properties.
+
+## Relay fixture
+
+Step 25, proposed. A synthetic relay in kscript-libraries, run on a released CLI and catalogue tag with the step 23 test client. Contract source: runner-warden `docs/relay.md`.
+
+| Case | Expect |
+| --- | --- |
+| Upgrade without a valid bearer and Ed25519 signature | 401, no upgrade |
+| Second socket on a stream side | 4409, the first keeps working |
+| Another owner's token on a stream id | Refused |
+| Frame before pairing | Refused |
+| Unpaired 30 s, idle 5 min, frame over 48 KiB | 4408, close, 1009 |
+| Remove a machine over HTTP | Its control, stream and pending sockets close. Next upgrade gets 401 |
+| 9th pending or 17th open stream, 11th join in the window | Refused (10 allowed) |
+| Key check with nothing to report | 204 at once. The machine polls again after 2 s |
+| Add machine with old `auth_time`, another `sub` or a reused step-up | Refused |
