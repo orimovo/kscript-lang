@@ -365,6 +365,8 @@ pub(crate) struct Callback {
     scope: Rc<Cell<usize>>,
     pub body: usize,
     arity: usize,
+    // The rule of the parameters and result it was declared with.
+    signature: usize,
     captures: Vec<(usize, Val)>,
 }
 impl Drop for Callback {
@@ -375,6 +377,24 @@ impl Drop for Callback {
 impl Callback {
     pub(crate) fn holds_hidden(&self, depth: usize) -> bool {
         self.captures.iter().any(|(_, v)| v.hidden_within(depth))
+    }
+
+    // Whether it may enter a slot typed `expected`: the same parameters. The
+    // result is checked at each call, except a sealed one, which only the
+    // function's own declaration proves.
+    pub fn accepts(
+        &self,
+        expected: &crate::refinement::Rule,
+        rules: &[crate::refinement::Rule],
+    ) -> bool {
+        let Some(own) = rules.get(self.signature) else {
+            return false;
+        };
+        let result = crate::refinement::RESULT;
+        own.fields.len() == expected.fields.len()
+            && own.fields.iter().all(|(key, kind)| {
+                (key == result && !expected.one_of) || expected.fields.get(key) == Some(kind)
+            })
     }
 
     // Same execution, body and captured values. Capture nesting is bounded.
@@ -404,7 +424,7 @@ impl MethodScope {
         let Val::Map(map) = receiver else {
             return Err("KS_TYPE".into());
         };
-        let (callback, cost) = self.capture(body, 0, locals, layout)?;
+        let (callback, cost) = self.capture(body, 0, 0, locals, layout)?;
         Rc::make_mut(map.metadata.0.get_or_insert_with(Rc::default)).insert(id, Rc::new(callback));
         Ok(cost)
     }
@@ -415,6 +435,7 @@ impl MethodScope {
         &self,
         body: usize,
         arity: usize,
+        signature: usize,
         locals: &[Val],
         layout: &[usize],
     ) -> Result<(Callback, usize), String> {
@@ -434,6 +455,7 @@ impl MethodScope {
             scope: self.0.clone(),
             body,
             arity,
+            signature,
             captures,
         };
         Ok((callback, 65_536 - remaining))
@@ -443,11 +465,13 @@ impl MethodScope {
     pub fn closure(
         &self,
         body: usize,
-        arity: usize,
+        signature: usize,
+        rule: &crate::refinement::Rule,
         locals: &[Val],
         layout: &[usize],
     ) -> Result<(Val, usize), String> {
-        let (callback, cost) = self.capture(body, arity, locals, layout)?;
+        let arity = rule.fields.len().checked_sub(1).ok_or("KS_INSTRUCTION")?;
+        let (callback, cost) = self.capture(body, arity, signature, locals, layout)?;
         Ok((
             Val::Function(crate::values::FunctionValue(Rc::new(callback))),
             cost,

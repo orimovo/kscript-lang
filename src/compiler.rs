@@ -318,6 +318,10 @@ struct Context<'a> {
     deferred: Vec<DeferredBody>,
     closures: Vec<closures::Compiled>,
     strings: HashMap<std::rc::Rc<str>, usize>,
+    /// The rule of each written `fn(..)` type, by module and spelling.
+    signatures: HashMap<(usize, String), usize>,
+    /// Each signature rule by its kinds, so equal ones share an ID.
+    signature_ids: HashMap<BTreeMap<String, String>, usize>,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -395,6 +399,26 @@ fn compose(
     }
     Ok(())
 }
+
+// Signature rules have no source declaration. This stands in wherever a
+// rule ID is looked up as one.
+static SIGNATURE: Refinement = Refinement {
+    export: false,
+    sealed: false,
+    members: Vec::new(),
+    optional: Vec::new(),
+    name: String::new(),
+    base: String::new(),
+    min: None,
+    max: None,
+    one_of: false,
+    fold: 0,
+    with: Vec::new(),
+    pattern: None,
+    choices: Vec::new(),
+    spans: Vec::new(),
+    hidden: false,
+};
 
 fn sealed_error(at: Span) -> Value {
     err(
@@ -564,6 +588,8 @@ impl<'a> Context<'a> {
             constant_values: vec![],
             program: Program::default(),
             strings: HashMap::new(),
+            signatures: HashMap::new(),
+            signature_ids: HashMap::new(),
             deferred: vec![],
             closures: vec![],
         };
@@ -611,9 +637,14 @@ impl<'a> Context<'a> {
                 rules.push((owner, decl, at, index));
             }
         }
+        let signatures = cx.intern_signatures(first)?;
         for (owner, decl, at, index) in rules {
             let rule = make_rule(&cx, owner, decl, at)
                 .map_err(|e| in_declaration(&modules[owner], index, e))?;
+            cx.program.rules.push(rule);
+        }
+        for rule in signatures {
+            cx.declarations.push(&SIGNATURE);
             cx.program.rules.push(rule);
         }
         for (owner, module) in modules.iter().enumerate().skip(first) {
@@ -951,6 +982,12 @@ impl<'a> Context<'a> {
             return match is_hidden(&inner) {
                 true => inner,
                 false => format!("hidden {inner}"),
+            };
+        }
+        if t.starts_with("fn(") {
+            return match self.signatures.get(&(owner, t.to_owned())) {
+                Some(id) => format!("#{id}"),
+                None => t.to_owned(),
             };
         }
         // `Book[]` is a list of the declared type.
@@ -2016,6 +2053,11 @@ impl Compiler<'_, '_> {
         if actual != "null" && !accepts_null(expected) {
             present(actual, where_)?;
         }
+        if let Some(id) = rule_id(expected)
+            && self.cx.program.rules[id].base == closures::FUNCTION
+        {
+            return self.cast_function(actual, expected, id, choice, where_);
+        }
         if let Some(item) = item_rule(expected) {
             // A list of a declared type is checked element by element through
             // a rule of its own.
@@ -2660,6 +2702,9 @@ impl Compiler<'_, '_> {
         self.refuse_listed_member(e, expected)?;
         self.strict_literal(e, expected)?;
         if let Some(kind) = self.contextual(e, expected) {
+            return Ok(kind);
+        }
+        if let Some(kind) = self.typed_function(e, expected)? {
             return Ok(kind);
         }
         if let E::Map(items, _) = &e.kind
@@ -3683,14 +3728,14 @@ impl Compiler<'_, '_> {
             } else if let Some((_, b)) = flag {
                 self.emit(Op::Bool(b));
             } else {
-                let expected = if (p.optional && p.default.is_none() || p.group.is_some())
-                    && !p.ty.ends_with('?')
+                // The `?` goes on the resolved kind: in a written `fn(): T`
+                // it would mark the result.
+                let mut expected = self.bound_type(owner, model, &p.ty)?;
+                if (p.optional && p.default.is_none() || p.group.is_some())
+                    && !expected.ends_with('?')
                 {
-                    format!("{}?", p.ty)
-                } else {
-                    p.ty.clone()
-                };
-                let expected = self.bound_type(owner, model, &expected)?;
+                    expected.push('?');
+                }
                 let word = if p.ty.starts_with("Self.Field") {
                     self.field_word(&arg.value, &expected)?
                 } else if queries::header_form(&p.ty) {

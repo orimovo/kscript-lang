@@ -1,0 +1,18 @@
+// A real provider and a fake fill the same typed slot.
+interface Issue { id: int, closed: bool }
+interface Payments { charge: fn(int): string }
+
+fn select(issue: Issue, keep: fn(Issue): bool): bool => keep(issue)
+fn open(issue: Issue): bool => not issue.closed
+
+fn checkout(payments: Payments): string => payments.charge(25)
+
+fn adder(n: int): fn(int): int => fn(x) => x + n
+
+let issue = Issue(id: 7, closed: false)
+echo select(issue, open)
+echo select(issue, fn(i) => i.closed)
+
+let fake = Payments(charge: fn(amount) => "fake {amount}")
+echo checkout(fake)
+echo adder(2)(40)

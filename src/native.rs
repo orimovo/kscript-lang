@@ -859,8 +859,8 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
             )
         }
         Assert => "{if !boolean(&s.pop()?)?{return Err(\"KS_ASSERT\".into())}Val::Null}".into(),
-        Closure(body, layout, arity) => format!(
-            "{{let (v,cost)=s.methods.closure({body},{arity},&s.locals[base..],&{:?})?;s.charge(cost)?;v}}",
+        Closure(body, layout, signature) => format!(
+            "{{let (v,cost)=s.methods.closure({body},{signature},s.rules.get({signature}).ok_or(\"KS_INSTRUCTION\")?,&s.locals[base..],&{:?})?;s.charge(cost)?;v}}",
             p.slots[layout]
         ),
         _ => {
