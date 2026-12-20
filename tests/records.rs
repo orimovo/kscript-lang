@@ -503,6 +503,25 @@ echo Item(name: "b", rate: 2.5).rate
     );
 }
 
+// A composed field is the same whatever order the interfaces are listed in.
+#[test]
+fn a_composed_field_does_not_depend_on_the_order_of_with() {
+    for order in ["A, B", "B, A"] {
+        let source = format!(
+            "interface A {{ n: int }}\ninterface B {{ n: int = 5 }}\ninterface C with [{order}] {{ name: string }}\necho C(name: 'x').n"
+        );
+        fails(&source, "KS_MISSING");
+    }
+    for order in ["Low, Mid", "Mid, Low"] {
+        parity(
+            &format!(
+                "interface Low {{ m: int }}\ninterface Mid with [Low] {{ m: int = 5 }}\ninterface Top with [{order}] {{ name: string }}\necho Top(name: 'x').m"
+            ),
+            "5",
+        );
+    }
+}
+
 #[test]
 fn an_imported_composed_default_resolves_in_its_own_module() {
     let script = Script::new(

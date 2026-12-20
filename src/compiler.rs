@@ -1372,6 +1372,7 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
             .map_err(|e| in_module(&cx.modules[module], e))?;
         // (parameter, declaring module, interface that gave the default)
         let mut defaults: Vec<(usize, usize, usize)> = vec![];
+        let mut sources: Vec<(usize, usize)> = vec![];
         for &t in &traits {
             let owner = cx.owner_of(t);
             for p in ctor(owner, &cx.declarations[t].name)
@@ -1379,21 +1380,32 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
                 .flat_map(|f| &f.params)
             {
                 if let Some(i) = copy.params.iter().position(|q| q.name == p.name) {
-                    // A later interface that composes the one which gave
-                    // the default overrides it.
-                    let over = defaults.iter_mut().find(|d| {
-                        d.0 == i
-                            && p.default.is_some()
-                            && cx.traits(t, (0, 0)).is_ok_and(|all| all.contains(&d.2))
-                    });
-                    if let Some(d) = over {
-                        (d.1, d.2) = (owner, t);
+                    // The type's own field wins. Between interfaces, the one
+                    // that composes the other wins; unrelated ones leave the
+                    // field required unless all of them give a default, in
+                    // any order.
+                    let Some(source) = sources.iter_mut().find(|s| s.0 == i) else {
+                        continue;
+                    };
+                    let composes = |a: usize, b: usize| {
+                        cx.traits(a, (0, 0)).is_ok_and(|all| all.contains(&b))
+                    };
+                    if composes(t, source.1) {
+                        source.1 = t;
+                        defaults.retain(|d| d.0 != i);
+                        if p.default.is_some() {
+                            defaults.push((i, owner, t));
+                        }
                         copy.params[i].default.clone_from(&p.default);
+                    } else if !composes(source.1, t) && p.default.is_none() {
+                        defaults.retain(|d| d.0 != i);
+                        copy.params[i].default = None;
                     }
                     continue;
                 }
                 let mut p = p.clone();
                 p.ty = cx.resolve(owner, &p.ty);
+                sources.push((copy.params.len(), t));
                 if p.default.is_some() {
                     defaults.push((copy.params.len(), owner, t));
                 }
