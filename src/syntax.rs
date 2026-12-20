@@ -180,6 +180,35 @@ impl Function {
     }
 }
 
+const SIGNATURE_PARAMS: usize = 16;
+
+/// The parameter and result types of a `fn(T, U): R` spelling. An omitted
+/// result is `any`.
+pub(crate) fn signature_types(ty: &str) -> Option<(Vec<&str>, &str)> {
+    let rest = ty.strip_prefix("fn(")?;
+    let (mut depth, mut from, mut params) = (0, 0, vec![]);
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ',' if depth == 0 => {
+                params.push(rest[from..i].trim());
+                from = i + 1;
+            }
+            ')' => {
+                let last = rest[from..i].trim();
+                if !last.is_empty() {
+                    params.push(last);
+                }
+                let result = rest[i + 1..].strip_prefix(':').map_or("any", str::trim);
+                return Some((params, result));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The descriptor a typed `field` hook receives for each block field.
 pub const FIELD_TYPE: &str = "FieldType";
 
@@ -2272,6 +2301,10 @@ impl<'a> Parser<'a> {
             hidden = true;
         }
         let mut ty = String::new();
+        if self.text() == "fn" && self.ahead(1) == "(" {
+            ty = self.signature()?;
+            return Ok(if hidden { format!("hidden {ty}") } else { ty });
+        }
         loop {
             let first = self.peek();
             let from = ty.len();
@@ -2298,6 +2331,7 @@ impl<'a> Parser<'a> {
                     || item.contains('?')
                     || item.contains('<')
                     || item.starts_with("hidden ")
+                    || item.starts_with("fn(")
                 {
                     return Err(at.error("Expected one plain element type"));
                 }
@@ -2347,6 +2381,35 @@ impl<'a> Parser<'a> {
             ty.push('|');
         }
         Ok(if hidden { format!("hidden {ty}") } else { ty })
+    }
+    /// `fn(T, U): R`, spelled canonically. A `?` or `|` after it belongs to
+    /// the result, so no suffix applies to the whole signature.
+    fn signature(&mut self) -> Result<String> {
+        self.bump();
+        self.tokens[self.at].left = true;
+        self.need("(")?;
+        self.enter()?;
+        let mut params = vec![];
+        while self.text() != ")" {
+            if params.len() == SIGNATURE_PARAMS {
+                return Err(self.peek().error("Too many parameters in a function type"));
+            }
+            params.push(self.ty()?);
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.tokens[self.at].left = true;
+        self.need(")")?;
+        let mut ty = format!("fn({})", params.join(", "));
+        if self.text() == ":" {
+            self.tokens[self.at].left = true;
+            self.bump();
+            ty += ": ";
+            ty += &self.ty()?;
+        }
+        self.depth -= 1;
+        Ok(ty)
     }
     fn word_follows(&self) -> bool {
         self.tokens
@@ -2754,6 +2817,25 @@ impl<'a> Parser<'a> {
         } else {
             self.result_type()?
         };
+        // Signature types are resolved per module, not per call, so a type
+        // variable inside one has nothing to stand for yet.
+        let inside = |ty: &str| {
+            ty.find("fn(").is_some_and(|at| {
+                ty[at..]
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                    .any(|word| vars.iter().any(|(v, _)| v == word))
+            })
+        };
+        if params
+            .iter()
+            .map(|p| &p.ty)
+            .chain(&result)
+            .any(|ty| inside(ty))
+        {
+            return Err(self
+                .peek()
+                .error("A function type cannot name a type parameter yet"));
+        }
         let generic = (!vars.is_empty()).then(|| {
             // The body and the callee's casts see each variable as its bound,
             // or `any`. Call sites read the original spellings to infer.

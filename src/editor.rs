@@ -135,6 +135,8 @@ enum Binding<'a> {
     // Look up just the selected binding's result in its defining module.
     Call(&'a E),
     Block(&'a E, bool),
+    // A type written in the given module, as a `fn(..)` signature does.
+    Of(&'a str, usize),
 }
 type Scope<'a> = HashMap<&'a str, Binding<'a>>;
 
@@ -259,7 +261,10 @@ fn site_at<'a>(
                         .get(n.as_str())
                         .copied()
                         .unwrap_or(Binding::Typed("any", false)),
-                    (_, E::Call(target, _)) => Binding::Call(&target.kind),
+                    (_, E::Call(target, _)) => {
+                        signature_call(&target.kind, &bindings, decls, graph)
+                            .unwrap_or(Binding::Call(&target.kind))
+                    }
                     (_, E::Scope(target, _, children)) => Binding::Block(
                         &target.kind,
                         children.iter().any(|child| child.body.is_some()),
@@ -382,6 +387,7 @@ fn site_at<'a>(
                     member = Some((name, "->"));
                     break;
                 } else {
+                    lambda_parameters(&rest[0], at, &mut bindings, decls, graph);
                     break;
                 }
             }
@@ -400,6 +406,7 @@ fn site_at<'a>(
     };
     let (mut ty, nullable, mut owner) = match binding {
         Binding::Typed(ty, nullable) => (ty, nullable, 0),
+        Binding::Of(ty, owner) => (ty, false, owner),
         Binding::Block(target, handles) => {
             let E::Name(alias) = target else { return None };
             let graph = graph?;
@@ -462,6 +469,151 @@ fn site_at<'a>(
         "enum" => Site::Kind("string", Some(rule)),
         base => Site::Kind(base, Some(rule)),
     })
+}
+
+// The type of a binding and the module that wrote it.
+fn written<'a>(binding: Binding<'a>) -> Option<(&'a str, usize)> {
+    match binding {
+        Binding::Typed(ty, _) => Some((ty, 0)),
+        Binding::Of(ty, owner) => Some((ty, owner)),
+        _ => None,
+    }
+}
+
+// The result of calling a typed function binding or record field.
+fn signature_call<'a>(
+    target: &'a E,
+    bindings: &Scope<'a>,
+    decls: &'a [Stmt],
+    graph: Option<&'a [Module]>,
+) -> Option<Binding<'a>> {
+    let (ty, owner) = match target {
+        E::Name(name) => written(*bindings.get(name.as_str())?)?,
+        E::Property(base, field, false, _) => {
+            let E::Name(base) = &base.kind else {
+                return None;
+            };
+            let (record, owner) = written(*bindings.get(base.as_str())?)?;
+            let rule = declaration(decls, graph, owner, compiler::receiver(record))?;
+            let owner = graph
+                .and_then(|g| {
+                    g.iter().position(|m| {
+                        m.stmts
+                            .iter()
+                            .any(|s| matches!(&s.kind, S::Type(d) if std::ptr::eq(d, rule)))
+                    })
+                })
+                .unwrap_or(owner);
+            let (_, ty) = rule.members.iter().find(|(name, _)| name == field)?;
+            (ty.as_str(), owner)
+        }
+        _ => return None,
+    };
+    let (_, result) = syntax::signature_types(ty)?;
+    Some(Binding::Of(result, owner))
+}
+
+// Bring the parameters of each `fn` expression around the caret into scope.
+// One without a written type takes it from the `fn(..)` slot it fills.
+fn lambda_parameters<'a>(
+    stmt: &'a Stmt,
+    at: usize,
+    bindings: &mut Scope<'a>,
+    decls: &'a [Stmt],
+    graph: Option<&'a [Module]>,
+) {
+    let mut items = vec![];
+    crate::naming::visit(std::slice::from_ref(stmt), &mut |item| items.push(item));
+    let mut slots: Vec<(&'a Expr, &'a str, usize)> = vec![];
+    if let S::Bind {
+        ty: Some(ty),
+        value,
+        ..
+    } = &stmt.kind
+    {
+        slots.push((value, ty, 0));
+    }
+    for item in items {
+        let crate::naming::Item::Expr(e) = item else {
+            continue;
+        };
+        if let E::Call(target, args) = &e.kind {
+            for (i, arg) in args.iter().enumerate() {
+                if let Some((ty, owner)) = slot_type(
+                    &target.kind,
+                    i,
+                    arg.label.as_deref(),
+                    bindings,
+                    decls,
+                    graph,
+                ) {
+                    slots.push((&arg.value, ty, owner));
+                }
+            }
+        }
+        let E::Fn(f) = &e.kind else { continue };
+        if !(e.start <= at && at <= e.end) {
+            continue;
+        }
+        let slot = slots
+            .iter()
+            .find(|(value, ..)| std::ptr::eq(*value, e))
+            .and_then(|&(_, ty, owner)| Some((syntax::signature_types(ty)?.0, owner)));
+        for (i, p) in f.params.iter().enumerate() {
+            let binding = match &slot {
+                Some((types, owner)) if p.ty == "any" && i < types.len() => {
+                    Binding::Of(types[i], *owner)
+                }
+                _ => Binding::Typed(&p.ty, false),
+            };
+            bindings.insert(&p.name, binding);
+        }
+    }
+}
+
+// The declared type of a call's argument, with the module that wrote it.
+fn slot_type<'a>(
+    target: &'a E,
+    index: usize,
+    label: Option<&str>,
+    bindings: &Scope<'a>,
+    decls: &'a [Stmt],
+    graph: Option<&'a [Module]>,
+) -> Option<(&'a str, usize)> {
+    let (owner, name) = match target {
+        E::Name(name) => {
+            if let Some(&binding) = bindings.get(name.as_str()) {
+                let (ty, owner) = written(binding)?;
+                return Some((*syntax::signature_types(ty)?.0.get(index)?, owner));
+            }
+            let listed = graph.and_then(|g| listed_owner(g, name));
+            (listed.unwrap_or(0), name)
+        }
+        E::Property(alias, name, false, _) => {
+            let E::Name(alias) = &alias.kind else {
+                return None;
+            };
+            (*graph?[0].imports.get(alias)?, name)
+        }
+        _ => return None,
+    };
+    let stmts = match owner {
+        0 => decls,
+        _ => graph?[owner].stmts.as_slice(),
+    };
+    if let Some(f) = functions(stmts, owner != 0).find(|f| f.name == *name) {
+        let param = match label {
+            Some(label) => f.params.iter().find(|p| p.name == label)?,
+            None => f.params.get(index)?,
+        };
+        return Some((&param.ty, owner));
+    }
+    let rule = declaration(decls, graph, owner, name)?;
+    let (_, ty) = rule
+        .members
+        .iter()
+        .find(|(n, _)| Some(n.as_str()) == label)?;
+    Some((ty, owner))
 }
 
 // The module a listed name of the edited file comes from.
