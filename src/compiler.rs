@@ -855,11 +855,18 @@ impl<'a> Context<'a> {
                 if have.as_deref() == Some(want.as_str()) {
                     continue;
                 }
-                let how = if have.is_some() { "has another type" } else { "is missing" };
+                let how = if have.is_some() {
+                    "has another type"
+                } else {
+                    "is missing"
+                };
                 let mut diag = err(
                     "KS_FIELD",
                     at,
-                    &format!("{} requires {name}: {ty}, which {how} on {}", contributor.name, decl.name),
+                    &format!(
+                        "{} requires {name}: {ty}, which {how} on {}",
+                        contributor.name, decl.name
+                    ),
                 );
                 diag["related"] = json!({"start": start, "end": end});
                 diag["relatedFile"] = json!(self.modules[owner].path.to_string_lossy());
@@ -1431,9 +1438,8 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
                     let Some(source) = sources.iter_mut().find(|s| s.0 == i) else {
                         continue;
                     };
-                    let composes = |a: usize, b: usize| {
-                        cx.traits(a, (0, 0)).is_ok_and(|all| all.contains(&b))
-                    };
+                    let composes =
+                        |a: usize, b: usize| cx.traits(a, (0, 0)).is_ok_and(|all| all.contains(&b));
                     if composes(t, source.1) {
                         source.1 = t;
                         defaults.retain(|d| d.0 != i);

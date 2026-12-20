@@ -765,7 +765,9 @@ fn a_struct_imports_and_exports_like_an_interface() {
 fn requirements_are_checked_on_the_composing_type() {
     let label = "struct Label {\n  requires title: string\n  fn label(): string => this.title\n}\n";
     parity(
-        &format!("{label}struct Ticket with [Label] {{ title: string }}\necho Ticket(title: \"hi\")->label()"),
+        &format!(
+            "{label}struct Ticket with [Label] {{ title: string }}\necho Ticket(title: \"hi\")->label()"
+        ),
         "hi",
     );
     // A requirement adds no storage and no constructor parameter.
@@ -831,7 +833,10 @@ fn migrate_preview_is_reproducible_and_idempotent() {
     let script = Script::new(
         "import \"./a.kscript\" as a\nexport interface Seat { row: int }\ninterface Both with [a.Base] { }\nstruct Done { n: int }\nlet s: a.Base = {x: 1}\necho s.x",
     );
-    script.write("a.kscript", "export interface Base { x: int\nfn f() => this.x }\n");
+    script.write(
+        "a.kscript",
+        "export interface Base { x: int\nfn f() => this.x }\n",
+    );
     let report = script.invoke("migrate", &["--dry-run"], 0);
     assert_eq!(report["dryRun"], true, "{report}");
     assert_eq!(report["edits"], 2, "{report}");
@@ -845,7 +850,10 @@ fn migrate_preview_is_reproducible_and_idempotent() {
         let mut edits: Vec<_> = file["edits"].as_array().unwrap().clone();
         edits.sort_by_key(|e| std::cmp::Reverse(e["start"].as_u64().unwrap()));
         for edit in edits {
-            let (s, e) = (edit["start"].as_u64().unwrap() as usize, edit["end"].as_u64().unwrap() as usize);
+            let (s, e) = (
+                edit["start"].as_u64().unwrap() as usize,
+                edit["end"].as_u64().unwrap() as usize,
+            );
             assert_eq!(&text[s..e], "interface");
             text.replace_range(s..e, edit["replace"].as_str().unwrap());
         }

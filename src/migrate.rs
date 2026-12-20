@@ -54,7 +54,10 @@ pub(crate) fn preview(path: &Path, dev: bool) -> Result<Value> {
             }));
         }
     }
-    let count: usize = files.iter().map(|f| f["edits"].as_array().map_or(0, Vec::len)).sum();
+    let count: usize = files
+        .iter()
+        .map(|f| f["edits"].as_array().map_or(0, Vec::len))
+        .sum();
     Ok(json!({
         "schemaVersion": 1,
         "dryRun": true,
