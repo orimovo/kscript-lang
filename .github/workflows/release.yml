@@ -23,6 +23,10 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       candidate: ${{ inputs.candidate }}
+    # A called workflow cannot exceed its caller: ci-ok reads this run's jobs.
+    permissions:
+      actions: read
+      contents: read
 
   # The pinned catalogue must pass the compatibility tests at this commit.
   compatibility:
