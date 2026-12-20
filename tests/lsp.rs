@@ -745,6 +745,24 @@ mod protocol {
     }
 
     #[test]
+    fn a_misspelt_literal_key_offers_its_field() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "file:///folder/keys.kscript";
+        let source = "interface U { active: bool }\nlet u: U = {actve: false}";
+        assert_eq!(c.open(uri, source)[0]["code"], "KS_FIELD");
+        let actions = c.request(
+            "textDocument/codeAction",
+            json!({"textDocument":{"uri":uri},"range":span(1,12,17),"context":{"only":["quickfix"]}}),
+        );
+        assert_eq!(
+            actions[0]["edit"]["changes"][uri][0],
+            json!({"range":span(1,12,17),"newText":"active"})
+        );
+    }
+
+    #[test]
     fn open_workspace_only_actions_links_tests_and_formatting() {
         let Some(mut c) = Client::editor() else {
             return;

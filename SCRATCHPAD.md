@@ -37,7 +37,10 @@ let u: User = {name: "Ann", actve: false}
 echo u->toJson()
 ```
 
-The extra key disappears, as expected under today's projection rule. Before changing source literals, protect deliberate projection of already typed values in `tests/declared_fields.rs`. Check catalogue consumers for intentional extra fields. Close each case after its regression and migration checks land.
+The extra key disappeared under the projection rule of the time. Before changing source literals, protect deliberate projection of already typed values in `tests/declared_fields.rs`. Check catalogue consumers for intentional extra fields. **Closed** (19 December, step 02): the literal is `KS_FIELD` with `fix: active`, typed values and JSON still project (`cargo test --locked --test records --test declared_fields`).
+
+## 19 December · record defaults and strict literals, security review (plan step 02)
+Independent review, static plus executed on macOS. No sealed or hidden bypass, wrong-module default, grant change, projection weakening or panic. One low finding, fixed with `tests/records.rs` `large_nested`: the literal check was fields × keys at every nesting level (43.9 s debug, now about 1 s). Accepted: `Unknown field` echoes a source key of up to 64 bytes, as other name diagnostics do. Not probed: a package with grants, LSP latency, Linux and Windows.
 
 ## 18 December · shared state security review (kscript-libraries `feat/shared-state`)
 Independent review, static plus executed. No critical or high findings. Fixed with tests in `services/src/shared.rs`: a large write could evict rows past the request deadline and never finish (medium), and `lock` could overrun its wait by the busy timeout (low). Documented in the provider README: wall-clock expiry, evictable values and unfenced `put`, full limit tables, unsalted key digests. Not run on Linux or Windows. No handoff.

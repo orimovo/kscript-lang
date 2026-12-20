@@ -57,7 +57,7 @@ pub(super) fn shape(e: &Expr, bound: &dyn Fn(&str) -> bool) -> Shape {
         E::Bool(true) => Shape::True,
         E::Null => Shape::Null,
         E::List(_) => Shape::List,
-        E::Map(items) if items.len() <= MAX_ITEMS => Shape::Map(
+        E::Map(items, _) if items.len() <= MAX_ITEMS => Shape::Map(
             items
                 .iter()
                 .map(|(k, v)| (k.clone(), shape(v, bound)))

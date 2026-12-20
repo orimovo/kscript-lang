@@ -47,7 +47,7 @@ impl Compiler<'_, '_> {
             kept.push(Arg {
                 label: Some("values".into()),
                 value: Expr {
-                    kind: E::Map(fields),
+                    kind: E::Map(fields, vec![]),
                     start: at.0,
                     end: at.1,
                 },
@@ -62,7 +62,7 @@ impl Compiler<'_, '_> {
         let values = kept.iter().find(|a| a.label.as_deref() == Some("values"));
         let given: Option<Vec<&str>> = match values.map(|a| &a.value.kind) {
             None => Some(vec![]),
-            Some(E::Map(fields)) => Some(fields.iter().map(|(k, _)| k.as_str()).collect()),
+            Some(E::Map(fields, _)) => Some(fields.iter().map(|(k, _)| k.as_str()).collect()),
             Some(_) => None,
         };
         if let (Some(a), Some(given)) = (word, given)
@@ -92,7 +92,7 @@ fn index_entry<'a>(module: &'a crate::modules::Module, word: &str) -> Option<&'a
                 Stmt {
                     kind:
                         S::Return(Some(Expr {
-                            kind: E::Map(entries),
+                            kind: E::Map(entries, _),
                             ..
                         })),
                     ..

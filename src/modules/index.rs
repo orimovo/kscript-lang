@@ -165,7 +165,7 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
                         .map(|(w, a)| (w.clone(), at(E::Str(a.clone()))))
                         .collect();
                     f.body = vec![Stmt {
-                        kind: S::Return(Some(at(E::Map(entries)))),
+                        kind: S::Return(Some(at(E::Map(entries, vec![])))),
                         start: stmt.start,
                         end: stmt.end,
                     }];

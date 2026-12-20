@@ -129,7 +129,7 @@ impl Compiler<'_, '_> {
             Some(expected) => {
                 // A literal map or list is checked as one value, so each
                 // of its fields fails at this boundary rather than fatally.
-                let actual = if matches!(input.kind, E::Map(_) | E::List(_)) {
+                let actual = if matches!(input.kind, E::Map(..) | E::List(_)) {
                     self.expr(input)?
                 } else {
                     self.expr_for(input, expected)?

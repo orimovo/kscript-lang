@@ -29,7 +29,7 @@ Taken 19 December at main `7a07097` with compiler 0.7.0 and `catalog/297.1`. The
 | Composed float, negative, constant or enum default | Dropped, so the argument became required (`KS_MISSING`). Fixed in step 02 |
 | Unknown constructor label | `KS_LABEL` |
 | Source literal omitting a field that has a default | `KS_FIELD` |
-| Unknown key in a source literal, narrowed value or parsed JSON | Silently dropped |
+| Unknown key in a source literal, narrowed value or parsed JSON | Silently dropped. Source literals are `KS_FIELD` since step 02 |
 | `function` parameter | Result unchecked. Arity fails at run time (`KS_ARGUMENT`) |
 | Method call | Chosen from the declared type, not the type that built the value |
 
@@ -42,6 +42,7 @@ Inventory of the `catalog/297.1` tree, `libraries/` and `providers/`, with its e
 | Records declaring a field default | None. Constructors rely on optional fields |
 | Generated models | Block-declared records from builder libraries such as `orm`, `job`, `mail` and `live` ([queries](../src/compiler/queries.rs)). They compose nothing |
 | Packages affected by the composed default fix | None |
+| Consumers affected by strict literals | One: `tests/view_render.py` on libraries main passes a `note` key in a `Book` literal. Remove it before the ecosystem job runs a compiler with step 02 |
 
 In this repository only [the invoice starter](../src/starters/api/invoice.kscript) exports a record, without defaults or composition.
 
@@ -50,7 +51,7 @@ In this repository only [the invoice starter](../src/starters/api/invoice.kscrip
 | Stage | Prerequisite and change | Promotion evidence | Recovery if it fails |
 | --- | --- | --- | --- |
 | Baseline | Capture current CLI, selected packages, existing locks and output fixtures | Reproduce known divergences and prove clean offline restore | Retain current CLI and lock. Fix fixture provenance first |
-| Compatible compiler | Add default fix, diagnostic preview, struct reader and typed function signatures with old record support | Current applications check, old catalogue still loads, compiler and editor agree, new negative fixtures fail as intended | Keep previous release. Disable proposed grammar in generated examples |
+| Compatible compiler | Add default fix, strict literal errors (owner-approved 19 December, no warning-only stage), struct reader and typed function signatures with old record support | Current applications check, old catalogue still loads, compiler and editor agree, new negative fixtures fail as intended | Keep previous release. Disable proposed grammar in generated examples |
 | Tooling and contracts | Add migration preview and behavioural contracts after the dual reader. Carry declarations through editor, descriptions and execution | Migrate a copy of the starter twice. Second pass has no changes. Fake and real providers pass identical contract tests | Discard migrated copy. Keep existing grammar supported |
 | Libraries | After a supporting compiler ships, update package manifests and public contracts, regenerate package examples and test the oldest supported compiler | VM and standalone, app locks, denied grants and test-only imports checked. Existing users retain a compatible line | Hold package release. Preserve compatible package versions |
 | Catalogue and apps | Publish via gated library release, verify digest, raise the language selection through compatibility PR, review regenerated application locks | All three catalogue lanes assessed, required gates green, sealed HTML and generated actions exercised in the sample app | Block promotion or publish a forward correction. Restore the previous complete app bundle and its runtime together |

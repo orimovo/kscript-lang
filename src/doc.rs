@@ -776,7 +776,7 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
         visit(&f.body, &mut |item| {
             if let Item::Expr(x) = item
                 && let E::Throw(Some(value)) = &x.kind
-                && let E::Map(fields) = &value.kind
+                && let E::Map(fields, _) = &value.kind
                 && let Some((_, kind)) = fields.iter().find(|(key, _)| key == "type")
                 && let E::Str(kind) = &kind.kind
                 && !a.args.iter().any(|d| d.1 == *kind)

@@ -520,7 +520,7 @@ echo literal->describe()
 
 ### Declared fields only
 
-A value checked against an interface is a copy holding only its declared fields. Anything else is dropped, so `toJson`, `echo`, state and SQL never see it.
+A value checked against an interface is a copy holding only its declared fields. Anything else is dropped (a key written in a literal is refused instead, below), so `toJson`, `echo`, state and SQL never see it.
 
 ```kscript
 interface Pub { name: string }
@@ -534,7 +534,7 @@ echo parsed->toJson()                             // {"name":"b"}
 
 | Case | Result |
 | --- | --- |
-| Typed `let`, `var`, parameter, function or route result, `list<T>` item, nested field, map literal, library `Self` result | Extra keys dropped |
+| Typed `let`, `var`, parameter, function or route result, `list<T>` item, nested field, library `Self` result | Extra keys dropped |
 | The source value | Unchanged: `user` still has `password` |
 | A library `Self` result that breaks the record | Fails in a script's own call. `catch Type` on a typed binding catches it when the call is written in the bound expression, not inside a function it calls. A bound route parameter rejects instead. A record with another library's sealed field cannot pass |
 | A library `Self[]` result | An untyped `list`: rows keep every key until bound as `list<T>` |
@@ -543,6 +543,24 @@ echo parsed->toJson()                             // {"name":"b"}
 | Unknown keys in JSON | Dropped. Rejecting or keeping them is not offered yet |
 
 A missing or wrong declared field still fails. The [tests](../tests/declared_fields.rs) run on the VM and standalone.
+
+#### Literals are strict
+
+A map literal written where an interface is expected must use only its fields. An unknown key is `KS_FIELD` at the key, and a near miss (one letter added, dropped, changed or swapped with its neighbour) carries a `fix` the editor applies.
+
+```text
+interface User { name: string, active?: bool }
+let u: User = {name: 'ann', actve: false}    // KS_FIELD. Did you mean active?
+```
+
+| Literal | Checked |
+| --- | --- |
+| Binding, assignment, argument, result, nested field, `list<T>` item | Yes |
+| `?:` branches, `match` arms and the `??` fallback of such a position | Yes |
+| Bound to an untyped name first, then used as the type | No. It narrows, as above |
+| Built at run time: `parseJson`, `merge`, `set`, a `map` value | No. It narrows |
+
+To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. Check: `cargo test --locked --test records literal`.
 
 An exported record with methods or defaults also exports its constructor. A plain exported data shape exports only its type. Every `catch` level works in a record: a handler after the closing brace, a handler after a method, and `catch` on a function, block, expression, lambda or typed boundary.
 

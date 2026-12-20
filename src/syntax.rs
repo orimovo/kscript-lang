@@ -235,7 +235,9 @@ pub enum E {
     Money(String),
     Name(String),
     List(Vec<Expr>),
-    Map(Vec<(String, Expr)>),
+    /// The second list holds where each key was written, and is empty for a
+    /// map the compiler built.
+    Map(Vec<(String, Expr)>, Vec<(usize, usize)>),
     Unary(String, Box<Expr>),
     Binary(Box<Expr>, String, Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
@@ -1529,7 +1531,7 @@ impl<'a> Parser<'a> {
                 kind: S::Return(Some(Expr {
                     start,
                     end,
-                    kind: E::Map(values),
+                    kind: E::Map(values, vec![]),
                 })),
             }];
             output.push(Stmt {
@@ -1759,7 +1761,7 @@ impl<'a> Parser<'a> {
         Ok(E::Throw(Some(Box::new(Expr {
             start,
             end: self.end(),
-            kind: E::Map(fields),
+            kind: E::Map(fields, vec![]),
         }))))
     }
     fn statement(&mut self, top: bool) -> Result<Stmt> {
@@ -2990,8 +2992,10 @@ impl<'a> Parser<'a> {
             "{" => {
                 self.bump();
                 let mut items = vec![];
+                let mut keys = vec![];
                 while self.text() != "}" {
                     let key = self.bump();
+                    keys.push((key.start, key.end));
                     let name = if key.word() {
                         key.text.into()
                     } else if key.text.starts_with(['\'', '"'])
@@ -3008,7 +3012,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.need("}")?;
-                Ok(E::Map(items))
+                Ok(E::Map(items, keys))
             }
             s if s.starts_with(['\'', '"']) => {
                 self.bump();
