@@ -107,6 +107,18 @@ pub fn check_deadline() -> Checked<()> {
     })
 }
 
+/// The earliest deadline of this thread, for the threads it joins.
+#[cfg(feature = "parallel-exec")]
+pub(crate) fn deadline() -> Option<Instant> {
+    HOST.with_borrow(|host| host.deadline.into_iter().chain(host.until).min())
+}
+
+/// A joined thread has no grants, only its caller's deadline.
+#[cfg(feature = "parallel-exec")]
+pub(crate) fn inherit(deadline: Option<Instant>) {
+    HOST.with_borrow_mut(|host| host.until = deadline);
+}
+
 /// Fails once the operator's run deadline has passed.
 pub(crate) fn check_run() -> Checked<()> {
     HOST.with_borrow(|host| host.until.map_or(Ok(()), check))

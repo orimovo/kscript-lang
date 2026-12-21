@@ -2,6 +2,9 @@
 use serde_json::{Value, json};
 use std::{fs::File, io::Read, path::Path};
 
+#[path = "syntax/derive.rs"]
+mod derive;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {
     pub kind: S,
@@ -1232,6 +1235,13 @@ fn opens_slot(text: &str) -> bool {
         .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
 }
 
+fn record_limit(token: &Token<'_>, members: usize, name: &str) -> Result<()> {
+    if members > 256 || name.len() > 128 {
+        return Err(token.error("Record exceeds member or name limit"));
+    }
+    Ok(())
+}
+
 struct Parser<'a> {
     source: &'a str,
     tokens: Vec<Token<'a>>,
@@ -1408,7 +1418,7 @@ impl<'a> Parser<'a> {
                 }
                 self.export_list()?;
             } else if top && self.record_ahead() {
-                self.class(&mut result)?;
+                self.class(&mut result, None)?;
             } else {
                 let stmt = self.statement(top)?;
                 if attributed && !documented(&stmt.kind) {
@@ -1428,6 +1438,7 @@ impl<'a> Parser<'a> {
         }
         if top {
             self.export_listed(&mut result)?;
+            derive::finish(&mut result);
         }
         Ok(result)
     }
@@ -1602,9 +1613,13 @@ impl<'a> Parser<'a> {
     }
     // Lower a record to a declaration, a typed constructor and private
     // `#Name.method` functions. Method-level handlers are inside the common
-    // record handlers.
-    fn class(&mut self, output: &mut Vec<Stmt>) -> Result<()> {
-        let export = self.take("export");
+    // record handlers. A `parent` makes a nested variant: `Parent.Name`,
+    // which composes the parent and so has every one of its fields.
+    fn class(&mut self, output: &mut Vec<Stmt>, parent: Option<(&str, bool)>) -> Result<()> {
+        let export = match parent {
+            Some((_, export)) => export,
+            None => self.take("export"),
+        };
         let keyword = self.bump();
         if !matches!(keyword.text, "interface" | "struct") && !self.legacy {
             let mut error = keyword.error("Use interface instead of type or class");
@@ -1614,7 +1629,13 @@ impl<'a> Parser<'a> {
         }
         let start = keyword.start;
         let keyword_site = (keyword.text.to_owned(), keyword.start, keyword.end);
-        let name = self.type_name()?;
+        let mut name = self.type_name()?;
+        if let Some((parent, _)) = parent {
+            name = format!("{parent}.{name}");
+            if matches!(self.text(), "<" | "with") {
+                return Err(self.peek().error("A nested struct only adds fields"));
+            }
+        }
         let mut type_params: Vec<String> = vec![];
         if self.text() == "<" && self.glued() {
             self.join();
@@ -1646,7 +1667,11 @@ impl<'a> Parser<'a> {
             .iter()
             .map(|v| (v.clone(), "any".to_owned()))
             .collect();
-        let with = self.with_list()?;
+        let with = match parent {
+            Some((parent, _)) => vec![parent.to_owned()],
+            None => self.with_list()?,
+        };
+        let mut nested = vec![];
         if !type_params.is_empty() && !with.is_empty() {
             return Err(keyword.error("A generic struct cannot compose other records yet"));
         }
@@ -1670,7 +1695,24 @@ impl<'a> Parser<'a> {
                 self.tokens[self.at].statement = true;
             }
             let token = self.peek();
-            if self.text() == "requires"
+            if derive::nested_ahead(self) {
+                if keyword_site.0 != "struct" || parent.is_some() || !type_params.is_empty() {
+                    return Err(token.error("A nested struct sits directly in a plain struct"));
+                }
+                let short = self.ahead(1).to_owned();
+                if seen.contains(&short) {
+                    return Err(token.error("Duplicate declaration member"));
+                }
+                seen.push(short);
+                self.enter()?;
+                self.class(&mut nested, Some((&name, export)))?;
+                self.depth -= 1;
+            } else if parent.is_some()
+                && matches!(self.text(), "fn" | "requires")
+                && self.ahead(1) != ":"
+            {
+                return Err(token.error("A nested struct only adds fields"));
+            } else if self.text() == "requires"
                 && self
                     .tokens
                     .get(self.at + 1)
@@ -1796,6 +1838,33 @@ impl<'a> Parser<'a> {
                     self.tokens[self.at - 1].left = true;
                     optional.push(field.clone());
                 }
+                if keyword_site.0 == "struct" && derive::from_ahead(self) {
+                    if !type_params.is_empty() {
+                        return Err(self.peek().error("A generic struct cannot derive fields"));
+                    }
+                    let ty = derive::source(self, &field)?;
+                    params.push(Param {
+                        name: field.clone(),
+                        ty: ty.clone(),
+                        optional: marked,
+                        default: None,
+                        group: None,
+                        start: token.start,
+                        end: token.end,
+                    });
+                    fields.push((field.clone(), ty));
+                    values.push((
+                        field.clone(),
+                        Expr {
+                            start: token.start,
+                            end: token.end,
+                            kind: E::Name(field),
+                        },
+                    ));
+                    record_limit(&token, fields.len() + methods.len(), &name)?;
+                    self.member_end()?;
+                    continue;
+                }
                 self.need(":")?;
                 let access = self.access()?;
                 let mut ty = self.ty()?;
@@ -1857,12 +1926,8 @@ impl<'a> Parser<'a> {
                     },
                 ));
             }
-            if fields.len() + methods.len() > 256 || name.len() > 128 {
-                return Err(token.error("Record exceeds member or name limit"));
-            }
-            if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
-                return Err(self.peek().error("Expected member separator"));
-            }
+            record_limit(&token, fields.len() + methods.len(), &name)?;
+            self.member_end()?;
         }
         if fields.is_empty()
             && methods.is_empty()
@@ -1902,7 +1967,8 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].block = true;
         self.need("}")?;
         let end = self.end();
-        self.sites.push(RecordSite {
+        // Only a top-level record is a migration site.
+        let site = RecordSite {
             // `interface` is the final spelling of a contract, so it never
             // migrates.
             keyword: if contract.is_empty() {
@@ -1915,7 +1981,10 @@ impl<'a> Parser<'a> {
             name: name.clone(),
             own_members: fields.len() + methods.len() + requires.len(),
             composed: !with.is_empty(),
-        });
+        };
+        if parent.is_none() {
+            self.sites.push(site);
+        }
         // A plain data shape exports only its type. A record with behaviour
         // also exports the constructor.
         let behaviour = defaults || !methods.is_empty();
@@ -1968,7 +2037,7 @@ impl<'a> Parser<'a> {
             }),
         });
         output.append(&mut inline);
-        let handlers = if self.text() == "catch" {
+        let handlers = if self.text() == "catch" && parent.is_none() {
             let S::Try(_, catches, cleanup) = self.handlers(vec![], true)? else {
                 unreachable!()
             };
@@ -2035,6 +2104,14 @@ impl<'a> Parser<'a> {
                 end,
                 kind: S::Fn(method),
             });
+        }
+        output.append(&mut nested);
+        Ok(())
+    }
+    /// What ends one member of a record.
+    fn member_end(&mut self) -> Result<()> {
+        if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
+            return Err(self.peek().error("Expected member separator"));
         }
         Ok(())
     }
@@ -4950,7 +5027,7 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
             }
         } else if parser.record_ahead() {
             let mut lowered = vec![];
-            if parser.class(&mut lowered).is_err() {
+            if parser.class(&mut lowered, None).is_err() {
                 break;
             }
             declarations.extend(lowered);

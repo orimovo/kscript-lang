@@ -48,9 +48,20 @@ Before a program can use it: admitting `hostRead` in `parallel` changes the lang
 
 **Built (step 11, unreleased).** `tests/parallel.rs` records the sequential reference on the VM and both standalone builds. The syntax, binder, purity rejection and sequential lowering are in ([rules](../docs/language.md#parallel-blocks)).
 
-**Differs from the sketch above.** Entries are compiled inline in the enclosing frame, not as child functions: a child frame would turn known local functions into dynamic calls and drop null narrowing. The executor slice adds the child functions and result slots.
+**Differs from the sketch above.** Entries are compiled inline in the enclosing frame, not as child functions: a child frame would turn known local functions into dynamic calls and drop null narrowing. The VM executor keeps them inline too: it runs an entry's range with a copy of the frame it reads, so step counts and call depth do not change.
 
-**Left.** The bounded executor with its limits and cancellation, cancellable reads, result field names in editor completion.
+**Bounded executor (experimental).** Behind the `parallel-exec` cargo feature, which no released build enables, `kscript run` joins a block's entries ([executor](../src/vm/parallel.rs)).
+
+| Part | Built |
+| --- | --- |
+| Scheduling | The caller plus up to three helpers, a process-wide limit, no queue. With no helper free the entries run in order, so nested joins progress |
+| Parity | A join is speculation on pure work. Any failure, limit or uncopyable value discards it and the entries run in order, which gives the failure, position and step budget. No second attempt follows in that execution |
+| Limits | Depth, locals, value stack and live captures as in order. At most 64 entries are joined. Each side copies at most 100,000 values, 4 MiB and 32 levels. Copies are bounded, not charged as steps |
+| Cancellation | A failed or over-budget entry signals its siblings, polled every 1,024 steps. Every thread ends before the block does. The run deadline is inherited |
+| Effects | Child threads have no host grants |
+| Not joined | Any program with an index assignment (its cost depends on shared storage), function values, attached methods, IP and other domain values, blocks with fewer than two entries that call or loop, `--gc-stats`, the debugger, `kscript test`, standalone image and native builds |
+
+**Left.** Cancellation reaching nested joins, uncharged speculative work near a deadline, joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, using cancellable reads in a block, result field names in editor completion.
 
 ## 2. Define a portable intermediate representation
 

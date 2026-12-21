@@ -73,6 +73,9 @@ impl Encoder {
                         })*
                         #[cfg(feature="host")]
                         Op::Host(k) => {e.0.push(40);e.usize(k)?;},
+                        // Only `run` arms a program, and it writes no image.
+                        #[cfg(feature="parallel-exec")]
+                        Op::Fork(_) => return None,
                     }
                     (e.0.len() <= LIMIT).then_some(())
                 }
