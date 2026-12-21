@@ -286,4 +286,3 @@ fn a_model_posing_as_a_view_is_refused() {
     );
     assert_eq!(d["code"], "KS_EXPOSE", "{d}");
 }
-
