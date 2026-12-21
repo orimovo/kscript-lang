@@ -427,7 +427,7 @@ fn title<T: Named>(item: T): string => item.name
 
 The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
-A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. Not built: generic records such as `struct Page<T>` and type arguments written as `Page<Issue>`. Check: `cargo test --locked --test generics callback`.
+A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. Not built: generic records such as `struct Page<T>` and type arguments written as `Page<Issue>`. Tests: `callback` in `tests/generics.rs`.
 
 ### Test assertions
 
@@ -606,7 +606,7 @@ An exported record with methods or defaults also exports its constructor. A plai
 
 ### `struct`, the second spelling
 
-`struct` declares exactly what `interface` declares today, with the same fields, defaults, methods, `with` list and rules, and both can sit in one module graph. A value of one is accepted where the other is named, so packages migrate leaf first without a flag day. `interface` stays valid; the plan retires it only after the catalogue moves. `kscript migrate FILE --dry-run` prints the edits (keyword spans, each file's SHA-256) and lists declarations that need manual review: a record with no members of its own, only a `with` list. Dependencies appear under `prerequisites` and are never edited. Running it again on migrated source finds no edit. Nothing is written yet, and `--apply` is not built. Check: `cargo test --locked --test records migrate`.
+`struct` declares exactly what `interface` declares today, with the same fields, defaults, methods, `with` list and rules, and both can sit in one module graph. A value of one is accepted where the other is named, so packages migrate leaf first without a flag day. `interface` stays valid; the plan retires it only after the catalogue moves. `kscript migrate FILE --dry-run` prints the edits (keyword spans, each file's SHA-256) and lists declarations that need manual review: a record with no members of its own, only a `with` list. Dependencies appear under `prerequisites` and are never edited. Running it again on migrated source finds no edit. Nothing is written yet, and applying the edits is not built. Check: the `migrate` tests in `tests/records.rs`.
 
 ### Behaviour contracts
 
@@ -639,7 +639,7 @@ echo show(Fake())
 | Grants | Dispatch adds no rights. The table is made in the calling module, and a library that calls it needs the [function value delegations](#function-values-and-callbacks) |
 | Editor | `item->` offers only the contract's methods |
 
-Check: `cargo test --locked --test records contract`, `--test generics bound`, `--test completion contract` and `--features host --test app_file_grants contract`. Not built: optional or defaulted contract parameters, a contract inside `list<…>`, a contract composed with `with`.
+Tests: `contract` in `tests/records.rs`, `tests/generics.rs` and `tests/completion.rs`, and `app_file_grants`. Not built: optional or defaulted contract parameters, a contract inside `list<…>`, a contract composed with `with`.
 
 ### Composition with `with [A, B]`
 
