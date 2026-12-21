@@ -191,6 +191,7 @@ fn declared(stmt: &Stmt) -> Option<(String, &'static str, bool)> {
             match t.base.as_str() {
                 "interface" => "interface",
                 "enum" => "enum",
+                "json" => "json",
                 _ => "type",
             },
             t.export,

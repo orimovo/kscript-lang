@@ -128,6 +128,15 @@ pub struct Refinement {
     /// Struct fields this declaration marks `private`, with `true` for
     /// `private set`.
     pub private: Vec<(String, bool)>,
+    /// `json Name for Type { field: "key" }`: the type, then each renamed
+    /// field, its wire key and the entry's span.
+    pub mapping: Option<Box<JsonMapping>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct JsonMapping {
+    pub target: (String, usize, usize),
+    pub keys: Vec<(String, String, usize, usize)>,
 }
 
 impl Refinement {
@@ -1928,6 +1937,7 @@ impl<'a> Parser<'a> {
                 choices: vec![],
                 hidden: false,
                 private,
+                mapping: None,
                 spans: vec![],
             }),
         });
@@ -2391,7 +2401,8 @@ impl<'a> Parser<'a> {
                 if top
                     && (matches!(self.ahead(1), "type" | "interface" | "enum")
                         || self.ahead(1) == "error" && self.ahead(3) == "{"
-                        || self.ahead(1) == "sealed" && self.ahead(2) == "type") =>
+                        || self.ahead(1) == "sealed" && self.ahead(2) == "type"
+                        || self.ahead(1) == "json" && self.ahead(3) == "for") =>
             {
                 self.bump();
                 S::Type(self.refinement(true)?)
@@ -2407,6 +2418,20 @@ impl<'a> Parser<'a> {
                     return Err(self.peek().error("Only allowed at top level"));
                 }
                 S::Type(self.refinement(false)?)
+            }
+            // `json` stays an ordinary name unless `Name for Type` follows.
+            "json"
+                if self.ahead(2) == "for"
+                    && [1, 3].iter().all(|&at| {
+                        self.tokens
+                            .get(self.at + at)
+                            .is_some_and(|next| next.word() && !next.newline)
+                    }) =>
+            {
+                if !top {
+                    return Err(self.peek().error("Only allowed at top level"));
+                }
+                S::Type(self.json_mapping(false)?)
             }
             // `sealed` stays an ordinary name anywhere else.
             "sealed"
@@ -2614,11 +2639,79 @@ impl<'a> Parser<'a> {
             choices: vec![],
             hidden: false,
             private: vec![],
+            mapping: None,
             error: true,
             spans,
         })
     }
+    /// Keys only: rules stay on the struct the mapping names.
+    fn json_mapping(&mut self, export: bool) -> Result<Refinement> {
+        self.bump();
+        let name = self.type_name()?;
+        self.need("for")?;
+        let word = self.peek();
+        let mut target = self.name()?;
+        if self.take(".") {
+            target = format!("{target}.{}", self.name()?);
+        }
+        let target = (target, word.start, self.end());
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let mut keys = vec![];
+        while !matches!(self.text(), "}" | "") {
+            self.tokens[self.at].statement = true;
+            let field = self.peek();
+            let label = self.name()?;
+            self.need(":")?;
+            let token = self.bump();
+            let key = match token.text.starts_with(['\'', '"']) {
+                true => self.string(token)?,
+                false => return Err(token.error("Expected a literal JSON key")),
+            };
+            let E::Str(key) = key else {
+                return Err(token.error("Expected a literal JSON key"));
+            };
+            if key.is_empty() || key.len() > 256 {
+                return Err(token.error("A JSON key holds 1 to 256 bytes"));
+            }
+            if keys.len() >= 256 {
+                return Err(field.error("Too many mapped fields"));
+            }
+            keys.push((label, key, field.start, token.end));
+            if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
+                return Err(self.peek().error("Expected a separator between keys"));
+            }
+        }
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        Ok(Refinement {
+            sealed: false,
+            export,
+            members: vec![],
+            optional: vec![],
+            name,
+            base: "json".into(),
+            min: None,
+            max: None,
+            one_of: false,
+            fold: 0,
+            with: vec![],
+            requires: vec![],
+            params: vec![],
+            contract: vec![],
+            pattern: None,
+            choices: vec![],
+            hidden: false,
+            private: vec![],
+            mapping: Some(Box::new(JsonMapping { target, keys })),
+            error: false,
+            spans: vec![],
+        })
+    }
     fn refinement(&mut self, export: bool) -> Result<Refinement> {
+        if self.text() == "json" {
+            return self.json_mapping(export);
+        }
         if self.text() == "error" {
             return self.error_declaration(export);
         }
@@ -2730,6 +2823,7 @@ impl<'a> Parser<'a> {
                             choices: vec![],
                             hidden: false,
                             private: vec![],
+                            mapping: None,
                             spans: vec![],
                         }),
                     });
@@ -2756,6 +2850,7 @@ impl<'a> Parser<'a> {
                 choices: vec![],
                 hidden: false,
                 private: vec![],
+                mapping: None,
                 spans: vec![],
             });
         }
@@ -2883,6 +2978,7 @@ impl<'a> Parser<'a> {
             choices: choices.unwrap_or_default(),
             hidden,
             private: vec![],
+            mapping: None,
             spans: vec![],
         })
     }
@@ -5015,6 +5111,7 @@ mod tests {
                 choices: vec![],
                 hidden: false,
                 private: vec![],
+                mapping: None,
                 error: false,
                 spans: vec![],
             })
