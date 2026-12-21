@@ -5,6 +5,19 @@ pub const LIMIT: usize = 16 * 1024 * 1024;
 pub const MARKER: &[u8; 32] = b"KScript-application-slot-v2-7Lc!";
 pub const INLINE: usize = 4096;
 
+/// Whether a decoded struct rule list is one the evaluator can read: every
+/// term starts with a known ASCII byte and the last rule is closed.
+#[allow(dead_code)]
+pub fn checks(terms: &[String]) -> bool {
+    terms.iter().all(|term| {
+        matches!(
+            term.as_bytes().first(),
+            Some(b'.' | b'#' | b'%' | b'\'' | b'+' | b'-' | b'0')
+                | Some(b'!' | b'=' | b'<' | b'>' | b'&' | b'|' | b';')
+        )
+    }) && terms.last().is_none_or(|term| term == ";")
+}
+
 #[allow(unused_macros)]
 macro_rules! instructions {
     ($visitor:ident) => {
@@ -29,3 +42,16 @@ macro_rules! instructions {
 }
 #[allow(unused_imports)]
 pub(crate) use instructions;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_malformed_rule_list_is_refused() {
+        let terms = |list: &[&str]| list.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert!(super::checks(&terms(&[])));
+        assert!(super::checks(&terms(&[".a", "#1", ">", ";"])));
+        for bad in [&["", ";"][..], &["\u{e9}", ";"], &["x", ";"], &[".a"]] {
+            assert!(!super::checks(&terms(bad)), "{bad:?}");
+        }
+    }
+}

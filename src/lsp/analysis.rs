@@ -1149,7 +1149,8 @@ impl<'a> Analysis<'a> {
                     .result
                     .as_deref()
                     .map_or(String::new(), |r| format!(": {r}"));
-                let signature = format!("action {}({}){result}", child.name, params.join(", "));
+                let word = if child.action { "action" } else { "fn" };
+                let signature = format!("{word} {}({}){result}", child.name, params.join(", "));
                 let id = declare(
                     self,
                     &child.name,
@@ -1159,7 +1160,10 @@ impl<'a> Analysis<'a> {
                     "action",
                     signature,
                 );
-                actions.push(id);
+                // Only an action completes and resolves in `on={…}`.
+                if child.action {
+                    actions.push(id);
+                }
             }
         }
         let mut scope = Scope::new();

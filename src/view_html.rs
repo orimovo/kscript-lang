@@ -210,6 +210,14 @@ impl Lower<'_> {
                     };
                     parts.push(self.markup(kind, value));
                 }
+                // The library writes the attributes that submit the action.
+                Piece::Control(code) => {
+                    let code = self.file(code);
+                    let action = string(&self.source[code.0..code.1], code);
+                    let hook = member(name(self.alias, code), "control", code);
+                    let call = E::Call(Box::new(hook), vec![argument(action)]);
+                    parts.push(node(call, code));
+                }
                 Piece::Bool(flag, code) => {
                     let value = self.expr(code)?;
                     let at = (value.start, value.end);
@@ -342,10 +350,11 @@ pub(crate) fn lower(
     source: &str,
     base: usize,
     params: &[&str],
+    actions: &[&str],
     alias: &str,
     at: Range,
 ) -> Result<(Vec<Stmt>, Option<Layout>), Rejection> {
-    let pieces = typed(source, base, params)?;
+    let pieces = typed(source, base, params, actions)?;
     let mut padded = " ".repeat(base);
     padded.push_str(source);
     let mut lower = Lower {

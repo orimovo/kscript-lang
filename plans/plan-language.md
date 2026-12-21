@@ -259,7 +259,7 @@ Built (step 16): [key mappings](../docs/language.md#json-mappings), `strict` and
 
 ### Cross-field rules
 
-Planned as step 27, not built. A rule that needs two fields is declared on the struct:
+Built (step 27, 21 December): [rules](../docs/language.md#cross-field-rules). Failures name the rule's `fields` and `describe` lists `crossFieldRules`. Not built: `money`, duration and other native fields, and editor completion for rules. A rule that needs two fields is declared on the struct:
 
 ```text
 struct Unit {
