@@ -301,3 +301,231 @@ fn a_contract_bound_accepts_a_real_and_a_fake_and_keeps_the_contract_result() {
         "KS_CONTRACT",
     );
 }
+
+// Generic records (plan step 05 part 2).
+const PAGE: &str = "struct Issue { title: string, closed: bool = false }\nstruct Summary { title: string }\nstruct Tag { pinned: bool }\nstruct Page<T> {\n    items: list<T>\n    next: string? = null\n    fn size(): int => this.items.length\n    fn first(): T? => this.items.length > 0 ? this.items[0] : null\n}\n";
+const FIND_LIB: &str = "export fn find<T>(self: list<T>, test: fn(T): bool): T? {\n    for item in self {\n        if test(item) => return item\n    }\n    return null\n}\n";
+
+fn with_lib(source: &str) -> Script {
+    let script = Script::new(&format!("import \"./lib.kscript\" as lib\n{source}"));
+    std::fs::write(script.0.join("lib.kscript"), FIND_LIB).unwrap();
+    script
+}
+
+fn text_at(source: &str, error: &Value) -> String {
+    let (start, end) = (
+        error["start"].as_u64().unwrap() as usize,
+        error["end"].as_u64().unwrap() as usize,
+    );
+    source[start..end].to_owned()
+}
+
+#[test]
+fn a_generic_record_takes_its_arguments_from_the_slot_or_the_values() {
+    parity(
+        &format!(
+            "{PAGE}let issues: list<Issue> = [Issue(title: \"a\"), Issue(title: \"b\", closed: true)]\nlet page: Page<Issue> = Page(items: issues)\nlet same = Page(items: issues)\nfn latest(): Page<Issue> => Page(items: [])\nfn keep(p: Page<Issue>): int => p->size()\necho page->size()\necho same->first()?.title\necho latest()->size()\necho latest()->first() == null\necho keep(Page(items: issues))\nlet nested: list<Page<Issue>> = [page, same]\necho nested[1].items[0].title"
+        ),
+        "2\na\n0\ntrue\n2\na",
+    );
+}
+
+#[test]
+fn a_typed_page_search_yields_the_item_or_null() {
+    let source = format!(
+        "{PAGE}let issues: list<Issue> = [Issue(title: \"a\"), Issue(title: \"b\", closed: true)]\nlet page: Page<Issue> = Page(items: issues)\nlet hit: Issue? = page.items->find(fn(i) => i.closed)\necho hit?.title\nlet none: Issue? = page.items->find(fn(i) => i.title == \"z\")\necho none == null"
+    );
+    let script = with_lib(&source);
+    assert_eq!(script.invoke("run", &[], 0)["output"], "b\ntrue");
+    let binary = script
+        .0
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    script.invoke("build", &["--out", binary.to_str().unwrap()], 0);
+    let out = Command::new(binary).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), "b\ntrue");
+    // The result is an Issue?, never a Tag?.
+    let wrong = with_lib(&source.replace("let hit: Issue?", "let hit: int"));
+    assert!(matches!(
+        wrong.invoke("check", &[], 3)["code"].as_str(),
+        Some("KS_TYPE" | "KS_NULLABLE")
+    ));
+    // An unrelated callback fails at the callback.
+    let source = source.replace("fn(i) => i.closed", "fn(t: Tag) => t.pinned");
+    let error = with_lib(&source).invoke("check", &[], 3);
+    assert_eq!(error["code"], "KS_TYPE");
+    let shown = format!("import \"./lib.kscript\" as lib\n{source}");
+    assert!(text_at(&shown, &error).contains("fn(t: Tag)"), "{error}");
+}
+
+#[test]
+fn nested_items_fail_the_same_way_on_both_backends() {
+    parity(
+        &format!(
+            "{PAGE}fn raw(v: any): any => v\nfn load(): string {{\n    let data = {{items: [{{title: \"a\", closed: false}}, {{closed: true}}]}}\n    let p: Page<Issue> = raw(data) catch Type => return \"{{err.path}}|{{err.expected}}|{{err.code}}\"\n    return \"ok\"\n}}\necho load()"
+        ),
+        "items[1].title|string|KS_FIELD",
+    );
+    parity(
+        &format!(
+            "{PAGE}fn raw(v: any): any => v\nfn load(): string {{\n    let p: Page<Issue> = raw({{items: [{{title: \"a\", closed: false}}], next: 4}}) catch Type => return \"{{err.path}}|{{err.code}}\"\n    return \"ok\"\n}}\necho load()"
+        ),
+        "next|KS_TYPE",
+    );
+}
+
+#[test]
+fn misusing_a_generic_record_is_a_type_error_at_its_own_span() {
+    for (tail, shown) in [
+        ("let a = Page(items: [])", "Page(items: [])"),
+        (
+            "let a: Page = Page(items: [])",
+            "let a: Page = Page(items: [])",
+        ),
+        (
+            "let a: Page<Issue, Tag> = Page(items: [])",
+            "let a: Page<Issue, Tag> = Page(items: [])",
+        ),
+        (
+            "let a: Page<Issue> = Page(items: [])\nlet b: Page<Summary> = a",
+            "a",
+        ),
+        ("let a: Page<Issue?> = Page(items: [])", "Issue?"),
+        ("let a: Page<Issue | Tag> = Page(items: [])", "Issue | Tag"),
+        ("let a: Page<Nope> = Page(items: [])", "let a: Page<Nope>"),
+        ("let a: Page<int> = Page(items: [\"x\"])", "\"x\""),
+        ("fn f(p: Page<fn(): int>) => 1", "fn(): int"),
+    ] {
+        let source = format!("{PAGE}{tail}");
+        let error = fails(&source, "KS_TYPE");
+        assert!(text_at(&source, &error).contains(shown), "{tail} {error}");
+    }
+}
+
+#[test]
+fn a_chained_comparison_is_a_syntax_error_and_ordinary_ones_still_parse() {
+    for (tail, second) in [
+        ("let a = 1\necho a < 2 > (3)", ">"),
+        ("let a = 1\necho a <= 2 < 3", "<"),
+        (
+            "struct Page<T> { items: list<T> }\nlet x = [1]\necho Page<int>(items: x)",
+            ">",
+        ),
+    ] {
+        let error = fails(tail, "KS_SYNTAX");
+        assert_eq!(text_at(tail, &error), second, "{tail}");
+    }
+    parity(
+        "let a = 1\nlet b = 2\nlet flags = [true]\necho a < b\necho (a < b) in flags\necho a < b in flags\nlet l: list<list<int>> = [[1]]\nfn first<T>(xs: list<T>): T? => xs[0]\necho first(l)",
+        "true\ntrue\ntrue\n[1]",
+    );
+}
+
+#[test]
+fn one_instance_is_one_rule_across_modules_and_meets_one_contract() {
+    let script = Script::new(
+        "import \"./orm.kscript\" as orm\nimport \"./other.kscript\" as other\nstruct Real { fn list(): orm.Page<orm.Issue> => other.make() }\nstruct Fake {\n    n: int = 0\n    fn list(): orm.Page<orm.Issue> => orm.Page(items: [{title: \"f\"}, {title: \"g\"}])\n}\nlet p: orm.Page<orm.Issue> = other.make()\necho p->size()\necho orm.count(Real())\necho orm.count(Fake())\n",
+    );
+    std::fs::write(
+        script.0.join("orm.kscript"),
+        "export struct Issue { title: string }\nexport struct Page<T> {\n    items: list<T>\n    next: string? = null\n    fn size(): int => this.items.length\n}\nexport interface Store { fn list(): Page<Issue> }\nexport fn count(s: Store): int => s->list()->size()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        script.0.join("other.kscript"),
+        "import \"./orm.kscript\" as orm\nexport fn make(): orm.Page<orm.Issue> => orm.Page(items: [{title: \"o\"}])\n",
+    )
+    .unwrap();
+    assert_eq!(script.invoke("run", &[], 0)["output"], "1\n1\n2");
+    let native = script.native();
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stdout).trim_end(),
+        "1\n1\n2"
+    );
+    let described = script.invoke("describe", &[], 0);
+    let ids: Vec<_> = described["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["name"] == "Page<Issue>")
+        .collect();
+    assert_eq!(ids.len(), 1, "{described}");
+    assert_eq!(ids[0]["generic"], "Page");
+    assert_eq!(ids[0]["fields"]["items"], "Issue[]");
+    let generic = described["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "Page" && t["parameters"].is_array())
+        .unwrap();
+    assert_eq!(generic["parameters"][0], "T");
+}
+
+#[test]
+fn a_generic_function_matches_and_returns_an_instance() {
+    parity(
+        "struct Issue { title: string }\nstruct Page<T> { items: list<T>, next: string? = null }\nfn firstOf<T>(p: Page<T>): T? => p.items[0]\nfn single<T>(x: T): Page<T> => Page(items: [x])\nlet a: Page<Issue> = Page(items: [{title: \"q\"}])\necho firstOf(a)?.title\nlet b = single(5)\necho b.items[0]\nlet c: Page<int> = Page(items: [1, 2])\necho firstOf(c)",
+        "q\n5\n1",
+    );
+    fails(
+        "struct Page<T> { items: list<T> }\nstruct Box<T> { items: list<T> }\nfn firstOf<T>(p: Page<T>): T? => p.items[0]\nlet b: Box<int> = Box(items: [1])\necho firstOf(b)",
+        "KS_TYPE",
+    );
+}
+
+#[test]
+fn instances_nest_and_may_name_themselves_with_the_same_arguments() {
+    parity(
+        "struct Issue { title: string }\nstruct Page<T> { items: list<T> }\nstruct Box<T> { page: Page<T>, label: string = \"x\" }\nstruct Node<T> { value: T, next: Node<T>? = null }\nlet issues: list<Issue> = [{title: \"a\"}]\nlet b: Box<Issue> = Box(page: Page(items: issues))\necho b.page.items[0].title\nlet n = Node(value: 1, next: Node(value: 2))\necho n.next?.value\nlet q: Node<string> = Node(value: \"s\")\necho q.value",
+        "a\n2\ns",
+    );
+    fails(
+        "struct Node<T> { value: T, next: Node<list<T>>? = null }\nlet n: Node<int>? = null",
+        "KS_TYPE",
+    );
+}
+
+#[test]
+fn instances_are_bounded_per_declaration() {
+    let make = |count: usize| {
+        let mut source = String::from("struct Page<T> { items: list<T> }\n");
+        for i in 0..count {
+            source += &format!("struct T{i} {{ v: int }}\nlet a{i}: Page<T{i}>? = null\n");
+        }
+        source
+    };
+    Script::new(&make(256)).invoke("check", &[], 0);
+    fails(&make(257), "KS_LIMIT");
+}
+
+#[test]
+fn generic_records_report_spans_after_multibyte_text_and_crlf() {
+    let source =
+        format!("// 🧭 日本語\r\n{}", PAGE.replace('\n', "\r\n")) + "let a = Page(items: [])\r\n";
+    let error = fails(&source, "KS_TYPE");
+    assert!(
+        text_at(&source, &error).starts_with("Page(items"),
+        "{error}"
+    );
+    assert_eq!(error["span"]["line"], 11);
+    let source = "// 🧭 日本語\r\nlet a = 1\r\nlet b = a < 2 > 3\r\n".to_owned();
+    let error = fails(&source, "KS_SYNTAX");
+    assert_eq!(text_at(&source, &error), ">");
+    assert_eq!(error["span"]["line"], 3);
+}
+
+#[test]
+fn a_generic_record_cannot_yet_compose_or_be_a_contract() {
+    fails(
+        "struct Base { a: int }\nstruct Page<T> with [Base] { items: list<T> }\n",
+        "KS_SYNTAX",
+    );
+    fails(
+        "interface Store<T> { fn read(key: string): string }\n",
+        "KS_SYNTAX",
+    );
+    fails(
+        "struct Page<T> { items: list<T>, each: fn(T): bool }\nlet p: Page<int>? = null\n",
+        "KS_TYPE",
+    );
+}

@@ -237,7 +237,15 @@ pub fn locate(input: Val, ty: &str, rules: &[Rule]) -> (String, String) {
     let mut keys = vec![];
     let expected = fault(input, ty, rules, 0, &mut keys).unwrap_or_else(|| name(ty, rules));
     keys.reverse();
-    (keys.join("."), expected)
+    // An index joins the key before it: `items[1].title`.
+    let mut path = String::new();
+    for key in &keys {
+        if !path.is_empty() && !key.starts_with('[') {
+            path.push('.');
+        }
+        path.push_str(key);
+    }
+    (path, expected)
 }
 
 fn name(ty: &str, rules: &[Rule]) -> String {
@@ -271,6 +279,21 @@ fn fault(
         Some(inner) => (inner, input.reveal()),
         None => (ty, input),
     };
+    // A list of declared records names the first element that fails.
+    if let Some(item) = ty.strip_suffix("[]")
+        && let Val::List(items) = &input
+    {
+        if depth >= 48 {
+            return Some(name(ty, rules));
+        }
+        for (at, element) in items.iter().enumerate() {
+            if let Some(found) = fault(element.clone(), item, rules, depth + 1, keys) {
+                keys.push(format!("[{at}]"));
+                return Some(found);
+            }
+        }
+        return None;
+    }
     let Some(rule) = rule_id(ty).map(|id| &rules[id]) else {
         return input.coerce(ty).err().map(|_| ty.to_owned());
     };

@@ -105,6 +105,36 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
     recover(&source[..at], tokens, hole)
 }
 
+/// Whether the caret sits inside the type arguments of a written type, as in
+/// `let page: Page<` or `fn f(): list<Page<Issue, `.
+fn generic_arguments(tokens: &[&str]) -> bool {
+    let word = |t: &str| t.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let mut depth = 0;
+    for (at, &token) in tokens.iter().enumerate().rev() {
+        match token {
+            ">" => depth += 1,
+            "<" if depth > 0 => depth -= 1,
+            "<" => {
+                let Some(name) = at.checked_sub(1).map(|i| tokens[i]) else {
+                    return false;
+                };
+                if !name.starts_with(char::is_uppercase) {
+                    return false;
+                }
+                let before = tokens[..at - 1]
+                    .iter()
+                    .rposition(|t| !word(t) && *t != ".")
+                    .map(|i| tokens[i]);
+                return matches!(before, Some(":" | "->" | "<"));
+            }
+            "," | "." => {}
+            t if word(t) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn recover(prefix: &str, tokens: &[&str], hole: &str) -> Option<Vec<Stmt>> {
     let mut close = Vec::new();
     for &token in tokens {
@@ -207,6 +237,8 @@ fn declaration<'a>(
         return compiler::declaration(graph, owner, ty).filter(|d| owner == 0 || d.export);
     }
     // Single buffers and failed imports can still use local declarations.
+    // `Page<Issue>` names the declaration `Page`.
+    let ty = ty.split_once('<').map_or(ty, |(head, _)| head);
     decls.iter().find_map(|stmt| match &stmt.kind {
         S::Type(d) if d.name == ty => Some(d),
         _ => None,
@@ -1417,6 +1449,15 @@ pub(crate) fn complete_with(
         };
         for (name, _) in rule.map_or(&[][..], |rule| &rule.members) {
             offer(name, "");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
+    // Inside `Page<` of a written type, offer the declared types.
+    if generic_arguments(&tokens) {
+        for stmt in &decls {
+            if let S::Type(d) = &stmt.kind {
+                offer(&d.name, "");
+            }
         }
         return Ok(json!({"items":items,"start":start,"end":end}));
     }

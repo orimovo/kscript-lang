@@ -427,7 +427,39 @@ fn title<T: Named>(item: T): string => item.name
 
 The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
-A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. Not built: generic records such as `struct Page<T>` and type arguments written as `Page<Issue>`. Tests: `callback` in `tests/generics.rs`.
+A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. A callback result variable is still not inferred. Tests: `callback` in `tests/generics.rs`.
+
+### Generic records
+
+```kscript
+struct Issue { title: string }
+struct Page<T> {
+    items: list<T>
+    next: string? = null
+    fn size(): int => this.items.length
+}
+let issues: list<Issue> = [{title: "a"}, {title: "b"}]
+let page: Page<Issue> = Page(items: issues)
+echo page->size()
+fn latest(): Page<Issue> => Page(items: [])
+echo latest()->size()
+```
+
+| Rule | Detail |
+| --- | --- |
+| Declaring | `struct Page<T, U>` takes up to 8 capitalised, distinct variables. A bare `Page` in a type is `KS_TYPE` |
+| Writing a type | `Page<Issue>` only where a type is written: fields, parameters, results, `let`, `list<Page<Issue>>`, `orm.Page<orm.Issue>`. An argument is one plain type: `?`, `\|`, `hidden` and `fn(..)` are `KS_TYPE`. A wrong count is `KS_TYPE` |
+| Constructing | Always `Page(...)`. The slot (`let`, argument, field, result) fixes `T` first, then the arguments. Nothing fixing `T` is `KS_TYPE` at the call: `Page(items: [])` needs a slot. An empty list or `null` says nothing about `T` |
+| Not a call spelling | There is no `Page<Issue>(...)`. A second ordering comparison, `a < b > c`, is `KS_SYNTAX` at the second operator (it never worked: a `bool` is not ordered), so type arguments cannot be misread as one. `a < b`, `(a < b) in flags` and `a < b in flags` are unchanged, and typed route literals `/x/:y<z>` are untouched |
+| Instances | One rule per (declaration, arguments), shared by every module that writes it. Rules are data, so the VM and standalone builds check `Page<Issue>` as any record: a bad nested item is `KS_FIELD` at `items[1].title` in both |
+| Code | Methods and the constructor compile once with `T` as `any`, like generic functions. A call substitutes the receiver's arguments into the result and checks it |
+| Variance | Invariant. `Page<Issue>` into `Page<Summary>` is `KS_TYPE`. A value of unknown type is checked at the instance |
+| Generic functions | `fn firstOf<T>(p: Page<T>): T?` matches an instance, and `fn single<T>(x: T): Page<T>` returns one |
+| Contracts | An instance meets a contract by shape, so `interface Store { fn list(): Page<Issue> }` takes a real and a fake store |
+| Limits | 256 instances per declaration (`KS_LIMIT`). A declaration naming itself with other arguments (`next: Node<list<T>>`) is `KS_TYPE`; `next: Node<T>?` is fine |
+| Editor | `describe` lists `Page<Issue>` with its filled-in fields and `Page` with its `parameters`. Completion offers declared types inside `Page<` and the fields of a `Page<Issue>` value |
+
+Not built: explicit arguments in an expression, bounds on a struct variable, generic contracts, generic `type` and aliases, `map<K, V>`, `with [...]` on or naming a generic record, `requires` naming `T`, generic models, `json` mapping a bare generic, optional, union or function type arguments, function-typed fields that name `T`, and completing fields of `page.items[0]`. Tests: `tests/generics.rs` and `tests/completion.rs`.
 
 ### Test assertions
 
