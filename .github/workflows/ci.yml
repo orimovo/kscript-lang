@@ -105,6 +105,7 @@ jobs:
         run: rustup target add x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-bin: 'false'
           key: frontend
           # Both shards build the same targets; one saves the shared cache.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
@@ -162,6 +163,7 @@ jobs:
         run: rustup target add x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-bin: 'false'
           key: package
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # After rust-cache: a partial cache restore empties target/.
@@ -199,6 +201,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-bin: 'false'
           key: macos-binaries
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # After rust-cache: a partial cache restore empties target/.
@@ -269,6 +272,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-bin: 'false'
           key: performance-${{ matrix.target }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - if: matrix.target == 'host'
@@ -303,6 +307,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-bin: 'false'
           workspaces: |
             candidate -> target/candidate-build
             base -> target/base-build

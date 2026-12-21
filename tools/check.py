@@ -93,6 +93,19 @@ def check_feature_tests(workflow):
         raise ValueError(f"{workflow.name} must run --bins --tests with the host features, without --test")
 
 
+def check_rust_cache(workflows):
+    """rust-cache must leave Cargo's bin directory alone.
+
+    Before it saves, it deletes the programs that were in bin when the job
+    started, rustc and cargo included. Jobs on one self-hosted machine share
+    that directory, so a job that is still building loses its compiler.
+    """
+    for path in sorted(workflows.glob("*.yml")):
+        for step in re.split(r"(?m)^ *- (?=\w+:)", path.read_text(encoding="utf-8")):
+            if "uses: Swatinem/rust-cache@" in step and not re.search(r"(?m)^ *cache-bin: *['\"]?false['\"]? *$", step):
+                raise ValueError(f"{path.name} must set cache-bin: 'false' on every rust-cache step")
+
+
 def check_reference(binary):
     directory = ROOT / "tests/reference"
     for name, (code, expected) in CASES.items():
@@ -121,6 +134,7 @@ def main():
         return 1
     check_catalogue_pins(ROOT / ".github/workflows")
     check_feature_tests(ROOT / ".github/workflows/ci.yml")
+    check_rust_cache(ROOT / ".github/workflows")
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))
