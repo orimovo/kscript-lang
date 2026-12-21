@@ -14,6 +14,7 @@ mod arguments;
 pub(crate) use arguments::{method_flags, method_words};
 mod builders;
 mod closures;
+mod contracts;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
@@ -136,7 +137,8 @@ pub(crate) fn extensions<'a>(
         // A named receiver keeps its base operations. An extension on a
         // declared type must resolve to that same declaration in this graph.
         let matches = if known(&p.ty) {
-            accepts_receiver(&p.ty, kind)
+            // `list<T>` with a type variable is `any[]`: any list.
+            accepts_receiver(&p.ty, kind) || p.ty == "any[]" && receiver(kind) == "list"
         } else {
             actual.is_some_and(|rule| {
                 declaration(graph, owner, &p.ty).is_some_and(|d| std::ptr::eq(d, rule))
@@ -419,6 +421,7 @@ static SIGNATURE: Refinement = Refinement {
     spans: Vec::new(),
     hidden: false,
     requires: Vec::new(),
+    contract: Vec::new(),
 };
 
 fn sealed_error(at: Span) -> Value {
@@ -2065,6 +2068,20 @@ impl Compiler<'_, '_> {
         {
             return self.cast_function(actual, expected, id, choice, where_);
         }
+        if let Some(contract) = self.cx.contract(expected) {
+            return self.cast_contract(actual, expected, contract, where_, value.is_none());
+        }
+        if let Some(item) = item_rule(expected)
+            && self.cx.contract(&format!("#{item}")).is_some()
+            && actual != expected
+            && Some(actual) != expected.strip_suffix('?')
+        {
+            return Err(err(
+                "KS_CONTRACT",
+                where_,
+                "A list of a contract is not supported yet. Pass each struct to a contract parameter instead",
+            ));
+        }
         if let Some(item) = item_rule(expected) {
             // A list of a declared type is checked element by element through
             // a rule of its own.
@@ -3230,6 +3247,9 @@ impl Compiler<'_, '_> {
                     present(&t, span(v))?;
                 }
                 let model = self.model.take();
+                if let Some(contract) = self.cx.contract(&t) {
+                    return self.contract_call(contract, name, args);
+                }
                 let base = self.cx.underlying(&t);
                 let mut foreign = None;
                 if let Some(id) = rule_id(&t) {
@@ -3739,6 +3759,14 @@ impl Compiler<'_, '_> {
                 // The `?` goes on the resolved kind: in a written `fn(): T`
                 // it would mark the result.
                 let mut expected = self.bound_type(owner, model, &p.ty)?;
+                if let Some(g) = generic
+                    && let Some(written) = g.params.get(i)
+                {
+                    self.hold_contracts(owner, g, &mut inferred);
+                    if let Some(callback) = self.specialise_callback(owner, g, written, &inferred) {
+                        expected = callback;
+                    }
+                }
                 if (p.optional && p.default.is_none() || p.group.is_some())
                     && !expected.ends_with('?')
                 {
@@ -3803,6 +3831,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Call(id, key));
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
+            self.hold_contracts(owner, g, &mut inferred);
             let mut map = inferred;
             for v in &g.vars {
                 if !map.iter().any(|(n, _)| n == v) {

@@ -121,6 +121,8 @@ Reserve `interface` for bodyless method signatures. Match visible receiver metho
 
 Bind signatures in `src/compiler.rs` and dispatch in `src/vm.rs`. Keep callback records usable. Trial a real and fake reader in `libraries/kscript-cache/src/cache.test.kscript` using struct methods wrapping existing lookup calls.
 
+Built (step 05): the [contract rules](../docs/language.md#behaviour-contracts). A bodyless `interface` holds only signatures and a struct meets it by shape. The compiler wraps the struct in a table of function values, so dispatch needs no VM change and cannot add rights. Not built: a list of a contract and optional parameters.
+
 **Accept** in `tests/records.rs` when both implementations dispatch correctly through an imported contract, wrong signatures fail before execution and an undeclared method is inaccessible. Confirm dispatch cannot bypass grants.
 
 ## 7. Generics
@@ -134,6 +136,8 @@ fn find<T>(self: list<T>, test: fn(T): bool): T?
 Extend existing function inference to parameterized records and nested signatures. Substitute invariant arguments through fields, calls and returns. Check bodies against bounds. Diagnose conflicting substitutions. Require explicit arguments for unresolved record construction and preserve existing unbound function behaviour.
 
 Extend `src/compiler.rs` and `src/compiler/arguments.rs`. Migrate `find` in `libraries/kscript-collections/src/index.kscript` with its existing null-on-miss behaviour.
+
+Built (step 05): callback parameters naming a type variable take the type earlier arguments fixed, and `self: list<T>` extensions apply to typed lists ([rules](../docs/language.md#lists-and-generic-functions)). Not built: generic records and their type arguments, which need instances declared before type ids are assigned and a call spelling that cannot be read as a comparison.
 
 **Accept** in `tests/generics.rs` and `libraries/kscript-collections/src/collections.test.kscript` when searching a typed issue page yields `Issue?`, an unrelated predicate fails and malformed nested items fail at the boundary.
 

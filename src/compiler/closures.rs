@@ -383,13 +383,24 @@ impl Compiler<'_, '_> {
                 &format!("Expected a function, got {}", self.cx.spell_kind(&t)),
             ));
         }
-        let signature = self.typed(&t).map(|id| self.cx.signature_parts(id));
+        self.apply_typed(&t, args, span(target), called)
+    }
+
+    // Call the function value on the stack, whose kind is `t`.
+    pub(super) fn apply_typed(
+        &mut self,
+        t: &str,
+        args: &[Arg],
+        target: Span,
+        called: Span,
+    ) -> Result<String> {
+        let signature = self.typed(t).map(|id| self.cx.signature_parts(id));
         let Some((params, result)) = signature else {
             for arg in args {
                 self.expr(&arg.value)?;
             }
             let pc = self.emit(Op::Apply(args.len()));
-            self.spans[pc] = span(target);
+            self.spans[pc] = target;
             return Ok("any".into());
         };
         if args.len() != params.len() {
@@ -404,7 +415,7 @@ impl Compiler<'_, '_> {
             self.cast(&actual, expected, Some(&arg.value))?;
         }
         let pc = self.emit(Op::Apply(args.len()));
-        self.spans[pc] = span(target);
+        self.spans[pc] = target;
         self.cast_result(&result, called)?;
         Ok(result)
     }
@@ -492,7 +503,12 @@ impl Context<'_> {
     }
 
     // The signature of a function value's own declaration.
-    fn signature(&mut self, params: Vec<String>, result: String, spelled: String) -> usize {
+    pub(super) fn signature(
+        &mut self,
+        params: Vec<String>,
+        result: String,
+        spelled: String,
+    ) -> usize {
         let sealed = self.sealed_result(&result);
         let rule = signature_rule(params, result, sealed, spelled);
         let rules = &mut self.program.rules;
@@ -539,7 +555,7 @@ impl Context<'_> {
     }
 
     // The source spelling of resolved kinds, for diagnostics.
-    fn spell(&self, params: &[String], result: &str) -> String {
+    pub(super) fn spell(&self, params: &[String], result: &str) -> String {
         let params: Vec<_> = params.iter().map(|p| self.spell_kind(p)).collect();
         let result = match result {
             "any" => String::new(),

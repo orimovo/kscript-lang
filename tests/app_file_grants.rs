@@ -132,6 +132,22 @@ fn a_dependency_cannot_borrow_rights_through_an_application_function() {
 }
 
 #[test]
+fn a_dependency_cannot_borrow_rights_through_a_contract() {
+    let p = Project::new("contract");
+    p.put("app/lib/a.kscript", PING);
+    p.library(
+        "app/wrap",
+        "acme/wrap",
+        "export interface Reader { fn read(): string }\nexport fn call(reader: Reader): string => reader->read()\n",
+    );
+    p.reject(
+        "import \"acme/wrap\" as wrap\nimport \"./lib/a.kscript\" as a\nstruct Mine { fn read(): string => a.name() }\necho wrap.call(Mine())\n",
+        "KS_GRANT",
+        "wrap/src/index.kscript",
+    );
+}
+
+#[test]
 fn relative_imports_cannot_enter_a_package_or_leave_the_application() {
     let p = Project::new("escape");
     // A declared dependency's folder, and an undeclared nested package.

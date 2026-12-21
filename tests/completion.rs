@@ -151,3 +151,21 @@ fn fence_members_follow_the_visible_handler_signature() {
         assert_eq!(complete(&format!("{prefix}{suffix}"))["items"], items);
     }
 }
+
+#[test]
+fn a_contract_offers_only_its_own_methods() {
+    let contract =
+        "interface Store { fn read(key: string): string\n fn write(key: string): bool }\n";
+    for (tail, items) in [
+        ("fn f(s: Store) => s->▏", json!(["read()", "write()"])),
+        ("fn f(s: Store) => s->re▏", json!(["read()"])),
+        // Nothing of the map or of a struct behind it.
+        ("fn f(s: Store) => s->ke▏", json!([])),
+    ] {
+        assert_eq!(
+            complete(&format!("{contract}{tail}"))["items"],
+            items,
+            "{tail}"
+        );
+    }
+}
