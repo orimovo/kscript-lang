@@ -66,6 +66,8 @@ const DEFAULT_PER_IP: usize = 16;
 const MAX_HEADS: usize = 256;
 const MAX_READY: usize = 64;
 const MAX_HEAD_BYTES: usize = 64 * 1024;
+const MAX_REFUSED: usize = 64;
+const REFUSED_FOR: Duration = Duration::from_secs(2);
 // Timers: a floor so a timer cannot become a busy loop, a ceiling for sanity,
 // and a few per socket.
 const MIN_TIMER: u64 = 100;
@@ -236,6 +238,8 @@ struct Table {
     ready: VecDeque<Ready>,
     // Heads and sockets per peer address.
     ips: BTreeMap<IpAddr, usize>,
+    // Refused connections, read until the peer is done or time runs out.
+    refused: Vec<(TcpStream, Time)>,
     // Alternates between plain requests and socket events.
     turn: bool,
 }
@@ -448,6 +452,14 @@ impl Table {
         sock.state = State::Dead;
         sock.stop_timers();
         sock.report(code, false);
+        // Closing with unread input can reset the connection and discard the
+        // close frame still on its way. Take what has already arrived.
+        let mut scratch = [0u8; 4096];
+        for _ in 0..16 {
+            if !matches!(sock.stream.pull(&mut scratch), Ok(1..)) {
+                break;
+            }
+        }
         sock.stream.close();
         if let Some(name) = sock.name.take()
             && self.names.get(&name) == Some(&id)
@@ -470,11 +482,36 @@ impl Table {
         }
     }
 
-    /// A connection is refused or dropped before it is a socket.
-    fn turn_away(stream: &mut TcpStream, status: &str) {
+    /// A connection is refused or dropped before it is a socket. The reply
+    /// goes out, then the connection is read until the peer is done, so a peer
+    /// that is still sending does not get a reset that discards the reply.
+    fn turn_away(&mut self, stream: &TcpStream, status: &str) {
         let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        let _ = Write::write(stream, reply.as_bytes());
-        let _ = stream.shutdown(std::net::Shutdown::Both);
+        let _ = Write::write(&mut &*stream, reply.as_bytes());
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        if self.refused.len() < MAX_REFUSED
+            && let Ok(copy) = stream.try_clone()
+        {
+            self.refused.push((copy, self.now));
+        }
+    }
+
+    fn drain_refused(&mut self) {
+        let now = self.now;
+        self.refused.retain_mut(|(stream, since)| {
+            let mut buf = [0u8; 1024];
+            for _ in 0..8 {
+                match Read::read(stream, &mut buf) {
+                    Ok(0) => return false,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        return now.saturating_sub(*since) < REFUSED_FOR;
+                    }
+                    Err(_) => return false,
+                }
+            }
+            now.saturating_sub(*since) < REFUSED_FOR
+        });
     }
 
     /// New connections, without ever waiting for one to speak.
@@ -489,7 +526,7 @@ impl Table {
                 None => break,
             };
             match accepted {
-                Ok((mut stream, peer)) => {
+                Ok((stream, peer)) => {
                     active = true;
                     let ip = peer.ip();
                     if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err()
@@ -497,7 +534,7 @@ impl Table {
                         continue;
                     }
                     if self.ips.get(&ip).copied().unwrap_or(0) >= self.limits.per_ip {
-                        Self::turn_away(&mut stream, "503 Service Unavailable");
+                        self.turn_away(&stream, "503 Service Unavailable");
                         continue;
                     }
                     *self.ips.entry(ip).or_default() += 1;
@@ -548,21 +585,18 @@ impl Table {
                                 Some(match String::from_utf8(std::mem::take(&mut head.bytes)) {
                                     Ok(text) => Some((text, remainder)),
                                     Err(_) => {
-                                        Self::turn_away(&mut head.stream, "400 Bad Request");
+                                        self.turn_away(&head.stream, "400 Bad Request");
                                         None
                                     }
                                 });
                         } else if head.bytes.len() > MAX_HEAD_BYTES {
-                            Self::turn_away(
-                                &mut head.stream,
-                                "431 Request Header Fields Too Large",
-                            );
+                            self.turn_away(&head.stream, "431 Request Header Fields Too Large");
                             verdict = Some(None);
                         }
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                         if self.now.saturating_sub(head.since) > self.limits.head {
-                            Self::turn_away(&mut head.stream, "408 Request Timeout");
+                            self.turn_away(&head.stream, "408 Request Timeout");
                             verdict = Some(None);
                         }
                         break;
@@ -603,6 +637,7 @@ impl Table {
         self.refresh();
         let mut active = self.accept();
         active |= self.read_heads();
+        self.drain_refused();
         if !scan {
             return active;
         }
