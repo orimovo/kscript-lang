@@ -85,6 +85,7 @@ pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
             name: name.clone(),
             property: Some((field.value.start, kind.clone())),
             method: None,
+            action: false,
             modifiers: vec![],
             args: vec![],
             children: None,
@@ -400,7 +401,19 @@ impl Compiler<'_, '_> {
                         hook_name(prefix, &child.name, self.at)
                             .is_ok_and(|hook| self.exported(owner, &hook))
                     });
-                    if cfg!(feature = "host") && self.exported(owner, "member") && !named {
+                    let open = cfg!(feature = "host") && self.exported(owner, "member") && !named;
+                    // Without a component nothing would check or expose it.
+                    let typed = |id: &usize| self.cx.functions[id - 1].1.typed_field();
+                    if child.action
+                        && !(open && self.cx.names[owner].get("field").is_some_and(typed))
+                    {
+                        return Err(err(
+                            "KS_SIGNATURE",
+                            self.at,
+                            "Only a component declares an action. Write fn",
+                        ));
+                    }
+                    if open {
                         // An open method set: the compiler lifts each method
                         // to a module function. The library sees only the name.
                         let id = self.fixed_hook(&contract, "member", 2)?;
@@ -1981,16 +1994,13 @@ impl Compiler<'_, '_> {
         };
         self.check_access(owner, id, at)?;
         let f = self.cx.functions[id - 1].1;
-        // `Block.dispatch` fills an action's parameters from the client's
-        // input, so the policy of a dispatched member reads none of them.
-        if !f.params.is_empty()
-            && let Some((block, _)) = self.function.and_then(|f| f.name.split_once(".@"))
-            && self.cx.names[self.module].contains_key(format!("{block}.dispatch").as_str())
-        {
+        // `Block.apply` fills an action's parameters from the client's input,
+        // so the policy of an action reads none of them.
+        if !f.params.is_empty() && self.function.is_some_and(|f| f.name.contains(".@action:")) {
             return Err(err(
                 "KS_SIGNATURE",
                 at,
-                "A dispatched action's policy cannot read the action input",
+                "An action's policy cannot read the action input",
             ));
         }
         if f.result
