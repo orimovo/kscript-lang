@@ -3,12 +3,12 @@
 install_kscript() (
     set -eu
     fail() { printf 'kscript install failed: %s\n' "$*" >&2; exit 1; }
-    version=0.9.0
+    version=0.10.0
     base="https://github.com/orimovo/kscript-lang/releases/download/v$version"
     libraries=https://github.com/orimovo/kscript-libraries/releases
     # The catalogue this release was tested with. cut_release.py copies it from catalogue.json.
-    pinned_tag=catalog/328.1
-    pinned_sha256=9602b63417110253c48570e0463bc5b8caeccb1cf44b842d38045e0c966d0616
+    pinned_tag=catalog/349.1
+    pinned_sha256=47a5bff648ff1d4cab0afcc47fdcaabafcde54569f4dbd7c1a99549f553b97b7
     profile=dev
     developer=
     no_modify_path=
