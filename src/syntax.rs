@@ -9,9 +9,14 @@ pub struct Stmt {
     pub end: usize,
 }
 
+/// A thrown payload's fields with the span of each name.
+type ErrorFields = (Vec<(String, Expr)>, Vec<(usize, usize)>);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Catch {
     pub kind: Option<String>,
+    /// Where the type was written, for a diagnostic on it.
+    pub kind_at: (usize, usize),
     pub name: String,
     pub filter: Option<Expr>,
     pub body: Vec<Stmt>,
@@ -1915,6 +1920,8 @@ impl<'a> Parser<'a> {
             self.bump();
             let mut kind = None;
             let mut name = "err".to_owned();
+            let kind_start = self.peek().start;
+            let mut kind_end = kind_start;
             if self.peek().word() && self.text() != "when" {
                 let mut word = self.name()?;
                 // `alias.Name` selects an error another module declared.
@@ -1930,6 +1937,7 @@ impl<'a> Parser<'a> {
                         word.push_str(&self.type_name()?);
                     }
                 }
+                kind_end = self.end();
                 if self.take("as") {
                     kind = Some(word);
                     name = self.name()?;
@@ -1939,6 +1947,7 @@ impl<'a> Parser<'a> {
                     name = word;
                 }
             }
+            let kind_at = (kind_start, kind_end);
             let filter = self.take("when").then(|| self.condition()).transpose()?;
             let arrow = self.text() == "=>";
             let mut body = self.clause_body()?;
@@ -1952,6 +1961,7 @@ impl<'a> Parser<'a> {
             }
             catches.push(Catch {
                 kind,
+                kind_at,
                 name,
                 filter,
                 body,
@@ -1976,14 +1986,17 @@ impl<'a> Parser<'a> {
             && (self.ahead(3) == "(" || self.ahead(3).starts_with(['"', '\'']))
     }
     // `{ name: value, ... }` after `throw` or after a thrown message.
-    fn error_fields(&mut self) -> Result<Vec<(String, Expr)>> {
+    fn error_fields(&mut self) -> Result<ErrorFields> {
         let mut fields = vec![];
+        let mut spans = vec![];
         let open = self.at;
         self.bump();
         let mut keys = vec![];
         let mut lines = false;
         while self.text() != "}" {
             keys.push(self.at);
+            let at = self.peek();
+            spans.push((at.start, at.end));
             let key = self.name()?;
             self.need(":")?;
             fields.push((key, self.expr(0)?));
@@ -2004,7 +2017,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.need("}")?;
-        Ok(fields)
+        Ok((fields, spans))
     }
     fn thrown(&mut self) -> Result<E> {
         let start = self.bump().start;
@@ -2020,12 +2033,15 @@ impl<'a> Parser<'a> {
             return Ok(E::Throw(None));
         }
         let mut fields = vec![];
+        // Where each field's name was written, for a diagnostic on it.
+        let mut keys: Vec<(usize, usize)> = vec![];
         if self.text() == "{" {
-            fields = self.error_fields()?;
+            (fields, keys) = self.error_fields()?;
         } else if self.peek().word() && self.text().starts_with(char::is_uppercase)
             || self.qualified_throw()
         {
             let mut t = self.bump();
+            let first = t.start;
             let mut name = t.text.to_owned();
             // `alias.Name` throws an error another module declared.
             if self.text() == "." {
@@ -2036,13 +2052,15 @@ impl<'a> Parser<'a> {
             fields.push((
                 "type".into(),
                 Expr {
-                    start: t.start,
+                    start: first,
                     end: t.end,
                     kind: E::Str(name),
                 },
             ));
+            keys.push((first, t.end));
             if self.text() == "(" {
                 for arg in self.args(false)? {
+                    keys.push((arg.value.start, arg.value.end));
                     fields.push((
                         arg.label
                             .ok_or_else(|| t.error("Expected named error fields"))?,
@@ -2050,10 +2068,14 @@ impl<'a> Parser<'a> {
                     ));
                 }
             } else {
-                fields.push(("message".into(), self.expr(1)?));
+                let message = self.expr(1)?;
+                keys.push((message.start, message.end));
+                fields.push(("message".into(), message));
                 // `throw Name "message" { field: value }` adds the payload.
                 if self.text() == "{" && !self.peek().newline {
-                    fields.extend(self.error_fields()?);
+                    let (more, spans) = self.error_fields()?;
+                    fields.extend(more);
+                    keys.extend(spans);
                 }
             }
         } else {
@@ -2067,7 +2089,7 @@ impl<'a> Parser<'a> {
         Ok(E::Throw(Some(Box::new(Expr {
             start,
             end: self.end(),
-            kind: E::Map(fields, vec![]),
+            kind: E::Map(fields, keys),
         }))))
     }
     fn statement(&mut self, top: bool) -> Result<Stmt> {

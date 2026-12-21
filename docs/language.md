@@ -506,9 +506,9 @@ The output is `ab after 3: Issue missing`, then `cd`.
 | Rule | Detail |
 | --- | --- |
 | Declaring | Top level only, `export error Name { ... }` to share. Names start with a capital. `type`, `message` and `cause` are reserved fields (`KS_DUPLICATE`), as are the names `Type` and `Validation`, which the runtime throws itself. At most 16 fields |
-| Throwing | A missing field is `KS_FIELD`, an undeclared field is `KS_FIELD` at that field, a wrong type is `KS_TYPE`, a broken refinement is `KS_REFINEMENT`. A literal that fails is reported at the throw. Throws of undeclared names stay as before |
-| Catching | `catch Name as e` and `catch Name =>` check the failure against the declaration, then type `e` and `err`. `catch A \| B` and a lowercase name bind an untyped map as before. `cause` keeps the original failure, a bare `throw` rethrows it and `finally` runs once |
-| Other modules | Write `lib.NotFound` in `throw` and `catch` for an exported error. The failure's `type` stays `NotFound` |
+| Throwing | A missing field is `KS_FIELD`, an undeclared field is `KS_FIELD` at its name, a wrong type is `KS_TYPE`, a broken refinement is `KS_REFINEMENT`. A literal that fails is reported at the throw. Throws of undeclared names stay as before |
+| Catching | `catch Name as e` and `catch Name =>` check the failure against the declaration, then type `e` and `err`. `catch A \| B` and a lowercase name bind an untyped map as before. `cause` keeps the original failure, a bare `throw` in a typed handler rethrows the checked copy (declared fields only) and `finally` runs once |
+| Other modules | Write `lib.NotFound` in `throw` and `catch` for an exported error. A private or unknown one is `KS_TYPE` (Unknown or private type), as for a type. The failure's `type` stays `NotFound` |
 | Forged failures | A thrown map that only claims the name is checked where it is caught: a mismatch is a fatal `KS_TYPE` or `KS_FIELD` and no handler runs. Two modules that declare the same error name share one `type`, so catch the one you mean by its qualified name |
 | Enums in a payload | A tagged enum field needs a constructed or decoded variant, so a value that crossed JSON must go through `Enum.decode` before it is thrown |
 | Editor | `describe` lists the declaration with `kind: "error"`, and completion after `e.` offers the payload fields |

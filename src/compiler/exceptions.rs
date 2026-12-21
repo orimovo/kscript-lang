@@ -92,9 +92,21 @@ impl Compiler<'_, '_> {
     }
     /// Check a caught failure against its declared payload, then give the
     /// binding that type. A failure that only claims the name stays fatal.
-    fn typed_failure(&mut self, slot: usize, name: &str, kind: Option<&str>) -> Result<()> {
+    fn typed_failure(
+        &mut self,
+        slot: usize,
+        name: &str,
+        kind: Option<&str>,
+        at: Span,
+    ) -> Result<bool> {
+        // `alias.Name` must name an exported error, as a type would.
+        for part in kind.unwrap_or_default().split('|') {
+            if part.contains('.') && self.declared_error(part).is_none() {
+                return Err(err("KS_TYPE", at, &super::unknown_type(part)));
+            }
+        }
         let Some(ty) = kind.and_then(|k| self.declared_error(k)) else {
-            return Ok(());
+            return Ok(false);
         };
         self.emit(Op::Load(slot));
         self.cast("any", &ty, None)?;
@@ -102,31 +114,38 @@ impl Compiler<'_, '_> {
         if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name)) {
             binding.kind = ty;
         }
-        Ok(())
+        Ok(true)
     }
     /// A `throw` of a declared error checks its payload like a typed value.
     pub(super) fn throw_declared(&mut self, value: &Expr) -> Result<bool> {
-        let E::Map(fields, _) = &value.kind else {
+        let E::Map(fields, keys) = &value.kind else {
             return Ok(false);
         };
         let Some((
             _,
             Expr {
-                kind: E::Str(name), ..
+                kind: E::Str(name),
+                start,
+                end,
             },
         )) = fields.iter().find(|(key, _)| key == "type")
         else {
             return Ok(false);
         };
         let Some(ty) = self.declared_error(name) else {
+            // `alias.Name` must name an exported error, as a type would.
+            if name.contains('.') {
+                return Err(err("KS_TYPE", (*start, *end), &super::unknown_type(name)));
+            }
             return Ok(false);
         };
         // A payload names only declared fields, so a misspelling is not
         // dropped silently when the value is checked.
         if let Some(decl) = crate::compiler::declaration(self.cx.modules, self.module, name) {
-            for (key, field) in fields {
+            for (i, (key, field)) in fields.iter().enumerate() {
                 if !decl.members.iter().any(|(declared, _)| declared == key) {
-                    return Err(err("KS_FIELD", span(field), "Unknown error field"));
+                    let at = keys.get(i).copied().unwrap_or_else(|| span(field));
+                    return Err(err("KS_FIELD", at, "Unknown error field"));
                 }
             }
         }
@@ -230,7 +249,15 @@ impl Compiler<'_, '_> {
         let slot = self.declare("err", "map".into(), false)?;
         self.emit(Op::Store(slot));
         let skip = kind.map(|k| self.filter_error(slot, k));
-        self.typed_failure(slot, "err", kind)?;
+        // The type sits between `catch` and the `=>` before the fallback.
+        let at = kind
+            .and_then(|k| {
+                let before = self.cx.modules[self.module].source.get(..fallback.start)?;
+                let end = before[..before.rfind("=>")?].trim_end().len();
+                Some((end.checked_sub(k.len())?, end))
+            })
+            .unwrap_or_else(|| span(fallback));
+        self.typed_failure(slot, "err", kind, at)?;
         self.caught.push(slot);
         let other = match &fallback.kind {
             E::Unary(op, value) if op == "return" && statement => {
@@ -306,8 +333,11 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(payload));
             self.emit(Op::Store(slot));
             let skip = catch.kind.as_ref().map(|k| self.filter_error(slot, k));
-            self.typed_failure(slot, &catch.name, catch.kind.as_deref())?;
-            self.caught.push(payload);
+            let typed =
+                self.typed_failure(slot, &catch.name, catch.kind.as_deref(), catch.kind_at)?;
+            // A bare `throw` in a typed handler rethrows the checked copy, so
+            // nothing outside the declaration travels on.
+            self.caught.push(if typed { slot } else { payload });
             let filter = if let Some(test) = &catch.filter {
                 self.condition(test)?;
                 Some(self.emit(Op::BranchFalse(0)))

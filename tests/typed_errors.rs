@@ -199,6 +199,11 @@ fn invalid_payloads_fail_at_the_throw_with_a_span() {
     fails(
         "throw MissingIssue \"m\" { id: \"ab\", tries: 1, extra: 2 }",
         "KS_FIELD",
+        "extra",
+    );
+    fails(
+        "throw MissingIssue(message: \"m\", id: \"ab\", tries: 1, extra: 2)",
+        "KS_FIELD",
         "2",
     );
     fails(
@@ -356,4 +361,84 @@ echo c
 "#
     ));
     app.parity("4\ntrue\nnull");
+}
+
+#[test]
+fn a_private_error_is_unknown_to_other_modules_like_a_private_type() {
+    const LIB: &str = "error Hidden { x: int }\nexport error Shown { x: int }\nexport fn f(): int { throw Hidden \"m\" { x: 1 } }\nexport fn g(): int { throw Shown \"m\" { x: 2 } }\n";
+    for (main, bad) in [
+        ("try { a.f() } catch a.Hidden as e { echo e.x }", "a.Hidden"),
+        ("echo a.f() catch a.Hidden => 1", "a.Hidden"),
+        (
+            "try { a.f() } catch Other | a.Hidden { echo 1 }",
+            "Other | a.Hidden",
+        ),
+        ("throw a.Hidden \"m\" { x: 9 }", "a.Hidden"),
+        ("try { a.f() } catch a.Missing { echo 1 }", "a.Missing"),
+    ] {
+        let source = format!("// 🧭 π\r\nimport './lib.kscript' as a\r\n{main}\r\n");
+        let app = Project::new(&source);
+        fs::write(app.0.join("lib.kscript"), LIB).unwrap();
+        let error = app.invoke("check", &[], 3);
+        let start = source.rfind(bad).unwrap();
+        assert_eq!(error["code"], "KS_TYPE", "{main}: {error}");
+        assert_eq!(error["message"], "Unknown or private type", "{main}");
+        assert_eq!(error["start"], start, "{main}: {error}");
+        assert_eq!(error["end"], start + bad.len(), "{main}: {error}");
+    }
+    // The exported one works, by alias and from a package.
+    let app = Project::new(
+        "import './lib.kscript' as a\ntry { a.g() } catch a.Shown as e { echo e.x }\n",
+    );
+    fs::write(app.0.join("lib.kscript"), LIB).unwrap();
+    app.parity("2");
+    let app =
+        Project::new("import 'acme/errs' as a\ntry { a.g() } catch a.Shown as e { echo e.x }\n");
+    fs::write(
+        app.0.join("kscript.json"),
+        r#"{"schemaVersion":1,"main":"main.kscript","dependencies":{"acme/errs":{"path":"errs"}}}"#,
+    )
+    .unwrap();
+    fs::create_dir(app.0.join("errs")).unwrap();
+    fs::write(
+        app.0.join("errs/kscript.json"),
+        r#"{"schemaVersion":1,"name":"acme/errs","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+    )
+    .unwrap();
+    fs::write(app.0.join("errs/index.kscript"), LIB).unwrap();
+    app.parity("2");
+    // A private one stays private from a package too.
+    let app = Project::new("import 'acme/errs' as a\ntry { a.f() } catch a.Hidden { echo 1 }\n");
+    fs::write(
+        app.0.join("kscript.json"),
+        r#"{"schemaVersion":1,"main":"main.kscript","dependencies":{"acme/errs":{"path":"errs"}}}"#,
+    )
+    .unwrap();
+    fs::create_dir(app.0.join("errs")).unwrap();
+    fs::write(
+        app.0.join("errs/kscript.json"),
+        r#"{"schemaVersion":1,"name":"acme/errs","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+    )
+    .unwrap();
+    fs::write(app.0.join("errs/index.kscript"), LIB).unwrap();
+    assert_eq!(app.invoke("check", &[], 3)["code"], "KS_TYPE");
+}
+
+#[test]
+fn a_bare_throw_in_a_typed_handler_rethrows_only_the_declared_fields() {
+    let app = Project::new(&format!(
+        r#"{HEADER}
+let forged = {{type: "MissingIssue", message: "m", id: "ab", tries: 1, extra: 7, junk: "j"}}
+try {{
+    try {{
+        throw forged
+    }} catch MissingIssue as e {{
+        throw
+    }}
+}} catch outer {{
+    echo outer->toJson()
+}}
+"#
+    ));
+    app.parity(r#"{"id":"ab","message":"m","tries":1,"type":"MissingIssue"}"#);
 }
