@@ -42,7 +42,7 @@ Each row is a review boundary. Split compiler and library work into linked PRs a
 | 09 | 04–08 | Libraries migrate model, job and view contracts. Compiler checks explicit component actions. Bind the typed result to the form adapter | Old forms and new components pass the same HTTP tests |
 | 10 | 09 | Add the optional client module and starter preset | Loading, focus, retry and conflict cases pass with scripts on and off |
 | 11 | 01, 03 | Runtime builds a sequential reference, bounded joins and versioned IR experiments | Backend parity, verified limits, denied effects and cancellation cleanup |
-| 12 | 08–11 | Run application benchmarks, architecture matrix and held-out coding tasks | Reproducible evidence, limitations and unsuccessful trials published together |
+| 12 | 08–11 | Run application benchmarks, architecture matrix and held-out coding tasks | Reproducible evidence, limitations and unsuccessful trials published together. PART (21 December): [harness, task set and a baseline](../benchmarks/evaluation/README.md). Not the result: steps 09 and 10 are open and no model has been run |
 | 13 | All required gates, including 14–19 | Release maintainers freeze grammar, publish the supported matrix and rehearse upgrades | Independent reviews complete, rollback proven, no unresolved mandatory failures |
 
 | 14 | 04 | Field visibility and inline rules on structs, then every-field error reports ([language 10](plan-language.md#10-fields-rules-and-visibility)) | Input cannot set a private field |

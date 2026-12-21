@@ -110,7 +110,7 @@ def target_args(target):
     return ["--target", target] if target else []
 
 
-def benchmark(directory, cli, samples, fixtures=None, *, php=("php",), target=None):
+def benchmark(directory, cli, samples, fixtures=None, *, php=("php",), target=None, engines=ENGINES):
     def portable_command(command):
         return [str(x).replace(str(directory), "$TMP").replace(str(ROOT), "$ROOT")
                 if x != cli else "$KSCRIPT" for x in command]
@@ -140,10 +140,10 @@ def benchmark(directory, cli, samples, fixtures=None, *, php=("php",), target=No
             "expected": expected,
             "build_ms": build_ms,
             "artifact_bytes": {"go": go.stat().st_size, "kscript_native": native.stat().st_size},
-            "commands": {k: portable_command(v) for k, v in (builds | {f"run_{e}": cmd for e, cmd in commands[name].items()}).items()},
+            "commands": {k: portable_command(v) for k, v in (builds | {f"run_{e}": commands[name][e] for e in engines}).items()},
         }
 
-    timings = {case: {engine: [] for engine in ENGINES} for case in fixtures}
+    timings = {case: {engine: [] for engine in engines} for case in fixtures}
     # Preflight all peers before collecting a single sample. Rotate the first
     # workload and first engine to avoid always measuring one peer first.
     cases = tuple(fixtures)
@@ -153,13 +153,13 @@ def benchmark(directory, cli, samples, fixtures=None, *, php=("php",), target=No
             # the rotating position i would cancel r for each workload.
             case_index = (r + i) % len(cases)
             case = cases[case_index]
-            for j in range(len(ENGINES)):
-                engine = ENGINES[(r + case_index + j) % len(ENGINES)]
+            for j in range(len(engines)):
+                engine = engines[(r + case_index + j) % len(engines)]
                 elapsed = measure(commands[case][engine], engine, results[case]["expected"])
                 if r >= 0:
                     timings[case][engine].append(elapsed)
-    for name, engines in timings.items():
-        results[name]["process"] = {engine: summary(raw) for engine, raw in engines.items()}
+    for name, series in timings.items():
+        results[name]["process"] = {engine: summary(raw) for engine, raw in series.items()}
     return results
 
 
