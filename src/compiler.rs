@@ -1649,6 +1649,10 @@ fn compile_with_root(
     for (m, module) in modules.iter().enumerate() {
         let names = cx.signatures(m).map_err(|e| in_module(module, e))?;
         for (&name, &id) in &cx.type_ids[m] {
+            // A tagged enum's payload records are listed under its `variants`.
+            if name.contains('#') {
+                continue;
+            }
             let rule = &cx.program.rules[id];
             let decl = cx.declarations[id];
             let mut descriptor =
@@ -1675,11 +1679,7 @@ fn compile_with_root(
                     }
                 }
                 "interface" => {
-                    descriptor["kind"] = json!(if name.contains('#') {
-                        "variant"
-                    } else {
-                        "interface"
-                    });
+                    descriptor["kind"] = json!("interface");
                     descriptor["fields"] = json!(
                         decl.members
                             .iter()
@@ -3276,8 +3276,17 @@ impl Compiler<'_, '_> {
                 {
                     let tag = self.key("#tag");
                     let (mut done, mut kinds) = (vec![], vec![]);
+                    let nullable = subject.ends_with('?');
+                    let unequal = self.key("!=");
                     for (pattern, expr) in cases {
                         let (member, record, names) = self.variant_pattern(pattern, enum_id)?;
+                        // A null subject selects no variant.
+                        let absent = nullable.then(|| {
+                            self.emit(Op::Load(slot));
+                            self.emit(Op::Null);
+                            self.emit(Op::Binary(unequal));
+                            self.emit(Op::BranchFalse(0))
+                        });
                         self.emit(Op::Load(slot));
                         self.emit(Op::String(tag));
                         self.emit(Op::Index);
@@ -3305,6 +3314,9 @@ impl Compiler<'_, '_> {
                         self.live = start;
                         done.push(self.emit(Op::Jump(0)));
                         self.patch(next);
+                        if let Some(absent) = absent {
+                            self.patch(absent);
+                        }
                     }
                     kinds.push(self.expr(fallback)?);
                     for i in done {

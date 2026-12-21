@@ -267,6 +267,17 @@ The provider uses [rustls server certificate verification](https://docs.rs/rustl
 
 Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.
 
+## Tagged enums are not trust markers
+
+A tagged enum value is a map with a `#tag` key and its payload. Checking data as the enum accepts any map of that shape, so a value that crossed JSON, HTTP, a session or any other boundary can claim to be any variant. Until an explicit decode lands (plan step 06a-codec), do not use a tagged enum as an auth or permission token, and do not release the feature as one. The `#` literal-key ban is only an accident guard: `m["#tag"] = ...` forges a tag in a script.
+
+Known behaviour, kept until that decode lands:
+
+- A payload is hidden from the type system outside a `match` arm, but readable through an `any` or `map` view of the value.
+- A forged variant may carry extra keys beyond its payload. Checking it as the enum drops them, but an unchecked `any` copy keeps them.
+- Enums are structural, not nominal: two enums with the same variant names and payloads accept each other's maps once checked.
+- An `any` match subject that is not shaped like the first arm's enum is `KS_TYPE`, not a quiet no-match.
+
 ## HTML from `view` declarations
 
 With a [typed view library](language.md#typed-views), `view.Html` is a sealed string. It comes from the library's own functions, or from the compiler joining a fence's literal markup with escaped slots. No source can spell that compiler step, and slot expressions have no extra privilege: a raw `string` is always escaped, and returning one as `Html` is `KS_SEALED`.

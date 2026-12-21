@@ -227,12 +227,11 @@ fn describe_lists_each_variant_and_hides_the_payload_records() {
             .unwrap()
             .is_empty()
     );
-    for record in types
-        .iter()
-        .filter(|t| t["name"].as_str().is_some_and(|n| n.contains('#')))
-    {
-        assert_eq!(record["kind"], "variant");
-    }
+    assert!(
+        types
+            .iter()
+            .all(|t| !t["name"].as_str().is_some_and(|n| n.contains('#')))
+    );
 }
 
 #[test]
@@ -259,6 +258,14 @@ fn completion_offers_variants_but_not_payload_records() {
     let items = items.as_array().unwrap();
     assert!(items.iter().any(|i| i == "Lookup"));
     assert!(items.iter().all(|i| !i.as_str().unwrap().contains('#')));
+}
+
+#[test]
+fn a_nullable_subject_selects_no_variant_for_null() {
+    let app = Project::new(
+        "enum Auth { admin(name: string), guest }\nfn who(a: Auth?): string => match a {\n    Auth.admin(n) => n\n    Auth.guest => 'guest'\n    _ => 'none'\n}\necho who(Auth.admin(name: 'ann'))\necho who(Auth.guest)\necho who(null)",
+    );
+    app.parity("ann\nguest\nnone");
 }
 
 #[test]
