@@ -42,7 +42,7 @@ Each row is a review boundary. Split compiler and library work into linked PRs a
 | 09 | 04–08 | Libraries migrate model, job and view contracts. Compiler checks explicit component actions. Bind the typed result to the form adapter | Old forms and new components pass the same HTTP tests |
 | 10 | 09 | Add the optional client module and starter preset | Loading, focus, retry and conflict cases pass with scripts on and off |
 | 11 | 01, 03 | Runtime builds a sequential reference, bounded joins and versioned IR experiments | Backend parity, verified limits, denied effects and cancellation cleanup |
-| 12 | 08–11 | Run application benchmarks, architecture matrix and held-out coding tasks | Reproducible evidence, limitations and unsuccessful trials published together |
+| 12 | 08–11 | Run application benchmarks, architecture matrix and held-out coding tasks | Reproducible evidence, limitations and unsuccessful trials published together. PART (21 December): [harness, task set and a baseline](../benchmarks/evaluation/README.md). Not the result: steps 09 and 10 are open and no model has been run |
 | 13 | All required gates, including 14–19 | Release maintainers freeze grammar, publish the supported matrix and rehearse upgrades | Independent reviews complete, rollback proven, no unresolved mandatory failures |
 
 | 14 | 04 | Field visibility and inline rules on structs, then every-field error reports ([language 10](plan-language.md#10-fields-rules-and-visibility)) | Input cannot set a private field |
@@ -57,7 +57,7 @@ Each row is a review boundary. Split compiler and library work into linked PRs a
 | 23 | 22 | Socket timers and test client ([runtime](plan-runtime.md#5-server-sockets)) | A 5 minute idle close passes without waiting |
 | 25 | 20–23, a release and catalogue tag | Libraries run a relay fixture ([integration](plan-integration.md#relay-fixture)) | Every relay case passes on the released CLI |
 | 26 | 22, 23 | Compiler adds a `bytes` type, runtime adds binary messages ([runtime](plan-runtime.md#6-bytes-and-binary-messages)) | 32 KiB of any byte values arrives unchanged |
-| 27 | 14, 16 | Declarative cross-field rules on structs, no function calls or database queries ([language 12](plan-language.md#cross-field-rules)) | A two-field rule fails with the other field errors |
+| 27 | 14, 16 | Declarative cross-field rules on structs, no function calls or database queries ([language 12](plan-language.md#cross-field-rules)) | A two-field rule fails with the other field errors. DONE (21 December): [rules](../docs/language.md#cross-field-rules) |
 
 Steps 20–26 serve the runner-warden-cloud relay, which waits for 20–23 and 25 (owner, 20 December). Step 24 (held requests for long-poll) is withdrawn and its number is not reused: the relay's key check answers 204 at once and the machine polls again every 2 s (relay owner, 20 December). Step 26 follows and blocks neither. They need none of 03–19 and can run beside them. 22 and 23 change the host, so coordinate with 11. Each step extends discovery and docs as 07 requires. Typed route literals (17) apply to socket paths when both exist. They ship in ordinary releases and do not wait for 13.
 

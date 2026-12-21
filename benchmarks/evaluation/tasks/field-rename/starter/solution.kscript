@@ -1,0 +1,18 @@
+export struct Issue {
+    id: int
+    title: string
+    closed: bool
+}
+
+export fn open(issues: list<Issue>): int {
+    var count = 0
+    for issue in issues {
+        if not issue.closed { count += 1 }
+    }
+    return count
+}
+
+export fn label(issue: Issue): string {
+    if issue.closed { return "${issue.title} (closed)" }
+    return issue.title
+}
