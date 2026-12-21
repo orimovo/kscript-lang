@@ -148,6 +148,9 @@ pub struct Refinement {
     /// `json Name for Type { field: "key" }`: the type, then each renamed
     /// field, its wire key and the entry's span.
     pub mapping: Option<Box<JsonMapping>>,
+    /// `rule <expression>` lines of a struct, checked after its fields.
+    /// Each with its source text, which `describe` shows.
+    pub rules: Vec<(Expr, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1686,6 +1689,7 @@ impl<'a> Parser<'a> {
         let mut defaults = false;
         let mut private: Vec<(String, bool)> = vec![];
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
+        let mut rules: Vec<(Expr, String)> = vec![];
         let mut contract: Vec<ContractMethod> = vec![];
         // The rule of each `field: T with { .. }`, declared as `Name#field`.
         let mut inline: Vec<Stmt> = vec![];
@@ -1729,6 +1733,22 @@ impl<'a> Parser<'a> {
                 self.need(":")?;
                 let ty = self.ty()?;
                 requires.push((key, ty, token.start, self.end()));
+            } else if self.text() == "rule" && !matches!(self.ahead(1), ":" | "?") {
+                if keyword_site.0 != "struct" || !type_params.is_empty() {
+                    return Err(token.error("Only a struct without type parameters takes a rule"));
+                }
+                self.bump();
+                if self.peek().newline || matches!(self.text(), "}" | "") {
+                    return Err(self
+                        .peek()
+                        .error("Expected a rule expression on the same line"));
+                }
+                if rules.len() >= 32 {
+                    return Err(token.error("A struct declares at most 32 rules"));
+                }
+                let from = self.peek().start;
+                let rule = self.expr(0)?;
+                rules.push((rule, self.source[from..self.end()].to_owned()));
             } else if self.text() == "fn" {
                 self.bodyless_ok = keyword_site.0 == "interface";
                 self.bodyless = false;
@@ -2033,6 +2053,7 @@ impl<'a> Parser<'a> {
                 hidden: false,
                 private,
                 mapping: None,
+                rules,
                 spans: vec![],
             }),
         });
@@ -2762,6 +2783,7 @@ impl<'a> Parser<'a> {
             hidden: false,
             private: vec![],
             mapping: None,
+            rules: vec![],
             error: true,
             spans,
         })
@@ -2851,6 +2873,7 @@ impl<'a> Parser<'a> {
                 strict,
                 rest,
             })),
+            rules: vec![],
             error: false,
             spans: vec![],
         })
@@ -2971,6 +2994,7 @@ impl<'a> Parser<'a> {
                             hidden: false,
                             private: vec![],
                             mapping: None,
+                            rules: vec![],
                             spans: vec![],
                         }),
                     });
@@ -2998,6 +3022,7 @@ impl<'a> Parser<'a> {
                 hidden: false,
                 private: vec![],
                 mapping: None,
+                rules: vec![],
                 spans: vec![],
             });
         }
@@ -3126,6 +3151,7 @@ impl<'a> Parser<'a> {
             hidden,
             private: vec![],
             mapping: None,
+            rules: vec![],
             spans: vec![],
         })
     }
@@ -5402,6 +5428,7 @@ mod tests {
                 hidden: false,
                 private: vec![],
                 mapping: None,
+                rules: vec![],
                 error: false,
                 spans: vec![],
             })

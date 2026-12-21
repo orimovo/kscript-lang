@@ -137,6 +137,10 @@ impl Encoder {
             }
             self.text(&rule.name)?;
             self.bool(rule.hidden)?;
+            self.usize(rule.checks.len())?;
+            for term in &rule.checks {
+                self.text(term)?;
+            }
         }
         (self.0.len() <= LIMIT).then_some(self.0)
     }
