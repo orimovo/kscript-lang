@@ -1324,6 +1324,35 @@ echo column(title) == Book.Field.title
 - A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. `models.Book.Field.title` is not yet an expression. Use the bare member where a `Book.Field` is expected.
 - Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).
 
+### Exposed models
+
+A route handler returns a model only when its declaration says `exposed`. This applies once the model library opts in with an `exposed: bool = false` parameter on `block`. ⚠️ `kscript/orm` in the current catalogue does not have it yet, so nothing is checked until it does.
+
+```kscript fragment
+import "kscript/orm" as orm
+
+orm User { id: int, passwordHash: string }
+orm Post(exposed) { id: int, title: string }
+
+fn post(): Post => {id: 1, title: "Hi"}          // returned
+fn user(): User => {id: 1, passwordHash: "x"}    // KS_EXPOSE
+fn rows(): list => User->page(limit: 10).rows    // KS_EXPOSE: untyped
+```
+
+| Handler result, in a program that holds an opted-in library | Outcome |
+| --- | --- |
+| Scalar, string enum, refinement, or a struct, tagged enum or `list<T>` made only of these and exposed models | Returned |
+| An unexposed model, on its own or anywhere inside the type | `KS_EXPOSE`, naming the model |
+| `any`, `map`, untyped `list`, a function, or a type holding one. This includes a handler with no declared result | `KS_EXPOSE` |
+| The block library's own `handle` type, such as `web.Response` | Returned |
+
+- `exposed`, `exposed: true` or `exposed: false` must be written. A variable or expression is refused.
+- To return part of a model, declare a struct with the public fields and return the model as it. Only those fields are kept.
+- ⚠️ The check reads the declared type of the handler's result. Text the program builds itself (`user->toJson()`), view markup and function values handed to a library are not checked.
+- Not built: skipping unexposed models nested in a returned model (they are refused for now), relations (`HasOne`, `HasMany`, `with`), `db.Id` and polymorphic targets.
+
+Check: `cargo test --locked --all-features --test model_exposure`.
+
 ### Component dispatch
 
 **Experiment, `host` builds.** A component with an html fence in a file that also imports a view library as `view` (one exporting `declare`, no `block`) gets two more functions. The block library still owns fields, members and the `view` hook.
