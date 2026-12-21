@@ -22,6 +22,7 @@ PATH_FILES = {
     "tools/preview.py",
     "tools/nextest.py",
     "tools/catalogue.py",
+    "tools/macos_cross.py",
     "tools/ci_platforms.py",
 }
 PATH_BASENAMES = {"build.rs"}
