@@ -1,3 +1,5 @@
 # KScript implementation progress
 
+**21 December · plan step 11, executor follow-up (experimental, `parallel-exec` only).** Nested joins stop with their parent, and one discarded attempt switches joining off for the whole execution, so a loop of blocks over uncopyable values no longer repeats it per entry. Loop of 40 nested blocks over `ip` values: 0.5 s armed, 0.65 s in order. Still uncharged: the single discarded attempt ([gaps](plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)).
+
 **21 December · plan step 12, harness and first baseline (tools and docs only).** [Evaluation harness](benchmarks/evaluation/README.md): process workloads, the issue application on macOS, the release target matrix and five coding tasks with a model-neutral runner. [Baseline](evidence/2026-12-21/step-12-baseline/summary.md) from a busy machine, so timings are noisy. Not the step 12 result: steps 09 and 10 are open, no model was run, PHP was not installed and only installed Rust targets were built. Check: `python3 -B -m unittest discover -s benchmarks/evaluation -p test_tasks.py` and `benchmarks/evaluation/tasks.py --validate`.
