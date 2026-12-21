@@ -1,0 +1,11 @@
+import "./solution.kscript" { checkout, Provider }
+struct Fake {
+    name: string
+    fn charge(pence: int): string {
+        echo "charge ${pence}"
+        return "r-${pence}"
+    }
+}
+echo checkout(Fake(name: "fake"), 1250, 2)
+echo checkout(Fake(name: "fake"), 1250, 0)
+echo checkout(Fake(name: "fake"), 7, 1)
