@@ -241,6 +241,14 @@ fn literals_and_defaults_fail_at_compile_time_with_exact_spans() {
 }
 
 #[test]
+fn a_function_named_like_a_tagged_enum_keeps_its_default() {
+    let app = Project::new(
+        "enum E { v(x: int), k(n: int) }\nfn E(v: int = 5) => v\necho E()\necho E(7)\n",
+    );
+    app.parity("5\n7");
+}
+
+#[test]
 fn imported_and_composed_fields_keep_their_rules() {
     let app = Project::new(
         r#"import "./m.kscript" as m
@@ -299,6 +307,18 @@ fn describe_lists_rules_but_not_those_of_hidden_fields() {
         })
     );
     assert_eq!(signup["fields"]["age"], "int");
+
+    let app = Project::new(
+        "struct Aged { age: int with { min: 18 }, pin: hidden string with { min: 4 } }\nstruct User with [Aged] { name: string }\n",
+    );
+    let described = app.invoke("describe", &[], 0);
+    let user = described["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "User")
+        .unwrap();
+    assert_eq!(user["rules"], json!({"age": {"min": 18, "max": null}}));
 }
 
 #[cfg(feature = "fmt")]

@@ -1095,7 +1095,11 @@ impl<'a> Context<'a> {
     /// of `T`, keeping the `hidden` mark and `?`.
     fn inline_rule(&self, owner: usize, record: &str, field: &str, kind: String) -> String {
         let name = format!("{record}#{field}");
-        let Some(id) = self.type_ids[owner].get(name.as_str()) else {
+        // A variant's payload record is also `Name#field`, and is no rule.
+        let Some(&id) = self.type_ids[owner]
+            .get(name.as_str())
+            .filter(|&&id| REFINEMENT_BASES.contains(&self.declarations[id].base.as_str()))
+        else {
             return kind;
         };
         let mark = if is_hidden(&kind) { "hidden " } else { "" };
@@ -1737,13 +1741,16 @@ fn compile_with_root(
                             })
                             .collect::<BTreeMap<_, _>>()
                     );
-                    // Inline field rules. A hidden field's values stay unlisted.
-                    for (key, ty) in &decl.members {
-                        let field = format!("{name}#{key}");
-                        let Some(&id) = cx.type_ids[m].get(field.as_str()) else {
+                    // Inline field rules, composed ones included. A hidden
+                    // field is spelled `hidden #id`, so it has no rule ID here.
+                    for (key, kind) in &rule.fields {
+                        let Some(id) = rule_id(kind) else {
                             continue;
                         };
-                        if is_hidden(ty) {
+                        let inline = &cx.declarations[id];
+                        if !inline.name.contains('#')
+                            || !REFINEMENT_BASES.contains(&inline.base.as_str())
+                        {
                             continue;
                         }
                         let rule = &cx.program.rules[id];
