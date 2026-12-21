@@ -81,7 +81,7 @@ impl Grants {
             "hostRead" => self.has("read"),
             "hostWrite" => self.has("write"),
             "hostExchange" => self.has("connect"),
-            "hostReceive" | "hostReceiveBytes" | "hostSend" => self.has("listen"),
+            "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => self.has("listen"),
             "hostProcess" => self.has("exec"),
             "hostService" => self.has("service"),
             "hostClock" => self.has("clock"),

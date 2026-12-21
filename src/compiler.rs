@@ -3469,6 +3469,7 @@ impl Compiler<'_, '_> {
                     "hostProcess" | "hostService" => (1, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostSend" => (1, "bool"),
+                    "hostSocket" => (1, "map"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
                 };
                 let grants = &self.cx.modules[self.module].grants;

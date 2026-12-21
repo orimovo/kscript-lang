@@ -1,0 +1,55 @@
+import "acme/socket" as socket
+let event = socket.next()
+let kind = event->get("kind", "")
+if kind == "http" {
+    let head = event->get("head", "")
+    let path = head->split(" ")[1]
+    if head->contains("pgrade: websocket") {
+        if path == "/auth" and not head->contains("authorization: yes") {
+            socket.reply("401 Unauthorized")
+        } else {
+            var options = {maxMessage: 1000}
+            if path == "/big" { options = {maxMessage: 65536} }
+            if path == "/named" { options = {maxMessage: 1000, name: "user"} }
+            if path == "/swap" { options = {maxMessage: 1000, name: "user", replace: true} }
+            if path == "/team" { options = {maxMessage: 1000, labels: ["team"]} }
+            if path == "/openfail" { options = {maxMessage: 1000} }
+            if path == "/web" { options = {maxMessage: 1000, origins: ["https://ok.test"]} }
+            let result = socket.upgrade(options)
+            if path == "/openfail" {
+                let list = [1]
+                let broken = list[5]
+            }
+            if result->get("socket", null) == null {
+                let status = result->get("status", 500)
+                socket.reply("{status} Refused")
+            }
+        }
+    } else if path == "/kick" {
+        socket.closeTo("user", 4000)
+        socket.reply("200 OK", "kicked")
+    } else if path == "/team-close" {
+        let count = socket.closeAll("team", 4001)
+        socket.reply("200 OK", "{count}")
+    } else if path == "/tell" {
+        let sent = socket.sendTo("user", "told")
+        socket.reply("200 OK", "{sent}")
+    } else {
+        socket.head()
+        socket.reply("200 OK", "plain")
+    }
+} else if kind == "message" {
+    let id = event->get("socket", 0)
+    let data = event->get("data", "")
+    if data == "close" {
+        socket.close(id, 4005)
+    } else {
+        let size = data.length
+        socket.send(id, "echo:{size}")
+    }
+} else if kind == "close" {
+    let code = event->get("code", 0)
+    if event->get("peer", false) {
+        socket.sendTo("user", "left:{code}")
+    }
+}

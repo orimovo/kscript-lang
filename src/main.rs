@@ -56,6 +56,8 @@ mod runtime;
 #[cfg(feature = "host")]
 mod service;
 #[cfg(feature = "host")]
+mod sockets;
+#[cfg(feature = "host")]
 mod starters;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 mod stdio;
@@ -162,7 +164,7 @@ fn receives(program: &vm::Program) -> bool {
         .bodies
         .iter()
         .flat_map(|b| &b.ops)
-        .any(|op| matches!(*op, vm::Op::Host(k) if program.strings[k].as_ref() == "hostReceive"))
+        .any(|op| matches!(*op, vm::Op::Host(k) if matches!(program.strings[k].as_ref(), "hostReceive" | "hostSocket")))
 }
 
 fn host_call(module: &modules::Module) -> bool {
@@ -447,7 +449,7 @@ fn command(
             // in the graph, the application can exit before calling it.
             let program = &compiled.program;
             if program.bodies.iter().flat_map(|b| &b.ops).any(
-                |op| matches!(*op, vm::Op::Host(k) if program.strings[k].as_ref() == "hostReceive"),
+                |op| matches!(*op, vm::Op::Host(k) if matches!(program.strings[k].as_ref(), "hostReceive" | "hostSocket")),
             ) {
                 #[cfg(feature = "ide")]
                 if let Some(plan) = &lifecycle {
@@ -1209,24 +1211,23 @@ fn managed_site(
             })
         {
             last = Some(std::time::Instant::now());
-            let update =
-                || -> Result<_> {
-                    let next = modules::load(path, dev)?;
-                    // The lock covers manifests, package imports and package sources.
-                    // The app's own files are editable without updating the lock.
-                    let lock = modules::lock(&next, false, true)?;
-                    if lock == graph && current == fingerprint(&next) {
-                        return Ok(None);
-                    }
-                    let candidate = compiler::compile(&next)?;
-                    let p = &candidate.program;
-                    if !p.bodies.iter().flat_map(|b| &b.ops).any(
-                        |op| matches!(*op,vm::Op::Host(k) if p.strings[k].as_ref()=="hostReceive"),
+            let update = || -> Result<_> {
+                let next = modules::load(path, dev)?;
+                // The lock covers manifests, package imports and package sources.
+                // The app's own files are editable without updating the lock.
+                let lock = modules::lock(&next, false, true)?;
+                if lock == graph && current == fingerprint(&next) {
+                    return Ok(None);
+                }
+                let candidate = compiler::compile(&next)?;
+                let p = &candidate.program;
+                if !p.bodies.iter().flat_map(|b| &b.ops).any(
+                        |op| matches!(*op,vm::Op::Host(k) if matches!(p.strings[k].as_ref(), "hostReceive" | "hostSocket")),
                     ) {
                         return Err(diagnostic("KS_SERVE", "Missing listener"));
                     }
-                    Ok(Some((candidate, fingerprint(&next), lock)))
-                };
+                Ok(Some((candidate, fingerprint(&next), lock)))
+            };
             match update() {
                 Ok(Some((candidate, source, lock))) => {
                     replacement = Some(candidate);

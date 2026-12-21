@@ -115,7 +115,7 @@ impl Module {
     pub(crate) fn allows_adapter(&self, target: &Module) -> bool {
         match target.manifest.as_ref().and_then(|m| m["name"].as_str()) {
             Some("kscript/service") => self.service_access,
-            Some("kscript/http") => self.listen_access,
+            Some("kscript/http" | "kscript/socket") => self.listen_access,
             _ => false,
         }
     }
@@ -221,6 +221,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
         "kscript/redis" => "1f9cfd6ea0b1e80f0cbae55d6b23e6b59383765d3cc36c5de75b3a0555806b27",
         "kscript/process" => "f6cf0508d14f329db0e210b42fe89fae6123ce05565a0d08450ca1586fccb62a",
+        // Reviewed with plan step 22. Change this pin with the library.
+        "kscript/socket" => "282464e598b648de09c8310d892b3ad6630af7fd761ac1802ea346ba0bf73155",
         // Preserve existing 0.2.0 project locks alongside the reviewed
         // character validation changes in 0.2.1-rc.1.
         "kscript/http" => {
@@ -365,6 +367,14 @@ fn http_pair(status: &str, source: &str) -> bool {
         }
         _ => false,
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn an_altered_socket_adapter_is_not_reviewed() {
+    // Only the reviewed bytes may call the socket host operation.
+    assert!(!reviewed("kscript/socket", "export fn x() => 1", None));
+    assert!(!reviewed("acme/socket", "", None));
 }
 
 #[cfg(all(test, feature = "host"))]

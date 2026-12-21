@@ -19,6 +19,8 @@ mod runtime;
 #[cfg(feature = "host")]
 mod service;
 #[cfg(feature = "host")]
+mod sockets;
+#[cfg(feature = "host")]
 mod system;
 mod values;
 mod version;
