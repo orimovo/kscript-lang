@@ -780,6 +780,8 @@ impl Compiler<'_, '_> {
             body: Body {
                 slots: 0,
                 ops: vec![],
+                #[cfg(feature = "parallel-exec")]
+                joins: Default::default(),
             },
             lambdas: HashMap::new(),
             lambda_work: self.lambda_work,

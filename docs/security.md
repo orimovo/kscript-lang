@@ -321,6 +321,10 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 `...field` keeps unknown keys inside one `map` field, never beside the declared fields, so none of them can set a field. A declared field's name or key is never kept, and `toJson(Name)` applies the same filter again, so a map filled by code cannot replace or pose as a declared, `hidden` or `private` field. Kept values are unchecked data: check them before use. A `#tag` among them is data like any other and does not make a tagged enum. `strict` failures carry the unknown key itself (cut at 128 characters, 64 entries), never its value, so treat `path` as untrusted text. Both are bounded by the ordinary `parseJson` limits.
 
+## Derived fields and nested structs
+
+A [derived field](language.md#derived-fields-and-nested-structs) resolves to the source's own type and rule, so it cannot be looser. A `private` or `private set` source can be derived only in the file that wrote the mark, and keeps it; the mark is then tied to the deriving struct, whose value is not accepted as the source. A nested struct composes its parent and cannot declare a parent field again, so no variant makes one optional, looser or visible. Regression: [`tests/derived_types.rs`](../tests/derived_types.rs).
+
 ## Function guards
 
 [`->can(policy)`](language.md#guards-on-functions) is compiled into the function, so no caller can skip it. It is only as good as its inputs: the person a policy checks must come from a provider or other trusted source, never a path segment, query or body. A route handler with a guard reads no query value, and no request body for a policy parameter. A route without any guard is still public.

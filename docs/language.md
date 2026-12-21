@@ -263,6 +263,44 @@ This prints `5`.
 
 `private hidden` is `KS_SYNTAX`: `private` already covers the value. A literal inside a list or a `match`, ternary or `??` branch is not yet treated as the declaring file's own, and fails with `KS_PRIVATE` when it runs; call the constructor there.
 
+## Derived fields and nested structs
+
+`field from Type` takes a field from another struct, so a change to the source applies to both. A struct written inside a struct adds fields to it.
+
+```kscript
+struct User {
+    id: int
+    name: string with { min: 2 }
+    token?: hidden string
+}
+struct PublicUser {
+    id from User
+    displayName from User.name
+}
+struct WaitList {
+    email: email
+    struct Api { source: string }
+}
+
+let view = PublicUser(id: 1, displayName: "Ann")
+let entry = WaitList.Api(email: "ann@example.com", source: "web")
+let parent: WaitList = entry
+echo view
+echo parent.email
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| `id from User` | The source field has the same name. `name from User.other` picks another. `alias.User` works for imports |
+| What is derived | The type, [field rules](#field-rules), `hidden`, `private set` and `private`. Not the default: a derived field has none and takes no `with` or `=` |
+| `?` | Write `name? from User` exactly when the source has `?` (`KS_TYPE` otherwise) |
+| Private source | Only in the file that marked it, else `KS_PRIVATE` |
+| Bad source | Not a visible struct is `KS_TYPE`, an unknown field `KS_FIELD`, fields deriving from each other `KS_LIMIT` |
+| Nested struct | `WaitList.Api` has every field of `WaitList`, its methods, rules and marks, like [`with [WaitList]`](#field-rules). It is exported with its parent |
+| Adds only | Declaring a parent's field again is `KS_DUPLICATE`. Fields only: no methods, `with`, type parameters or deeper nesting (`KS_SYNTAX`) |
+
+Not built: literal fields, unions of structs and `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
+
 ## JSON mappings
 
 `json Name for Type` gives a struct's fields other keys on the wire. It changes keys only; the rules stay on the struct.
@@ -564,7 +602,7 @@ for n in 0..10 {
 
 ## Parallel blocks
 
-`parallel { name: value, ... }` evaluates independent values and returns one record. **Entries run one after another today.** The rules below are what allows them to run at once later, so changing the block back to separate `let` bindings never changes the result.
+`parallel { name: value, ... }` evaluates independent values and returns one record. **Entries run one after another in every released build.** The experimental `parallel-exec` build feature lets `kscript run` join them on up to four threads with the same results ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). The rules below are what allows them to run at once later, so changing the block back to separate `let` bindings never changes the result.
 
 ```kscript
 fn heading(title: string): string => "Issue: {title}"
@@ -1381,7 +1419,7 @@ Check: `cargo test --locked --all-features --test model_exposure`.
 
 **Experiment, `host` builds.** A page can call only what a component declares as `action`. Everything else is private to the program.
 
-````kscript fragment
+````text
 import "kscript/component" as component
 import "kscript/view" as view
 
@@ -1471,7 +1509,7 @@ Comments (`<!-- -->`), `k:` tag headers and `<k:raw>` bodies keep their braces. 
 
 A function whose whole body returns one `html`, `css` or `javascript` fence needs no result type, and `kscript check` warns (`KS_RETURN_TYPE`) when one is written. `css` and `javascript` fences are `string`s. In a file that imports a typed view library as `view`, an html fence is a [typed view](#typed-views) returning `view.Html`:
 
-````kscript fragment
+````text
 fn greeting(name: string) => ```html
 <p>Hello {name}</p>
 ```
@@ -1488,7 +1526,7 @@ fn greeting(name: string) => ```html
 
 **Experiment.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
 
-````kscript fragment
+````text
 export view Card(book: Book, note: string?, done: bool = false, content: view.Html? = null) {
     ```html
     <li title={note}><input checked={done}><a href="/b/{book.id}">{book.title->upper()}</a>{content}</li>
@@ -1603,7 +1641,7 @@ The [tests](../tests/named_routes.rs) cover both backends, diagnostics with span
 
 Install `kscript/csv` and `kscript/convert` with `kscript lib add`. The fence label describes the text. Calling `convert` parses it using the format you select. This [runnable example](../examples/convert/main.kscript) reads settings, prices and an order.
 
-````kscript fragment
+````text
 import "kscript/convert" as formats
 
 let settings = ```yaml
@@ -1639,7 +1677,7 @@ The CSV example prints `apple` and `[fruit, price]`. CSV uses a header by defaul
 
 A direct import alias selects the handler for a matching fence. Here the ordinary library export `export fn docblock(source: string): int => source.length` receives the raw body.
 
-````kscript fragment
+````text
 import "./measure.kscript" as measure
 let count = ```measure
 hello
