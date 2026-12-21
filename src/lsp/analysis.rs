@@ -74,6 +74,7 @@ struct Contract<'a> {
     groups: std::collections::HashSet<String>,
     field: bool,
     typed: bool,
+    id: Option<syntax::Refinement>,
     selection: bool,
 }
 
@@ -87,7 +88,10 @@ impl<'a> Contract<'a> {
             })
         };
         let (_, block) = functions().find(|(_, f)| f.name == "block")?;
-        let mut result = Self::default();
+        let mut result = Self {
+            id: crate::modules::id_type(&tree),
+            ..Self::default()
+        };
         for (stmt, f) in functions() {
             result.selection |= f.name == "matches";
             if !compiler::receiver_hook(block, f) {
@@ -264,13 +268,21 @@ impl<'a> Analysis<'a> {
             this.contracts = contracts;
             // `model Book { … }` also declares the type `Book`.
             let typed = |alias: &str| this.contracts.get(alias).is_some_and(|c| c.typed);
-            let declared: Vec<_> = tree
+            let id = |alias: &str| {
+                let decl = this.contracts.get(alias)?.id.as_ref()?;
+                Some((decl, this.listed.get("Id").is_some_and(|a| &**a == alias)))
+            };
+            let mut declared: Vec<_> = tree
                 .iter()
-                .filter_map(|stmt| crate::modules::block_type(stmt, &typed))
+                .filter_map(|stmt| crate::modules::block_type(stmt, &typed, &id))
                 .collect();
-            for stmts in declared {
-                // The factory function has no source name of its own.
-                this.declarations(&stmts[..2]);
+            for stmts in &mut declared {
+                // The factory function has no source name of its own. A
+                // header list's enum is not offered either.
+                let own = |s: &Stmt| matches!(&s.kind, S::Type(t) if t.name.ends_with(".Id"));
+                let id = stmts.iter().skip(2).any(own);
+                stmts.truncate(if id { 3 } else { 2 });
+                this.declarations(stmts);
                 for stmt in &stmts[..2] {
                     if let S::Type(t) = &stmt.kind {
                         this.routing.models.insert(t.name.clone());

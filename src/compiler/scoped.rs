@@ -331,6 +331,7 @@ impl Compiler<'_, '_> {
                 .and_then(|arg| arg.implicit_name())
                 .map(str::to_owned),
         };
+        let record = args.first().and_then(Arg::implicit_name);
         let mut declared = HashSet::new();
         let mut methods = HashSet::new();
         let mut callbacks = vec![];
@@ -366,7 +367,7 @@ impl Compiler<'_, '_> {
                     };
                     let typed = self.cx.functions[id - 1].1.typed_field();
                     let ty = if typed {
-                        self.field_type(owner, kind, *type_start, child)?
+                        self.field_type(owner, kind, *type_start, child, record)?
                     } else if let Some(flag) = child.modifiers.first() {
                         return Err(err(
                             "KS_ARGUMENT",
@@ -484,9 +485,8 @@ impl Compiler<'_, '_> {
         own: &[&str],
     ) -> Result<()> {
         let (alias, owner, block) = (contract.alias, contract.owner, contract.block);
-        let id = args
-            .first()
-            .and_then(Arg::implicit_name)
+        let record = args.first().and_then(Arg::implicit_name);
+        let id = record
             .and_then(|name| self.cx.lookup(self.module, name))
             .ok_or_else(|| err("KS_TYPE", self.at, "Expected a model type"))?;
         for t in self.cx.traits(id, self.at)? {
@@ -517,7 +517,7 @@ impl Compiler<'_, '_> {
                 }
                 let at = (child.start, child.end);
                 let spelled = Child::new(key.clone(), at.0, at.1);
-                let ty = self.field_type(owner, &kind, at.0, &spelled)?;
+                let ty = self.field_type(owner, &kind, at.0, &spelled, record)?;
                 let text = Arg {
                     label: None,
                     start: at.0,
@@ -545,7 +545,14 @@ impl Compiler<'_, '_> {
 
     /// Describe a typed block field as data: `{name, nullable, refinement,
     /// default}`. The default must be a literal of the field type.
-    fn field_type(&self, owner: usize, kind: &str, start: usize, child: &Child) -> Result<Expr> {
+    fn field_type(
+        &self,
+        owner: usize,
+        kind: &str,
+        start: usize,
+        child: &Child,
+        record: Option<&str>,
+    ) -> Result<Expr> {
         let default = child.args.first();
         let at = (start, start + kind.len());
         let resolved = self.cx.checked_type(self.module, kind, at)?;
@@ -598,6 +605,9 @@ impl Compiler<'_, '_> {
         // `hidden` belongs to the language. A library sees it only if it asks.
         if covered && declared.is_some_and(|d| d.optional.iter().any(|n| n == "hidden")) {
             fields.push(("hidden".into(), expr(E::Bool(true))));
+        }
+        if let Some(relation) = self.relation(owner, &resolved, record, at)? {
+            fields.push(("relation".into(), relation));
         }
         // Value rules as data, for a library that can enforce them in storage.
         if let (Some(id), true) = (

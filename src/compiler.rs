@@ -27,9 +27,11 @@ mod markup;
 mod nullability;
 mod parallel;
 mod queries;
+mod relations;
 mod scoped;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
+pub(crate) use relations::PLAIN;
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
@@ -256,6 +258,7 @@ pub struct Compiled {
     pub program: Program,
     pub symbols: Value,
     pub types: Value,
+    pub notes: Vec<Value>,
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
     own: Vec<bool>,
@@ -369,6 +372,8 @@ struct Context<'a> {
     /// Instances whose rules wait for the signature rules' IDs.
     pending: Vec<usize>,
     constructing: bool,
+    /// Warnings found while compiling, such as a skipped model field.
+    notes: Vec<Value>,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -678,6 +683,7 @@ impl<'a> Context<'a> {
             instance_sites: HashMap::new(),
             pending: vec![],
             constructing: true,
+            notes: vec![],
             deferred: vec![],
             closures: vec![],
             parallel: vec![],
@@ -1141,6 +1147,14 @@ impl<'a> Context<'a> {
     fn sealed(&self, id: usize) -> bool {
         self.declarations.get(id).is_some_and(|d| d.sealed)
     }
+    // `Book.Id` when `id` is a model's own ID type. Only a lowered block
+    // declares a dotted name with a scalar base.
+    fn model_id(&self, id: usize) -> Option<&'a str> {
+        self.declarations
+            .get(id)
+            .map(|d| d.name.as_str())
+            .filter(|name| name.ends_with(".Id"))
+    }
     // The module that declares type `id`.
     fn owner_of(&self, id: usize) -> usize {
         let id = self.base_of(id);
@@ -1596,7 +1610,7 @@ pub(crate) struct ExpressionTypes {
 }
 
 #[cfg(feature = "lsp")]
-pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> Result<()> {
+pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> Result<Vec<Value>> {
     compile_with_root(
         modules,
         #[cfg(feature = "debug")]
@@ -1604,7 +1618,7 @@ pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> R
         Some(types),
         |c| c.script(&modules[0]),
     )
-    .map(|_| ())
+    .map(|compiled| compiled.notes)
 }
 
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
@@ -2194,6 +2208,7 @@ fn compile_with_root(
     }
     Ok(Compiled {
         program: cx.program,
+        notes: cx.notes,
         sources,
         own,
         symbols: json!(symbols),
@@ -2530,6 +2545,17 @@ impl Compiler<'_, '_> {
         }
         Err(sealed_error(at))
     }
+    // Two models' IDs are never interchangeable, though both are the same
+    // scalar when run.
+    fn same_model_id(&self, wanted: usize, given: Option<usize>, at: Span) -> Result<()> {
+        if let Some(wanted) = self.cx.model_id(wanted)
+            && let Some(given) = given.and_then(|id| self.cx.model_id(id))
+        {
+            let text = format!("Expected {wanted}, got {given}");
+            return Err(err("KS_TYPE", at, &text));
+        }
+        Ok(())
+    }
     fn cast_argument(
         &mut self,
         actual: &str,
@@ -2615,6 +2641,7 @@ impl Compiler<'_, '_> {
             if self.cx.sealed(item) {
                 return Err(sealed_error(where_));
             }
+            self.same_model_id(item, item_rule(actual), where_)?;
             let actual_base = self.cx.underlying(actual);
             let base = actual_base.trim_end_matches('?');
             let listed = base.strip_suffix("[]").is_some_and(|e| {
@@ -2663,6 +2690,7 @@ impl Compiler<'_, '_> {
             if self.cx.sealed(id) {
                 return self.seal(actual, expected, id, choice, where_);
             }
+            self.same_model_id(id, rule_id(actual), where_)?;
             let nullable = expected.ends_with('?');
             let rule = &self.cx.program.rules[id];
             let literal = if let Some(e) = value
@@ -4988,7 +5016,10 @@ impl Compiler<'_, '_> {
                 {
                     expected.push('?');
                 }
-                let word = if p.ty.starts_with("Self.Field") {
+                let word = if p.ty.starts_with("Self.Field[]") {
+                    let fields = model.map(|(_, fields)| fields);
+                    self.field_words(&arg.value, fields)?
+                } else if p.ty.starts_with("Self.Field") {
                     self.field_word(&arg.value, &expected)?
                 } else if queries::header_form(&p.ty) {
                     self.header_word(&arg.value, &expected)?

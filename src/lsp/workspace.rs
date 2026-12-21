@@ -342,21 +342,23 @@ impl Server {
             };
             // Keep the original module identities and authority. In particular
             // a dependency never becomes the entry just because it was opened.
-            if let Err(error) = compiler::compile(&graph)
-                && error["file"]
-                    .as_str()
-                    .and_then(|p| file_uri(Path::new(p)))
-                    .as_deref()
-                    == Some(uri)
-            {
-                return Err(error);
+            let here = |found: &serde_json::Value| {
+                let path = found["file"].as_str();
+                path.and_then(|p| file_uri(Path::new(p))).as_deref() == Some(uri)
+            };
+            match compiler::compile(&graph) {
+                Err(error) if here(&error) => return Err(error),
+                Err(_) => {}
+                Ok(compiled) => {
+                    doc.notes = compiled.notes.into_iter().filter(here).collect();
+                }
             }
             return Ok(());
         }
         let Some(graph) = self.graph(uri, uri, &doc.text, &tree) else {
             return doc.check();
         };
-        compiler::check_editor(&graph, &mut doc.types).map_err(|error| {
+        let notes = compiler::check_editor(&graph, &mut doc.types).map_err(|error| {
             // A dependency's byte offsets have no meaning in the entry buffer.
             if error["file"]
                 .as_str()
@@ -367,6 +369,11 @@ impl Server {
                 error
             }
         })?;
+        let entry = graph[0].path.to_str();
+        doc.notes = notes
+            .into_iter()
+            .filter(|n| n["file"].as_str() == entry)
+            .collect();
         // Single-file refactors have no project context.
         doc.valid = graph.len() == 1;
         Ok(())

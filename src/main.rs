@@ -503,6 +503,7 @@ fn command(
         "check" => {
             #[allow(unused_mut)]
             let mut found = naming::warnings(&modules);
+            found.extend(compiled.notes.iter().cloned());
             #[cfg(feature = "lsp")]
             found.extend(doc::warnings(&modules));
             // F23: the files folders and the bootstrap block loaded.

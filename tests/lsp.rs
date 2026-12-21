@@ -1215,6 +1215,59 @@ api {
         fs::remove_dir_all(root).unwrap();
     }
 
+    // Leaving a nested model out of a response is legal, so it is a warning
+    // at the handler, and it goes when the inner model is exposed.
+    #[test]
+    fn a_skipped_model_field_is_a_warning_at_the_handler() {
+        use std::fs;
+        let (root, base) = block_workspace("skipped-model");
+        let uri = format!("{base}/main.kscript");
+        fs::write(
+            root.join("orm.kscript"),
+            "export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export type Id with [int] { min: 1 }
+export struct HasMany<T> { items: list<T>, loaded: bool = false }
+export interface Model { table: string }
+export fn block(name: string, exposed: bool = false): Model => {table: name}
+export fn field(self: Model, name: string, type: FieldType): Model => self",
+        )
+        .unwrap();
+        fs::write(
+            root.join("routes.kscript"),
+            "export interface State { path: string }
+export fn block(): State => {path: ''}
+export fn get(self: State, path: string): State => self
+export fn matches(self: State): bool => true
+export fn handle(self: State, value: any): string => value->toJson()
+export fn finish(self: State): string => ''",
+        )
+        .unwrap();
+        let main = "import './orm.kscript' as orm
+import './routes.kscript' as routes
+orm User(exposed) { id: orm.Id, posts: orm.HasMany<Post> }
+orm Post { id: orm.Id, author: User.Id }
+fn show(): User => {id: 1, posts: orm.HasMany(items: [])}
+routes {
+    get('/a', show)
+}";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] == true {
+            let found = c.open(&uri, main);
+            assert_eq!(found.as_array().map(Vec::len), Some(1), "{found}");
+            assert_eq!(found[0]["code"], "KS_SKIPPED", "{found}");
+            assert_eq!(found[0]["severity"], 2, "{found}");
+            assert_eq!(found[0]["range"], span(6, 14, 18), "{found}");
+            let sent = main.replace("orm Post {", "orm Post(exposed) {");
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":sent}]}}));
+            assert_eq!(c.read()["params"]["diagnostics"], json!([]));
+        } else {
+            assert!(!cfg!(feature = "ide"));
+        }
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn renamed_context_offers_a_fix_and_injectable_names_complete() {
         use std::fs;

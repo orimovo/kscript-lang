@@ -74,6 +74,16 @@ User->with([.posts])->find(id)
 
 **Accept** when an unexposed model cannot be returned, a relation loads in a bounded number of queries and the cookie setting changes only through configuration.
 
+| Part | State (21 December) |
+| --- | --- |
+| Exposure | Built: `model X(exposed)`, untyped results refused, nested unexposed models left out with `KS_SKIPPED` ([rules](../docs/language.md#exposed-models)) |
+| Library handle types | Decided by the user: a block library's own `handle` type, such as `web.Response`, stays trusted. Its `map` and `any` fields are not checked |
+| Ids | Built in the compiler: `Post.Id` from the library's `Id`. Two models' IDs do not mix |
+| One to one, one to many | Built in the compiler ([rules](../docs/language.md#model-ids-and-relations)). `with` is a `kscript/orm` change: one query per named relation, however many rows |
+| Account defaults | Already in `kscript/auth`: 15 characters, checked by the provider, and `SameSite=Lax` with `Strict` by parameter or `http.sessionSameSite` |
+
+Open questions: how a many-to-many link names its table, which rule turns a model name into a table name, what a relation looks like in JSON (now `{"items": [...], "loaded": true}`), and how to choose between two linking fields. Polymorphic targets wait for unions.
+
 ## Package work in kscript-libraries
 
 Each row is a separate reviewable change. Paths below start at `libraries/kscript-`. Reuse current APIs first. Add wrappers only where the new compiler supplies a stronger contract.

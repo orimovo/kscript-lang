@@ -111,11 +111,6 @@ fn an_unexposed_model_cannot_be_returned() {
             format!("struct Card {{ books: list<Book>? }}\nfn show(): Card => {{books: [{one}]}}"),
             "Book",
         ),
-        (
-            "orm Shelf(exposed) { book: Book }\nfn show(): Shelf => {book: {id: 1, hash: 'x'}}"
-                .to_owned(),
-            "Book",
-        ),
         (format!("fn show(): models.Secret => {one}"), "Secret"),
         (
             "enum Result { found(book: Book), missing }\nfn show(): Result => Result.missing"
@@ -231,6 +226,84 @@ fn a_library_that_has_not_opted_in_is_unchanged() {
          old Book { id: int }\nfn one(): Book => {id: 1}\nfn all(): any => [1]\n\
          fn serve(): string {\n    return routes(\"/a\") {\n        get(\"/a\", one)\n        get(\"/b\", all)\n    }\n}\necho serve()\n",
     );
+}
+
+/// The JSON a handler sends for `/a`, on the VM and as a standalone program,
+/// and the warnings `check` gives.
+fn sent(p: &Project, source: &str) -> (Value, Vec<Value>) {
+    p.put("main.test.kscript", source);
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{source}\n{data}");
+    let mut notes = data["result"]["diagnostics"].as_array().unwrap().clone();
+    notes.retain(|n| n["code"] == "KS_SKIPPED");
+    let (status, data) = p.run(&["run", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{source}\n{data}");
+    let output = data["result"]["output"].as_str().unwrap().to_owned();
+    let program = p.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let _ = fs::remove_file(&program);
+    let (status, data) = p.run(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        program.to_str().unwrap(),
+    ]);
+    assert_eq!(status, Some(0), "{data}");
+    let native = Command::new(&program).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&native.stdout).trim_end(), output);
+    (serde_json::from_str(&output).unwrap(), notes)
+}
+
+#[test]
+fn an_unexposed_model_inside_an_exposed_one_is_left_out() {
+    let p = Project::new("nested");
+    let models = "orm Shelf(exposed) { id: int, book: Book, books: list<Book>?, post: models.Post }\n\
+                  struct Page { items: list<Shelf>, next: int? }\n\
+                  fn shelf(): Shelf => {id: 5, book: {id: 1, hash: 'x'}, books: [{id: 2, hash: 'y'}], post: {id: 3, title: 't'}}\n";
+    let kept = serde_json::json!({"id": 5, "post": {"id": 3, "title": "t"}});
+    for (show, want) in [
+        ("fn show(): Shelf => shelf()", kept.clone()),
+        ("fn show(): Shelf? => shelf()", kept.clone()),
+        ("fn show(): Shelf? => null", Value::Null),
+        (
+            "fn show(): list<Shelf> => [shelf(), shelf()]",
+            serde_json::json!([kept, kept]),
+        ),
+        (
+            "fn show(): Page => {items: [shelf()], next: null}",
+            serde_json::json!({"items": [kept], "next": null}),
+        ),
+    ] {
+        let source = app(&format!("{BOOK}{models}{show}"), "get(\"/a\", show)");
+        let (json, notes) = sent(&p, &source);
+        assert_eq!(json, want, "{source}");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes[0]["severity"], "warning");
+        let start = source.rfind("show").unwrap();
+        assert_eq!(notes[0]["start"], start, "{notes:?}");
+    }
+    // An inline handler is held to the same rule.
+    let source = app(&format!("{BOOK}{models}"), "get(\"/a\") { return shelf() }");
+    let (json, notes) = sent(&p, &source);
+    assert_eq!((json, notes.len()), (kept, 1));
+}
+
+// Only a model's own field is left out. A struct that names an unexposed
+// model, and a field the compiler cannot see through, are still refused.
+#[test]
+fn leaving_out_never_widens_what_may_be_returned() {
+    let p = Project::new("nested-refused");
+    for declarations in [
+        "orm Shelf(exposed) { book: Book, extra: any }\nfn show(): Shelf => {book: {id: 1, hash: 'x'}, extra: 1}",
+        "orm Shelf(exposed) { book: Book }\nstruct Card { shelf: Shelf, book: Book }\n\
+         fn show(): Card => {shelf: {book: {id: 1, hash: 'x'}}, book: {id: 1, hash: 'x'}}",
+        "orm Shelf { book: models.Post }\nfn show(): Shelf => {book: {id: 1, title: 'x'}}",
+        "orm Shelf(exposed) { book: Book }\nenum Hit { found(shelf: Shelf), missing }\n\
+         fn show(): Hit => Hit.missing",
+    ] {
+        let source = app(&format!("{BOOK}{declarations}"), "get(\"/a\", show)");
+        let d = p.diagnostic(&source);
+        assert_eq!(d["code"], "KS_EXPOSE", "{source}\n{d}");
+    }
 }
 
 const WEB: &str = r#"

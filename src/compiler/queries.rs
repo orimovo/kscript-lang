@@ -8,7 +8,10 @@ pub(super) type Model = (usize, usize);
 
 /// A parameter or result type written in terms of the receiver's model.
 pub(crate) fn self_form(ty: &str) -> bool {
-    matches!(ty.trim_end_matches('?'), "Self" | "Self[]" | "Self.Field") || header_form(ty)
+    matches!(
+        ty.trim_end_matches('?'),
+        "Self" | "Self[]" | "Self.Field" | "Self.Field[]"
+    ) || header_form(ty)
 }
 
 /// `Self.queues`: one of the blocks the receiver's header lists under a label.
@@ -264,6 +267,39 @@ impl Compiler<'_, '_> {
         let key = self.key(word);
         self.emit(Op::String(key));
         Ok(Some(format!("#{id}")))
+    }
+
+    /// `[.posts, .profile]` where a `list<Self.Field>` is expected: each word
+    /// is checked against the model, so only a written list is taken.
+    #[inline(never)]
+    pub(super) fn field_words(
+        &mut self,
+        value: &Expr,
+        fields: Option<usize>,
+    ) -> Result<Option<String>> {
+        let Some(fields) = fields else {
+            return Ok(None);
+        };
+        if matches!(value.kind, E::Null) {
+            return Ok(None);
+        }
+        let E::List(items) = &value.kind else {
+            return Err(err(
+                "KS_ARGUMENT",
+                span(value),
+                "Write the fields in place, as in [.title]",
+            ));
+        };
+        let expected = format!("#{fields}");
+        for item in items {
+            let actual = match self.field_word(item, &expected)? {
+                Some(kind) => kind,
+                None => self.expr_for(item, &expected)?,
+            };
+            self.cast(&actual, &expected, Some(item))?;
+        }
+        self.emit(Op::List(items.len()));
+        Ok(Some("list".into()))
     }
 
     /// At a labelled argument that names a model field, emit the run of
