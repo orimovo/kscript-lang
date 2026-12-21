@@ -1117,6 +1117,21 @@ impl<'a> Context<'a> {
         if rule.base != "map" {
             return Ok(());
         }
+        // A struct's mark does not say which type arguments checked it, so a
+        // covered value's type cannot depend on one.
+        let decl = self.declarations[gid];
+        for (name, kind) in &decl.members {
+            let generic = kind
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| decl.params.iter().any(|p| p == word));
+            if generic && decl.access(name) == Some(true) {
+                return Err(err(
+                    "KS_TYPE",
+                    at,
+                    "A private field cannot have a type parameter type yet",
+                ));
+            }
+        }
         for id in self.contributors(gid, at)? {
             for (name, set) in &self.declarations[id].private {
                 let set = if *set { "set " } else { "" };

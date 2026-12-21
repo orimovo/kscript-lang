@@ -73,6 +73,16 @@ impl Project {
         }
     }
 
+    fn invoke_status(&self, command: &str) -> Option<i32> {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .arg(command)
+            .arg(self.0.join("main.kscript"))
+            .output()
+            .unwrap()
+            .status
+            .code()
+    }
+
     fn native(&self) -> std::process::Output {
         let binary = self.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
         let _ = fs::remove_file(&binary);
@@ -428,4 +438,182 @@ fn discovery_leaves_private_fields_out() {
     assert!(user["fields"].get("secret").is_none(), "{user}");
     assert_eq!(user["access"]["balance"], "privateSet", "{user}");
     assert!(!found.to_string().contains(SECRET), "{found}");
+}
+
+// A private value is never looked at by anything another file writes, so the
+// same program behaves the same whatever the value is.
+fn vault(secret: &str, pin: i64) -> String {
+    format!(
+        "export struct User {{\n    owner: string\n    secret?: private string\n    pin?: private int\n}}\nexport struct Holder {{ user: User, n: int = 0 }}\nexport fn open(): User => User(owner: \"ann\", secret: \"{secret}\", pin: {pin})\n"
+    )
+}
+
+// Exit status, output and code of a run, the same on both implementations.
+fn observed(body: &str, secret: &str, pin: i64, standalone: bool) -> (Option<i32>, String) {
+    let app = Project::new(&format!(
+        "import './vault.kscript' as m\nlet a: any = m.open()\n{body}\n"
+    ));
+    app.put("vault.kscript", &vault(secret, pin));
+    let run = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .arg("run")
+        .arg(app.0.join("main.kscript"))
+        .output()
+        .unwrap();
+    let json: Value = serde_json::from_slice(&run.stdout).unwrap();
+    let vm = json["result"]["output"]
+        .as_str()
+        .or(json["diagnostics"][0]["code"].as_str())
+        .unwrap()
+        .to_owned();
+    assert!(!json.to_string().contains(secret), "{json}");
+    if json["diagnostics"][0]["code"].is_string() && run.status.code() != Some(3) {
+        panic!("{body}\n{json}");
+    }
+    // A program that does not compile has no standalone form.
+    if standalone && app.invoke_status("check") == Some(0) {
+        let native = app.native();
+        let text = if native.status.success() {
+            String::from_utf8(native.stdout)
+                .unwrap()
+                .trim_end()
+                .to_owned()
+        } else {
+            let stderr = String::from_utf8(native.stderr).unwrap();
+            stderr.split_whitespace().next().unwrap().to_owned()
+        };
+        assert_eq!(text, vm, "{body}");
+    }
+    (run.status.code(), vm)
+}
+
+fn blind(body: &str) -> String {
+    compare(body, true)
+}
+
+fn compare(body: &str, standalone: bool) -> String {
+    let low = observed(body, "aaaa-first-value", 1, false);
+    let high = observed(body, "sk-zq9-never-shown", 4321, standalone);
+    assert_eq!(low, high, "{body}");
+    low.1
+}
+
+#[test]
+fn another_structs_rules_never_see_a_private_value() {
+    for rules in [
+        "pin?: int with { min: 4000 }",
+        "pin?: int with { max: 4000 }",
+        "pin?: hidden int with { min: 4000 }",
+        "secret?: string with { pattern: \"sk-zq.*\" }",
+        "secret?: hidden string with { pattern: \"sk-zq.*\" }",
+        "secret?: string with { min: 17 }",
+        "secret?: int",
+        "pin?: string",
+        "pin?: int",
+        "secret?: hidden any",
+        "pin?: private int with { min: 4000 }",
+    ] {
+        for use_it in [
+            "let x: P = a",
+            "fn f(x: P) => 1\necho f(a)",
+            "let x: list<P> = [a]",
+            "struct W { inner: P }\nlet x: W = {inner: a}",
+            "fn f(v: any): P => v\nlet x = f(a)",
+        ] {
+            // One form per rule is also built, which covers both checkers.
+            let got = compare(
+                &format!("struct P {{ {rules} }}\n{use_it}\necho \"passed\""),
+                use_it == "let x: P = a",
+            );
+            assert_eq!(got, "KS_PRIVATE", "{rules} {use_it}");
+        }
+        let got = blind(&format!(
+            "struct P {{ {rules} }}\nfn report(e: any): P? {{\n    echo e\n    return null\n}}\nlet x: P? = a catch Type => report(err)"
+        ));
+        assert!(got.contains("KS_PRIVATE"), "{rules} {got}");
+    }
+}
+
+#[test]
+fn a_private_value_taken_out_of_its_struct_passes_no_rule() {
+    for body in [
+        "type Big with [int] { min: 4000 }\nlet x: Big = a.pin",
+        "type Sk with [string] { pattern: \"sk-.*\" }\nlet x: Sk = a.secret",
+        "type Sk with [string] { pattern: \"sk-.*\" }\nlet x: list<Sk> = [a.secret]",
+        "struct P { v: int with { min: 4000 } }\nlet x: P = {v: a.pin}",
+        "struct P { v: int with { min: 4000 } }\nlet x = P(v: a.pin)",
+        "struct P { v?: private int with { min: 4000 } }\nlet x: P = {v: a.pin}",
+        "struct P { v?: private int with { min: 4000 } }\nlet x = P(v: a.pin)",
+        "struct P { v?: private set string with { pattern: \"sk-.*\" } }\nlet x: P = {v: a.secret}",
+        "enum E { one(v: int) }\nlet x = E.one(v: a.pin)",
+    ] {
+        let got = blind(&format!("{body}\necho \"passed\""));
+        assert!(got == "KS_PRIVATE" || got == "KS_HIDDEN", "{body} {got}");
+    }
+}
+
+#[test]
+fn nothing_else_tells_private_values_apart() {
+    for body in [
+        "echo a.pin == 4321",
+        "echo a.pin == null",
+        "echo a.pin < 10",
+        "echo [a.pin, 1]->sortBy(fn(v: any) => v)",
+        "echo [a.pin]->contains(4321)",
+        "echo [1, 2]->contains(a.pin)",
+        "echo [a.pin, 1]->unique()",
+        "let k = {}->set(a.secret, 1)",
+        "echo {\"aaaa-first-value\": 1}[a.secret]",
+        "echo [1, 2][a.pin]",
+        "if a.pin { echo \"yes\" }",
+        "echo a.pin ?? 0",
+        "echo match a.pin {\n    4321 => \"hit\"\n    _ => \"miss\"\n}",
+        "for i in 0..a.pin { echo i }",
+        "echo a.pin + 1",
+        "echo a.secret->startsWith(\"sk\")",
+        "echo \"sk-zq9-never-shown\"->startsWith(a.secret)",
+        "echo a.secret->type()",
+        "echo a.secret->isHidden()",
+        "let s: string = a.secret",
+        "let s: hidden string = a.secret\necho s->reveal()",
+        "echo a->withHidden()->toJson()",
+        "echo a->toJson()",
+        "echo a",
+        "echo a == m.open()",
+        "struct K { secret?: any, pin?: any }\nlet x: K = a\necho x",
+        "struct K { owner: string }\nlet x: K = a\necho x",
+    ] {
+        blind(body);
+    }
+}
+
+#[test]
+fn a_private_value_still_serves_its_own_type() {
+    let got = blind(
+        "let u: m.User = a\nlet again: any = u\nlet v: m.User = again\nlet h = m.Holder(user: v)\nlet w: any = h\nlet x: m.Holder = w\necho x.user",
+    );
+    assert_eq!(got, "{owner: ann, pin: <hidden>, secret: <hidden>}");
+    // Looking at it as an unrelated struct leaves the real type intact.
+    let got = blind(
+        "struct Other { owner: string, mine?: private set int }\nlet o: Other = a\nlet u: m.User = o\nlet v: m.User = a\necho v.owner",
+    );
+    assert!(got == "ann" || got == "KS_PRIVATE", "{got}");
+    let got = blind(
+        "struct Other { owner: string, secret?: any, pin?: any, mine?: private set int }\nlet o: Other = a\nlet u: m.User = o\necho u.owner",
+    );
+    assert_eq!(got, "ann");
+    // The every-field report skips the owner's covered fields.
+    let got = blind(
+        "let u = a->set(\"owner\", 5)\nfn report(e: any): m.User? {\n    echo e.errors\n    return null\n}\nlet x: m.User? = u catch Type => report(err)",
+    );
+    assert!(got.contains("KS_PRIVATE"), "{got}");
+}
+
+#[test]
+fn a_private_field_cannot_be_a_type_parameter() {
+    for field in ["private T", "private list<T>"] {
+        let found =
+            Project::new(&format!("struct Box<T> {{ value?: {field} }}\n")).invoke("check", &[], 3);
+        assert_eq!(found["code"], "KS_TYPE", "{found}");
+    }
+    Project::new("struct Box<T> { value: private set T }\necho Box(value: 4).value\n").parity("4");
 }

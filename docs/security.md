@@ -302,9 +302,13 @@ An inline rule (`age: int with { min: 18 }`) runs wherever the struct is checked
 | A lookalike struct or another struct's value | The runtime mark is the struct's own type, so it does not pass |
 | The constructor as a function value | `KS_PRIVATE`, in every file |
 | `private` value through `any`: `->reveal()`, `echo`, `toJson`, `withHidden()`, copies | The value carries a second cover that nothing removes outside a typed read in the declaring file. `reveal` is `KS_PRIVATE`; output masks or omits it |
+| Another struct, type or list rule applied to a `private` value (any file, including a struct whose own private field takes it) | `KS_PRIVATE` before any check runs, the same whatever the value is. Only `any` keeps it, and only the owning struct accepts it back |
+| A `private` field whose type is a type parameter | `KS_TYPE` at the declaration: the mark does not record type arguments |
 | Diagnostics, caught errors, `describe` | Declared names only. `describe`, the agent view and field completion omit `private` fields |
 
-Limits. The mark says which type checked a value; it is not a signature. Code in the declaring file that reveals a private value, or passes it on as `hidden`, discloses it: review that file as the trust boundary. Function arguments are not sealed against a debugger or the process itself. Tagged enums are still structural.
+Limits. `private` promises no more than this: another file can learn whether an optional field is present, and a resource limit (`KS_VALUE_LIMIT` on a very large repeated structure) can depend on a value's length. `hidden` is weaker: other files may read it, so their own rules can test it (`min`, `max`, `pattern` pass or fail). That is by design; use `private` for a value no other file may probe. JSON drops `private` values, so a struct with one that is stored, queued or cached cannot be decoded back into itself: a required private field is `KS_FIELD` and an optional one is absent. Keep the record in memory, or store it from the declaring file and rebuild it there with the constructor.
+
+The mark says which type checked a value; it is not a signature. Code in the declaring file that reveals a private value, or passes it on as `hidden`, discloses it: review that file as the trust boundary. Function arguments are not sealed against a debugger or the process itself. Tagged enums are still structural.
 
 **Differences from the plan.** The plan sketched `balance: int { private set }`. The spelling built is a prefix like `hidden` (`private set int`), because `with { }` holds value rules only. The design allowed data parsed in the declaring file to set private fields when annotated; this build trusts only constructor calls and literals written there, so a one-file app cannot be mass-assigned. The mark is tied to the struct type, not a yes/no flag.
 

@@ -98,9 +98,13 @@ impl Rule {
         depth: usize,
         decode: bool,
     ) -> Result<Val, String> {
-        // A private value stays private wherever it is checked.
-        if raw.is_private() && kind != "any" {
-            return Self::kind(kind, raw.unseal(), rules, depth, decode).map(Val::seal);
+        // No rule ever looks at a private value: passing or failing would
+        // tell another file what it is.
+        if raw.is_private() {
+            return match kind.trim_end_matches('?') {
+                "any" => Ok(raw),
+                _ => Err("KS_PRIVATE".into()),
+            };
         }
         // A field keeps the mark its value arrived with: no declaration
         // uncovers it.
@@ -151,6 +155,9 @@ impl Rule {
         depth: usize,
         decode: bool,
     ) -> Result<Val, String> {
+        if input.is_private() {
+            return Err("KS_PRIVATE".into());
+        }
         if self.hidden {
             return self
                 .shape(input.reveal(), rules, depth, decode)
@@ -227,7 +234,8 @@ impl Rule {
             // Only the declaring file's check, or a value this very type
             // already checked, may carry a private field.
             let (mark, own) = self.mark();
-            let trusted = own || mark != 0 && items.mark() == mark;
+            let marked = mark != 0 && items.mark() == mark;
+            let trusted = own || marked;
             let supplied = mark != 0 && items.keys().any(|key| self.private(key).is_some());
             // Refused before any other check, so supplying one is always
             // reported as that.
@@ -244,16 +252,20 @@ impl Rule {
                 };
                 present += 1;
                 let sealed = mark != 0 && self.private(key) == Some(true);
+                // This type checked and covered it, and nothing has written
+                // to the value since, so it is never looked at again.
+                if sealed && marked && raw.is_private() {
+                    continue;
+                }
                 if !sealed && (raw.ty() == kind.trim_end_matches('?') || kind == "any")
                     || kind.ends_with('?') && matches!(raw, Val::Null)
                 {
                     continue;
                 }
-                let checked = if sealed {
-                    Self::kind(kind, raw.clone().unseal(), rules, depth, decode)?.seal()
-                } else {
-                    Self::kind(kind, raw.clone(), rules, depth, decode)?
-                };
+                let mut checked = Self::kind(kind, raw.clone(), rules, depth, decode)?;
+                if sealed {
+                    checked = checked.seal();
+                }
                 // Preserve aliases to the original map. Only allocate a new
                 // map when conversion changes a field's representation.
                 if checked != *raw {
@@ -273,8 +285,9 @@ impl Rule {
                     .collect();
                 copy = Some(declared);
             }
-            // A value with no private field to vouch for is this type too.
-            let stamp = mark != 0 && (trusted || !supplied);
+            // A value with no private field to vouch for is this type too,
+            // unless another type already vouched for it.
+            let stamp = mark != 0 && (trusted || !supplied && items.mark() == 0);
             if let Some(fields) = copy {
                 let mut checked = Shared::new(fields);
                 checked.metadata = items.metadata.clone();
@@ -395,8 +408,16 @@ fn fault(
     if found.len() >= MAX_FAILURES || ty.ends_with('?') && matches!(input, Val::Null) {
         return;
     }
+    if input.is_private() && ty.trim_end_matches('?') != "any" {
+        found.push(Failure {
+            path: path.to_owned(),
+            expected: name(ty, rules),
+            code: "KS_PRIVATE".into(),
+        });
+        return;
+    }
     let (ty, input) = match ty.strip_prefix("hidden ") {
-        Some(inner) => (inner, input.unseal().reveal()),
+        Some(inner) => (inner, input.reveal()),
         None => (ty, input),
     };
     let report = |found: &mut Vec<Failure>, expected: String, code: String| {
@@ -475,6 +496,13 @@ fn fault(
                 expected: name(kind, rules),
                 code: "KS_PRIVATE".into(),
             });
+            continue;
+        }
+        // The type's own covered value was checked when it was marked.
+        if items.mark() == mark
+            && rule.private(key) == Some(true)
+            && items.get(key).is_some_and(Val::is_private)
+        {
             continue;
         }
         match items.get(key) {
