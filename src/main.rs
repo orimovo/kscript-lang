@@ -358,7 +358,12 @@ fn command(
             _ => Err(usage()),
         };
     }
-    let compiled = compiler::compile(&modules)?;
+    #[cfg_attr(not(feature = "parallel-exec"), allow(unused_mut))]
+    let mut compiled = compiler::compile(&modules)?;
+    #[cfg(feature = "parallel-exec")]
+    if action == "run" {
+        compiled.program.arm();
+    }
     #[cfg(feature = "lsp")]
     if matches!(action, "check" | "explain" | "describe")
         && let Some(error) = doc::errors(&modules[0], &modules).into_iter().next()
