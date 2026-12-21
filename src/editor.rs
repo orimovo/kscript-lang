@@ -172,7 +172,7 @@ type Scope<'a> = HashMap<&'a str, Binding<'a>>;
 
 enum Site<'a> {
     Kind(&'a str, Option<&'a Refinement>),
-    Fields(&'a [(String, String)]),
+    Fields(&'a Refinement),
     Annotation,
     Call(&'a E, Scope<'a>),
 }
@@ -225,6 +225,13 @@ fn literal_type<'a>(value: &E, fence: &impl Fn(&str) -> &'a str) -> &'a str {
         E::Map(..) => "map",
         _ => "any",
     }
+}
+
+// Whether the edited file itself holds this declaration.
+fn declared_here(decls: &[Stmt], rule: &Refinement) -> bool {
+    decls
+        .iter()
+        .any(|s| matches!(&s.kind, S::Type(d) if d.name == rule.name && d.spans == rule.spans && d.members == rule.members))
 }
 
 fn declaration<'a>(
@@ -504,7 +511,7 @@ fn site_at<'a>(
         ));
     };
     Some(match rule.base.as_str() {
-        "interface" if op != "->" => Site::Fields(&rule.members),
+        "interface" if op != "->" => Site::Fields(rule),
         "interface" => Site::Kind("map", Some(rule)),
         "enum" => Site::Kind("string", Some(rule)),
         base => Site::Kind(base, Some(rule)),
@@ -1450,7 +1457,10 @@ pub(crate) fn complete_with(
         if let Some(d) =
             declaration(&decls, graph.as_deref(), 0, &ty).filter(|d| d.base == "interface")
         {
-            let fresh = |name: &&String| !used.contains(&name.as_str());
+            let local = declared_here(&decls, d);
+            let fresh = |name: &&String| {
+                !used.contains(&name.as_str()) && (local || d.access(name).is_none())
+            };
             let names = d.members.iter().map(|(name, _)| name).filter(fresh);
             let (optional, required): (Vec<_>, Vec<_>) =
                 names.partition(|n| d.optional.contains(n));
@@ -1499,7 +1509,10 @@ pub(crate) fn complete_with(
             _ => None,
         };
         for (name, _) in rule.map_or(&[][..], |rule| &rule.members) {
-            offer(name, "");
+            // A private field is never written out.
+            if rule.and_then(|rule| rule.access(name)) != Some(true) {
+                offer(name, "");
+            }
         }
         return Ok(json!({"items":items,"start":start,"end":end}));
     }
@@ -1633,7 +1646,7 @@ pub(crate) fn complete_with(
                 else {
                     return Ok(empty);
                 };
-                Some(Site::Fields(&d.members))
+                Some(Site::Fields(d))
             }
             [.., ")", "->", _, "."] => Some(Site::Annotation),
             [.., "." | "?." | "->", _, _] => return Ok(empty),
@@ -1749,9 +1762,13 @@ pub(crate) fn complete_with(
                     }
                 }
             }
-            Some(Site::Fields(fields)) => {
-                for (name, _) in fields {
-                    offer(name, "")
+            Some(Site::Fields(rule)) => {
+                // `private` members are read only in the declaring file.
+                let local = declared_here(&decls, rule);
+                for (name, _) in &rule.members {
+                    if local || rule.access(name) != Some(true) {
+                        offer(name, "")
+                    }
                 }
             }
             target if *op == "." => {

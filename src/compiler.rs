@@ -447,6 +447,7 @@ static SIGNATURE: Refinement = Refinement {
     spans: Vec::new(),
     error: false,
     hidden: false,
+    private: Vec::new(),
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
@@ -460,6 +461,13 @@ fn sealed_error(at: Span) -> Value {
         "KS_SEALED",
         at,
         "Only the declaring module can create this sealed type",
+    )
+}
+fn private_error(at: Span) -> Value {
+    err(
+        "KS_PRIVATE",
+        at,
+        "This field is private to the file that declares it",
     )
 }
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
@@ -708,7 +716,10 @@ impl<'a> Context<'a> {
         for (owner, decl, at, index) in rules {
             let id = cx.program.rules.len();
             let rule = if decl.params.is_empty() {
-                make_rule(&cx, owner, decl, at)
+                make_rule(&cx, owner, decl, at).and_then(|mut rule| {
+                    cx.mark_private(id, at, &mut rule)?;
+                    Ok(rule)
+                })
             } else {
                 cx.erased_rule(id, at)
             }
@@ -1091,6 +1102,66 @@ impl<'a> Context<'a> {
         }
         t.to_owned()
     }
+    // The declaration itself and the interfaces it composes, each of which
+    // may mark fields `private`.
+    fn contributors(&self, gid: usize, at: Span) -> Result<Vec<usize>> {
+        let mut all = vec![gid];
+        if !self.declarations[gid].with.is_empty() {
+            all.extend(self.traits(gid, at)?);
+        }
+        Ok(all)
+    }
+    /// Tie a struct with private fields to its own type: `numbers` holds the
+    /// ID and `text` the private fields (see `Rule::private`).
+    pub(crate) fn mark_private(&self, gid: usize, at: Span, rule: &mut Rule) -> Result<()> {
+        if rule.base != "map" {
+            return Ok(());
+        }
+        // A struct's mark does not say which type arguments checked it, so a
+        // covered value's type cannot depend on one.
+        let decl = self.declarations[gid];
+        for (name, kind) in &decl.members {
+            let generic = kind
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| decl.params.iter().any(|p| p == word));
+            if generic && decl.access(name) == Some(true) {
+                return Err(err(
+                    "KS_TYPE",
+                    at,
+                    "A private field cannot have a type parameter type yet",
+                ));
+            }
+        }
+        for id in self.contributors(gid, at)? {
+            for (name, set) in &self.declarations[id].private {
+                let set = if *set { "set " } else { "" };
+                rule.text.push(format!("{set}{name}"));
+            }
+        }
+        if !rule.text.is_empty() {
+            rule.text.sort_unstable();
+            rule.text.dedup();
+            rule.numbers = vec![gid as i64];
+        }
+        Ok(())
+    }
+    /// The module that declared `name` of this record `private` or `private
+    /// set`, and whether it is the latter.
+    fn private_field(&self, id: usize, name: &str) -> Option<(usize, bool)> {
+        let gid = self.base_of(id);
+        let rule = self.program.rules.get(id)?;
+        let set = !rule.private(name)?;
+        self.contributors(gid, (0, 0))
+            .ok()?
+            .into_iter()
+            .find(|&t| self.declarations[t].private.iter().any(|(n, _)| n == name))
+            .map(|t| (self.owner_of(t), set))
+    }
+    /// The same, for the record a static kind names.
+    fn private_of(&self, kind: &str, name: &str) -> Option<(usize, bool)> {
+        self.private_field(rule_id(kind.strip_prefix("hidden ").unwrap_or(kind))?, name)
+    }
+
     /// A struct field written `T with { .. }` checks its own rule in place
     /// of `T`, keeping the `hidden` mark and `?`.
     fn inline_rule(&self, owner: usize, record: &str, field: &str, kind: String) -> String {
@@ -1106,6 +1177,12 @@ impl<'a> Context<'a> {
         let nullable = if kind.ends_with('?') { "?" } else { "" };
         format!("{mark}#{id}{nullable}")
     }
+    /// The record a function constructs, when it is one's constructor.
+    fn constructs(&self, owner: usize, id: usize) -> Option<usize> {
+        let f = self.functions[id - 1].1;
+        self.type_ids[owner].get(f.name.as_str()).copied()
+    }
+
     /// The kind of a record's field that has an inline rule, its own or a
     /// composed one. A function sharing a record's name is its constructor.
     fn ruled_field(&self, owner: usize, record: &str, field: &str) -> Option<String> {
@@ -1301,6 +1378,9 @@ impl<'a> Context<'a> {
                     if p.group.is_some() {
                         return Err(err("KS_DEFAULT", at, "A choice cannot have a default"));
                     }
+                    // The literal is checked as the value under the cover.
+                    let expected = expected.strip_prefix("hidden ").unwrap_or(&expected);
+                    let expected = expected.to_owned();
                     let literal = self.default_value(owner, default, &expected)?;
                     literal
                         .and_then(|v| match rule_id(&expected) {
@@ -1731,9 +1811,16 @@ fn compile_with_root(
                 }
                 "interface" => {
                     descriptor["kind"] = json!(if decl.error { "error" } else { "interface" });
+                    // A `private` field is not part of what others see.
+                    for (key, set_only) in &decl.private {
+                        if *set_only {
+                            descriptor["access"][key] = json!("privateSet");
+                        }
+                    }
                     descriptor["fields"] = json!(
                         decl.members
                             .iter()
+                            .filter(|(k, _)| decl.access(k) != Some(true))
                             .map(|(k, v)| {
                                 let covered = !is_hidden(v) && is_hidden(&cx.resolve(m, v));
                                 let mark = if covered { "hidden " } else { "" };
@@ -1892,6 +1979,7 @@ fn compile_with_root(
             "fields": rule
                 .fields
                 .iter()
+                .filter(|(k, _)| rule.private(k) != Some(true))
                 .map(|(k, v)| (k.clone(), cx.written_kind(v)))
                 .collect::<BTreeMap<_, _>>(),
         });
@@ -2500,6 +2588,10 @@ impl Compiler<'_, '_> {
                 let name = field_reference(item)
                     .filter(|name| rule.fields.contains_key(*name))
                     .ok_or_else(|| err("KS_FIELD", span(item), "Unknown interface field"))?;
+                // A private field is never written, even by its own file.
+                if rule.private(name) == Some(true) {
+                    return Err(private_error(span(item)));
+                }
                 if names.contains(&name) {
                     return Err(err("KS_DUPLICATE", span(item), "Duplicate field"));
                 }
@@ -2622,6 +2714,11 @@ impl Compiler<'_, '_> {
         present(&kind, self.at)?;
         // A union names no single item type: `int | list<string>` is not a list
         // of `int | list`, so no index write can be checked against it.
+        if let Some(first) = path.first()
+            && let E::Str(name) = &first.kind
+        {
+            self.private_key(&kind, name, true, span(first))?;
+        }
         let mut typed = b.model.is_none() && !b.kind.contains('|');
         for _ in path {
             kind = match kind.strip_suffix("[]") {
@@ -2981,7 +3078,16 @@ impl Compiler<'_, '_> {
         {
             let saved = self.at;
             self.at = span(e);
+            let E::Map(_, keys) = &e.kind else {
+                unreachable!()
+            };
+            let trusted = self.own_literal(id, items, keys)?;
             self.map(items, Some(id))?;
+            if trusted {
+                let own = self.own_rule(id);
+                let pc = self.emit(Op::Refine(own, false, false));
+                self.spans[pc] = span(e);
+            }
             self.at = saved;
             return Ok(format!("#{id}"));
         }
@@ -2999,6 +3105,43 @@ impl Compiler<'_, '_> {
             return kind;
         }
         self.expr(e)
+    }
+    // Whether this literal may set the record's private fields: its own
+    // constructor, or a literal written in the declaring file. Parsed data,
+    // maps and other typed values never may.
+    fn own_literal(&self, id: usize, items: &[(String, Expr)], keys: &[Span]) -> Result<bool> {
+        if self.cx.program.rules[id].numbers.is_empty() {
+            return Ok(false);
+        }
+        let gid = self.cx.base_of(id);
+        let home = self.cx.owner_of(gid) == self.module;
+        // A constructor's literal is made by the compiler, with no key spans.
+        if keys.is_empty() {
+            let name = &self.cx.declarations[gid].name;
+            return Ok(home && self.function.is_some_and(|f| f.name == *name));
+        }
+        for ((key, _), &at) in items.iter().zip(keys) {
+            if let Some((module, _)) = self.cx.private_field(id, key)
+                && module != self.module
+            {
+                return Err(private_error(at));
+            }
+        }
+        Ok(home)
+    }
+    // The declaring file's twin of a record rule, which accepts its private
+    // fields and marks the result as the record.
+    fn own_rule(&mut self, id: usize) -> usize {
+        let mut twin = self.cx.program.rules[id].clone();
+        twin.numbers.push(1);
+        let rules = &mut self.cx.program.rules;
+        let found = rules
+            .iter()
+            .position(|r| r.base == "map" && r.numbers == twin.numbers && r.fields == twin.fields);
+        found.unwrap_or_else(|| {
+            rules.push(twin);
+            rules.len() - 1
+        })
     }
     fn map(&mut self, items: &[(String, Expr)], interface: Option<usize>) -> Result<()> {
         let mut keys = HashSet::new();
@@ -3043,6 +3186,16 @@ impl Compiler<'_, '_> {
         }
         self.emit(Op::Map(kept));
         Ok(())
+    }
+    // Naming a private field by a literal key is naming it. A `private set`
+    // field is read by anyone.
+    fn private_key(&self, kind: &str, name: &str, write: bool, at: Span) -> Result<()> {
+        match self.cx.private_of(kind, name) {
+            Some((module, set)) if module != self.module && (write || !set) => {
+                Err(private_error(at))
+            }
+            _ => Ok(()),
+        }
     }
     /// `(enum, payload record)` when `target.member` names a tagged variant.
     fn tagged_variant(
@@ -3808,7 +3961,10 @@ impl Compiler<'_, '_> {
                 return Ok(if l == r { l } else { "any".into() });
             }
             E::Index(v, key) => {
-                self.operand(v, true)?;
+                let t = self.operand(v, true)?;
+                if let E::Str(name) = &key.kind {
+                    self.private_key(&t, name, false, span(key))?;
+                }
                 self.operand(key, true)?;
                 self.emit(Op::Index);
                 "any"
@@ -3883,6 +4039,13 @@ impl Compiler<'_, '_> {
                         })?;
                     if *optional && t.ends_with('?') && !kind.ends_with('?') {
                         kind.push('?');
+                    }
+                    if let Some((module, false)) = self.cx.private_field(id, name) {
+                        if module != self.module {
+                            return Err(private_error((*at, at + name.len())));
+                        }
+                        let own = self.key("#own");
+                        self.emit(Op::Method(own, 0));
                     }
                     return Ok(kind);
                 }
@@ -4050,6 +4213,12 @@ impl Compiler<'_, '_> {
                     && let Some(kind) = self.hidden_method(&base, name, args)?
                 {
                     return Ok(kind);
+                }
+                if matches!(name.as_str(), "get" | "set")
+                    && let Some(key) = args.first()
+                    && let E::Str(field) = &key.value.kind
+                {
+                    self.private_key(&t, field, name == "set", span(&key.value))?;
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {
@@ -4467,6 +4636,14 @@ impl Compiler<'_, '_> {
                 // The `?` goes on the resolved kind: in a written `fn(): T`
                 // it would mark the result.
                 let mut expected = self.bound_type(owner, model, &p.ty)?;
+                // A constructor's private fields are set only by their file.
+                if self.cx.constructs(owner, id).is_some_and(|record| {
+                    self.cx
+                        .private_field(record, &p.name)
+                        .is_some_and(|(module, _)| module != self.module)
+                }) {
+                    return Err(private_error(range));
+                }
                 // A constructor checks a field's inline rule at the argument.
                 if let Some(kind) = self.cx.ruled_field(owner, &f.name, &p.name) {
                     expected = kind;

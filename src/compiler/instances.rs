@@ -338,6 +338,7 @@ impl<'a> Context<'a> {
         let at = self.instance_sites.get(&id).copied().unwrap_or((0, 0));
         let mut rule = self.filled_rule(gid, self.substituted(id), at)?;
         rule.name = self.instance_name(id).unwrap_or_default();
+        self.mark_private(gid, at, &mut rule)?;
         Ok(rule)
     }
 
@@ -357,6 +358,7 @@ impl<'a> Context<'a> {
             .collect();
         let mut rule = self.filled_rule(gid, members, at)?;
         rule.name = self.instance_name(gid).unwrap_or_default();
+        self.mark_private(gid, at, &mut rule)?;
         Ok(rule)
     }
 

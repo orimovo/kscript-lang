@@ -197,7 +197,9 @@ struct Signup {
 
 `private hidden` is an error. There is no custom get or set code. `hidden` is built. `private set` and `private` are not.
 
-Built (step 14, first slice, 21 December): inline rules and every-field reports ([rules](../docs/language.md#field-rules)). `field: T with { .. }` is a hidden refinement `Struct#field` that replaces `T` in the record's rule and at constructor arguments, so images and standalone builds need nothing new. Not built: `private set`, `private`, `private hidden`. Open before building them: what JSON, typed bodies, `decode` and model rows give a private field, and how a `set`, `merge` or spread copy is stopped from writing one.
+Built (step 14, part 2, 21 December): `private set` and `private` ([rules](../docs/language.md#private-fields), [security](../docs/security.md#private-fields-are-set-by-their-own-file)). The spelling is a prefix like `hidden` (`balance: private set int`), not the `{ private set }` sketched above, and `private hidden` is `KS_SYNTAX`. Data never sets a private field, in any file; only constructor calls and literals in the declaring file do. The mark is tied to the struct type and `private` values cannot be revealed or serialised from any dynamic path. No opcode, `Val` or image change. Still open: model rows and derived types (steps 19 and 11), a JSON mapping opt-in to drop or default input (step 16), literals inside lists and branches in the declaring file.
+
+Built (step 14, first slice, 21 December): inline rules and every-field reports ([rules](../docs/language.md#field-rules)). `field: T with { .. }` is a hidden refinement `Struct#field` that replaces `T` in the record's rule and at constructor arguments, so images and standalone builds need nothing new. 
 
 **Accept** when input cannot set a `private set` or `private` field, inline rules report every failing field, and derived types and JSON mappings keep the marks. Naming a `private` field elsewhere is an error.
 

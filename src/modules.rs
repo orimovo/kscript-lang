@@ -3499,6 +3499,7 @@ fn lower_component(
             choices: vec![],
             spans: vec![],
             hidden: false,
+            private: vec![],
             error: false,
         })
     };
@@ -3839,6 +3840,7 @@ fn lower_dispatch(
                 choices: vec![],
                 spans: vec![],
                 hidden: false,
+                private: vec![],
                 error: false,
             })));
             let invalid = invalid_input(start, end);
@@ -3957,6 +3959,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         spans: vec![],
         error: false,
         hidden: false,
+        private: vec![],
     };
     for child in children {
         if let Some((start, ty)) = &child.property
@@ -4115,6 +4118,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         spans: vec![],
         error: false,
         hidden: false,
+        private: vec![],
     })
 }
 

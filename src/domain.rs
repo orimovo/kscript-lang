@@ -343,6 +343,7 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
     if args.is_empty() {
         match name {
             "type" => return Ok(Val::Str(receiver.ty().into())),
+            "reveal" if receiver.is_private() => return Err("KS_PRIVATE".into()),
             "reveal" => return Ok(receiver.reveal()),
             "hide" => return Ok(receiver.hide()),
             "isHidden" => return Ok(Val::Bool(matches!(receiver, Val::Hidden(_)))),

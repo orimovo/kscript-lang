@@ -141,7 +141,7 @@ KS_PACKAGE_NOT_FOUND	Package not found among dependencies	A package name must re
 KS_PACKAGE_VERSION	Package version not available	A library needs a version range that this KScript release provides and that matches the compiler.	Pick a version this release includes, or install a KScript release that satisfies the library's range.
 KS_POLICY	Strict policy requires an ability guard	A route for a model with a strict policy must be guarded by one of that model's abilities.	Add a guard for one of the model's declared abilities to the route.
 KS_PORT	Invalid port number	A port is a whole number from 0 to 65535 written with digits only.	Use a port made of digits only within the valid range.
-KS_PRIVATE	Item is private to its module	Only items marked export can be used from another module.	Add export to the declaration, or call it from inside its own module.
+KS_PRIVATE	Item is private to its module	Only exported items, and struct fields not marked private or private set, can be used from another file. Data never sets a private field.	Export the declaration, or set the field in the file that declares its struct.
 KS_PROJECT	Not inside a KScript project	make needs a project directory containing kscript.json.	Run it from a project root, or create one with kscript make app DIR.
 KS_REFINEMENT	Value violates a refinement constraint	A refined type only accepts values that satisfy its declared constraint.	Pass a value that meets the type's constraint, or validate it before use.
 KS_RENAMED	Renamed setting or block	This syntax was renamed and the older spelling is no longer accepted.	Replace the old spelling with the one shown in the fix field (for example list<T> instead of T[]).

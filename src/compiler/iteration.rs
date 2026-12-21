@@ -251,7 +251,7 @@ impl Compiler<'_, '_> {
     // Resolve a function value: an `fn` expression, a shorthand such as
     // `.name`, a local function or a declared function's name.
     pub(super) fn function_value(&mut self, e: &Expr) -> Result<Option<Rc<Lambda>>> {
-        Ok(match &e.kind {
+        let found = match &e.kind {
             E::Fn(f) => Some(Rc::new(self.local_function(f, e.end - e.start)?)),
             E::Name(name) => match self.scopes.iter().rev().find_map(|s| s.get(name)) {
                 Some(b) if b.kind == "#lambda" => Some(self.local_lambda(b.slot)?.clone()),
@@ -276,7 +276,23 @@ impl Compiler<'_, '_> {
                     .map(|&id| Rc::new(Lambda::declared(owner, id)))
             }
             _ => None,
-        })
+        };
+        // A value could be called from any file with any arguments, so a
+        // constructor that takes private fields is never one.
+        if let Some(lambda) = &found
+            && let Some((owner, id)) = lambda.declared
+            && self
+                .cx
+                .constructs(owner, id)
+                .is_some_and(|record| !self.cx.program.rules[record].numbers.is_empty())
+        {
+            return Err(err(
+                "KS_PRIVATE",
+                span(e),
+                "A struct with private fields has no constructor value. Call it by name",
+            ));
+        }
+        Ok(found)
     }
 
     // `items->map(f)`, `->filter(f)`, `->count(f)` and `->sortBy(f, descending?)` expand

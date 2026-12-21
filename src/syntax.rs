@@ -121,6 +121,19 @@ pub struct Refinement {
     pub error: bool,
     /// `hidden: true`: every value of this type is covered.
     pub hidden: bool,
+    /// Struct fields this declaration marks `private`, with `true` for
+    /// `private set`.
+    pub private: Vec<(String, bool)>,
+}
+
+impl Refinement {
+    /// `Some(true)` for a `private` member, `Some(false)` for `private set`.
+    pub(crate) fn access(&self, member: &str) -> Option<bool> {
+        self.private
+            .iter()
+            .find(|(name, _)| name == member)
+            .map(|(_, set)| !set)
+    }
 }
 
 /// One `fn name(a: T): R` line of a behaviour contract.
@@ -1505,6 +1518,7 @@ impl<'a> Parser<'a> {
         let mut methods = vec![];
         let mut seen: Vec<String> = vec![];
         let mut defaults = false;
+        let mut private: Vec<(String, bool)> = vec![];
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
         let mut contract: Vec<ContractMethod> = vec![];
         // The rule of each `field: T with { .. }`, declared as `Name#field`.
@@ -1642,7 +1656,14 @@ impl<'a> Parser<'a> {
                     optional.push(field.clone());
                 }
                 self.need(":")?;
-                let ty = self.ty()?;
+                let access = self.access()?;
+                let mut ty = self.ty()?;
+                if let Some(set) = access {
+                    private.push((field.clone(), set));
+                    if !set && !ty.starts_with("hidden ") {
+                        ty = format!("hidden {ty}");
+                    }
+                }
                 if keyword_site.0 == "struct"
                     && self.text() == "with"
                     && !self.peek().newline
@@ -1800,6 +1821,7 @@ impl<'a> Parser<'a> {
                 pattern: None,
                 choices: vec![],
                 hidden: false,
+                private,
                 spans: vec![],
             }),
         });
@@ -2483,6 +2505,7 @@ impl<'a> Parser<'a> {
             pattern: None,
             choices: vec![],
             hidden: false,
+            private: vec![],
             error: true,
             spans,
         })
@@ -2598,6 +2621,7 @@ impl<'a> Parser<'a> {
                             pattern: None,
                             choices: vec![],
                             hidden: false,
+                            private: vec![],
                             spans: vec![],
                         }),
                     });
@@ -2623,6 +2647,7 @@ impl<'a> Parser<'a> {
                 pattern: None,
                 choices: vec![],
                 hidden: false,
+                private: vec![],
                 spans: vec![],
             });
         }
@@ -2749,6 +2774,7 @@ impl<'a> Parser<'a> {
             pattern,
             choices: choices.unwrap_or_default(),
             hidden,
+            private: vec![],
             spans: vec![],
         })
     }
@@ -2765,6 +2791,35 @@ impl<'a> Parser<'a> {
             number.text.parse()
         };
         parsed.map_err(|_| number.error("Expected a signed 64-bit integer bound"))
+    }
+    // `private T` or `private set T` before a field's type. `true` is
+    // `private set`. `private` already covers the value, so it never takes
+    // `hidden` as well.
+    fn access(&mut self) -> Result<Option<bool>> {
+        let at = self.peek();
+        let both = |end| {
+            diagnostic_at(
+                "KS_SYNTAX",
+                "A private field is already hidden. Write private alone",
+                at.start,
+                end,
+            )
+        };
+        if self.text() == "hidden" && self.ahead(1) == "private" {
+            return Err(both(self.tokens[self.at + 1].end));
+        }
+        if self.text() != "private" || !self.word_follows() {
+            return Ok(None);
+        }
+        self.bump();
+        if self.text() == "set" && self.word_follows() {
+            self.bump();
+            return Ok(Some(true));
+        }
+        if self.text() == "hidden" {
+            return Err(both(self.peek().end));
+        }
+        Ok(Some(false))
     }
     fn result_type(&mut self) -> Result<Option<String>> {
         if self.take(":") {
@@ -4751,6 +4806,7 @@ mod tests {
                 pattern: None,
                 choices: vec![],
                 hidden: false,
+                private: vec![],
                 error: false,
                 spans: vec![],
             })

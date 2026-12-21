@@ -3,6 +3,10 @@
 // so no cycle can form and reference counting collects the entire graph.
 use std::{cell::Cell, ops::Deref, rc::Rc};
 
+/// The mark of a constructed tagged variant. A struct's mark is its type's
+/// rule ID plus two, so it is never zero or this.
+pub const TAGGED: u32 = 1;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shared<T, M = ()> {
     value: Rc<Object<T>>,
@@ -14,9 +18,10 @@ struct Object<T> {
     value: T,
     // Rendered size, kept by index assignment. Zero means unknown.
     size: Cell<usize>,
-    // Runtime provenance: set only on a map a tagged enum's construction or
-    // explicit decode produced. Any write clears it, and it is never encoded.
-    mark: Cell<bool>,
+    // Runtime provenance: `TAGGED` on a map a tagged enum's construction or
+    // explicit decode produced, or the type of a struct with private fields.
+    // Any write clears it, and it is never encoded.
+    mark: Cell<u32>,
 }
 
 impl<T: PartialEq> PartialEq for Object<T> {
@@ -45,7 +50,7 @@ impl<T, M: Default> Shared<T, M> {
             value: Rc::new(Object {
                 value,
                 size: Cell::new(0),
-                mark: Cell::new(false),
+                mark: Cell::new(0),
             }),
             metadata: M::default(),
         };
@@ -72,19 +77,19 @@ impl<T: Clone, M> Shared<T, M> {
     /// The contents, copied first when another handle also holds them.
     pub fn make_mut(&mut self) -> &mut T {
         let object = Rc::make_mut(&mut self.value);
-        object.mark.set(false);
+        object.mark.set(0);
         &mut object.value
     }
 
     /// This map with the provenance mark set, copied first when shared.
-    pub fn with_mark(mut self) -> Self {
-        if !self.marked() {
-            Rc::make_mut(&mut self.value).mark.set(true);
+    pub fn with_mark(mut self, mark: u32) -> Self {
+        if self.mark() != mark {
+            Rc::make_mut(&mut self.value).mark.set(mark);
         }
         self
     }
 
-    pub fn marked(&self) -> bool {
+    pub fn mark(&self) -> u32 {
         self.value.mark.get()
     }
 
