@@ -539,6 +539,10 @@ impl Compiler<'_, '_> {
             None => expr(E::Null),
         };
         let refinement = match rule_id(&resolved) {
+            // An inline field rule is named `Struct.field`, never its rule ID.
+            Some(id) if self.cx.declarations[id].name.contains('#') => {
+                E::Str(self.cx.declarations[id].name.replace('#', "."))
+            }
             Some(_) => E::Str(plain.into()),
             None => E::Null,
         };

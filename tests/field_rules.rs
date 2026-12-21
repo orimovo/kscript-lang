@@ -152,6 +152,21 @@ run('{{"size":9,"members":[{{"name":"éàüöïñ","age":"SECRET-AGE","password"
 }
 
 #[test]
+fn an_explicit_null_optional_field_is_not_listed() {
+    let app = Project::new(
+        r#"struct S { age: int with { min: 18 }, o?: int with { max: 2 } }
+fn list(e: map) {
+    for f in e.errors { echo f.path }
+    return null
+}
+let raw: any = {age: 1, o: null}
+let s: S? = raw catch Type => list(err)
+"#,
+    );
+    app.parity("age");
+}
+
+#[test]
 fn a_caught_failure_lists_at_most_64_fields() {
     let app = Project::new(
         r#"struct Item { n: int with { min: 1 } }

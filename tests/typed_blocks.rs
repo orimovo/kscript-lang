@@ -1444,9 +1444,9 @@ fn a_model_column_keeps_a_composed_inline_rule() {
     let header = "import './orm.kscript' as model\nimport './auth.kscript' as auth\nmodel User with [auth.Aged] { name: string }\n";
     p.parity(
         &format!(
-            "{header}fn check(v: any) {{\n    let u: User? = v catch Type => null\n    echo u == null\n}}\ncheck({{name: \"a\", age: 20}})\ncheck({{name: \"a\", age: 3}})\necho User.columns[\"age\"].refinement != null"
+            "{header}fn check(v: any) {{\n    let u: User? = v catch Type => null\n    echo u == null\n}}\ncheck({{name: \"a\", age: 20}})\ncheck({{name: \"a\", age: 3}})\necho User.columns[\"age\"].refinement"
         ),
-        "false\ntrue\ntrue",
+        "false\ntrue\nAged.age",
     );
     p.reject(
         &format!("{header}let u: User = {{name: \"a\", age: 3}}"),

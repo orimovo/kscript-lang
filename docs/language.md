@@ -202,7 +202,8 @@ struct Signup {
     password: hidden string with { min: 15 }
 }
 
-let input: any = {name: "A", age: 3, password: "short"}
+fn untrusted(value: any): any => value
+let input = untrusted({name: "A", age: 3, password: "short"})
 fn report(error: map) {
     for field in error.errors { echo "{field.path}: {field.code}" }
     return null
@@ -216,7 +217,7 @@ This prints `age: KS_REFINEMENT`, `name: KS_REFINEMENT` and `password: KS_REFINE
 | --- | --- |
 | Where it runs | Every place the struct is checked: the constructor, literals, typed bindings, parameters and results, nested fields and lists, `Enum.decode`, typed request bodies and a model that composes the struct |
 | Constants | A literal or default that breaks a rule fails `check` at the value (`KS_REFINEMENT`) |
-| Type of the field | Still `int`, `handle` or `string`. The rules belong to the struct's field, so a plain `int` copied out of it carries none |
+| Type of the field | An `int`, `handle` or `string` with rules, like a named type. A `var` that takes its type from the field keeps them. In a model column, `refinement` is `Struct.field` |
 | Failures | A caught `Type` failure lists every failing field in [`errors`](#catchable-typed-boundary). An uncaught one stops at the first |
 | Composition | `with [A]` keeps the rules of `A`'s fields. Declaring the field again, with or without rules, is `KS_DUPLICATE` |
 | Not allowed | Rules on an `interface`, on a named, list, union or other native type (`KS_TYPE`), an empty block, or `hidden: true` inside it (write `hidden` before the type) |

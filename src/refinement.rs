@@ -416,6 +416,8 @@ fn fault(
         };
         match items.get(key) {
             None if rule.optional.contains(key) => {}
+            // An explicit null is as good as an absent optional field.
+            Some(Val::Null) if kind.ends_with('?') => {}
             None => found.push(Failure {
                 path,
                 expected: name(kind, rules),
