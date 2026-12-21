@@ -632,6 +632,10 @@ fn handshake(head: &str) -> Option<Handshake> {
     if !tail.is_empty() || head.len() > 64 * 1024 {
         return None;
     }
+    // A bare CR, LF or NUL inside a line could hide a second header.
+    if head.contains('\0') || head.replace("\r\n", "").contains(['\r', '\n']) {
+        return None;
+    }
     let mut lines = head.split("\r\n");
     let mut line = lines.next()?.split(' ');
     let (method, target, version) = (line.next()?, line.next()?, line.next()?);
@@ -783,6 +787,25 @@ impl Sockets {
             ]),
         };
         Some((id, value))
+    }
+
+    /// The upgrading request failed: close with 1011 and deliver nothing
+    /// that arrived meanwhile.
+    pub fn fail(&self, id: u64) {
+        let mut guard = self.lock();
+        let table = &mut *guard;
+        let Some(sock) = table.sockets.get_mut(&id) else {
+            return;
+        };
+        sock.input.clear();
+        sock.peer_closed = true;
+        for event in sock.pending.drain(..) {
+            if let Event::Message(text) = event {
+                table.queued = table.queued.saturating_sub(text.len());
+            }
+        }
+        sock.queued = 0;
+        table.begin_close(id, 1011, false);
     }
 
     /// Lets the socket's next event run.

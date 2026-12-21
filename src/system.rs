@@ -49,6 +49,8 @@ struct Host {
     sockets: crate::sockets::Sockets,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
+    // The socket this request upgraded. An error after the upgrade closes it.
+    upgraded: Option<u64>,
     deadline: Option<Instant>,
     // Operator budget for a whole run. Unlike `deadline` it never marks a request.
     until: Option<Instant>,
@@ -185,12 +187,13 @@ fn worker<T, E>(
 ) -> Result<T, E> {
     loop {
         let result = execute();
+        let failed = result.is_err();
         let handled = HOST.with_borrow_mut(|host| {
             if !host.serve || host.deadline.take().is_none() {
                 return false;
             }
             host.stream = None;
-            host.release();
+            host.finish(failed);
             true
         });
         if !handled {
@@ -744,7 +747,19 @@ impl Host {
         }
     }
 
+    // The request ended. One that upgraded a socket and then failed leaves
+    // no open socket, so a half-run `open` never receives messages.
+    fn finish(&mut self, failed: bool) {
+        if let Some(id) = self.upgraded.take()
+            && failed
+        {
+            self.sockets.fail(id);
+        }
+        self.release();
+    }
+
     fn release(&mut self) {
+        self.upgraded = None;
         if let Some(id) = self.current.take() {
             self.sockets.release(id);
         }
@@ -773,6 +788,7 @@ impl Host {
                 {
                     self.stream = None;
                     self.current = Some(*id as u64);
+                    self.upgraded = Some(*id as u64);
                 }
                 Ok(result)
             }

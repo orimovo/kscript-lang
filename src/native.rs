@@ -255,6 +255,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             impl Sockets {
                 pub fn event(&self) -> Option<(u64, Val)> { None }
                 pub fn release(&self, _: u64) {}
+                pub fn fail(&self, _: u64) {}
                 pub fn wait(&self, _: Duration) {}
                 pub fn upgrade(&self,_:&TcpStream,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
                 pub fn command(&self,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}

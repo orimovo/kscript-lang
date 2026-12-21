@@ -13,8 +13,13 @@ if kind == "http" {
             if path == "/named" { options = {maxMessage: 1000, name: "user"} }
             if path == "/swap" { options = {maxMessage: 1000, name: "user", replace: true} }
             if path == "/team" { options = {maxMessage: 1000, labels: ["team"]} }
+            if path == "/openfail" { options = {maxMessage: 1000} }
             if path == "/web" { options = {maxMessage: 1000, origins: ["https://ok.test"]} }
             let result = socket.upgrade(options)
+            if path == "/openfail" {
+                let list = [1]
+                let broken = list[5]
+            }
             if result->get("socket", null) == null {
                 let status = result->get("status", 500)
                 socket.reply("{status} Refused")

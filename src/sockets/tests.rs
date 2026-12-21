@@ -723,3 +723,39 @@ fn a_peer_that_ignores_our_close_is_dropped() {
     let mut byte = [0u8; 1];
     assert_eq!(client.read(&mut byte).unwrap(), 0);
 }
+
+#[test]
+fn bare_control_bytes_in_a_header_refuse_the_upgrade() {
+    for extra in [
+        "X: a\nSec-WebSocket-Version: 99\r\n",
+        "X: a\rb\r\n",
+        "X: a\0b\r\n",
+        "X: a\n\r\n",
+    ] {
+        assert!(handshake(&request(extra)).is_none(), "{extra:?}");
+    }
+    assert!(handshake(&request("X: a\r\n")).is_some());
+}
+
+#[test]
+fn a_failed_upgrading_request_closes_the_socket_and_drops_messages() {
+    let sockets = Sockets::default();
+    let (server, mut client) = pair();
+    let opened = sockets
+        .upgrade(&server, vec![], &request(""), &options(&[]))
+        .unwrap();
+    let id = handle(&opened).unwrap() as u64;
+    // A message arrives before the request ends.
+    read_until(&mut client, b"\r\n\r\n");
+    client.write_all(&masked(true, 1, b"early")).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    sockets.fail(id);
+    sockets.release(id);
+    assert_eq!(close_code(&mut client), 1011);
+    let Val::Map(m) = wait_event(&sockets).1 else {
+        panic!()
+    };
+    assert_eq!(m.get("kind"), Some(&Val::Str("close".into())));
+    assert!(sockets.event().is_none());
+    assert_eq!(sockets.lock().queued, 0);
+}

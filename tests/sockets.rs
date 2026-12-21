@@ -299,6 +299,20 @@ fn scenario(address: SocketAddr) {
     assert_eq!(close_code(&mut one), 4001);
     assert_eq!(close_code(&mut two), 4001);
 
+    // An error after the upgrade closes the socket with 1011. A message sent
+    // meanwhile is never answered.
+    let mut failing = open(address, "/openfail", "").unwrap();
+    let _ = failing.write_all(&frame(true, 1, b"hello"));
+    assert_eq!(close_code(&mut failing), 1011);
+    assert!(read_frame(&mut failing).is_none());
+
+    // A bare line feed cannot hide a second header.
+    let mut stream = connect(address);
+    let request = upgrade_request("/echo", "X: a\nSec-WebSocket-Version: 99\r\n")
+        .replace("Sec-WebSocket-Version: 13\r\n", "");
+    stream.write_all(request.as_bytes()).unwrap();
+    assert_eq!(status(&head(&mut stream)), 400);
+
     // A plain request is still served by the HTTP path.
     assert!(get(address, "/plain").ends_with("plain"));
 }
