@@ -341,6 +341,34 @@ echo mode(site) == Process.script
 echo mode() == Process.site
 ```
 
+### Tagged enums
+
+A variant may carry a checked payload, so one type names the expected alternatives of a call. An enum with no payload stays string-backed and unchanged.
+
+```kscript
+struct Issue { id: int, title: string }
+enum Lookup { found(issue: Issue), missing, pair(n: int, s: string) }
+let hit: Lookup = Lookup.found(issue: {id: 1, title: "Hi"})
+let title = match hit {
+    Lookup.found(item) => item.title
+    Lookup.pair(n, s) => "{n}{s}"
+    _ => "No issue"
+}
+echo title
+```
+
+| Rule | Result |
+| --- | --- |
+| `Lookup.found(issue: x)` or `Lookup.found(x)` | Builds the variant. Every payload field is required, each is checked against its declared type, and a wrong, repeated or extra field is `KS_TYPE`, `KS_DUPLICATE` or `KS_ARGUMENT` at the argument |
+| `Lookup.missing` | A variant without a payload is a value. Giving it arguments is `KS_ARGUMENT` |
+| `Lookup.found(item)` as a `match` arm | Binds `item` to the payload by position, inside that arm only. `_` skips a field. A wrong count is `KS_ARGUMENT` and a variant of another enum is `KS_TYPE` |
+| Subject typed `any` | Checked once as the enum named by the first arm (`KS_TYPE`, `KS_ENUM` or `KS_FIELD` when malformed), then matched |
+| `r.issue` outside an arm | `KS_FIELD`. A payload is read only where a variant was selected |
+| `match` without a final `_` | Still `KS_SYNTAX`. Coverage checks are a later change |
+| Map literal keys starting with `#` | `KS_SYNTAX`. This only catches an accident. It is not a security boundary: `m["#tag"] = ...` still builds a tag in a script |
+
+Arm results join: all arms of one type give that type, otherwise `any`. Unselected arms do not run. The value is a map holding the tag `#tag` and the payload, so `==`, `echo` and `toJson` work and `kscript describe` lists each variant's fields under `variants`. A value read back from JSON is checked as the enum and a malformed tag or payload fails. ⚠️ A well-formed `{"#tag": ...}` map from JSON, `parseJson`, an `any` value, a struct field or a list becomes a variant when it is checked as the enum, with no explicit codec. **A tagged enum is not a trust marker** for data that crossed JSON, HTTP, a session or any other boundary. Do not use one as an auth or permission token until the explicit decode lands (plan step 06a-codec). Requiring one, exhaustive matching and typed exception payloads are the two later changes of plan step 06.
+
 ### Acceptance examples
 
 - Reject `findUser()`, two choices, positional group members, duplicate labels, unknown flags and incompatible values. Highlight the offending token and offer remaining valid choices.

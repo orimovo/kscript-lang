@@ -122,6 +122,17 @@ impl Rule {
             let item = self.fields.get("#item").ok_or("KS_TYPE")?;
             return Self::list(item, input, rules, depth);
         }
+        // A tagged enum's fields map each variant to the record of its payload.
+        if self.base == "tagged" {
+            let Val::Map(items) = &input else {
+                return Err("KS_TYPE".into());
+            };
+            let Some(Val::Str(tag)) = items.get("#tag") else {
+                return Err("KS_TYPE".into());
+            };
+            let kind = self.fields.get(&**tag).ok_or("KS_ENUM")?;
+            return Self::kind(kind, input, rules, depth);
+        }
         let value = input.coerce(self.base)?;
         if let Val::Function(f) = &value {
             return match f.0.accepts(self, rules) {

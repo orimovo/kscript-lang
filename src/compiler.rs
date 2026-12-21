@@ -435,6 +435,9 @@ static SIGNATURE: Refinement = Refinement {
     contract: Vec::new(),
 };
 
+/// A match arm's variant, its payload record and the names it binds.
+type VariantPattern = (String, usize, Vec<(String, String)>);
+
 fn sealed_error(at: Span) -> Value {
     err(
         "KS_SEALED",
@@ -444,7 +447,10 @@ fn sealed_error(at: Span) -> Value {
 }
 fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Result<Rule> {
     let blocks = &cx.blocks[owner];
+    // A tagged enum's members name the record holding each variant's payload.
+    let tagged = decl.base == "enum" && decl.members.iter().any(|(_, kind)| kind.contains('#'));
     let base = match decl.base.as_str() {
+        "enum" if tagged => "tagged",
         "enum" if !decl.members.is_empty() => "string",
         "interface" if !decl.members.is_empty() || !decl.with.is_empty() => "map",
         other => REFINEMENT_BASES
@@ -507,7 +513,12 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         hidden: decl.hidden,
     };
     for (i, (key, kind)) in decl.members.iter().enumerate() {
-        if decl.base == "enum" {
+        if tagged {
+            let id = cx.type_ids[owner]
+                .get(kind.as_str())
+                .ok_or_else(|| err("KS_TYPE", at, "Unknown payload record"))?;
+            rule.fields.insert(key.clone(), format!("#{id}"));
+        } else if decl.base == "enum" {
             rule.variants.push(key.clone());
         } else {
             let at = decl.spans.get(i).copied().unwrap_or(at);
@@ -1075,6 +1086,43 @@ impl<'a> Context<'a> {
         }
         Ok(resolved)
     }
+    /// The tagged enum a variant expression names, if it names one.
+    fn tagged_type(&self, owner: usize, target: &Expr) -> Result<Option<usize>> {
+        let id = match &target.kind {
+            E::Name(name) => self.lookup(owner, name),
+            E::Property(alias, name, false, _) => {
+                let E::Name(alias) = &alias.kind else {
+                    return Ok(None);
+                };
+                let Some(&module) = self.modules[owner].imports.get(alias) else {
+                    return Ok(None);
+                };
+                let id = self.type_ids[module].get(name.as_str()).copied();
+                if id.is_some_and(|id| !self.declarations[id].export) {
+                    return Err(err(
+                        "KS_PRIVATE",
+                        span(target),
+                        "Type is private to its module",
+                    ));
+                }
+                id
+            }
+            _ => None,
+        };
+        Ok(id.filter(|&id| self.program.rules[id].base == "tagged"))
+    }
+    /// The record holding one variant's payload.
+    fn variant_record(&self, id: usize, member: &str, at: Span) -> Result<usize> {
+        self.program.rules[id]
+            .fields
+            .get(member)
+            .and_then(|kind| rule_id(kind))
+            .ok_or_else(|| err("KS_ENUM", at, "Unknown enum member"))
+    }
+    /// A variant's payload fields in declaration order, with written types.
+    fn payload(&self, record: usize) -> &[(String, String)] {
+        &self.declarations[record].members[1..]
+    }
     fn enum_member(&self, owner: usize, e: &Expr) -> Result<Option<usize>> {
         let E::Property(target, member, false, at) = &e.kind else {
             return Ok(None);
@@ -1601,6 +1649,10 @@ fn compile_with_root(
     for (m, module) in modules.iter().enumerate() {
         let names = cx.signatures(m).map_err(|e| in_module(module, e))?;
         for (&name, &id) in &cx.type_ids[m] {
+            // A tagged enum's payload records are listed under its `variants`.
+            if name.contains('#') {
+                continue;
+            }
             let rule = &cx.program.rules[id];
             let decl = cx.declarations[id];
             let mut descriptor =
@@ -1610,6 +1662,21 @@ fn compile_with_root(
                     descriptor["kind"] = json!("enum");
                     descriptor["members"] =
                         json!(decl.members.iter().map(|(k, _)| k).collect::<Vec<_>>());
+                    if rule.base == "tagged" {
+                        descriptor["variants"] = json!(
+                            decl.members
+                                .iter()
+                                .filter_map(|(k, record)| {
+                                    let id = *cx.type_ids[m].get(record.as_str())?;
+                                    let fields = cx.payload(id).iter().map(|(field, ty)| {
+                                        let ty = cx.written_kind(&cx.resolve(m, ty));
+                                        (field.clone(), ty)
+                                    });
+                                    Some((k.clone(), fields.collect::<BTreeMap<_, _>>()))
+                                })
+                                .collect::<BTreeMap<_, _>>()
+                        );
+                    }
                 }
                 "interface" => {
                     descriptor["kind"] = json!("interface");
@@ -2898,6 +2965,135 @@ impl Compiler<'_, '_> {
         self.emit(Op::Map(kept));
         Ok(())
     }
+    /// `(enum, payload record)` when `target.member` names a tagged variant.
+    fn tagged_variant(
+        &self,
+        target: &Expr,
+        member: &str,
+        at: Span,
+    ) -> Result<Option<(usize, usize)>> {
+        if let E::Name(local) = &target.kind
+            && self.scopes.iter().any(|scope| scope.contains_key(local))
+        {
+            return Ok(None);
+        }
+        let Some(id) = self.cx.tagged_type(self.module, target)? else {
+            return Ok(None);
+        };
+        Ok(Some((id, self.cx.variant_record(id, member, at)?)))
+    }
+    /// Build a variant as a map holding its tag and checked payload.
+    fn construct_variant(
+        &mut self,
+        enum_id: usize,
+        record: usize,
+        member: &str,
+        args: &[Arg],
+        at: &Expr,
+    ) -> Result<String> {
+        let payload = self.cx.payload(record).to_vec();
+        let word = |text: &str| Expr {
+            kind: E::Str(text.into()),
+            start: at.start,
+            end: at.end,
+        };
+        let mut fields = vec![("#tag".to_owned(), word(member))];
+        for (i, arg) in args.iter().enumerate() {
+            let name = match &arg.label {
+                Some(label) => label.clone(),
+                None => payload.get(i).map(|(n, _)| n.clone()).ok_or_else(|| {
+                    err(
+                        "KS_ARGUMENT",
+                        (arg.start, arg.end),
+                        "Too many payload values",
+                    )
+                })?,
+            };
+            if !payload.iter().any(|(n, _)| *n == name) {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    (arg.start, arg.end),
+                    "Unknown payload field",
+                ));
+            }
+            if fields.iter().any(|(n, _)| *n == name) {
+                return Err(err(
+                    "KS_DUPLICATE",
+                    (arg.start, arg.end),
+                    "Duplicate argument",
+                ));
+            }
+            fields.push((name, arg.value.clone()));
+        }
+        if payload
+            .iter()
+            .any(|(n, _)| !fields.iter().any(|(f, _)| f == n))
+        {
+            return Err(err(
+                "KS_ARGUMENT",
+                span(at),
+                "Give every payload field of this variant",
+            ));
+        }
+        let map = Expr {
+            kind: E::Map(fields, vec![]),
+            start: at.start,
+            end: at.end,
+        };
+        self.expr_for(&map, &format!("#{record}"))?;
+        Ok(format!("#{enum_id}"))
+    }
+    /// Read a match arm's variant and the names it binds, in payload order.
+    fn variant_pattern(&self, pattern: &Expr, enum_id: usize) -> Result<VariantPattern> {
+        let (callee, args) = match &pattern.kind {
+            E::Call(callee, args) => (&**callee, args.as_slice()),
+            _ => (pattern, &[][..]),
+        };
+        let E::Property(target, member, false, _) = &callee.kind else {
+            return Err(err(
+                "KS_ENUM",
+                span(pattern),
+                "Expected a variant of the matched enum",
+            ));
+        };
+        let Some((id, record)) = self.tagged_variant(target, member, span(callee))? else {
+            return Err(err(
+                "KS_ENUM",
+                span(pattern),
+                "Expected a variant of the matched enum",
+            ));
+        };
+        if id != enum_id {
+            return Err(err("KS_TYPE", span(pattern), "Variant of another enum"));
+        }
+        let payload = self.cx.payload(record);
+        if args.len() != payload.len() {
+            return Err(err(
+                "KS_ARGUMENT",
+                span(pattern),
+                "Name each payload field of this variant",
+            ));
+        }
+        let mut names = vec![];
+        for (arg, (field, _)) in args.iter().zip(payload) {
+            let E::Name(name) = &arg.value.kind else {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    (arg.start, arg.end),
+                    "Expected a name to bind",
+                ));
+            };
+            if arg.label.is_some() {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    (arg.start, arg.end),
+                    "Bind payload fields by position",
+                ));
+            }
+            names.push((name.clone(), field.clone()));
+        }
+        Ok((member.clone(), record, names))
+    }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
         if let E::Property(receiver, _, _, _) = &e.kind
             && let E::Name(local) = &receiver.kind
@@ -3055,10 +3251,86 @@ impl Compiler<'_, '_> {
         }
         let kind = match &e.kind {
             E::Match(input, cases, fallback) => {
-                let subject = self.expr(input)?;
+                let mut subject = self.expr(input)?;
+                // An untyped subject matched against variants is checked as
+                // that enum once, before any arm reads its payload.
+                if subject == "any"
+                    && let Some((pattern, _)) = cases.first()
+                {
+                    let callee = match &pattern.kind {
+                        E::Call(callee, _) => callee,
+                        _ => pattern,
+                    };
+                    if let E::Property(target, member, false, _) = &callee.kind
+                        && let Some((id, _)) = self.tagged_variant(target, member, span(callee))?
+                    {
+                        self.emit(Op::Refine(id, false, false));
+                        subject = format!("#{id}");
+                    }
+                }
                 let slot = self.slot()?;
                 self.emit(Op::Store(slot));
                 let equal = self.key("==");
+                if let Some(enum_id) =
+                    rule_id(&subject).filter(|&id| self.cx.program.rules[id].base == "tagged")
+                {
+                    let tag = self.key("#tag");
+                    let (mut done, mut kinds) = (vec![], vec![]);
+                    let nullable = subject.ends_with('?');
+                    let unequal = self.key("!=");
+                    for (pattern, expr) in cases {
+                        let (member, record, names) = self.variant_pattern(pattern, enum_id)?;
+                        // A null subject selects no variant.
+                        let absent = nullable.then(|| {
+                            self.emit(Op::Load(slot));
+                            self.emit(Op::Null);
+                            self.emit(Op::Binary(unequal));
+                            self.emit(Op::BranchFalse(0))
+                        });
+                        self.emit(Op::Load(slot));
+                        self.emit(Op::String(tag));
+                        self.emit(Op::Index);
+                        let member = self.key(&member);
+                        self.emit(Op::String(member));
+                        self.emit(Op::Binary(equal));
+                        let next = self.emit(Op::BranchFalse(0));
+                        let start = self.live;
+                        self.scopes.push(HashMap::new());
+                        for (name, field) in names {
+                            if name == "_" {
+                                continue;
+                            }
+                            self.emit(Op::Load(slot));
+                            let key = self.key(&field);
+                            self.emit(Op::String(key));
+                            self.emit(Op::Index);
+                            let kind = self.cx.program.rules[record].fields[&field].clone();
+                            let local = self.declare(&name, kind, false)?;
+                            self.emit(Op::Store(local));
+                        }
+                        kinds.push(self.expr(expr)?);
+                        self.pop_scope();
+                        self.clear_from(start);
+                        self.live = start;
+                        done.push(self.emit(Op::Jump(0)));
+                        self.patch(next);
+                        if let Some(absent) = absent {
+                            self.patch(absent);
+                        }
+                    }
+                    kinds.push(self.expr(fallback)?);
+                    for i in done {
+                        self.patch(i)
+                    }
+                    self.clear_from(slot);
+                    self.live = slot;
+                    let joined = if kinds.windows(2).all(|pair| pair[0] == pair[1]) {
+                        kinds.remove(0)
+                    } else {
+                        "any".into()
+                    };
+                    return Ok(joined);
+                }
                 let mut done = vec![];
                 for (pattern, expr) in cases {
                     self.emit(Op::Load(slot));
@@ -3139,7 +3411,16 @@ impl Compiler<'_, '_> {
                     "string"
                 }
             }
-            E::Map(items, _) => {
+            E::Map(items, spans) => {
+                // A key starting with `#` is the compiler's own, such as the
+                // tag of a tagged enum, so source cannot forge one.
+                if let Some(at) = items
+                    .iter()
+                    .zip(spans)
+                    .find_map(|((key, _), at)| key.starts_with('#').then_some(*at))
+                {
+                    return Err(err("KS_SYNTAX", at, "Map keys cannot start with #"));
+                }
                 self.map(items, None)?;
                 "map"
             }
@@ -3247,6 +3528,9 @@ impl Compiler<'_, '_> {
             }
             E::Property(v, name, optional, at) => {
                 let key = self.key(name);
+                if !*optional && let Some((id, record)) = self.tagged_variant(v, name, span(e))? {
+                    return self.construct_variant(id, record, name, &[], e);
+                }
                 if let Some(id) = self.enum_member(e)? {
                     self.emit(Op::String(key));
                     return Ok(format!("#{id}"));
@@ -3361,7 +3645,11 @@ impl Compiler<'_, '_> {
                 if let Some(contract) = self.cx.contract(&t) {
                     return self.contract_call(contract, name, args);
                 }
-                let base = self.cx.underlying(&t);
+                let mut base = self.cx.underlying(&t);
+                // A tagged value is a map to write out and nothing else.
+                if base == "tagged" && matches!(name.as_str(), "toJson") {
+                    base = "map".into();
+                }
                 let mut foreign = None;
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
@@ -3537,6 +3825,11 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
+        if let E::Property(v, member, false, _) = &target.kind
+            && let Some((id, record)) = self.tagged_variant(v, member, span(target))?
+        {
+            return self.construct_variant(id, record, member, args, target);
+        }
         if let E::Name(n) = &target.kind
             && let Some(b) = self.scopes.iter().rev().find_map(|scope| scope.get(n))
         {

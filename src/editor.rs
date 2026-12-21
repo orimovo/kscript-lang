@@ -1310,7 +1310,8 @@ pub(crate) fn complete_with(
     }
     let mut items = Vec::new();
     let mut offer = |name: &str, suffix: &str| {
-        if name.starts_with(needle) {
+        // A tagged enum's payload record is not a spelling anyone writes.
+        if name.starts_with(needle) && !name.contains('#') {
             let insertion = format!("{name}{suffix}");
             if !items.contains(&insertion) {
                 items.push(insertion);
