@@ -333,6 +333,8 @@ pub enum E {
     /// The second list holds where each key was written, and is empty for a
     /// map the compiler built.
     Map(Vec<(String, Expr)>, Vec<(usize, usize)>),
+    /// `parallel { name: value }`. The operand is the `Map` of its entries.
+    Parallel(Box<Expr>),
     Unary(String, Box<Expr>),
     Binary(Box<Expr>, String, Box<Expr>),
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
@@ -3919,6 +3921,7 @@ impl<'a> Parser<'a> {
                 self.need("}")?;
                 Ok(E::Match(Box::new(input), cases, fallback))
             }
+            "parallel" if self.parallel_block() => self.parallel(),
             "throw" => self.thrown(),
             "null" => {
                 self.bump();
@@ -4045,6 +4048,48 @@ impl<'a> Parser<'a> {
                 )
             }
         }
+    }
+
+    // Contextual: `parallel` is a keyword only when a brace follows on its
+    // line and no import took the name for a library block. In a condition
+    // the brace opens the body unless an entry follows.
+    fn parallel_block(&self) -> bool {
+        self.ahead(1) == "{"
+            && !self.tokens[self.at + 1].newline
+            && (!self.condition || self.ahead(3) == ":")
+            && !self
+                .tokens
+                .windows(2)
+                .any(|pair| pair[0].text == "as" && pair[1].text == "parallel")
+    }
+
+    fn parallel(&mut self) -> Result<E> {
+        self.bump();
+        let start = self.peek().start;
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let mut entries = vec![];
+        let mut keys = vec![];
+        loop {
+            self.tokens[self.at].statement = true;
+            if !self.peek().word() {
+                return Err(self.peek().error("Expected a field name"));
+            }
+            let key = self.bump();
+            keys.push((key.start, key.end));
+            self.need(":")?;
+            entries.push((key.text.into(), self.expr(0)?));
+            if !self.take(",") || self.text() == "}" {
+                break;
+            }
+        }
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        Ok(E::Parallel(Box::new(Expr {
+            start,
+            end: self.end(),
+            kind: E::Map(entries, keys),
+        })))
     }
 
     fn import_body(&self) -> bool {

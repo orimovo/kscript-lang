@@ -537,6 +537,32 @@ for n in 0..10 {
 }
 ```
 
+## Parallel blocks
+
+`parallel { name: value, ... }` evaluates independent values and returns one record. **Entries run one after another today.** The rules below are what allows them to run at once later, so changing the block back to separate `let` bindings never changes the result.
+
+```kscript
+fn heading(title: string): string => "Issue: {title}"
+fn estimate(title: string): int => title.length + 2
+
+let title = "Login"
+let summary = parallel {
+    heading: heading(title),
+    estimate: estimate(title)
+}
+echo "{summary.heading} ({summary.estimate})"
+```
+
+| Rule | Detail |
+| --- | --- |
+| Order | Entries are evaluated as written. The first failure stops the block and no record is returned |
+| Result | Each field keeps its own type. An unknown field is `KS_FIELD` |
+| Names | At least one entry, each name once (`KS_DUPLICATE`). An entry cannot read a sibling |
+| Independence | An entry that reads or assigns a `var`, writes output, uses a host operation, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
+| Limits | All entries spend the same request budget |
+
+The check is conservative: what it cannot prove, it refuses. A callback written in place, such as `items->map(fn(x) => x + 1)`, is allowed. `parallel` is contextual: it stays an ordinary name elsewhere, and an import named `parallel` keeps its library block.
+
 ## Expressions and control flow
 
 `if … else` is an expression when each branch is a single value in braces. It needs an `else`. Keep the ternary for one-line cases. An `else if` chain is a flat list of branches, so its length is limited only by the source size.
