@@ -136,6 +136,10 @@ impl<'a> Pause<'a> {
         let (key, count) = match value {
             Val::List(values) => ("indexedVariables", values.len()),
             Val::Map(values) => ("namedVariables", values.len()),
+            Val::Bytes(bytes) => {
+                data["value"] = json!(format!("bytes ({})", bytes.len()));
+                return data;
+            }
             _ => {
                 data["value"] = json!(preview(&value.text()));
                 return data;

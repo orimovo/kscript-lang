@@ -97,7 +97,7 @@ Security rules are in [security](../docs/security.md#server-sockets). Step 22 ne
 
 ## 6. Bytes and binary messages
 
-Step 26, proposed, after steps 22 and 23. It removes the base64 overhead of about 33% on relayed SSH bytes. The relay starts on text frames and does not wait for this.
+Step 26, built (unreleased; `bytes` in every build, binary sockets in `host` builds), after steps 22 and 23. It removes the base64 overhead of about 33% on relayed SSH bytes. The relay starts on text frames and does not wait for this.
 
 | Part | Rules |
 | --- | --- |
@@ -105,6 +105,8 @@ Step 26, proposed, after steps 22 and 23. It removes the base64 overhead of abou
 | Sockets | A route opts in to binary. `message` carries `bytes` or `string`, `send` takes either. Without opting in, binary still closes 1003 |
 | Limits | The step 22 message size and send queue count raw bytes |
 | Boundaries | JSON, views, logs and provider calls refuse `bytes` until converted |
+
+**Built.** `bytes` with `toBytes`, `fromBase64`, `toBase64`, `utf8Text`, `slice`, `join` and `length` ([rules](../docs/language.md#bytes)), and the `binary: true` upgrade option ([rules](../docs/security.md#server-sockets)). A binary event carries `bytes` in place of `data`. Differs from the table: `join` takes one other `bytes`, not a list. Left: the `kscript/socket` wrapper and its digest pin (kscript-libraries), the throughput comparison, and the KScript test client binding from step 23, so the VM and standalone check runs over real TCP and the in-process client covers the host.
 
 **Accept:** 32 KiB holding all 256 byte values arrives unchanged on VM and standalone, through the step 23 test client. A route that did not opt in closes 1003. Over the limit closes 1009. `bytes` used as `string` fails checking.
 

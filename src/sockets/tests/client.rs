@@ -211,6 +211,10 @@ impl Client {
         self.write(&masked(true, 1, text.as_bytes()));
     }
 
+    pub fn send_binary(&mut self, bytes: &[u8]) {
+        self.write(&masked(true, 2, bytes));
+    }
+
     pub fn send_ping(&mut self) {
         self.write(&masked(true, 9, b""));
     }
@@ -257,6 +261,12 @@ impl Client {
         let (opcode, payload) = self.frame().expect("a text frame");
         assert_eq!(opcode, 1);
         String::from_utf8(payload).unwrap()
+    }
+
+    pub fn expect_binary(&mut self) -> Vec<u8> {
+        let (opcode, payload) = self.frame().expect("a binary frame");
+        assert_eq!(opcode, 2);
+        payload
     }
 
     pub fn expect_close(&mut self) -> u16 {
