@@ -8,6 +8,7 @@ use std::rc::Rc;
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
     "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "function",
+    "bytes",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -41,6 +42,7 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ("list", "length", "int"),
     ("map", "length", "int"),
     ("string", "length", "int"),
+    ("bytes", "length", "int"),
 ];
 
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
@@ -115,6 +117,13 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("uuid", "endsWith", 1, "bool"),
     ("uuid", "includes", 1, "bool"),
     ("list", "utf8Text", 0, "string?"),
+    ("string", "toBytes", 0, "bytes"),
+    ("string", "fromBase64", 0, "bytes?"),
+    ("bytes", "toBase64", 0, "string"),
+    ("bytes", "utf8Text", 0, "string?"),
+    ("bytes", "slice", 1, "bytes"),
+    ("bytes", "slice", 2, "bytes"),
+    ("bytes", "join", 1, "bytes"),
     ("list", "contains", 1, "bool"),
     ("list", "join", 1, "string"),
     ("list", "sum", 0, "any"),
@@ -440,6 +449,8 @@ pub enum Val {
     Uuid(Text),
     Native(Domain),
     Path(Text),
+    /// Immutable raw bytes, at most `MAX_BYTES`. Never text until converted.
+    Bytes(Rc<[u8]>),
     Function(FunctionValue),
     /// A value a `hidden` mark covers. Never wraps `null` or another mark.
     Hidden(Rc<Val>),
@@ -719,6 +730,7 @@ impl Val {
             Uuid(_) => "uuid",
             Native(n) => n.ty(),
             Path(_) => "filePath",
+            Bytes(_) => "bytes",
             Function(_) => "function",
             Hidden(_) => "hidden",
         }
@@ -960,6 +972,13 @@ impl Val {
             Null => out.push("null"),
             // Display only. A function has no source form and hides its captures.
             Function(_) => out.push("<function>"),
+            // Bytes are never text: no join, interpolation, log or response
+            // takes them. Size checks still count them.
+            Bytes(b) if out.secrets == Secrets::Count => {
+                out.remaining = out.remaining.checked_sub(b.len()).ok_or(LIMIT)?;
+                Ok(())
+            }
+            Bytes(_) => Err("KS_TYPE".into()),
             Hidden(v) => match out.secrets {
                 Secrets::Reject => Err(SECRET.into()),
                 Secrets::Mask => out.push("<hidden>"),
@@ -1302,6 +1321,7 @@ impl Val {
             }
             (Str(s), "length") => Ok(Int(s.chars().count() as i64)),
             (List(xs), "length") => Ok(Int(xs.len() as i64)),
+            (Bytes(b), "length") => Ok(Int(b.len() as i64)),
             // `.length` is always the entry count. Read a stored key named
             // length with `m["length"]` or `m->get("length")`.
             (Map(xs), "length") => Ok(Int(xs.len() as i64)),
@@ -1443,6 +1463,7 @@ impl Val {
                 Ok(Str(s.part(t, name == "before", last)))
             }
             (Str(s), _, _) => text_method(s, name, args),
+            (Bytes(b), _, _) => bytes_method(&b, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
             (Map(xs), _, _) => map_method(&xs, name, args),
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
@@ -1646,8 +1667,75 @@ fn slice_bounds(args: &[Val], len: usize) -> Result<std::ops::Range<usize>, Stri
     Ok(start..cut(end, len).max(start))
 }
 
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn to_base64(bytes: &[u8]) -> ValueResult {
+    let size = bytes.len().div_ceil(3) * 4;
+    if size > MAX_BYTES {
+        return Err(LIMIT.into());
+    }
+    let mut out = String::with_capacity(size);
+    for chunk in bytes.chunks(3) {
+        let mut word = [0; 4];
+        word[1..1 + chunk.len()].copy_from_slice(chunk);
+        let word = u32::from_be_bytes(word);
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                char::from(BASE64[(word >> (18 - 6 * i) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    Ok(Str(out.into()))
+}
+
+/// Rejects missing or extra padding, other alphabets, spaces and non-zero
+/// spare bits.
+fn from_base64(text: &[u8]) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(4) {
+        return None;
+    }
+    let padding = text
+        .iter()
+        .rev()
+        .take(2)
+        .take_while(|&&c| c == b'=')
+        .count();
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut held) = (0u32, 0);
+    for &c in &text[..text.len() - padding] {
+        let digit = BASE64.iter().position(|&a| a == c)? as u32;
+        bits = (bits << 6 | digit) & 0xfff;
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+        }
+    }
+    (bits & ((1 << held) - 1) == 0).then_some(out)
+}
+
+fn bytes_method(bytes: &[u8], name: &str, args: &[Val]) -> ValueResult {
+    match (name, args) {
+        ("toBase64", []) => to_base64(bytes),
+        ("utf8Text", []) => Ok(std::str::from_utf8(bytes).map_or(Null, |s| Str(s.into()))),
+        ("slice", _) => Ok(Bytes(bytes[slice_bounds(args, bytes.len())?].into())),
+        ("join", [Bytes(other)]) => {
+            if other.len() > MAX_BYTES.saturating_sub(bytes.len()) {
+                return Err(LIMIT.into());
+            }
+            Ok(Bytes([bytes, other].concat().into()))
+        }
+        _ => Err("KS_ARGUMENT".into()),
+    }
+}
+
 fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
+        ("toBytes", []) => Ok(Bytes(s.as_bytes().into())),
+        // Standard padded base64 with one spelling per value.
+        ("fromBase64", []) => Ok(from_base64(s.as_bytes()).map_or(Null, |b| Bytes(b.into()))),
         ("utf8Bytes", []) => {
             if s.as_bytes().len() > MAX_ITEMS {
                 return Err(LIMIT.into());

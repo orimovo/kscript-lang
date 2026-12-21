@@ -1,6 +1,7 @@
 export fn next(): map => hostSocket({op: "next"})
 export fn upgrade(options: map): map => hostSocket(options->set("op", "upgrade"))
 export fn send(socket: int, text: string): bool => hostSocket({op: "send", socket: socket, text: text})->get("ok", false)
+export fn sendBytes(socket: int, data: bytes): bool => hostSocket({op: "send", socket: socket, bytes: data})->get("ok", false)
 export fn sendTo(name: string, text: string): bool => hostSocket({op: "send", name: name, text: text})->get("ok", false)
 export fn close(socket: int, code: int): bool => hostSocket({op: "close", socket: socket, code: code})->get("ok", false)
 export fn closeTo(name: string, code: int): bool => hostSocket({op: "close", name: name, code: code})->get("ok", false)

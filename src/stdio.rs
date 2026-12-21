@@ -86,7 +86,7 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
             | Val::Native(_)
             | Val::Path(_) => Value::String(value.checked_text()?),
             // A function has no data form.
-            Val::Function(_) => return Err("KS_TYPE".into()),
+            Val::Function(_) | Val::Bytes(_) => return Err("KS_TYPE".into()),
         })
     }
     // Validate depth, item count and aggregate size before expanding shared subtrees.
