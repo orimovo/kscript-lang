@@ -2758,9 +2758,11 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         })
         .collect();
     let declares = view_libraries(graph);
+    let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
     for module in graph {
         let imports = &module.imports;
         let mut lifted = vec![];
+        let mut refused = None;
         let mut unknown = None;
         let mut views: Vec<(usize, String)> = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
@@ -2892,9 +2894,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                             "Reserved component member",
                         ));
                     }
-                    // A method of a component with markup is a form action: the
-                    // view library writes its name into the page.
-                    if children.iter().any(|c| c.name == "#html")
+                    // The view library writes an action's name into the page.
+                    if m.action
                         && (m.name.len() > 64 || !m.name.chars().all(|c| c.is_ascii_alphanumeric()))
                         && unknown.is_none()
                     {
@@ -2902,7 +2903,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                             at,
                             (m.start, m.end),
                             "KS_VIEW",
-                            "A component method with markup is a camelCase action name of at most 64 characters",
+                            "An action has a camelCase name of at most 64 characters",
                         ));
                     }
                     if let Some(body) = m.method.as_ref().map(|f| &f.body)
@@ -2915,12 +2916,19 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 if children.iter().any(|c| c.name == "#html") {
                     views.push((at, name.to_string()));
                 }
-                let plan = view_plan(children, imports, &declares);
-                if plan.is_some()
-                    && let Some(m) = methods
-                        .iter()
-                        .find(|m| matches!(m.name.as_str(), "view" | "dispatch"))
-                    && unknown.is_none()
+                let plan = match view_plan(children, imports, &declares, &html, stmt.start) {
+                    Ok(plan) => plan,
+                    Err(rejection) => {
+                        refused = refused.or(Some((at, rejection)));
+                        None
+                    }
+                };
+                let acts = methods.iter().any(|m| m.action);
+                if let Some(m) = methods.iter().find(|m| match m.name.as_str() {
+                    "apply" => acts,
+                    "view" | "dispatch" => plan.is_some(),
+                    _ => false,
+                }) && unknown.is_none()
                 {
                     unknown = Some((
                         at,
@@ -2929,14 +2937,9 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         "Reserved component member",
                     ));
                 }
-                for declared in lower_component(
-                    name,
-                    children,
-                    &methods,
-                    plan.as_ref(),
-                    stmt.start,
-                    stmt.end,
-                ) {
+                for declared in
+                    lower_component(name, children, &methods, plan, stmt.start, stmt.end)
+                {
                     lifted.push((at, declared));
                 }
                 continue;
@@ -2960,7 +2963,16 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
             }
         }
-        // The checked view becomes the library's `view(self, source, refs)` hook.
+        if let Some((at, rejection)) = refused {
+            return Err(at_span(
+                error(rejection.code, &rejection.message),
+                module.statement_file(at),
+                Some(rejection.span),
+            ));
+        }
+        // The checked view becomes the library's `view(self, source, refs)`
+        // hook. A view library with `Html` has compiled it to code instead.
+        let compiled = imports.get("view").is_some_and(|&owner| html[owner]);
         for (at, block) in &views {
             let at = *at;
             // The private factory of a `let` block holds a copy of the value.
@@ -2975,14 +2987,14 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         },
                     ] = f.body.as_mut_slice()
                 {
-                    let _ = lower_view(value);
+                    let _ = lower_view(value, compiled);
                 }
             }
             let stmt = &mut module.stmts[at];
             let (S::Expr(scope) | S::Bind { value: scope, .. }) = &mut stmt.kind else {
                 continue;
             };
-            if let Err(rejection) = lower_view(scope) {
+            if let Err(rejection) = lower_view(scope, compiled) {
                 unknown = unknown.or(Some((
                     at,
                     rejection.span,
@@ -3204,7 +3216,7 @@ fn lower_fence_function(
     }
     let slots: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     Some(
-        crate::view_html::lower(body, from, &slots, "view", at).map(|(body, layout)| {
+        crate::view_html::lower(body, from, &slots, &[], "view", at).map(|(body, layout)| {
             // The lowered markup replaces the fence, never a `->can` guard.
             f.body.truncate(syntax::guard_count(f));
             f.body.extend(body);
@@ -3355,7 +3367,7 @@ fn lower_view_declaration(
     let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
     let at = (start, end);
     let lowered = if typed {
-        crate::view_html::lower(&source, offset, &slots, alias, at)
+        crate::view_html::lower(&source, offset, &slots, &[], alias, at)
     } else {
         crate::view_html::declared(source, offset, &slots, alias, at).map(|body| (body, None))
     };
@@ -3374,11 +3386,14 @@ fn lower_view_declaration(
 }
 
 /// Replace a component's `html` fence child with the hook call
-/// `view(source, refs)`. Every `{slot}` must be a field and every `on={m}` a
-/// method (`KS_NAME`, `KS_VIEW`). The library receives the source and the
+/// `view(source, refs)`. Every `{slot}` must be a field and every `on={m}` an
+/// action (`KS_NAME`, `KS_VIEW`). The library receives the source and the
 /// checked references as data and never the markup's meaning.
 #[cfg(feature = "host")]
-fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views::Rejection> {
+fn lower_view(
+    scope: &mut syntax::Expr,
+    compiled: bool,
+) -> std::result::Result<(), crate::views::Rejection> {
     use crate::views::check;
     use syntax::{Arg, E, Expr};
     let E::Scope(_, _, children) = &mut scope.kind else {
@@ -3389,11 +3404,7 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
         .filter(|c| c.property.is_some())
         .map(|c| c.name.clone())
         .collect();
-    let methods: Vec<String> = children
-        .iter()
-        .filter(|c| c.method.is_some())
-        .map(|c| c.name.clone())
-        .collect();
+    let actions = action_names(children);
     let Some(at) = children.iter().position(|c| c.name == "#html") else {
         return Ok(());
     };
@@ -3404,17 +3415,14 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
             span: (second.start, second.end),
         });
     }
-    let (mut offset, mut source) = (0, String::new());
-    for arg in &children[at].args {
-        match (&arg.label.as_deref(), &arg.value.kind) {
-            (Some("offset"), E::Int(n)) => offset = *n as usize,
-            (Some("source"), E::Str(text)) => source = text.clone(),
-            _ => {}
-        }
+    if compiled {
+        children.remove(at);
+        return Ok(());
     }
+    let (offset, source) = fence_text(&children[at]);
     let slots: Vec<&str> = fields.iter().map(String::as_str).collect();
-    let handlers: Vec<&str> = methods.iter().map(String::as_str).collect();
-    let refs = check(&source, offset, &slots, &handlers)?;
+    let refs = check(&source, offset, &slots, &actions)
+        .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
     let (start, end) = (children[at].start, children[at].end);
     let literal = |kind| Expr { kind, start, end };
     let entry =
@@ -3432,6 +3440,58 @@ fn lower_view(scope: &mut syntax::Expr) -> std::result::Result<(), crate::views:
         arg(literal(E::List(refs.iter().map(entry).collect()))),
     ];
     Ok(())
+}
+
+/// The byte offset and the text of an html fence child.
+#[cfg(feature = "host")]
+fn fence_text(fence: &syntax::Child) -> (usize, String) {
+    use syntax::E;
+    let (mut offset, mut source) = (0, String::new());
+    for arg in &fence.args {
+        match (&arg.label.as_deref(), &arg.value.kind) {
+            (Some("offset"), E::Int(n)) => offset = *n as usize,
+            (Some("source"), E::Str(text)) => source = text.clone(),
+            _ => {}
+        }
+    }
+    (offset, source)
+}
+
+/// The members a page may call: only those written `action`.
+#[cfg(feature = "host")]
+fn action_names(children: &[syntax::Child]) -> Vec<&str> {
+    children
+        .iter()
+        .filter(|c| c.action)
+        .map(|c| c.name.as_str())
+        .collect()
+}
+
+/// `on={up}` where `up` is a plain `fn` says how to expose it.
+#[cfg(feature = "host")]
+fn helper_control(
+    mut rejection: crate::views::Rejection,
+    source: &str,
+    offset: usize,
+    children: &[syntax::Child],
+) -> crate::views::Rejection {
+    let (from, to) = rejection.span;
+    let written = |range| source.get(range).unwrap_or_default();
+    let name = written(from.saturating_sub(offset)..to.saturating_sub(offset))
+        .trim_start_matches('{')
+        .trim_end_matches('}');
+    if written(0..from.saturating_sub(offset))
+        .trim_end()
+        .ends_with('=')
+        && children
+            .iter()
+            .any(|c| c.method.is_some() && !c.action && c.name == name)
+    {
+        rejection.code = "KS_VIEW";
+        rejection.message =
+            "A page calls only an action. Declare this method with action, not fn".into();
+    }
+    rejection
 }
 
 /// The span of a returned literal in a component method that names a key the
@@ -3471,14 +3531,14 @@ fn unknown_patch_field(body: &[Stmt], fields: &[&str]) -> Option<(usize, usize)>
 /// state record. The body sees every field as a local and returns only the
 /// fields it changes. The patch is checked against `Counter.Patch`, whose
 /// fields are all optional, so an unknown field is `KS_FIELD`, and it is
-/// merged into `this`. `Counter.Action` names the methods. The library
-/// receives only the member names, never the functions.
+/// merged into `this`. `Counter.Action` names only the methods written
+/// `action`. The library receives only the member names, never the functions.
 #[cfg(feature = "host")]
 fn lower_component(
     name: &str,
     children: &[syntax::Child],
     methods: &[&syntax::Child],
-    plan: Option<&ViewPlan>,
+    plan: Option<ViewPlan>,
     start: usize,
     end: usize,
 ) -> Vec<Stmt> {
@@ -3524,19 +3584,17 @@ fn lower_component(
         })
     };
     let mut declared = vec![];
-    if methods.is_empty() {
-        return declared;
+    if !methods.is_empty() {
+        declared.push(stmt(record("Patch", "interface", fields.clone(), true)));
     }
-    declared.push(stmt(record("Patch", "interface", fields.clone(), true)));
-    declared.push(stmt(record(
-        "Action",
-        "enum",
-        methods
+    let actions: Vec<&syntax::Child> = methods.iter().copied().filter(|m| m.action).collect();
+    if !actions.is_empty() {
+        let names = actions
             .iter()
             .map(|m| (m.name.clone(), "string".into()))
-            .collect(),
-        false,
-    )));
+            .collect();
+        declared.push(stmt(record("Action", "enum", names, false)));
+    }
     let patch = format!("{name}.Patch");
     for child in methods {
         let Some(method) = &child.method else {
@@ -3553,7 +3611,11 @@ fn lower_component(
         };
         // The user's body, with every field it does not shadow as a local.
         let mut inner = (**method).clone();
-        inner.name = format!("{name}.@{}", child.name);
+        // The compiler reads the mark: a policy of an action never sees the
+        // client's input.
+        let mark = if child.action { "action:" } else { "" };
+        let inner_name = format!("{name}.@{mark}{}", child.name);
+        inner.name = inner_name.clone();
         inner.export = true;
         inner.params.insert(0, this(name));
         if let Some(g) = inner.generic.as_mut() {
@@ -3587,7 +3649,7 @@ fn lower_component(
             .chain(method.params.iter().cloned())
             .collect();
         let call = expr(E::Call(
-            Box::new(local(&format!("{name}.@{}", child.name))),
+            Box::new(local(&inner_name)),
             wrapper_params
                 .iter()
                 .map(|p| syntax::Arg {
@@ -3676,85 +3738,150 @@ fn lower_component(
             end: child.end,
         });
     }
+    if !actions.is_empty() {
+        declared.extend(lower_apply(name, &actions, start, end));
+    }
     if let Some(plan) = plan {
-        declared.extend(lower_dispatch(name, &fields, methods, plan, start, end));
+        declared.extend(lower_dispatch(name, !actions.is_empty(), plan, start, end));
     }
     declared
 }
 
-/// A component's html fence with a view library imported in the same file.
+/// A component's html fence in a file that imports a view library: the type
+/// its view returns and the statements that build it from `this`.
 #[cfg(feature = "host")]
 struct ViewPlan {
-    alias: String,
     result: String,
-    source: String,
-    offset: usize,
-    refs: Vec<crate::views::Reference>,
+    body: Vec<Stmt>,
 }
 
-/// The checked fence of a component when the file imports a view library
-/// (one exporting `declare`). A fence the checker refuses plans nothing: the
-/// `view` hook lowering reports it at its span.
+/// The checked fence of a component when the file imports a view library as
+/// `view`. One with a sealed `Html` compiles the fence to code, as for a
+/// `view` declaration. One with only `declare` receives it as data. A fence
+/// the `declare` checker refuses plans nothing: the `view` hook lowering
+/// reports it at its span.
 #[cfg(feature = "host")]
 fn view_plan(
     children: &[syntax::Child],
     imports: &std::collections::BTreeMap<String, usize>,
     declares: &[Option<String>],
-) -> Option<ViewPlan> {
-    use syntax::E;
-    let (alias, result) = imports.iter().find_map(|(alias, &owner)| {
-        let result = declares.get(owner)?.as_ref()?;
-        (alias == "view").then(|| (alias.clone(), result.clone()))
-    })?;
-    let fence = children.iter().find(|c| c.name == "#html")?;
-    let (mut offset, mut source) = (0, String::new());
-    for arg in &fence.args {
-        match (&arg.label.as_deref(), &arg.value.kind) {
-            (Some("offset"), E::Int(n)) => offset = *n as usize,
-            (Some("source"), E::Str(text)) => source = text.clone(),
-            _ => {}
-        }
-    }
+    html: &[bool],
+    start: usize,
+) -> std::result::Result<Option<ViewPlan>, crate::views::Rejection> {
+    use syntax::{Arg, E, Expr};
+    let Some((alias, &owner)) = imports.get_key_value("view") else {
+        return Ok(None);
+    };
+    let Some(fence) = children.iter().find(|c| c.name == "#html") else {
+        return Ok(None);
+    };
+    let (offset, source) = fence_text(fence);
     let fields: Vec<&str> = children
         .iter()
         .filter(|c| c.property.is_some())
         .map(|c| c.name.as_str())
         .collect();
-    let handlers: Vec<&str> = children
+    let actions = action_names(children);
+    let at = (start, fence.end);
+    let expr = |kind| Expr {
+        kind,
+        start: at.0,
+        end: at.1,
+    };
+    let stmt = |kind| Stmt {
+        kind,
+        start: at.0,
+        end: at.1,
+    };
+    let property = |base: &str, field: &str| {
+        let base = Box::new(expr(E::Name(base.into())));
+        expr(E::Property(base, field.into(), false, at.0))
+    };
+    let mut body = vec![];
+    if html[owner] {
+        let (built, layout) =
+            crate::view_html::lower(&source, offset, &fields, &actions, alias, at)
+                .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
+        if let Some(layout) = layout {
+            return Err(crate::views::Rejection {
+                code: "KS_VIEW",
+                message: "A component has no layout. Give its view to a page".into(),
+                span: layout.span,
+            });
+        }
+        for field in &fields {
+            body.push(stmt(S::Bind {
+                mode: "let".into(),
+                name: (*field).into(),
+                ty: None,
+                value: property("this", field),
+            }));
+        }
+        body.extend(built);
+        return Ok(Some(ViewPlan {
+            result: format!("{alias}.Html"),
+            body,
+        }));
+    }
+    let Some(result) = declares[owner].as_ref() else {
+        return Ok(None);
+    };
+    let Ok(refs) = crate::views::check(&source, offset, &fields, &actions) else {
+        return Ok(None);
+    };
+    // The field reads check every `{a.b}` path.
+    for r in refs.iter().filter(|r| !r.path.is_empty()) {
+        let mut access = property("this", &r.name);
+        for field in &r.path {
+            access = expr(E::Property(
+                Box::new(access),
+                field.clone(),
+                false,
+                r.span.0,
+            ));
+            (access.start, access.end) = r.span;
+        }
+        body.push(Stmt {
+            kind: S::Expr(access),
+            start: r.span.0,
+            end: r.span.1,
+        });
+    }
+    let entries = refs
         .iter()
-        .filter(|c| c.method.is_some())
-        .map(|c| c.name.as_str())
+        .map(|r| crate::view_html::reference(r, &source, offset, at))
         .collect();
-    let refs = crate::views::check(&source, offset, &fields, &handlers).ok()?;
-    Some(ViewPlan {
-        alias,
-        result,
-        source,
-        offset,
-        refs,
-    })
+    // Only the fields the markup names.
+    let values = fields
+        .iter()
+        .filter(|f| refs.iter().any(|r| &r.name == *f))
+        .map(|f| ((*f).into(), property("this", f)))
+        .collect();
+    let arg = |kind| Arg {
+        label: None,
+        value: expr(kind),
+        start: at.0,
+        end: at.1,
+    };
+    let declare = expr(E::Call(
+        Box::new(property(alias, "declare")),
+        vec![
+            arg(E::Str(source.clone())),
+            arg(E::List(entries)),
+            arg(E::Map(values, vec![])),
+        ],
+    ));
+    body.push(stmt(S::Return(Some(declare))));
+    Ok(Some(ViewPlan {
+        result: format!("{alias}.{result}"),
+        body,
+    }))
 }
 
-/// `Counter.view(this)` builds the view value from the state, and
-/// `Counter.dispatch(this, action, input)` runs the member the action names
-/// and returns the view of the next state. Each member's inputs arrive as the
-/// map `input` and cross a typed boundary, so a missing or mistyped input is
-/// a `Validation` failure and the member never runs. The action is the
-/// closed enum `Counter.Action`.
+/// A parameter of a generated component function.
 #[cfg(feature = "host")]
-fn lower_dispatch(
-    name: &str,
-    fields: &[(String, String)],
-    methods: &[&syntax::Child],
-    plan: &ViewPlan,
-    start: usize,
-    end: usize,
-) -> Vec<Stmt> {
-    use syntax::{Arg, E, Expr, Param, Refinement};
-    let expr = |kind| Expr { kind, start, end };
-    let stmt = |kind| Stmt { kind, start, end };
-    let local = |text: &str| expr(E::Name(text.into()));
-    let param = |name: &str, ty: &str| Param {
+fn component_param(name: &str, ty: &str, start: usize, end: usize) -> syntax::Param {
+    syntax::Param {
         name: name.into(),
         ty: ty.into(),
         optional: false,
@@ -3762,7 +3889,20 @@ fn lower_dispatch(
         group: None,
         start,
         end,
-    };
+    }
+}
+
+/// `Counter.apply(this, action, input)` runs the action it names and returns
+/// the next state, so the caller decides what to store. `Counter.Action` is
+/// closed and holds only declared actions. Each action's inputs arrive as the
+/// map `input` and cross a typed boundary. A missing, mistyped or undeclared
+/// input is a `Validation` failure and the action never runs.
+#[cfg(feature = "host")]
+fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize) -> Vec<Stmt> {
+    use syntax::{Arg, E, Expr, Refinement};
+    let expr = |kind| Expr { kind, start, end };
+    let stmt = |kind| Stmt { kind, start, end };
+    let local = |text: &str| expr(E::Name(text.into()));
     let arg = |value| Arg {
         label: None,
         value,
@@ -3771,69 +3911,32 @@ fn lower_dispatch(
     };
     let property =
         |base: Expr, field: &str| expr(E::Property(Box::new(base), field.into(), false, start));
-    let result = format!("{}.{}", plan.alias, plan.result);
+    let binary = |a: Expr, op: &str, b: Expr| expr(E::Binary(Box::new(a), op.into(), Box::new(b)));
     let mut declared = vec![];
-    // `Counter.view(this)`: the field reads check every `{a.b}` path.
-    let mut body = vec![];
-    for r in &plan.refs {
-        if r.path.is_empty() || !fields.iter().any(|(f, _)| f == &r.name) {
-            continue;
-        }
-        let mut access = property(local("this"), &r.name);
-        for field in &r.path {
-            access = expr(E::Property(
-                Box::new(access),
-                field.clone(),
-                false,
-                r.span.0,
-            ));
-            access.start = r.span.0;
-            access.end = r.span.1;
-        }
-        body.push(Stmt {
-            kind: S::Expr(access),
-            start: r.span.0,
-            end: r.span.1,
-        });
-    }
-    let entries = plan
-        .refs
-        .iter()
-        .map(|r| crate::view_html::reference(r, &plan.source, plan.offset, (start, end)))
-        .collect();
-    let values = expr(E::Map(
-        fields
-            .iter()
-            .filter(|(f, _)| plan.refs.iter().any(|r| &r.name == f))
-            .map(|(f, _)| (f.clone(), property(local("this"), f)))
-            .collect(),
-        vec![],
-    ));
-    let declare = expr(E::Call(
-        Box::new(property(local(&plan.alias), "declare")),
-        vec![
-            arg(expr(E::Str(plan.source.clone()))),
-            arg(expr(E::List(entries))),
-            arg(values),
-        ],
-    ));
-    body.push(stmt(S::Return(Some(declare))));
-    declared.push(stmt(S::Fn(syntax::Function {
-        builder: None,
-        generic: None,
-        name: format!("{name}.view"),
-        export: true,
-        params: vec![param("this", name)],
-        result: Some(result.clone()),
-        body,
-    })));
-    // `Counter.dispatch(this, action, input)`.
     let mut arms = vec![];
-    for child in methods {
+    for child in actions {
         let Some(method) = &child.method else {
             continue;
         };
         let mut arm = vec![];
+        // The declared inputs that arrived. Any other key makes `input` longer.
+        let mut known = expr(E::Int(0));
+        for p in &method.params {
+            let sent = binary(expr(E::Str(p.name.clone())), "in", local("input"));
+            let one = E::Ternary(
+                Box::new(sent),
+                Box::new(expr(E::Int(1))),
+                Box::new(expr(E::Int(0))),
+            );
+            known = binary(known, "+", expr(one));
+        }
+        arm.push(stmt(S::If(
+            vec![(
+                binary(property(local("input"), "length"), "!=", known),
+                vec![stmt(S::Expr(invalid_input(start, end)))],
+            )],
+            vec![],
+        )));
         let mut call_args = vec![arg(local("this"))];
         if !method.params.is_empty() {
             let input = format!("{name}.@in_{}", child.name);
@@ -3864,7 +3967,6 @@ fn lower_dispatch(
                 mapping: None,
                 error: false,
             })));
-            let invalid = invalid_input(start, end);
             arm.push(stmt(S::Bind {
                 mode: "let".into(),
                 name: "args".into(),
@@ -3872,47 +3974,86 @@ fn lower_dispatch(
                 value: expr(E::Catch(
                     Box::new(local("input")),
                     Some("Type".into()),
-                    Box::new(invalid),
+                    Box::new(invalid_input(start, end)),
                 )),
             }));
             for p in &method.params {
                 call_args.push(arg(property(local("args"), &p.name)));
             }
         }
-        let next = expr(E::Call(
+        arm.push(stmt(S::Return(Some(expr(E::Call(
             Box::new(local(&format!("{name}.{}", child.name))),
             call_args,
-        ));
-        arm.push(stmt(S::Return(Some(expr(E::Call(
-            Box::new(local(&format!("{name}.view"))),
-            vec![arg(next)],
         ))))));
-        let selected = expr(E::Binary(
-            Box::new(local("action")),
-            "==".into(),
-            Box::new(property(property(local(name), "Action"), &child.name)),
-        ));
-        arms.push((selected, arm));
+        let case = property(property(local(name), "Action"), &child.name);
+        arms.push((binary(local("action"), "==", case), arm));
     }
     declared.push(stmt(S::Fn(syntax::Function {
         builder: None,
         generic: None,
-        name: format!("{name}.dispatch"),
+        name: format!("{name}.apply"),
         export: true,
         params: vec![
-            param("this", name),
-            param("action", &format!("{name}.Action")),
-            param("input", "map"),
+            component_param("this", name, start, end),
+            component_param("action", &format!("{name}.Action"), start, end),
+            component_param("input", "map", start, end),
         ],
-        result: Some(result),
+        result: Some(name.into()),
         body: vec![
             stmt(S::If(arms, vec![])),
-            stmt(S::Return(Some(expr(E::Call(
-                Box::new(local(&format!("{name}.view"))),
-                vec![arg(local("this"))],
-            ))))),
+            stmt(S::Expr(invalid_input(start, end))),
         ],
     })));
+    declared
+}
+
+/// `Counter.view(this)` builds the view from the state. With actions,
+/// `Counter.dispatch(this, action, input)` is the view of what
+/// `Counter.apply` returns.
+#[cfg(feature = "host")]
+fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usize) -> Vec<Stmt> {
+    use syntax::{Arg, E, Expr};
+    let expr = |kind| Expr { kind, start, end };
+    let function = |of: &str, params, body| Stmt {
+        kind: S::Fn(syntax::Function {
+            builder: None,
+            generic: None,
+            name: format!("{name}.{of}"),
+            export: true,
+            params,
+            result: Some(plan.result.clone()),
+            body,
+        }),
+        start,
+        end,
+    };
+    let this = || component_param("this", name, start, end);
+    let mut declared = vec![function("view", vec![this()], plan.body.clone())];
+    if acts {
+        let call = |of: &str, args: Vec<Expr>| {
+            let args = args.into_iter().map(|value| Arg {
+                label: None,
+                value,
+                start,
+                end,
+            });
+            let callee = expr(E::Name(format!("{name}.{of}")));
+            expr(E::Call(Box::new(callee), args.collect()))
+        };
+        let given = ["this", "action", "input"].map(|n| expr(E::Name(n.into())));
+        let next = call("apply", given.into());
+        let params = vec![
+            this(),
+            component_param("action", &format!("{name}.Action"), start, end),
+            component_param("input", "map", start, end),
+        ];
+        let body = vec![Stmt {
+            kind: S::Return(Some(call("view", vec![next]))),
+            start,
+            end,
+        }];
+        declared.push(function("dispatch", params, body));
+    }
     declared
 }
 
