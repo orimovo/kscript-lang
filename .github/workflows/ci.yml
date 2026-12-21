@@ -202,10 +202,8 @@ jobs:
           key: macos-binaries
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # After rust-cache: a partial cache restore empties target/.
-      - name: Prepare the macOS target and linker
-        run: |
-          rustup target add aarch64-apple-darwin
-          python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
+      - name: Prepare the macOS linker
+        run: python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
       - name: Build production and developer tools
         run: |
           set -euo pipefail

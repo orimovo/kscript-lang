@@ -106,10 +106,8 @@ jobs:
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
-      - name: Prepare the macOS target and linker
-        run: |
-          rustup target add aarch64-apple-darwin
-          python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
+      - name: Prepare the macOS linker
+        run: python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
       - name: Build production and developer tools
         env:
           # As in package: the developer CLI rejects a foreign catalogue.
@@ -117,6 +115,7 @@ jobs:
         run: |
           set -euo pipefail
           out=target/aarch64-apple-darwin/release
+          test -z "$KSCRIPT_CATALOGUE_PUBLIC_KEY" || [[ "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]
           mkdir -p macos/prod macos/dev
           cargo build --locked --release --no-default-features --bin kscript --target aarch64-apple-darwin
           cp "$out/kscript" macos/prod/
@@ -124,7 +123,7 @@ jobs:
           cp "$out/kscript" "$out/kscript-fmt" macos/dev/
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: macos-binaries
+          name: release-macos-binaries # ci.yml runs in this run too, with its own
           path: macos
           if-no-files-found: error
           retention-days: 3
@@ -140,7 +139,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: macos-binaries
+          name: release-macos-binaries
           path: macos
       # Artifacts drop the executable bit.
       - run: chmod +x macos/*/*
@@ -148,6 +147,10 @@ jobs:
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: python3 -B tools/catalogue.py fetch --output target
+      - name: Require the publisher key in the developer CLI when one is configured
+        env:
+          KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+        run: test -z "$KEY" || grep -qaF "$KEY" macos/dev/kscript
       - name: Package production
         run: python3 -B tools/dist.py --bin-dir macos/prod --output dist --production
       - name: Package developer tools
