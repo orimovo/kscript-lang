@@ -203,6 +203,8 @@ pub(super) struct Handler {
     hook: Hook,
     first_local: usize,
     exits: Vec<usize>,
+    // A route handler, whose returns are data for a client.
+    data: bool,
 }
 
 impl Compiler<'_, '_> {
@@ -295,6 +297,7 @@ impl Compiler<'_, '_> {
             }
             _ => {}
         }
+        self.exposure_flag(owner, args)?;
         let state = self.bind_call(owner, init, args, None)?;
         if !rule_id(&state).is_some_and(|id| {
             let decl = self.cx.declarations[id];
@@ -1198,7 +1201,7 @@ impl Compiler<'_, '_> {
             self.pop_scope();
             self.clear_from(first);
             self.live = first;
-            self.handler_hook(child.body.as_ref().unwrap(), value, open)?
+            self.handler_hook(child.body.as_ref().unwrap(), value, open, true)?
         };
         self.at = member;
         if guard.is_some() {
@@ -2180,6 +2183,11 @@ impl Compiler<'_, '_> {
         // to the block's `handleHtml(self, value: string)` hook. Nothing
         // changes unless the program holds such a library.
         let rendered = self.view_render(&actual);
+        if rendered.is_none() {
+            self.returnable(&actual, value, self.at)?;
+        } else {
+            self.renderable(&actual, self.at)?;
+        }
         if rendered.is_some() && (!self.exported(c.owner, "handleHtml") || actual.ends_with('?')) {
             // A view never falls through to `handleJson` or a plain value
             // hook: its values hold component state the markup may not show.
@@ -2790,11 +2798,18 @@ impl Compiler<'_, '_> {
     }
 
     pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
-        self.handler_hook(stmts, result, false).map(|_| ())
+        // A block method answers its library, not a client.
+        self.handler_hook(stmts, result, false, false).map(|_| ())
     }
 
     /// Compile a handler body and report which hook its returns feed.
-    fn handler_hook(&mut self, stmts: &[Stmt], result: String, open: bool) -> Result<Hook> {
+    fn handler_hook(
+        &mut self,
+        stmts: &[Stmt],
+        result: String,
+        open: bool,
+        data: bool,
+    ) -> Result<Hook> {
         if !result.is_empty() && !returns(stmts) {
             return Err(err(
                 "KS_RETURN",
@@ -2807,6 +2822,7 @@ impl Compiler<'_, '_> {
             hook: if open { Hook::Open } else { Hook::Value },
             first_local: self.live,
             exits: vec![],
+            data,
         }));
         let loops = std::mem::take(&mut self.loops);
         let regions = std::mem::take(&mut self.regions);
@@ -2837,6 +2853,9 @@ impl Compiler<'_, '_> {
         let value = value.ok_or_else(|| err("KS_RETURN", self.at, "Expected a handler result"))?;
         let expected = self.handler.as_ref().unwrap().result.clone();
         let actual = self.expr_for(value, &expected)?;
+        if self.handler.as_ref().unwrap().data {
+            self.returnable(&actual, &expected, span(value))?;
+        }
         let text = self.is_text(&actual);
         let hook = &mut self.handler.as_mut().unwrap().hook;
         match (*hook, text) {

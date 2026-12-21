@@ -19,6 +19,7 @@ mod crossfield;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
+mod exposure;
 mod index;
 mod instances;
 mod iteration;

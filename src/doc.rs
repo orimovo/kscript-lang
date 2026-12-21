@@ -803,6 +803,7 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
     found
 }
 
+#[cfg(any(feature = "testing", test))]
 /// One runnable example: source for a module that imports the declaring
 /// file under `alias` and then runs the example body.
 pub(crate) struct Example {
@@ -812,6 +813,7 @@ pub(crate) struct Example {
     pub start: usize,
 }
 
+#[cfg(any(feature = "testing", test))]
 pub(crate) fn examples(source: &str) -> crate::Result<Vec<Example>> {
     let stmts = syntax::parse_source(source, true)?;
     let mut result = Vec::new();
