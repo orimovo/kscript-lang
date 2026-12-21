@@ -5,5 +5,8 @@ export fn sendTo(name: string, text: string): bool => hostSocket({op: "send", na
 export fn close(socket: int, code: int): bool => hostSocket({op: "close", socket: socket, code: code})->get("ok", false)
 export fn closeTo(name: string, code: int): bool => hostSocket({op: "close", name: name, code: code})->get("ok", false)
 export fn closeAll(label: string, code: int): int => hostSocket({op: "closeAll", label: label, code: code})->get("count", 0)
+export fn timer(socket: int, key: string, after: int): bool => hostSocket({op: "timer", socket: socket, key: key, after: after})->get("ok", false)
+export fn repeat(socket: int, key: string, every: int): bool => hostSocket({op: "timer", socket: socket, key: key, every: every})->get("ok", false)
+export fn cancelTimer(socket: int, key: string): bool => hostSocket({op: "cancelTimer", socket: socket, key: key})->get("ok", false)
 export fn reply(status: string, body: string = ""): bool => hostSend("HTTP/1.1 {status}\r\nContent-Length: {hostByteLength(body)}\r\nConnection: close\r\n\r\n{body}")
 export fn head(): string => hostReceive("\r\n\r\n")

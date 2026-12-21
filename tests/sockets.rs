@@ -317,9 +317,9 @@ fn scenario(address: SocketAddr) {
     assert!(get(address, "/plain").ends_with("plain"));
 }
 
-#[test]
-fn sockets_behave_the_same_in_the_vm_and_a_standalone_build() {
-    let site = project("run", json!(["listen"]));
+// The same entry three ways: the VM on one worker, the VM on two and a
+// standalone build. `extra` carries the operator's socket limits.
+fn each_program(site: &Project, extra: &[&str], check: impl Fn(SocketAddr)) {
     let lock = kscript(&site.0, &["lock", "main.kscript"]);
     assert!(lock.status.success(), "{lock:?}");
     let exe = site.0.join(format!("site{}", std::env::consts::EXE_SUFFIX));
@@ -335,28 +335,209 @@ fn sockets_behave_the_same_in_the_vm_and_a_standalone_build() {
     );
     assert!(build.status.success(), "{build:?}");
     let cli = Path::new(env!("CARGO_BIN_EXE_kscript"));
+    // `--locked` stays last: the CLI reads it by position.
+    let vm = |workers: &[&'static str]| {
+        let mut args = vec!["serve", "main.kscript", "--port", "0"];
+        args.extend_from_slice(workers);
+        args.extend_from_slice(extra);
+        args.push("--locked");
+        args
+    };
+    let mut standalone = vec!["--listen", "127.0.0.1:0", "--serve"];
+    standalone.extend_from_slice(extra);
     for (program, args) in [
-        (
-            cli,
-            vec!["serve", "main.kscript", "--port", "0", "--locked"],
-        ),
-        (
-            cli,
-            vec![
-                "serve",
-                "main.kscript",
-                "--port",
-                "0",
-                "--workers",
-                "2",
-                "--locked",
-            ],
-        ),
-        (exe.as_path(), vec!["--listen", "127.0.0.1:0", "--serve"]),
+        (cli, vm(&[])),
+        (cli, vm(&["--workers", "2"])),
+        (exe.as_path(), standalone),
     ] {
         let server = start(program, &site.0, &args);
-        scenario(server.1);
+        check(server.1);
     }
+}
+
+#[test]
+fn sockets_behave_the_same_in_the_vm_and_a_standalone_build() {
+    let site = project("run", json!(["listen"]));
+    each_program(&site, &[], scenario);
+}
+
+// A frame read that expects the peer to say nothing for `time`.
+fn quiet(stream: &mut TcpStream, time: Duration) {
+    stream.set_read_timeout(Some(time)).unwrap();
+    let mut byte = [0u8; 1];
+    let got = stream.read(&mut byte);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    assert!(
+        matches!(&got, Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)),
+        "{got:?}"
+    );
+}
+
+// Opens a socket, waiting for a slot that a closed one is still giving back.
+fn open_when_free(address: SocketAddr, path: &str) -> TcpStream {
+    for _ in 0..40 {
+        match open(address, path, "") {
+            Ok(stream) => return stream,
+            Err(503) => std::thread::sleep(Duration::from_millis(100)),
+            Err(other) => panic!("{other}"),
+        }
+    }
+    panic!("no slot came free");
+}
+
+fn hostile(address: SocketAddr) {
+    use std::time::Instant;
+
+    // Slowloris: connections that start a head and stop do not hold up the
+    // sockets that are open, and the host cuts them off at the head deadline.
+    let mut ws = open(address, "/echo", "").unwrap();
+    let mut slow: Vec<TcpStream> = (0..2)
+        .map(|_| {
+            let mut s = connect(address);
+            s.write_all(b"GET /echo HTTP/1.1\r\nHost:").unwrap();
+            s
+        })
+        .collect();
+    let started = Instant::now();
+    ws.write_all(&frame(true, 1, b"hello")).unwrap();
+    assert_eq!(text(&mut ws), "echo:5");
+    assert!(
+        started.elapsed() < Duration::from_millis(900),
+        "{:?}",
+        started.elapsed()
+    );
+    // A complete request is served while they stall.
+    assert!(get(address, "/plain").ends_with("plain"));
+    for stream in &mut slow {
+        let mut reply = String::new();
+        let _ = stream.read_to_string(&mut reply);
+        assert!(
+            reply.is_empty() || reply.starts_with("HTTP/1.1 408"),
+            "{reply}"
+        );
+    }
+    assert!(started.elapsed() < Duration::from_secs(4));
+    drop(ws);
+
+    // Silent upgrades stop at the per-address cap. The ones held still work.
+    let mut held: Vec<TcpStream> = (0..4).map(|_| open_when_free(address, "/echo")).collect();
+    assert_eq!(open(address, "/echo", "").err(), Some(503));
+    held[0].write_all(&frame(true, 1, b"still")).unwrap();
+    assert_eq!(text(&mut held[0]), "echo:5");
+    // A plain request is refused the same way while the address is full.
+    assert!(get(address, "/plain").starts_with("HTTP/1.1 503"));
+
+    // The idle limit takes silent sockets back (the host's limit is 2 s here).
+    let started = Instant::now();
+    for stream in &mut held {
+        assert_eq!(close_code(stream), 1008);
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    drop(held);
+    let _ = open_when_free(address, "/echo");
+
+    // Close codes 1012 to 1014 are valid and echoed. 1015 is a violation.
+    for code in [1012u16, 1013, 1014] {
+        let mut ws = open_when_free(address, "/echo");
+        ws.write_all(&frame(true, 8, &code.to_be_bytes())).unwrap();
+        assert_eq!(close_code(&mut ws), code);
+    }
+    let mut ws = open_when_free(address, "/echo");
+    ws.write_all(&frame(true, 8, &1015u16.to_be_bytes()))
+        .unwrap();
+    assert_eq!(close_code(&mut ws), 1002);
+
+    // The app shortens the limit for its own route, and a message resets it.
+    let mut ws = open_when_free(address, "/idle");
+    std::thread::sleep(Duration::from_millis(600));
+    ws.write_all(&frame(true, 1, b"x")).unwrap();
+    assert_eq!(text(&mut ws), "echo:1");
+    std::thread::sleep(Duration::from_millis(600));
+    ws.write_all(&frame(true, 1, b"y")).unwrap();
+    assert_eq!(text(&mut ws), "echo:1");
+    let started = Instant::now();
+    assert_eq!(close_code(&mut ws), 1008);
+    assert!(
+        started.elapsed() < Duration::from_millis(2500),
+        "{:?}",
+        started.elapsed()
+    );
+
+    // Timers: one-shot fires once, a cancelled one never, a repeating one
+    // until it is stopped, and nothing arrives after that.
+    let mut ws = open_when_free(address, "/timers");
+    let mut seen = Vec::new();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(1100) {
+        ws.set_read_timeout(Some(Duration::from_millis(150)))
+            .unwrap();
+        if let Some((1, payload)) = read_frame(&mut ws) {
+            seen.push(String::from_utf8(payload).unwrap());
+        }
+    }
+    ws.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    assert_eq!(
+        seen.iter().filter(|t| *t == "timer:once").count(),
+        1,
+        "{seen:?}"
+    );
+    assert!(
+        seen.iter().filter(|t| *t == "timer:beat").count() >= 2,
+        "{seen:?}"
+    );
+    assert!(!seen.iter().any(|t| t == "timer:gone"), "{seen:?}");
+    ws.write_all(&frame(true, 1, b"stop")).unwrap();
+    loop {
+        match text(&mut ws).as_str() {
+            "timer:beat" => {}
+            "stopped" => break,
+            other => panic!("{other}"),
+        }
+    }
+    quiet(&mut ws, Duration::from_millis(900));
+    // A timer on a socket that closes does not outlive it.
+    drop(ws);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(get(address, "/plain").ends_with("plain"));
+
+    // A proxy may repeat a list header. The fields that decide the upgrade
+    // must not repeat.
+    assert!(
+        open(
+            address,
+            "/echo",
+            "X-Forwarded-For: 1.1.1.1\r\nX-Forwarded-For: 2.2.2.2\r\n"
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        open(address, "/echo", "Origin: a\r\nOrigin: b\r\n").err(),
+        Some(400)
+    );
+    assert_eq!(open(address, "/echo", "Host: b.test\r\n").err(), Some(400));
+}
+
+#[test]
+fn hostile_clients_cannot_starve_sockets_or_leave_timers_behind() {
+    let site = project("hostile", json!(["listen"]));
+    each_program(
+        &site,
+        &[
+            "--socket-per-ip",
+            "4",
+            "--socket-head",
+            "1",
+            "--socket-idle",
+            "2",
+        ],
+        hostile,
+    );
 }
 
 #[test]
