@@ -259,6 +259,41 @@ This prints `5`.
 
 `private hidden` is `KS_SYNTAX`: `private` already covers the value. A literal inside a list or a `match`, ternary or `??` branch is not yet treated as the declaring file's own, and fails with `KS_PRIVATE` when it runs; call the constructor there.
 
+## JSON mappings
+
+`json Name for Type` gives a struct's fields other keys on the wire. It changes keys only; the rules stay on the struct.
+
+```kscript
+struct Member {
+    email: email
+    name: string with { min: 2 }
+}
+json MemberApi for Member {
+    email: "email_address"
+    name: "full_name"
+}
+
+let body = '{"email_address": "ann@example.com", "full_name": "Ann", "admin": true}'
+let member: Member = body->parseJson(MemberApi)
+echo member->toJson(MemberApi)
+```
+
+This prints `{"email_address":"ann@example.com","full_name":"Ann"}`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Keys | A field the mapping leaves out keeps its own name. Two fields under one key are `KS_DUPLICATE`, an unknown field `KS_FIELD` |
+| `parseJson(Name)` | Reads the mapped keys, then checks the struct, nested tagged enums decoded. Every other key is dropped, a mapped field's own name included |
+| Failures | A `Type` failure lists every failing field in [`errors`](#catchable-typed-boundary), with `path` starting with the sender's key. No input value is carried |
+| `toJson(Name)` | Writes the declared fields under their keys. `hidden` and `private` fields are never written |
+| `private set` | Written under its key. Input that supplies it, under its key or its name, is `KS_PRIVATE` |
+| `private` | Naming it in a mapping is `KS_PRIVATE`, in every file |
+| Scope | The keys of this struct only. A nested struct keeps its own names |
+| Sharing | `export json`, or `export { Name }`, then import it like a type |
+| Not a type | A mapping is only an argument of these two methods. A struct with its own `toJson` refuses `toJson(Name)` |
+
+`json` stays an ordinary name anywhere else. Not built: rejecting unknown keys, keeping them in `...rest`, a typed body that reads through a mapping, lists of a mapped struct and renaming a tagged enum's `#tag`. To accept more keys, declare them, with [`with`](#field-rules) to compose another struct.
+
 ## Exports
 
 A declaration is private to its file unless it is exported, either at the declaration (`export fn`, `export type`, `export view`) or by name in a list.
@@ -834,7 +869,7 @@ echo parsed->toJson()                             // {"name":"b"}
 | A library `Self[]` result | An untyped `list`: rows keep every key until bound as `list<T>` |
 | A narrowed value checked as the wider type again | `KS_FIELD`, since the field is gone |
 | Untyped `parseJson`, `map`, `any`, or the result of `set`, `merge` and `push` | Keeps every key until checked |
-| Unknown keys in JSON | Dropped. Rejecting or keeping them is not offered yet |
+| Unknown keys in JSON | Dropped, also through a [JSON mapping](#json-mappings). Rejecting or keeping them is not offered yet |
 
 A missing or wrong declared field still fails. The [tests](../tests/declared_fields.rs) run on the VM and standalone.
 

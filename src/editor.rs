@@ -1574,7 +1574,9 @@ pub(crate) fn complete_with(
             let dotted = after.starts_with('.');
             if !dotted {
                 for stmt in &tree {
-                    if let S::Type(d) = &stmt.kind {
+                    if let S::Type(d) = &stmt.kind
+                        && d.base != "json"
+                    {
                         offer(&d.name, "");
                     }
                 }
@@ -1778,7 +1780,10 @@ pub(crate) fn complete_with(
                 {
                     for stmt in &g[owner].stmts {
                         match &stmt.kind {
-                            S::Type(d) if d.export && (annotation || d.base == "enum") => {
+                            S::Type(d)
+                                if d.export
+                                    && (annotation && d.base != "json" || d.base == "enum") =>
+                            {
                                 offer(&d.name, "")
                             }
                             S::Fn(f) if f.export && !annotation => offer(&f.name, parens),
