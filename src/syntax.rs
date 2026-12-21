@@ -479,6 +479,8 @@ pub struct Child {
     pub modifiers: Vec<Modifier>,
     pub property: Option<(usize, String)>,
     pub method: Option<Box<Function>>,
+    /// The method was written `action name(..)`: a page may call it.
+    pub action: bool,
     pub children: Option<Vec<Child>>,
     pub name: String,
     pub args: Vec<Arg>,
@@ -498,6 +500,7 @@ impl Child {
             body: None,
             property: None,
             method: None,
+            action: false,
             children: None,
         }
     }
@@ -3670,6 +3673,11 @@ impl<'a> Parser<'a> {
     fn function(&mut self) -> Result<Function> {
         let export = self.take("export");
         self.need("fn")?;
+        self.function_from(export)
+    }
+
+    /// A function after its `fn` or `action` word.
+    fn function_from(&mut self, export: bool) -> Result<Function> {
         let lambda = std::mem::take(&mut self.anonymous)
             || self.text() == "(" && self.at >= 4 && self.tokens[self.at - 2].text == "=";
         let name = if lambda { String::new() } else { self.name()? };
@@ -4431,6 +4439,12 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `action close(` in a block. `action` is a word only here, so a field
+    /// or a child may still be called action.
+    fn action_ahead(&self) -> bool {
+        self.text() == "action" && self.word_follows() && self.ahead(2) == "("
+    }
+
     fn children(&mut self, typed: bool) -> Result<Vec<Child>> {
         self.enter()?;
         self.tokens[self.at].block = true;
@@ -4487,11 +4501,18 @@ impl<'a> Parser<'a> {
                     },
                 ];
                 child
-            } else if typed && self.text() == "fn" {
+            } else if typed && (self.text() == "fn" || self.action_ahead()) {
+                let action = self.text() == "action";
                 let method_start = self.tokens[self.at + 1].start;
-                let method = self.function()?;
+                let method = if action {
+                    self.bump();
+                    self.function_from(false)?
+                } else {
+                    self.function()?
+                };
                 let mut child = Child::new(method.name.clone(), method_start, self.end());
                 child.method = Some(Box::new(method));
+                child.action = action;
                 child
             } else {
                 let mut child = Child::new(self.name()?, start, self.end());
