@@ -62,16 +62,39 @@ impl Rule {
         choice: bool,
         rules: &[Rule],
     ) -> Result<Val, String> {
+        self.check_in(input, nullable, choice, rules, false)
+    }
+
+    /// Check data that crossed a wire: a tagged enum's wire shape is read as
+    /// that enum, wherever the declared type nests it.
+    pub fn decode(&self, input: Val, nullable: bool, rules: &[Rule]) -> Result<Val, String> {
+        self.check_in(input, nullable, false, rules, true)
+    }
+
+    fn check_in(
+        &self,
+        input: Val,
+        nullable: bool,
+        choice: bool,
+        rules: &[Rule],
+        decode: bool,
+    ) -> Result<Val, String> {
         if (nullable && matches!(input, Val::Null)) || (choice && matches!(input, Val::Bool(false)))
         {
             return Ok(Val::Null);
         }
-        self.validate(input, rules, 0)
+        self.validate(input, rules, 0, decode)
     }
 
     // A field or list element of a declared kind: a rule, a list of one, or
     // a built-in type.
-    fn kind(kind: &str, raw: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+    fn kind(
+        kind: &str,
+        raw: Val,
+        rules: &[Rule],
+        depth: usize,
+        decode: bool,
+    ) -> Result<Val, String> {
         // A field keeps the mark its value arrived with: no declaration
         // uncovers it.
         let (kind, cover) = match kind.strip_prefix("hidden ") {
@@ -79,22 +102,28 @@ impl Rule {
             None => (kind, matches!(raw, Val::Hidden(_)) && kind != "any"),
         };
         if cover {
-            return Self::kind(kind, raw.reveal(), rules, depth).map(Val::hide);
+            return Self::kind(kind, raw.reveal(), rules, depth, decode).map(Val::hide);
         }
         if let Some(id) = rule_id(kind) {
-            return rules[id].validate(raw, rules, depth + 1);
+            return rules[id].validate(raw, rules, depth + 1, decode);
         }
         let plain = kind.trim_end_matches('?');
         match plain
             .strip_suffix("[]")
             .filter(|item| rule_id(item).is_some())
         {
-            Some(item) => Self::list(item, raw, rules, depth),
+            Some(item) => Self::list(item, raw, rules, depth, decode),
             None => raw.coerce(kind),
         }
     }
 
-    fn list(item: &str, raw: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+    fn list(
+        item: &str,
+        raw: Val,
+        rules: &[Rule],
+        depth: usize,
+        decode: bool,
+    ) -> Result<Val, String> {
         let Val::List(items) = raw else {
             return Err("KS_TYPE".into());
         };
@@ -103,35 +132,51 @@ impl Rule {
         }
         let checked = items
             .iter()
-            .map(|v| Self::kind(item, v.clone(), rules, depth + 1))
+            .map(|v| Self::kind(item, v.clone(), rules, depth + 1, decode))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Val::List(Shared::new(checked)))
     }
 
-    fn validate(&self, input: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+    fn validate(
+        &self,
+        input: Val,
+        rules: &[Rule],
+        depth: usize,
+        decode: bool,
+    ) -> Result<Val, String> {
         if self.hidden {
-            return self.shape(input.reveal(), rules, depth).map(Val::hide);
+            return self
+                .shape(input.reveal(), rules, depth, decode)
+                .map(Val::hide);
         }
-        self.shape(input, rules, depth)
+        self.shape(input, rules, depth, decode)
     }
 
-    fn shape(&self, input: Val, rules: &[Rule], depth: usize) -> Result<Val, String> {
+    fn shape(&self, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Result<Val, String> {
         // A list of a declared type is a rule of its own: its one field names
         // the element type.
         if self.base == "list" {
             let item = self.fields.get("#item").ok_or("KS_TYPE")?;
-            return Self::list(item, input, rules, depth);
+            return Self::list(item, input, rules, depth, decode);
         }
         // A tagged enum's fields map each variant to the record of its payload.
         if self.base == "tagged" {
             let Val::Map(items) = &input else {
                 return Err("KS_TYPE".into());
             };
+            // Only construction or an explicit decode makes a variant. A map
+            // that merely has the right keys is data, whatever it claims.
+            if !decode && !items.marked() {
+                return Err("KS_TYPE".into());
+            }
             let Some(Val::Str(tag)) = items.get("#tag") else {
                 return Err("KS_TYPE".into());
             };
             let kind = self.fields.get(&**tag).ok_or("KS_ENUM")?;
-            return Self::kind(kind, input, rules, depth);
+            return match Self::kind(kind, input, rules, depth, decode)? {
+                Val::Map(items) => Ok(Val::Map(items.with_mark())),
+                other => Ok(other),
+            };
         }
         let value = input.coerce(self.base)?;
         if let Val::Function(f) = &value {
@@ -163,7 +208,7 @@ impl Rule {
                 {
                     continue;
                 }
-                let checked = Self::kind(kind, raw.clone(), rules, depth)?;
+                let checked = Self::kind(kind, raw.clone(), rules, depth, decode)?;
                 // Preserve aliases to the original map. Only allocate a new
                 // map when conversion changes a field's representation.
                 if checked != *raw {
@@ -244,9 +289,9 @@ impl Rule {
 
 // Cold path after a failed check: one pass to the first failing declared
 // field, so the cost stays linear in the input. Names come from declarations.
-pub fn locate(input: Val, ty: &str, rules: &[Rule]) -> (String, String) {
+pub fn locate(input: Val, ty: &str, rules: &[Rule], decode: bool) -> (String, String) {
     let mut keys = vec![];
-    let expected = fault(input, ty, rules, 0, &mut keys).unwrap_or_else(|| name(ty, rules));
+    let expected = fault(input, ty, rules, 0, &mut keys, decode).unwrap_or_else(|| name(ty, rules));
     keys.reverse();
     // An index joins the key before it: `items[1].title`.
     let mut path = String::new();
@@ -282,6 +327,7 @@ fn fault(
     rules: &[Rule],
     depth: usize,
     keys: &mut Vec<String>,
+    decode: bool,
 ) -> Option<String> {
     if ty.ends_with('?') && matches!(input, Val::Null) {
         return None;
@@ -298,7 +344,7 @@ fn fault(
             return Some(name(ty, rules));
         }
         for (at, element) in items.iter().enumerate() {
-            if let Some(found) = fault(element.clone(), item, rules, depth + 1, keys) {
+            if let Some(found) = fault(element.clone(), item, rules, depth + 1, keys, decode) {
                 keys.push(format!("[{at}]"));
                 return Some(found);
             }
@@ -308,9 +354,23 @@ fn fault(
     let Some(rule) = rule_id(ty).map(|id| &rules[id]) else {
         return input.coerce(ty).err().map(|_| ty.to_owned());
     };
-    if rule.fields.is_empty() || depth >= 48 {
+    // A declared list names the first element that fails, like `T[]` above.
+    if rule.base == "list"
+        && depth < 48
+        && let (Val::List(items), Some(item)) = (&input, rule.fields.get("#item"))
+    {
+        for (at, element) in items.iter().enumerate() {
+            if let Some(found) = fault(element.clone(), item, rules, depth + 1, keys, decode) {
+                keys.push(format!("[{at}]"));
+                return Some(found);
+            }
+        }
+        return None;
+    }
+    // A tagged enum's fields are its variants, so it fails as a whole.
+    if rule.fields.is_empty() || rule.base == "tagged" || depth >= 48 {
         return rule
-            .validate(input, rules, depth)
+            .validate(input, rules, depth, decode)
             .err()
             .map(|_| name(ty, rules));
     }
@@ -329,8 +389,9 @@ fn fault(
                 rules,
                 depth + 1,
                 keys,
+                decode,
             ),
-            Some(raw) => fault(raw.clone(), kind, rules, depth + 1, keys),
+            Some(raw) => fault(raw.clone(), kind, rules, depth + 1, keys, decode),
         };
         if found.is_some() {
             keys.push(key.clone());
@@ -338,6 +399,23 @@ fn fault(
         }
     }
     None
+}
+
+/// The `Refine` instruction. A checked variant record is what a variant's
+/// construction produces, so its result carries the constructed mark.
+pub fn refine(
+    rules: &[Rule],
+    k: usize,
+    input: Val,
+    nullable: bool,
+    choice: bool,
+) -> Result<Val, String> {
+    let rule = &rules[k];
+    let checked = rule.check(input, nullable, choice, rules)?;
+    Ok(match checked {
+        Val::Map(items) if rule.fields.contains_key("#tag") => Val::Map(items.with_mark()),
+        other => other,
+    })
 }
 
 /// A bounded full-match regex subset (ASCII pattern, linear time, no

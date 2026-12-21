@@ -14,11 +14,14 @@ struct Object<T> {
     value: T,
     // Rendered size, kept by index assignment. Zero means unknown.
     size: Cell<usize>,
+    // Runtime provenance: set only on a map a tagged enum's construction or
+    // explicit decode produced. Any write clears it, and it is never encoded.
+    mark: Cell<bool>,
 }
 
 impl<T: PartialEq> PartialEq for Object<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.value == other.value
+        self.value == other.value && self.mark.get() == other.mark.get()
     }
 }
 
@@ -31,6 +34,7 @@ impl<T: Clone> Clone for Object<T> {
         Self {
             value: self.value.clone(),
             size: self.size.clone(),
+            mark: self.mark.clone(),
         }
     }
 }
@@ -41,6 +45,7 @@ impl<T, M: Default> Shared<T, M> {
             value: Rc::new(Object {
                 value,
                 size: Cell::new(0),
+                mark: Cell::new(false),
             }),
             metadata: M::default(),
         };
@@ -66,7 +71,21 @@ impl<T: Clone, M> Shared<T, M> {
 
     /// The contents, copied first when another handle also holds them.
     pub fn make_mut(&mut self) -> &mut T {
-        &mut Rc::make_mut(&mut self.value).value
+        let object = Rc::make_mut(&mut self.value);
+        object.mark.set(false);
+        &mut object.value
+    }
+
+    /// This map with the provenance mark set, copied first when shared.
+    pub fn with_mark(mut self) -> Self {
+        if !self.marked() {
+            Rc::make_mut(&mut self.value).mark.set(true);
+        }
+        self
+    }
+
+    pub fn marked(&self) -> bool {
+        self.value.mark.get()
     }
 
     pub fn size(&self) -> &Cell<usize> {
