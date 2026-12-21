@@ -1738,28 +1738,26 @@ fn compile_with_root(
                             .collect::<BTreeMap<_, _>>()
                     );
                     // Inline field rules. A hidden field's values stay unlisted.
-                    let checks: BTreeMap<_, _> = decl
-                        .members
-                        .iter()
-                        .filter(|(_, ty)| !is_hidden(ty))
-                        .filter_map(|(key, _)| {
-                            let field = format!("{name}#{key}");
-                            let &id = cx.type_ids[m].get(field.as_str())?;
-                            let rule = &cx.program.rules[id];
-                            let mut checks = json!({"min":rule.min,"max":rule.max});
-                            if !rule.text.is_empty() || !rule.numbers.is_empty() {
-                                let list = if rule.base == "int" {
-                                    json!(rule.numbers)
-                                } else {
-                                    json!(rule.text)
-                                };
-                                checks[if rule.one_of { "oneOf" } else { "not" }] = list;
-                            }
-                            Some((key, checks))
-                        })
-                        .collect();
-                    if !checks.is_empty() {
-                        descriptor["rules"] = json!(checks);
+                    for (key, ty) in &decl.members {
+                        let field = format!("{name}#{key}");
+                        let Some(&id) = cx.type_ids[m].get(field.as_str()) else {
+                            continue;
+                        };
+                        if is_hidden(ty) {
+                            continue;
+                        }
+                        let rule = &cx.program.rules[id];
+                        descriptor["rules"][key]["min"] = json!(rule.min);
+                        descriptor["rules"][key]["max"] = json!(rule.max);
+                        if !rule.text.is_empty() || !rule.numbers.is_empty() {
+                            let list = if rule.base == "int" {
+                                json!(rule.numbers)
+                            } else {
+                                json!(rule.text)
+                            };
+                            let kind = if rule.one_of { "oneOf" } else { "not" };
+                            descriptor["rules"][key][kind] = list;
+                        }
                     }
                     if !decl.optional.is_empty() {
                         descriptor["optional"] = json!(decl.optional);

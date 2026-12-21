@@ -349,25 +349,25 @@ pub fn boundary(
         Err(code) if code.ends_with("LIMIT") => Err(code),
         Err(code) => {
             let failures = crate::refinement::locate(value, ty, rules, decode);
-            let entry = |f: &crate::refinement::Failure| {
-                [
-                    ("code".into(), Val::Str(f.code.as_str().into())),
-                    ("path".into(), Val::Str(f.path.as_str().into())),
-                    ("expected".into(), Val::Str(f.expected.as_str().into())),
-                ]
+            let record = |f: &crate::refinement::Failure| {
+                let mut map = BTreeMap::new();
+                for (key, value) in [
+                    ("code", &f.code),
+                    ("path", &f.path),
+                    ("expected", &f.expected),
+                ] {
+                    map.insert(key.into(), Val::Str(value.as_str().into()));
+                }
+                map
             };
-            let all = failures
-                .iter()
-                .map(|f| Val::Map(Shared::new(entry(f).into())))
-                .collect();
+            let all = failures.iter().map(|f| Val::Map(Shared::new(record(f))));
             // `code`, `path` and `expected` name the first failing field.
-            let mut error = BTreeMap::from(entry(&failures[0]));
-            error.extend([
-                ("type".into(), Val::Str("Type".into())),
-                ("message".into(), Val::Str("Invalid value type".into())),
-                ("code".into(), Val::Str(code.as_str().into())),
-                ("errors".into(), Val::List(Shared::new(all))),
-            ]);
+            let mut error = record(&failures[0]);
+            let text = |v: &str| Val::Str(v.into());
+            error.insert("type".into(), text("Type"));
+            error.insert("message".into(), text("Invalid value type"));
+            error.insert("code".into(), text(&code));
+            error.insert("errors".into(), Val::List(Shared::new(all.collect())));
             Ok(Err(Val::Map(Shared::new(error))))
         }
     }
