@@ -187,6 +187,55 @@ fn parameters_are_supplied_by_kind_on_both_backends() {
     assert_eq!(output.stdout, format!("{EXPECTED}\n").as_bytes());
 }
 
+// Plan step 06a-codec: a typed body reads nested tagged enums from their
+// wire shape, and a bad one is a 422 like any other field.
+const TAGGED_APP: &str = r##"import './http.kscript' as http
+import './routes.kscript' as routes
+enum Role { admin(id: int), guest }
+interface NewUser { name: string, role: Role }
+fn describe(role: Role): string => match role { Role.admin(i) => "admin" + i->toString(), _ => "guest" }
+fn add(input: NewUser): string => input.name + " " + describe(input.role)
+fn serve(body: map?): string {
+    return routes("/users", "", body, {}) { post("/users", add) }
+}
+fn wire(text: string): any => text->parseJson()
+echo serve({name: "a", role: wire('{"#tag":"admin","id":5}')})
+echo serve({name: "b", role: wire('{"#tag":"guest"}')})
+echo serve({name: "c", role: "admin"})
+echo serve({name: "d", role: wire('{"#tag":"admin","id":"x"}')})
+echo serve({name: "e", role: wire('{"#tag":"root"}')})
+echo serve({name: "f"})"##;
+
+#[test]
+fn a_typed_body_decodes_nested_tagged_enums_on_both_backends() {
+    let expected = "a admin5\nb guest\n422 role\n422 role\n422 role\n422 role";
+    let p = Project::new("tagged");
+    p.put("main.test.kscript", TAGGED_APP);
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], expected);
+    let exe = format!("tagged{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+}
+
 #[test]
 fn unsuppliable_and_old_parameters_are_compile_errors_with_spans() {
     let p = Project::new("invalid");

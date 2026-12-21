@@ -2323,6 +2323,7 @@ impl<'a> Parser<'a> {
             let mut members: Vec<(String, Vec<(String, String)>)> = vec![];
             let mut tagged = false;
             let mut seen = std::collections::HashSet::new();
+            let mut decoded = None;
             let first = self.peek();
             while !matches!(self.text(), "}" | "") {
                 self.tokens[self.at].statement = true;
@@ -2333,6 +2334,9 @@ impl<'a> Parser<'a> {
                 let key = self.name()?;
                 if !seen.insert(key.clone()) {
                     return Err(member.error("Duplicate declaration member"));
+                }
+                if key == "decode" {
+                    decoded = Some((member.start, member.end));
                 }
                 if members.len() >= 256 {
                     return Err(member.error("Too many declaration members"));
@@ -2373,6 +2377,15 @@ impl<'a> Parser<'a> {
             }
             if members.is_empty() {
                 return Err(self.peek().error("Expected at least one member"));
+            }
+            // `Enum.decode(x)` reads wire data as a tagged enum.
+            if let (true, Some((start, end))) = (tagged, decoded) {
+                return Err(diagnostic_at(
+                    "KS_DUPLICATE",
+                    "decode is reserved on a tagged enum",
+                    start,
+                    end,
+                ));
             }
             self.tokens[self.at].block = true;
             self.need("}")?;
