@@ -287,6 +287,10 @@ Known behaviour:
 - An `any` match subject that is not shaped like the first arm's enum is `KS_TYPE`, not a quiet no-match.
 - Model `Parse` binding stays a check, not a decode: a tagged field in a model record is a fatal `KS_TYPE` until plan step 19.
 
+## Declared errors: the payload is checked at the handler
+
+`catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload never appears in a diagnostic. Do not use an error's payload as proof of identity: the `type` is only a name.
+
 ## HTML from `view` declarations
 
 With a [typed view library](language.md#typed-views), `view.Html` is a sealed string. It comes from the library's own functions, or from the compiler joining a fence's literal markup with escaped slots. No source can spell that compiler step, and slot expressions have no extra privilege: a raw `string` is always escaped, and returning one as `Html` is `KS_SEALED`.

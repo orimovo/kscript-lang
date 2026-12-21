@@ -152,6 +152,8 @@ Declare checked payloads on existing named exceptions. Preserve message, cause, 
 
 Extend `src/compiler/exceptions.rs` and `src/vm.rs`. Keep legacy throws valid. Pilot a declaration for `CacheError` in `libraries/kscript-cache/src/index.kscript` without breaking existing catches.
 
+Built (step 06c, 21 December): `error Name { field: Type }` lowers to a record (`type`, `message`, optional `cause`, the fields) flagged `error`, so the rule, opcodes and images are unchanged. `throw Name "m" { f: v }` and `throw Name(message: "m", f: v)` compile the map against that record (missing, undeclared and mistyped fields fail at the throw), and a single-name `catch Name as e` or `expr catch Name =>` checks the failure against it at handler entry before typing the binding; `alias.Name` works in both. A forged map is fatal there, so a payload never trusts a claimed `type`; a tagged enum field needs a constructed or decoded variant. Not built: the `CacheError` pilot, `@throws` for declared errors, optional payload fields and a distinct identity for same-named errors from different modules. Accept tests: `tests/typed_errors.rs`.
+
 **Accept** in `tests/methods.rs` and `tests/boundary.rs` when invalid payloads fail, a handler can read the refined ID, unrelated errors propagate and cleanup runs once even on rethrow.
 
 ## 9. Tagged unions and exhaustive match
