@@ -154,6 +154,12 @@ fn an_imported_tagged_enum_keeps_its_declaring_module() {
 }
 
 #[test]
+fn map_keys_starting_with_hash_stay_valid_except_the_reserved_tag() {
+    let source = "let m = {\"#\": 1, \"#x\": 2}\necho m[\"#\"] + m[\"#x\"]\n";
+    Project::new(source).parity("3");
+}
+
+#[test]
 fn malformed_variants_fail_at_their_source_bytes() {
     for (body, code, bad) in [
         ("let x = Lookup.found(issue: 3)", "KS_TYPE", "3"),
