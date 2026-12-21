@@ -166,7 +166,7 @@ impl<'a> Registry<'a> {
             let mut blocks = false;
             for (index, stmt) in entry.stmts.iter().enumerate() {
                 match &stmt.kind {
-                    S::Import { .. } | S::Type(_) | S::Constant { .. } => continue,
+                    S::Import { .. } | S::Type(_) | S::AddOn(_) | S::Constant { .. } => continue,
                     S::Fn(f) if f.builder.is_none() => continue,
                     S::Expr(_) | S::Fn(_) => {
                         let (alias, name) = match &stmt.kind {
