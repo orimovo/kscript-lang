@@ -101,6 +101,9 @@ pub struct Refinement {
     /// `requires name: T` members: receiver fields a composing type must
     /// have. They add no storage. `(name, type, start, end)`.
     pub requires: Vec<(String, String, usize, usize)>,
+    /// Type parameters of a generic record, as in `struct Page<T>`. Members
+    /// spell them as plain words. An instance substitutes each one.
+    pub params: Vec<String>,
     /// Bodyless method signatures of a behaviour contract. The record has no
     /// fields, constructor or storage of its own.
     pub contract: Vec<ContractMethod>,
@@ -140,6 +143,9 @@ pub struct Generic {
     pub bounds: Vec<Option<String>>,
     pub params: Vec<String>,
     pub result: Option<String>,
+    /// The function is a generic record's constructor. Every variable must
+    /// be fixed by the slot or the arguments.
+    pub record: bool,
 }
 
 /// Replace whole type-variable words in a type spelling.
@@ -1422,7 +1428,8 @@ impl<'a> Parser<'a> {
         matches!(self.ahead(at), "class" | "type" | "interface" | "struct")
             && (at == 0 || matches!(self.ahead(at), "interface" | "struct"))
             && (self.ahead(at + 2) == "{"
-                || matches!(self.ahead(at), "interface" | "struct") && self.ahead(at + 2) == "with")
+                || matches!(self.ahead(at), "interface" | "struct")
+                    && matches!(self.ahead(at + 2), "with" | "<"))
             && self.tokens.get(self.at + at + 1).is_some_and(|name| {
                 name.word() && !name.newline && !matches!(name.text, "in" | "and" | "or")
             })
@@ -1442,7 +1449,41 @@ impl<'a> Parser<'a> {
         let start = keyword.start;
         let keyword_site = (keyword.text.to_owned(), keyword.start, keyword.end);
         let name = self.type_name()?;
+        let mut type_params: Vec<String> = vec![];
+        if self.text() == "<" && self.glued() {
+            self.join();
+            loop {
+                let at = self.peek();
+                let var = self.type_name()?;
+                if type_params.contains(&var) || type_params.len() >= 8 {
+                    return Err(at.error("Duplicate or too many type parameters"));
+                }
+                type_params.push(var);
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.tokens[self.at].left = true;
+            self.need(">")?;
+        }
+        let self_type = if type_params.is_empty() {
+            name.clone()
+        } else {
+            format!("{name}<{}>", type_params.join(", "))
+        };
+        let erased_self = if type_params.is_empty() {
+            name.clone()
+        } else {
+            format!("{name}<{}>", vec!["any"; type_params.len()].join(", "))
+        };
+        let erase: Vec<(String, String)> = type_params
+            .iter()
+            .map(|v| (v.clone(), "any".to_owned()))
+            .collect();
         let with = self.with_list()?;
+        if !type_params.is_empty() && !with.is_empty() {
+            return Err(keyword.error("A generic struct cannot compose other records yet"));
+        }
         self.tokens[self.at].block = true;
         self.need("{")?;
         let mut fields = vec![];
@@ -1522,14 +1563,51 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 method.name = format!("#{name}.{}", method.name);
-                if let Some(g) = method.generic.as_mut() {
-                    g.params.insert(0, name.clone());
+                if type_params.is_empty() {
+                    if let Some(g) = method.generic.as_mut() {
+                        g.params.insert(0, name.clone());
+                    }
+                } else {
+                    // A method of a generic struct is a generic function over
+                    // the struct's variables. Its body compiles once with each
+                    // one erased, and a call substitutes the receiver's.
+                    let own = method.generic.take();
+                    let written: Vec<String> = match &own {
+                        Some(g) => g.params.clone(),
+                        None => method.params.iter().map(|p| p.ty.clone()).collect(),
+                    };
+                    let written_result = match &own {
+                        Some(g) => g.result.clone(),
+                        None => method.result.clone(),
+                    };
+                    let mut vars = type_params.clone();
+                    let mut bounds = vec![None; vars.len()];
+                    if let Some(g) = &own {
+                        if vars.iter().any(|v| g.vars.contains(v)) {
+                            return Err(token.error("A method type parameter repeats the struct's"));
+                        }
+                        vars.extend(g.vars.clone());
+                        bounds.extend(g.bounds.clone());
+                    }
+                    for p in &mut method.params {
+                        p.ty = substitute(&p.ty, &erase);
+                    }
+                    method.result = method.result.take().map(|r| substitute(&r, &erase));
+                    let mut params = vec![self_type.clone()];
+                    params.extend(written);
+                    method.generic = Some(Box::new(Generic {
+                        vars,
+                        bounds,
+                        params,
+                        result: written_result,
+                        record: false,
+                    }));
                 }
                 method.params.insert(
                     0,
                     Param {
                         name: "this".into(),
-                        ty: name.clone(),
+                        ty: erased_self.clone(),
                         optional: false,
                         default: None,
                         group: None,
@@ -1590,6 +1668,9 @@ impl<'a> Parser<'a> {
             && contract.is_empty()
         {
             return Err(self.peek().error("Expected at least one member"));
+        }
+        if !contract.is_empty() && !type_params.is_empty() {
+            return Err(keyword.error("A contract takes no type parameters yet"));
         }
         if !contract.is_empty() {
             // A behaviour contract is only method signatures: it stores
@@ -1672,6 +1753,7 @@ impl<'a> Parser<'a> {
                 fold: 0,
                 with,
                 requires: requires.clone(),
+                params: type_params.clone(),
                 contract: contract.clone(),
                 pattern: None,
                 choices: vec![],
@@ -1702,18 +1784,31 @@ impl<'a> Parser<'a> {
                     kind: E::Map(values, vec![]),
                 })),
             }];
+            let generic = (!type_params.is_empty()).then(|| {
+                let written: Vec<String> = params.iter().map(|p| p.ty.clone()).collect();
+                for p in &mut params {
+                    p.ty = substitute(&p.ty, &erase);
+                }
+                Box::new(Generic {
+                    vars: type_params.clone(),
+                    bounds: vec![None; type_params.len()],
+                    params: written,
+                    result: Some(self_type.clone()),
+                    record: true,
+                })
+            });
             output.push(Stmt {
                 start,
                 end,
                 kind: S::Fn(Function {
                     builder: None,
-                    generic: None,
+                    generic,
                     name: name.clone(),
                     export: public,
                     params,
                     // A composed type's constructor takes its result type
                     // from the compiler, which adds the composed fields.
-                    result: plain.then_some(name),
+                    result: plain.then_some(erased_self.clone()),
                     body,
                 }),
             });
@@ -2260,6 +2355,7 @@ impl<'a> Parser<'a> {
                 fold: 0,
                 with: vec![],
                 requires: vec![],
+                params: vec![],
                 contract: vec![],
                 pattern: None,
                 choices: vec![],
@@ -2371,6 +2467,7 @@ impl<'a> Parser<'a> {
             fold,
             with: vec![],
             requires: vec![],
+            params: vec![],
             contract: vec![],
             pattern,
             choices: choices.unwrap_or_default(),
@@ -2435,7 +2532,6 @@ impl<'a> Parser<'a> {
                 let item = item?;
                 if item.contains('|')
                     || item.contains('?')
-                    || item.contains('<')
                     || item.starts_with("hidden ")
                     || item.starts_with("fn(")
                 {
@@ -2445,6 +2541,52 @@ impl<'a> Parser<'a> {
                 self.need(">")?;
                 ty.truncate(from);
                 ty += &format!("{item}[]");
+            } else if self.text() == "<"
+                && self.glued()
+                && ty[from..]
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|word| word.starts_with(char::is_uppercase))
+            {
+                // `Page<Issue>`: a generic record's instance. Arguments are
+                // plain types, so no comparison can appear here.
+                self.join();
+                self.enter()?;
+                let mut args: Vec<String> = vec![];
+                loop {
+                    let at = self.peek();
+                    let arg = self.ty();
+                    let arg = match arg {
+                        Ok(arg) => arg,
+                        Err(error) => {
+                            self.depth -= 1;
+                            return Err(error);
+                        }
+                    };
+                    let last = self.tokens[self.at - 1].end;
+                    if arg.contains('|')
+                        || arg.ends_with('?')
+                        || arg.starts_with("hidden ")
+                        || arg.starts_with("fn(")
+                        || args.len() >= 8
+                    {
+                        self.depth -= 1;
+                        return Err(diagnostic_at(
+                            "KS_TYPE",
+                            "A type argument is one plain type, at most 8 of them",
+                            at.start,
+                            last,
+                        ));
+                    }
+                    args.push(arg);
+                    if !self.take(",") {
+                        break;
+                    }
+                }
+                self.depth -= 1;
+                self.tokens[self.at].left = true;
+                self.need(">")?;
+                ty += &format!("<{}>", args.join(", "));
             }
             let brackets = self.peek();
             let mut depth = 0;
@@ -2516,6 +2658,12 @@ impl<'a> Parser<'a> {
         }
         self.depth -= 1;
         Ok(ty)
+    }
+    /// The next token touches the one before it, as in `Page<`.
+    fn glued(&self) -> bool {
+        self.at > 0
+            && !self.peek().newline
+            && self.tokens[self.at - 1].end == self.tokens[self.at].start
     }
     fn word_follows(&self) -> bool {
         self.tokens
@@ -2935,6 +3083,7 @@ impl<'a> Parser<'a> {
                 bounds: vars.iter().map(|(_, b)| b.clone()).collect(),
                 params: params.iter().map(|p: &Param| p.ty.clone()).collect(),
                 result: result.clone(),
+                record: false,
             };
             for p in &mut params {
                 p.ty = substitute(&p.ty, &erased);
@@ -3596,6 +3745,26 @@ impl<'a> Parser<'a> {
                 "&&" => self.retired(self.peek(), "and")?,
                 "||" => self.retired(self.peek(), "or")?,
                 _ => {}
+            }
+            if matches!(op, "<" | ">" | "<=" | ">=")
+                && let E::Binary(first, was, _) = &node.kind
+                && matches!(was.as_str(), "<" | ">" | "<=" | ">=")
+                && first.start == node.start
+            {
+                // A comparison is a `bool`, which no ordering accepts, so a
+                // chain never worked. Refusing it keeps `Page<Issue>(..)`
+                // from reading as one.
+                let mut head = first;
+                while let E::Binary(inner, ..) = &head.kind {
+                    head = inner;
+                }
+                let message = if matches!(&head.kind, E::Name(n) if n.starts_with(char::is_uppercase))
+                {
+                    "Type arguments are written in type positions, as in let page: Page<Issue> = Page(items: issues)"
+                } else {
+                    "Comparisons do not chain. Parenthesise one of them"
+                };
+                return Err(self.peek().error(message));
             }
             let left = Box::new(node);
             let kind = match op {
@@ -4284,6 +4453,7 @@ mod tests {
                 fold: 0,
                 with: vec![],
                 requires: vec![],
+                params: vec![],
                 contract: vec![],
                 pattern: None,
                 choices: vec![],

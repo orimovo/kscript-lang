@@ -19,6 +19,7 @@ mod contracts;
 pub(crate) use builders::compile_builder;
 mod exceptions;
 mod index;
+mod instances;
 mod iteration;
 mod literals;
 mod markup;
@@ -324,6 +325,15 @@ struct Context<'a> {
     signatures: HashMap<(usize, String), usize>,
     /// Each signature rule by its kinds, so equal ones share an ID.
     signature_ids: HashMap<BTreeMap<String, String>, usize>,
+    /// Generic record instances by declaration and resolved argument kinds.
+    instances: HashMap<(usize, Vec<String>), usize>,
+    /// Each instance's declaration and arguments, for matching and spelling.
+    instance_of: HashMap<usize, (usize, Vec<String>)>,
+    instance_count: HashMap<usize, usize>,
+    instance_sites: HashMap<usize, Span>,
+    /// Instances whose rules wait for the signature rules' IDs.
+    pending: Vec<usize>,
+    constructing: bool,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -421,6 +431,7 @@ static SIGNATURE: Refinement = Refinement {
     spans: Vec::new(),
     hidden: false,
     requires: Vec::new(),
+    params: Vec::new(),
     contract: Vec::new(),
 };
 
@@ -542,7 +553,9 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
 // Qualified names follow one direct import. Only exported declarations
 // cross that boundary. The editor can use the same lookup on a partial AST.
 fn type_owner<'a>(graph: &[Module], owner: usize, kind: &'a str) -> Option<(usize, &'a str)> {
+    // `Page<Issue>` names the declaration `Page` for the editor's lookups.
     let name = kind.trim_end_matches('?');
+    let name = name.split_once('<').map_or(name, |(head, _)| head);
     let module = &graph[owner];
     let split = name.split_once('.');
     if let Some((alias, rest)) = split
@@ -594,6 +607,12 @@ impl<'a> Context<'a> {
             strings: HashMap::new(),
             signatures: HashMap::new(),
             signature_ids: HashMap::new(),
+            instances: HashMap::new(),
+            instance_of: HashMap::new(),
+            instance_count: HashMap::new(),
+            instance_sites: HashMap::new(),
+            pending: vec![],
+            constructing: true,
             deferred: vec![],
             closures: vec![],
         };
@@ -641,12 +660,28 @@ impl<'a> Context<'a> {
                 rules.push((owner, decl, at, index));
             }
         }
+        // Written instances take the IDs after the declarations, ahead of
+        // the signature rules that may name them.
+        for (owner, module) in modules.iter().enumerate().skip(first) {
+            let mut written = vec![];
+            instances::written_instances(&module.stmts, &mut written);
+            for (spelled, at) in written {
+                cx.intern_spelled(owner, spelled, at)
+                    .map_err(|e| in_module(module, e))?;
+            }
+        }
         let signatures = cx.intern_signatures(first)?;
         for (owner, decl, at, index) in rules {
-            let rule = make_rule(&cx, owner, decl, at)
-                .map_err(|e| in_declaration(&modules[owner], index, e))?;
+            let id = cx.program.rules.len();
+            let rule = if decl.params.is_empty() {
+                make_rule(&cx, owner, decl, at)
+            } else {
+                cx.erased_rule(id, at)
+            }
+            .map_err(|e| in_declaration(&modules[owner], index, e))?;
             cx.program.rules.push(rule);
         }
+        cx.finish_instances()?;
         for rule in signatures {
             cx.declarations.push(&SIGNATURE);
             cx.program.rules.push(rule);
@@ -912,6 +947,9 @@ impl<'a> Context<'a> {
         Ok(())
     }
     fn lookup(&self, owner: usize, t: &str) -> Option<usize> {
+        if let Some((head, args)) = instances::split_instance(t.trim_end_matches('?')) {
+            return self.instance_lookup(owner, head, &args);
+        }
         let (module, name) = type_owner(self.modules, owner, t)?;
         let id = *self.type_ids[module].get(name)?;
         (owner == module || self.declarations[id].export).then_some(id)
@@ -922,6 +960,7 @@ impl<'a> Context<'a> {
     }
     // The module that declares type `id`.
     fn owner_of(&self, id: usize) -> usize {
+        let id = self.base_of(id);
         let name = self.declarations[id].name.as_str();
         (0..self.type_ids.len())
             .find(|&m| self.type_ids[m].get(name) == Some(&id))
@@ -1020,6 +1059,16 @@ impl<'a> Context<'a> {
     }
     fn checked_type(&self, owner: usize, t: &str, at: Span) -> Result<String> {
         let resolved = self.resolve(owner, t);
+        if !t.contains('<')
+            && let Some(id) = rule_id(&resolved)
+            && self.generic_declaration(id)
+        {
+            return Err(err(
+                "KS_TYPE",
+                at,
+                "A generic type needs its type arguments, as in Page<Issue>",
+            ));
+        }
         let plain = resolved.strip_prefix("hidden ").unwrap_or(&resolved);
         if !known(plain) && rule_id(plain).is_none() && item_rule(plain).is_none() {
             return Err(err("KS_TYPE", at, &unknown_type(t)));
@@ -1577,6 +1626,9 @@ fn compile_with_root(
                     if !decl.optional.is_empty() {
                         descriptor["optional"] = json!(decl.optional);
                     }
+                    if !decl.params.is_empty() {
+                        descriptor["parameters"] = json!(decl.params);
+                    }
                 }
                 _ => {
                     descriptor["kind"] = json!("type");
@@ -1681,6 +1733,26 @@ fn compile_with_root(
     }
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources)?;
+    // Instances may be interned while function bodies compile.
+    types.resize(cx.program.rules.len(), Value::Null);
+    for (&id, (gid, args)) in &cx.instance_of {
+        let rule = &cx.program.rules[id];
+        types[id] = json!({
+            "id": id,
+            "module": cx.owner_of(*gid),
+            "name": rule.name,
+            "exported": cx.declarations[*gid].export,
+            "base": rule.base,
+            "kind": "interface",
+            "generic": cx.declarations[*gid].name,
+            "arguments": args.iter().map(|a| cx.written_kind(a)).collect::<Vec<_>>(),
+            "fields": rule
+                .fields
+                .iter()
+                .map(|(k, v)| (k.clone(), cx.written_kind(v)))
+                .collect::<BTreeMap<_, _>>(),
+        });
+    }
     // Deferred bodies follow all named functions, so earlier references
     // to a function retain their signature table index.
     for deferred in cx.deferred {
@@ -1745,6 +1817,9 @@ struct Compiler<'a, 'b> {
     handler: Option<Box<scoped::Handler>>,
     at: Span,
     spans: Vec<Span>,
+    /// The slot kind a plain call is compiled for, read once by its binding
+    /// so a generic record constructor can take its instance from it.
+    wanted: Option<String>,
 }
 
 impl<'a, 'b> Compiler<'a, 'b> {
@@ -1780,6 +1855,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             handler: None,
             at: (0, 0),
             spans: vec![],
+            wanted: None,
             function,
             copied: false,
         }
@@ -2062,6 +2138,28 @@ impl Compiler<'_, '_> {
         // A null literal keeps the clearer literal diagnostic.
         if actual != "null" && !accepts_null(expected) {
             present(actual, where_)?;
+        }
+        // Instances are invariant. The erased form `Page<any>` takes any
+        // instance, and an erased value is checked against the instance.
+        if let Some((declared, wanted)) = self.cx.instance_view(expected)
+            && let Some((made, given)) = self.cx.instance_view(actual)
+            && declared == made
+            && wanted != given
+        {
+            if wanted.iter().all(|a| a == "any") {
+                return Ok(());
+            }
+            if !given.iter().all(|a| a == "any") {
+                return Err(err(
+                    "KS_TYPE",
+                    where_,
+                    &format!(
+                        "{} is not {}. Type arguments must match exactly",
+                        self.cx.written_kind(actual),
+                        self.cx.written_kind(expected)
+                    ),
+                ));
+            }
         }
         if let Some(id) = rule_id(expected)
             && self.cx.program.rules[id].base == closures::FUNCTION
@@ -2740,6 +2838,19 @@ impl Compiler<'_, '_> {
             self.map(items, Some(id))?;
             self.at = saved;
             return Ok(format!("#{id}"));
+        }
+        // A plain call may be a generic record constructor, whose type
+        // arguments the slot can fix.
+        if matches!(&e.kind, E::Call(callee, _) if match &callee.kind {
+            E::Name(_) => true,
+            E::Property(alias, _, false, _) => matches!(alias.kind, E::Name(_)),
+            _ => false,
+        }) && self.cx.instance_view(expected).is_some()
+        {
+            self.wanted = Some(expected.trim_end_matches('?').to_owned());
+            let kind = self.expr(e);
+            self.wanted = None;
+            return kind;
         }
         self.expr(e)
     }
@@ -3611,8 +3722,16 @@ impl Compiler<'_, '_> {
     ) -> Result<String> {
         let f = self.cx.functions[id - 1].1;
         let model = self.receiver_model.take();
+        let wanted = self.wanted.take();
         let generic = f.generic.as_deref();
         let mut inferred: Vec<(String, String)> = vec![];
+        if let (Some(g), Some(slot)) = (generic, &wanted)
+            && let Some(result) = &g.result
+            && result.contains('<')
+        {
+            // The slot fixes what it can. A mismatch shows at the arguments.
+            self.cx.unify(owner, result, slot, &g.vars, &mut inferred);
+        }
         let mut layout = vec![];
         let mut seen = HashSet::new();
         // `match: Self` collects the named arguments that are model fields.
@@ -3630,7 +3749,7 @@ impl Compiler<'_, '_> {
                 && !g
                     .params
                     .first()
-                    .is_none_or(|p| unify(p, actual, &g.vars, &mut inferred))
+                    .is_none_or(|p| self.cx.unify(owner, p, actual, &g.vars, &mut inferred))
             {
                 return Err(err("KS_TYPE", self.at, "Conflicting type argument"));
             }
@@ -3765,6 +3884,27 @@ impl Compiler<'_, '_> {
                     self.hold_contracts(owner, g, &mut inferred);
                     if let Some(callback) = self.specialise_callback(owner, g, written, &inferred) {
                         expected = callback;
+                    } else if (g.record || written.contains('<'))
+                        && !inferred.is_empty()
+                        && g.vars.iter().any(|v| {
+                            written
+                                .split(|c: char| !c.is_alphanumeric())
+                                .any(|w| w == v)
+                        })
+                    {
+                        // `page: Page<T>` with `T` fixed so far: the argument's
+                        // own slot is the instance, so a nested constructor
+                        // takes its arguments from it.
+                        let mut map = inferred.clone();
+                        for v in &g.vars {
+                            if !map.iter().any(|(n, _)| n == v) {
+                                map.push((v.clone(), "any".to_owned()));
+                            }
+                        }
+                        let filled = crate::syntax::substitute(written, &map);
+                        let at = self.at;
+                        self.cx.intern_all(owner, &filled, at)?;
+                        expected = self.bound_type(owner, model, &filled)?;
                     }
                 }
                 if (p.optional && p.default.is_none() || p.group.is_some())
@@ -3784,10 +3924,12 @@ impl Compiler<'_, '_> {
                     None => self.expr_for(&arg.value, &expected)?,
                 };
                 if let Some(g) = generic
-                    && !g
-                        .params
-                        .get(i)
-                        .is_none_or(|p| unify(p, &actual, &g.vars, &mut inferred))
+                    && !g.params.get(i).is_none_or(|p| {
+                        // An empty list or a null says nothing about T.
+                        (g.record && matches!(&arg.value.kind, E::List(items) if items.is_empty())
+                            || matches!(arg.value.kind, E::Null))
+                            || self.cx.unify(owner, p, &actual, &g.vars, &mut inferred)
+                    })
                 {
                     return Err(err("KS_TYPE", range, "Conflicting type argument"));
                 }
@@ -3835,11 +3977,20 @@ impl Compiler<'_, '_> {
             let mut map = inferred;
             for v in &g.vars {
                 if !map.iter().any(|(n, _)| n == v) {
+                    if g.record {
+                        return Err(err(
+                            "KS_TYPE",
+                            self.at,
+                            "Nothing fixes this record's type arguments. Annotate the slot, as in let page: Page<Issue> = Page(items: [])",
+                        ));
+                    }
                     map.push((v.clone(), "any".to_owned()));
                 }
             }
             let erased = f.result.as_deref().unwrap_or("any");
             let result = crate::syntax::substitute(g.result.as_deref().unwrap_or("any"), &map);
+            let at = self.at;
+            self.cx.intern_all(owner, &result, at)?;
             let result = self.bound_type(owner, model, &result)?;
             // The body only proved the erased result. Check the value against
             // what the caller will trust.
@@ -3871,30 +4022,6 @@ impl Compiler<'_, '_> {
             self.self_checks.push(self.body.ops.len() - 1);
         }
         Ok(())
-    }
-}
-// Match a generic parameter spelling against an argument's type, binding the
-// type variables it names. False when a variable would need two types.
-fn unify(pattern: &str, actual: &str, vars: &[String], out: &mut Vec<(String, String)>) -> bool {
-    let (mut p, mut a) = (pattern, actual);
-    loop {
-        if let Some(rest) = p.strip_suffix('?') {
-            (p, a) = (rest, a.strip_suffix('?').unwrap_or(a));
-        } else if let (Some(rest), Some(item)) = (p.strip_suffix("[]"), a.strip_suffix("[]")) {
-            (p, a) = (rest, item);
-        } else {
-            break;
-        }
-    }
-    if a == "null" || !vars.iter().any(|v| v == p) {
-        return true;
-    }
-    match out.iter().find(|(v, _)| v == p) {
-        Some((_, old)) => old == a || old == "any" || a == "any",
-        None => {
-            out.push((p.into(), a.into()));
-            true
-        }
     }
 }
 fn returns(stmts: &[Stmt]) -> bool {

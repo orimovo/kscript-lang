@@ -744,6 +744,7 @@ impl Compiler<'_, '_> {
             handler: None,
             at: self.at,
             spans: vec![],
+            wanted: None,
         };
         child.declare("self", c.state.clone(), false)?;
         let mut checked = vec![];
