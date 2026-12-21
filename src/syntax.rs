@@ -1221,6 +1221,13 @@ fn opens_slot(text: &str) -> bool {
         .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
 }
 
+fn record_limit(token: &Token<'_>, members: usize, name: &str) -> Result<()> {
+    if members > 256 || name.len() > 128 {
+        return Err(token.error("Record exceeds member or name limit"));
+    }
+    Ok(())
+}
+
 struct Parser<'a> {
     source: &'a str,
     tokens: Vec<Token<'a>>,
@@ -1834,6 +1841,7 @@ impl<'a> Parser<'a> {
                             kind: E::Name(field),
                         },
                     ));
+                    record_limit(&token, fields.len() + methods.len(), &name)?;
                     self.member_end()?;
                     continue;
                 }
@@ -1898,9 +1906,7 @@ impl<'a> Parser<'a> {
                     },
                 ));
             }
-            if fields.len() + methods.len() > 256 || name.len() > 128 {
-                return Err(token.error("Record exceeds member or name limit"));
-            }
+            record_limit(&token, fields.len() + methods.len(), &name)?;
             self.member_end()?;
         }
         if fields.is_empty()

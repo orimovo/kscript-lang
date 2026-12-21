@@ -230,6 +230,22 @@ fn a_private_mark_follows_the_field() {
 }
 
 #[test]
+fn deriving_through_a_composed_struct_keeps_the_mark() {
+    Project::new(
+        "struct A { p?: private string }\nstruct C with [A] {}\nstruct D { p? from C }\n\
+         let d = D(p: \"x\")\necho d->toJson()",
+    )
+    .parity("{}");
+}
+
+#[test]
+fn derived_fields_count_towards_the_record_limits() {
+    let fields: String = (0..300).map(|i| format!("f{i} from A.x\n")).collect();
+    let project = Project::new(&format!("struct A {{ x: int }}\nstruct B {{\n{fields}}}"));
+    assert_eq!(project.invoke("check", &[], 3)["code"], "KS_SYNTAX");
+}
+
+#[test]
 fn a_private_field_is_derived_only_in_its_own_file() {
     for field in ["balance", "secret?"] {
         rejects(

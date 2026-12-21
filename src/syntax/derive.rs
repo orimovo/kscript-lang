@@ -77,11 +77,31 @@ pub(super) fn finish(stmts: &mut [Stmt]) {
                 let Some(from) = records.get(name) else {
                     break;
                 };
-                if let Some((_, set)) = from.private.iter().find(|(n, _)| n == field) {
+                // The source and what it composes here, nearest first.
+                let mut parts = vec![*from];
+                let mut next = 0;
+                while let Some(&part) = parts.get(next) {
+                    next += 1;
+                    for name in &part.with {
+                        if let Some(&composed) = records.get(name.as_str())
+                            && parts.len() <= 32
+                            && !parts.iter().any(|p| p.name == composed.name)
+                        {
+                            parts.push(composed);
+                        }
+                    }
+                }
+                let mark = parts
+                    .iter()
+                    .find_map(|p| p.private.iter().find(|(n, _)| n == field));
+                if let Some((_, set)) = mark {
                     found.push((key.clone(), *set));
                     break;
                 }
-                let Some((_, next)) = from.members.iter().find(|(n, _)| n == field) else {
+                let member = parts
+                    .iter()
+                    .find_map(|p| p.members.iter().find(|(n, _)| n == field));
+                let Some((_, next)) = member else {
                     break;
                 };
                 ty = next;
