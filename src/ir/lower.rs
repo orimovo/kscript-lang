@@ -385,6 +385,9 @@ pub fn raise(module: &Module) -> (Program, Vec<Vec<usize>>) {
         program.bodies.push(Body {
             slots: f.slots as usize,
             ops,
+            // A block's result is a record, which lowering refuses.
+            #[cfg(feature = "parallel-exec")]
+            joins: Vec::new(),
         });
         origins.push(origin);
     }
