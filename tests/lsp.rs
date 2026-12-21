@@ -2316,7 +2316,7 @@ echo plain";
             return;
         };
         let main = "file:///folder/app.kscript";
-        let source = "import './component.kscript' as component\ncomponent Counter {\n    count: int = 0\n    fn add(by: int) => {count: count + by}\n    fn reset() => {count: 0}\n    ```html\n    <p>{count}</p><button on={add}>+</button>\n    ```\n}\n";
+        let source = "import './component.kscript' as component\ncomponent Counter {\n    count: int = 0\n    action add(by: int) => {count: count + by}\n    fn reset() => {count: 0}\n    ```html\n    <p>{count}</p><button on={add}>+</button>\n    ```\n}\n";
         c.open(main, source);
         let hover = |c: &mut Client, col| {
             c.request("textDocument/hover", point(main, 6, col))["contents"]["value"]
@@ -2347,7 +2347,8 @@ echo plain";
             "textDocument/completion",
             point(main, 6, column(&edited, 6, "on={}", 4)),
         );
-        assert_eq!(labels(&actions), ["add", "reset"], "{actions}");
+        // `reset` is a helper, which no page can call.
+        assert_eq!(labels(&actions), ["add"], "{actions}");
         let slots = c.request(
             "textDocument/completion",
             point(main, 6, column(&edited, 6, "{}</p>", 1)),
