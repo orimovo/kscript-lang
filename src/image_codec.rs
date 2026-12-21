@@ -14,6 +14,7 @@ pub fn checks(terms: &[String]) -> bool {
             term.as_bytes().first(),
             Some(b'.' | b'#' | b'%' | b'\'' | b'+' | b'-' | b'0')
                 | Some(b'!' | b'=' | b'<' | b'>' | b'&' | b'|' | b';')
+                | Some(b'?' | b',' | b'*')
         )
     }) && terms.last().is_none_or(|term| term == ";")
 }
@@ -50,7 +51,16 @@ mod tests {
         let terms = |list: &[&str]| list.iter().map(|t| t.to_string()).collect::<Vec<_>>();
         assert!(super::checks(&terms(&[])));
         assert!(super::checks(&terms(&[".a", "#1", ">", ";"])));
-        for bad in [&["", ";"][..], &["\u{e9}", ";"], &["x", ";"], &[".a"]] {
+        assert!(super::checks(&terms(&[
+            ".a", "#1", "==", "?", "+", "*b", ",", "-", ";"
+        ])));
+        for bad in [
+            &["", ";"][..],
+            &["\u{e9}", ";"],
+            &["x", ";"],
+            &[".a"],
+            &["+", ","],
+        ] {
             assert!(!super::checks(&terms(bad)), "{bad:?}");
         }
     }

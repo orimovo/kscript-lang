@@ -4,6 +4,9 @@ use std::{fs::File, io::Read, path::Path};
 
 #[path = "syntax/derive.rs"]
 mod derive;
+#[path = "syntax/rules.rs"]
+pub(crate) mod rules;
+pub use rules::StructRule;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {
@@ -148,9 +151,8 @@ pub struct Refinement {
     /// `json Name for Type { field: "key" }`: the type, then each renamed
     /// field, its wire key and the entry's span.
     pub mapping: Option<Box<JsonMapping>>,
-    /// `rule <expression>` lines of a struct, checked after its fields.
-    /// Each with its source text, which `describe` shows.
-    pub rules: Vec<(Expr, String)>,
+    /// `rule` lines of a struct, checked after its fields.
+    pub rules: Vec<StructRule>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -329,8 +331,13 @@ impl Expr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum E {
-    // The optional `_` arm keeps the byte where its `_` starts.
-    Match(Box<Expr>, Vec<(Expr, Expr)>, Option<(usize, Box<Expr>)>),
+    /// The subject, the arms and the catch-all (`any`, or the older `_`) with
+    /// the span of its word.
+    Match(
+        Box<Expr>,
+        Vec<(Expr, Expr)>,
+        Option<((usize, usize), Box<Expr>)>,
+    ),
     Throw(Option<Box<Expr>>),
     Catch(Box<Expr>, Option<String>, Box<Expr>),
     Null,
@@ -1611,7 +1618,7 @@ impl<'a> Parser<'a> {
                 || matches!(self.ahead(at), "interface" | "struct")
                     && matches!(self.ahead(at + 2), "with" | "<"))
             && self.tokens.get(self.at + at + 1).is_some_and(|name| {
-                name.word() && !name.newline && !matches!(name.text, "in" | "and" | "or")
+                name.word() && !name.newline && !matches!(name.text, "in" | "not" | "and" | "or")
             })
     }
     // Lower a record to a declaration, a typed constructor and private
@@ -1689,7 +1696,7 @@ impl<'a> Parser<'a> {
         let mut defaults = false;
         let mut private: Vec<(String, bool)> = vec![];
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
-        let mut rules: Vec<(Expr, String)> = vec![];
+        let mut rules: Vec<StructRule> = vec![];
         let mut contract: Vec<ContractMethod> = vec![];
         // The rule of each `field: T with { .. }`, declared as `Name#field`.
         let mut inline: Vec<Stmt> = vec![];
@@ -1746,9 +1753,7 @@ impl<'a> Parser<'a> {
                 if rules.len() >= 32 {
                     return Err(token.error("A struct declares at most 32 rules"));
                 }
-                let from = self.peek().start;
-                let rule = self.expr(0)?;
-                rules.push((rule, self.source[from..self.end()].to_owned()));
+                rules.push(rules::rule(self)?);
             } else if self.text() == "fn" {
                 self.bodyless_ok = keyword_site.0 == "interface";
                 self.bodyless = false;
@@ -2535,7 +2540,9 @@ impl<'a> Parser<'a> {
             "error"
                 if self.ahead(2) == "{"
                     && self.tokens.get(self.at + 1).is_some_and(|next| {
-                        next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
+                        next.word()
+                            && !next.newline
+                            && !matches!(next.text, "in" | "not" | "and" | "or")
                     }) =>
             {
                 if !top {
@@ -2572,7 +2579,9 @@ impl<'a> Parser<'a> {
             "sealed"
                 if self.ahead(1) == "type"
                     && self.tokens.get(self.at + 2).is_some_and(|next| {
-                        next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
+                        next.word()
+                            && !next.newline
+                            && !matches!(next.text, "in" | "not" | "and" | "or")
                     }) =>
             {
                 if !top {
@@ -2583,7 +2592,9 @@ impl<'a> Parser<'a> {
             // Preserve ordinary uses such as type(x), enum = {} and type in xs.
             "type" | "enum" | "interface"
                 if self.tokens.get(self.at + 1).is_some_and(|next| {
-                    next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
+                    next.word()
+                        && !next.newline
+                        && !matches!(next.text, "in" | "not" | "and" | "or")
                 }) =>
             {
                 if !top {
@@ -2658,7 +2669,7 @@ impl<'a> Parser<'a> {
             _ if self.peek().word()
                 && !matches!(self.text(), "match" | "not")
                 && self.tokens.get(self.at + 1).is_some_and(|t| {
-                    t.word() && !t.newline && !matches!(t.text, "in" | "and" | "or")
+                    t.word() && !t.newline && !matches!(t.text, "in" | "not" | "and" | "or")
                 })
                 && (matches!(self.ahead(2), "(" | "{" | "extends")
                     || self.ahead(2) == "with" && self.ahead(3) == "[") =>
@@ -4115,6 +4126,11 @@ impl<'a> Parser<'a> {
         self.depth -= 1;
         Ok(E::Ternary(Box::new(test), Box::new(yes), Box::new(no)))
     }
+    // The last arm of a `match`: `any =>`, or `_ =>` until libraries move.
+    // `any` is a type name elsewhere and an ordinary word in a longer pattern.
+    fn catch_all(&self) -> bool {
+        self.text() == "_" || self.text() == "any" && self.ahead(1) == "=>"
+    }
     fn atom(&mut self) -> Result<E> {
         if std::mem::take(&mut self.implicit) {
             return Ok(E::Name(IMPLICIT.into()));
@@ -4163,10 +4179,10 @@ impl<'a> Parser<'a> {
                 self.tokens[self.at].block = true;
                 self.need("{")?;
                 let mut cases = vec![];
-                while !matches!(self.text(), "_" | "}") {
+                while self.text() != "}" && !self.catch_all() {
                     if self.text().is_empty() {
-                        let mut error = self.peek().error("Add a `_` arm");
-                        error["expected"] = json!("_");
+                        let mut error = self.peek().error("Add an `any` arm");
+                        error["expected"] = json!("any");
                         return Err(error);
                     }
                     self.tokens[self.at].statement = true;
@@ -4176,16 +4192,15 @@ impl<'a> Parser<'a> {
                     self.take(",");
                 }
                 let mut fallback = None;
-                if self.text() == "_" {
+                if self.catch_all() {
                     self.tokens[self.at].statement = true;
-                    let start = self.peek().start;
-                    self.bump();
+                    let word = self.bump();
                     self.need("=>")?;
-                    fallback = Some((start, Box::new(self.expr(0)?)));
+                    fallback = Some(((word.start, word.end), Box::new(self.expr(0)?)));
                     self.take(",");
                 } else if cases.is_empty() {
-                    let mut error = self.peek().error("Add a `_` arm");
-                    error["expected"] = json!("_");
+                    let mut error = self.peek().error("Add an `any` arm");
+                    error["expected"] = json!("any");
                     return Err(error);
                 }
                 self.tokens[self.at].block = true;
@@ -4651,6 +4666,7 @@ impl<'a> Parser<'a> {
                 "and" | "&&" => 4,
                 "==" | "!=" | "===" | "!==" => 5,
                 "<" | ">" | "<=" | ">=" | "in" => 6,
+                "not" if self.ahead(1) == "in" => 6,
                 ".." | "..=" => 7,
                 "+" | "-" if self.peek().newline => break,
                 "+" | "-" => 8,
@@ -4757,6 +4773,21 @@ impl<'a> Parser<'a> {
                     let yes = self.expr(0)?;
                     self.need(":")?;
                     E::Ternary(left, Box::new(yes), Box::new(self.expr(1)?))
+                }
+                // `a not in b` is `not (a in b)`.
+                "not" => {
+                    self.bump();
+                    self.bump();
+                    let right = self.expr(prec + 1)?;
+                    self.height += 1;
+                    E::Unary(
+                        "not".into(),
+                        Box::new(Expr {
+                            start,
+                            end: right.end,
+                            kind: E::Binary(left, "in".into(), Box::new(right)),
+                        }),
+                    )
                 }
                 _ => {
                     self.bump();
@@ -5077,6 +5108,21 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_match_and_not_in_format_to_a_stable_layout() {
+        let source =
+            "struct R { a: int, b?: int\nrule match(a){where a not   in[1,2]=>[b], any=>refuse} }";
+        let formatted = format(source).unwrap();
+        for line in [
+            "    rule match (a) {\n",
+            "        where a not in [1, 2] => [b],\n",
+            "        any => refuse\n",
+        ] {
+            assert!(formatted.contains(line), "{formatted}");
+        }
+        assert_eq!(format(&formatted).unwrap(), formatted);
+    }
 
     #[test]
     fn a_route_literal_is_one_token_for_the_parser_and_formatter() {

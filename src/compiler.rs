@@ -3678,14 +3678,14 @@ impl Compiler<'_, '_> {
             _ => None,
         }
     }
-    /// A `match` over a value that no arm can name needs a final `_`.
+    /// A `match` over a value that no arm can name needs a final `any`.
     fn missing_wildcard(&self, e: &Expr) -> Value {
         let mut error = err(
             "KS_SYNTAX",
             (e.end.saturating_sub(1), e.end),
-            "Add a `_` arm",
+            "Add an `any` arm",
         );
-        error["expected"] = json!("_");
+        error["expected"] = json!("any");
         error
     }
     /// A literal arm repeating an earlier one can never run.
@@ -3706,14 +3706,14 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     /// Arms over a closed enum: none repeats an earlier one, and either every
-    /// variant is named or a final `_` stands for the rest, including null.
+    /// variant is named or a final `any` stands for the rest, including null.
     fn match_coverage(
         &self,
         enum_id: usize,
         nullable: bool,
         members: &[(Option<String>, Span)],
         cases: &[(Expr, Expr)],
-        fallback: &Option<(usize, Box<Expr>)>,
+        fallback: &Option<(Span, Box<Expr>)>,
         e: &Expr,
     ) -> Result<()> {
         let rule = &self.cx.program.rules[enum_id];
@@ -3737,9 +3737,17 @@ impl Compiler<'_, '_> {
         match fallback {
             Some((at, _)) if missing.is_empty() && !nullable => Err(err(
                 "KS_UNREACHABLE",
-                (*at, *at + 1),
-                "Every variant is already named, so `_` never runs",
+                *at,
+                "Every variant is already named, so this arm never runs",
             )),
+            // A bare word names a variant, so `any` could mean either one.
+            Some((at, _)) if at.1 - at.0 == 3 && missing.iter().any(|name| *name == "any") => {
+                Err(err(
+                    "KS_ENUM",
+                    *at,
+                    &format!("Write {}.any for the variant named any", rule.name),
+                ))
+            }
             Some(_) => Ok(()),
             None if missing.is_empty() && !nullable => Ok(()),
             None => {
@@ -3780,12 +3788,12 @@ impl Compiler<'_, '_> {
                     })
                     .collect();
                 if nullable {
-                    arms.push("_".into());
+                    arms.push("any".into());
                 }
                 let mut error = err(
                     "KS_MATCH",
                     (e.end.saturating_sub(1), e.end),
-                    "Name every variant or add a `_` arm",
+                    "Name every variant or add an `any` arm",
                 );
                 error["missing"] = json!(missing);
                 error["arms"] = json!(arms);
@@ -4016,7 +4024,7 @@ impl Compiler<'_, '_> {
                         let start = self.live;
                         self.scopes.push(HashMap::new());
                         for (name, field) in names {
-                            if name == "_" {
+                            if name == "_" || name == "any" {
                                 continue;
                             }
                             self.emit(Op::Load(slot));

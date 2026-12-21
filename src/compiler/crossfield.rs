@@ -1,6 +1,8 @@
 // `rule <expression>` lines of a struct. Each one is checked against the
 // struct's fields and lowered to the postfix terms `refinement` evaluates.
 use super::*;
+use crate::syntax::{StructRule, rules::RuleMatch};
+use crate::values::Val;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -33,14 +35,15 @@ impl Context<'_> {
                 let mut checks = vec![];
                 for source in traits.into_iter().chain([id]) {
                     let declared_by = &self.modules[self.owner_of(source)];
-                    for (rule, _) in &self.declarations[source].rules {
-                        let kind =
-                            self.rule_term(id, rule, &mut checks)
-                                .and_then(|kind| match kind {
-                                    Kind::Bool => Ok(()),
-                                    _ => Err(err("KS_TYPE", span(rule), "A rule is true or false")),
-                                });
-                        kind.map_err(|e| in_module(declared_by, e))?;
+                    for rule in &self.declarations[source].rules {
+                        match rule {
+                            StructRule::Check(rule, _) => self.rule_test(id, rule, &mut checks),
+                            // The declaring struct reports what a line covers.
+                            StructRule::Match(rule) => {
+                                self.rule_match(id, rule, source == id, &mut checks)
+                            }
+                        }
+                        .map_err(|e| in_module(declared_by, e))?;
                         checks.push(";".into());
                         if checks.len() > 1024 {
                             return Err(in_declaration(
@@ -76,17 +79,109 @@ impl Context<'_> {
         rule.checks
             .split(|term| term == ";")
             .zip(sources)
-            .filter_map(|(terms, (_, text))| {
+            .filter_map(|(terms, source)| {
                 let mut fields: Vec<&str> = vec![];
-                for name in terms.iter().filter_map(|term| term.strip_prefix('.')) {
+                for term in terms {
+                    // Requiring a hidden field says nothing about its value.
+                    let name = match term.split_at(1) {
+                        (".", name) if hidden(name) => return None,
+                        ("." | "*", name) => name,
+                        _ => continue,
+                    };
                     if !fields.contains(&name) {
                         fields.push(name);
                     }
                 }
-                (!fields.iter().any(|name| hidden(name)))
-                    .then(|| json!({"fields": fields, "rule": text}))
+                let rule = match source {
+                    StructRule::Check(_, text) => {
+                        return Some(json!({"fields": fields, "rule": text}));
+                    }
+                    StructRule::Match(rule) => rule,
+                };
+                let names = |list: &[(String, Span)]| -> Vec<String> {
+                    list.iter().map(|(name, _)| name.clone()).collect()
+                };
+                let lines: Vec<Value> = rule
+                    .lines
+                    .iter()
+                    .map(|line| {
+                        let mut out = match &line.test {
+                            Some((_, text)) => json!({"where": text}),
+                            None => json!({"any": true}),
+                        };
+                        match &line.requires {
+                            Some(list) => out["requires"] = json!(names(list)),
+                            None => out["refuse"] = json!(true),
+                        }
+                        out
+                    })
+                    .collect();
+                Some(json!({"fields": fields, "match": names(&rule.fields), "lines": lines}))
             })
             .collect()
+    }
+
+    fn rule_test(&self, id: usize, rule: &Expr, out: &mut Vec<String>) -> Result<()> {
+        match self.rule_term(id, rule, out)? {
+            Kind::Bool => Ok(()),
+            _ => Err(err("KS_TYPE", span(rule), "A rule is true or false")),
+        }
+    }
+
+    /// Lower a `rule match` line by line, then check that its lines cover
+    /// every combination of the tested fields and that each can apply.
+    fn rule_match(
+        &self,
+        id: usize,
+        rule: &RuleMatch,
+        cover: bool,
+        out: &mut Vec<String>,
+    ) -> Result<()> {
+        let mut domains = vec![];
+        for (name, at) in &rule.fields {
+            let kind = self.rule_field(id, name, *at)?;
+            if kind == Kind::Float {
+                return Err(err("KS_TYPE", *at, "A rule match cannot test a float"));
+            }
+            domains.push(Domain::new(self, id, name, kind));
+        }
+        for (index, line) in rule.lines.iter().enumerate() {
+            if index > 0 {
+                out.push(",".into());
+            }
+            if let Some((test, _)) = &line.test {
+                line_tests(test, index, &mut domains)?;
+                self.rule_test(id, test, out)?;
+                out.push("?".into());
+            }
+            let Some(requires) = &line.requires else {
+                out.push("-".into());
+                continue;
+            };
+            out.push("+".into());
+            for (name, at) in requires {
+                self.may_be_absent(id, name, *at)?;
+                out.push(format!("*{name}"));
+            }
+        }
+        // The caller refuses an oversized rule.
+        if !cover || out.len() > 1024 {
+            return Ok(());
+        }
+        coverage(rule, &domains)
+    }
+
+    fn may_be_absent(&self, id: usize, name: &str, at: Span) -> Result<()> {
+        let kind = self.public_field(id, name, at)?;
+        let optional = &self.program.rules[id].optional;
+        if kind.ends_with('?') || optional.contains(name) || kind == "any" {
+            return Ok(());
+        }
+        Err(err(
+            "KS_TYPE",
+            at,
+            "This field is always given. Declare it optional to require it here",
+        ))
     }
 
     fn rule_term(&self, id: usize, e: &Expr, out: &mut Vec<String>) -> Result<Kind> {
@@ -112,6 +207,33 @@ impl Context<'_> {
                 }
                 ("!".into(), Kind::Bool)
             }
+            E::Binary(left, op, right) if op == "in" => {
+                let (E::Name(_), E::List(items)) = (&left.kind, &right.kind) else {
+                    return Err(err(
+                        "KS_SYNTAX",
+                        at,
+                        "A rule tests a field in a written list",
+                    ));
+                };
+                if items.is_empty() {
+                    return Err(err("KS_SYNTAX", span(right), "List at least one value"));
+                }
+                for (index, item) in items.iter().enumerate() {
+                    if constant(item).is_none() {
+                        return Err(err("KS_SYNTAX", span(item), "A rule lists literals"));
+                    }
+                    let left = self.rule_term(id, left, out)?;
+                    let item = self.rule_term(id, item, out)?;
+                    if left != item && !(numeric(left) && numeric(item)) && item != Kind::Null {
+                        return Err(mismatch());
+                    }
+                    out.push("==".into());
+                    if index > 0 {
+                        out.push("|".into());
+                    }
+                }
+                return Ok(Kind::Bool);
+            }
             E::Binary(left, op, right) => {
                 let left = self.rule_term(id, left, out)?;
                 let right = self.rule_term(id, right, out)?;
@@ -128,7 +250,7 @@ impl Context<'_> {
                         return Err(err(
                             "KS_SYNTAX",
                             at,
-                            "A rule takes comparisons, and, or and not",
+                            "A rule takes comparisons, in, and, or and not",
                         ));
                     }
                 };
@@ -152,7 +274,7 @@ impl Context<'_> {
         Ok(kind)
     }
 
-    fn rule_field(&self, id: usize, name: &str, at: Span) -> Result<Kind> {
+    fn public_field(&self, id: usize, name: &str, at: Span) -> Result<&str> {
         let rule = &self.program.rules[id];
         let Some(kind) = rule.fields.get(name) else {
             return Err(err("KS_FIELD", at, "A rule names the struct's own fields"));
@@ -161,6 +283,11 @@ impl Context<'_> {
         if rule.private(name) == Some(true) {
             return Err(err("KS_PRIVATE", at, "A rule cannot read a private field"));
         }
+        Ok(kind)
+    }
+
+    fn rule_field(&self, id: usize, name: &str, at: Span) -> Result<Kind> {
+        let kind = self.public_field(id, name, at)?;
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
         let kind = kind.trim_end_matches('?');
         let base = match rule_id(kind) {
@@ -178,6 +305,310 @@ impl Context<'_> {
                 at,
                 "A rule reads int, float, string, handle, bool and string enum fields",
             )),
+        }
+    }
+}
+
+/// The tests of one line, joined by `and`, each on a listed field.
+fn line_tests(e: &Expr, line: usize, domains: &mut [Domain]) -> Result<()> {
+    let shape = || {
+        err(
+            "KS_SYNTAX",
+            span(e),
+            "A line joins ==, !=, in and not in tests on listed fields with and",
+        )
+    };
+    let (field, op, value, positive) = match &e.kind {
+        E::Binary(a, op, b) if op == "and" => {
+            line_tests(a, line, domains)?;
+            return line_tests(b, line, domains);
+        }
+        E::Binary(field, op, value) => (field, op.as_str(), value, op != "!="),
+        E::Unary(not, inner) if not == "not" => match &inner.kind {
+            E::Binary(field, op, value) if op == "in" => (field, "in", value, false),
+            _ => return Err(shape()),
+        },
+        _ => return Err(shape()),
+    };
+    let E::Name(name) = &field.kind else {
+        return Err(shape());
+    };
+    let constants = match (&value.kind, op) {
+        (E::List(items), "in") => items.iter().collect(),
+        (_, "==" | "!=") => vec![&**value],
+        _ => return Err(shape()),
+    };
+    let Some(domain) = domains.iter_mut().find(|d| d.name == *name) else {
+        return Err(err(
+            "KS_FIELD",
+            span(field),
+            "List this field after rule match to test it",
+        ));
+    };
+    let mut values = vec![];
+    for item in constants {
+        let Some(value) = constant(item) else {
+            return Err(shape());
+        };
+        if let (Some(members), Val::Str(text)) = (&domain.members, &value)
+            && !members.iter().any(|m| m.as_str() == &**text)
+        {
+            return Err(err("KS_ENUM", span(item), "Unknown enum member"));
+        }
+        values.push(value);
+    }
+    domain.tests.push((line, positive, values));
+    Ok(())
+}
+
+/// The value of a literal a rule may compare with.
+fn constant(e: &Expr) -> Option<Val> {
+    Some(match &e.kind {
+        E::Int(n) => Val::Int(*n),
+        E::Float(n) => Val::Float(*n),
+        E::Str(text) | E::Handle(text) => Val::Str(text.as_str().into()),
+        E::Bool(value) => Val::Bool(*value),
+        E::Null => Val::Null,
+        E::Unary(op, value) if op == "-" => match value.kind {
+            E::Int(n) => Val::Int(n.checked_neg()?),
+            E::Float(n) => Val::Float(-n),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// What one field of a `rule match` can hold and what each line asks of it.
+struct Domain {
+    name: String,
+    /// The members of an enum.
+    members: Option<Vec<String>>,
+    flag: bool,
+    nullable: bool,
+    /// The line, whether the value must be listed, and the listed values.
+    tests: Vec<(usize, bool, Vec<Val>)>,
+}
+
+impl Domain {
+    fn new(cx: &Context<'_>, id: usize, name: &str, kind: Kind) -> Self {
+        let rule = &cx.program.rules[id];
+        let ty = rule.fields.get(name).map_or("", String::as_str);
+        let base = ty.strip_prefix("hidden ").unwrap_or(ty);
+        let members = rule_id(base.trim_end_matches('?'))
+            .map(|id| cx.program.rules[id].variants.clone())
+            .filter(|members| !members.is_empty());
+        Self {
+            name: name.to_owned(),
+            members,
+            flag: kind == Kind::Bool,
+            nullable: ty.ends_with('?') || rule.optional.contains(name),
+            tests: vec![],
+        }
+    }
+
+    /// The values that matter, grouped by the lines that take them (a bit per
+    /// line). `None` stands for every value of an open type no line lists.
+    fn classes(&self, lines: usize) -> Vec<(Option<Val>, u64)> {
+        let mut values: Vec<Option<Val>> = match &self.members {
+            Some(members) => members
+                .iter()
+                .map(|m| Some(Val::Str(m.as_str().into())))
+                .collect(),
+            None if self.flag => vec![Some(Val::Bool(true)), Some(Val::Bool(false))],
+            None => {
+                let listed = self.tests.iter().flat_map(|(_, _, values)| values);
+                [None]
+                    .into_iter()
+                    .chain(listed.filter(|v| **v != Val::Null).cloned().map(Some))
+                    .collect()
+            }
+        };
+        if self.nullable {
+            values.push(Some(Val::Null));
+        }
+        let mut classes: Vec<(Option<Val>, u64)> = vec![];
+        for value in values {
+            let mut mask = (1u64 << lines) - 1;
+            for (line, positive, listed) in &self.tests {
+                // The comparison the check itself makes at run time.
+                let found = value.as_ref().is_some_and(|value| {
+                    listed
+                        .iter()
+                        .any(|v| value.clone().binary("==", v.clone()) == Ok(Val::Bool(true)))
+                });
+                if found != *positive {
+                    mask &= !(1 << line);
+                }
+            }
+            if !classes.iter().any(|(_, seen)| *seen == mask) {
+                classes.push((value, mask));
+            }
+        }
+        classes
+    }
+
+    /// `value` as the test a line would write for it.
+    fn test(&self, value: &Option<Val>) -> String {
+        let Some(value) = value else {
+            let mut listed: Vec<String> = vec![];
+            for value in self.tests.iter().flat_map(|(_, _, values)| values) {
+                let text = literal(value);
+                if *value != Val::Null && !listed.contains(&text) {
+                    listed.push(text);
+                }
+            }
+            return format!("{} not in [{}]", self.name, listed.join(", "));
+        };
+        format!("{} == {}", self.name, literal(value))
+    }
+}
+
+fn literal(value: &Val) -> String {
+    match value {
+        Val::Str(text) => json!(&**text)
+            .to_string()
+            .replace('{', "\\{")
+            .replace('}', "\\}"),
+        Val::Int(n) => n.to_string(),
+        Val::Bool(value) => value.to_string(),
+        _ => "null".into(),
+    }
+}
+
+/// Work allowed for one rule. Coverage can take exponential time, and a
+/// source file is not trusted.
+const STEPS: usize = 20_000;
+
+/// A combination that reaches past every line in `live`, as the class index
+/// chosen for each field so far, or `None` when the lines take them all.
+fn uncovered(
+    fields: &[Vec<(Option<Val>, u64)>],
+    live: u64,
+    only: u64,
+    seen: &mut HashSet<(usize, u64)>,
+    steps: &mut usize,
+) -> std::result::Result<Option<Vec<usize>>, ()> {
+    // `only` limits the search to the values one line takes.
+    if live == 0
+        && fields
+            .iter()
+            .all(|classes| classes.iter().any(|(_, mask)| mask & only == only))
+    {
+        return Ok(Some(vec![]));
+    }
+    let Some((classes, rest)) = fields.split_first() else {
+        return Ok(None);
+    };
+    if !seen.insert((fields.len(), live)) {
+        return Ok(None);
+    }
+    for (index, (_, mask)) in classes.iter().enumerate() {
+        *steps += 1;
+        if *steps > STEPS {
+            return Err(());
+        }
+        if mask & only != only {
+            continue;
+        }
+        if let Some(mut found) = uncovered(rest, live & mask, only, seen, steps)? {
+            found.insert(0, index);
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+fn coverage(rule: &RuleMatch, domains: &[Domain]) -> Result<()> {
+    let count = rule.lines.len();
+    let classes: Vec<_> = domains.iter().map(|d| d.classes(count)).collect();
+    let mut steps = 0;
+    let mut search = |live, only| {
+        uncovered(&classes, live, only, &mut HashSet::new(), &mut steps).map_err(|()| {
+            err(
+                "KS_LIMIT",
+                (rule.start, rule.end),
+                "This rule match has too many combinations to check",
+            )
+        })
+    };
+    for (index, line) in rule.lines.iter().enumerate() {
+        let own = 1u64 << index;
+        if search(own - 1, own)?.is_none() {
+            return Err(err(
+                "KS_UNREACHABLE",
+                (line.start, line.end),
+                "Earlier lines take every value of this one",
+            ));
+        }
+    }
+    let Some(case) = search((1 << count) - 1, 0)? else {
+        return Ok(());
+    };
+    let mut case: Vec<_> = domains
+        .iter()
+        .zip(&classes)
+        .zip(case)
+        .map(|((domain, classes), index)| (domain, &classes[index]))
+        .collect();
+    // Leave out each field the others already keep from every line.
+    let mut at = 0;
+    while at < case.len() {
+        let others = case.iter().enumerate().filter(|(i, _)| *i != at);
+        if others.fold((1u64 << count) - 1, |all, (_, (_, class))| all & class.1) == 0 {
+            case.remove(at);
+        } else {
+            at += 1;
+        }
+    }
+    let open = case.iter().any(|(_, class)| class.0.is_none());
+    let tests: Vec<_> = case.iter().map(|(d, class)| d.test(&class.0)).collect();
+    let case = tests.join(" and ");
+    let arm = match open {
+        true => "any".to_owned(),
+        false => format!("where {case}"),
+    };
+    let mut error = err(
+        "KS_MATCH",
+        (rule.end.saturating_sub(1), rule.end),
+        "Add a line for every combination, or an `any` line",
+    );
+    error["missing"] = json!([case]);
+    error["arms"] = json!([arm]);
+    error["result"] = json!("refuse");
+    Err(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Terms a compiler never writes, as a forged image could hold them.
+    #[test]
+    fn forged_rule_match_terms_fail_the_check() {
+        let passes = |terms: &[&str]| {
+            let mut rule = super::super::instances::placeholder();
+            rule.fields = BTreeMap::from([("a".into(), "int".into()), ("b".into(), "int?".into())]);
+            rule.checks = terms.iter().map(|t| t.to_string()).collect();
+            let items = BTreeMap::from([("a".into(), Val::Int(1)), ("b".into(), Val::Null)]);
+            let input = Val::Map(crate::gc::Shared::new(items));
+            crate::refinement::refine(&[rule], 0, input, false, false).is_ok()
+        };
+        assert!(passes(&[".a", "#1", "==", "?", "+", ",", "-", ";"]));
+        for terms in [
+            &["?", ";"][..],
+            &[",", ";"],
+            &["*a", ";"],
+            &["?", "+", ";"],
+            &["+", "*b", ";"],
+            &["+", "*gone", ";"],
+            // No line applies.
+            &["-", "?", "+", ";"],
+            &["-", "?", "+", ",", "-", "?", "+", ";"],
+            // A test that is not a bool chooses nothing.
+            &[".a", "?", "+", ";"],
+            &["?", "?", ",", ",", "+", ";"],
+        ] {
+            assert!(!passes(terms), "{terms:?}");
         }
     }
 }
