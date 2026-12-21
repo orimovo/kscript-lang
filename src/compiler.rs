@@ -93,6 +93,21 @@ pub(crate) fn receiver(t: &str) -> &str {
         base
     }
 }
+/// `bytes` never becomes text implicitly, so the checker refuses it where a
+/// value is written as text.
+fn is_bytes(t: &str) -> bool {
+    t.trim_end_matches('?')
+        .trim_end_matches("[]")
+        .trim_end_matches('?')
+        == "bytes"
+}
+fn bytes_error(at: Span) -> Value {
+    err(
+        "KS_TYPE",
+        at,
+        "bytes is not text. Use ->utf8Text() or ->toBase64()",
+    )
+}
 /// Whether a type spelling is `hidden T`.
 pub(crate) fn is_hidden(t: &str) -> bool {
     t.starts_with("hidden ")
@@ -3014,7 +3029,10 @@ impl Compiler<'_, '_> {
                 }
                 S::Return(v) => self.return_value(v.as_ref())?,
                 S::Echo(e) => {
-                    self.expr(e)?;
+                    let t = self.expr(e)?;
+                    if is_bytes(&self.cx.underlying(&t)) {
+                        return Err(bytes_error(span(e)));
+                    }
                     self.emit(Op::Echo);
                 }
                 S::Expr(e) => {
@@ -3138,6 +3156,9 @@ impl Compiler<'_, '_> {
                     self.at,
                     "Text does not convert a number. Use interpolation such as \"{a}{b}\"",
                 ));
+            }
+            ("string", "+", other) | (other, "+", "string") if is_bytes(other) => {
+                return Err(bytes_error(self.at));
             }
             ("string", "+", _) | (_, "+", "string") => "string",
             ("int", "+" | "-" | "*" | "%", "int") => "int",
@@ -4015,6 +4036,9 @@ impl Compiler<'_, '_> {
                     if matches!(e.kind, E::Interpolate(_)) && is_hidden(&t) {
                         return Err(hidden_error(span(item)));
                     }
+                    if matches!(e.kind, E::Interpolate(_)) && is_bytes(&self.cx.underlying(&t)) {
+                        return Err(bytes_error(span(item)));
+                    }
                     money &= self.cx.underlying(&t) == "money";
                 }
                 if matches!(e.kind, E::List(_)) {
@@ -4400,6 +4424,10 @@ impl Compiler<'_, '_> {
                     && let E::Str(field) = &key.value.kind
                 {
                     self.private_key(&t, field, name == "set", span(&key.value))?;
+                }
+                // `list->join()` writes text, which bytes never is.
+                if name == "join" && base.ends_with("[]") && is_bytes(&base) {
+                    return Err(bytes_error(span(v)));
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {

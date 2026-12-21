@@ -776,6 +776,7 @@ fn a_failed_upgrading_request_closes_the_socket_and_drops_messages() {
     assert_eq!(sockets.lock().queued, 0);
 }
 
+mod binary;
 mod client;
 mod clock;
 mod heads;

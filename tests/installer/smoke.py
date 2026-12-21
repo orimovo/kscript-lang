@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.request import urlopen
 from zipfile import ZipFile
 
 REPO = Path(__file__).resolve().parents[2]
@@ -165,6 +166,53 @@ class InstallSmoke(unittest.TestCase):
                 for label, payload in (("developer", developer), ("production", production),
                                        ("web application", standalone)):
                     self.assertFalse(source.encode() in payload, (label, path))
+
+    def test_every_embedded_runtime_runs(self):
+        # The CLI carries one prelinked runtime per kind and size of program.
+        # A cross-linked one can be well formed and still fail to start.
+        self.invoke(self.asset(False), "--root", self.root)
+        self.invoke(self.cli, "make", "app", "--web", "site")
+        site = self.home / "site"
+        web = (site / "web.kscript").read_text(encoding="utf-8")
+        imports = "".join(line + "\n" for line in web.splitlines() if line.startswith("import "))
+
+        def words(size):  # Distinct text, so the program keeps all of it.
+            parts = [f"{n:07d}," * 2500 for n in range(size // 20000 + 1)] if size else ["small"]
+            names = "".join("{p%d}" % n for n in range(len(parts)))
+            return "".join(f'let p{n} = "{part}"\n' for n, part in enumerate(parts)), names, "".join(parts)
+
+        sizes = []
+        for size in (0, 5000, 300000):
+            source, names, text = words(size)
+            (self.home / "pure.kscript").write_text(f'{source}echo "{names}"', encoding="utf-8")
+            app = self.home / (f"pure{size}" + dist.EXE)
+            self.invoke(self.cli, "build", "pure.kscript", "--out", app)
+            self.assertEqual(self.invoke(app), text)
+            sizes.append(app.stat().st_size)
+        self.assertEqual(sizes, sorted(set(sizes)))
+
+        sizes = []
+        for size in (0, 300000):
+            source, names, text = words(size)
+            (site / "web.kscript").write_text(
+                f'{imports}{source}let request = http.receive()\n'
+                f'if not http.respond(request, request.status, "{names}") => throw Response "Send failed"\n',
+                encoding="utf-8")
+            app = site / (f"web{size}" + dist.EXE)
+            self.invoke(self.cli, "lock", "web.kscript", cwd=site)
+            self.invoke(self.cli, "build", "web.kscript", "--out", app, "--locked", cwd=site)
+            sizes.append(app.stat().st_size)
+            server = subprocess.Popen([app, "--listen", "127.0.0.1:0", "--serve"], cwd=site, text=True,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            try:
+                ready = server.stderr.readline().strip()
+                self.assertTrue(ready.startswith("LISTENING "), ready)
+                with urlopen(f"http://{ready.removeprefix('LISTENING ')}/", timeout=20) as response:
+                    self.assertEqual(response.read().decode(), text)
+            finally:
+                server.kill()
+                server.communicate()
+        self.assertLess(*sizes)
 
     def test_readme_quick_start(self):
         # Run the checked-in snippets with the actual installed developer CLI.

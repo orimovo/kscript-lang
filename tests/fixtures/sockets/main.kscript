@@ -14,6 +14,7 @@ if kind == "http" {
             if path == "/swap" { options = {maxMessage: 1000, name: "user", replace: true} }
             if path == "/team" { options = {maxMessage: 1000, labels: ["team"]} }
             if path == "/openfail" { options = {maxMessage: 1000} }
+            if path == "/binary" { options = {maxMessage: 32768, binary: true} }
             if path == "/idle" { options = {maxMessage: 1000, idle: 1000} }
             if path == "/timers" { options = {maxMessage: 1000} }
             if path == "/web" { options = {maxMessage: 1000, origins: ["https://ok.test"]} }
@@ -50,7 +51,14 @@ if kind == "http" {
 } else if kind == "message" {
     let id = event->get("socket", 0)
     let data = event->get("data", "")
-    if data == "close" {
+    let raw = event->get("bytes", null)
+    if raw != null {
+        // Every bytes operation on the way back: any change shows at the peer.
+        let body: bytes = raw
+        let joined = body->slice(0, 100)->join(body->slice(100))
+        let decoded = joined->toBase64()->fromBase64()
+        if decoded == body { socket.sendBytes(id, decoded ?? body) }
+    } else if data == "close" {
         socket.close(id, 4005)
     } else if data == "stop" {
         socket.cancelTimer(id, "beat")

@@ -2,7 +2,7 @@
 channel = "1.91.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
-# Linux CI builds musl binaries. Listed here so runner-warden installs it once
+# Linux CI builds musl and Apple Silicon binaries. Listed here so runner-warden installs it once
 # into its toolchain cache before jobs start, instead of parallel jobs each
 # running `rustup target add` into the shared cache.
-targets = ["x86_64-unknown-linux-musl"]
+targets = ["x86_64-unknown-linux-musl", "aarch64-apple-darwin"]

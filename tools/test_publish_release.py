@@ -46,11 +46,22 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_publish_requires_candidate_ci_and_compatibility(self):
         workflow = (TOOLS.parent / ".github/workflows/release.yml").read_text()
         publish = workflow.split("\n  publish:\n")[1].split("\n    steps:\n")[0]
-        self.assertIn("needs: [package, compatibility, candidate_ci]", publish)
-        for gate in ("needs.package.result == 'success'", "needs.compatibility.result == 'success'",
+        self.assertIn("needs: [package, package-macos, compatibility, candidate_ci]", publish)
+        for gate in ("needs.package.result == 'success'", "needs.package-macos.result == 'success'",
+                     "needs.compatibility.result == 'success'",
                      "(inputs.candidate == '' || needs.candidate_ci.result == 'success')"):
             self.assertIn(gate, publish)
         self.assertNotIn("||", publish.replace("(inputs.candidate == '' ||", ""))
+
+    def test_ci_and_release_artifacts_never_share_a_name(self):
+        # A release runs ci.yml inside its own run, where a name is used once.
+        def uploads(name):
+            text = (TOOLS.parent / ".github/workflows" / name).read_text()
+            return set(re.findall(r"upload-artifact@.*\n(?:.*\n)??        with:\n          name: (\S+)", text))
+        ci, release = uploads("ci.yml"), uploads("release.yml")
+        self.assertIn("macos-binaries", ci)
+        self.assertIn("release-macos-binaries", release)
+        self.assertFalse(ci & release)
 
     def test_candidate_ci_is_granted_what_ci_asks_for(self):
         # Asking for more than the caller grants is a startup_failure with no jobs.
