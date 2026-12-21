@@ -4131,6 +4131,55 @@ impl<'a> Parser<'a> {
     fn catch_all(&self) -> bool {
         self.text() == "_" || self.text() == "any" && self.ahead(1) == "=>"
     }
+    // Kept out of `atom` and `expr`: those recurse once per nesting level, so
+    // their stack frames stay small.
+    fn match_expression(&mut self) -> Result<E> {
+        self.bump();
+        let input = self.condition()?;
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let mut cases = vec![];
+        while self.text() != "}" && !self.catch_all() {
+            if self.text().is_empty() {
+                let mut error = self.peek().error("Add an `any` arm");
+                error["expected"] = json!("any");
+                return Err(error);
+            }
+            self.tokens[self.at].statement = true;
+            let pattern = self.expr(0)?;
+            self.need("=>")?;
+            cases.push((pattern, self.expr(0)?));
+            self.take(",");
+        }
+        let mut fallback = None;
+        if self.catch_all() {
+            self.tokens[self.at].statement = true;
+            let word = self.bump();
+            self.need("=>")?;
+            fallback = Some(((word.start, word.end), Box::new(self.expr(0)?)));
+            self.take(",");
+        } else if cases.is_empty() {
+            let mut error = self.peek().error("Add an `any` arm");
+            error["expected"] = json!("any");
+            return Err(error);
+        }
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        Ok(E::Match(Box::new(input), cases, fallback))
+    }
+    // `a not in b` is `not (a in b)`.
+    fn not_in(&mut self, left: Box<Expr>) -> Result<E> {
+        self.bump();
+        self.bump();
+        let right = self.expr(7)?;
+        self.height += 1;
+        let inner = Expr {
+            start: left.start,
+            end: right.end,
+            kind: E::Binary(left, "in".into(), Box::new(right)),
+        };
+        Ok(E::Unary("not".into(), Box::new(inner)))
+    }
     fn atom(&mut self) -> Result<E> {
         if std::mem::take(&mut self.implicit) {
             return Ok(E::Name(IMPLICIT.into()));
@@ -4174,38 +4223,7 @@ impl<'a> Parser<'a> {
                 })))
             }
             "match" if !matches!(self.ahead(1), "(" | "." | "->" | "=" | "") => {
-                self.bump();
-                let input = self.condition()?;
-                self.tokens[self.at].block = true;
-                self.need("{")?;
-                let mut cases = vec![];
-                while self.text() != "}" && !self.catch_all() {
-                    if self.text().is_empty() {
-                        let mut error = self.peek().error("Add an `any` arm");
-                        error["expected"] = json!("any");
-                        return Err(error);
-                    }
-                    self.tokens[self.at].statement = true;
-                    let pattern = self.expr(0)?;
-                    self.need("=>")?;
-                    cases.push((pattern, self.expr(0)?));
-                    self.take(",");
-                }
-                let mut fallback = None;
-                if self.catch_all() {
-                    self.tokens[self.at].statement = true;
-                    let word = self.bump();
-                    self.need("=>")?;
-                    fallback = Some(((word.start, word.end), Box::new(self.expr(0)?)));
-                    self.take(",");
-                } else if cases.is_empty() {
-                    let mut error = self.peek().error("Add an `any` arm");
-                    error["expected"] = json!("any");
-                    return Err(error);
-                }
-                self.tokens[self.at].block = true;
-                self.need("}")?;
-                Ok(E::Match(Box::new(input), cases, fallback))
+                self.match_expression()
             }
             "parallel" if self.parallel_block() => self.parallel(),
             "throw" => self.thrown(),
@@ -4774,21 +4792,7 @@ impl<'a> Parser<'a> {
                     self.need(":")?;
                     E::Ternary(left, Box::new(yes), Box::new(self.expr(1)?))
                 }
-                // `a not in b` is `not (a in b)`.
-                "not" => {
-                    self.bump();
-                    self.bump();
-                    let right = self.expr(prec + 1)?;
-                    self.height += 1;
-                    E::Unary(
-                        "not".into(),
-                        Box::new(Expr {
-                            start,
-                            end: right.end,
-                            kind: E::Binary(left, "in".into(), Box::new(right)),
-                        }),
-                    )
-                }
+                "not" => self.not_in(left)?,
                 _ => {
                     self.bump();
                     let right = self.expr(if matches!(op, "**" | "??") {
