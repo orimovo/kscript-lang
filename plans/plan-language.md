@@ -169,6 +169,8 @@ Extend the existing enum grammar for tagged unions. Preserve string-backed enums
 
 Extend `src/syntax.rs`, `src/compiler.rs` and `src/vm.rs`. Trial explicit hit and miss values in `libraries/kscript-cache/src/cache.test.kscript` behind the nullable public lookup. Migrate wildcard arms only where coverage is proven.
 
+Built (step 06 part a, 21 December): tagged enums without coverage checks ([rules](../docs/language.md#tagged-enums)). A variant `name(field: Type, ...)` lowers to a hidden record `Enum#name` holding `#tag` and the payload; the enum is one rule (`base` `tagged`) mapping each variant to its record, so images and standalone builds carry no new rule fields. A `match` still needs a final `_`. Not built: coverage, duplicate and unreachable arms, an explicit codec for payload variants (a well-formed tagged map from JSON or `any` is accepted), arm completion, rename of an arm binding, and the `kscript-cache` trial.
+
 **Accept** in `tests/language.rs` when both cases run, an added variant names the missing arm at the closing brace, completion offers that arm and unselected branches have no effects.
 
 ## 10. Fields, rules and visibility

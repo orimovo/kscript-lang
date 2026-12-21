@@ -101,6 +101,7 @@ fn signature(stmt: &S, root: bool) -> Option<String> {
                 .map_or(String::new(), |ty| format!(": {ty}"));
             format!("fn {}({}){result}", f.name, params.join(", "))
         }
+        S::Type(t) if t.name.contains('#') => return None,
         S::Type(t) if root || t.export => {
             if t.members.is_empty() {
                 format!("type {} with [{}]", t.name, t.base)

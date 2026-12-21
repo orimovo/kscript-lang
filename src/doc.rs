@@ -185,6 +185,7 @@ fn dedent(body: &str) -> String {
 fn declared(stmt: &Stmt) -> Option<(String, &'static str, bool)> {
     match &stmt.kind {
         S::Fn(f) if !f.name.starts_with('#') => Some((f.name.clone(), "fn", f.export)),
+        S::Type(t) if t.name.contains('#') => None,
         S::Type(t) => Some((
             t.name.clone(),
             match t.base.as_str() {
@@ -222,6 +223,9 @@ fn members(source: &str, stmt: &Stmt) -> Vec<Entry> {
                     expect = true;
                 }
             }
+            // A tagged variant's payload list holds no members of its own.
+            "(" if depth >= 1 => depth += 1,
+            ")" if depth >= 2 => depth -= 1,
             "}" => depth -= 1,
             "," | ";" if depth == 1 => expect = true,
             _ if depth == 1 && text.starts_with("///") && !text.starts_with("////") => {

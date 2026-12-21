@@ -390,6 +390,10 @@ impl<'a> Analysis<'a> {
             _ => None,
         });
         for s in tree {
+            // A tagged enum's payload record is no declaration in the source.
+            if matches!(&s.kind, S::Type(t) if t.name.contains('#')) {
+                continue;
+            }
             let span = s.start..s.end;
             let (name, kind, ty) = match &s.kind {
                 S::Fn(f) if f.builder.is_some() => (

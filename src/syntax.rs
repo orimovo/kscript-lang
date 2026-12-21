@@ -1103,6 +1103,8 @@ struct Parser<'a> {
     bodyless: bool,
     // Every record declaration parsed, for `kscript migrate`.
     sites: Vec<RecordSite>,
+    // Payload records a tagged enum lowers to, appended after the enum.
+    variants: Vec<Stmt>,
     // Token index just past the braced body of the latest statement or
     // function. An arrow body clears it, even when it ends in a brace.
     braced: usize,
@@ -1148,6 +1150,7 @@ impl<'a> Parser<'a> {
             bodyless_ok: false,
             bodyless: false,
             sites: Vec::new(),
+            variants: Vec::new(),
             braced: usize::MAX,
         })
     }
@@ -1261,6 +1264,7 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 result.push(stmt);
+                result.append(&mut self.variants);
             }
             if !self.take(";") && !self.peek().newline && !matches!(self.text(), "" | "}") {
                 return Err(self.peek().error("Expected a newline or ;"));
@@ -2316,8 +2320,10 @@ impl<'a> Parser<'a> {
             let name = self.type_name()?;
             self.tokens[self.at].block = true;
             self.need("{")?;
-            let mut members = vec![];
+            let mut members: Vec<(String, Vec<(String, String)>)> = vec![];
+            let mut tagged = false;
             let mut seen = std::collections::HashSet::new();
+            let first = self.peek();
             while !matches!(self.text(), "}" | "") {
                 self.tokens[self.at].statement = true;
                 if self.attributes()? {
@@ -2331,7 +2337,35 @@ impl<'a> Parser<'a> {
                 if members.len() >= 256 {
                     return Err(member.error("Too many declaration members"));
                 }
-                members.push((key, "string".to_owned()));
+                let mut payload = None;
+                if self.text() == "(" && !self.peek().newline {
+                    self.tokens[self.at].left = true;
+                    self.bump();
+                    let mut fields: Vec<(String, String)> = vec![];
+                    while self.text() != ")" {
+                        let field = self.peek();
+                        let label = self.name()?;
+                        if label.starts_with('#') || fields.iter().any(|(n, _)| *n == label) {
+                            return Err(field.error("Duplicate or reserved payload field"));
+                        }
+                        if fields.len() >= 16 {
+                            return Err(field.error("Too many payload fields"));
+                        }
+                        self.need(":")?;
+                        fields.push((label, self.ty()?));
+                        if !self.take(",") {
+                            break;
+                        }
+                    }
+                    if fields.is_empty() {
+                        return Err(self.peek().error("Expected a payload field"));
+                    }
+                    self.tokens[self.at].left = true;
+                    self.need(")")?;
+                    payload = Some(fields);
+                }
+                tagged |= payload.is_some();
+                members.push((key, payload.unwrap_or_default()));
                 if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}"
                 {
                     return Err(self.peek().error("Expected a separator between members"));
@@ -2342,6 +2376,44 @@ impl<'a> Parser<'a> {
             }
             self.tokens[self.at].block = true;
             self.need("}")?;
+            // A tagged enum keeps each variant's payload in a record of its
+            // own, named so that no source spelling can reach it.
+            let members = members
+                .into_iter()
+                .map(|(key, fields)| {
+                    if !tagged {
+                        return (key, "string".to_owned());
+                    }
+                    let record = format!("{name}#{key}");
+                    let mut shape = vec![("#tag".to_owned(), "string".to_owned())];
+                    shape.extend(fields);
+                    self.variants.push(Stmt {
+                        start: first.start,
+                        end: first.end,
+                        kind: S::Type(Refinement {
+                            sealed: false,
+                            export,
+                            members: shape,
+                            optional: vec![],
+                            name: record.clone(),
+                            base: "interface".into(),
+                            min: None,
+                            max: None,
+                            one_of: false,
+                            fold: 0,
+                            with: vec![],
+                            requires: vec![],
+                            params: vec![],
+                            contract: vec![],
+                            pattern: None,
+                            choices: vec![],
+                            hidden: false,
+                            spans: vec![],
+                        }),
+                    });
+                    (key, record)
+                })
+                .collect();
             return Ok(Refinement {
                 sealed: false,
                 export,

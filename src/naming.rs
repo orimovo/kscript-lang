@@ -443,6 +443,8 @@ impl Lint<'_> {
                 }
             }
             S::Fn(f) => self.function(f, start, end),
+            // A tagged enum's payload record has no spelling of its own.
+            S::Type(decl) if decl.name.contains('#') => {}
             S::Type(decl) => {
                 let at = self.word(&decl.name, start, end, None);
                 if !pascal(&decl.name) {
