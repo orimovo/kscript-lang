@@ -49,7 +49,7 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 | Effects | Child threads have no host grants |
 | Not joined | Any program with an index assignment (its cost depends on shared storage), function values, attached methods, IP and other domain values, blocks with fewer than two entries that call or loop, `--gc-stats`, the debugger, `kscript test`, standalone image and native builds |
 
-**Left.** The one discarded attempt per execution is not charged as steps (at most one pass of each thread, bounded by the step budget and the deadline), so near a deadline an armed run can time out where the sequential one would not. Must be settled before any build enables the feature. joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, cancellable reads, result field names in editor completion.
+**Left.** The one discarded attempt per execution is not charged as steps (at most one pass of each thread, bounded by the step budget and the deadline), so near a deadline an armed run can time out where the sequential one would not. Must be settled before any build enables the feature. Also left: joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, cancellable reads, result field names in editor completion.
 
 ## 2. Define a portable intermediate representation
 
