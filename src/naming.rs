@@ -296,7 +296,9 @@ fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
                 expr(test, f);
                 expr(value, f);
             }
-            expr(fallback, f);
+            if let Some((_, fallback)) = fallback {
+                expr(fallback, f);
+            }
         }
         E::Throw(Some(x)) | E::Unary(_, x) | E::Property(x, ..) => expr(x, f),
         E::Markup(_, _, x) => expr(x, f),

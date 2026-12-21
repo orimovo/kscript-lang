@@ -32,6 +32,21 @@ pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, sc
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
 }
+fn dotted(e: &Expr) -> Option<String> {
+    match &e.kind {
+        E::Name(name) => Some(name.clone()),
+        E::Property(target, member, false, _) => Some(format!("{}.{member}", dotted(target)?)),
+        _ => None,
+    }
+}
+fn same_literal(a: &E, b: &E) -> bool {
+    match (a, b) {
+        (E::Int(a), E::Int(b)) => a == b,
+        (E::Str(a), E::Str(b)) => a == b,
+        (E::Bool(a), E::Bool(b)) => a == b,
+        _ => false,
+    }
+}
 fn span(e: &Expr) -> Span {
     (e.start, e.end)
 }
@@ -3122,6 +3137,141 @@ impl Compiler<'_, '_> {
         }
         Ok((member.clone(), record, names))
     }
+    /// The member of enum `enum_id` an arm names, if it names one.
+    fn arm_member(&self, pattern: &Expr, enum_id: usize) -> Option<String> {
+        match &pattern.kind {
+            E::Property(_, member, false, _)
+                if self.enum_member(pattern).ok().flatten() == Some(enum_id) =>
+            {
+                Some(member.clone())
+            }
+            E::Name(word)
+                if self.cx.program.rules[enum_id]
+                    .variants
+                    .binary_search(word)
+                    .is_ok()
+                    && !self.bound_word(word) =>
+            {
+                Some(word.clone())
+            }
+            _ => None,
+        }
+    }
+    /// A `match` over a value that no arm can name needs a final `_`.
+    fn missing_wildcard(&self, e: &Expr) -> Value {
+        let mut error = err(
+            "KS_SYNTAX",
+            (e.end.saturating_sub(1), e.end),
+            "Add a `_` arm",
+        );
+        error["expected"] = json!("_");
+        error
+    }
+    /// A literal arm repeating an earlier one can never run.
+    fn literal_duplicates(&self, cases: &[(Expr, Expr)]) -> Result<()> {
+        let mut seen: Vec<&E> = vec![];
+        for (pattern, _) in cases {
+            if matches!(pattern.kind, E::Int(_) | E::Str(_) | E::Bool(_)) {
+                if seen.iter().any(|&kind| same_literal(kind, &pattern.kind)) {
+                    return Err(err(
+                        "KS_UNREACHABLE",
+                        span(pattern),
+                        "Arm repeats an earlier one",
+                    ));
+                }
+                seen.push(&pattern.kind);
+            }
+        }
+        Ok(())
+    }
+    /// Arms over a closed enum: none repeats an earlier one, and either every
+    /// variant is named or a final `_` stands for the rest, including null.
+    fn match_coverage(
+        &self,
+        enum_id: usize,
+        nullable: bool,
+        members: &[(Option<String>, Span)],
+        cases: &[(Expr, Expr)],
+        fallback: &Option<(usize, Box<Expr>)>,
+        e: &Expr,
+    ) -> Result<()> {
+        let rule = &self.cx.program.rules[enum_id];
+        let mut seen = std::collections::BTreeSet::new();
+        for (member, at) in members {
+            if let Some(member) = member
+                && !seen.insert(member.as_str())
+            {
+                return Err(err("KS_UNREACHABLE", *at, "Arm repeats an earlier one"));
+            }
+        }
+        let names: Vec<&String> = if rule.base == "tagged" {
+            rule.fields.keys().collect()
+        } else {
+            rule.variants.iter().collect()
+        };
+        let missing: Vec<&String> = names
+            .into_iter()
+            .filter(|name| !seen.contains(name.as_str()))
+            .collect();
+        match fallback {
+            Some((at, _)) if missing.is_empty() && !nullable => Err(err(
+                "KS_UNREACHABLE",
+                (*at, *at + 1),
+                "Every variant is already named, so `_` never runs",
+            )),
+            Some(_) => Ok(()),
+            None if missing.is_empty() && !nullable => Ok(()),
+            None => {
+                // Write the arms as the existing ones qualify the enum.
+                let qualifier = cases
+                    .iter()
+                    .find_map(|(pattern, _)| {
+                        let callee = match &pattern.kind {
+                            E::Call(callee, _) => callee,
+                            _ => pattern,
+                        };
+                        match &callee.kind {
+                            E::Property(target, _, false, _) => dotted(target),
+                            _ => None,
+                        }
+                    })
+                    .unwrap_or_else(|| rule.name.clone());
+                let mut arms: Vec<String> = missing
+                    .iter()
+                    .map(|name| {
+                        let fields: Vec<String> = self
+                            .cx
+                            .variant_record(enum_id, name, span(e))
+                            .ok()
+                            .map(|record| {
+                                self.cx
+                                    .payload(record)
+                                    .iter()
+                                    .map(|(n, _)| n.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if fields.is_empty() {
+                            format!("{qualifier}.{name}")
+                        } else {
+                            format!("{qualifier}.{name}({})", fields.join(", "))
+                        }
+                    })
+                    .collect();
+                if nullable {
+                    arms.push("_".into());
+                }
+                let mut error = err(
+                    "KS_MATCH",
+                    (e.end.saturating_sub(1), e.end),
+                    "Name every variant or add a `_` arm",
+                );
+                error["missing"] = json!(missing);
+                error["arms"] = json!(arms);
+                Err(error)
+            }
+        }
+    }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
         if let E::Property(receiver, _, _, _) = &e.kind
             && let E::Name(local) = &receiver.kind
@@ -3306,22 +3456,32 @@ impl Compiler<'_, '_> {
                     let (mut done, mut kinds) = (vec![], vec![]);
                     let nullable = subject.ends_with('?');
                     let unequal = self.key("!=");
-                    for (pattern, expr) in cases {
+                    let mut members = vec![];
+                    for (pattern, _) in cases {
+                        let (member, ..) = self.variant_pattern(pattern, enum_id)?;
+                        members.push((Some(member), span(pattern)));
+                    }
+                    self.match_coverage(enum_id, nullable, &members, cases, fallback, e)?;
+                    for (i, (pattern, expr)) in cases.iter().enumerate() {
                         let (member, record, names) = self.variant_pattern(pattern, enum_id)?;
+                        // Covered variants leave the last arm nothing to test.
+                        let last = fallback.is_none() && i + 1 == cases.len();
                         // A null subject selects no variant.
-                        let absent = nullable.then(|| {
+                        let absent = (nullable && !last).then(|| {
                             self.emit(Op::Load(slot));
                             self.emit(Op::Null);
                             self.emit(Op::Binary(unequal));
                             self.emit(Op::BranchFalse(0))
                         });
-                        self.emit(Op::Load(slot));
-                        self.emit(Op::String(tag));
-                        self.emit(Op::Index);
-                        let member = self.key(&member);
-                        self.emit(Op::String(member));
-                        self.emit(Op::Binary(equal));
-                        let next = self.emit(Op::BranchFalse(0));
+                        let next = (!last).then(|| {
+                            self.emit(Op::Load(slot));
+                            self.emit(Op::String(tag));
+                            self.emit(Op::Index);
+                            let member = self.key(&member);
+                            self.emit(Op::String(member));
+                            self.emit(Op::Binary(equal));
+                            self.emit(Op::BranchFalse(0))
+                        });
                         let start = self.live;
                         self.scopes.push(HashMap::new());
                         for (name, field) in names {
@@ -3340,13 +3500,17 @@ impl Compiler<'_, '_> {
                         self.pop_scope();
                         self.clear_from(start);
                         self.live = start;
-                        done.push(self.emit(Op::Jump(0)));
-                        self.patch(next);
+                        if let Some(next) = next {
+                            done.push(self.emit(Op::Jump(0)));
+                            self.patch(next);
+                        }
                         if let Some(absent) = absent {
                             self.patch(absent);
                         }
                     }
-                    kinds.push(self.expr(fallback)?);
+                    if let Some((_, fallback)) = fallback {
+                        kinds.push(self.expr(fallback)?);
+                    }
                     for i in done {
                         self.patch(i)
                     }
@@ -3360,7 +3524,36 @@ impl Compiler<'_, '_> {
                     return Ok(joined);
                 }
                 let mut done = vec![];
-                for (pattern, expr) in cases {
+                let mut last_open = false;
+                match rule_id(&subject).filter(|&id| !self.cx.program.rules[id].variants.is_empty())
+                {
+                    Some(enum_id) => {
+                        let members: Vec<_> = cases
+                            .iter()
+                            .map(|(pattern, _)| (self.arm_member(pattern, enum_id), span(pattern)))
+                            .collect();
+                        self.match_coverage(
+                            enum_id,
+                            subject.ends_with('?'),
+                            &members,
+                            cases,
+                            fallback,
+                            e,
+                        )?;
+                        last_open = fallback.is_none();
+                    }
+                    None => {
+                        if fallback.is_none() {
+                            return Err(self.missing_wildcard(e));
+                        }
+                        self.literal_duplicates(cases)?;
+                    }
+                }
+                for (i, (pattern, expr)) in cases.iter().enumerate() {
+                    if last_open && i + 1 == cases.len() {
+                        self.expr(expr)?;
+                        continue;
+                    }
                     self.emit(Op::Load(slot));
                     self.expr_for(pattern, &subject)?;
                     self.emit(Op::Binary(equal));
@@ -3369,7 +3562,9 @@ impl Compiler<'_, '_> {
                     done.push(self.emit(Op::Jump(0)));
                     self.patch(next);
                 }
-                self.expr(fallback)?;
+                if let Some((_, fallback)) = fallback {
+                    self.expr(fallback)?;
+                }
                 for i in done {
                     self.patch(i)
                 }

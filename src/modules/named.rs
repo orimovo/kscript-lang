@@ -241,7 +241,9 @@ impl Walk<'_> {
                     self.expr(a);
                     self.expr(b);
                 }
-                self.expr(other);
+                if let Some((_, other)) = other {
+                    self.expr(other);
+                }
             }
             E::Throw(value) => {
                 if let Some(value) = value {

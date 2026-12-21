@@ -763,6 +763,48 @@ mod protocol {
     }
 
     #[test]
+    fn a_match_missing_a_variant_offers_the_arm() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        for (n, (source, line, character, text)) in [
+            (
+                "// \u{1F9ED}\nenum A { x(n: int), y(m: int), z }\nfn f(a: A): int => match a {\n    A.x(n) => n\n}",
+                4,
+                0,
+                "    A.y(m) => null\n    A.z => null\n",
+            ),
+            (
+                "// \u{1F9ED}\r\nenum A { x(n: int), y }\r\nfn f(a: A): int => match a {\r\n    A.x(n) => n\r\n}\r\n",
+                4,
+                0,
+                "    A.y => null\r\n",
+            ),
+            (
+                "enum A { x(n: int), y }\nfn f(a: A): int => match a { A.x(n) => n }",
+                1,
+                40,
+                ", A.y => null",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let uri = format!("file:///folder/match{n}.kscript");
+            let found = c.open(&uri, source);
+            assert_eq!(found[0]["code"], "KS_MATCH", "{found}");
+            let range = found[0]["range"].clone();
+            let actions = c.request(
+                "textDocument/codeAction",
+                json!({"textDocument":{"uri":uri},"range":range,"context":{"only":["quickfix"]}}),
+            );
+            let edit = &actions[0]["edit"]["changes"][uri.as_str()][0];
+            assert_eq!(edit["newText"], text, "{actions}");
+            assert_eq!(edit["range"], span(line, character, character), "{actions}");
+        }
+    }
+
+    #[test]
     fn open_workspace_only_actions_links_tests_and_formatting() {
         let Some(mut c) = Client::editor() else {
             return;
