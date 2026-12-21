@@ -326,6 +326,10 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 A `[guards, handler]` list lowers to `->use`, so it cannot skip a group guard or a function's own `->can`. When a route would reject a body, segment or missing record, it first asks the handler's `->can`, so a refused caller gets 403 and learns nothing about the input. A record or provider the policy itself reads is still resolved first. A guard's own parameters are checked before it runs. [Typed segments](language.md#typed-route-literals) never echo the rejected value. Regression: [`tests/route_literals.rs`](../tests/route_literals.rs).
 
+## Function add-ons
+
+[`->name()`](language.md#add-ons) is refused until add-ons can run, so no written behaviour is dropped in silence and no add-on changes grants or shares a result between users. `->can` must be written first. The pass that links a library's `index()` keeps a guard or add-on written on it. Before this, it removed such a guard. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs).
+
 ## Exposed models
 
 [A route handler returns a model only when it is `exposed`](language.md#exposed-models). The check is made while compiling and refuses any result type it cannot see through (`any`, `map`, untyped lists), so an unexposed row cannot travel inside one. It applies only when the model library declares `exposed` on `block`. It is not a data-flow check: code can still copy fields into a public struct, build text itself or render them in a view, and the block library's own response type is trusted. Regression: [`tests/model_exposure.rs`](../tests/model_exposure.rs).

@@ -493,7 +493,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
 pub(crate) fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
     use syntax::E;
     declarations.iter().find(|stmt| match &stmt.kind {
-        S::Type(_) | S::Constant { .. } => false,
+        S::Type(_) | S::Constant { .. } | S::AddOn(_) => false,
         S::Fn(f) => !(declarations
             .iter()
             .any(|d| matches!(&d.kind, S::Type(t) if t.name == f.name))
@@ -510,11 +510,12 @@ pub(crate) fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 pub(crate) fn embedded(source: &str) -> Result<Module> {
     let module = memory(source)?;
-    if module
-        .stmts
-        .iter()
-        .any(|s| !matches!(s.kind, S::Fn(_) | S::Type(_) | S::Constant { .. }))
-    {
+    if module.stmts.iter().any(|s| {
+        !matches!(
+            s.kind,
+            S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
+        )
+    }) {
         return Err(error(
             "KS_MODULE_BODY",
             "Expected a function, type or exported constant",
@@ -1817,7 +1818,7 @@ impl<'a> Graph<'a> {
                     }
                     imports.insert(alias.clone(), target);
                 }
-                S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
+                S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {}
                 // A view that is not exported is still only a function.
                 S::Bind { value, .. } if views_block(value) => {}
                 #[cfg(feature = "host")]
