@@ -77,6 +77,8 @@ mod tests {
                 .map(|ops| Body {
                     slots: 0,
                     ops: ops.to_vec(),
+                    #[cfg(feature = "parallel-exec")]
+                    joins: Default::default(),
                 })
                 .collect(),
             slots: (0..layouts).map(|i| vec![i]).collect(),

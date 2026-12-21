@@ -592,7 +592,12 @@ impl<'a> Analysis<'a> {
                     self.type_name(span, token);
                 }
             }
-            annotation = matches!(token, ":" | "->" | "|");
+            // `id from User` names a type too.
+            annotation = matches!(token, ":" | "->" | "|")
+                || token == "from"
+                    && tokens
+                        .peek()
+                        .is_some_and(|(_, t)| t.starts_with(char::is_uppercase));
         }
     }
 
