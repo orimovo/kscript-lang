@@ -163,7 +163,14 @@ impl Walk<'_> {
                     self.expr(e);
                 }
             }
-            S::AddOn(a) => self.declare(&a.name, start, end),
+            S::AddOn(a) => {
+                self.declare(&a.name, start, end);
+                if let Some(body) = &mut a.body {
+                    // `next()` is the wrapped function, never an import.
+                    self.declare("next", start, end);
+                    self.block(body);
+                }
+            }
             S::Try(body, catches, cleanup) => {
                 self.block(body);
                 for c in catches {

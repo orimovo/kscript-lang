@@ -80,7 +80,7 @@ pub(super) fn instance_spellings(t: &str) -> Vec<&str> {
     found
 }
 
-fn placeholder() -> Rule {
+pub(super) fn placeholder() -> Rule {
     Rule {
         base: "map",
         min: None,

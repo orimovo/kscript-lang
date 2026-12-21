@@ -681,6 +681,14 @@ impl<'a> Analysis<'a> {
                     self.builder = None;
                     self.scopes = outside;
                 }
+                S::AddOn(a) => {
+                    if let Some(body) = &a.body {
+                        // As in a function, no top-level captures.
+                        let outside = std::mem::replace(&mut self.scopes, vec![Scope::new()]);
+                        self.block(body, s.end);
+                        self.scopes = outside;
+                    }
+                }
                 S::Constant { value, .. } => {
                     self.annotations(s.start, value.start);
                     self.expr(value);

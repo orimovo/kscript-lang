@@ -87,23 +87,24 @@ impl Compiler<'_, '_> {
 /// The literal arguments the link pass recorded for `word`.
 fn index_entry<'a>(module: &'a crate::modules::Module, word: &str) -> Option<&'a str> {
     module.stmts.iter().find_map(|stmt| match &stmt.kind {
-        S::Fn(f) if f.export && f.name == "index" => match &f.body[crate::syntax::guard_count(f)..]
-        {
-            [
-                Stmt {
-                    kind:
-                        S::Return(Some(Expr {
-                            kind: E::Map(entries, _),
-                            ..
-                        })),
-                    ..
+        S::Fn(f) if f.export && f.name == "index" => {
+            match &f.body[crate::syntax::prefix_count(f)..] {
+                [
+                    Stmt {
+                        kind:
+                            S::Return(Some(Expr {
+                                kind: E::Map(entries, _),
+                                ..
+                            })),
+                        ..
+                    },
+                ] => match &entries.iter().find(|(k, _)| k == word)?.1.kind {
+                    E::Str(args) => Some(args.as_str()),
+                    _ => None,
                 },
-            ] => match &entries.iter().find(|(k, _)| k == word)?.1.kind {
-                E::Str(args) => Some(args.as_str()),
                 _ => None,
-            },
-            _ => None,
-        },
+            }
+        }
         _ => None,
     })
 }

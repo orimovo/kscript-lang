@@ -328,6 +328,10 @@ fn site_at<'a>(
                 }
                 &f.body
             }
+            S::AddOn(a) if a.body.as_deref().is_some_and(contains) => {
+                bindings.clear();
+                a.body.as_ref()?
+            }
             S::Fn(f)
                 if !f.params.iter().any(|p| {
                     p.default

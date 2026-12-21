@@ -36,6 +36,7 @@ impl Compiler<'_, '_> {
         true
     }
     pub(super) fn finish_exit(&mut self, exit: Exit) -> Result<()> {
+        self.cleanup_exit(exit)?;
         if self.leave_region(exit) {
             return Ok(());
         }
@@ -61,7 +62,7 @@ impl Compiler<'_, '_> {
         }
         Ok(())
     }
-    fn filter_error(&mut self, slot: usize, kind: &str) -> usize {
+    pub(super) fn filter_error(&mut self, slot: usize, kind: &str) -> usize {
         let field = self.key("type");
         let equal = self.key("==");
         let mut found = vec![];
@@ -248,6 +249,7 @@ impl Compiler<'_, '_> {
         self.scopes.push(HashMap::new());
         let slot = self.declare("err", "map".into(), false)?;
         self.emit(Op::Store(slot));
+        self.pass_refusal(slot);
         let skip = kind.map(|k| self.filter_error(slot, k));
         // The type sits between `catch` and the `=>` before the fallback.
         let at = kind
@@ -257,6 +259,7 @@ impl Compiler<'_, '_> {
                 Some((end.checked_sub(k.len())?, end))
             })
             .unwrap_or_else(|| span(fallback));
+        self.refusal_filter(kind, at)?;
         self.typed_failure(slot, "err", kind, at)?;
         self.caught.push(slot);
         let other = match &fallback.kind {
@@ -326,7 +329,12 @@ impl Compiler<'_, '_> {
         self.emit(Op::Store(payload));
         // Establish the handler with a clean operand stack.
         let second = self.emit(Op::Guard(0));
+        // Raised under the second guard, so the cleanup still runs.
+        if !catches.is_empty() {
+            self.pass_refusal(payload);
+        }
         for catch in catches {
+            self.refusal_filter(catch.kind.as_deref(), catch.kind_at)?;
             self.facts = failed_entry.clone();
             self.scopes.push(HashMap::new());
             let slot = self.declare(&catch.name, "map".into(), false)?;
@@ -378,7 +386,7 @@ impl Compiler<'_, '_> {
         for catch in catches {
             self.forget_assigned(&catch.body);
         }
-        self.block(cleanup)?;
+        self.cleanup(cleanup, mode, payload)?;
         if let Some(after) = after {
             self.facts = after;
             self.forget_assigned(cleanup);

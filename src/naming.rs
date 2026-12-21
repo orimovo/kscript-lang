@@ -252,7 +252,8 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
                     expr(e, f)
                 }
             }
-            S::Return(None) | S::Break | S::Continue | S::Import { .. } | S::AddOn(_) => {}
+            S::AddOn(a) => visit(a.body.as_deref().unwrap_or_default(), f),
+            S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
         }
     }
 }
@@ -288,7 +289,7 @@ fn children<'a>(items: &'a [Child], f: &mut dyn FnMut(Item<'a>)) {
     }
 }
 
-fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
+pub(crate) fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
     f(Item::Expr(e));
     match &e.kind {
         E::Match(subject, arms, fallback) => {

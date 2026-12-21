@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
+mod add_ons;
 mod arguments;
 pub(crate) use arguments::{method_flags, method_words};
 mod builders;
@@ -369,6 +370,13 @@ struct Context<'a> {
     /// Instances whose rules wait for the signature rules' IDs.
     pending: Vec<usize>,
     constructing: bool,
+    /// The outermost add-on of each function that has one, or why it cannot
+    /// run, by the function's address.
+    wrapped: HashMap<*const Function, Result<usize>>,
+    /// What each compiled add-on wraps, by its body.
+    next: HashMap<usize, add_ons::Next>,
+    /// Arguments copied for add-ons so far.
+    forwarded: usize,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -682,6 +690,9 @@ impl<'a> Context<'a> {
             closures: vec![],
             parallel: vec![],
             record_ids: HashMap::new(),
+            wrapped: HashMap::new(),
+            next: HashMap::new(),
+            forwarded: 0,
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -1372,11 +1383,12 @@ impl<'a> Context<'a> {
             }) {
                 return Err(err("KS_DUPLICATE", at, "The name is already declared"));
             }
-            for ty in add_on.params.iter().chain(&add_on.result) {
+            for ty in add_on.params.iter().flatten().chain(&add_on.result) {
                 if !add_on.vars.contains(ty) {
                     self.checked_type(module, ty, at)?;
                 }
             }
+            add_ons::check_body(stmts, add_on, at)?;
         }
         Ok(())
     }
@@ -1948,6 +1960,7 @@ fn compile_with_root(
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
     let arena = std::cell::OnceCell::new();
+    let (wrapping, declared) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
     let mut cx = Context::new(modules, 0)?;
     let mut symbols = vec![];
     let mut types = vec![Value::Null; cx.program.rules.len()];
@@ -2097,6 +2110,21 @@ fn compile_with_root(
             }
         }
     }
+    let built = cx.wrap_functions();
+    for (m, f) in wrapping.get_or_init(|| built) {
+        cx.functions.push((*m, f));
+    }
+    let built = cx.add_on_bodies();
+    for (m, f) in declared.get_or_init(|| built) {
+        cx.check_add_on(
+            *m,
+            f,
+            #[cfg(feature = "lsp")]
+            expression_types.as_deref_mut(),
+        )
+        .map_err(|e| in_module(&modules[*m], e))?;
+    }
+    cx.forget_opaque();
     // A composed method that reads a field of a composing type fails on the
     // interface alone. Find those before any call is compiled.
     for (module, fid) in trait_methods(&cx) {
@@ -2125,6 +2153,7 @@ fn compile_with_root(
         let copied = cx.stamped.values().any(|&(_, stamp)| stamp == id);
         let mut c = Compiler::blank(&mut cx, m, function);
         c.copied = copied;
+        c.next = c.cx.next.get(&id).cloned();
         #[cfg(feature = "lsp")]
         {
             // Byte offsets are local to a single document.
@@ -2237,6 +2266,8 @@ struct Compiler<'a, 'b> {
     // Record literals already held to their type: module, span and rule.
     checked: std::cell::RefCell<Vec<(usize, Span, usize)>>,
     expanding: usize,
+    /// The function an add-on's `next()` runs.
+    next: Option<add_ons::Next>,
     // Slots of each required named alternative. One of them holds a value.
     required: Vec<Vec<usize>>,
     handler: Option<Box<scoped::Handler>>,
@@ -2275,6 +2306,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             facts: Facts::new(),
             assigned: vec![],
             expanding: 0,
+            next: None,
             checked: Default::default(),
             required: vec![],
             handler: None,
@@ -2560,6 +2592,7 @@ impl Compiler<'_, '_> {
         if is_hidden(actual) && expected != "any" {
             return Err(hidden_error(where_));
         }
+        self.cx.check_opaque(actual, expected, where_)?;
         // A null literal keeps the clearer literal diagnostic.
         if actual != "null" && !accepts_null(expected) {
             present(actual, where_)?;
@@ -2998,7 +3031,8 @@ impl Compiler<'_, '_> {
                 }
                 S::Lambda(name, f) => self.lambda(name, f, stmt.end - stmt.start)?,
                 S::Guard(policy, params) => self.policy_guard(policy, params)?,
-                S::Apply(add_on) => self.add_on(stmt, add_on)?,
+                // The rest of the body is compiled apart, for `next()`.
+                S::Apply(_) => return self.run_add_ons(),
                 // A scalar top-level constant is shared with declared functions.
                 S::Bind { mode, name, .. }
                     if mode == "const"
@@ -4596,6 +4630,9 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
+        if let Some(kind) = self.next_call(target)? {
+            return Ok(kind);
+        }
         if let E::Property(v, member, false, _) = &target.kind
             && let Some((id, record)) = self.tagged_variant(v, member, span(target))?
         {

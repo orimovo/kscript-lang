@@ -328,7 +328,17 @@ A `[guards, handler]` list lowers to `->use`, so it cannot skip a group guard or
 
 ## Function add-ons
 
-[`->name()`](language.md#add-ons) is refused until add-ons can run, so no written behaviour is dropped in silence and no add-on changes grants or shares a result between users. `->can` must be written first. The pass that links a library's `index()` keeps a guard or add-on written on it. Before this, it removed such a guard. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs).
+[`->name()`](language.md#add-ons) is compiled into the function, so no caller skips it.
+
+| Boundary | Rule |
+| --- | --- |
+| Refusals | Every `->can` of the function runs before its first add-on. A `Forbidden` raised inside the wrapped function cannot be caught, replaced or dropped by an add-on. A function the add-on calls itself is ordinary code |
+| Grants | The add-on's body is checked against its own package's grants and the wrapped body against its own. Neither borrows. A package using an add-on needs every grant of the add-on's package (`KS_GRANT`), as for a call |
+| Function values | A wrapped function passed to a package answers for the add-on and for the body behind it |
+| Trust | An add-on can skip the function, run it twice or keep its result. Install one as you would any library. It does not see the arguments |
+| Drift | A library that adds a host operation to an add-on is lock drift, as for any function |
+
+An add-on without a body is refused where it is used, never dropped in silence. The pass that links a library's `index()` keeps a guard or add-on written on it. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs) and [`tests/package_authority.rs`](../tests/package_authority.rs).
 
 ## Exposed models
 
