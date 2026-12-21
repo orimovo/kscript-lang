@@ -5,6 +5,8 @@ use crate::values::Val;
 mod cycle;
 mod integers;
 mod nested;
+#[cfg(feature = "parallel-exec")]
+pub(crate) mod parallel;
 pub(crate) mod periodic;
 pub(crate) mod reduction;
 mod text;
@@ -72,11 +74,27 @@ pub enum Op {
     Raise,
     Return,
     Halt,
+    /// The first key of a `parallel` block, armed to join its entries.
+    #[cfg(feature = "parallel-exec")]
+    Fork(usize),
 }
 #[derive(Clone, Debug)]
 pub struct Body {
     pub slots: usize,
     pub ops: Vec<Op>,
+    #[cfg(feature = "parallel-exec")]
+    pub joins: Vec<Join>,
+}
+/// Where one `parallel` block's entries lie in its body.
+#[cfg(feature = "parallel-exec")]
+#[derive(Clone, Debug)]
+pub struct Join {
+    /// The first entry's key in the string table.
+    pub key: usize,
+    /// Each entry's instructions, from start to end, excluding its key.
+    pub entries: Vec<(usize, usize)>,
+    /// The instruction that builds the record.
+    pub end: usize,
 }
 #[derive(Debug, Default)]
 pub struct Program {
@@ -177,6 +195,9 @@ impl Program {
             locals,
             output,
             &mut frames,
+            Vec::with_capacity(32),
+            #[cfg(feature = "parallel-exec")]
+            &mut Default::default(),
             #[cfg(feature = "debug")]
             observer,
         )
@@ -225,6 +246,9 @@ impl Program {
             locals,
             output,
             &mut Vec::new(),
+            Vec::with_capacity(32),
+            #[cfg(feature = "parallel-exec")]
+            &mut Default::default(),
             #[cfg(feature = "debug")]
             observer,
         )
@@ -232,29 +256,40 @@ impl Program {
 
     // The caller's frames stay readable after a fault, so a diagnostic can
     // name the application's own call site.
+    #[cfg_attr(feature = "parallel-exec", allow(clippy::too_many_arguments))]
     fn execute_with(
         &self,
         f: &mut Frame,
         mut locals: Vec<Val>,
         output: &mut String,
         frames: &mut Vec<Frame>,
+        mut stack: Vec<Val>,
+        #[cfg(feature = "parallel-exec")] state: &mut parallel::State<'_>,
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
         let methods = runtime::MethodScope::default();
+        // A joined entry counts its caller's captures against the same limit.
+        #[cfg(feature = "parallel-exec")]
+        methods.set_live(state.live);
         let mut guards: Vec<(usize, usize, usize)> = Vec::new();
-        let mut stack: Vec<Val> = Vec::with_capacity(32);
         macro_rules! pop {
             () => {
                 stack.pop().ok_or("KS_STACK")?
             };
         }
         let strings = &self.strings;
-        let mut ops = &self.bodies[0].ops;
+        let mut ops = &self.bodies[f.body].ops;
         #[cfg(feature = "host")]
         let mut remaining = crate::system::steps();
         #[cfg(not(feature = "host"))]
         let mut remaining = runtime::STEPS;
+        // A joined entry has what is left of its block's budget, and one
+        // step for the `Halt` that ends it.
+        #[cfg(feature = "parallel-exec")]
+        if let Some(budget) = state.budget {
+            remaining = budget + 1;
+        }
         let mut ranges = Ranges::default();
         let mut literals: Vec<Option<Val>> = Vec::new();
         #[cfg(feature = "debug")]
@@ -302,7 +337,7 @@ impl Program {
         // as steps, so creating values in a loop stays within the budget.
         // Charges and fused operations can step over any one value, so poll
         // once the count has passed a threshold.
-        #[cfg(feature = "host")]
+        #[cfg(any(feature = "host", feature = "parallel-exec"))]
         let mut next_check = remaining.saturating_sub(1) / 1024 * 1024;
         macro_rules! charge {
             ($cost:expr) => {{
@@ -316,9 +351,14 @@ impl Program {
         }
         while remaining > 0 {
             remaining -= 1;
-            #[cfg(feature = "host")]
+            #[cfg(any(feature = "host", feature = "parallel-exec"))]
             if remaining <= next_check {
+                #[cfg(feature = "host")]
                 crate::system::check_deadline()?;
+                #[cfg(feature = "parallel-exec")]
+                if state.cancelled() {
+                    return Err("KS_CANCELLED".into());
+                }
                 next_check = remaining.saturating_sub(1) / 1024 * 1024;
             }
             if stack.len() > 65_536 {
@@ -337,7 +377,43 @@ impl Program {
                     // Work that ran past a run deadline is not a success.
                     #[cfg(feature = "host")]
                     crate::system::check_run()?;
+                    #[cfg(feature = "parallel-exec")]
+                    {
+                        state.left = remaining;
+                    }
                     return Ok(stack.pop());
+                }
+                #[cfg(feature = "parallel-exec")]
+                Fork(n) => {
+                    let join = &self.bodies[f.body].joins[n];
+                    let at = parallel::At {
+                        body: f.body,
+                        base: f.base,
+                        depth: frames.len(),
+                        height: stack.len(),
+                        live: methods.live(),
+                        remaining,
+                    };
+                    match (!observed)
+                        .then(|| parallel::join(self, n, at, &locals, state))
+                        .flatten()
+                    {
+                        Some((values, used)) => {
+                            remaining -= used;
+                            for (&(start, _), value) in join.entries.iter().zip(values) {
+                                // Each value's key is the instruction before it.
+                                let key = match ops[start - 1] {
+                                    String(k) => k,
+                                    _ => join.key,
+                                };
+                                stack.push(Val::Str((&strings[key]).into()));
+                                stack.push(value);
+                            }
+                            f.pc = join.end;
+                            continue;
+                        }
+                        None => Val::Str((&strings[join.key]).into()),
+                    }
                 }
                 Int(n) => Val::Int(n),
                 Float(n) => Val::Float(n),

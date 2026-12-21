@@ -564,7 +564,7 @@ for n in 0..10 {
 
 ## Parallel blocks
 
-`parallel { name: value, ... }` evaluates independent values and returns one record. **Entries run one after another today.** The rules below are what allows them to run at once later, so changing the block back to separate `let` bindings never changes the result.
+`parallel { name: value, ... }` evaluates independent values and returns one record. **Entries run one after another in every released build.** The experimental `parallel-exec` build feature lets `kscript run` join them on up to four threads with the same results ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). The rules below are what allows them to run at once later, so changing the block back to separate `let` bindings never changes the result.
 
 ```kscript
 fn heading(title: string): string => "Issue: {title}"

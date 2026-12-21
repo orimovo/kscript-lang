@@ -563,6 +563,23 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Clone, Default)]
 pub struct Methods(Option<Rc<BTreeMap<usize, Rc<Callback>>>>);
 
+#[cfg(feature = "parallel-exec")]
+impl Methods {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+#[cfg(feature = "parallel-exec")]
+impl MethodScope {
+    pub(crate) fn live(&self) -> usize {
+        self.0.get()
+    }
+    pub(crate) fn set_live(&self, live: usize) {
+        self.0.set(live);
+    }
+}
+
 impl std::fmt::Debug for Methods {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Methods")
