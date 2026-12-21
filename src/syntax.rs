@@ -272,7 +272,8 @@ impl Expr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum E {
-    Match(Box<Expr>, Vec<(Expr, Expr)>, Box<Expr>),
+    // The optional `_` arm keeps the byte where its `_` starts.
+    Match(Box<Expr>, Vec<(Expr, Expr)>, Option<(usize, Box<Expr>)>),
     Throw(Option<Box<Expr>>),
     Catch(Box<Expr>, Option<String>, Box<Expr>),
     Null,
@@ -3376,8 +3377,8 @@ impl<'a> Parser<'a> {
                 self.tokens[self.at].block = true;
                 self.need("{")?;
                 let mut cases = vec![];
-                while self.text() != "_" {
-                    if matches!(self.text(), "}" | "") {
+                while !matches!(self.text(), "_" | "}") {
+                    if self.text().is_empty() {
                         let mut error = self.peek().error("Add a `_` arm");
                         error["expected"] = json!("_");
                         return Err(error);
@@ -3388,14 +3389,22 @@ impl<'a> Parser<'a> {
                     cases.push((pattern, self.expr(0)?));
                     self.take(",");
                 }
-                self.tokens[self.at].statement = true;
-                self.bump();
-                self.need("=>")?;
-                let fallback = self.expr(0)?;
-                self.take(",");
+                let mut fallback = None;
+                if self.text() == "_" {
+                    self.tokens[self.at].statement = true;
+                    let start = self.peek().start;
+                    self.bump();
+                    self.need("=>")?;
+                    fallback = Some((start, Box::new(self.expr(0)?)));
+                    self.take(",");
+                } else if cases.is_empty() {
+                    let mut error = self.peek().error("Add a `_` arm");
+                    error["expected"] = json!("_");
+                    return Err(error);
+                }
                 self.tokens[self.at].block = true;
                 self.need("}")?;
-                Ok(E::Match(Box::new(input), cases, Box::new(fallback)))
+                Ok(E::Match(Box::new(input), cases, fallback))
             }
             "throw" => self.thrown(),
             "null" => {

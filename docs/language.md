@@ -364,10 +364,36 @@ echo title
 | `Lookup.found(item)` as a `match` arm | Binds `item` to the payload by position, inside that arm only. `_` skips a field. A wrong count is `KS_ARGUMENT` and a variant of another enum is `KS_TYPE` |
 | Subject typed `any` | Checked once as the enum named by the first arm, then matched. It must be a constructed or decoded variant: a plain map is `KS_TYPE` (decode it first) |
 | `r.issue` outside an arm | `KS_FIELD`. A payload is read only where a variant was selected |
-| `match` without a final `_` | Still `KS_SYNTAX`. Coverage checks are a later change |
+| `match` without a final `_` | Allowed when every variant is named (see [coverage](#a-match-covers-every-variant)). Otherwise `KS_MATCH` for an enum and `KS_SYNTAX` for an open subject |
 | Map literal key `"#tag"` (other keys starting with `#` stay ordinary) | `KS_SYNTAX`. This only catches an accident. It is not a security boundary: `m["#tag"] = ...` still builds a tag in a script |
 
-Arm results join: all arms of one type give that type, otherwise `any`. Unselected arms do not run. The value is a map holding the tag `#tag` and the payload, so `==`, `echo` and `toJson` work and `kscript describe` lists each variant's fields under `variants` and its `decode`. Requiring one, exhaustive matching and typed exception payloads are the two later changes of plan step 06.
+Arm results join: all arms of one type give that type, otherwise `any`. Unselected arms do not run. The value is a map holding the tag `#tag` and the payload, so `==`, `echo` and `toJson` work and `kscript describe` lists each variant's fields under `variants` and its `decode`. Typed exception payloads are the last change of plan step 06.
+
+#### A `match` covers every variant
+
+A `match` over an enum, string-backed or tagged, either names every variant or ends with `_`. A closed enum needs no `_`, so adding a variant fails every `match` that has not handled it.
+
+```kscript
+enum Lookup { found(id: int), missing, stale(id: int) }
+fn label(r: Lookup): string => match r {
+    Lookup.found(id) => "found {id}"
+    Lookup.missing => "missing"
+    Lookup.stale(id) => "stale {id}"
+}
+echo label(Lookup.stale(id: 2))
+```
+
+| Case | Result |
+| --- | --- |
+| A variant is not named and there is no `_` | `KS_MATCH` at the closing `}`. The diagnostic lists `missing` (names) and `arms` (patterns such as `Lookup.found(id)`, qualified as the existing arms are). The editor's quick fix adds each as `arm => null`, and completion at an arm start offers the unnamed ones |
+| Subject `Lookup?` with no `_` | `KS_MATCH`: null is not a variant, so `_` is the arm that takes it. `arms` ends with `_` |
+| An arm repeats an earlier variant (`Lookup.missing` twice, `Color.red` then a bare `red`) | `KS_UNREACHABLE` at the repeated pattern |
+| A `_` after every variant of a non-null subject | `KS_UNREACHABLE` at the `_`. Keep `_` for a nullable subject or an open input |
+| A subject that is not an enum (`int`, `string`, `any` with no variant arm) and no `_` | `KS_SYNTAX` at the closing `}`, as before |
+| A repeated `int`, `string` or `bool` literal arm | `KS_UNREACHABLE` |
+| `any` subject | Checked as the enum its first arm names (a plain map is still `KS_TYPE`), then covered like any other |
+
+There are no guards: an arm is a variant or `_`, so one variant cannot be half covered. The last arm of a closed `match` runs without a test, since earlier arms ruled out every other variant. An arm that is not a literal member (a variable holding one) covers nothing. The check is the same on the VM and the standalone executable because it runs in the compiler. ⚠️ A `match` over an enum that has a `_` after every variant now fails to compile with `KS_UNREACHABLE`; delete the `_`.
 
 #### Variants come from construction or `decode`
 

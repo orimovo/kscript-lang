@@ -193,7 +193,7 @@ fn malformed_variants_fail_at_their_source_bytes() {
         ),
         (
             "fn f(r: Lookup) => match r { Lookup.found(a) => 1 }",
-            "KS_SYNTAX",
+            "KS_MATCH",
             "}",
         ),
         (

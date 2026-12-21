@@ -304,6 +304,42 @@ impl Analysis<'_> {
         {
             edits.push(json!({"name":fix,"kind":"quickfix","range":self.range(&(start..end)),"newText":fix}));
         }
+        // `KS_MATCH`: add an arm for each variant the match leaves out.
+        if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
+            && self.doc.issue["code"] == "KS_MATCH"
+            && let (Some(start), Some(end), Some(arms)) = (
+                self.doc.issue["start"].as_u64().map(|n| n as usize),
+                self.doc.issue["end"].as_u64().map(|n| n as usize),
+                self.doc.issue["arms"].as_array(),
+            )
+            && start <= selection.end
+            && selection.start <= end
+            && self.source.is_char_boundary(start)
+            && let arms = arms.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>()
+            && !arms.is_empty()
+        {
+            let line = self.source[..start].rfind('\n').map_or(0, |i| i + 1);
+            let before = &self.source[line..start];
+            let (at, text) = if before.trim().is_empty() {
+                // The brace has its own line: one arm a line above it.
+                let eol = if self.source[..line].ends_with("\r\n") {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                let text: String = arms
+                    .iter()
+                    .map(|arm| format!("{before}    {arm} => null{eol}"))
+                    .collect();
+                (line, text)
+            } else {
+                let head = self.source[..start].trim_end();
+                let sep = if head.ends_with(',') { " " } else { ", " };
+                let text: Vec<_> = arms.iter().map(|arm| format!("{arm} => null")).collect();
+                (head.len(), format!("{sep}{}", text.join(", ")))
+            };
+            edits.push(json!({"name":"Add the missing match arms","kind":"quickfix","range":self.range(&(at..at)),"newText":text}));
+        }
         // `@deprecated(use: name)`: replace a flagged use with the named one.
         if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
             && let Ok(module) = crate::modules::memory_source(self.source, false)

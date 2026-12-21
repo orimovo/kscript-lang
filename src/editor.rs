@@ -204,7 +204,7 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
                     .iter()
                     .find_map(|(a, b)| visit(a).or_else(|| visit(b)))
             })
-            .or_else(|| visit(fallback)),
+            .or_else(|| fallback.as_ref().and_then(|(_, fallback)| visit(fallback))),
         E::Binary(left, _, right) | E::Index(left, right) => visit(left).or_else(|| visit(right)),
         E::Ternary(test, yes, no) => visit(test).or_else(|| visit(yes)).or_else(|| visit(no)),
         _ => None,
@@ -710,6 +710,48 @@ fn listing(
             .cloned()
             .collect(),
     )
+}
+
+// The subject name and the members already named, when the tokens end inside
+// the braces of a `match` over one name.
+type Arms<'a> = (&'a str, Option<String>, Vec<(&'a str, &'a str)>);
+fn match_arms<'a>(tokens: &[&'a str]) -> Option<Arms<'a>> {
+    let mut depth = 0usize;
+    let open = tokens.iter().rposition(|t| match *t {
+        "}" => {
+            depth += 1;
+            false
+        }
+        "{" if depth > 0 => {
+            depth -= 1;
+            false
+        }
+        "{" => true,
+        _ => false,
+    })?;
+    let [.., "match", subject] = &tokens[..open] else {
+        return None;
+    };
+    let mut named = vec![];
+    for window in tokens[open..].windows(3) {
+        if let [owner, ".", member] = window {
+            named.push((*owner, *member));
+        }
+    }
+    // How the first written arm qualifies the enum, such as `lib.Auth`.
+    let mut chain = vec![];
+    let mut at = open + 1;
+    while let Some(&word) = tokens.get(at)
+        && word.starts_with(char::is_alphabetic)
+    {
+        chain.push(word);
+        if tokens.get(at + 1) != Some(&".") {
+            break;
+        }
+        at += 2;
+    }
+    let qualifier = (chain.len() > 1).then(|| chain[..chain.len() - 1].join("."));
+    Some((subject, qualifier, named))
 }
 
 fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Function> {
@@ -1461,6 +1503,40 @@ pub(crate) fn complete_with(
             }
         }
         return Ok(json!({"items":items,"start":start,"end":end}));
+    }
+    // At the start of a `match` arm, offer an arm for each enum member the
+    // match does not yet name.
+    if let Some((subject, qualifier, named)) = match_arms(&tokens)
+        && (matches!(tokens.last(), Some(&("{" | ",")))
+            || prefix[..start]
+                .trim_end_matches([' ', '\t'])
+                .ends_with('\n'))
+        && let Some(tree) = recover(&s[..start], &tokens, "_ => null")
+    {
+        let graph = project(&tree);
+        if let Some(Site::Kind(_, Some(rule))) =
+            completion_site(&tree, start, Some((subject, "->")), graph.as_deref())
+            && rule.base == "enum"
+        {
+            let kind = qualifier.unwrap_or_else(|| rule.name.clone());
+            for (member, payload) in &rule.members {
+                if named.contains(&(rule.name.as_str(), member.as_str())) {
+                    continue;
+                }
+                let fields: Vec<&str> = declaration(&tree, graph.as_deref(), 0, payload)
+                    .filter(|_| payload.contains('#'))
+                    .map_or(vec![], |d| {
+                        let names = d.members.iter().map(|(n, _)| n.as_str());
+                        names.filter(|n| !n.starts_with('#')).collect()
+                    });
+                if fields.is_empty() {
+                    offer(&format!("{kind}.{member}"), "");
+                } else {
+                    offer(&format!("{kind}.{member}({})", fields.join(", ")), "");
+                }
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
     }
     let mut label = None;
     if matches!(tokens.as_slice(), [.., ":"] | [.., ")", "->"]) {

@@ -1384,7 +1384,9 @@ impl<'a> Analysis<'a> {
                     self.expr(key);
                     self.expr(arm);
                 }
-                self.expr(fallback);
+                if let Some((_, fallback)) = fallback {
+                    self.expr(fallback);
+                }
             }
             E::Catch(input, _, fallback) => {
                 self.expr(input);

@@ -18,7 +18,10 @@ impl Compiler<'_, '_> {
                 for (_, result) in cases {
                     self.strict_literal(result, expected)?;
                 }
-                self.strict_literal(fallback, expected)
+                match fallback {
+                    Some((_, fallback)) => self.strict_literal(fallback, expected),
+                    None => Ok(()),
+                }
             }
             E::Binary(a, op, b) if op == "??" => {
                 self.strict_literal(a, expected)?;
