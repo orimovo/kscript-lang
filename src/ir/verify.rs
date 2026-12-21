@@ -10,6 +10,9 @@ pub struct State {
     pub stack: Vec<Ty>,
 }
 
+/// The block a terminator names, then the block that follows it.
+pub type Edges = (Option<(u32, State)>, Option<State>);
+
 /// The parts of a module an instruction can refer to.
 pub struct Scope<'a> {
     pub strings: usize,
@@ -143,14 +146,8 @@ impl State {
         self.push(ty)
     }
 
-    /// The state on each edge out of a terminator: the block it names, then
-    /// the block that follows.
-    pub fn leave(
-        mut self,
-        inst: Inst,
-        entry: bool,
-        result: Ty,
-    ) -> Checked<(Option<(u32, State)>, Option<State>)> {
+    /// The state on each edge out of a terminator.
+    pub fn leave(mut self, inst: Inst, entry: bool, result: Ty) -> Checked<Edges> {
         use Inst::*;
         Ok(match inst {
             Fall => (None, Some(self)),

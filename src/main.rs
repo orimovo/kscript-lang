@@ -54,6 +54,9 @@ mod pack_codec;
 mod process;
 #[cfg(any(test, feature = "fast-build"))]
 mod prune;
+// Plan step 11 prototype. No program can reach it yet.
+#[cfg(all(test, feature = "host"))]
+mod reads;
 mod refinement;
 mod runtime;
 #[cfg(feature = "host")]

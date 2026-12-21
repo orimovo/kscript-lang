@@ -445,22 +445,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             }
         }
         ("hostRead", [Val::Str(file)]) => {
-            let path = resolve(&host.read, file, deadline)?;
-            let meta = metadata(&path)?;
-            if !meta.is_file() {
-                return Err(DENIED);
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if meta.nlink() != 1 {
-                    return Err(DENIED);
-                }
-            }
-            if meta.len() > MAX_BYTES as u64 {
-                return Err(LIMIT);
-            }
-            let file = fs::File::open(path).map_err(|_| "KS_IO")?;
+            let file = open_text(&host.read, file, deadline)?;
             read_text(file, None, deadline).map(|(text, _)| text)
         }
         ("hostWrite", [Val::Str(file), Val::Str(text)]) => {
@@ -530,6 +515,30 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         _ => Err("KS_TYPE"),
     })
     .map_err(String::from)
+}
+
+/// The one way a script's file name becomes an open file to read.
+pub(crate) fn open_text(
+    root: &Option<PathBuf>,
+    name: &str,
+    deadline: Instant,
+) -> Checked<fs::File> {
+    let path = resolve(root, name, deadline)?;
+    let meta = metadata(&path)?;
+    if !meta.is_file() {
+        return Err(DENIED);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(DENIED);
+        }
+    }
+    if meta.len() > MAX_BYTES as u64 {
+        return Err(LIMIT);
+    }
+    fs::File::open(path).map_err(|_| "KS_IO")
 }
 
 pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
@@ -953,10 +962,19 @@ fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked
 }
 
 pub(crate) fn read_text(
-    mut input: impl Read,
+    input: impl Read,
     delimiter: Option<&[u8]>,
     deadline: Instant,
 ) -> Checked<(Val, Vec<u8>)> {
+    read_string(input, delimiter, deadline).map(|(text, rest)| (Val::Str(text.into()), rest))
+}
+
+// Plain text, which unlike a value can cross threads.
+pub(crate) fn read_string(
+    mut input: impl Read,
+    delimiter: Option<&[u8]>,
+    deadline: Instant,
+) -> Checked<(String, Vec<u8>)> {
     let limit = if delimiter.is_some() {
         FRAME
     } else {
@@ -989,7 +1007,7 @@ pub(crate) fn read_text(
         }
     }
     let text = String::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
-    Ok((Val::Str(text.into()), remainder))
+    Ok((text, remainder))
 }
 
 // A close with unread input can reset the connection on macOS and discard
