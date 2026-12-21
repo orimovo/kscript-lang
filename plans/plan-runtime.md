@@ -45,11 +45,11 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 | Scheduling | The caller plus up to three helpers, a process-wide limit, no queue. With no helper free the entries run in order, so nested joins progress |
 | Parity | A join is speculation on pure work. Any failure, limit or uncopyable value discards it and the entries run in order, which gives the failure, position and step budget. No second attempt follows in that execution |
 | Limits | Depth, locals, value stack and live captures as in order. At most 64 entries are joined. Each side copies at most 100,000 values, 4 MiB and 32 levels. Copies are bounded, not charged as steps |
-| Cancellation | A failed or over-budget entry signals its siblings, polled every 1,024 steps. Every thread ends before the block does. The run deadline is inherited |
+| Cancellation | A failed or over-budget entry signals its siblings, and a nested join stops with its parent, polled every 1,024 steps. One discarded attempt turns joining off for the whole execution, nested joins included. Every thread ends before the block does. The run deadline is inherited |
 | Effects | Child threads have no host grants |
 | Not joined | Any program with an index assignment (its cost depends on shared storage), function values, attached methods, IP and other domain values, blocks with fewer than two entries that call or loop, `--gc-stats`, the debugger, `kscript test`, standalone image and native builds |
 
-**Left.** Cancellation reaching nested joins, uncharged speculative work near a deadline, joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, cancellable reads, result field names in editor completion.
+**Left.** The one discarded attempt per execution is not charged as steps (at most one pass of each thread, bounded by the step budget and the deadline), so near a deadline an armed run can time out where the sequential one would not. Must be settled before any build enables the feature. joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, cancellable reads, result field names in editor completion.
 
 ## 2. Define a portable intermediate representation
 
