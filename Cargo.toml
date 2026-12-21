@@ -52,6 +52,8 @@ unsafe_code = "forbid"
 
 [features]
 default = []
+# Experimental: run the entries of `parallel { }` at once. Plan step 11.
+parallel-exec = []
 fast-build = []
 fmt = []
 mcp = ["dep:ed25519-dalek"]

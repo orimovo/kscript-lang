@@ -37,6 +37,8 @@ impl Compiler<'_, '_> {
             .collect();
         let outer = self.live;
         let mut fields = BTreeMap::new();
+        #[cfg(feature = "parallel-exec")]
+        let mut bounds = Vec::new();
         for (name, value) in items {
             let key = self.key(name);
             self.emit(Op::String(key));
@@ -45,6 +47,8 @@ impl Compiler<'_, '_> {
             if fields.insert(name.clone(), kind).is_some() {
                 return Err(err("KS_DUPLICATE", span(value), "Duplicate field"));
             }
+            #[cfg(feature = "parallel-exec")]
+            bounds.push((first, self.body.ops.len()));
             let ops = self.body.ops[first..].to_vec();
             let at = span(value);
             self.independent(&ops, &mutable, outer, at)?;
@@ -54,7 +58,16 @@ impl Compiler<'_, '_> {
                 ops,
             });
         }
-        self.emit(Op::Map(items.len()));
+        let _end = self.emit(Op::Map(items.len()));
+        #[cfg(feature = "parallel-exec")]
+        if let Some((name, _)) = items.first() {
+            let key = self.key(name);
+            self.body.joins.push(crate::vm::Join {
+                key,
+                entries: bounds,
+                end: _end,
+            });
+        }
         Ok(format!("#{}", self.cx.record(fields)))
     }
 

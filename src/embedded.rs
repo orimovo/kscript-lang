@@ -33,7 +33,7 @@ impl Handler {
             if module.stmts.iter().any(|s| {
                 !matches!(
                     s.kind,
-                    S::Fn(_) | S::Type(_) | S::Constant { .. } | S::Import { .. }
+                    S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } | S::Import { .. }
                 )
             }) {
                 return Err("KS_MODULE_BODY".into());

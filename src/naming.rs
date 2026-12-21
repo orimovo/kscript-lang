@@ -244,13 +244,15 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
                 }
                 visit(&each.body, f);
             }
-            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) => expr(e, f),
+            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) | S::Apply(e) => {
+                expr(e, f)
+            }
             S::Type(decl) => {
                 for e in &decl.choices {
                     expr(e, f)
                 }
             }
-            S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
+            S::Return(None) | S::Break | S::Continue | S::Import { .. } | S::AddOn(_) => {}
         }
     }
 }
@@ -445,11 +447,14 @@ impl Lint<'_> {
                 }
             }
             S::Fn(f) => self.function(f, start, end),
+            S::AddOn(a) => self.binding(&a.name, self.word(&a.name, start, end, None)),
             // A tagged enum's payload record has no spelling of its own.
             S::Type(decl) if decl.name.contains('#') => {}
             S::Type(decl) => {
-                let at = self.word(&decl.name, start, end, None);
-                if !pascal(&decl.name) {
+                // A nested variant is written by its own name alone.
+                let name = decl.name.rsplit('.').next().unwrap_or(&decl.name);
+                let at = self.word(name, start, end, None);
+                if !pascal(name) {
                     self.warn(NAMING, at, "Use PascalCase for this type name")
                 }
                 if decl.base == "enum" {

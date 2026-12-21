@@ -767,6 +767,8 @@ impl Compiler<'_, '_> {
             body: Body {
                 slots: 0,
                 ops: vec![],
+                #[cfg(feature = "parallel-exec")]
+                joins: Default::default(),
             },
             lambdas: HashMap::new(),
             lambda_work: self.lambda_work,
@@ -1871,6 +1873,92 @@ impl Compiler<'_, '_> {
         self.clear_from(first);
         self.live = first;
         Ok(())
+    }
+
+    /// `->name()`: the named add-on must be declared and fit this function.
+    /// How an add-on runs is undecided, so a fitting one is refused too.
+    /// Nothing is ever compiled that would skip its behaviour in silence.
+    pub(super) fn add_on(&mut self, stmt: &Stmt, target: &Expr) -> Result<()> {
+        let at = (stmt.start, stmt.end);
+        self.at = at;
+        let function = self
+            .function
+            .filter(|f| f.body.iter().any(|s| std::ptr::eq(s, stmt)))
+            .filter(|f| !f.name.contains(['#', '@', '.']));
+        let Some(function) = function else {
+            return Err(err(
+                "KS_ADDON_TARGET",
+                at,
+                "Add-ons go on declared functions",
+            ));
+        };
+        let modules = self.cx.modules;
+        let (owner, name) = match &target.kind {
+            E::Name(name) => (Some(self.module), name),
+            // A listed name, rewritten to its import.
+            E::Property(alias, name, ..) => match &alias.kind {
+                E::Name(n) => (modules[self.module].imports.get(n).copied(), name),
+                _ => (None, name),
+            },
+            _ => return Err(err("KS_CALL", at, "Expected a declared add-on")),
+        };
+        let found = owner.and_then(|owner| {
+            modules[owner].stmts.iter().find_map(|s| match &s.kind {
+                S::AddOn(a) if a.name == *name && (a.export || owner == self.module) => {
+                    Some((owner, a))
+                }
+                _ => None,
+            })
+        });
+        let Some((owner, add_on)) = found else {
+            return Err(err(
+                "KS_CALL",
+                at,
+                "Expected a declared add-on. Import it by name.",
+            ));
+        };
+        let result = function
+            .result
+            .as_deref()
+            .map_or_else(|| "any".into(), |r| self.cx.resolve(self.module, r));
+        let mut bound: Vec<(&str, String)> = vec![];
+        let mut fits = |wanted: &str, actual: String| {
+            if !add_on.vars.iter().any(|v| v == wanted) {
+                return self.cx.resolve(owner, wanted) == actual;
+            }
+            match bound.iter().find(|(v, _)| *v == wanted) {
+                Some((_, kind)) => *kind == actual,
+                None => {
+                    let var = add_on.vars.iter().find(|v| *v == wanted);
+                    bound.extend(var.map(|v| (v.as_str(), actual)));
+                    true
+                }
+            }
+        };
+        let params = function.params.len() == add_on.params.len()
+            && function
+                .params
+                .iter()
+                .zip(&add_on.params)
+                .all(|(p, wanted)| {
+                    p.group.is_none()
+                        && !p.optional
+                        && p.default.is_none()
+                        && fits(wanted, self.cx.resolve(self.module, &p.ty))
+                });
+        // As in a `fn(..)` type, no written result accepts any.
+        if !params || add_on.result.as_deref().is_some_and(|r| !fits(r, result)) {
+            return Err(err(
+                "KS_ADDON_TARGET",
+                at,
+                "The add-on does not fit this function's signature",
+            ));
+        }
+        Err(err(
+            "KS_ADDON_PENDING",
+            at,
+            "The add-on fits, but add-ons cannot run yet. Remove it.",
+        ))
     }
 
     /// `->can(policy)`: call the declared policy with the guarded function's
