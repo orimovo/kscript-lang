@@ -17,6 +17,10 @@ export { listed }
 "#;
 
 fn run(main: &str, lib: &str) -> (bool, String, Value) {
+    run_command("check", main, lib)
+}
+
+fn run_command(command: &str, main: &str, lib: &str) -> (bool, String, Value) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir: PathBuf = std::env::temp_dir().join(format!(
         "kscript-add-ons-{}-{}",
@@ -27,7 +31,7 @@ fn run(main: &str, lib: &str) -> (bool, String, Value) {
     fs::write(dir.join("main.kscript"), main).unwrap();
     fs::write(dir.join("lib.kscript"), lib).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
-        .args(["check", "main.kscript"])
+        .args([command, "main.kscript"])
         .current_dir(&dir)
         .output()
         .unwrap();
@@ -153,6 +157,14 @@ fn a_linked_index_keeps_its_guard_and_add_on() {
     let (ok, text, error) = run(main, &lib("->can(deny)"));
     assert!(!ok, "{text}");
     assert_eq!(error["code"], "KS_SIGNATURE", "{text}");
-    let (ok, text, _) = run(main, &lib("->can(refuse)"));
+    // The guard runs when `index()` does: the refusal is a thrown `Forbidden`.
+    let (ok, text, error) = run_command("run", main, &lib("->can(refuse)"));
+    assert!(!ok, "{text}");
+    assert_eq!(error["code"], "KS_THROW", "{text}");
+    // Only a `Forbidden` is caught here, so this run succeeds for no other error.
+    let caught = "import './lib.kscript' as lib\n\
+                  try { echo lib.index() } catch Forbidden as e { echo \"refused\" }\n";
+    let (ok, text, _) = run_command("run", caught, &lib("->can(refuse)"));
     assert!(ok, "{text}");
+    assert!(text.contains("refused"), "{text}");
 }

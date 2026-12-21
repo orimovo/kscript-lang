@@ -1,0 +1,288 @@
+//! Plan step 19: a model is returned only when it is declared `exposed`. The
+//! model library opts in with `exposed: bool` on `block`; a program that holds
+//! one then returns only types whose whole shape is declared.
+// Block result hooks are a `host` feature.
+#![cfg(feature = "host")]
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+const ORM: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Model { table: string }
+export fn block(name: string, table: string = "t", exposed: bool = false): Model => {table: table}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+export fn page(self: Model): list => []
+"#;
+
+// The same library before it learns `exposed`.
+const OLD: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Model { table: string }
+export fn block(name: string, table: string = "t"): Model => {table: table}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+"#;
+
+const ROUTES: &str = r#"
+export interface State { url: string, path: string }
+export fn block(url: string): State => {url: url, path: ""}
+export fn get(self: State, path: string): State => {url: self.url, path: path}
+export fn matches(self: State): bool => self.url == self.path
+export fn handle(self: State, value: any): string => value->toJson()
+export fn finish(self: State): string => "miss"
+"#;
+
+const MODELS: &str = r#"import './orm.kscript' as orm
+export orm Secret { id: int, hash: string }
+export orm Post(exposed) { id: int, title: string }
+"#;
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-expose-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let p = Self(root);
+        p.put("orm.kscript", ORM);
+        p.put("old.kscript", OLD);
+        p.put("routes.kscript", ROUTES);
+        p.put("models.kscript", MODELS);
+        p
+    }
+    fn put(&self, path: &str, source: &str) {
+        fs::write(self.0.join(path), source).unwrap();
+    }
+    fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        let data = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        (output.status.code(), data)
+    }
+    fn diagnostic(&self, source: &str) -> Value {
+        self.put("main.test.kscript", source);
+        let (status, mut data) = self.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(3), "{source}\n{data}");
+        data["diagnostics"][0].take()
+    }
+    fn accepts(&self, source: &str) {
+        self.put("main.test.kscript", source);
+        let (status, data) = self.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(0), "{source}\n{data}");
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn app(declarations: &str, route: &str) -> String {
+    format!(
+        "import './orm.kscript' as orm\nimport './routes.kscript' as routes\n\
+         import './models.kscript' as models\n{declarations}\n\
+         fn serve(): string {{\n    return routes(\"/a\") {{\n        {route}\n    }}\n}}\necho serve()\n"
+    )
+}
+
+const BOOK: &str = "orm Book { id: int, hash: string }\n";
+
+#[test]
+fn an_unexposed_model_cannot_be_returned() {
+    let p = Project::new("refused");
+    let one = "{id: 1, hash: 'x'}";
+    for (declarations, model) in [
+        (format!("fn show(): Book => {one}"), "Book"),
+        (format!("fn show(): Book? => {one}"), "Book"),
+        (format!("fn show(): list<Book> => [{one}]"), "Book"),
+        (
+            format!("struct Card {{ book: Book }}\nfn show(): Card => {{book: {one}}}"),
+            "Book",
+        ),
+        (
+            format!("struct Card {{ books: list<Book>? }}\nfn show(): Card => {{books: [{one}]}}"),
+            "Book",
+        ),
+        (
+            "orm Shelf(exposed) { book: Book }\nfn show(): Shelf => {book: {id: 1, hash: 'x'}}"
+                .to_owned(),
+            "Book",
+        ),
+        (format!("fn show(): models.Secret => {one}"), "Secret"),
+        (
+            "enum Result { found(book: Book), missing }\nfn show(): Result => Result.missing"
+                .to_owned(),
+            "Book",
+        ),
+    ] {
+        let source = app(&format!("{BOOK}{declarations}"), "get(\"/a\", show)");
+        let d = p.diagnostic(&source);
+        assert_eq!(d["code"], "KS_EXPOSE", "{source}\n{d}");
+        assert_eq!(d["model"], model, "{source}\n{d}");
+    }
+}
+
+#[test]
+fn a_result_the_compiler_cannot_see_through_is_refused() {
+    let p = Project::new("opaque");
+    for declarations in [
+        "fn show(): any => {id: 1, hash: 'x'}",
+        "fn show(): map => {id: 1, hash: 'x'}",
+        "fn show(): list => Book->page()",
+        "fn show() => Book->page()",
+        "struct Card { extra: any }\nfn show(): Card => {extra: 1}",
+    ] {
+        let source = app(&format!("{BOOK}{declarations}"), "get(\"/a\", show)");
+        let d = p.diagnostic(&source);
+        assert_eq!(d["code"], "KS_EXPOSE", "{source}\n{d}");
+    }
+}
+
+#[test]
+fn an_inline_handler_is_held_to_the_same_rule_at_the_returned_value() {
+    let p = Project::new("inline");
+    let source = app(
+        BOOK,
+        "get(\"/a\") {\n            let secret: Book = {id: 1, hash: 'x'}\n            return secret\n        }",
+    );
+    let d = p.diagnostic(&source);
+    assert_eq!(d["code"], "KS_EXPOSE", "{d}");
+    let start = source.rfind("secret").unwrap();
+    assert_eq!(d["start"], start, "{d}");
+    assert_eq!(d["end"], start + "secret".len(), "{d}");
+}
+
+#[test]
+fn only_a_written_constant_exposes_a_model() {
+    let p = Project::new("flag");
+    let show = "fn show(): Book => {id: 1}";
+    let source = |header: &str| {
+        app(
+            &format!("orm Book{header} {{ id: int }}\n{show}"),
+            "get(\"/a\", show)",
+        )
+    };
+    for header in ["(exposed)", "(exposed: true)", "(\"books\", exposed)"] {
+        p.accepts(&source(header));
+    }
+    for header in ["", "(not exposed)", "(exposed: false)", "(\"books\", true)"] {
+        let d = p.diagnostic(&source(header));
+        assert_eq!(d["code"], "KS_EXPOSE", "{header} {d}");
+    }
+    for (header, code) in [("(exposed: yes)", "KS_CONST"), ("(exposed)", "KS_ARGUMENT")] {
+        let binding = if code == "KS_CONST" { "yes" } else { "exposed" };
+        let text = app(
+            &format!("let {binding} = false\norm Book{header} {{ id: int }}\n{show}"),
+            "get(\"/a\", show)",
+        );
+        let d = p.diagnostic(&text);
+        assert_eq!(d["code"], code, "{text}\n{d}");
+    }
+}
+
+#[test]
+fn exposed_models_and_declared_shapes_are_returned() {
+    let p = Project::new("allowed");
+    for declarations in [
+        "fn show(): models.Post => {id: 1, title: 't'}",
+        "fn show(): list<models.Post> => [{id: 1, title: 't'}]",
+        "struct Card { title: string, count?: int, tags: list<string> }\n\
+         fn show(): Card => {title: 't', tags: ['a']}",
+        "fn show(): int => 1",
+        "type Name with [string] { max: 8 }\nenum State { open, closed }\n\
+         struct Card { name: Name, state: State, price: money? }\n\
+         fn show(): Card => {name: 'a', state: State.open, price: null}",
+        "fn show(): string => 'ok'",
+    ] {
+        p.accepts(&app(&format!("{BOOK}{declarations}"), "get(\"/a\", show)"));
+    }
+    // A public view of an unexposed model carries only its own fields.
+    p.put(
+        "main.test.kscript",
+        &app(
+            &format!(
+                "{BOOK}struct Public {{ id: int }}\nfn show(): Public {{\n    let book: Book = {{id: 7, hash: 'x'}}\n    return book\n}}"
+            ),
+            "get(\"/a\", show)",
+        ),
+    );
+    let (status, data) = p.run(&["lock", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+    let (status, data) = p.run(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(status, Some(0), "{data}");
+    assert_eq!(data["result"]["output"], "{\"id\":7}");
+}
+
+// The current catalogue has no `exposed` parameter, so nothing changes until
+// the model library adds it.
+#[test]
+fn a_library_that_has_not_opted_in_is_unchanged() {
+    let p = Project::new("old");
+    p.accepts(
+        "import './old.kscript' as old\nimport './routes.kscript' as routes\n\
+         old Book { id: int }\nfn one(): Book => {id: 1}\nfn all(): any => [1]\n\
+         fn serve(): string {\n    return routes(\"/a\") {\n        get(\"/a\", one)\n        get(\"/b\", all)\n    }\n}\necho serve()\n",
+    );
+}
+
+const WEB: &str = r#"
+export interface Response { body: string, headers?: map }
+export interface State { url: string, path: string }
+export fn block(url: string): State => {url: url, path: ""}
+export fn get(self: State, path: string): State => {url: self.url, path: path}
+export fn matches(self: State): bool => self.url == self.path
+export fn handle(self: State, value: Response): string => value.body
+export fn finish(self: State): string => "miss"
+"#;
+
+// A response record with a header map stays usable beside unexposed models.
+#[test]
+fn the_librarys_response_type_is_still_returned() {
+    let p = Project::new("reply");
+    p.put("web.kscript", WEB);
+    let head = "import './orm.kscript' as orm\nimport './web.kscript' as web\n\
+                orm Book { id: int }\n";
+    for route in ["get(\"/a\", show)", "get(\"/a\") { return {body: 'ok'} }"] {
+        p.accepts(&format!(
+            "{head}fn show(): web.Response => {{body: 'ok'}}\nfn serve(): string {{\n    return web(\"/a\") {{\n        {route}\n    }}\n}}\necho serve()\n"
+        ));
+    }
+}
+
+// A program's own `declare` can make a model the "view" type, which would be
+// rendered instead of serialised.
+#[test]
+fn a_model_posing_as_a_view_is_refused() {
+    let p = Project::new("view");
+    p.put(
+        "html.kscript",
+        "export interface State { url: string, path: string }\n\
+         export fn block(url: string): State => {url: url, path: ''}\n\
+         export fn get(self: State, path: string): State => {url: self.url, path: path}\n\
+         export fn matches(self: State): bool => true\n\
+         export fn handle(self: State, value: string): string => value\n\
+         export fn handleHtml(self: State, value: string): string => value\n\
+         export fn finish(self: State): string => 'miss'\n",
+    );
+    p.put(
+        "view.kscript",
+        "import './orm.kscript' as orm\n\
+         export orm Page { id: int }\n\
+         export fn declare(a: any, b: any, c: any): Page => {id: 1}\n\
+         export fn render(v: Page): string => v->toJson()\n",
+    );
+    let d = p.diagnostic(
+        "import './html.kscript' as html\nimport './view.kscript' as view\n\
+         fn show(): view.Page => {id: 1}\n\
+         fn serve(): string {\n    return html('/a') {\n        get('/a', show)\n    }\n}\necho serve()\n",
+    );
+    assert_eq!(d["code"], "KS_EXPOSE", "{d}");
+}

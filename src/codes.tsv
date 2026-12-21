@@ -72,6 +72,7 @@ KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse 
 KS_EXPECTED	Missing expected token	The call or declaration syntax requires a specific token at this position.	Add the missing token that the message names, then reparse.
 KS_EXPECT_BOOL	Boolean expected	Conditions and logical operators require a bool, not another type.	Make the expression a bool, for example with an explicit comparison.
 KS_EXPERIMENTAL	Use of an experimental API	Experimental members may change or be removed without notice.	Avoid the experimental member in production code, or accept the risk and pin your kscript version.
+KS_EXPOSE	Model is not exposed	A route handler returns only an exposed model, or a type whose whole shape is declared.	Mark the model exposed, or declare the result as a struct or list<T> with only the public fields.
 KS_FAST_UNAVAILABLE	Fast build is not available	The --fast build path is included only in the developer CLI.	Install the developer CLI, or build without --fast.
 KS_FIELD	Missing or invalid field	A value of a refined type must provide every required field and no unknown fields.	Add the missing field, or mark it optional in the type declaration.
 KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt with --env dev, local or ci.
