@@ -263,6 +263,44 @@ This prints `5`.
 
 `private hidden` is `KS_SYNTAX`: `private` already covers the value. A literal inside a list or a `match`, ternary or `??` branch is not yet treated as the declaring file's own, and fails with `KS_PRIVATE` when it runs; call the constructor there.
 
+## Derived fields and nested structs
+
+`field from Type` takes a field from another struct, so a change to the source applies to both. A struct written inside a struct adds fields to it.
+
+```kscript
+struct User {
+    id: int
+    name: string with { min: 2 }
+    token?: hidden string
+}
+struct PublicUser {
+    id from User
+    displayName from User.name
+}
+struct WaitList {
+    email: email
+    struct Api { source: string }
+}
+
+let view = PublicUser(id: 1, displayName: "Ann")
+let entry = WaitList.Api(email: "ann@example.com", source: "web")
+let parent: WaitList = entry
+echo view
+echo parent.email
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| `id from User` | The source field has the same name. `name from User.other` picks another. `alias.User` works for imports |
+| What is derived | The type, [field rules](#field-rules), `hidden`, `private set` and `private`. Not the default: a derived field has none and takes no `with` or `=` |
+| `?` | Write `name? from User` exactly when the source has `?` (`KS_TYPE` otherwise) |
+| Private source | Only in the file that marked it, else `KS_PRIVATE` |
+| Bad source | Not a visible struct is `KS_TYPE`, an unknown field `KS_FIELD`, fields deriving from each other `KS_LIMIT` |
+| Nested struct | `WaitList.Api` has every field of `WaitList`, its methods, rules and marks, like [`with [WaitList]`](#field-rules). It is exported with its parent |
+| Adds only | Declaring a parent's field again is `KS_DUPLICATE`. Fields only: no methods, `with`, type parameters or deeper nesting (`KS_SYNTAX`) |
+
+Not built: literal fields, unions of structs and `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
+
 ## JSON mappings
 
 `json Name for Type` gives a struct's fields other keys on the wire. It changes keys only; the rules stay on the struct.
@@ -859,6 +897,30 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 | Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
 
 Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test function_guards`.
+
+## Add-ons
+
+A library declares an add-on with the functions it fits. A function takes it with `->name()` after its guards. This build checks add-ons and **cannot run one yet**, so no add-on is ever silently skipped.
+
+```kscript fragment
+export modifier once<T> on fn(): T
+```
+
+```kscript fragment
+import "./rates.kscript" { once }
+fn rates(): int->once() => 1
+```
+
+| Rule | Detail |
+| --- | --- |
+| Declaration | `modifier name<T> on fn(A, B): R` at top level, with `export` or an `export { }` list. `modifier` stays an ordinary name elsewhere |
+| Target | The same number of required positional parameters, each of the same type. A type variable is bound by its first use. Without `: R` any result fits |
+| Name | Declared in the same file or listed by name in the import. Otherwise `KS_CALL`, or `KS_PRIVATE` for a private one |
+| Wrong target | `KS_ADDON_TARGET` at the `->`. Methods, block members, `fn` expressions and nested functions take none |
+| Right target | `KS_ADDON_PENDING` at the `->`, from `check`, `run` and `build` |
+| Order | `->can` comes first. A guard after an add-on is `KS_SYNTAX` |
+
+Not built: running an add-on, its arguments (`->retry(5)` is `KS_SYNTAX`), add-ons on methods, `->alias.name()`, and editor or `describe` listings. Check: `cargo test --locked --test add_ons`.
 
 ## Typed route literals
 

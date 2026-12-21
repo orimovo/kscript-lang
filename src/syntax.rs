@@ -2,6 +2,9 @@
 use serde_json::{Value, json};
 use std::{fs::File, io::Read, path::Path};
 
+#[path = "syntax/derive.rs"]
+mod derive;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {
     pub kind: S,
@@ -54,6 +57,10 @@ pub enum S {
     /// every way of running the body asks first. It holds the policy and the
     /// function's parameter names, the only values the policy can read.
     Guard(Expr, Vec<String>),
+    /// `export modifier name<T> on fn(..): R`, a module declaration.
+    AddOn(Box<AddOn>),
+    /// `->name()` on a function: the add-on's name, spanning `->` to `)`.
+    Apply(Expr),
     Type(Refinement),
     // A module declaration, never an executable binding or initializer.
     Constant {
@@ -88,6 +95,16 @@ pub struct ForLoop {
     pub items: Expr,
     pub step: Option<Expr>,
     pub body: Vec<Stmt>,
+}
+
+/// A declared add-on and the functions it fits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddOn {
+    pub name: String,
+    pub export: bool,
+    pub vars: Vec<String>,
+    pub params: Vec<String>,
+    pub result: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1218,6 +1235,13 @@ fn opens_slot(text: &str) -> bool {
         .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
 }
 
+fn record_limit(token: &Token<'_>, members: usize, name: &str) -> Result<()> {
+    if members > 256 || name.len() > 128 {
+        return Err(token.error("Record exceeds member or name limit"));
+    }
+    Ok(())
+}
+
 struct Parser<'a> {
     source: &'a str,
     tokens: Vec<Token<'a>>,
@@ -1394,7 +1418,7 @@ impl<'a> Parser<'a> {
                 }
                 self.export_list()?;
             } else if top && self.record_ahead() {
-                self.class(&mut result)?;
+                self.class(&mut result, None)?;
             } else {
                 let stmt = self.statement(top)?;
                 if attributed && !documented(&stmt.kind) {
@@ -1414,6 +1438,7 @@ impl<'a> Parser<'a> {
         }
         if top {
             self.export_listed(&mut result)?;
+            derive::finish(&mut result);
         }
         Ok(result)
     }
@@ -1452,6 +1477,12 @@ impl<'a> Parser<'a> {
                     S::Fn(f) if f.name == name => {
                         repeated |= f.export;
                         f.export = !self.plain_records.contains(&name);
+                        found = true;
+                        None
+                    }
+                    S::AddOn(a) if a.name == name => {
+                        repeated |= a.export;
+                        a.export = true;
                         found = true;
                         None
                     }
@@ -1582,9 +1613,13 @@ impl<'a> Parser<'a> {
     }
     // Lower a record to a declaration, a typed constructor and private
     // `#Name.method` functions. Method-level handlers are inside the common
-    // record handlers.
-    fn class(&mut self, output: &mut Vec<Stmt>) -> Result<()> {
-        let export = self.take("export");
+    // record handlers. A `parent` makes a nested variant: `Parent.Name`,
+    // which composes the parent and so has every one of its fields.
+    fn class(&mut self, output: &mut Vec<Stmt>, parent: Option<(&str, bool)>) -> Result<()> {
+        let export = match parent {
+            Some((_, export)) => export,
+            None => self.take("export"),
+        };
         let keyword = self.bump();
         if !matches!(keyword.text, "interface" | "struct") && !self.legacy {
             let mut error = keyword.error("Use interface instead of type or class");
@@ -1594,7 +1629,13 @@ impl<'a> Parser<'a> {
         }
         let start = keyword.start;
         let keyword_site = (keyword.text.to_owned(), keyword.start, keyword.end);
-        let name = self.type_name()?;
+        let mut name = self.type_name()?;
+        if let Some((parent, _)) = parent {
+            name = format!("{parent}.{name}");
+            if matches!(self.text(), "<" | "with") {
+                return Err(self.peek().error("A nested struct only adds fields"));
+            }
+        }
         let mut type_params: Vec<String> = vec![];
         if self.text() == "<" && self.glued() {
             self.join();
@@ -1626,7 +1667,11 @@ impl<'a> Parser<'a> {
             .iter()
             .map(|v| (v.clone(), "any".to_owned()))
             .collect();
-        let with = self.with_list()?;
+        let with = match parent {
+            Some((parent, _)) => vec![parent.to_owned()],
+            None => self.with_list()?,
+        };
+        let mut nested = vec![];
         if !type_params.is_empty() && !with.is_empty() {
             return Err(keyword.error("A generic struct cannot compose other records yet"));
         }
@@ -1650,7 +1695,24 @@ impl<'a> Parser<'a> {
                 self.tokens[self.at].statement = true;
             }
             let token = self.peek();
-            if self.text() == "requires"
+            if derive::nested_ahead(self) {
+                if keyword_site.0 != "struct" || parent.is_some() || !type_params.is_empty() {
+                    return Err(token.error("A nested struct sits directly in a plain struct"));
+                }
+                let short = self.ahead(1).to_owned();
+                if seen.contains(&short) {
+                    return Err(token.error("Duplicate declaration member"));
+                }
+                seen.push(short);
+                self.enter()?;
+                self.class(&mut nested, Some((&name, export)))?;
+                self.depth -= 1;
+            } else if parent.is_some()
+                && matches!(self.text(), "fn" | "requires")
+                && self.ahead(1) != ":"
+            {
+                return Err(token.error("A nested struct only adds fields"));
+            } else if self.text() == "requires"
                 && self
                     .tokens
                     .get(self.at + 1)
@@ -1776,6 +1838,33 @@ impl<'a> Parser<'a> {
                     self.tokens[self.at - 1].left = true;
                     optional.push(field.clone());
                 }
+                if keyword_site.0 == "struct" && derive::from_ahead(self) {
+                    if !type_params.is_empty() {
+                        return Err(self.peek().error("A generic struct cannot derive fields"));
+                    }
+                    let ty = derive::source(self, &field)?;
+                    params.push(Param {
+                        name: field.clone(),
+                        ty: ty.clone(),
+                        optional: marked,
+                        default: None,
+                        group: None,
+                        start: token.start,
+                        end: token.end,
+                    });
+                    fields.push((field.clone(), ty));
+                    values.push((
+                        field.clone(),
+                        Expr {
+                            start: token.start,
+                            end: token.end,
+                            kind: E::Name(field),
+                        },
+                    ));
+                    record_limit(&token, fields.len() + methods.len(), &name)?;
+                    self.member_end()?;
+                    continue;
+                }
                 self.need(":")?;
                 let access = self.access()?;
                 let mut ty = self.ty()?;
@@ -1837,12 +1926,8 @@ impl<'a> Parser<'a> {
                     },
                 ));
             }
-            if fields.len() + methods.len() > 256 || name.len() > 128 {
-                return Err(token.error("Record exceeds member or name limit"));
-            }
-            if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
-                return Err(self.peek().error("Expected member separator"));
-            }
+            record_limit(&token, fields.len() + methods.len(), &name)?;
+            self.member_end()?;
         }
         if fields.is_empty()
             && methods.is_empty()
@@ -1882,7 +1967,8 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].block = true;
         self.need("}")?;
         let end = self.end();
-        self.sites.push(RecordSite {
+        // Only a top-level record is a migration site.
+        let site = RecordSite {
             // `interface` is the final spelling of a contract, so it never
             // migrates.
             keyword: if contract.is_empty() {
@@ -1895,7 +1981,10 @@ impl<'a> Parser<'a> {
             name: name.clone(),
             own_members: fields.len() + methods.len() + requires.len(),
             composed: !with.is_empty(),
-        });
+        };
+        if parent.is_none() {
+            self.sites.push(site);
+        }
         // A plain data shape exports only its type. A record with behaviour
         // also exports the constructor.
         let behaviour = defaults || !methods.is_empty();
@@ -1948,7 +2037,7 @@ impl<'a> Parser<'a> {
             }),
         });
         output.append(&mut inline);
-        let handlers = if self.text() == "catch" {
+        let handlers = if self.text() == "catch" && parent.is_none() {
             let S::Try(_, catches, cleanup) = self.handlers(vec![], true)? else {
                 unreachable!()
             };
@@ -2015,6 +2104,14 @@ impl<'a> Parser<'a> {
                 end,
                 kind: S::Fn(method),
             });
+        }
+        output.append(&mut nested);
+        Ok(())
+    }
+    /// What ends one member of a record.
+    fn member_end(&mut self) -> Result<()> {
+        if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
+            return Err(self.peek().error("Expected member separator"));
         }
         Ok(())
     }
@@ -2439,6 +2536,17 @@ impl<'a> Parser<'a> {
                 }
                 S::Type(self.json_mapping(false)?)
             }
+            // `modifier` stays an ordinary name unless a declaration follows.
+            "modifier" if self.add_on_declared(1) => {
+                if !top {
+                    return Err(self.peek().error("Only allowed at top level"));
+                }
+                S::AddOn(Box::new(self.add_on(false)?))
+            }
+            "export" if top && self.ahead(1) == "modifier" && self.add_on_declared(2) => {
+                self.bump();
+                S::AddOn(Box::new(self.add_on(true)?))
+            }
             // `sealed` stays an ordinary name anywhere else.
             "sealed"
                 if self.ahead(1) == "type"
@@ -2466,6 +2574,14 @@ impl<'a> Parser<'a> {
             // keeps the declared form's typed parameters.
             "fn" if !top && self.tokens.get(self.at + 1).is_some_and(|t| t.word()) => {
                 let f = self.function()?;
+                if let Some(s) = f.body.iter().find(|s| matches!(s.kind, S::Apply(_))) {
+                    return Err(diagnostic_at(
+                        "KS_ADDON_TARGET",
+                        "Add-ons go on declared functions",
+                        s.start,
+                        s.end,
+                    ));
+                }
                 S::Lambda(f.name.clone(), Box::new(f))
             }
             "fn" | "export" | "import" if !top => {
@@ -3633,7 +3749,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.need(")")?;
-        let result = if !self.guard_ahead() && self.take("->") {
+        let result = if !self.guard_ahead() && !self.apply_ahead() && self.take("->") {
             Some(self.ty()?)
         } else {
             self.result_type()?
@@ -3641,6 +3757,21 @@ impl<'a> Parser<'a> {
         let mut guards = vec![];
         while self.guard_ahead() {
             guards.push(self.guard()?);
+        }
+        let mut applied = vec![];
+        while self.apply_ahead() {
+            applied.push(self.apply()?);
+        }
+        // Guards are the authorisation boundary, so no add-on ever reads as
+        // wrapping one.
+        if !applied.is_empty() && self.guard_ahead() {
+            return Err(self.peek().error("Write ->can before add-ons"));
+        }
+        if !applied.is_empty() && lambda {
+            return Err(self.peek().error("Add-ons go on declared functions"));
+        }
+        if !applied.is_empty() && self.bodyless_ok && !matches!(self.text(), "{" | "=>") {
+            return Err(self.peek().error("A contract method cannot take an add-on"));
         }
         if !guards.is_empty() && self.bodyless_ok && !lambda && !matches!(self.text(), "{" | "=>") {
             return Err(self
@@ -3721,6 +3852,7 @@ impl<'a> Parser<'a> {
                 start,
                 end,
             })
+            .chain(applied)
             .chain(body)
             .collect();
         Ok(Function {
@@ -3731,6 +3863,90 @@ impl<'a> Parser<'a> {
             params,
             result,
             body,
+        })
+    }
+    // `name<` or `name on` after `modifier`, at token offset `at`.
+    fn add_on_declared(&self, at: usize) -> bool {
+        self.tokens
+            .get(self.at + at)
+            .is_some_and(|name| name.word() && !name.newline)
+            && matches!(self.ahead(at + 1), "<" | "on")
+    }
+    /// `modifier name<T> on fn(A, T): R`.
+    fn add_on(&mut self, export: bool) -> Result<AddOn> {
+        self.bump();
+        let token = self.peek();
+        let name = self.name()?;
+        if name == "can" {
+            return Err(token.error("->can is the built-in guard"));
+        }
+        let mut vars = vec![];
+        if self.text() == "<" {
+            self.join();
+            loop {
+                let at = self.peek();
+                let var = self.type_name()?;
+                if vars.contains(&var) || vars.len() >= 8 {
+                    return Err(at.error("Duplicate or too many type parameters"));
+                }
+                vars.push(var);
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.tokens[self.at].left = true;
+            self.need(">")?;
+        }
+        self.need("on")?;
+        self.need("fn")?;
+        self.tokens[self.at].left = true;
+        self.need("(")?;
+        let mut params = vec![];
+        while self.text() != ")" {
+            params.push(self.ty()?);
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        let result = self.result_type()?;
+        Ok(AddOn {
+            name,
+            export,
+            vars,
+            params,
+            result,
+        })
+    }
+    // `->name(`. `->fn(..)` is a function result type, and `_` is the
+    // editor's placeholder for a member not yet typed.
+    fn apply_ahead(&self) -> bool {
+        self.text() == "->"
+            && self.ahead(2) == "("
+            && !matches!(self.ahead(1), "can" | "fn" | "_")
+            && self.tokens.get(self.at + 1).is_some_and(|t| t.word())
+    }
+    fn apply(&mut self) -> Result<Stmt> {
+        let start = self.peek().start;
+        self.join();
+        let at = self.peek().start;
+        let name = self.name()?;
+        let value = Expr {
+            end: at + name.len(),
+            kind: E::Name(name),
+            start: at,
+        };
+        self.tokens[self.at].left = true;
+        self.tokens[self.at].right = true;
+        self.need("(")?;
+        if self.text() != ")" {
+            return Err(self.peek().error("An add-on takes no arguments yet"));
+        }
+        let end = self.bump().end;
+        Ok(Stmt {
+            kind: S::Apply(value),
+            start,
+            end,
         })
     }
     fn guard_ahead(&self) -> bool {
@@ -4811,7 +5027,7 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
             }
         } else if parser.record_ahead() {
             let mut lowered = vec![];
-            if parser.class(&mut lowered).is_err() {
+            if parser.class(&mut lowered, None).is_err() {
                 break;
             }
             declarations.extend(lowered);

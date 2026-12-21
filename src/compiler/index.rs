@@ -87,7 +87,8 @@ impl Compiler<'_, '_> {
 /// The literal arguments the link pass recorded for `word`.
 fn index_entry<'a>(module: &'a crate::modules::Module, word: &str) -> Option<&'a str> {
     module.stmts.iter().find_map(|stmt| match &stmt.kind {
-        S::Fn(f) if f.export && f.name == "index" => match &f.body[..] {
+        S::Fn(f) if f.export && f.name == "index" => match &f.body[crate::syntax::guard_count(f)..]
+        {
             [
                 Stmt {
                     kind:
