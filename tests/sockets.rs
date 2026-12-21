@@ -299,10 +299,10 @@ fn scenario(address: SocketAddr) {
     assert_eq!(close_code(&mut one), 4001);
     assert_eq!(close_code(&mut two), 4001);
 
-    // An error after the upgrade closes the socket with 1011. A message sent
-    // meanwhile is never answered.
+    // An error after the upgrade closes the socket with 1011. (Messages that
+    // arrive meanwhile are dropped: see the unit test. Writing here would race
+    // the close frame with a reset on Windows.)
     let mut failing = open(address, "/openfail", "").unwrap();
-    let _ = failing.write_all(&frame(true, 1, b"hello"));
     assert_eq!(close_code(&mut failing), 1011);
     assert!(read_frame(&mut failing).is_none());
 
