@@ -1509,7 +1509,7 @@ Comments (`<!-- -->`), `k:` tag headers and `<k:raw>` bodies keep their braces. 
 
 A function whose whole body returns one `html`, `css` or `javascript` fence needs no result type, and `kscript check` warns (`KS_RETURN_TYPE`) when one is written. `css` and `javascript` fences are `string`s. In a file that imports a typed view library as `view`, an html fence is a [typed view](#typed-views) returning `view.Html`:
 
-````text
+````kscript fragment
 fn greeting(name: string) => ```html
 <p>Hello {name}</p>
 ```
@@ -1526,7 +1526,7 @@ fn greeting(name: string) => ```html
 
 **Experiment.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
 
-````text
+````kscript fragment
 export view Card(book: Book, note: string?, done: bool = false, content: view.Html? = null) {
     ```html
     <li title={note}><input checked={done}><a href="/b/{book.id}">{book.title->upper()}</a>{content}</li>
@@ -1641,7 +1641,7 @@ The [tests](../tests/named_routes.rs) cover both backends, diagnostics with span
 
 Install `kscript/csv` and `kscript/convert` with `kscript lib add`. The fence label describes the text. Calling `convert` parses it using the format you select. This [runnable example](../examples/convert/main.kscript) reads settings, prices and an order.
 
-````text
+````kscript fragment
 import "kscript/convert" as formats
 
 let settings = ```yaml
@@ -1677,7 +1677,7 @@ The CSV example prints `apple` and `[fruit, price]`. CSV uses a header by defaul
 
 A direct import alias selects the handler for a matching fence. Here the ordinary library export `export fn docblock(source: string): int => source.length` receives the raw body.
 
-````text
+````kscript fragment
 import "./measure.kscript" as measure
 let count = ```measure
 hello
