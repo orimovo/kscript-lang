@@ -169,3 +169,23 @@ fn a_contract_offers_only_its_own_methods() {
         );
     }
 }
+
+#[test]
+fn a_generic_instance_offers_its_fields_and_the_types_inside_its_brackets() {
+    let decls =
+        "struct Issue { title: string }\nstruct Page<T> { items: list<T>, next: string? = null }\n";
+    for (tail, items) in [
+        ("fn f(p: Page<Issue>) => p.▏", json!(["items", "next"])),
+        ("fn f(p: Page<Issue>) => p.ne▏", json!(["next"])),
+        ("let x: Page<Is▏", json!(["Issue"])),
+        ("let x: list<Page<Is▏", json!(["Issue"])),
+        // A comparison is not a type position.
+        ("let a = 1\necho Page < Is▏", json!([])),
+    ] {
+        assert_eq!(
+            complete(&format!("{decls}{tail}"))["items"],
+            items,
+            "{tail}"
+        );
+    }
+}

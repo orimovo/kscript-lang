@@ -239,6 +239,7 @@ impl Compiler<'_, '_> {
             handler: None,
             at: self.at,
             spans: vec![],
+            wanted: None,
         };
         // Arguments arrive unchecked, so the body checks each declared type.
         let mut captures = vec![];
@@ -564,7 +565,7 @@ impl Context<'_> {
         format!("fn({}){result}", params.join(", "))
     }
 
-    fn spell_kind(&self, kind: &str) -> String {
+    pub(super) fn spell_kind(&self, kind: &str) -> String {
         if let Some(inner) = kind.strip_prefix("hidden ") {
             return format!("hidden {}", self.spell_kind(inner));
         }
@@ -575,7 +576,9 @@ impl Context<'_> {
             None => (plain, false),
         };
         let name = match rule_id(item) {
-            Some(id) => self.program.rules[id].name.clone(),
+            Some(id) => self
+                .instance_name(id)
+                .unwrap_or_else(|| self.program.rules[id].name.clone()),
             None => item.to_owned(),
         };
         match list {
@@ -629,6 +632,14 @@ fn written_signatures<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, Span)>) {
                 }
                 S::Type(decl) => {
                     for (i, (_, kind)) in decl.members.iter().enumerate() {
+                        // A signature naming a type variable has no ID of its own.
+                        if decl
+                            .params
+                            .iter()
+                            .any(|v| kind.split(|c: char| !c.is_alphanumeric()).any(|w| w == v))
+                        {
+                            continue;
+                        }
                         add(kind, decl.spans.get(i).copied().unwrap_or(at), found);
                     }
                 }
