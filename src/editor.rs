@@ -1769,9 +1769,31 @@ pub(crate) fn complete_with(
             Some(Site::Fields(rule)) => {
                 // `private` members are read only in the declaring file.
                 let local = declared_here(&decls, rule);
-                for (name, _) in &rule.members {
-                    if local || rule.access(name) != Some(true) {
-                        offer(name, "")
+                // A nested variant `Parent.Name` also has its parent's.
+                let parent = rule.name.split_once('.').and_then(|(parent, _)| {
+                    [tree.as_slice(), decls.as_slice()]
+                        .into_iter()
+                        .chain(
+                            graph
+                                .iter()
+                                .flat_map(|g| g.iter().map(|m| m.stmts.as_slice())),
+                        )
+                        .find(|stmts| {
+                            stmts
+                                .iter()
+                                .any(|s| matches!(&s.kind, S::Type(d) if std::ptr::eq(d, rule)))
+                        })?
+                        .iter()
+                        .find_map(|s| match &s.kind {
+                            S::Type(d) if d.name == parent => Some(d),
+                            _ => None,
+                        })
+                });
+                for decl in std::iter::once(rule).chain(parent) {
+                    for (name, _) in &decl.members {
+                        if local || decl.access(name) != Some(true) {
+                            offer(name, "")
+                        }
                     }
                 }
             }
