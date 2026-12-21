@@ -289,7 +289,26 @@ Known behaviour:
 
 ## Field rules are boundary checks
 
-An inline rule (`age: int with { min: 18 }`) runs wherever the struct is checked, so `any`, parsed JSON, `set` or `merge` copies and typed request bodies cannot reach a `Signup` slot without passing it. A caught failure's `errors` holds declared names, list indexes and codes, never input, and stops at 64 entries. Rules validate values; they do not restrict who may write a field. `private` and `private set` are not implemented. Regression: [`tests/field_rules.rs`](../tests/field_rules.rs).
+An inline rule (`age: int with { min: 18 }`) runs wherever the struct is checked, so `any`, parsed JSON, `set` or `merge` copies and typed request bodies cannot reach a `Signup` slot without passing it. A caught failure's `errors` holds declared names, list indexes and codes, never input, and stops at 64 entries. Rules validate values; [private fields](#private-fields-are-set-by-their-own-file) restrict who may write them. Regression: [`tests/field_rules.rs`](../tests/field_rules.rs).
+
+## Private fields are set by their own file
+
+`balance: private set int` is read anywhere and written only by the file that declares it. `secret: private string` is neither read nor written elsewhere and is never written to JSON ([rules](language.md#private-fields)).
+
+| Path | Protection |
+| --- | --- |
+| Naming the field in another file (argument, literal key, `x.f =`, literal `[]`, `get`, `set`, `withHidden`) | `KS_PRIVATE` at compile time |
+| Parsed JSON, typed request bodies, `Enum.decode`, `any`, `merge`, `set`, spread or index copies, in any file including the declaring one | A supplied private key is `KS_PRIVATE` before anything else is checked. It is never dropped or defaulted |
+| A lookalike struct or another struct's value | The runtime mark is the struct's own type, so it does not pass |
+| The constructor as a function value | `KS_PRIVATE`, in every file |
+| `private` value through `any`: `->reveal()`, `echo`, `toJson`, `withHidden()`, copies | The value carries a second cover that nothing removes outside a typed read in the declaring file. `reveal` is `KS_PRIVATE`; output masks or omits it |
+| Diagnostics, caught errors, `describe` | Declared names only. `describe`, the agent view and field completion omit `private` fields |
+
+Limits. The mark says which type checked a value; it is not a signature. Code in the declaring file that reveals a private value, or passes it on as `hidden`, discloses it: review that file as the trust boundary. Function arguments are not sealed against a debugger or the process itself. Tagged enums are still structural.
+
+**Differences from the plan.** The plan sketched `balance: int { private set }`. The spelling built is a prefix like `hidden` (`private set int`), because `with { }` holds value rules only. The design allowed data parsed in the declaring file to set private fields when annotated; this build trusts only constructor calls and literals written there, so a one-file app cannot be mass-assigned. The mark is tied to the struct type, not a yes/no flag.
+
+Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/handler_injection.rs`](../tests/handler_injection.rs).
 
 ## Declared errors: the payload is checked at the handler
 

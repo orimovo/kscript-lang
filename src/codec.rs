@@ -82,7 +82,7 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
             out.push('{');
             let written = items
                 .iter()
-                .filter(|(k, v)| named(k) || !matches!(v, Val::Hidden(_)));
+                .filter(|(k, v)| !v.is_private() && (named(k) || !matches!(v, Val::Hidden(_))));
             for (i, (key, item)) in written.enumerate() {
                 if i > 0 {
                     out.push(',');
@@ -300,7 +300,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
                     out.push(',');
                 }
                 match item {
-                    Val::Hidden(_) if !shown => out.push_str("null"),
+                    Val::Hidden(_) if !shown || item.is_private() => out.push_str("null"),
                     _ => encode(item, out, depth + 1, shown)?,
                 }
             }
@@ -310,7 +310,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
             out.push('{');
             let written = items
                 .iter()
-                .filter(|(_, v)| shown || !matches!(v, Val::Hidden(_)));
+                .filter(|(_, v)| !v.is_private() && (shown || !matches!(v, Val::Hidden(_))));
             for (i, (key, item)) in written.enumerate() {
                 if i > 0 {
                     out.push(',');
@@ -321,7 +321,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
             }
             out.push('}');
         }
-        Val::Hidden(v) if shown => encode(v, out, depth + 1, shown)?,
+        Val::Hidden(v) if shown && !value.is_private() => encode(v, out, depth + 1, shown)?,
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         // A function has no data form.
         Val::Function(_) => return Err("KS_TYPE".into()),

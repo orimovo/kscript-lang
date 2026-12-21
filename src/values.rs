@@ -731,9 +731,32 @@ impl Val {
         }
     }
 
+    /// A private value stays covered: nothing reveals it.
     pub fn reveal(self) -> Val {
         match self {
-            Hidden(v) => Rc::unwrap_or_clone(v),
+            Hidden(v) if !matches!(*v, Hidden(_)) => Rc::unwrap_or_clone(v),
+            v => v,
+        }
+    }
+
+    // A `private` field's value is covered twice. `hide` never nests covers,
+    // so only the field's own check makes one.
+    pub(crate) fn is_private(&self) -> bool {
+        matches!(self, Hidden(v) if matches!(**v, Hidden(_)))
+    }
+
+    pub(crate) fn seal(self) -> Val {
+        match self.hide() {
+            Null => Null,
+            v if v.is_private() => v,
+            v => Hidden(Rc::new(v)),
+        }
+    }
+
+    /// A private value as an ordinary hidden one, for its declaring file.
+    pub(crate) fn unseal(self) -> Val {
+        match self {
+            Hidden(v) if matches!(*v, Hidden(_)) => Rc::unwrap_or_clone(v),
             v => v,
         }
     }
@@ -1073,7 +1096,7 @@ impl Val {
             }
             // A constructed variant never equals a map that only looks like one.
             (Map(a), Map(b)) => {
-                a.marked() == b.marked()
+                a.mark() == b.mark()
                     && a.len() == b.len()
                     && a.iter()
                         .zip(b.iter())
@@ -1310,6 +1333,7 @@ impl Val {
     /// `#sortBy` orders a list by a parallel list of keys, stably.
     pub(crate) fn internal(self, name: &str, args: &[Self]) -> ValueResult {
         match (self, name, args) {
+            (v, "#own", []) => Ok(v.unseal()),
             (Hidden(_), _, _) => Err(SECRET.into()),
             (_, "#sortBy", [keys, _]) if keys.holds_hidden() => Err(SECRET.into()),
             (v @ List(_), "#items", []) => Ok(v),

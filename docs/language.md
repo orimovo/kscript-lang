@@ -222,7 +222,39 @@ This prints `age: KS_REFINEMENT`, `name: KS_REFINEMENT` and `password: KS_REFINE
 | Not allowed | Rules on an `interface`, on a named, list, union or other native type (`KS_TYPE`), an empty block, or `hidden: true` inside it (write `hidden` before the type) |
 | `describe` | Lists `min`, `max`, `oneOf` and `not` under `rules`. A hidden field is not listed |
 
-`private` and `private set` fields are not implemented yet. A rule is checked when a value enters the struct type; it is not access control.
+A rule is checked when a value enters the struct type; it is not access control. For that, mark the field [private](#private-fields).
+
+## Private fields
+
+A `struct` field is `private set` (others read it) or `private` (others neither read nor write it). Write it before the type.
+
+```kscript
+struct Account {
+    owner: string
+    balance: private set int = 0
+    secret?: private string
+    fn deposit(amount: int): Account => Account(owner: this.owner, balance: this.balance + amount, secret: this.secret->reveal())
+}
+
+let account = Account(owner: "ann")->deposit(5)
+echo account.balance
+```
+
+This prints `5`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Who sets it | A constructor call or literal written in the declaring file. Parsed data and maps never do, even there |
+| Other files | Naming it is `KS_PRIVATE`, except reading a `private set` field. A constructor uses the default or leaves an optional field absent; a required one with no default cannot be constructed there |
+| Data | A supplied private key is `KS_PRIVATE`. A missing required field is `KS_FIELD`, so only optional private fields let data become the struct |
+| Copies | `set`, `merge` and spread give a map. It passes the struct's check again only without private keys |
+| `private` | Covered like `hidden` and left out of JSON, `withHidden()` included. In the declaring file `this.secret` is a `hidden` value, so `->reveal()` works there only |
+| Constructor value | A struct with private fields has no constructor value (`let make = Account` is `KS_PRIVATE`) |
+| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. A composed struct is not accepted where `A` is expected if `A` has private fields |
+| Equality | A checked struct with private fields does not equal a plain map with the same entries |
+| `describe` | Omits `private` fields and lists `private set` under `access` |
+
+`private hidden` is `KS_SYNTAX`: `private` already covers the value. A literal inside a list or a `match`, ternary or `??` branch is not yet treated as the declaring file's own, and fails with `KS_PRIVATE` when it runs; call the constructor there.
 
 ## Exports
 
@@ -630,7 +662,7 @@ Only three failures are catchable: a `throw` with text `type` and `message`, `KS
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN` |
+| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |

@@ -355,3 +355,30 @@ echo serve({title: "G", pages: 0, role: "admin"})"#;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
 }
+
+// Plan step 14: a typed body never sets a private field, even in the file
+// that declares the struct, and the handler does not run.
+#[test]
+fn a_typed_body_supplying_a_private_field_is_refused() {
+    let p = Project::new("private");
+    let app = APP
+        .split("\necho serve(")
+        .next()
+        .unwrap()
+        .replace(
+            "interface NewBook { title: string, pages: int }",
+            "struct NewBook { title: string, pages: int, sold?: private set int, key?: private string }",
+        );
+    p.put(
+        "main.test.kscript",
+        &format!(
+            "{app}
+echo serve(\"/books\", \"ann\", {{title: \"Go\", pages: 3}}, {{}})
+echo serve(\"/books\", \"ann\", {{title: \"Go\", pages: 3, sold: 9}}, {{}})
+echo serve(\"/books\", \"ann\", {{title: \"Go\", pages: 3, key: \"k\"}}, {{}})"
+        ),
+    );
+    p.ok(&["lock", "main.test.kscript"]);
+    let out = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(out["output"], "ann Go 3\n422 sold\n422 key");
+}

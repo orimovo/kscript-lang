@@ -109,9 +109,12 @@ fn signature(stmt: &S, root: bool) -> Option<String> {
                 let members = t
                     .members
                     .iter()
+                    .filter(|(name, _)| t.access(name) != Some(true))
                     .map(|(name, ty)| {
                         if t.base == "enum" {
                             name.clone()
+                        } else if t.access(name).is_some() {
+                            format!("{name}: private set {ty}")
                         } else {
                             format!("{name}: {ty}")
                         }
