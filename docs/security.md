@@ -169,7 +169,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | Application delegation | Operations available to that package entry | Additional runtime limit |
 | --- | --- | --- |
 | `read`, `write` | `hostRead`, `hostWrite` respectively | Each operation has its own directory grant |
-| `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend` | Explicit listener or the local default from `serve` |
+| `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
 | `connect` | `hostExchange` | One approved network endpoint |
 | `exec` | `hostProcess` | One absolute executable |
 | `service` | `hostService` | Every operation enabled on the chosen provider |
@@ -365,18 +365,24 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
 
-## Planned server sockets
+## Server sockets
 
-Not built. The [plan](../plans/plan-runtime.md#5-server-sockets) owns the shape. These rules apply when it is.
+Built in plan step 22 (unreleased, `host` builds only; the production CLI has none of it). The [plan](../plans/plan-runtime.md#5-server-sockets) owns the shape. `kscript/socket` is a reviewed adapter (source digest pinned in the compiler) over the `hostSocket` operation. Any other package needs the same `listen` delegation to call it.
 
-| Boundary | Rule |
-| --- | --- |
-| Grant | The same `listen` delegation and listener grant as HTTP. No outbound socket |
-| Upgrade | The handler accepts explicitly. A fault, timeout or plain reply means no upgrade |
-| Browser origin | A request with `Origin` is refused unless the app lists it (confirmed by the relay owner, 20 December) |
-| Reach | Send and close need a handle or an exclusive name. No broadcast |
-| Limits | Message size, socket count, send queue and timers are bounded. Fragments count towards one message |
-| Revocation | Authority is checked at upgrade only, so the app closes sockets when it revokes a credential |
+| Boundary | Rule | Checked by |
+| --- | --- | --- |
+| Grant | The same `listen` delegation and listener grant as HTTP. No outbound socket. A package without the delegation fails `kscript lock` with `KS_GRANT` | `tests/sockets.rs` |
+| Upgrade | The host reads the request head itself: `GET`, HTTP/1.1, `Host`, `Upgrade: websocket` alone, `Connection` with `upgrade`, version 13, a 16-byte base64 key, each field once, no body and no `Transfer-Encoding`. Anything else is 400 and no upgrade. The handler accepts explicitly: a fault, a timeout, a plain reply or another status (401) means no upgrade | `sockets::tests`, `tests/sockets.rs` |
+| Browser origin | A request with `Origin` is refused (403) unless the app lists it, compared exactly. No `Origin` is a non-browser client and passes | `sockets::tests`, `tests/sockets.rs` |
+| Reach | Send and close need a handle or an exclusive name. Handles are random 62-bit numbers, so a stale or forged integer reaches nothing. A label can close, never send. No broadcast, no rooms | `sockets::tests` |
+| Frames | Text only. Client frames must be masked, minimal length, no reserved bit, no extension. Binary closes 1003, bad UTF-8 1007, any other violation 1002, a message over the app limit 1009. The length is checked from the header, before the payload is buffered. Fragments count towards one message. Ping gets a pong, also between fragments. A close frame is echoed | `sockets::tests` |
+| Limits | 256 sockets per host (503 past it). App message size up to 1 MiB (default 64 KiB). At most 8 messages (and 32 MiB across sockets) wait for a worker, then the host stops reading that socket. Unsent bytes: 2 MiB per socket, 32 MiB in all, then `send` fails with `KS_VALUE_LIMIT`. Worst case memory is about 2 × the message size per socket plus the queues | `sockets::tests` |
+| Timeouts | A peer that does not read for 10 s loses its socket (1008). A frame that starts and does not finish in 30 s closes 1002. A close not answered in 2 s drops the connection. Each event is one request with the usual 5 s deadline. An idle socket has no timeout until step 23 | `sockets::tests` |
+| Order | Events for one socket run one at a time, in order. The first event waits for the upgrading request to end | `sockets::tests` |
+| Revocation | Authority is checked at upgrade only, so the app closes sockets when it revokes a credential (`closeAll` by a label such as `user:7`) | by design |
+| Untrusted input | Headers, path, message text and close codes are data. The host never evaluates them. The adapter lowercases header names and refuses repeats | `tests/sockets.rs` |
+
+Not covered: TLS (use a TLS proxy and list its public origin), per-message compression (never negotiated), binary messages (step 26) and timers (step 23). The reader is one host thread that polls nonblocking sockets every 2 ms while any are open, and each waiting worker polls its listener every 5 ms. This is simple and portable, and it is the first thing to measure for idle CPU and latency. Executed on macOS only. Independent review (plan: required) is not yet done.
 
 ## Signing in with OpenID Connect
 

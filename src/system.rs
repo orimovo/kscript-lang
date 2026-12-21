@@ -3,6 +3,7 @@
 use crate::values::{MAX_BYTES, Val};
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     fs,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
@@ -45,6 +46,9 @@ struct Host {
     #[cfg(feature = "ide")]
     pending: Option<(TcpStream, std::net::SocketAddr)>,
     stream: Option<Connection>,
+    sockets: crate::sockets::Sockets,
+    // The socket whose event this request runs, held back from other workers.
+    current: Option<u64>,
     deadline: Option<Instant>,
     // Operator budget for a whole run. Unlike `deadline` it never marks a request.
     until: Option<Instant>,
@@ -63,6 +67,10 @@ struct Connection {
     socket: TcpStream,
     // The first read can include part or all of the next frame.
     remainder: Option<Vec<u8>>,
+    // The head `next` already read, for the HTTP library to read again.
+    replay: Option<String>,
+    // The head of the request, kept to check an upgrade against.
+    head: Option<String>,
 }
 
 thread_local! {
@@ -148,6 +156,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 announce_http: host.announce_http,
                 public: host.public,
                 workers: host.workers,
+                sockets: host.sockets.clone(),
                 ..Host::default()
             });
             // A host with a lower thread quota can still serve requests with
@@ -181,6 +190,7 @@ fn worker<T, E>(
                 return false;
             }
             host.stream = None;
+            host.release();
             true
         });
         if !handled {
@@ -343,7 +353,7 @@ fn named(value: &str) -> Result<SocketAddrV4, String> {
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostService" | "hostProcess" | "hostRead" | "hostReceive" | "hostReceiveBytes"
-        | "hostByteLength" | "hostSend" | "hostFileInfo" => 1,
+        | "hostByteLength" | "hostSend" | "hostFileInfo" | "hostSocket" => 1,
         "hostSendFile" => 3,
         "hostExchange" | "hostWrite" => 2,
         "hostEnv" => 1,
@@ -365,6 +375,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             name,
             "hostReceive" | "hostByteLength" | "hostClock" | "hostEnv"
         )
+        && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
         return Err(DENIED.into());
     }
@@ -437,6 +448,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             }
             Ok(Val::Bool(true))
         }
+        ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
@@ -593,6 +605,14 @@ impl Host {
 
     fn receive(&mut self, delimiter: &str, deadline: Instant) -> Checked<Val> {
         let addr = self.listen.ok_or(DENIED)?;
+        // `next` already read the head of this connection.
+        if let Some(head) = self.stream.as_mut().and_then(|c| c.replay.take()) {
+            return if delimiter == "\r\n\r\n" {
+                Ok(Val::Str(head.into()))
+            } else {
+                Err("KS_STREAM")
+            };
+        }
         if self.stream.is_some() || self.deadline.is_some() || delimiter.is_empty() {
             return Err("KS_STREAM");
         }
@@ -622,12 +642,32 @@ impl Host {
                     {
                         continue;
                     }
+                    // A worker that waits for socket events shares this
+                    // listener and keeps it nonblocking.
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
                     Err(_) => return Err("KS_IO"),
                 }
             }
         } else {
             retry(deadline, || listener.accept())?
         };
+        self.admit(stream, peer, addr, delimiter, deadline, false)
+    }
+
+    // A connection is in: apply the request deadline, refuse a remote peer on
+    // a loopback listener and read the head.
+    fn admit(
+        &mut self,
+        stream: TcpStream,
+        peer: std::net::SocketAddr,
+        addr: SocketAddrV4,
+        delimiter: &str,
+        deadline: Instant,
+        replay: bool,
+    ) -> Checked<Val> {
+        let serve = self.serve;
         let deadline = if serve {
             let until = Instant::now() + TIMEOUT;
             self.deadline = Some(until);
@@ -640,7 +680,8 @@ impl Host {
         }
         // The persistent listener already accepts blocking sockets. A
         // one-shot listener can pass on nonblocking mode on some systems.
-        if !serve {
+        // An accepted socket never keeps the listener's nonblocking mode.
+        if !serve || replay {
             stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         }
         let (value, remainder) = read_text(
@@ -648,11 +689,95 @@ impl Host {
             Some(delimiter.as_bytes()),
             deadline,
         )?;
+        let head = match (&value, replay) {
+            (Val::Str(head), true) => Some(head.to_string()),
+            _ => None,
+        };
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
+            head: head.clone(),
+            replay: head,
         });
         Ok(value)
+    }
+
+    // The worker's wait for work: a new connection, or an event on a socket
+    // the host owns. The result tells the entry which, so one entry serves
+    // both without a worker waiting on any idle socket.
+    fn next(&mut self, deadline: Instant) -> Checked<Val> {
+        let addr = self.listen.ok_or(DENIED)?;
+        if self.stream.is_some() || self.deadline.is_some() {
+            return Err("KS_STREAM");
+        }
+        self.release();
+        let serve = self.serve;
+        let listener = self.listener()?.try_clone().map_err(|_| "KS_IO")?;
+        listener.set_nonblocking(true).map_err(|_| "KS_IO")?;
+        loop {
+            if let Some((id, event)) = self.sockets.event() {
+                self.current = Some(id);
+                // An event is a request: the usual budget, no more.
+                self.deadline = Some(Instant::now() + TIMEOUT);
+                return Ok(event);
+            }
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    let head = self.admit(stream, peer, addr, "\r\n\r\n", deadline, true)?;
+                    return Ok(crate::sockets::http(head));
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if !serve {
+                        check(deadline)?;
+                    }
+                    self.sockets.wait(Duration::from_millis(5));
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionReset
+                    ) => {}
+                Err(_) => return Err("KS_IO"),
+            }
+        }
+    }
+
+    fn release(&mut self) {
+        if let Some(id) = self.current.take() {
+            self.sockets.release(id);
+        }
+    }
+
+    // `hostSocket`: wait for work, upgrade the connection in hand, or act on
+    // one socket by handle or exclusive name. Needs the listener grant.
+    fn socket(&mut self, request: &BTreeMap<String, Val>, deadline: Instant) -> Checked<Val> {
+        self.listen.ok_or(DENIED)?;
+        let Some(Val::Str(op)) = request.get("op") else {
+            return Err("KS_TYPE");
+        };
+        match &**op {
+            "next" => self.next(deadline),
+            "upgrade" => {
+                let connection = self.stream.as_ref().ok_or("KS_STREAM")?;
+                let head = connection.head.as_deref().ok_or("KS_STREAM")?;
+                let remainder = connection.remainder.clone().unwrap_or_default();
+                let result = self
+                    .sockets
+                    .upgrade(&connection.socket, remainder, head, request)?;
+                // The host owns the connection now. Its first event waits
+                // for this request to finish.
+                if let Val::Map(m) = &result
+                    && let Some(Val::Int(id)) = m.get("socket")
+                {
+                    self.stream = None;
+                    self.current = Some(*id as u64);
+                }
+                Ok(result)
+            }
+            other => self.sockets.command(other, request),
+        }
     }
 
     fn receive_bytes(&mut self, size: i64, deadline: Instant) -> Checked<Val> {

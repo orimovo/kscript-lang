@@ -245,6 +245,22 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn stream(_:&TcpStream,_:&[u8],_:File,_:())->Result<(),&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod files {{\n{files}\n}}").unwrap();
+        let sockets = if uses("hostSocket") {
+            runtime_source(include_str!("sockets.rs"))
+        } else {
+            r#"use std::{collections::BTreeMap, net::TcpStream, time::Duration};
+            use crate::values::Val;
+            #[derive(Clone, Default)] pub struct Sockets;
+            pub fn http(head: Val) -> Val { head }
+            impl Sockets {
+                pub fn event(&self) -> Option<(u64, Val)> { None }
+                pub fn release(&self, _: u64) {}
+                pub fn wait(&self, _: Duration) {}
+                pub fn upgrade(&self,_:&TcpStream,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
+            }"#
+        };
+        writeln!(source, "mod sockets {{\n{sockets}\n}}").unwrap();
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",
