@@ -264,6 +264,15 @@ echo serve({id: "1"})"#,
     );
     assert_eq!(p.both_backends(), "403\n403\nreject id\neffect 1\nshown");
 
+    // A leaf that is not a route path answers `param` from the client, so
+    // the policy may not read it.
+    p.put(
+        "main.kscript",
+        "import './routes.kscript' as routes\nfn isAnn(name: string): bool => name == \"ann\"\nfn show(name: string = \"nobody\"): string->can(isAnn) => \"shown\"\nfn serve(): string {\n    return routes(\"secret\", {name: \"ann\"}) { get(\"secret\", show) }\n}",
+    );
+    let diagnostic = p.invoke(&["check", "main.kscript"], 3);
+    assert_eq!(diagnostic["code"], "KS_ROUTE_PARAM", "{diagnostic}");
+
     let route =
         "fn serve(): string {\n    return routes(\"/t\", {id: \"1\"}) { get(\"/t\", show) }\n}";
     p.put(

@@ -179,3 +179,30 @@ fn a_member_result_that_breaks_a_field_is_a_validation_failure() {
     assert_eq!(code, Some(0), "{data}");
     assert_eq!(data["result"]["output"], "2\n2");
 }
+
+// Dispatch fills an action's parameters from client input, so a policy that
+// reads one would check whatever the client sent.
+#[test]
+fn a_dispatched_member_policy_cannot_read_the_input() {
+    let p = Project::new("policy");
+    let guarded = |policy: &str, member: &str| {
+        format!(
+            "{policy}\n{}",
+            HEAD.replace("fn up() => {count: count + 1}", member)
+        )
+    };
+    let d = p.diagnostic(&guarded(
+        "fn isAdmin(admin: bool): bool => admin",
+        "fn up(admin: bool)->can(isAdmin) => {count: count + 1}",
+    ));
+    assert_eq!(d["code"], "KS_SIGNATURE", "{d}");
+    // A policy that takes nothing still guards the action.
+    p.put(&format!(
+        "{}echo Counter.dispatch(s, Counter.Action.up, {{}}) catch Forbidden => \"no\"",
+        guarded(
+            "fn closed(): bool => false",
+            "fn up()->can(closed) => {count: count + 1}"
+        )
+    ));
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "no");
+}

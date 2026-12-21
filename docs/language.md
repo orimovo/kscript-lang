@@ -762,6 +762,9 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 | Arguments | Each policy parameter takes the guarded function's parameter of the same name. A missing one is `KS_SIGNATURE` |
 | Refusal | Throws `Forbidden` with a fixed message. The body and the function's own `catch` and `finally` do not run. `kscript/routes` answers 403 |
 | Route handler | Reads path segments only, never the query. A policy parameter is never the request body (`KS_ROUTE_PARAM`) |
+| Component actions | `Block.dispatch` fills parameters from client input, so a dispatched member's policy takes none (`KS_SIGNATURE`) |
+| Other blocks | A guarded handler on a non-route leaf never gives a policy a value from `param` (`KS_ROUTE_PARAM`) |
+| Overrides | A composing type's own method replaces the composed one, guard included |
 | Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
 
 Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Not built: typed route literals (`get(/users/:user<int>, [signedIn, show])`). Check: `cargo test --locked --all-features --test function_guards`.

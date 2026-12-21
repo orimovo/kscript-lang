@@ -1815,6 +1815,18 @@ impl Compiler<'_, '_> {
         };
         self.check_access(owner, id, at)?;
         let f = self.cx.functions[id - 1].1;
+        // `Block.dispatch` fills an action's parameters from the client's
+        // input, so the policy of a dispatched member reads none of them.
+        if !f.params.is_empty()
+            && let Some((block, _)) = self.function.and_then(|f| f.name.split_once(".@"))
+            && self.cx.names[self.module].contains_key(format!("{block}.dispatch").as_str())
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                at,
+                "A dispatched action's policy cannot read the action input",
+            ));
+        }
         if f.result
             .as_deref()
             .is_none_or(|r| self.cx.resolve(owner, r) != "bool")
@@ -1978,6 +1990,20 @@ impl Compiler<'_, '_> {
                 );
                 (guarded && route).then(|| c.leaf.clone())
             });
+            // On any other block `param` answers from the client, so a
+            // policy reads only what the compiler supplies by its type.
+            if guarded
+                && keyed.is_none()
+                && let Some(p) = rest
+                    .iter()
+                    .find(|p| policy_params.contains(&p.name) && !self.injected(c, owner, p))
+            {
+                return Err(err(
+                    "KS_ROUTE_PARAM",
+                    self.at,
+                    &format!("A policy cannot read the client's {}", p.name),
+                ));
+            }
             let hook = match &keyed {
                 None => {
                     // F22: a required parameter the literal path does not
