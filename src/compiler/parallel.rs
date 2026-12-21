@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 const MUTABLE: &str = "A parallel entry cannot use a var binding. Copy it into a let first";
 const ESCAPES: &str = "A parallel entry cannot return from the enclosing function";
 const OUTPUT: &str = "A parallel entry cannot write output";
+#[cfg(feature = "host")]
 const HOST: &str = "A parallel entry cannot use a host operation";
 const DYNAMIC: &str = "A parallel entry cannot call a function value or a contract method";
 /// A result's type name is for diagnostics. A nested result is abbreviated
