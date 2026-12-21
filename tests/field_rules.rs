@@ -248,6 +248,18 @@ fn a_function_named_like_a_tagged_enum_keeps_its_default() {
     app.parity("5\n7");
 }
 
+// The exported-type example in docs/native-types.md, as written.
+#[test]
+fn the_documented_exported_type_example_runs() {
+    let doc = include_str!("../docs/native-types.md").replace("\r\n", "\n");
+    let after = doc.split("// postcodes.kscript\n").nth(1).unwrap();
+    let library = after.split("```").next().unwrap();
+    let script = after.split("```kscript fragment\n").nth(1).unwrap();
+    let app = Project::new(script.split("```").next().unwrap());
+    app.put("postcodes.kscript", library);
+    app.parity("SW1A 1AA");
+}
+
 #[test]
 fn imported_and_composed_fields_keep_their_rules() {
     let app = Project::new(

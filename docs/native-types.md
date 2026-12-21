@@ -96,7 +96,21 @@ type Username with [string] { trim, lower, min: 5, max: 200 }
 
 **Pattern (F21b).** `pattern: '[a-z0-9_]+'` on a `string` refinement must match the whole mapped value. It takes one literal (use single quotes so `{m,n}` and `\` stay literal). The compiler checks the pattern at its literal and rejects a bad one with `KS_REFINEMENT`. The subset is linear time, with no backtracking: literals, `.`, `[...]`, `[^...]`, `\d \w \s`, groups, `|`, `* + ?` and `{m,n}`. A leading `^` and a trailing `$` are accepted and ignored (a pattern always matches the whole value); anywhere else they are `KS_REFINEMENT`, and escaped punctuation such as `\.` is literal, also inside `[...]`. Limits: 256 ASCII pattern bytes, 512 instructions, repeats up to 100, nesting 16, input up to 64K bytes (longer input fails the rule, whatever `max` says). Each class step is constant time. A non-ASCII input character matches only `.` and negated classes. ⚠️ A pattern is a check only. No `CHECK` constraint is generated from it, because SQL regex dialects differ.
 
-Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. Type names themselves remain local to the file. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation, custom storage and directly exported type names remain planned.
+Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation and custom storage remain planned.
+
+A type name is local to its file unless it is exported. An importer writes an `export type` as `lib.Type`, or lists it as in `import "lib" { Type }`.
+
+```kscript
+// postcodes.kscript
+export type GbPostcode with [string] { trim, upper, pattern: '[A-Z]{1,2}[0-9][A-Z0-9]? ?[0-9][A-Z]{2}' }
+```
+
+```kscript fragment
+import "./postcodes.kscript" as gb
+
+struct Address { postcode: gb.GbPostcode }
+echo Address(postcode: " sw1a 1aa ").postcode   // SW1A 1AA
+```
 
 Arithmetic and text transformations produce base values. Assigning them back to a constrained variable triggers validation. A new request, a value read back from storage or text returned by a client must be checked at the receiving boundary. A valid company number carries no proof of membership or access rights. A future UI can use the same declaration for immediate feedback while the server retains its own checks.
 
