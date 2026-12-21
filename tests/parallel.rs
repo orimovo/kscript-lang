@@ -291,3 +291,52 @@ fn an_import_named_parallel_keeps_its_library_block() {
     .unwrap();
     assert_eq!(script.invoke("run", &[], 0)["output"], "3");
 }
+
+// The result's type is made by the compiler, so every path that looks a type
+// up must cope with one that has no declaration.
+#[test]
+fn a_result_takes_methods_like_a_map() {
+    succeeds(
+        r#"
+let r = parallel { a: 1, b: parallel { c: "x" } }
+fn inside(n: int): string {
+    let q = parallel { a: n }
+    return q->toJson()
+}
+let make = fn() => parallel { a: 1 }
+let all = [1, 2]->map(fn(v) => parallel { v: v })
+let listed = [r, r]
+let plain: map = r
+echo r->toJson()
+echo r->has("a")
+echo r->keys()
+echo r->set("z", 1)->keys()
+echo r->merge({ q: 1 })->keys()
+echo r.b->toJson()
+echo inside(3)
+echo make()->keys()
+echo all->count(fn(i) => i.v > 1)
+echo listed[0].a + plain->keys()->count(fn(k) => true)
+"#,
+        "{\"a\":1,\"b\":{\"c\":\"x\"}}\ntrue\n[a, b]\n[a, b, z]\n[a, b, q]\n\
+         {\"c\":\"x\"}\n{\"a\":3}\n[a]\n1\n3",
+    );
+    refused("let r = parallel { a: 1 }\nr->nope()", "KS_METHOD");
+}
+
+// Each level names the one before twice. Spelled in full, the type name of
+// the last would not fit in memory.
+#[test]
+fn a_deeply_shared_result_type_stays_small() {
+    let mut source = String::from("let r0 = parallel { a: 1, b: 2 }\n");
+    for i in 1..200 {
+        let _ = std::fmt::Write::write_fmt(
+            &mut source,
+            format_args!("let r{i} = parallel {{ a: r{0}, b: r{0} }}\n", i - 1),
+        );
+    }
+    source.push_str("let x: int = r199\n");
+    let error = Script::new(&source).invoke("check", &[], 3);
+    assert_eq!(error["code"], "KS_TYPE");
+    assert!(error["message"].as_str().unwrap().len() < 400, "{error}");
+}

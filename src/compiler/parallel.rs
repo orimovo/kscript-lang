@@ -4,12 +4,16 @@
 //! An entry is rejected unless that is proved from its instructions and those
 //! of every function it can call.
 use super::*;
+use std::fmt::Write as _;
 
 const MUTABLE: &str = "A parallel entry cannot use a var binding. Copy it into a let first";
 const ESCAPES: &str = "A parallel entry cannot return from the enclosing function";
 const OUTPUT: &str = "A parallel entry cannot write output";
 const HOST: &str = "A parallel entry cannot use a host operation";
 const DYNAMIC: &str = "A parallel entry cannot call a function value or a contract method";
+/// A result's type name is for diagnostics. A nested result is abbreviated
+/// and the whole name capped, or each level of nesting would double it.
+const NAME_LIMIT: usize = 120;
 
 /// The instructions of one entry, checked once every function has a body.
 pub(super) struct Entry {
@@ -90,10 +94,26 @@ impl Context<'_> {
         if let Some(&id) = self.record_ids.get(&fields) {
             return id;
         }
-        let spelled: Vec<_> = fields
-            .iter()
-            .map(|(name, kind)| format!("{name}: {}", self.spell_kind(kind)))
-            .collect();
+        let mut spelled = String::from("{ ");
+        for (index, (name, kind)) in fields.iter().enumerate() {
+            if index > 0 {
+                spelled.push_str(", ");
+            }
+            if spelled.len() + name.len() > NAME_LIMIT {
+                spelled.push('…');
+                break;
+            }
+            let kind = self.spell_kind(kind);
+            let nested = kind.starts_with('{') || spelled.len() + kind.len() > NAME_LIMIT;
+            let kind = if nested { "…" } else { &kind };
+            let _ = write!(spelled, "{name}: {kind}");
+        }
+        spelled.push_str(" }");
+        // IDs name declarations and rules alike, so pad as signatures do.
+        while self.declarations.len() < self.program.rules.len() {
+            self.declarations.push(&SIGNATURE);
+        }
+        self.declarations.push(&SIGNATURE);
         let id = self.program.rules.len();
         self.program.rules.push(crate::refinement::Rule {
             base: "map",
@@ -107,7 +127,7 @@ impl Context<'_> {
             variants: vec![],
             fields: fields.clone(),
             optional: Default::default(),
-            name: format!("{{ {} }}", spelled.join(", ")),
+            name: spelled,
             hidden: false,
         });
         self.record_ids.insert(fields, id);
@@ -123,8 +143,10 @@ impl Context<'_> {
             .iter()
             .chain(self.deferred.iter().map(|d| &d.body))
             .collect();
+        // Shared by the entries. The first failure returns, so a body seen
+        // before has been proved.
+        let mut seen = HashSet::new();
         for entry in &self.parallel {
-            let mut seen = HashSet::new();
             let mut pending = vec![entry.ops.as_slice()];
             while let Some(ops) = pending.pop() {
                 for &op in ops {

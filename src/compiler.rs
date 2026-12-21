@@ -2572,7 +2572,10 @@ impl Compiler<'_, '_> {
                         variants: vec![],
                         fields: BTreeMap::from([("#item".into(), element)]),
                         optional: Default::default(),
-                        name: format!("{}[]", self.cx.declarations[item].name),
+                        name: match self.cx.declarations[item].name.as_str() {
+                            "" => format!("{}[]", rules[item].name),
+                            name => format!("{name}[]"),
+                        },
                         hidden: false,
                     });
                     rules.len() - 1
@@ -3784,7 +3787,10 @@ impl Compiler<'_, '_> {
             && types.values.len() < 8192
         {
             let name = match rule_id(&t) {
-                Some(id) => self.cx.declarations[id].name.as_str(),
+                Some(id) => match self.cx.declarations[id].name.as_str() {
+                    "" => self.cx.program.rules[id].name.as_str(),
+                    name => name,
+                },
                 None => t.as_str(),
             };
             if name.len() <= 256 {
@@ -4366,7 +4372,9 @@ impl Compiler<'_, '_> {
                     let id = *self.cx.names[owner].get(name.as_str())?;
                     Some((alias.as_str(), owner, self.cx.functions[id - 1].1))
                 });
-                let rule = rule_id(&t).map(|id| self.cx.declarations[id]);
+                let rule = rule_id(&t)
+                    .map(|id| self.cx.declarations[id])
+                    .filter(|decl| !decl.name.is_empty());
                 match extensions(self.cx.modules, &base, rule, candidates).get(name.as_str()) {
                     Some(Extension::Conflict(first, second)) => {
                         // A list-only import has no alias to show.
