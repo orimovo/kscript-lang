@@ -200,6 +200,7 @@ Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-pub
 
 The [preview libraries](https://github.com/orimovo/kscript-libraries/tree/e57a134) add several checks above the host. Applications must choose and configure these packages.
 
+* A page can call only a component method declared `action`. The compiler puts no other method in the component's `Action` enum, refuses `on={…}` naming one, and refuses an input the action does not declare ([rules](language.md#component-actions)). This selects what may be asked for, never who may ask: the application still checks session, CSRF, origin, permission and revision.
 * The HTTP adapter sends generic server failures and suppresses cookies on those failures. HTML templates reject slots in executable contexts. Treat layout markup and inserted component fragments as trusted code. Bind user input to text or an allowed attribute.
 * [Route middleware](https://github.com/orimovo/kscript-libraries/tree/e57a134/libraries/kscript-middleware) checks a verified identity. Use the same subject in the database predicate. A rejected context has no route name or parameters. Return on denial before accessing private records or performing mutations. Guard arguments evaluate eagerly.
 * The [identity provider](https://github.com/orimovo/kscript-libraries/blob/e57a134/services/README.md#limit-password-attempts) limits password attempts by address. The default allows five in a rolling 60 seconds. The database reserves attempts before password verification. This limits account attempts across worker processes. Apply connection and source limits separately at ingress.
@@ -290,6 +291,10 @@ Known behaviour:
 ## Field rules are boundary checks
 
 An inline rule (`age: int with { min: 18 }`) runs wherever the struct is checked, so `any`, parsed JSON, `set` or `merge` copies and typed request bodies cannot reach a `Signup` slot without passing it. A caught failure's `errors` holds declared names, list indexes and codes, never input, and stops at 64 entries. Rules validate values; [private fields](#private-fields-are-set-by-their-own-file) restrict who may write them. Regression: [`tests/field_rules.rs`](../tests/field_rules.rs).
+
+## Cross-field rules are data
+
+A struct's `rule` lines compile to a term list that the check evaluates over that struct's fields: no calls, queries or loops, so hostile input only costs one pass over at most 1,024 terms. A rule cannot name a `private` field (`KS_PRIVATE`), so success or failure never describes one. It may read a `hidden` field, so as with a refined type, building the struct answers whether that value satisfies the rule: `hidden` guards against accidental disclosure, not the script's author. A failure reports the struct's path, name, code and the names of the fields the rule reads, never a value. `describe` shows a rule's source, so it omits every rule that reads a `hidden` field: its literals could say what that field may hold. Each referenced field is checked once per failure report however many rules read it, and a decoded image with a malformed rule list is refused. Regression: [`tests/cross_field.rs`](../tests/cross_field.rs).
 
 ## Private fields are set by their own file
 

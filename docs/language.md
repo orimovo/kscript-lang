@@ -228,6 +228,41 @@ This prints `age: KS_REFINEMENT`, `name: KS_REFINEMENT` and `password: KS_REFINE
 
 A rule is checked when a value enters the struct type; it is not access control. For that, mark the field [private](#private-fields).
 
+## Cross-field rules
+
+A rule that needs two fields is a `rule` line on the `struct`.
+
+```kscript
+struct Unit {
+    health: string
+    sitePort: int with { min: 0 }
+    rule health == "" or sitePort > 0
+}
+
+let input = '{"health": "/up", "sitePort": 0}'->parseJson()
+fn report(error: map) {
+    for field in error.errors { echo "{field.expected}: {field.code} {field.fields->join(", ")}" }
+    return null
+}
+let unit: Unit? = input catch Type => report(err)
+```
+
+This prints `Unit: KS_REFINEMENT health, sitePort`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Expression | The struct's own fields (composed ones too), `int`, `float`, `string`, `bool` and `null` literals, `== != < <= > >=`, `and`, `or`, `not` and parentheses. A call is `KS_SYNTAX` |
+| Fields | `int`, `float`, `string`, `handle`, `bool` and string enums, optional or `hidden`. Others are `KS_TYPE`. A `private` field is `KS_PRIVATE`: the result would tell another file about it |
+| Where it runs | Wherever the struct is checked, constructors and literals included |
+| Order | After the field rules of the fields it reads. A rule reading a failed field is skipped, the others still run |
+| `null` | `== null` and `!= null` work. Ordering a `null` is unknown, and an unknown rule fails |
+| Failure | `KS_REFINEMENT`. In `errors`, one entry per failing rule: `path` is the struct's (empty at the top), `expected` its name and `fields` the fields the rule reads, once each, in the order first read. A `json` mapping renames `fields` as it does `path`. No value is reported |
+| Constants | A literal that breaks a rule fails when it runs, not at `check` |
+| Composition | `with [A]` keeps `A`'s rules |
+| Not allowed | `interface` or generic structs, more than 32 rules on a struct |
+
+`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Editor completion does not know rules yet.
+
 ## Private fields
 
 A `struct` field is `private set` (others read it) or `private` (others neither read nor write it). Write it before the type.
@@ -899,7 +934,7 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 | Refusal | Throws `Forbidden` with a fixed message. The body and the function's own `catch` and `finally` do not run. `kscript/routes` answers 403 |
 | Route handler | Reads path segments only, never the query. A policy parameter is never the request body (`KS_ROUTE_PARAM`) |
 | Refusal before 422 | On a route, a refused caller gets 403 even with a bad body, segment or missing record the policy does not read. A valid request asks once |
-| Component actions | `Block.dispatch` fills parameters from client input, so a dispatched member's policy takes none (`KS_SIGNATURE`) |
+| [Component actions](#component-actions) | The guard holds for `Block.apply`, `Block.dispatch` and a direct call. Their input comes from the client, so an action's policy takes no parameters (`KS_SIGNATURE`) |
 | Other blocks | A guarded handler on a non-route leaf never gives a policy a value from `param` (`KS_ROUTE_PARAM`) |
 | Overrides | A composing type's own method replaces the composed one, guard included |
 | Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
@@ -1267,7 +1302,7 @@ For a block returning an exported interface `S`, the library controls the availa
 | --- | --- |
 | `field(self: S, name: string, typeName: Kind): S` | Accept a field such as `username: handle`. Use an enum for either argument to restrict the names or type spellings. Use `string` for an open set. |
 | `field(self: S, name: string, type: FieldType): S` | Accept typed fields such as `title: Title`, `owner: string?` or `days: int = 0`, and declare a record type. See [block-declared types](#block-declared-types). |
-| `member(self: S, name: string): S` | **Experiment (F16 B), `host` builds.** Accept any `fn` child as a member, an open method set. The compiler lifts each method to the exported module function `Block.name` and calls `member` with the name only, so the library never receives a function. A block whose library has this hook binds no name of its own, and an imported module may hold it. With a typed `field` hook too, the block is a component: each method sees the fields as locals, returns only the fields it changes and is merged into the state |
+| `member(self: S, name: string): S` | **Experiment (F16 B), `host` builds.** Accept any `fn` child as a member, an open method set. The compiler lifts each method to the exported module function `Block.name` and calls `member` with the name only, so the library never receives a function. A block whose library has this hook binds no name of its own, and an imported module may hold it. With a typed `field` hook too, the block is a component: each method sees the fields as locals, returns only the fields it changes and is merged into the state. A page can call only those written [`action`](#component-actions) |
 | `requiredPrimaryKey(self: S): string` | Require one `fn primaryKey()` that returns a string. |
 | `optionalOnLazyLoad(self: S)` | Accept a void `fn onLazyLoad()`. The library function supplies the fallback when omitted. |
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
@@ -1423,16 +1458,54 @@ fn rows(): list => User->page(limit: 10).rows    // KS_EXPOSE: untyped
 
 Check: `cargo test --locked --all-features --test model_exposure`.
 
-### Component dispatch
+### Component actions
 
-**Experiment, `host` builds.** A component with an html fence in a file that also imports a view library as `view` (one exporting `declare`, no `block`) gets two more functions. The block library still owns fields, members and the `view` hook.
+**Experiment, `host` builds.** A page can call only what a component declares as `action`. Everything else is private to the program.
+
+````text
+import "kscript/component" as component
+import "kscript/view" as view
+
+component IssueCard {
+    issue: Issue
+
+    action close() => {issue: Issue(id: issue.id, title: issue.title, closed: true)}
+    fn reopen() => {issue: Issue(id: issue.id, title: issue.title, closed: false)}   // no page can call this
+
+    ```html
+    <h1>{issue.title}</h1>
+    <button on={close}>Close issue</button>
+    ```
+}
+
+let next = IssueCard.apply(state, IssueCard.Action.close, {})   // store next.issue yourself
+````
+
+An action has the same body as a component `fn`: it sees each field as a local and returns the fields it changes.
 
 | Generated | Meaning |
 |---|---|
-| `Counter.view(this: Counter): view.View` | `view.declare(source, refs, {fields})`. `on={method}` refs have `kind` `handler`, and `{a.b}` paths are checked as field reads at the markup |
-| `Counter.dispatch(this: Counter, action: Counter.Action, input: map): view.View` | Runs the member the action names, then returns the view of the next state. `input` crosses a typed boundary per member, so a missing or mistyped input throws `Validation` (422 by F9) and the member never runs |
+| `IssueCard.Action` | A closed enum of the declared actions. A `fn` is never in it. Not generated without an action |
+| `IssueCard.apply(this, action, input: map): IssueCard` | Runs the named action and returns the next state. It stores nothing |
+| `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. With a sealed `Html` it is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>`. With only `declare` it is that library's result, holding just the fields the markup names |
+| `IssueCard.dispatch(this, action, input)` | `view` of what `apply` returns |
 
-An unknown action is `KS_ENUM` at the argument and a non-action is `KS_TYPE`, as for any enum. `Counter.add(state, "x")` is `KS_TYPE` at the argument. The names `view` and `dispatch` are reserved members only when both generated functions exist (`KS_DUPLICATE`). A handler can return the `View` itself: when the program holds a view library and the block exports `handleHtml(self, value: string)`, a result whose type is exactly that library's `declare` result is rendered and sent to the hook. Text, `any`, `map` and other types never reach it, and a `View` (or `View?`) without `handleHtml` is `KS_TYPE`, so it can never fall through to `handleJson`. `Counter.view` carries only the fields the markup names. Members must be camelCase names of at most 64 characters (`KS_VIEW`), as the view library writes them into the page. ⚠️ The `input` map is checked against the member's parameters at run time, not at the call. Caller duties the compiler does not do: accept actions on POST only with a CSRF or Origin check; load `this` on the server (dispatch trusts it) and persist the next state; authorize each action (every member is callable); decode the action with `catch Type` and check `input` is a map; dispatch only methods the view references. A member whose unwritten result breaks a field's refinement or type throws a catchable `Validation` (a result type the member writes itself is checked as written). ⚠️ Arithmetic overflow stays a fatal limit; a parameter with a default or flag must be sent. Evidence: [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
+| Mistake | Result |
+|---|---|
+| `on={reopen}` naming a `fn` | `KS_VIEW` at the reference. Write `action` where the method is declared |
+| `on={nope}`, or `on=` on anything but a `button` in a typed view | `KS_NAME`, `KS_VIEW` |
+| `apply` with an unknown action | `KS_ENUM`. Bind posted text with `let action: IssueCard.Action = text catch Type => …` |
+| An input that is missing, mistyped or not declared by the action | A catchable `Validation`. The action never runs |
+| A returned field that breaks its refinement or type | A catchable `Validation`, unless the action writes its own result type |
+| `->can(policy)` on an action where the policy takes a parameter | `KS_SIGNATURE`: it would check what the client sent. The guard also holds for `apply`, `dispatch` and a direct call |
+| `action` in any other block | `KS_SIGNATURE` |
+| An action called `apply`, or a member called `view` or `dispatch` beside a view library | `KS_DUPLICATE` |
+
+`action` is a word only before a name and `(` inside a named block, so fields and variables may use it. A typed view asks its library for the button's attributes through `control(name: string): string`. A handler can return the view itself: `Html`, or a `declare` result when the block exports `handleHtml(self, value: string)`. A `declare` result without that hook is `KS_TYPE`, so it never falls through to `handleJson`.
+
+⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent, and form values are text, so an `int` parameter needs converting first. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused, and a component cannot be exported: export functions that take its data.
+
+Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
 
 ### View declarations
 

@@ -20,7 +20,7 @@ export interface View { source: string, refs: list, values: map }
 export fn declare(source: string, refs: list, values: map): View => {source: source, refs: refs, values: values}
 "#;
 
-const HEAD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: int = 0\n    label: string\n    fn up() => {count: count + 1}\n    fn add(by: int) => {count: count + by}\n    fn rename(label: string) => {label: label}\n    ```html\n<p>{count}</p><b>{label}</b><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, label: \"tea\"}\n";
+const HEAD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: int = 0\n    label: string\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    action rename(label: string) => {label: label}\n    ```html\n<p>{count}</p><b>{label}</b><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, label: \"tea\"}\n";
 
 const APP: &str = "let a = Counter.dispatch(s, Counter.Action.up, {})\nlet b = Counter.dispatch(s, Counter.Action.add, {by: 4})\nlet c = Counter.dispatch(s, Counter.Action.rename, {label: \"coffee\"})\nlet bad = Counter.dispatch(s, Counter.Action.add, {by: \"x\"}) catch => Counter.view(s)\necho a.values.count\necho b.values.count\necho c.values.label\necho bad.values.count\necho Counter.view(s).refs.length\n";
 
@@ -130,7 +130,7 @@ fn an_unknown_action_or_a_mistyped_argument_is_a_compile_error() {
 #[test]
 fn a_member_named_like_a_generated_function_is_refused() {
     let p = Project::new("reserved");
-    let d = p.diagnostic(&HEAD.replace("fn up()", "fn dispatch() => {}\n    fn up()"));
+    let d = p.diagnostic(&HEAD.replace("action up()", "action dispatch() => {}\n    action up()"));
     assert_eq!(d["code"], "KS_DUPLICATE");
 }
 
@@ -144,7 +144,7 @@ fn without_a_view_library_a_component_has_no_dispatch() {
     assert_eq!(d["code"], "KS_IMPORT");
 }
 
-const LIMITED: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: Small = 0\n    secret: string\n    fn up() => {count: count + 1}\n    fn add(by: int) => {count: count + by}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\n";
+const LIMITED: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: Small = 0\n    secret: string\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\n";
 
 #[test]
 fn state_the_markup_never_shows_stays_out_of_the_view_values() {
@@ -160,7 +160,7 @@ fn a_method_name_the_view_library_would_refuse_is_a_compile_error() {
     let p = Project::new("names");
     let d = p.diagnostic(
         &HEAD
-            .replace("fn up()", "fn up_x()")
+            .replace("action up()", "action up_x()")
             .replace("on={up}", "on={up_x}"),
     );
     assert_eq!(d["code"], "KS_VIEW");
@@ -188,12 +188,12 @@ fn a_dispatched_member_policy_cannot_read_the_input() {
     let guarded = |policy: &str, member: &str| {
         format!(
             "{policy}\n{}",
-            HEAD.replace("fn up() => {count: count + 1}", member)
+            HEAD.replace("action up() => {count: count + 1}", member)
         )
     };
     let d = p.diagnostic(&guarded(
         "fn isAdmin(admin: bool): bool => admin",
-        "fn up(admin: bool)->can(isAdmin) => {count: count + 1}",
+        "action up(admin: bool)->can(isAdmin) => {count: count + 1}",
     ));
     assert_eq!(d["code"], "KS_SIGNATURE", "{d}");
     // A policy that takes nothing still guards the action.
@@ -201,7 +201,7 @@ fn a_dispatched_member_policy_cannot_read_the_input() {
         "{}echo Counter.dispatch(s, Counter.Action.up, {{}}) catch Forbidden => \"no\"",
         guarded(
             "fn closed(): bool => false",
-            "fn up()->can(closed) => {count: count + 1}"
+            "action up()->can(closed) => {count: count + 1}"
         )
     ));
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "no");

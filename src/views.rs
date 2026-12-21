@@ -137,6 +137,8 @@ pub(crate) enum Piece {
     Bool(String, Range),
     /// `title={note}`: omitted when the value is null.
     Nullable(String, Range),
+    /// `on={close}` in a component: the action's name.
+    Control(Range),
     Block(Directive, Range, Range),
     Else,
     End,
@@ -901,7 +903,7 @@ impl Scan<'_> {
                     }
                     at += 1;
                 }
-                Some(_) if opens(source, at) => at = self.bare(&attribute, from, at)?,
+                Some(_) if opens(source, at) => at = self.bare(&name, &attribute, from, at)?,
                 Some(_) => {
                     while at < bytes.len() && !blank(bytes[at]) && bytes[at] != b'>' {
                         if opens(source, at) {
@@ -919,16 +921,20 @@ impl Scan<'_> {
         }
     }
 
-    /// `attribute={value}`, which starts at `name` and whose brace is at `at`.
-    fn bare(&mut self, attribute: &str, name: usize, at: usize) -> Result<usize, Bad> {
+    /// `attribute={value}` of `tag`, which starts at `name` and whose brace is
+    /// at `at`.
+    fn bare(&mut self, tag: &str, attribute: &str, name: usize, at: usize) -> Result<usize, Bad> {
         let close = self.close(at)?;
         let end = close + 1;
         let tail = &self.source[end..];
         let ends =
             tail.starts_with("/>") || tail.bytes().next().is_some_and(|b| blank(b) || b == b'>');
         let flag = self.typed && listed(BOOLEAN, attribute);
+        // Only a component declares actions.
+        let control = self.typed && attribute == "on" && !self.handlers.is_empty();
         let takes = if self.typed {
-            (flag || allowed(attribute)) && retired(&self.source[at + 1..close]).is_none()
+            (flag || control || allowed(attribute))
+                && retired(&self.source[at + 1..close]).is_none()
         } else {
             attribute == "on"
         };
@@ -941,10 +947,18 @@ impl Scan<'_> {
         if !self.foreign.is_empty() {
             return Err(self.reject("A slot cannot appear inside svg or math", at, end));
         }
+        if control {
+            self.name(at, close, &Site::Handler)?;
+            if tag != "button" {
+                return Err(self.reject("Only a button takes on=", at, end));
+            }
+        }
         self.flush(name);
         let code = (at + 1, close);
         let attribute = attribute.to_owned();
-        let piece = if flag {
+        let piece = if control {
+            Piece::Control(code)
+        } else if flag {
             Piece::Bool(attribute, code)
         } else {
             Piece::Nullable(attribute, code)
@@ -1086,8 +1100,13 @@ fn scan(
 
 /// Split and check a typed view's `source`, which starts at byte `base` of its
 /// file. The outer literal text is trimmed.
-pub(crate) fn typed(source: &str, base: usize, params: &[&str]) -> Result<Vec<Piece>, Rejection> {
-    let mut pieces = scan(source, base, true, params, &[])?;
+pub(crate) fn typed(
+    source: &str,
+    base: usize,
+    params: &[&str],
+    actions: &[&str],
+) -> Result<Vec<Piece>, Rejection> {
+    let mut pieces = scan(source, base, true, params, actions)?;
     let space = |c: char| c.is_ascii_whitespace();
     if let Some(Piece::Static(text)) = pieces.first_mut() {
         *text = text.trim_start_matches(space).to_owned();
@@ -1431,7 +1450,7 @@ mod review {
     /// The same refusal from both checkers.
     fn both_refuse(source: &str) {
         assert_eq!(code(source), Some("KS_VIEW"), "{source}");
-        let typed = typed(source, 0, SLOTS).err().map(|r| r.code);
+        let typed = typed(source, 0, SLOTS, &[]).err().map(|r| r.code);
         assert_eq!(typed, Some("KS_VIEW"), "typed {source}");
     }
 
@@ -1447,7 +1466,7 @@ mod review {
             "<noscript><img src=\"/pixel.gif\" alt=\"a > b\"> 1 < 2</noscript>{x}",
             "<svg><title>Close</title><style>a{fill:red}</style></svg><p>{x}</p>",
         ] {
-            assert!(typed(source, 0, SLOTS).is_ok(), "{source}");
+            assert!(typed(source, 0, SLOTS, &[]).is_ok(), "{source}");
         }
         both_refuse("<k:if x><select></k:if><title><p></title>");
     }
@@ -1593,9 +1612,9 @@ mod review {
     fn hostile_k_tags_stay_linear() {
         let start = std::time::Instant::now();
         let many = "<k:raw></k:raw>".repeat(60_000);
-        assert!(typed(&many, 0, SLOTS).is_err());
+        assert!(typed(&many, 0, SLOTS, &[]).is_err());
         let quoted = format!("<k:if x>{}</k:if>", "\"\"".repeat(400_000));
-        assert!(typed(&quoted, 0, SLOTS).is_ok());
+        assert!(typed(&quoted, 0, SLOTS, &[]).is_ok());
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
