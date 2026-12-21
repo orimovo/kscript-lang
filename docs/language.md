@@ -202,8 +202,7 @@ struct Signup {
     password: hidden string with { min: 15 }
 }
 
-fn untrusted(value: any): any => value
-let input = untrusted({name: "A", age: 3, password: "short"})
+let input = '{"name": "A", "age": 3, "password": "short"}'->parseJson()
 fn report(error: map) {
     for field in error.errors { echo "{field.path}: {field.code}" }
     return null
