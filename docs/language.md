@@ -1348,7 +1348,7 @@ fn rows(): list => User->page(limit: 10).rows    // KS_EXPOSE: untyped
 
 - `exposed`, `exposed: true` or `exposed: false` must be written. A variable or expression is refused.
 - To return part of a model, declare a struct with the public fields and return the model as it. Only those fields are kept.
-- ⚠️ The check reads the declared type of the handler's result. Text the program builds itself (`user->toJson()`), view markup and function values handed to a library are not checked.
+- ⚠️ The check reads the declared type of the handler's result. Text the program builds itself (`user->toJson()`), view markup, thrown payloads a library's `fail` hook writes out and function values handed to a library are not checked.\n- ⚠️ `map` and `any` fields inside the library's own `handle` type are trusted. A typed `handleX` type with such a field is refused.
 - Not built: skipping unexposed models nested in a returned model (they are refused for now), relations (`HasOne`, `HasMany`, `with`), `db.Id` and polymorphic targets.
 
 Check: `cargo test --locked --all-features --test model_exposure`.

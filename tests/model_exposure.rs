@@ -256,3 +256,34 @@ fn the_librarys_response_type_is_still_returned() {
         ));
     }
 }
+
+// A program's own `declare` can make a model the "view" type, which would be
+// rendered instead of serialised.
+#[test]
+fn a_model_posing_as_a_view_is_refused() {
+    let p = Project::new("view");
+    p.put(
+        "html.kscript",
+        "export interface State { url: string, path: string }\n\
+         export fn block(url: string): State => {url: url, path: ''}\n\
+         export fn get(self: State, path: string): State => {url: self.url, path: path}\n\
+         export fn matches(self: State): bool => true\n\
+         export fn handle(self: State, value: string): string => value\n\
+         export fn handleHtml(self: State, value: string): string => value\n\
+         export fn finish(self: State): string => 'miss'\n",
+    );
+    p.put(
+        "view.kscript",
+        "import './orm.kscript' as orm\n\
+         export orm Page { id: int }\n\
+         export fn declare(a: any, b: any, c: any): Page => {id: 1}\n\
+         export fn render(v: Page): string => v->toJson()\n",
+    );
+    let d = p.diagnostic(
+        "import './html.kscript' as html\nimport './view.kscript' as view\n\
+         fn show(): view.Page => {id: 1}\n\
+         fn serve(): string {\n    return html('/a') {\n        get('/a', show)\n    }\n}\necho serve()\n",
+    );
+    assert_eq!(d["code"], "KS_EXPOSE", "{d}");
+}
+

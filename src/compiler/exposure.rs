@@ -98,6 +98,16 @@ impl Compiler<'_, '_> {
         self.visible(actual, at, &mut HashSet::new())
     }
 
+    /// A view's own markup is not checked, but a model posing as a view (a
+    /// program's own `declare` returning one) is still not a view.
+    pub(super) fn renderable(&self, actual: &str, at: Span) -> Result<()> {
+        let item = actual.trim_end_matches('?').trim_end_matches("[]");
+        if rule_id(item).is_some_and(|id| self.unexposed(id).is_some()) {
+            return self.visible(item, at, &mut HashSet::new());
+        }
+        Ok(())
+    }
+
     fn visible(&self, ty: &str, at: Span, seen: &mut HashSet<usize>) -> Result<()> {
         let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
         let ty = ty.trim_end_matches('?');

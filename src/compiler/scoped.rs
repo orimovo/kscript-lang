@@ -2185,6 +2185,8 @@ impl Compiler<'_, '_> {
         let rendered = self.view_render(&actual);
         if rendered.is_none() {
             self.returnable(&actual, value, self.at)?;
+        } else {
+            self.renderable(&actual, self.at)?;
         }
         if rendered.is_some() && (!self.exported(c.owner, "handleHtml") || actual.ends_with('?')) {
             // A view never falls through to `handleJson` or a plain value
