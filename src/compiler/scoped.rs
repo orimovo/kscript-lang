@@ -477,7 +477,8 @@ impl Compiler<'_, '_> {
                         "Composed fields need a typed field hook",
                     ));
                 }
-                let mut kind = self.cx.checked_type(module, kind, self.at)?;
+                let kind = self.cx.checked_type(module, kind, self.at)?;
+                let mut kind = self.cx.inline_rule(module, &decl.name, key, kind);
                 if decl.optional.contains(key) && !kind.ends_with('?') {
                     kind.push('?');
                 }
@@ -538,6 +539,10 @@ impl Compiler<'_, '_> {
             None => expr(E::Null),
         };
         let refinement = match rule_id(&resolved) {
+            // An inline field rule is named `Struct.field`, never its rule ID.
+            Some(id) if self.cx.declarations[id].name.contains('#') => {
+                E::Str(self.cx.declarations[id].name.replace('#', "."))
+            }
             Some(_) => E::Str(plain.into()),
             None => E::Null,
         };

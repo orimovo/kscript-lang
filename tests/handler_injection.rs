@@ -308,3 +308,50 @@ fn a_block_that_is_not_a_route_does_not_read_its_first_string_as_a_path() {
     let (status, data) = p.run(&["check", "main.test.kscript"]);
     assert_eq!(status, Some(0), "{data}");
 }
+
+#[test]
+fn a_typed_body_runs_inline_field_rules_and_lists_each_failure() {
+    const APP: &str = r#"import './http.kscript' as http
+import './auth.kscript' as auth
+import './routes.kscript' as routes
+struct NewBook { title: string with { min: 2 }, pages: int with { min: 1 } }
+fn store(input: NewBook): string => input.title + " " + input.pages->toString()
+fn serve(body: map): string => routes("/books", "", body, {}) {
+    post("/books", store)
+}
+echo serve({title: "Go", pages: "4"})
+echo serve({title: "G", pages: 0, role: "admin"})"#;
+    let p = Project::new("rules");
+    p.put(
+        "routes.kscript",
+        &ROUTES.replace(
+            r#""422 " + err.path"#,
+            r#""422 " + err.errors->map(.path)->join(",")"#,
+        ),
+    );
+    p.put("main.test.kscript", APP);
+    p.ok(&["lock", "main.test.kscript"]);
+    let expected = "Go 4\n422 pages,title";
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], expected);
+    let exe = format!("rules{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+}

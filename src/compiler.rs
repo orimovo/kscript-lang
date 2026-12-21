@@ -406,7 +406,8 @@ fn compose(
     for &id in &traits {
         let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
         for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {
-            let mut field = cx.checked_type(module, kind, at)?;
+            let field = cx.checked_type(module, kind, at)?;
+            let mut field = cx.inline_rule(module, &trait_decl.name, key, field);
             if trait_decl.optional.contains(key) && !field.ends_with('?') {
                 field.push('?');
             }
@@ -525,7 +526,12 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         variants: vec![],
         fields: BTreeMap::new(),
         optional: decl.optional.iter().cloned().collect(),
-        name: decl.name.clone(),
+        // An inline field rule is reported as its base type, never its
+        // internal `Name#field` spelling.
+        name: match decl.name.contains('#') && base != "map" {
+            true => base.to_owned(),
+            false => decl.name.clone(),
+        },
         hidden: decl.hidden,
     };
     for (i, (key, kind)) in decl.members.iter().enumerate() {
@@ -538,7 +544,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             rule.variants.push(key.clone());
         } else {
             let at = decl.spans.get(i).copied().unwrap_or(at);
-            let mut field = cx.checked_type(owner, kind, at)?;
+            let mut field =
+                cx.inline_rule(owner, &decl.name, key, cx.checked_type(owner, kind, at)?);
             // An optional field reads as `null` when absent, so its type is nullable.
             if rule.optional.contains(key) && !field.ends_with('?') {
                 field.push('?');
@@ -1084,6 +1091,31 @@ impl<'a> Context<'a> {
         }
         t.to_owned()
     }
+    /// A struct field written `T with { .. }` checks its own rule in place
+    /// of `T`, keeping the `hidden` mark and `?`.
+    fn inline_rule(&self, owner: usize, record: &str, field: &str, kind: String) -> String {
+        let name = format!("{record}#{field}");
+        // A variant's payload record is also `Name#field`, and is no rule.
+        let Some(&id) = self.type_ids[owner]
+            .get(name.as_str())
+            .filter(|&&id| REFINEMENT_BASES.contains(&self.declarations[id].base.as_str()))
+        else {
+            return kind;
+        };
+        let mark = if is_hidden(&kind) { "hidden " } else { "" };
+        let nullable = if kind.ends_with('?') { "?" } else { "" };
+        format!("{mark}#{id}{nullable}")
+    }
+    /// The kind of a record's field that has an inline rule, its own or a
+    /// composed one. A function sharing a record's name is its constructor.
+    fn ruled_field(&self, owner: usize, record: &str, field: &str) -> Option<String> {
+        let &id = self.type_ids[owner].get(record)?;
+        let kind = self.program.rules.get(id)?.fields.get(field)?;
+        let plain = kind.strip_prefix("hidden ").unwrap_or(kind);
+        let decl = self.declarations[rule_id(plain)?];
+        (decl.name.contains('#') && REFINEMENT_BASES.contains(&decl.base.as_str()))
+            .then(|| kind.clone())
+    }
     fn checked_type(&self, owner: usize, t: &str, at: Span) -> Result<String> {
         let resolved = self.resolve(owner, t);
         if !t.contains('<')
@@ -1257,6 +1289,7 @@ impl<'a> Context<'a> {
                     return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
                 }
                 let expected = self_type(&p.ty, at)?;
+                let expected = self.inline_rule(owner, name, &p.name, expected);
                 if let Some(default) = &p.default {
                     if expected.is_empty() {
                         return Err(err(
@@ -1708,6 +1741,31 @@ fn compile_with_root(
                             })
                             .collect::<BTreeMap<_, _>>()
                     );
+                    // Inline field rules, composed ones included. A hidden
+                    // field is spelled `hidden #id`, so it has no rule ID here.
+                    for (key, kind) in &rule.fields {
+                        let Some(id) = rule_id(kind) else {
+                            continue;
+                        };
+                        let inline = &cx.declarations[id];
+                        if !inline.name.contains('#')
+                            || !REFINEMENT_BASES.contains(&inline.base.as_str())
+                        {
+                            continue;
+                        }
+                        let rule = &cx.program.rules[id];
+                        descriptor["rules"][key]["min"] = json!(rule.min);
+                        descriptor["rules"][key]["max"] = json!(rule.max);
+                        if !rule.text.is_empty() || !rule.numbers.is_empty() {
+                            let list = if rule.base == "int" {
+                                json!(rule.numbers)
+                            } else {
+                                json!(rule.text)
+                            };
+                            let kind = if rule.one_of { "oneOf" } else { "not" };
+                            descriptor["rules"][key][kind] = list;
+                        }
+                    }
                     if !decl.optional.is_empty() {
                         descriptor["optional"] = json!(decl.optional);
                     }
@@ -4409,6 +4467,10 @@ impl Compiler<'_, '_> {
                 // The `?` goes on the resolved kind: in a written `fn(): T`
                 // it would mark the result.
                 let mut expected = self.bound_type(owner, model, &p.ty)?;
+                // A constructor checks a field's inline rule at the argument.
+                if let Some(kind) = self.cx.ruled_field(owner, &f.name, &p.name) {
+                    expected = kind;
+                }
                 if let Some(g) = generic
                     && let Some(written) = g.params.get(i)
                 {

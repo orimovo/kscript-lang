@@ -287,6 +287,10 @@ Known behaviour:
 - An `any` match subject that is not shaped like the first arm's enum is `KS_TYPE`, not a quiet no-match.
 - Model `Parse` binding stays a check, not a decode: a tagged field in a model record is a fatal `KS_TYPE` until plan step 19.
 
+## Field rules are boundary checks
+
+An inline rule (`age: int with { min: 18 }`) runs wherever the struct is checked, so `any`, parsed JSON, `set` or `merge` copies and typed request bodies cannot reach a `Signup` slot without passing it. A caught failure's `errors` holds declared names, list indexes and codes, never input, and stops at 64 entries. Rules validate values; they do not restrict who may write a field. `private` and `private set` are not implemented. Regression: [`tests/field_rules.rs`](../tests/field_rules.rs).
+
 ## Declared errors: the payload is checked at the handler
 
 `catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload never appears in a diagnostic. Do not use an error's payload as proof of identity: the `type` is only a name.

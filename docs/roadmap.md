@@ -52,7 +52,7 @@ Treat migrations as explicit application projects. Inventory current behaviour a
 | `view Name(params) { … }` declarations and `Page<T>` | Follow the `component` view checker and generics |
 | `routes` and `policies` loaded through the library folder hook instead of the loader | Needs a library-side registration form |
 | ORM `UNIQUE` and `CHECK` mapping from value rules | Libraries change |
-| Production CLI size budget (2,550,000 bytes) | Raised four times on user approval, then once by the coordinator under delegation (generic records, pending user review), so no language feature needs a `host` gate. See [performance](performance.md#one-language-in-every-profile). Review before the next compiler feature |
+| Production CLI size budget (3,000,000 bytes) | Fixed, approved by the user on 21 December, so no language feature needs a `host` gate. See [performance](performance.md#one-language-in-every-profile). Size review at step 13 before 1.0 |
 
 ## Decisions before freezing version 1
 

@@ -348,14 +348,27 @@ pub fn boundary(
         Ok(v) => Ok(Ok(v)),
         Err(code) if code.ends_with("LIMIT") => Err(code),
         Err(code) => {
-            let (path, expected) = crate::refinement::locate(value, ty, rules, decode);
-            Ok(Err(Val::Map(Shared::new(BTreeMap::from([
-                ("type".into(), Val::Str("Type".into())),
-                ("message".into(), Val::Str("Invalid value type".into())),
-                ("code".into(), Val::Str(code.as_str().into())),
-                ("path".into(), Val::Str(path.as_str().into())),
-                ("expected".into(), Val::Str(expected.as_str().into())),
-            ])))))
+            let failures = crate::refinement::locate(value, ty, rules, decode);
+            let record = |f: &crate::refinement::Failure| {
+                let mut map = BTreeMap::new();
+                for (key, value) in [
+                    ("code", &f.code),
+                    ("path", &f.path),
+                    ("expected", &f.expected),
+                ] {
+                    map.insert(key.into(), Val::Str(value.as_str().into()));
+                }
+                map
+            };
+            let all = failures.iter().map(|f| Val::Map(Shared::new(record(f))));
+            // `code`, `path` and `expected` name the first failing field.
+            let mut error = record(&failures[0]);
+            let text = |v: &str| Val::Str(v.into());
+            error.insert("type".into(), text("Type"));
+            error.insert("message".into(), text("Invalid value type"));
+            error.insert("code".into(), text(&code));
+            error.insert("errors".into(), Val::List(Shared::new(all.collect())));
+            Ok(Err(Val::Map(Shared::new(error))))
         }
     }
 }
