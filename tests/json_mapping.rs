@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-const SECRET: &str = "sk-zq9-never-shown";
+const UNSHOWN: &str = "sk-zq9-never-shown";
 
 const MODELS: &str = r#"export struct Member {
     email: email
@@ -96,11 +96,11 @@ impl Project {
         self.invoke("check", &[], 0);
         let failed = self.invoke("run", &[], 3);
         assert_eq!(failed["code"], code, "{failed}");
-        assert!(!failed.to_string().contains(SECRET), "{failed}");
+        assert!(!failed.to_string().contains(UNSHOWN));
         let native = self.native();
         let stderr = String::from_utf8(native.stderr).unwrap();
         assert_eq!(stderr.split_whitespace().next(), Some(code), "{stderr}");
-        assert!(!stderr.contains(SECRET), "{stderr}");
+        assert!(!stderr.contains(UNSHOWN));
     }
 }
 
@@ -183,14 +183,14 @@ fn a_mapping_never_sets_or_writes_a_private_field() {
     }
     // Even the declaring file cannot put a private field in a mapping, and a
     // public key cannot take its name.
-    let secret = "struct A { id: int, secret?: private string }\n";
+    let head = "struct A { id: int, secret?: private string }\n";
     rejects(
-        &format!("{secret}json Api for A {{ secret: \"s\" }}\n"),
+        &format!("{head}json Api for A {{ secret: \"s\" }}\n"),
         "KS_PRIVATE",
         "secret: \"s\"",
     );
     rejects(
-        &format!("{secret}json Api for A {{ id: \"secret\" }}\n"),
+        &format!("{head}json Api for A {{ id: \"secret\" }}\n"),
         "KS_DUPLICATE",
         "id: \"secret\"",
     );
