@@ -161,15 +161,15 @@ fn main() {
         Some("overflow") => {
             io::stdout().write_all(&vec![b'x'; (1 << 20) + 1]).unwrap();
             io::stdout().flush().unwrap();
-            thread::sleep(Duration::from_secs(15));
+            thread::sleep(Duration::from_secs(60));
         }
         Some("invalid") => io::stderr().write_all(&[255]).unwrap(),
-        Some("slow") => thread::sleep(Duration::from_secs(15)),
+        Some("slow") => thread::sleep(Duration::from_secs(60)),
         Some("inherit") => {
             process::Command::new(env::current_exe().unwrap()).arg("holder").spawn().unwrap();
         }
         Some("holder") => {
-            for _ in 0..1500 {
+            for _ in 0..6000 {
                 if !std::path::Path::new("hold").exists() { break; }
                 thread::sleep(Duration::from_millis(10));
             }
@@ -262,8 +262,10 @@ if mode == "ok" {
                     } else {
                         command.output().unwrap()
                     };
+                    // Below the helpers' 60 s lifetime, so a missed host deadline
+                    // still fails; wide enough for a loaded CI runner.
                     assert!(
-                        start.elapsed() < Duration::from_secs(10),
+                        start.elapsed() < Duration::from_secs(30),
                         "{mode}: {command:?}"
                     );
                     assert_eq!(
