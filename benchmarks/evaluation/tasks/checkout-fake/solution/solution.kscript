@@ -1,0 +1,8 @@
+export interface Provider {
+    fn charge(pence: int): string
+}
+
+export fn checkout(provider: Provider, pence: int, quantity: int): string {
+    if quantity < 1 { return "rejected" }
+    return "paid " + provider->charge(pence * quantity)
+}

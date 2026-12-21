@@ -1,0 +1,5 @@
+export interface Provider {
+    fn charge(pence: int): string
+}
+
+export fn checkout(provider: Provider, pence: int, quantity: int): string => ""
