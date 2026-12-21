@@ -239,6 +239,8 @@ m->toJson(MemberApi)
 
 The mapping changes keys only and rules stay on the struct. Unknown keys are dropped by default, with opt-ins to reject them, keep them in `...rest` or declare them by composing another struct. A failed request returns 422 listing every problem. Output holds declared fields only, leaves `hidden` out and lets a type's own `toJson()` reshape it. A custom type inside `list<any>` needs `JsonSerialisable`, else the build fails. Dropping undeclared keys is built. The rest is not.
 
+Built (step 16, first slice): [key mappings](../docs/language.md#json-mappings), read and written through `Boundary`, so no opcode or image change. Composing another struct already declares more keys. Not built: rejecting unknown keys and `...rest` (neither has a signed-off spelling), a mapped typed body, mapped lists and the tagged enum wire tag.
+
 **Accept** when a mapping round trips, each unknown-key option behaves as named and two bad fields produce two errors in one response.
 
 ### Cross-field rules

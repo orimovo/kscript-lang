@@ -314,6 +314,10 @@ The mark says which type checked a value; it is not a signature. Code in the dec
 
 Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/handler_injection.rs`](../tests/handler_injection.rs).
 
+## JSON mappings
+
+[`json Name for Type`](language.md#json-mappings) only renames keys. `parseJson(Name)` builds a new map of declared fields and hands it to the struct's ordinary data check, so it adds no way to build a value: a supplied private field is still `KS_PRIVATE`, and failures carry keys, types and codes, never values. Like a typed request body it decodes nested tagged enums. `toJson(Name)` writes declared fields only and leaves `hidden` and `private` ones out; it is refused for a struct whose own `toJson` could leave more out. Regression: [`tests/json_mapping.rs`](../tests/json_mapping.rs).
+
 ## Function guards
 
 [`->can(policy)`](language.md#guards-on-functions) is compiled into the function, so no caller can skip it. It is only as good as its inputs: the person a policy checks must come from a provider or other trusted source, never a path segment, query or body. A route handler with a guard reads no query value, and no request body for a policy parameter. A route without any guard is still public.
