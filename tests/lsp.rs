@@ -581,6 +581,21 @@ mod protocol {
     }
 
     #[test]
+    fn renaming_a_struct_reaches_derived_fields() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:derived";
+        let source = "struct User { id: int }\nstruct Public { id from User }";
+        assert_eq!(c.open(uri, source), json!([]));
+        let mut p = point(uri, 0, 8);
+        p["newName"] = json!("Member");
+        let edit = c.request("textDocument/rename", p);
+        assert_eq!(edit["changes"][uri].as_array().unwrap().len(), 2);
+        c.finish();
+    }
+
+    #[test]
     fn export_lists_and_returned_views_share_the_symbol_model() {
         let Some(mut c) = Client::editor() else {
             return;
