@@ -150,7 +150,7 @@ impl Context<'_> {
                 out.push(",".into());
             }
             if let Some((test, _)) = &line.test {
-                line_tests(test, index, &mut domains)?;
+                self.line_tests(id, test, index, &mut domains)?;
                 self.rule_test(id, test, out)?;
                 out.push("?".into());
             }
@@ -169,6 +169,53 @@ impl Context<'_> {
             return Ok(());
         }
         coverage(rule, &domains)
+    }
+
+    /// The tests of one line, joined by `and`, each on a listed field.
+    fn line_tests(&self, id: usize, e: &Expr, line: usize, domains: &mut [Domain]) -> Result<()> {
+        let shape = || {
+            err(
+                "KS_SYNTAX",
+                span(e),
+                "A line joins ==, !=, in and not in tests on listed fields with and",
+            )
+        };
+        let (field, op, value, positive) = match &e.kind {
+            E::Binary(a, op, b) if op == "and" => {
+                self.line_tests(id, a, line, domains)?;
+                return self.line_tests(id, b, line, domains);
+            }
+            E::Binary(field, op, value) => (field, op.as_str(), value, op != "!="),
+            E::Unary(not, inner) if not == "not" => match &inner.kind {
+                E::Binary(field, op, value) if op == "in" => (field, "in", value, false),
+                _ => return Err(shape()),
+            },
+            _ => return Err(shape()),
+        };
+        let E::Name(name) = &field.kind else {
+            return Err(shape());
+        };
+        let constants = match (&value.kind, op) {
+            (E::List(items), "in") => items.iter().collect(),
+            (_, "==" | "!=") => vec![&**value],
+            _ => return Err(shape()),
+        };
+        let Some(domain) = domains.iter_mut().find(|d| d.name == *name) else {
+            return Err(err(
+                "KS_FIELD",
+                span(field),
+                "List this field after rule match to test it",
+            ));
+        };
+        let mut values = vec![];
+        for item in constants {
+            let Some(value) = constant(item) else {
+                return Err(shape());
+            };
+            values.push(self.can_hold(id, name, item, value)?);
+        }
+        domain.tests.push((line, positive, values));
+        Ok(())
     }
 
     fn may_be_absent(&self, id: usize, name: &str, at: Span) -> Result<()> {
@@ -222,6 +269,7 @@ impl Context<'_> {
                     if constant(item).is_none() {
                         return Err(err("KS_SYNTAX", span(item), "A rule lists literals"));
                     }
+                    self.equality(id, left, item)?;
                     let left = self.rule_term(id, left, out)?;
                     let item = self.rule_term(id, item, out)?;
                     if left != item && !(numeric(left) && numeric(item)) && item != Kind::Null {
@@ -234,9 +282,9 @@ impl Context<'_> {
                 }
                 return Ok(Kind::Bool);
             }
-            E::Binary(left, op, right) => {
-                let left = self.rule_term(id, left, out)?;
-                let right = self.rule_term(id, right, out)?;
+            E::Binary(first, op, second) => {
+                let left = self.rule_term(id, first, out)?;
+                let right = self.rule_term(id, second, out)?;
                 let alike = left == right || numeric(left) && numeric(right);
                 let (term, fits) = match op.as_str() {
                     "and" => ("&", left == Kind::Bool && right == Kind::Bool),
@@ -257,6 +305,10 @@ impl Context<'_> {
                 if !fits {
                     return Err(mismatch());
                 }
+                if matches!(op.as_str(), "==" | "!=") {
+                    self.equality(id, first, second)?;
+                    self.equality(id, second, first)?;
+                }
                 (term.into(), Kind::Bool)
             }
             E::Call(..) | E::Method(..) | E::Scope(..) => {
@@ -272,6 +324,46 @@ impl Context<'_> {
         };
         out.push(term);
         Ok(kind)
+    }
+
+    /// `field == literal`: refuse a literal the field can never hold.
+    fn equality(&self, id: usize, field: &Expr, literal: &Expr) -> Result<()> {
+        if let E::Name(name) = &field.kind
+            && let Some(value) = constant(literal)
+        {
+            self.can_hold(id, name, literal, value)?;
+        }
+        Ok(())
+    }
+
+    /// `value` as the field would hold it. A test against anything the field's
+    /// own check changes or refuses never succeeds, so a `refuse` would be
+    /// silently lost. A literal of another type is `rule_term`'s to report.
+    fn can_hold(&self, id: usize, name: &str, at: &Expr, value: Val) -> Result<Val> {
+        let ty = self.public_field(id, name, span(at))?;
+        let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
+        match (self.rule_field(id, name, span(at))?, &value) {
+            (Kind::Int, Val::Float(_)) => {
+                return Err(err(
+                    "KS_TYPE",
+                    span(at),
+                    "An int field is compared with a whole number",
+                ));
+            }
+            (Kind::Int, Val::Int(_)) | (Kind::Text, Val::Str(_)) => {}
+            _ => return Ok(value),
+        }
+        let held = crate::refinement::Rule::kind(ty, value.clone(), &self.program.rules, 0, false);
+        match held.map(Val::reveal) {
+            // A handle compares normalised, so keep it that way.
+            Ok(held) if held.clone().binary("==", value) == Ok(Val::Bool(true)) => Ok(held),
+            Err(code) if code == "KS_ENUM" => Err(err("KS_ENUM", span(at), "Unknown enum member")),
+            _ => Err(err(
+                "KS_REFINEMENT",
+                span(at),
+                "This field never holds this value, so the test cannot succeed",
+            )),
+        }
     }
 
     fn public_field(&self, id: usize, name: &str, at: Span) -> Result<&str> {
@@ -307,58 +399,6 @@ impl Context<'_> {
             )),
         }
     }
-}
-
-/// The tests of one line, joined by `and`, each on a listed field.
-fn line_tests(e: &Expr, line: usize, domains: &mut [Domain]) -> Result<()> {
-    let shape = || {
-        err(
-            "KS_SYNTAX",
-            span(e),
-            "A line joins ==, !=, in and not in tests on listed fields with and",
-        )
-    };
-    let (field, op, value, positive) = match &e.kind {
-        E::Binary(a, op, b) if op == "and" => {
-            line_tests(a, line, domains)?;
-            return line_tests(b, line, domains);
-        }
-        E::Binary(field, op, value) => (field, op.as_str(), value, op != "!="),
-        E::Unary(not, inner) if not == "not" => match &inner.kind {
-            E::Binary(field, op, value) if op == "in" => (field, "in", value, false),
-            _ => return Err(shape()),
-        },
-        _ => return Err(shape()),
-    };
-    let E::Name(name) = &field.kind else {
-        return Err(shape());
-    };
-    let constants = match (&value.kind, op) {
-        (E::List(items), "in") => items.iter().collect(),
-        (_, "==" | "!=") => vec![&**value],
-        _ => return Err(shape()),
-    };
-    let Some(domain) = domains.iter_mut().find(|d| d.name == *name) else {
-        return Err(err(
-            "KS_FIELD",
-            span(field),
-            "List this field after rule match to test it",
-        ));
-    };
-    let mut values = vec![];
-    for item in constants {
-        let Some(value) = constant(item) else {
-            return Err(shape());
-        };
-        if let (Some(members), Val::Str(text)) = (&domain.members, &value)
-            && !members.iter().any(|m| m.as_str() == &**text)
-        {
-            return Err(err("KS_ENUM", span(item), "Unknown enum member"));
-        }
-        values.push(value);
-    }
-    domain.tests.push((line, positive, values));
-    Ok(())
 }
 
 /// The value of a literal a rule may compare with.
@@ -465,7 +505,7 @@ impl Domain {
 
 fn literal(value: &Val) -> String {
     match value {
-        Val::Str(text) => json!(&**text)
+        Val::Str(text) | Val::Handle(text) => json!(&**text)
             .to_string()
             .replace('{', "\\{")
             .replace('}', "\\}"),

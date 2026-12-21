@@ -258,6 +258,7 @@ This prints `Unit: KS_REFINEMENT health, sitePort`.
 | `null` | `== null` and `!= null` work. Ordering a `null` is unknown, and an unknown rule fails |
 | Failure | `KS_REFINEMENT`. In `errors`, one entry per failing rule: `path` is the struct's (empty at the top), `expected` its name and `fields` the fields the rule reads, once each, in the order first read. A `json` mapping renames `fields` as it does `path`. No value is reported |
 | Constants | A literal that breaks a rule fails when it runs, not at `check` |
+| Impossible tests | `==`, `!=`, `in` or `not in` with a literal the field never holds is refused at that literal: `KS_REFINEMENT` (`"Root"` on a `lower` field, a value outside its `min` or `pattern`, a handle without `@`), `KS_ENUM` for an unknown enum member, `KS_TYPE` for a decimal on an `int` |
 | Composition | `with [A]` keeps `A`'s rules |
 | Not allowed | `interface` or generic structs, more than 32 rules on a struct |
 
@@ -289,7 +290,7 @@ echo Payment(method: "card", country: "US", zip: "90210").zip
 | `(method, country)` | The only fields a line may test, one to eight: `int`, `string`, `handle`, `bool` and string enums, optional or `hidden` |
 | `where` | Tests joined by `and`: `==`, `!=`, `in [..]`, `not in [..]`, each a listed field on the left and literals on the right. `or`, `not`, `<` and calls are `KS_SYNTAX`, an unlisted field is `KS_FIELD`, a word the enum lacks is `KS_ENUM` |
 | `any` | Every case left |
-| `=> [zip]` | These fields must not be null. Each must be optional or nullable (`KS_TYPE` otherwise). `[]` requires nothing |
+| `=> [zip]` | These fields must not be null. Each must be optional or nullable (`KS_TYPE` otherwise). `[]` requires nothing. At most 64 |
 | `=> refuse` | The combination is not allowed |
 
 | Check | Result |
@@ -608,7 +609,7 @@ echo title
 | --- | --- |
 | `Lookup.found(issue: x)` or `Lookup.found(x)` | Builds the variant. Every payload field is required, each is checked against its declared type, and a wrong, repeated or extra field is `KS_TYPE`, `KS_DUPLICATE` or `KS_ARGUMENT` at the argument |
 | `Lookup.missing` | A variant without a payload is a value. Giving it arguments is `KS_ARGUMENT` |
-| `Lookup.found(item)` as a `match` arm | Binds `item` to the payload by position, inside that arm only. `any` skips a field. A wrong count is `KS_ARGUMENT` and a variant of another enum is `KS_TYPE` |
+| `Lookup.found(item)` as a `match` arm | Binds `item` to the payload by position, inside that arm only. `any` skips a field, and reading `any` in that arm is `KS_NAME`, even when an outer `any` exists. A wrong count is `KS_ARGUMENT` and a variant of another enum is `KS_TYPE` |
 | Subject typed `any` | Checked once as the enum named by the first arm, then matched. It must be a constructed or decoded variant: a plain map is `KS_TYPE` (decode it first) |
 | `r.issue` outside an arm | `KS_FIELD`. A payload is read only where a variant was selected |
 | `match` without a final `any` | Allowed when every variant is named (see [coverage](#a-match-covers-every-variant)). Otherwise `KS_MATCH` for an enum and `KS_SYNTAX` for an open subject |

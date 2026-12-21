@@ -405,6 +405,105 @@ echo e(Filter.shut)
 }
 
 #[test]
+fn an_arm_that_skips_with_any_cannot_read_an_outer_any() {
+    const LOOK: &str = "enum Look { found(id: int), pair(a: int, b: int), gone }\n";
+    for (arm, at) in [
+        ("Look.found(any) => any", "any"),
+        ("Look.found(any) => \"{any}\"", "any"),
+        ("Look.pair(any, n) => n + any", "any"),
+        ("Look.found(any) => (fn() => any)()", "any"),
+        ("Look.found(any) => any()", "any"),
+        ("Look.found(any) => match 1 { 1 => any, _ => 0 }", "any"),
+    ] {
+        for outer in ["let any = 1\n", "fn any(): int => 1\n"] {
+            let source = format!(
+                "{LOOK}{outer}let r = Look.found(id: 9)\necho match r {{ {arm}, _ => 0 }}\n"
+            );
+            let error = Project::new(&source).invoke("check", &[], 3);
+            assert_eq!(error["code"], "KS_NAME", "{source}");
+            let start = error["start"].as_u64().unwrap() as usize;
+            assert!(source[start..].starts_with(at), "{source}\n{error}");
+            assert!(start > source.find("=>").unwrap(), "{source}");
+        }
+    }
+    // Another arm, the code after it and a new `any` inside it are untouched.
+    let app = Project::new(&format!(
+        "{LOOK}let any = 1\nfn f(r: Look, x: int): int => match r {{ Look.found(any) => (fn(any: int): int => any)(x), Look.gone => 3, any => x }}\nlet r = Look.gone\necho match r {{ Look.found(any) => 0, _ => any }}\necho any\necho f(Look.found(id: 9), 5)\n"
+    ));
+    app.parity("1\n1\n5");
+}
+
+#[test]
+fn a_literal_the_field_never_holds_is_refused() {
+    let source = |line: &str| {
+        format!(
+            "enum M {{ card }}\ntype Code with [string] {{ upper, max: 3 }}\nstruct R {{\n    s: string with {{ trim, lower }}\n    c?: Code\n    h: handle\n    t: hidden string with {{ min: 2 }}\n    n: int with {{ min: 0, max: 9 }}\n    i: int\n    f: float\n    m: M\n    {line}\n}}\n"
+        )
+    };
+    for (test, code, at) in [
+        ("s == \"Root\"", "KS_REFINEMENT", "\"Root\""),
+        ("s != \" root\"", "KS_REFINEMENT", "\" root\""),
+        ("c in [\"US\", \"ca\"]", "KS_REFINEMENT", "\"ca\""),
+        ("c not in [\"LONG\"]", "KS_REFINEMENT", "\"LONG\""),
+        ("h == \"bob\"", "KS_REFINEMENT", "\"bob\""),
+        ("t == \"x\"", "KS_REFINEMENT", "\"x\""),
+        ("n == -1", "KS_REFINEMENT", "-1"),
+        ("i == 1.5", "KS_TYPE", "1.5"),
+        ("i in [1, 2.0]", "KS_TYPE", "2.0"),
+        ("i != -1.5", "KS_TYPE", "-1.5"),
+        ("m == \"crad\"", "KS_ENUM", "\"crad\""),
+    ] {
+        let field = &test[..1];
+        fails(&source(&format!("rule {test}")), code, at);
+        fails(
+            &source(&format!(
+                "rule match ({field}) {{ where {test} => refuse any => [] }}"
+            )),
+            code,
+            at,
+        );
+    }
+    fails(&source("rule \"Root\" == s"), "KS_REFINEMENT", "\"Root\"");
+    for line in [
+        "rule s == \"root\" or c == null or c == \"US\" or h == \"@bob\"",
+        // Ordering and a float field take any number.
+        "rule i > 0.5 or f == 1 or n > -1 or f in [1, 2.5]",
+        "rule match (s, h) { where s == \"root\" => refuse where h in [\"@Bob\"] => refuse any => [] }",
+    ] {
+        Project::new(&source(line)).invoke("check", &[], 0);
+    }
+    // Both spellings are one handle, so the second line never applies.
+    fails(
+        &source("rule match (h) { where h == \"@Bob\" => [] where h == @bob => refuse any => [] }"),
+        "KS_UNREACHABLE",
+        "where h == @bob",
+    );
+    // The refusal a lost test would have skipped.
+    let app = Project::new(
+        "struct R {\n    s: string with { trim, lower }\n    h: handle\n    rule match (s, h) { where s == \"root\" => refuse where h == \"@Bob\" => refuse any => [] }\n}\nfn go(t: string) {\n    let r: R? = t->parseJson() catch Type => null\n    echo r == null\n}\ngo('{\"s\": \" ROOT\", \"h\": \"@a\"}')\ngo('{\"s\": \"x\", \"h\": \"@BOB\"}')\ngo('{\"s\": \"x\", \"h\": \"@a\"}')\n",
+    );
+    app.parity("true\ntrue\nfalse");
+}
+
+#[test]
+fn long_field_lists_stop_early() {
+    let names = |count: usize| {
+        let names: Vec<String> = (0..count).map(|i| format!("a{i}")).collect();
+        names.join(", ")
+    };
+    fails(
+        &rule(&format!("rule match ({}) {{ any => [] }}", names(5_000))),
+        "KS_SYNTAX",
+        "a8",
+    );
+    fails(
+        &rule(&format!("rule match (m) {{ any => [{}] }}", names(5_000))),
+        "KS_SYNTAX",
+        "a64",
+    );
+}
+
+#[test]
 fn describe_lists_the_lines_unless_they_test_a_hidden_field() {
     let app = Project::new(&format!(
         "{PAYMENT}struct Login {{

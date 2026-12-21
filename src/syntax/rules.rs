@@ -1,6 +1,7 @@
 //! `rule` lines of a struct, checked after its fields.
 use super::{Expr, Parser, Result};
 use serde_json::json;
+use std::collections::HashSet;
 
 pub type Named = (String, (usize, usize));
 
@@ -31,13 +32,20 @@ pub struct RuleLine {
     pub end: usize,
 }
 
-/// `=> [a, b]` and `(a, b)`: names up to `close`.
-fn names(p: &mut Parser<'_>, close: &str) -> Result<Vec<Named>> {
+/// Fields one line may require.
+const REQUIRED: usize = 64;
+
+/// `=> [a, b]` and `(a, b)`: at most `limit` different names up to `close`.
+fn names(p: &mut Parser<'_>, close: &str, limit: usize) -> Result<Vec<Named>> {
     let mut found: Vec<Named> = vec![];
+    let mut seen = HashSet::new();
     while p.text() != close {
         let at = p.peek();
         let name = p.name()?;
-        if found.iter().any(|(n, _)| *n == name) {
+        if found.len() >= limit {
+            return Err(at.error("This list names too many fields"));
+        }
+        if !seen.insert(at.text) {
             return Err(at.error("This field is already listed"));
         }
         found.push((name, (at.start, at.end)));
@@ -58,8 +66,8 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
     }
     p.bump();
     let open = p.bump();
-    let fields = names(p, ")")?;
-    if fields.is_empty() || fields.len() > 8 {
+    let fields = names(p, ")", 8)?;
+    if fields.is_empty() {
         return Err(open.error("A rule match names one to eight fields"));
     }
     p.tokens[p.at].block = true;
@@ -82,7 +90,7 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
         let end = p.end();
         p.need("=>")?;
         let requires = if p.take("[") {
-            Some(names(p, "]")?)
+            Some(names(p, "]", REQUIRED)?)
         } else if p.take("refuse") {
             None
         } else {

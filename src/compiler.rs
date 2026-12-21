@@ -289,6 +289,9 @@ impl Compiled {
     }
 }
 
+/// The kind of a binding that only hides an outer `any`.
+const SKIPPED: &str = "#skipped";
+
 #[derive(Clone)]
 struct Binding {
     slot: usize,
@@ -2516,7 +2519,34 @@ impl Compiler<'_, '_> {
                 if matches!(&value.kind, E::Scope(_, args, _)
                     if args.first().and_then(crate::syntax::Arg::implicit_name) == Some(&f.name)))
     }
+    /// A name nothing can read, for a payload field skipped with `any`.
+    fn skip_any(&mut self) -> Result<()> {
+        let slot = self.slot()?;
+        self.scopes.last_mut().unwrap().insert(
+            "any".into(),
+            Binding {
+                slot,
+                kind: SKIPPED.into(),
+                mutable: false,
+                model: None,
+                #[cfg(feature = "debug")]
+                start_pc: self.body.ops.len(),
+            },
+        );
+        Ok(())
+    }
+    fn skipped(&self, name: &str) -> bool {
+        let found = self.scopes.iter().rev().find_map(|scope| scope.get(name));
+        found.is_some_and(|b| b.kind == SKIPPED)
+    }
     fn find(&self, name: &str) -> Result<Binding> {
+        if self.skipped(name) {
+            return Err(err(
+                "KS_NAME",
+                self.at,
+                "This arm skips a field with any. Name the field to read it",
+            ));
+        }
         self.scopes
             .iter()
             .rev()
@@ -2900,6 +2930,7 @@ impl Compiler<'_, '_> {
             info.locals.extend(
                 scope
                     .into_iter()
+                    .filter(|(_, binding)| binding.kind != SKIPPED)
                     .map(|(name, binding)| (name, binding.slot, binding.start_pc..end)),
             );
             return;
@@ -4024,7 +4055,13 @@ impl Compiler<'_, '_> {
                         let start = self.live;
                         self.scopes.push(HashMap::new());
                         for (name, field) in names {
-                            if name == "_" || name == "any" {
+                            if name == "_" {
+                                continue;
+                            }
+                            // Hide an outer `any`, which this arm would
+                            // otherwise read in place of the skipped field.
+                            if name == "any" {
+                                self.skip_any()?;
                                 continue;
                             }
                             self.emit(Op::Load(slot));
@@ -4132,6 +4169,7 @@ impl Compiler<'_, '_> {
             E::Name(name) => {
                 let b = match self.find(name) {
                     Ok(b) => b,
+                    Err(skipped) if self.skipped(name) => return Err(skipped),
                     // A declared function's name is a function value.
                     Err(unknown) => {
                         // A script-level model is unreachable from a function.

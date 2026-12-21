@@ -95,7 +95,7 @@ impl Rule {
 
     // A field or list element of a declared kind: a rule, a list of one, or
     // a built-in type.
-    fn kind(
+    pub(crate) fn kind(
         kind: &str,
         raw: Val,
         rules: &[Rule],
