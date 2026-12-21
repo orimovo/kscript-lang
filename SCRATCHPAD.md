@@ -199,7 +199,7 @@ Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP reg
 
 ### STEP19-2 · Model IDs and relations, security review · Open
 
-21 December · Compiler maintainers · PR #210. An independent reviewer executed probes against `src/compiler/exposure.rs` and `src/compiler/relations.rs`. No unexposed model reached a response except by composing it into an exposed one.
+21 December · Compiler maintainers · PR #210. An independent reviewer executed probes against `src/compiler/exposure.rs` and `src/compiler/relations.rs`. An unexposed model's fields reached a response only when an exposed model composed it (now refused) or declared the same fields itself (documented).
 
 | Finding | State |
 | --- | --- |
@@ -207,7 +207,10 @@ Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP reg
 | A `User.Id` in a written `list<Post.Id>` | Fixed: `a_model_gets_its_own_id_type` |
 | Slow projection of many exposed models that hold each other | Fixed, no timing test. 45 dense models checked and ran in 1.2 s, debug build |
 | ⚠️ `a ?? b`, a ternary, `if` as a value, `push`, `list[0]` and a whole record passed as another lose the ID's model | Open, listed in [the language chapter](docs/language.md) |
-| ⚠️ `orm Admin(exposed) with [Secret]` sends the fields of `Secret` | Open decision: refuse, or keep as documented |
+| `orm Admin(exposed) with [Secret]` sent the fields of `Secret` | Fixed, refused: `an_exposed_model_composes_only_exposed_ones` |
+| ⚠️ An exposed model or struct that declares the same fields passes an unexposed value through | Documented in [security](docs/security.md#exposed-models) |
+| Re-review: a model's own ID was refused in its own written list | Fixed: `a_model_gets_its_own_id_type` |
+| Re-review: `parent: Cat.Id` written before `id: orm.Id` linked by `id` | Fixed: `a_model_related_to_itself_needs_a_second_id_field` |
 | `interface Card with [Secret]`, where `Secret` is a model, reports a false `KS_FIELD` | Open, not compared with the parent revision |
 | A projected value adds the 48 level nesting limit | Open, fails closed |
 

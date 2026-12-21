@@ -85,6 +85,12 @@ fn a_model_gets_its_own_id_type() {
     ] {
         assert_eq!(p.refused(&format!("{models}{wrong}")), "KS_TYPE", "{wrong}");
     }
+    // A model's own ID fits its own list, nullable or not.
+    let listed = format!(
+        "{models}let ids: list<Post.Id> = [p.id, 5]\nlet more: list<Post.Id>? = [p.id]\n\
+         echo all(ids)\necho all([p.id])\necho more == null"
+    );
+    assert_eq!(p.output(&listed), "2\n1\nfalse");
     // The library's own rule carries over.
     assert_eq!(p.refused(&format!("{models}echo post(0)")), "KS_REFINEMENT");
 }
@@ -132,11 +138,14 @@ fn a_relation_reaches_the_library_with_the_field_that_holds_the_id() {
 #[test]
 fn a_model_related_to_itself_needs_a_second_id_field() {
     let p = Project::new("itself");
-    let out = p.output(
-        "orm Cat { id: orm.Id, parent: Cat.Id?, kittens: orm.HasMany<Cat> }\necho Cat->toJson()",
-    );
-    let cat: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(cat["relations"]["kittens"]["by"], "parent");
+    // The key is the field of the library's type, wherever it is written.
+    for fields in ["id: orm.Id, parent: Cat.Id?", "parent: Cat.Id, id: orm.Id"] {
+        let out = p.output(&format!(
+            "orm Cat {{ {fields}, kittens: orm.HasMany<Cat> }}\necho Cat->toJson()"
+        ));
+        let cat: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(cat["relations"]["kittens"]["by"], "parent", "{fields}");
+    }
     let alone = "orm Cat { id: orm.Id, kittens: orm.HasMany<Cat> }";
     assert_eq!(p.refused(alone), "KS_RELATION");
 }

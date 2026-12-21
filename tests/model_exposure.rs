@@ -184,6 +184,38 @@ fn only_a_written_constant_exposes_a_model() {
 }
 
 #[test]
+fn an_exposed_model_composes_only_exposed_ones() {
+    let p = Project::new("composed");
+    for (declarations, model) in [
+        ("orm Admin(exposed) with [Book] { level: int }", "Book"),
+        (
+            "orm Admin(exposed: true) with [models.Secret] { level: int }",
+            "Secret",
+        ),
+        // Through another record, and with no route returning it.
+        (
+            "interface Middle with [Book] { note: string }\norm Admin(exposed) with [Middle] { level: int }",
+            "Book",
+        ),
+        (
+            "export orm Admin(exposed) with [Book] { level: int }",
+            "Book",
+        ),
+    ] {
+        let d = p.diagnostic(&app(&format!("{BOOK}{declarations}"), "get(\"/a\") => 'a'"));
+        assert_eq!(d["code"], "KS_EXPOSE", "{declarations}\n{d}");
+        assert_eq!(d["model"], model, "{declarations}\n{d}");
+    }
+    for declarations in [
+        "orm Admin(exposed) with [models.Post] { level: int }",
+        "orm Admin with [Book] { level: int }",
+        "interface Named { name: string }\norm Admin(exposed) with [Named] { level: int }",
+    ] {
+        p.accepts(&app(&format!("{BOOK}{declarations}"), "get(\"/a\") => 'a'"));
+    }
+}
+
+#[test]
 fn exposed_models_and_declared_shapes_are_returned() {
     let p = Project::new("allowed");
     for declarations in [

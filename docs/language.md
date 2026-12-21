@@ -1448,7 +1448,8 @@ fn rows(): list => User->page(limit: 10).rows    // KS_EXPOSE: untyped
 - To return part of a model, declare a struct with the public fields and return the model as it. Only those fields are kept.
 - ⚠️ The check reads the declared type of the handler's result. Text the program builds itself (`user->toJson()`), view markup, thrown payloads a library's `fail` hook writes out and function values handed to a library are not checked.
 - ⚠️ `map` and `any` fields inside the library's own `handle` type are trusted. A typed `handleX` type with such a field is refused.
-- ⚠️ `exposed` covers every field the model has, including those it takes from another model by `with [Secret]`.
+- An exposed model composes only exposed ones. `orm Admin(exposed) with [Secret]` is `KS_EXPOSE` where it is declared, also when `Secret` comes through another record.
+- ⚠️ Fields written out are the author's choice. A `Secret` value assigned or returned as an exposed model or struct that declares the same fields, such as `{id: int, hash: string}`, passes, and those fields are sent. So does a derived field, `hash from Secret`. Declare only the public ones.
 - A field is left out by checking the value against a copy of the type without it, on the VM and in standalone programs. A field the compiler cannot see through still refuses the whole result, and so does a tagged enum whose payload would lose a field.
 
 Check: `cargo test --locked --all-features --test model_exposure`.

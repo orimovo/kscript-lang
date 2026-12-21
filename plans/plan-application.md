@@ -76,7 +76,7 @@ User->with([.posts])->find(id)
 
 | Part | State (21 December) |
 | --- | --- |
-| Exposure | Built: `model X(exposed)`, untyped results refused, nested unexposed models left out with `KS_SKIPPED` ([rules](../docs/language.md#exposed-models)) |
+| Exposure | Built: `model X(exposed)`, untyped results refused, nested unexposed models left out with `KS_SKIPPED`, composing an unexposed model into an exposed one refused ([rules](../docs/language.md#exposed-models)) |
 | Library handle types | Decided by the user: a block library's own `handle` type, such as `web.Response`, stays trusted. Its `map` and `any` fields are not checked |
 | Ids | Built in the compiler: `Post.Id` from the library's `Id`. Two models' IDs do not mix |
 | One to one, one to many | Built in the compiler ([rules](../docs/language.md#model-ids-and-relations)). `with` is a `kscript/orm` change: one query per named relation, however many rows |

@@ -2573,8 +2573,9 @@ impl Compiler<'_, '_> {
     // Two models' IDs are never interchangeable, though both are the same
     // scalar when run.
     fn same_model_id(&self, wanted: usize, given: Option<usize>, at: Span) -> Result<()> {
-        if let Some(wanted) = self.cx.model_id(wanted)
-            && let Some(given) = given.and_then(|id| self.cx.model_id(id))
+        if let Some(given) = given.filter(|&id| id != wanted)
+            && let Some(wanted) = self.cx.model_id(wanted)
+            && let Some(given) = self.cx.model_id(given)
         {
             let text = format!("Expected {wanted}, got {given}");
             return Err(err("KS_TYPE", at, &text));

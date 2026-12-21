@@ -6,6 +6,7 @@
 //! a field of an exposed model that holds an unexposed one: that field is left
 //! out of the result, and `check` and the editor say so.
 use super::*;
+use crate::syntax::Child;
 
 const FLAG: &str = "exposed";
 
@@ -53,8 +54,9 @@ fn scalar(ty: &str) -> bool {
         && (crate::values::TYPES.contains(&ty) || text_native(ty))
 }
 
-/// The header of the block that declared the record type `name`.
-fn header<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg])> {
+/// The block that declared the record type `name`: its library, header and
+/// fields.
+fn declared<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg], &'a [Child])> {
     module.stmts.iter().find_map(|stmt| {
         let value = match &stmt.kind {
             S::Bind {
@@ -76,20 +78,41 @@ fn header<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg])> {
             }
             _ => return None,
         };
-        let E::Scope(target, args, _) = &value.kind else {
+        let E::Scope(target, args, children) = &value.kind else {
             return None;
         };
         let E::Name(alias) = &target.kind else {
             return None;
         };
-        (args.first().and_then(Arg::implicit_name) == Some(name))
-            .then_some((alias.as_str(), args.as_slice()))
+        (args.first().and_then(Arg::implicit_name) == Some(name)).then_some((
+            alias.as_str(),
+            args.as_slice(),
+            children.as_slice(),
+        ))
     })
 }
 
 /// The library module whose block declared the record type `name`.
 pub(super) fn library(module: &Module, name: &str) -> Option<usize> {
-    module.imports.get(header(module, name)?.0).copied()
+    module.imports.get(declared(module, name)?.0).copied()
+}
+
+/// The field a model declares with the library's own `Id`: its key. A field
+/// written `Cat.Id` holds another row's.
+pub(super) fn key_field<'a>(module: &'a Module, record: &Refinement) -> Option<&'a str> {
+    let (alias, _, children) = declared(module, &record.name)?;
+    let own = |field: &str| {
+        let is_own = |ty: &str| ty.strip_prefix(record.name.as_str()) == Some(".Id");
+        record
+            .members
+            .iter()
+            .any(|(n, ty)| n == field && is_own(ty))
+    };
+    children.iter().find_map(|child| {
+        let (_, ty) = child.property.as_ref()?;
+        let library = ty.strip_prefix(alias) == Some(".Id") || ty == "Id";
+        (library && own(&child.name)).then_some(child.name.as_str())
+    })
 }
 
 impl Compiler<'_, '_> {
@@ -117,6 +140,34 @@ impl Compiler<'_, '_> {
                     ));
                 }
                 _ => {}
+            }
+        }
+        self.composes_exposed(args)
+    }
+
+    /// `with [Secret]` copies the fields of `Secret`, so an exposed model may
+    /// compose only exposed ones, however far down.
+    fn composes_exposed(&self, args: &[Arg]) -> Result<()> {
+        let Some(first) = args.first() else {
+            return Ok(());
+        };
+        let at = (first.start, first.end);
+        let types = &self.cx.type_ids[self.module];
+        let Some(&id) = first.implicit_name().and_then(|name| types.get(name)) else {
+            return Ok(());
+        };
+        if !self.model_exposed(id).is_some_and(|(_, exposed)| exposed) {
+            return Ok(());
+        }
+        for part in self.cx.traits(id, at)? {
+            if let Some(name) = self.unexposed(part) {
+                let mut diag = err(
+                    "KS_EXPOSE",
+                    at,
+                    "An exposed model cannot take its fields from an unexposed one. Mark that model exposed, or write the public fields here",
+                );
+                diag["model"] = name.into();
+                return Err(diag);
             }
         }
         Ok(())
@@ -329,7 +380,7 @@ impl Compiler<'_, '_> {
         let module =
             (0..self.cx.type_ids.len()).find(|&m| self.cx.type_ids[m].get(name) == Some(&id))?;
         let module = &self.cx.modules[module];
-        let (alias, args) = header(module, name)?;
+        let (alias, args, _) = declared(module, name)?;
         let library = &self.cx.modules[*module.imports.get(alias)?];
         let exposed = args
             .iter()
