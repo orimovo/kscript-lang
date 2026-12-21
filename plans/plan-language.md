@@ -241,6 +241,28 @@ The mapping changes keys only and rules stay on the struct. Unknown keys are dro
 
 **Accept** when a mapping round trips, each unknown-key option behaves as named and two bad fields produce two errors in one response.
 
+### Cross-field rules
+
+Planned as step 27, not built. A rule that needs two fields is declared on the struct:
+
+```text
+struct Unit {
+    health: string
+    sitePort: int with { min: 0 }
+    rule health == "" or sitePort > 0
+}
+```
+
+| Decision | Detail |
+| --- | --- |
+| Expression only | The struct's own fields, literals, comparisons and `and`, `or`, `not`. No function calls, so it stays data, folds and can be read without running code |
+| Where it runs | At every check of the struct, after the field rules pass. It joins the same `errors` report and never carries input values |
+| Named types first | A format such as a regional postcode needs no new syntax: a library exports a `pattern` type |
+| No custom `check:` functions yet | Every refinement would have to call into the VM and `describe` would stop being data only. Revisit if check digits (card, IBAN) become a real need |
+| No database queries in validation | A rule runs on hostile input before any sign-in, and "unique" or "exists" races between the check and the write. A unique index decides, and `kscript/orm` reports it on the field |
+
+**Accept** when a failing rule is reported with the field rules on the VM and standalone, a call inside `rule` is rejected at its span and no error carries a value.
+
 ## 13. Missing values, errors and placeholders
 
 A missing value must be handled, for example `User->find(id) ?? return "Unknown"`, or by narrowing after `if x == null`. There is no `guard` keyword. A failed `create` or `update` and a database failure raise. Named errors choose the status and can be caught on a function or a type. `_` is only a placeholder: `let _ = 1` is an error and `let [x, _] = extract()` is allowed. Imports may name several items and one `export { a, b }` list may export them (built).
