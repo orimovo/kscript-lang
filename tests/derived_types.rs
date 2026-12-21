@@ -239,6 +239,19 @@ fn deriving_through_a_composed_struct_keeps_the_mark() {
 }
 
 #[test]
+fn private_wins_over_private_set_when_deriving() {
+    let models = "type H with [string] { hidden: true }\n\
+        struct A { p?: private H }\n\
+        export struct C with [A] { p?: private set H }\n\
+        export struct D { p? from C }\n\
+        export fn open(): D => D(p: \"x\")\n";
+    let project = Project::new("import './models.kscript' as m\necho m.open().p->reveal()");
+    fs::write(project.0.join("models.kscript"), models).unwrap();
+    let found = project.invoke("check", &[], 3);
+    assert_eq!(found["code"], "KS_PRIVATE", "{found}");
+}
+
+#[test]
 fn derived_fields_count_towards_the_record_limits() {
     let fields: String = (0..300).map(|i| format!("f{i} from A.x\n")).collect();
     let project = Project::new(&format!("struct A {{ x: int }}\nstruct B {{\n{fields}}}"));

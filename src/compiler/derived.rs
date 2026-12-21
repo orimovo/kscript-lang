@@ -47,12 +47,14 @@ impl Context<'_> {
             };
             let module = self.owner_of(c);
             optional.get_or_insert(decl.optional.iter().any(|n| n == field));
-            mark = mark.or_else(|| {
-                contributors.iter().find_map(|&c| {
+            // The strictest mark wins: any `private` over `private set`.
+            mark = mark
+                .into_iter()
+                .chain(contributors.iter().filter_map(|&c| {
                     let hidden = self.declarations[c].access(field)?;
                     Some((self.owner_of(c), !hidden))
-                })
-            });
+                }))
+                .min_by_key(|&(_, set)| set);
             if let Some(next) = kind.strip_prefix(FROM) {
                 (owner, spec) = (module, next);
                 continue;

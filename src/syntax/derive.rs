@@ -91,11 +91,14 @@ pub(super) fn finish(stmts: &mut [Stmt]) {
                         }
                     }
                 }
+                // Any `private` wins over `private set`.
                 let mark = parts
                     .iter()
-                    .find_map(|p| p.private.iter().find(|(n, _)| n == field));
-                if let Some((_, set)) = mark {
-                    found.push((key.clone(), *set));
+                    .flat_map(|p| p.private.iter().filter(|(n, _)| n == field))
+                    .map(|(_, set)| *set)
+                    .min();
+                if let Some(set) = mark {
+                    found.push((key.clone(), set));
                     break;
                 }
                 let member = parts
