@@ -148,6 +148,9 @@ pub struct Refinement {
     /// `json Name for Type { field: "key" }`: the type, then each renamed
     /// field, its wire key and the entry's span.
     pub mapping: Option<Box<JsonMapping>>,
+    /// `rule <expression>` lines of a struct, checked after its fields.
+    /// Each with its source text, which `describe` shows.
+    pub rules: Vec<(Expr, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -476,6 +479,8 @@ pub struct Child {
     pub modifiers: Vec<Modifier>,
     pub property: Option<(usize, String)>,
     pub method: Option<Box<Function>>,
+    /// The method was written `action name(..)`: a page may call it.
+    pub action: bool,
     pub children: Option<Vec<Child>>,
     pub name: String,
     pub args: Vec<Arg>,
@@ -495,6 +500,7 @@ impl Child {
             body: None,
             property: None,
             method: None,
+            action: false,
             children: None,
         }
     }
@@ -1686,6 +1692,7 @@ impl<'a> Parser<'a> {
         let mut defaults = false;
         let mut private: Vec<(String, bool)> = vec![];
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
+        let mut rules: Vec<(Expr, String)> = vec![];
         let mut contract: Vec<ContractMethod> = vec![];
         // The rule of each `field: T with { .. }`, declared as `Name#field`.
         let mut inline: Vec<Stmt> = vec![];
@@ -1729,6 +1736,22 @@ impl<'a> Parser<'a> {
                 self.need(":")?;
                 let ty = self.ty()?;
                 requires.push((key, ty, token.start, self.end()));
+            } else if self.text() == "rule" && !matches!(self.ahead(1), ":" | "?") {
+                if keyword_site.0 != "struct" || !type_params.is_empty() {
+                    return Err(token.error("Only a struct without type parameters takes a rule"));
+                }
+                self.bump();
+                if self.peek().newline || matches!(self.text(), "}" | "") {
+                    return Err(self
+                        .peek()
+                        .error("Expected a rule expression on the same line"));
+                }
+                if rules.len() >= 32 {
+                    return Err(token.error("A struct declares at most 32 rules"));
+                }
+                let from = self.peek().start;
+                let rule = self.expr(0)?;
+                rules.push((rule, self.source[from..self.end()].to_owned()));
             } else if self.text() == "fn" {
                 self.bodyless_ok = keyword_site.0 == "interface";
                 self.bodyless = false;
@@ -2033,6 +2056,7 @@ impl<'a> Parser<'a> {
                 hidden: false,
                 private,
                 mapping: None,
+                rules,
                 spans: vec![],
             }),
         });
@@ -2762,6 +2786,7 @@ impl<'a> Parser<'a> {
             hidden: false,
             private: vec![],
             mapping: None,
+            rules: vec![],
             error: true,
             spans,
         })
@@ -2851,6 +2876,7 @@ impl<'a> Parser<'a> {
                 strict,
                 rest,
             })),
+            rules: vec![],
             error: false,
             spans: vec![],
         })
@@ -2971,6 +2997,7 @@ impl<'a> Parser<'a> {
                             hidden: false,
                             private: vec![],
                             mapping: None,
+                            rules: vec![],
                             spans: vec![],
                         }),
                     });
@@ -2998,6 +3025,7 @@ impl<'a> Parser<'a> {
                 hidden: false,
                 private: vec![],
                 mapping: None,
+                rules: vec![],
                 spans: vec![],
             });
         }
@@ -3126,6 +3154,7 @@ impl<'a> Parser<'a> {
             hidden,
             private: vec![],
             mapping: None,
+            rules: vec![],
             spans: vec![],
         })
     }
@@ -3644,6 +3673,11 @@ impl<'a> Parser<'a> {
     fn function(&mut self) -> Result<Function> {
         let export = self.take("export");
         self.need("fn")?;
+        self.function_from(export)
+    }
+
+    /// A function after its `fn` or `action` word.
+    fn function_from(&mut self, export: bool) -> Result<Function> {
         let lambda = std::mem::take(&mut self.anonymous)
             || self.text() == "(" && self.at >= 4 && self.tokens[self.at - 2].text == "=";
         let name = if lambda { String::new() } else { self.name()? };
@@ -4405,6 +4439,12 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// `action close(` in a block. `action` is a word only here, so a field
+    /// or a child may still be called action.
+    fn action_ahead(&self) -> bool {
+        self.text() == "action" && self.word_follows() && self.ahead(2) == "("
+    }
+
     fn children(&mut self, typed: bool) -> Result<Vec<Child>> {
         self.enter()?;
         self.tokens[self.at].block = true;
@@ -4461,11 +4501,18 @@ impl<'a> Parser<'a> {
                     },
                 ];
                 child
-            } else if typed && self.text() == "fn" {
+            } else if typed && (self.text() == "fn" || self.action_ahead()) {
+                let action = self.text() == "action";
                 let method_start = self.tokens[self.at + 1].start;
-                let method = self.function()?;
+                let method = if action {
+                    self.bump();
+                    self.function_from(false)?
+                } else {
+                    self.function()?
+                };
                 let mut child = Child::new(method.name.clone(), method_start, self.end());
                 child.method = Some(Box::new(method));
+                child.action = action;
                 child
             } else {
                 let mut child = Child::new(self.name()?, start, self.end());
@@ -5402,6 +5449,7 @@ mod tests {
                 hidden: false,
                 private: vec![],
                 mapping: None,
+                rules: vec![],
                 error: false,
                 spans: vec![],
             })
