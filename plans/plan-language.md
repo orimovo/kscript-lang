@@ -197,6 +197,8 @@ struct Signup {
 
 `private hidden` is an error. There is no custom get or set code. `hidden` is built. `private set` and `private` are not.
 
+Built (step 14, first slice, 21 December): inline rules and every-field reports ([rules](../docs/language.md#field-rules)). `field: T with { .. }` is a hidden refinement `Struct#field` that replaces `T` in the record's rule and at constructor arguments, so images and standalone builds need nothing new. Not built: `private set`, `private`, `private hidden`. Open before building them: what JSON, typed bodies, `decode` and model rows give a private field, and how a `set`, `merge` or spread copy is stopped from writing one.
+
 **Accept** when input cannot set a `private set` or `private` field, inline rules report every failing field, and derived types and JSON mappings keep the marks. Naming a `private` field elsewhere is an error.
 
 ## 11. Variations of a struct

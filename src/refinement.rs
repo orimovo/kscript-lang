@@ -287,21 +287,30 @@ impl Rule {
     }
 }
 
-// Cold path after a failed check: one pass to the first failing declared
-// field, so the cost stays linear in the input. Names come from declarations.
-pub fn locate(input: Val, ty: &str, rules: &[Rule], decode: bool) -> (String, String) {
-    let mut keys = vec![];
-    let expected = fault(input, ty, rules, 0, &mut keys, decode).unwrap_or_else(|| name(ty, rules));
-    keys.reverse();
-    // An index joins the key before it: `items[1].title`.
-    let mut path = String::new();
-    for key in &keys {
-        if !path.is_empty() && !key.starts_with('[') {
-            path.push('.');
-        }
-        path.push_str(key);
+/// One failing field of a rejected value: its path, the declared type it
+/// expected and the check's code. Every part comes from declarations.
+pub struct Failure {
+    pub path: String,
+    pub expected: String,
+    pub code: String,
+}
+
+/// A catchable failure lists at most this many fields.
+const MAX_FAILURES: usize = 64;
+
+// Cold path after a failed check: one pass over every failing declared field,
+// so the cost stays linear in the input. Names come from declarations.
+pub fn locate(input: Val, ty: &str, rules: &[Rule], decode: bool) -> Vec<Failure> {
+    let mut found = vec![];
+    fault(input, ty, rules, 0, "", &mut found, decode);
+    if found.is_empty() {
+        found.push(Failure {
+            path: String::new(),
+            expected: name(ty, rules),
+            code: "KS_TYPE".into(),
+        });
     }
-    (path, expected)
+    found
 }
 
 fn name(ty: &str, rules: &[Rule]) -> String {
@@ -326,79 +335,103 @@ fn fault(
     ty: &str,
     rules: &[Rule],
     depth: usize,
-    keys: &mut Vec<String>,
+    path: &str,
+    found: &mut Vec<Failure>,
     decode: bool,
-) -> Option<String> {
-    if ty.ends_with('?') && matches!(input, Val::Null) {
-        return None;
+) {
+    if found.len() >= MAX_FAILURES || ty.ends_with('?') && matches!(input, Val::Null) {
+        return;
     }
     let (ty, input) = match ty.strip_prefix("hidden ") {
         Some(inner) => (inner, input.reveal()),
         None => (ty, input),
     };
-    // A list of declared records names the first element that fails.
+    let report = |found: &mut Vec<Failure>, expected: String, code: String| {
+        found.push(Failure {
+            path: path.to_owned(),
+            expected,
+            code,
+        });
+    };
+    // A list of declared records names each element that fails.
+    let elements = |items: &[Val], item: &str, found: &mut Vec<Failure>| {
+        for (at, element) in items.iter().enumerate() {
+            if found.len() >= MAX_FAILURES {
+                break;
+            }
+            let path = format!("{path}[{at}]");
+            fault(
+                element.clone(),
+                item,
+                rules,
+                depth + 1,
+                &path,
+                found,
+                decode,
+            );
+        }
+    };
     if let Some(item) = ty.strip_suffix("[]")
         && let Val::List(items) = &input
     {
-        if depth >= 48 {
-            return Some(name(ty, rules));
+        match depth >= 48 {
+            true => report(found, name(ty, rules), "KS_RESOURCE_LIMIT".into()),
+            false => elements(items, item, found),
         }
-        for (at, element) in items.iter().enumerate() {
-            if let Some(found) = fault(element.clone(), item, rules, depth + 1, keys, decode) {
-                keys.push(format!("[{at}]"));
-                return Some(found);
-            }
-        }
-        return None;
+        return;
     }
     let Some(rule) = rule_id(ty).map(|id| &rules[id]) else {
-        return input.coerce(ty).err().map(|_| ty.to_owned());
+        if let Err(code) = input.coerce(ty) {
+            report(found, ty.to_owned(), code);
+        }
+        return;
     };
-    // A declared list names the first element that fails, like `T[]` above.
+    // A declared list names each element that fails, like `T[]` above.
     if rule.base == "list"
         && depth < 48
         && let (Val::List(items), Some(item)) = (&input, rule.fields.get("#item"))
     {
-        for (at, element) in items.iter().enumerate() {
-            if let Some(found) = fault(element.clone(), item, rules, depth + 1, keys, decode) {
-                keys.push(format!("[{at}]"));
-                return Some(found);
-            }
-        }
-        return None;
+        elements(items, item, found);
+        return;
     }
     // A tagged enum's fields are its variants, so it fails as a whole.
     if rule.fields.is_empty() || rule.base == "tagged" || depth >= 48 {
-        return rule
-            .validate(input, rules, depth, decode)
-            .err()
-            .map(|_| name(ty, rules));
+        if let Err(code) = rule.validate(input, rules, depth, decode) {
+            report(found, name(ty, rules), code);
+        }
+        return;
     }
-    let Ok(Val::Map(items)) = input.coerce(rule.base) else {
-        return Some(name(ty, rules));
+    let items = match input.coerce(rule.base) {
+        Ok(Val::Map(items)) => items,
+        Ok(_) => return report(found, name(ty, rules), "KS_TYPE".into()),
+        Err(code) => return report(found, name(ty, rules), code),
     };
     for (key, kind) in &rule.fields {
-        let found = match items.get(key) {
-            None if rule.optional.contains(key) => None,
-            None => Some(name(kind, rules)),
-            Some(raw) if raw.ty() == kind.trim_end_matches('?') || kind == "any" => None,
-            // Report an optional field's declared type, not its nullable read.
-            Some(raw) if rule.optional.contains(key) => fault(
-                raw.clone(),
-                kind.trim_end_matches('?'),
-                rules,
-                depth + 1,
-                keys,
-                decode,
-            ),
-            Some(raw) => fault(raw.clone(), kind, rules, depth + 1, keys, decode),
+        if found.len() >= MAX_FAILURES {
+            return;
+        }
+        let path = match path {
+            "" => key.clone(),
+            _ => format!("{path}.{key}"),
         };
-        if found.is_some() {
-            keys.push(key.clone());
-            return found;
+        match items.get(key) {
+            None if rule.optional.contains(key) => {}
+            None => found.push(Failure {
+                path,
+                expected: name(kind, rules),
+                code: "KS_FIELD".into(),
+            }),
+            Some(raw) if raw.ty() == kind.trim_end_matches('?') || kind == "any" => {}
+            // Report an optional field's declared type, not its nullable read.
+            Some(raw) => {
+                let kind = match rule.optional.contains(key) {
+                    true => kind.trim_end_matches('?'),
+                    false => kind,
+                };
+                fault(raw.clone(), kind, rules, depth + 1, &path, found, decode);
+            }
         }
     }
-    None
 }
 
 /// The `Refine` instruction. A checked variant record is what a variant's

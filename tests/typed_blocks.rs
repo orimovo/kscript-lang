@@ -1431,6 +1431,30 @@ fn a_model_composes_interfaces_whose_fields_become_columns() {
     );
 }
 
+// Plan step 14: a composed struct's inline field rule reaches the column.
+#[cfg(feature = "host")]
+#[test]
+fn a_model_column_keeps_a_composed_inline_rule() {
+    let p = Project::new();
+    p.put("orm.kscript", ORM);
+    p.put(
+        "auth.kscript",
+        "export struct Aged { age: int with { min: 18 } }\n",
+    );
+    let header = "import './orm.kscript' as model\nimport './auth.kscript' as auth\nmodel User with [auth.Aged] { name: string }\n";
+    p.parity(
+        &format!(
+            "{header}fn check(v: any) {{\n    let u: User? = v catch Type => null\n    echo u == null\n}}\ncheck({{name: \"a\", age: 20}})\ncheck({{name: \"a\", age: 3}})\necho User.columns[\"age\"].refinement != null"
+        ),
+        "false\ntrue\ntrue",
+    );
+    p.reject(
+        &format!("{header}let u: User = {{name: \"a\", age: 3}}"),
+        "KS_REFINEMENT",
+        "3",
+    );
+}
+
 // A typed block header can name another block: `job Plan(queue: Reading)`.
 // The factory of the typed block rebuilds the referenced block, in the same
 // file or from an imported file. An unknown name is KS_NAME and a name that

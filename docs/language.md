@@ -191,6 +191,39 @@ Model fields take the same spelling. Marking twice is allowed. No declaration re
 
 Limits. This guards against accidental disclosure, not against the script's author, who can call `reveal`. A conversion to a refined type checks the hidden content, so a deliberate check can answer questions about it. A field is only protected if it is marked: the built-in `toJson` on an `any` writes every unmarked field, including ones a type's own `toJson` would leave out.
 
+## Field rules
+
+A `struct` field of type `int`, `handle` or `string` may carry the rules of a [type](native-types.md) inline: `min`, `max`, `oneOf`, `not`, `pattern`, `trim`, `lower` and `upper`.
+
+```kscript
+struct Signup {
+    name: string with { min: 2, max: 50, trim }
+    age: int with { min: 18 }
+    password: hidden string with { min: 15 }
+}
+
+let input: any = {name: "A", age: 3, password: "short"}
+fn report(error: map) {
+    for field in error.errors { echo "{field.path}: {field.code}" }
+    return null
+}
+let signup: Signup? = input catch Type => report(err)
+```
+
+This prints `age: KS_REFINEMENT`, `name: KS_REFINEMENT` and `password: KS_REFINEMENT`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Where it runs | Every place the struct is checked: the constructor, literals, typed bindings, parameters and results, nested fields and lists, `Enum.decode`, typed request bodies and a model that composes the struct |
+| Constants | A literal or default that breaks a rule fails `check` at the value (`KS_REFINEMENT`) |
+| Type of the field | Still `int`, `handle` or `string`. The rules belong to the struct's field, so a plain `int` copied out of it carries none |
+| Failures | A caught `Type` failure lists every failing field in [`errors`](#catchable-typed-boundary). An uncaught one stops at the first |
+| Composition | `with [A]` keeps the rules of `A`'s fields. Declaring the field again, with or without rules, is `KS_DUPLICATE` |
+| Not allowed | Rules on an `interface`, on a named, list, union or other native type (`KS_TYPE`), an empty block, or `hidden: true` inside it (write `hidden` before the type) |
+| `describe` | Lists `min`, `max`, `oneOf` and `not` under `rules`. A hidden field is not listed |
+
+`private` and `private set` fields are not implemented yet. A rule is checked when a value enters the struct type; it is not access control.
+
 ## Exports
 
 A declaration is private to its file unless it is exported, either at the declaration (`export fn`, `export type`, `export view`) or by name in a list.
@@ -620,7 +653,7 @@ fn parse(input: map): string {
 echo parse({title: "Dune", pages: 0})
 ```
 
-The output is `pages must be Pages`. `err` has `type` (`Type`), a fixed `message`, `code` (such as `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`), `path` and `expected`. `path` names the first failing declared field, dotted for nested interfaces, and is empty when the whole value is wrong. `expected` is that field's declared type. Both come from declarations, never from the input. A fallback value is checked outside the handler, so a fallback of the wrong type stays fatal. Without such a `catch`, with a handler such as `catch Validation`, or for a limit such as `KS_RESOURCE_LIMIT` past depth 48, the boundary stays fatal. `return` in a recovery is accepted only as the handler of a whole binding and reports `KS_RETURN` elsewhere. A conversion overflow such as an oversized money amount is caught here too, as `KS_OVERFLOW`. A map or list literal is checked as one value, so a failing field is caught. Text is not parsed into numbers here: `"12"` for an `int` field is `KS_TYPE`. Inside a block handler the binding's `catch` answers first, so an F9 `fail` hook sees the failure only if the handler rethrows it. The [boundary tests](../tests/boundary.rs) run every case on the VM and standalone.
+The output is `pages must be Pages`. `err` has `type` (`Type`), a fixed `message`, `code` (such as `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`), `path` and `expected`. `path` names the first failing declared field, dotted for nested interfaces, and is empty when the whole value is wrong. `expected` is that field's declared type. Both come from declarations, never from the input. `errors` lists every failing field as `{code, path, expected}`, at most 64, so one reply can report them all. Its first entry is the field `path` names. A fallback value is checked outside the handler, so a fallback of the wrong type stays fatal. Without such a `catch`, with a handler such as `catch Validation`, or for a limit such as `KS_RESOURCE_LIMIT` past depth 48, the boundary stays fatal. `return` in a recovery is accepted only as the handler of a whole binding and reports `KS_RETURN` elsewhere. A conversion overflow such as an oversized money amount is caught here too, as `KS_OVERFLOW`. A map or list literal is checked as one value, so a failing field is caught. Text is not parsed into numbers here: `"12"` for an `int` field is `KS_TYPE`. Inside a block handler the binding's `catch` answers first, so an F9 `fail` hook sees the failure only if the handler rethrows it. The [boundary tests](../tests/boundary.rs) run every case on the VM and standalone.
 
 ### Local limits
 

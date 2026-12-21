@@ -348,14 +348,27 @@ pub fn boundary(
         Ok(v) => Ok(Ok(v)),
         Err(code) if code.ends_with("LIMIT") => Err(code),
         Err(code) => {
-            let (path, expected) = crate::refinement::locate(value, ty, rules, decode);
-            Ok(Err(Val::Map(Shared::new(BTreeMap::from([
+            let failures = crate::refinement::locate(value, ty, rules, decode);
+            let entry = |f: &crate::refinement::Failure| {
+                [
+                    ("code".into(), Val::Str(f.code.as_str().into())),
+                    ("path".into(), Val::Str(f.path.as_str().into())),
+                    ("expected".into(), Val::Str(f.expected.as_str().into())),
+                ]
+            };
+            let all = failures
+                .iter()
+                .map(|f| Val::Map(Shared::new(entry(f).into())))
+                .collect();
+            // `code`, `path` and `expected` name the first failing field.
+            let mut error = BTreeMap::from(entry(&failures[0]));
+            error.extend([
                 ("type".into(), Val::Str("Type".into())),
                 ("message".into(), Val::Str("Invalid value type".into())),
                 ("code".into(), Val::Str(code.as_str().into())),
-                ("path".into(), Val::Str(path.as_str().into())),
-                ("expected".into(), Val::Str(expected.as_str().into())),
-            ])))))
+                ("errors".into(), Val::List(Shared::new(all))),
+            ]);
+            Ok(Err(Val::Map(Shared::new(error))))
         }
     }
 }

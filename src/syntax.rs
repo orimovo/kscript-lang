@@ -1507,6 +1507,8 @@ impl<'a> Parser<'a> {
         let mut defaults = false;
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
         let mut contract: Vec<ContractMethod> = vec![];
+        // The rule of each `field: T with { .. }`, declared as `Name#field`.
+        let mut inline: Vec<Stmt> = vec![];
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             if self.attributes()? {
@@ -1641,6 +1643,33 @@ impl<'a> Parser<'a> {
                 }
                 self.need(":")?;
                 let ty = self.ty()?;
+                if keyword_site.0 == "struct"
+                    && self.text() == "with"
+                    && !self.peek().newline
+                    && self.ahead(1) == "{"
+                {
+                    let with = self.bump();
+                    let plain = ty.strip_prefix("hidden ").unwrap_or(&ty);
+                    let base = plain.strip_suffix('?').unwrap_or(plain);
+                    if !matches!(base, "int" | "handle" | "string") {
+                        return Err(diagnostic_at(
+                            "KS_TYPE",
+                            "Field rules need an int, handle or string field",
+                            with.start,
+                            with.end,
+                        ));
+                    }
+                    if self.ahead(1) == "}" {
+                        return Err(self.peek().error("Expected a type rule"));
+                    }
+                    let rules =
+                        self.type_rules(format!("{name}#{field}"), base.to_owned(), true)?;
+                    inline.push(Stmt {
+                        start: token.start,
+                        end: self.end(),
+                        kind: S::Type(Refinement { export, ..rules }),
+                    });
+                }
                 let default = if self.take("=") {
                     defaults = true;
                     Some(self.expr(0)?)
@@ -1774,6 +1803,7 @@ impl<'a> Parser<'a> {
                 spans: vec![],
             }),
         });
+        output.append(&mut inline);
         let handlers = if self.text() == "catch" {
             let S::Try(_, catches, cleanup) = self.handlers(vec![], true)? else {
                 unreachable!()
@@ -2603,7 +2633,16 @@ impl<'a> Parser<'a> {
         self.need("[")?;
         let base = self.name()?;
         self.need("]")?;
-        self.tokens[self.at].block = true;
+        let rules = self.type_rules(name, base, false)?;
+        Ok(Refinement {
+            sealed,
+            export,
+            ..rules
+        })
+    }
+    // The `{ min: 1 }` block of a `type` or of a struct field (`inline`).
+    fn type_rules(&mut self, name: String, base: String, inline: bool) -> Result<Refinement> {
+        self.tokens[self.at].block = !inline;
         self.need("{")?;
         let (mut min, mut max, mut choices) = (None, None, None);
         let mut one_of = false;
@@ -2611,10 +2650,14 @@ impl<'a> Parser<'a> {
         let mut pattern = None;
         let mut hidden = false;
         while !matches!(self.text(), "}" | "") {
-            self.tokens[self.at].statement = true;
+            // A field's inline rules stay on their line when formatted.
+            self.tokens[self.at].statement = !inline;
             let rule = self.bump();
             match rule.text {
                 // Saying it twice is allowed. `false` cannot uncover a type.
+                "hidden" if inline => {
+                    return Err(rule.error("Write hidden before the field type"));
+                }
                 "hidden" => {
                     self.need(":")?;
                     let value = self.bump();
@@ -2685,11 +2728,11 @@ impl<'a> Parser<'a> {
                 return Err(self.peek().error("Expected a separator between type rules"));
             }
         }
-        self.tokens[self.at].block = true;
+        self.tokens[self.at].block = !inline;
         self.need("}")?;
         Ok(Refinement {
-            sealed,
-            export,
+            sealed: false,
+            export: false,
             members: vec![],
             optional: vec![],
             name,
