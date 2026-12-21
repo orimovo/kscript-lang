@@ -677,12 +677,17 @@ fn a_peer_that_stops_reading_loses_its_socket() {
     let sockets = Sockets::default();
     let (id, _client) = open(&sockets, &[]);
     let text = Val::Str("x".repeat(MAX_MESSAGE).into());
-    for _ in 0..200 {
-        let sent = sockets.act(
-            "send",
-            &options(&[("socket", Val::Int(id)), ("text", text.clone())]),
-        );
-        if sent.is_err() {
+    let options = options(&[("socket", Val::Int(id)), ("text", text)]);
+    // Keep offering data until the kernel buffers are full and the queue
+    // stops draining. A refused send is part of that, not the end.
+    for _ in 0..1000 {
+        let _ = sockets.act("send", &options);
+        let dead = sockets
+            .lock()
+            .sockets
+            .get(&(id as u64))
+            .is_some_and(|s| s.state == State::Dead);
+        if dead {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
