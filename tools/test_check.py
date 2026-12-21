@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import check_catalogue_pins, check_doc, check_feature_tests, check_suggestions
+from check import check_catalogue_pins, check_doc, check_feature_tests, check_rust_cache, check_suggestions
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -63,6 +63,25 @@ class FeatureTestChecks(unittest.TestCase):
                 workflow.write_text(offline + step + broken + "\n", encoding="utf-8")
                 with self.subTest(broken), self.assertRaises(ValueError):
                     check_feature_tests(workflow)
+
+
+class RustCacheChecks(unittest.TestCase):
+    def test_every_cache_step_keeps_the_shared_cargo_bin(self):
+        step = "      - uses: Swatinem/rust-cache@abc # v2\n        with:\n          key: a\n"
+        safe = step + "          cache-bin: 'false'\n"
+        other = "      - name: next\n        run: echo\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            workflow = Path(tmp) / "ci.yml"
+            workflow.write_text(safe + other + safe, encoding="utf-8")
+            check_rust_cache(Path(tmp))
+            for name, broken in (
+                ("unset", safe + other + step),
+                ("true", step + "          cache-bin: 'true'\n"),
+                ("set on another step", step + other + "          cache-bin: 'false'\n"),
+            ):
+                workflow.write_text(broken, encoding="utf-8")
+                with self.subTest(name), self.assertRaises(ValueError):
+                    check_rust_cache(Path(tmp))
 
 
 class CatalogueChecks(unittest.TestCase):
