@@ -284,10 +284,35 @@ echo member->toJson(MemberApi)
 
 This prints `{"email_address":"ann@example.com","full_name":"Ann"}`.
 
+Unknown keys are dropped unless the mapping says otherwise. `strict` rejects them, and a `...field` line keeps them.
+
+```kscript
+struct Plan {
+    name: string
+    extra?: map
+}
+json PlanApi for Plan {
+    name: "plan_name"
+    ...extra
+}
+json StrictPlan for Plan strict {
+    name: "plan_name"
+}
+
+let plan: Plan = '{"plan_name": "pro", "seats": 3}'->parseJson(PlanApi)
+echo plan->toJson(PlanApi)
+```
+
+This prints `{"plan_name":"pro","seats":3}`. Read through `StrictPlan`, the same body fails on `seats`.
+
 | Rule | Behaviour |
 | --- | --- |
-| Keys | A field the mapping leaves out keeps its own name. Two fields under one key are `KS_DUPLICATE`, an unknown field `KS_FIELD` |
+| Keys | A field the mapping leaves out keeps its own name. Two fields under one key are `KS_DUPLICATE`, as is a key that is a `private set` field's name. An unknown field is `KS_FIELD` |
 | `parseJson(Name)` | Reads the mapped keys, then checks the struct, nested tagged enums decoded. Every other key is dropped, a mapped field's own name included |
+| `strict` | Written before `{`. Every unknown key is a `KS_FIELD` failure in [`errors`](#catchable-typed-boundary), with the field failures. `path` is the key, cut at 128 characters, and `errors` holds at most 64 entries. A mapped field's own name is unknown |
+| `...field` | Unknown keys and their values, unchecked, are kept in `field`: a `map` field that is not `hidden`, `private` or `private set` and has no key. It is empty when there are none. A declared field's name or key is never kept |
+| `...field` on `toJson(Name)` | Writes the kept keys beside the declared ones. An entry under a declared field's name or key is left out, however it got into the map |
+| Both | `strict` with `...field` is `KS_TYPE` |
 | Failures | A `Type` failure lists every failing field in [`errors`](#catchable-typed-boundary), with `path` starting with the sender's key. No input value is carried |
 | `toJson(Name)` | Writes the declared fields under their keys. `hidden` and `private` fields are never written |
 | `private set` | Written under its key. Input that supplies it, under its key or its name, is `KS_PRIVATE` |
@@ -296,7 +321,7 @@ This prints `{"email_address":"ann@example.com","full_name":"Ann"}`.
 | Sharing | `export json`, or `export { Name }`, then import it like a type |
 | Not a type | A mapping is only an argument of these two methods. A struct with its own `toJson` refuses `toJson(Name)` |
 
-`json` stays an ordinary name anywhere else. Not built: rejecting unknown keys, keeping them in `...rest`, a typed body that reads through a mapping, lists of a mapped struct and renaming a tagged enum's `#tag`. To accept more keys, declare them, with [`with`](#field-rules) to compose another struct.
+`json` stays an ordinary name anywhere else. Not built: a typed body that reads through a mapping, lists of a mapped struct and renaming a tagged enum's `#tag`. To accept more keys, declare them, with [`with`](#field-rules) to compose another struct.
 
 ## Exports
 
@@ -884,7 +909,7 @@ echo parsed->toJson()                             // {"name":"b"}
 | A library `Self[]` result | An untyped `list`: rows keep every key until bound as `list<T>` |
 | A narrowed value checked as the wider type again | `KS_FIELD`, since the field is gone |
 | Untyped `parseJson`, `map`, `any`, or the result of `set`, `merge` and `push` | Keeps every key until checked |
-| Unknown keys in JSON | Dropped, also through a [JSON mapping](#json-mappings). Rejecting or keeping them is not offered yet |
+| Unknown keys in JSON | Dropped. A [JSON mapping](#json-mappings) can reject them (`strict`) or keep them (`...field`) |
 
 A missing or wrong declared field still fails. The [tests](../tests/declared_fields.rs) run on the VM and standalone.
 

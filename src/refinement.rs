@@ -362,7 +362,7 @@ pub struct Failure {
 }
 
 /// A catchable failure lists at most this many fields.
-const MAX_FAILURES: usize = 64;
+pub(crate) const MAX_FAILURES: usize = 64;
 
 // Cold path after a failed check: one pass over every failing declared field,
 // so the cost stays linear in the input. Names come from declarations.
