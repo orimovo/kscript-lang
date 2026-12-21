@@ -107,6 +107,32 @@ fn imported_names_complete_under_their_alias() {
 }
 
 #[test]
+fn a_constructor_in_another_file_does_not_offer_private_fields() {
+    let items = complete("import './lib.kscript' as lib\nlet m = lib.Member(▏)");
+    assert_eq!(items, json!(["name: ", "hits: "]));
+}
+
+// The `docs` list comes with the editor service.
+#[cfg(feature = "lsp")]
+#[test]
+fn describe_docs_entries_have_no_members_key_unless_they_have_members() {
+    let project = Project::new("import './lib.kscript' as lib\necho 1\n");
+    let found = project.invoke(&["describe", "lib.kscript"]);
+    for entry in found["docs"].as_array().unwrap() {
+        if let Some(members) = entry.get("members") {
+            assert!(members.is_array(), "{entry}");
+        }
+    }
+    let show = found["docs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "show")
+        .unwrap();
+    assert!(show.get("members").is_none(), "{show}");
+}
+
+#[test]
 fn describe_lists_guards_and_leaves_private_fields_and_nulls_out() {
     let project = Project::new("import './lib.kscript' as lib\necho 1\n");
     let found = project.invoke(&["describe", "main.kscript"]);

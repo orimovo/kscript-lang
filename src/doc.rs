@@ -454,7 +454,10 @@ pub(crate) fn describe(graph: &[Module]) -> Value {
                 S::Type(t) if t.name == entry.name => Some(t),
                 _ => None,
             });
-            if let (Some(t), Some(members)) = (record, item["members"].as_array_mut()) {
+            if let (Some(t), Some(members)) = (
+                record,
+                item.get_mut("members").and_then(Value::as_array_mut),
+            ) {
                 members.retain(|m| m["name"].as_str().is_none_or(|n| t.access(n) != Some(true)));
             }
             item["module"] = json!(index);

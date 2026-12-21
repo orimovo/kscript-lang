@@ -2223,6 +2223,27 @@ pub(crate) fn complete_with(
         let Some(params) = params else {
             return Ok(empty);
         };
+        // Another file's constructor never takes its `private` fields.
+        let shown: Vec<syntax::Param>;
+        let params = match graph.get(param_owner).filter(|_| param_owner != 0) {
+            Some(module) => {
+                let record = functions(&module.stmts, false)
+                    .find(|f| std::ptr::eq(f.params.as_slice(), params))
+                    .and_then(|f| declaration(&[], Some(&graph), param_owner, &f.name));
+                match record {
+                    Some(rule) => {
+                        shown = params
+                            .iter()
+                            .filter(|p| rule.access(&p.name) != Some(true))
+                            .cloned()
+                            .collect();
+                        shown.as_slice()
+                    }
+                    None => params,
+                }
+            }
+            None => params,
+        };
         let mut used = Vec::new();
         let mut named = false;
         for (i, arg) in args.iter().enumerate() {
