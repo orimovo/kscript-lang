@@ -91,6 +91,8 @@ impl Analysis<'_> {
             .copied()
             .collect();
         tokens.sort_unstable_by_key(|&(i, _)| i);
+        let mut significant = tokens.clone();
+        significant.retain(|&(_, t)| !comment(t));
         for (i, t) in tokens {
             let usage = self
                 .uses
@@ -155,7 +157,8 @@ impl Analysis<'_> {
                     | "true"
                     | "false"
                     | "null"
-            ) {
+            ) || contextual_keyword(&significant, i)
+            {
                 "keyword"
             } else {
                 continue;
@@ -679,5 +682,28 @@ impl Server {
                 &self.docs,
             )?,
         })
+    }
+}
+
+// Words that are keywords only where a declaration puts them.
+fn contextual_keyword(tokens: &[(usize, &str)], at: usize) -> bool {
+    let Ok(k) = tokens.binary_search_by_key(&at, |&(i, _)| i) else {
+        return false;
+    };
+    let near = |offset: isize| {
+        k.checked_add_signed(offset)
+            .and_then(|k| tokens.get(k))
+            .map_or("", |&(_, t)| t)
+    };
+    let word = |t: &str| t.starts_with(|c: char| c.is_alphabetic() || c == '_');
+    match tokens[k].1 {
+        "json" => word(near(1)) && near(2) == "for",
+        "for" => near(-2) == "json",
+        "strict" => near(1) == "{" && near(-2) == "for",
+        "error" => word(near(1)) && near(2) == "{",
+        "private" => near(-1) == ":" && word(near(1)),
+        "set" => near(-1) == "private",
+        "can" => near(-1) == "->" && near(1) == "(",
+        _ => false,
     }
 }

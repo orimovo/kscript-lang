@@ -72,6 +72,9 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
             "result": symbol["result"],
             "requires": requires(&compiled.program, id),
         });
+        if let Some(guards) = symbol.get("guards") {
+            item["guards"] = guards.clone();
+        }
         comment(&mut item, &root.source, start);
         functions.push(item);
     }

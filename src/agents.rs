@@ -73,14 +73,24 @@ fn relative(root: &Path, path: &Path) -> Result<String> {
 
 // Use only parsed names and types. In particular, default expressions and
 // exported constants can contain credentials.
-fn signature(stmt: &S, root: bool) -> Option<String> {
+fn signature(stmts: &[syntax::Stmt], stmt: &S, root: bool) -> Option<String> {
+    let record = |name: &str| {
+        stmts.iter().find_map(|s| match &s.kind {
+            S::Type(t) if t.name == name => Some(t),
+            _ => None,
+        })
+    };
     Some(match stmt {
         S::Fn(f) if root || f.export => {
             let mut params = Vec::new();
-            for group in f
+            // A struct constructor never names `private` fields.
+            let owner = record(&f.name);
+            let shown: Vec<_> = f
                 .params
-                .chunk_by(|a, b| a.group.is_some() && a.group == b.group)
-            {
+                .iter()
+                .filter(|p| owner.is_none_or(|t| t.access(&p.name) != Some(true)))
+                .collect();
+            for group in shown.chunk_by(|a, b| a.group.is_some() && a.group == b.group) {
                 let p = &group[0];
                 let optional = if p.optional { "?" } else { "" };
                 let param = if p.group.is_some() {
@@ -99,11 +109,27 @@ fn signature(stmt: &S, root: bool) -> Option<String> {
                 .result
                 .as_ref()
                 .map_or(String::new(), |ty| format!(": {ty}"));
-            format!("fn {}({}){result}", f.name, params.join(", "))
+            let guards: String = syntax::guard_names(f)
+                .iter()
+                .map(|name| format!("->can({name})"))
+                .collect();
+            format!("fn {}({}){result}{guards}", f.name, params.join(", "))
         }
         S::Type(t) if t.name.contains('#') => return None,
         S::Type(t) if root || t.export => {
-            if t.members.is_empty() {
+            // Wire keys are literals and stay out of the guide.
+            if let Some(mapping) = &t.mapping {
+                let strict = if mapping.strict { " strict" } else { "" };
+                format!("json {} for {}{strict}", t.name, mapping.target.0)
+            } else if t.error {
+                let fields = t
+                    .members
+                    .iter()
+                    .filter(|(name, _)| !matches!(name.as_str(), "type" | "message" | "cause"))
+                    .map(|(name, ty)| format!("{name}: {ty}"))
+                    .collect::<Vec<_>>();
+                format!("error {} {{ {} }}", t.name, fields.join(", "))
+            } else if t.members.is_empty() {
                 format!("type {} with [{}]", t.name, t.base)
             } else {
                 let members = t
@@ -112,7 +138,22 @@ fn signature(stmt: &S, root: bool) -> Option<String> {
                     .filter(|(name, _)| t.access(name) != Some(true))
                     .map(|(name, ty)| {
                         if t.base == "enum" {
-                            name.clone()
+                            // A tagged variant names its payload record.
+                            match record(ty).filter(|_| ty.contains('#')) {
+                                Some(payload) => {
+                                    let fields = payload
+                                        .members
+                                        .iter()
+                                        .filter(|(n, _)| !n.starts_with('#'))
+                                        .map(|(n, ty)| format!("{n}: {ty}"))
+                                        .collect::<Vec<_>>();
+                                    match fields.is_empty() {
+                                        true => name.clone(),
+                                        false => format!("{name}({})", fields.join(", ")),
+                                    }
+                                }
+                                None => name.clone(),
+                            }
                         } else if t.access(name).is_some() {
                             format!("{name}: private set {ty}")
                         } else {
@@ -190,7 +231,7 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
             }
         }
         for (i, stmt) in module.stmts.iter().enumerate() {
-            if let Some(text) = signature(&stmt.kind, id == 0) {
+            if let Some(text) = signature(&module.stmts, &stmt.kind, id == 0) {
                 if file != module.statement_file(i) {
                     file = module.statement_file(i);
                     writeln!(output, "\n### `{}`\n", relative(root, file)?).unwrap();

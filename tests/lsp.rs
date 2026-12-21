@@ -150,6 +150,30 @@ mod protocol {
             reply["params"]["diagnostics"].clone()
         }
 
+        fn keywords(&mut self, uri: &str, source: &str) -> Vec<String> {
+            assert_eq!(self.open(uri, source), json!([]));
+            let tokens = self.request(
+                "textDocument/semanticTokens/full",
+                json!({"textDocument":{"uri":uri}}),
+            );
+            let lines: Vec<_> = source.lines().collect();
+            let (mut line, mut col, mut found) = (0, 0, vec![]);
+            for item in tokens["data"].as_array().unwrap().chunks_exact(5) {
+                let delta = item[0].as_u64().unwrap() as usize;
+                line += delta;
+                if delta != 0 {
+                    col = 0;
+                }
+                col += item[1].as_u64().unwrap() as usize;
+                // Index 8 of the server's legend is `keyword`.
+                if item[3] == 8 {
+                    let end = col + item[2].as_u64().unwrap() as usize;
+                    found.push(lines[line][col..end].to_owned());
+                }
+            }
+            found
+        }
+
         fn editor() -> Option<Self> {
             let mut client = Self::start();
             let capabilities = client.initialize();
@@ -206,6 +230,21 @@ mod protocol {
 
     fn span(line: u32, start: u32, end: u32) -> Value {
         json!({"start":{"line":line,"character":start},"end":{"line":line,"character":end}})
+    }
+
+    #[test]
+    fn contextual_declaration_words_are_keywords() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let source = "struct U {\n    a: private set int = 0\n}\njson A for U strict {}\nerror E { id: int }\nfn p(): bool => true\nfn f(): int->can(p) => 1\nlet json = 1\necho json\n";
+        let found = c.keywords("untitled:contextual", source);
+        for word in ["private", "set", "json", "for", "strict", "error", "can"] {
+            assert!(found.iter().any(|w| w == word), "{word} {found:?}");
+        }
+        // A binding of the same name stays an ordinary word.
+        assert_eq!(found.iter().filter(|w| *w == "json").count(), 1);
+        c.finish();
     }
 
     #[test]

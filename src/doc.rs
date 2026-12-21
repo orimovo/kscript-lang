@@ -189,6 +189,7 @@ fn declared(stmt: &Stmt) -> Option<(String, &'static str, bool)> {
         S::Type(t) => Some((
             t.name.clone(),
             match t.base.as_str() {
+                "interface" if t.error => "error",
                 "interface" => "interface",
                 "enum" => "enum",
                 "json" => "json",
@@ -448,6 +449,14 @@ pub(crate) fn describe(graph: &[Module]) -> Value {
                 continue;
             }
             let mut item = metadata_of(&entry);
+            // `private` fields are not part of what others see.
+            let record = module.stmts.iter().find_map(|s| match &s.kind {
+                S::Type(t) if t.name == entry.name => Some(t),
+                _ => None,
+            });
+            if let (Some(t), Some(members)) = (record, item["members"].as_array_mut()) {
+                members.retain(|m| m["name"].as_str().is_none_or(|n| t.access(n) != Some(true)));
+            }
             item["module"] = json!(index);
             item["name"] = json!(entry.name);
             item["kind"] = json!(entry.kind);
