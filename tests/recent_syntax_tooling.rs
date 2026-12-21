@@ -80,6 +80,14 @@ fn declared_names_complete_where_only_they_fit() {
         ("try {} catch ▏", json!(["Gone"])),
         ("fn f() { throw Go▏", json!(["Gone"])),
         ("fn f(id: int): int->can(▏) => id", json!(["open"])),
+        (
+            "let s = parallel { heading: 1, size: 2 }\necho s.▏",
+            json!(["heading", "size"]),
+        ),
+        (
+            "fn f() {\n    let s = parallel { heading: 1 }\n    echo s.he▏",
+            json!(["heading"]),
+        ),
     ] {
         assert_eq!(complete(&format!("{LOCAL}{tail}")), items, "{tail}");
     }

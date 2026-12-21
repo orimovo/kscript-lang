@@ -167,12 +167,15 @@ enum Binding<'a> {
     Block(&'a E, bool),
     // A type written in the given module, as a `fn(..)` signature does.
     Of(&'a str, usize),
+    // The entry map of a `parallel` block, whose names are the result's fields.
+    Entries(&'a E),
 }
 type Scope<'a> = HashMap<&'a str, Binding<'a>>;
 
 enum Site<'a> {
     Kind(&'a str, Option<&'a Refinement>),
     Fields(&'a Refinement),
+    Entries(&'a E),
     Annotation,
     Call(&'a E, Scope<'a>),
 }
@@ -310,6 +313,7 @@ fn site_at<'a>(
                         &target.kind,
                         children.iter().any(|child| child.body.is_some()),
                     ),
+                    (_, E::Parallel(map)) => Binding::Entries(&map.kind),
                     (_, literal) => Binding::Typed(literal_type(literal, &fence), false),
                 };
                 bindings.insert(name, binding);
@@ -456,6 +460,12 @@ fn site_at<'a>(
     let (mut ty, nullable, mut owner) = match binding {
         Binding::Typed(ty, nullable) => (ty, nullable, 0),
         Binding::Of(ty, owner) => (ty, false, owner),
+        Binding::Entries(map) => {
+            return Some(match op {
+                "->" => Site::Kind("map", None),
+                _ => Site::Entries(map),
+            });
+        }
         Binding::Block(target, handles) => {
             let E::Name(alias) = target else { return None };
             let graph = graph?;
@@ -1887,6 +1897,11 @@ pub(crate) fn complete_with(
                     if recv == kind {
                         offer(n, "")
                     }
+                }
+            }
+            Some(Site::Entries(E::Map(entries, _))) => {
+                for (name, _) in entries {
+                    offer(name, "")
                 }
             }
             Some(Site::Fields(rule)) => {
