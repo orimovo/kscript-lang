@@ -898,6 +898,30 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 
 Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test function_guards`.
 
+## Add-ons
+
+A library declares an add-on with the functions it fits. A function takes it with `->name()` after its guards. This build checks add-ons and **cannot run one yet**, so no add-on is ever silently skipped.
+
+```kscript fragment
+export modifier once<T> on fn(): T
+```
+
+```kscript fragment
+import "./rates.kscript" { once }
+fn rates(): int->once() => 1
+```
+
+| Rule | Detail |
+| --- | --- |
+| Declaration | `modifier name<T> on fn(A, B): R` at top level, with `export` or an `export { }` list. `modifier` stays an ordinary name elsewhere |
+| Target | The same number of required positional parameters, each of the same type. A type variable is bound by its first use. Without `: R` any result fits |
+| Name | Declared in the same file or listed by name in the import. Otherwise `KS_CALL`, or `KS_PRIVATE` for a private one |
+| Wrong target | `KS_ADDON_TARGET` at the `->`. Methods, block members, `fn` expressions and nested functions take none |
+| Right target | `KS_ADDON_PENDING` at the `->`, from `check`, `run` and `build` |
+| Order | `->can` comes first. A guard after an add-on is `KS_SYNTAX` |
+
+Not built: running an add-on, its arguments (`->retry(5)` is `KS_SYNTAX`), add-ons on methods, `->alias.name()`, and editor or `describe` listings. Check: `cargo test --locked --test add_ons`.
+
 ## Typed route literals
 
 A route path can be written without quotes, with a type on every segment. The last item of a list is the handler and the items before it are guards.

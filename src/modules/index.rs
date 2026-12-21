@@ -166,11 +166,19 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
                         .iter()
                         .map(|(w, a)| (w.clone(), at(E::Str(a.clone()))))
                         .collect();
-                    f.body = vec![Stmt {
+                    // Only the placeholder is replaced, never a `->can`
+                    // guard or an add-on written on the function.
+                    f.body.truncate(
+                        f.body
+                            .iter()
+                            .take_while(|s| matches!(s.kind, S::Guard(..) | S::Apply(_)))
+                            .count(),
+                    );
+                    f.body.push(Stmt {
                         kind: S::Return(Some(at(E::Map(entries, vec![])))),
                         start: stmt.start,
                         end: stmt.end,
-                    }];
+                    });
                 }
                 _ => {}
             }

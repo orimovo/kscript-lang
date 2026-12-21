@@ -1364,6 +1364,34 @@ impl<'a> Context<'a> {
         }
         Ok(resolved)
     }
+    // Every declared add-on names visible types, used or not.
+    fn check_add_ons(&self, module: usize) -> Result<()> {
+        let stmts = &self.modules[module].stmts;
+        for (index, stmt) in stmts.iter().enumerate() {
+            let S::AddOn(add_on) = &stmt.kind else {
+                continue;
+            };
+            let at = (stmt.start, stmt.end);
+            if stmts.iter().enumerate().any(|(i, other)| {
+                i != index
+                    && match &other.kind {
+                        S::AddOn(a) => a.name == add_on.name,
+                        S::Fn(f) => f.name == add_on.name,
+                        S::Type(t) => t.name == add_on.name,
+                        S::Constant { name, .. } => *name == add_on.name,
+                        _ => false,
+                    }
+            }) {
+                return Err(err("KS_DUPLICATE", at, "The name is already declared"));
+            }
+            for ty in add_on.params.iter().chain(&add_on.result) {
+                if !add_on.vars.contains(ty) {
+                    self.checked_type(module, ty, at)?;
+                }
+            }
+        }
+        Ok(())
+    }
     fn names_mapping(&self, kind: &str) -> bool {
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
         let kind = kind.trim_end_matches('?').trim_end_matches("[]");
@@ -1696,7 +1724,7 @@ fn command_input(module: &Module, allow_blocks: bool) -> Result<()> {
         }
         !matches!(
             s.kind,
-            S::Import { .. } | S::Fn(_) | S::Type(_) | S::Constant { .. }
+            S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
         )
     }) {
         return Err(err(
@@ -2056,6 +2084,7 @@ fn compile_with_root(
             }
             types[id] = descriptor;
         }
+        cx.check_add_ons(m).map_err(|e| in_module(module, e))?;
         for s in &module.stmts {
             if let S::Fn(function) = &s.kind {
                 let name = function.name.as_str();
@@ -2967,13 +2996,13 @@ impl Compiler<'_, '_> {
             if let Some(info) = &mut self.debug
                 && !matches!(
                     stmt.kind,
-                    S::Import { .. } | S::Fn(_) | S::Type(_) | S::Constant { .. }
+                    S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
                 )
             {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
             match &stmt.kind {
-                S::Import { .. } | S::Fn(_) | S::Type(_) | S::Constant { .. } => {
+                S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {
                     if self.function.is_some() || self.scopes.len() != 1 {
                         return Err(err(
                             "KS_SCOPE",
@@ -2984,6 +3013,7 @@ impl Compiler<'_, '_> {
                 }
                 S::Lambda(name, f) => self.lambda(name, f, stmt.end - stmt.start)?,
                 S::Guard(policy, params) => self.policy_guard(policy, params)?,
+                S::Apply(add_on) => self.add_on(stmt, add_on)?,
                 // A scalar top-level constant is shared with declared functions.
                 S::Bind { mode, name, .. }
                     if mode == "const"
