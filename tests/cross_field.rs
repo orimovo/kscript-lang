@@ -129,7 +129,16 @@ fn every_way_of_making_the_struct_runs_the_rules() {
         let app = Project::new(&format!(
             "{UNIT}let good = Unit(health: \"x\", sitePort: 1)\nlet p = good.sitePort - 1\n{body}\n"
         ));
-        app.parity_fails("KS_REFINEMENT");
+        app.invoke("check", &[], 0);
+        let error = app.invoke("run", &[], 3);
+        assert_eq!(error["code"], "KS_REFINEMENT", "{body}");
+    }
+    // The constructor and a typed literal fail the same way standalone.
+    for body in [
+        "let a = Unit(health: \"x\", sitePort: 0)",
+        "let a: Unit = {health: \"x\", sitePort: 0}",
+    ] {
+        Project::new(&format!("{UNIT}{body}\n")).parity_fails("KS_REFINEMENT");
     }
 }
 
