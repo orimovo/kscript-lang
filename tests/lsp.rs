@@ -2753,4 +2753,28 @@ echo plain";
         }
         c.finish();
     }
+
+    // A `parallel` result has a type with no declaration behind it.
+    #[test]
+    fn a_parallel_result_answers_hover_completion_and_methods() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:parallel";
+        let text = "let r = parallel { a: 1, b: parallel { c: 2 } }\necho r->toJson()\necho r.b->keys()\nlet all = [r]\necho all[0].a\n";
+        assert_eq!(c.open(uri, text), json!([]));
+        for (line, character) in [(0, 4), (1, 5), (1, 9), (2, 9), (3, 4), (4, 12)] {
+            c.request("textDocument/hover", point(uri, line, character));
+            c.request("textDocument/completion", point(uri, line, character));
+        }
+        let hover = c.request("textDocument/hover", point(uri, 1, 5));
+        assert!(
+            hover["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .starts_with("let r"),
+            "{hover}"
+        );
+        c.finish();
+    }
 }

@@ -1447,7 +1447,7 @@ impl<'a> Analysis<'a> {
                 self.expr(input);
                 self.expr(fallback);
             }
-            E::Throw(Some(item)) | E::Unary(_, item) => {
+            E::Throw(Some(item)) | E::Unary(_, item) | E::Parallel(item) => {
                 self.expr(item);
             }
             E::Binary(left, _, right) | E::Index(left, right) => {

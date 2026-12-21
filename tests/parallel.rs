@@ -1,5 +1,5 @@
-// The sequential reference for plan step 11: independent bindings run one
-// after another on the VM and both standalone builds. A bounded join must
+// Plan step 11: `parallel { .. }` and its sequential reference. Entries run
+// one after another on the VM and both standalone builds. A bounded join must
 // match these results, failures and shared request limits. Rules:
 // plans/plan-runtime.md, section 1.
 use serde_json::Value;
@@ -186,8 +186,7 @@ fn call_depth_is_per_entry_and_bounded() {
     );
 }
 
-// `parallel` is planned as a contextual word, so these programs must keep
-// their meaning.
+// `parallel` is contextual, so these programs keep their meaning.
 #[test]
 fn parallel_stays_an_ordinary_name() {
     succeeds(
@@ -199,4 +198,145 @@ echo parallel(parallelism.parallel)
         "3",
     );
     succeeds("let parallel = true\nif parallel { echo parallel }", "true");
+}
+
+// Declaration order, one record with a kind per field, and the enclosing
+// bindings, narrowing and local functions all reach an entry.
+#[test]
+fn a_block_builds_one_typed_record() {
+    succeeds(
+        r#"
+struct Summary { heading: string, estimate: int }
+fn heading(title: string): string => "Issue: {title}"
+let title = "x"
+let note: string? = "n"
+let double = fn(v: int) => v * 2
+if note != null {
+    let summary = parallel {
+        heading: heading(title),
+        estimate: double(title.length),
+        note: note.length,
+        all: [1, 2]->map(fn(v) => v + 1),
+        inner: parallel { a: title }.a,
+    }
+    let typed: Summary = parallel { heading: summary.heading, estimate: summary.estimate }
+    echo "{typed.heading} {typed.estimate} {summary.note} {summary.all} {summary.inner}"
+}
+"#,
+        "Issue: x 2 1 [2, 3] x",
+    );
+}
+
+#[test]
+fn a_block_reports_the_first_failure_and_shares_the_step_budget() {
+    stops(
+        "fn overflows(n: int): int => n * 9223372036854775807 // overflow\n\
+         fn outside(n: int): int => [n][n] // index\n\
+         let r = parallel { a: overflows(2), b: outside(2) }\necho r.a",
+        "KS_OVERFLOW",
+        "// overflow",
+    );
+    let script = Script::new(
+        "fn burn(n: int): int {\n var total = 0\n for i in 0..n { if i > total { total += 1 } }\n return total\n}\n\
+         let r = parallel { a: burn(2500000), b: burn(2500000) }\necho r.a",
+    );
+    assert_eq!(script.invoke("run", &[], 3)["code"], "KS_STEP_LIMIT");
+}
+
+fn refused(source: &str, code: &str) {
+    let error = Script::new(source).invoke("check", &[], 3);
+    assert_eq!(error["code"], code, "{source}: {error}");
+}
+
+#[test]
+fn an_entry_that_is_not_proved_independent_is_refused() {
+    for source in [
+        // A var binding, read or written, directly or through a local function.
+        "var n = 1\nlet r = parallel { a: n }",
+        "var n = 1\nlet r = parallel { a: [1]->map(fn(x) { n += x; return x }) }",
+        "var n = 1\nlet add = fn(x: int) => x + n\nlet r = parallel { a: add(1) }",
+        "var n = 1\nlet r = parallel { a: fn() => n }",
+        // Output, followed through calls, including one declared later.
+        "fn say(): int { echo 1; return 1 }\nfn mid(): int => say()\nlet r = parallel { a: mid() }",
+        "fn a(): int => b()\nlet r = parallel { x: a() }\nfn b(): int { echo 2; return 1 }",
+        "fn say(n: int): int { echo n; return n }\nlet r = parallel { a: [1]->map(say) }",
+        // A target known only when the program runs.
+        "fn one(): int => 1\nfn run(f: fn(): int): int => f()\nlet r = parallel { a: run(one) }",
+        "fn one(): int => 1\nlet all = [one]\nlet r = parallel { a: all[0]() }",
+    ] {
+        refused(source, "KS_PARALLEL");
+    }
+}
+
+#[test]
+fn a_block_needs_unique_named_entries_that_cannot_see_each_other() {
+    refused("let r = parallel { a: 1, a: 2 }", "KS_DUPLICATE");
+    refused("let r = parallel { }", "KS_SYNTAX");
+    refused("let r = parallel { 1 }", "KS_SYNTAX");
+    refused("let r = parallel { a: 1, b: a }", "KS_NAME");
+    refused("let r = parallel { a: 1 }\necho r.b", "KS_FIELD");
+    refused(
+        "fn f(n: int?): int { let r = parallel { a: n ?? return 1 }\n return r.a }",
+        "KS_SYNTAX",
+    );
+}
+
+#[test]
+fn an_import_named_parallel_keeps_its_library_block() {
+    let script = Script::new("import './lib.kscript' as parallel\necho parallel { a: 2 }");
+    fs::write(
+        script.0.join("lib.kscript"),
+        "export fn block(a: int): int => a + 1\n",
+    )
+    .unwrap();
+    assert_eq!(script.invoke("run", &[], 0)["output"], "3");
+}
+
+// The result's type is made by the compiler, so every path that looks a type
+// up must cope with one that has no declaration.
+#[test]
+fn a_result_takes_methods_like_a_map() {
+    succeeds(
+        r#"
+let r = parallel { a: 1, b: parallel { c: "x" } }
+fn inside(n: int): string {
+    let q = parallel { a: n }
+    return q->toJson()
+}
+let make = fn() => parallel { a: 1 }
+let all = [1, 2]->map(fn(v) => parallel { v: v })
+let listed = [r, r]
+let plain: map = r
+echo r->toJson()
+echo r->has("a")
+echo r->keys()
+echo r->set("z", 1)->keys()
+echo r->merge({ q: 1 })->keys()
+echo r.b->toJson()
+echo inside(3)
+echo make()->keys()
+echo all->count(fn(i) => i.v > 1)
+echo listed[0].a + plain->keys()->count(fn(k) => true)
+"#,
+        "{\"a\":1,\"b\":{\"c\":\"x\"}}\ntrue\n[a, b]\n[a, b, z]\n[a, b, q]\n\
+         {\"c\":\"x\"}\n{\"a\":3}\n[a]\n1\n3",
+    );
+    refused("let r = parallel { a: 1 }\nr->nope()", "KS_METHOD");
+}
+
+// Each level names the one before twice. Spelled in full, the type name of
+// the last would not fit in memory.
+#[test]
+fn a_deeply_shared_result_type_stays_small() {
+    let mut source = String::from("let r0 = parallel { a: 1, b: 2 }\n");
+    for i in 1..200 {
+        let _ = std::fmt::Write::write_fmt(
+            &mut source,
+            format_args!("let r{i} = parallel {{ a: r{0}, b: r{0} }}\n", i - 1),
+        );
+    }
+    source.push_str("let x: int = r199\n");
+    let error = Script::new(&source).invoke("check", &[], 3);
+    assert_eq!(error["code"], "KS_TYPE");
+    assert!(error["message"].as_str().unwrap().len() < 400, "{error}");
 }

@@ -126,6 +126,22 @@ echo 'abc'->indexOf('x', not last)";
         assert_eq!(project.compare(expected, 0), result);
     }
 
+    #[test]
+    fn parallel_entries_take_a_line_each() {
+        let project = Project::new();
+        let source = "let s=parallel{ // first\na:one(),b : parallel {c: 2}.c}";
+        let expected = "let s = parallel {
+    // first
+    a: one(),
+    b: parallel {
+        c: 2
+    }.c
+}";
+        let result = project.compare(source, 0);
+        assert_eq!(result["result"]["formatted"], expected);
+        assert_eq!(project.compare(expected, 0), result);
+    }
+
     // The parser rejects retired spellings. The formatter accepts them so it
     // can produce the canonical form, which then checks.
     #[test]

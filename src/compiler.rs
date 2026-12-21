@@ -24,6 +24,7 @@ mod iteration;
 mod literals;
 mod markup;
 mod nullability;
+mod parallel;
 mod queries;
 mod scoped;
 use exceptions::Exit;
@@ -350,6 +351,9 @@ struct Context<'a> {
     program: Program,
     deferred: Vec<DeferredBody>,
     closures: Vec<closures::Compiled>,
+    parallel: Vec<parallel::Entry>,
+    /// The rule of each `parallel` result, by field names and kinds.
+    record_ids: HashMap<BTreeMap<String, String>, usize>,
     strings: HashMap<std::rc::Rc<str>, usize>,
     /// The rule of each written `fn(..)` type, by module and spelling.
     signatures: HashMap<(usize, String), usize>,
@@ -675,6 +679,8 @@ impl<'a> Context<'a> {
             constructing: true,
             deferred: vec![],
             closures: vec![],
+            parallel: vec![],
+            record_ids: HashMap::new(),
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -2066,11 +2072,13 @@ fn compile_with_root(
     for (module, fid) in trait_methods(&cx) {
         let (m, f) = cx.functions[fid - 1];
         let (deferred, closures) = (cx.deferred.len(), cx.closures.len());
+        let parallel = cx.parallel.len();
         let failed = Compiler::blank(&mut cx, module, Some(f))
             .build_function(f)
             .is_err_and(|e| e["code"] == "KS_FIELD");
         cx.deferred.truncate(deferred);
         cx.closures.truncate(closures);
+        cx.parallel.truncate(parallel);
         if failed && m == module {
             cx.self_only.push(fid);
         }
@@ -2116,6 +2124,7 @@ fn compile_with_root(
         own.push(modules[m].is_local());
         c.cx.program.bodies.push(c.body);
     }
+    cx.check_parallel()?;
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources)?;
     // Instances may be interned while function bodies compile.
@@ -2604,7 +2613,10 @@ impl Compiler<'_, '_> {
                         variants: vec![],
                         fields: BTreeMap::from([("#item".into(), element)]),
                         optional: Default::default(),
-                        name: format!("{}[]", self.cx.declarations[item].name),
+                        name: match self.cx.declarations[item].name.as_str() {
+                            "" => format!("{}[]", rules[item].name),
+                            name => format!("{name}[]"),
+                        },
                         hidden: false,
                     });
                     rules.len() - 1
@@ -3823,7 +3835,10 @@ impl Compiler<'_, '_> {
             && types.values.len() < 8192
         {
             let name = match rule_id(&t) {
-                Some(id) => self.cx.declarations[id].name.as_str(),
+                Some(id) => match self.cx.declarations[id].name.as_str() {
+                    "" => self.cx.program.rules[id].name.as_str(),
+                    name => name,
+                },
                 None => t.as_str(),
             };
             if name.len() <= 256 {
@@ -4097,6 +4112,7 @@ impl Compiler<'_, '_> {
                     "string"
                 }
             }
+            E::Parallel(entries) => return self.parallel(entries),
             E::Map(items, spans) => {
                 // `#tag` is the compiler's own key for a tagged enum variant,
                 // so source cannot forge one. Other `#` keys are ordinary.
@@ -4404,7 +4420,9 @@ impl Compiler<'_, '_> {
                     let id = *self.cx.names[owner].get(name.as_str())?;
                     Some((alias.as_str(), owner, self.cx.functions[id - 1].1))
                 });
-                let rule = rule_id(&t).map(|id| self.cx.declarations[id]);
+                let rule = rule_id(&t)
+                    .map(|id| self.cx.declarations[id])
+                    .filter(|decl| !decl.name.is_empty());
                 match extensions(self.cx.modules, &base, rule, candidates).get(name.as_str()) {
                     Some(Extension::Conflict(first, second)) => {
                         // A list-only import has no alias to show.
