@@ -195,23 +195,34 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// One file marks a private field. A composing struct, or another struct
-    /// it composes, that marks it again would let its own file set or read it.
-    /// One that declares it again, unmarked, could give it a default.
+    /// Only the file that marks a private field declares it. Any other part of
+    /// a composed struct, marked or not, could set it, read it, give it a
+    /// default or clear the one it has.
     pub(super) fn check_marks(&self, id: usize, traits: &[usize], at: Span) -> Result<()> {
-        let (own, module) = (self.declarations[id], self.owner_of(id));
+        let parts = || std::iter::once(&id).chain(traits);
         let mut files: HashMap<&str, usize> = HashMap::new();
-        for &part in std::iter::once(&id).chain(traits) {
-            let decl = self.declarations[part];
-            if decl.private.is_empty() {
-                continue;
+        for &part in parts() {
+            for (field, _) in &self.declarations[part].private {
+                files.entry(field).or_insert_with(|| self.owner_of(part));
             }
+        }
+        if files.is_empty() {
+            return Ok(());
+        }
+        for &part in parts() {
             let file = self.owner_of(part);
-            for (field, _) in &decl.private {
-                if *files.entry(field).or_insert(file) != file
-                    || file != module && own.members.iter().any(|(name, _)| name == field)
+            for (field, _) in &self.declarations[part].members {
+                if files
+                    .get(field.as_str())
+                    .is_some_and(|&marked| marked != file)
                 {
-                    return Err(private_error(self.field_at(module, own, field, at)));
+                    let own = self.declarations[id];
+                    return Err(private_error(self.field_at(
+                        self.owner_of(id),
+                        own,
+                        field,
+                        at,
+                    )));
                 }
             }
         }

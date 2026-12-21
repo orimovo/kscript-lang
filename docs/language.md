@@ -257,7 +257,7 @@ This prints `5`.
 | Other types | A `private` value can sit in an `any` field. Any other rule applied to it is `KS_PRIVATE` without looking at it |
 | Generics | A `private` field cannot have a type parameter type (`KS_TYPE`). `private set T` can |
 | Storage | JSON drops `private` values, so stored or queued data cannot be decoded back with them |
-| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Declaring one again in another file is `KS_PRIVATE`. A composed struct is not accepted where `A` is expected if `A` has private fields |
+| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields |
 | Equality | A checked struct with private fields does not equal a plain map with the same entries |
 | `describe` | Omits `private` fields and lists `private set` under `access` |
 

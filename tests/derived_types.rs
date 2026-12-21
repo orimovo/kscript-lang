@@ -405,6 +405,54 @@ const MEMBERS: &str = "struct Member { id: int }\n\
     struct Usa with [Member] {\n  country: \"US\"\n  zip: string\n}\n";
 
 #[test]
+fn a_sibling_struct_cannot_clear_a_private_default() {
+    let models = "export struct Lock {\n  locked?: private set bool = true\n  \
+        pin?: private string = \"1\"\n  \
+        fn guard(): string => (this.locked ?? false) ? \"refused\" : \"open\"\n}\n\
+        ";
+    let program = |body: &str| {
+        let project = Project::new(&format!(
+            "import './lock.kscript' as m\nimport './third.kscript' as t\n{body}\necho C()->guard()"
+        ));
+        fs::write(project.0.join("lock.kscript"), models).unwrap();
+        fs::write(
+            project.0.join("third.kscript"),
+            "export struct B { locked?: bool }",
+        )
+        .unwrap();
+        project
+    };
+    for (part, name) in [
+        ("struct B { locked?: bool }", "B"),
+        ("interface B { locked?: bool }", "B"),
+        ("struct B { locked: bool = false }", "B"),
+        ("struct B { pin?: hidden string }", "B"),
+        ("struct U { l?: bool }\nstruct B { locked? from U.l }", "B"),
+        ("struct B { locked? from m.Lock }", "B"),
+        ("struct A { locked?: bool }\nstruct B with [A] {}", "B"),
+        ("", "t.B"),
+    ] {
+        for with in [format!("m.Lock, {name}"), format!("{name}, m.Lock")] {
+            for body in [
+                format!("{part}\nstruct C with [{with}] {{}}"),
+                format!("{part}\nstruct C with [{with}] {{\n  struct V {{ note: string }}\n}}"),
+            ] {
+                let found = program(&body).invoke("check", &[], 3);
+                assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
+            }
+        }
+    }
+    // The marking file's struct cannot pull one in from elsewhere either, and
+    // composing without a clash keeps the default.
+    let own = "import './third.kscript' as t\nstruct L { locked?: private set bool = true }\n\
+        struct C with [L, t.B] {}";
+    let project = program("");
+    fs::write(project.0.join("main.kscript"), own).unwrap();
+    assert_eq!(project.invoke("check", &[], 3)["code"], "KS_PRIVATE");
+    program("struct B { note?: string }\nstruct C with [m.Lock, B] {}").parity("refused");
+}
+
+#[test]
 fn a_literal_field_holds_one_value() {
     Project::new(&format!(
         "{MEMBERS}let u = Usa(id: 1, zip: \"9\")\necho u.country\necho u->toJson()\n\
