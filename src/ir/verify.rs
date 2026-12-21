@@ -277,6 +277,9 @@ pub fn effects(functions: &[Function]) -> Vec<u32> {
 }
 
 fn source_map(module: &Module, map: &SourceMap) -> Checked<()> {
+    if map.modules.len() > MAX_FUNCTIONS {
+        return Err(Reject::Limit);
+    }
     if map.functions.len() != module.functions.len() {
         return Err(Reject::SourceMap);
     }
@@ -305,6 +308,10 @@ pub fn module(module: &Module) -> Checked<()> {
         || blocks > MAX_BLOCKS
         || code.map(|b| b.code.len()).sum::<usize>() > MAX_INSTRUCTIONS
         || functions.iter().any(|f| f.slots as usize > MAX_SLOTS)
+        || functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .any(|b| b.stack.len() > MAX_STACK)
     {
         return Err(Reject::Limit);
     }

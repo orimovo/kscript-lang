@@ -2,9 +2,10 @@
 //! ([plan](../plans/plan-runtime.md), section 1). Compiled for tests only: a
 //! `parallel` entry still refuses every host operation.
 //!
-//! A group returns every text or none. The result does not depend on which
-//! read finishes first: a failure stops only the entries after it, so the one
-//! reported is the one reading in order would have met. Every thread has ended
+//! A group returns every text or none. A failure stops only the entries after
+//! it, so whichever read finishes first, the one reported is the one reading in
+//! order would have met. Only a deadline, which depends on time, can differ.
+//! Every thread has ended
 //! and every file is closed before the group returns.
 use crate::system::{open_text, read_string};
 use std::{
@@ -60,8 +61,8 @@ pub struct Failure {
     pub code: &'static str,
     /// The entry that failed. None when the group was refused or cancelled.
     pub entry: Option<usize>,
-    /// Later entries that failed by themselves, in order. Entries that only
-    /// stopped because of this failure are not listed.
+    /// Later entries seen to fail by themselves, in order. Best effort: it
+    /// depends on timing, and never lists one that was only stopped.
     pub others: Vec<(usize, &'static str)>,
 }
 
@@ -113,8 +114,17 @@ fn group<R: Read>(
     }
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(usize::MAX);
+    // Remembered, so a caller that clears its flag early cannot turn a
+    // stopped entry into a missing text.
+    let latched = AtomicBool::new(false);
+    let gave_up = || {
+        if cancelled.load(SeqCst) {
+            latched.store(true, SeqCst);
+        }
+        latched.load(SeqCst)
+    };
     let read = |entry: usize| -> Option<Checked<String>> {
-        let stopped = || cancelled.load(SeqCst) || failed.load(SeqCst) < entry;
+        let stopped = || gave_up() || failed.load(SeqCst) < entry;
         if stopped() {
             return None;
         }
@@ -169,7 +179,7 @@ fn group<R: Read>(
         done
     });
     // The caller gave up, whatever the entries met on the way.
-    if cancelled.load(SeqCst) {
+    if gave_up() {
         return Err(refused(CANCELLED));
     }
     done.sort_unstable_by_key(|(entry, _)| *entry);

@@ -1,5 +1,6 @@
 //! Bytes to a module and back. Little-endian and fixed-width throughout. One
-//! module has one encoding, so equal modules give equal bytes on any machine.
+//! module has one encoding, the same on any machine. Floats keep their sign bit,
+//! so `0.0` and `-0.0` differ here though they compare equal.
 //!
 //! Header: magic, major and minor (u16), host ABI (u32), required features
 //! (u64), section count (u32), SHA-256 of everything but itself. A section is

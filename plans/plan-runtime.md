@@ -38,7 +38,7 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 | --- | --- |
 | Grants | The caller's read grant and the package's permission are both needed. Each name passes the same check as `hostRead`. Helper threads hold no grants |
 | Limits | 16 entries, 1 MiB each, three helpers for the process. A full pool reads in order on the caller. Too many entries open nothing |
-| Failure | Stops only later entries, so the failure reported is the one reading in order would meet. No partial result |
+| Failure | Stops only later entries, so the failure reported is the one reading in order would meet, except a deadline. Later failures are listed best effort. No partial result |
 | Cancellation | Polled before each open and each 8 KiB transfer. Every thread has ended and every file is closed before the group returns. `KS_CANCELLED` takes precedence |
 | Not covered | Interrupting one transfer inside the operating system (slow network disks). Database reads |
 
@@ -69,11 +69,11 @@ Before execution, bound total and decoded sizes, counts, nesting and verifier wo
 | Versions | Another major, an unknown required feature, host ABI, section or operation is refused. An unknown optional section is skipped. Recorded 1.0 bytes must stay the same |
 | Limits | 4 MiB, 4,096 functions, 65,536 blocks, 262,144 instructions, 4,096 locals, 1,024 operands and 8,000,000 verifier steps |
 | Checks | Types, initialisation, control flow, declared effects against those reached through calls, source ranges, SHA-256 (damage only, not origin) |
-| Parity | Same output, failure code, source range and step count as the checked program |
+| Parity | Same output, failure code, source range and step count as the checked program. Loops the VM folds are compared for output only |
 
 Differs from the sketch: tests live in `src/ir/tests.rs`, because the crate has no library to test from outside. A found case: a range that exits backwards passed the first verifier and panicked the VM. It is now refused.
 
-**Left.** Host imports, exceptions, refinements, records and lists, structured groups, cancellation checkpoints, provenance and grant checks, a fuzz target beyond the seeded changes, the VM's loop folding on altered modules, measurements. External loading stays off pending review.
+**Left.** Host imports, exceptions, refinements, records and lists, structured groups, cancellation checkpoints, provenance and grant checks, a committed fuzz target beyond the seeded changes (including loop folding on altered modules), measurements. External loading stays off pending review.
 
 ## 3. Compare the same issue tracker
 

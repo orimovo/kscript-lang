@@ -274,6 +274,30 @@ fn cancelling_stops_every_read_and_closes_it() {
     assert_eq!(group(&pool, 4, open, &NEVER, soon()).unwrap().len(), 4);
 }
 
+/// The flag is cleared while one read has stopped and one still runs.
+#[test]
+fn a_cleared_flag_still_cancels_the_group() {
+    let cancelled = AtomicBool::new(false);
+    let open = |entry: usize| {
+        let cancelled = &cancelled;
+        Ok(Steps(
+            move |step| {
+                if entry == 0 && step == 1 {
+                    // Inside one transfer, the other entry sees the flag.
+                    cancelled.store(true, SeqCst);
+                    std::thread::sleep(Duration::from_millis(50));
+                    cancelled.store(false, SeqCst);
+                    return Ok(0);
+                }
+                Err(io::ErrorKind::Interrupted.into())
+            },
+            0,
+        ))
+    };
+    let failure = group(&Pool::default(), 2, open, &cancelled, soon()).unwrap_err();
+    assert_eq!((failure.entry, failure.code), (None, CANCELLED));
+}
+
 #[test]
 fn the_callers_deadline_ends_an_endless_read() {
     let pool = Pool::default();

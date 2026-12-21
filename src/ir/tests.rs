@@ -85,6 +85,23 @@ echo not (total > 3 and s == "xy") or 1.5 <= 2
 while total > 90 { total -= 1 }
 echo total
 "#;
+/// Long enough for the VM to fold its loops, which a step budget turns off.
+const LOOPS: &str = r#"
+var sum = 0
+for i in 0..5000 { sum = sum + i * 3 }
+echo sum
+var x = 1
+for i in 0..5000 { x = (x * 7 + 3) % 11 }
+echo x
+var n = 0
+for i in 0..300 {
+    for j in 0..300 { n = n + 1 }
+}
+echo n
+var last = ""
+for i in 0..=500 { last = "item {i}" }
+echo last
+"#;
 const FAULTS: &[(&str, &str)] = &[
     (
         "var n = 9223372036854775807\necho 1\nn = n + 1\necho n",
@@ -106,7 +123,10 @@ const FAULTS: &[(&str, &str)] = &[
 
 #[test]
 fn encoded_programs_run_as_the_checked_program_does() {
-    for source in [FIB, MIXED].into_iter().chain(FAULTS.iter().map(|f| f.0)) {
+    for source in [FIB, MIXED, LOOPS]
+        .into_iter()
+        .chain(FAULTS.iter().map(|f| f.0))
+    {
         let compiled = compiled(source);
         let module = module(source);
         let bytes = write(&module).unwrap();
@@ -302,6 +322,15 @@ fn forged_counts_are_refused_before_allocation() {
     );
     assert_eq!(
         refused(&|m| m.functions[0].blocks[0].code = vec![Inst::Null; MAX_STACK + 2]),
+        Reject::Limit
+    );
+    // What the reader would refuse, the writer does not write.
+    assert_eq!(
+        refused(&|m| m.functions[1].blocks[1].stack = vec![Ty::INT; MAX_STACK + 1]),
+        Reject::Limit
+    );
+    assert_eq!(
+        refused(&|m| m.map.as_mut().unwrap().modules = vec![500; MAX_FUNCTIONS + 1]),
         Reject::Limit
     );
     // Small in the file, long to check.
