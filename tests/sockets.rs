@@ -262,7 +262,23 @@ fn scenario(address: SocketAddr) {
     small.write_all(&frame(true, 1, &vec![b'x'; 1001])).unwrap();
     assert_eq!(close_code(&mut small), 1009);
 
-    // Rules for frames: no binary, UTF-8 text only, masked client frames.
+    // A route that asked for binary gets 32 KiB of every byte value back
+    // unchanged, whole or in fragments, and still takes text.
+    let body: Vec<u8> = (0..32 * 1024).map(|i| (i % 256) as u8).collect();
+    let mut raw = open(address, "/binary", "").unwrap();
+    raw.write_all(&frame(true, 2, &body)).unwrap();
+    assert!(read_frame(&mut raw).expect("a frame") == (2, body.clone()));
+    raw.write_all(&frame(false, 2, &body[..1000])).unwrap();
+    raw.write_all(&frame(true, 0, &body[1000..])).unwrap();
+    assert!(read_frame(&mut raw).expect("a frame") == (2, body.clone()));
+    raw.write_all(&frame(true, 1, b"hello")).unwrap();
+    assert_eq!(text(&mut raw), "echo:5");
+    raw.write_all(&frame(true, 2, &vec![0; 32 * 1024 + 1]))
+        .unwrap();
+    assert_eq!(close_code(&mut raw), 1009);
+
+    // Rules for frames: no binary unless the route asked, UTF-8 text only,
+    // masked client frames.
     for (bytes, expected) in [
         (frame(true, 2, b"x"), 1003),
         (frame(true, 1, &[0xff, 0xfe]), 1007),

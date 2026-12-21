@@ -246,7 +246,12 @@ struct Table {
 
 enum Event {
     Message(String),
-    Close { code: u16, peer: bool },
+    /// Only a socket upgraded with `binary` queues these.
+    Binary(Vec<u8>),
+    Close {
+        code: u16,
+        peer: bool,
+    },
     Timer(String),
 }
 
@@ -269,6 +274,10 @@ struct Sock {
     input: Vec<u8>,
     fragments: Vec<u8>,
     fragmenting: bool,
+    // The app asked for binary messages at upgrade.
+    binary: bool,
+    // The message being assembled started as a binary frame.
+    binary_message: bool,
     out: VecDeque<u8>,
     progress: Time,
     started: Option<Time>,
@@ -691,14 +700,13 @@ impl Table {
         let value = match event {
             Event::Message(data) => {
                 sock.queued -= data.len();
-                let size = data.len();
-                let value = map([
-                    ("kind", Val::Str("message".into())),
-                    ("socket", handle),
-                    ("data", Val::Str(data.into())),
-                ]);
-                self.queued = self.queued.saturating_sub(size);
-                value
+                self.queued = self.queued.saturating_sub(data.len());
+                message("data", handle, Val::Str(data.into()))
+            }
+            Event::Binary(data) => {
+                sock.queued -= data.len();
+                self.queued = self.queued.saturating_sub(data.len());
+                message("bytes", handle, Val::Bytes(data.into()))
             }
             Event::Close { code, peer } => map([
                 ("kind", Val::Str("close".into())),
@@ -958,12 +966,12 @@ impl Table {
                 }
             }
             _ if closing => {}
-            2 => {
+            2 if !sock.binary => {
                 sock.input.clear();
                 sock.peer_closed = true;
                 self.begin_close(id, UNSUPPORTED, false);
             }
-            1 | 0 => {
+            0..=2 => {
                 if (opcode == 0) != sock.fragmenting
                     || sock.fragments.len() + payload.len() > sock.max
                 {
@@ -977,12 +985,21 @@ impl Table {
                     self.begin_close(id, code, false);
                     return;
                 }
+                if opcode != 0 {
+                    sock.binary_message = opcode == 2;
+                }
                 sock.fragments.extend_from_slice(&payload);
                 sock.fragmenting = !fin;
                 if !fin {
                     return;
                 }
                 let bytes = std::mem::take(&mut sock.fragments);
+                if sock.binary_message {
+                    sock.queued += bytes.len();
+                    self.queued += bytes.len();
+                    sock.pending.push_back(Event::Binary(bytes));
+                    return;
+                }
                 match String::from_utf8(bytes) {
                     Ok(text) => {
                         sock.queued += text.len();
@@ -1205,6 +1222,15 @@ fn map(pairs: impl IntoIterator<Item = (&'static str, Val)>) -> Val {
     ))
 }
 
+/// A `message` event carries text in `data` or, on a binary socket, `bytes`.
+fn message(field: &'static str, socket: Val, payload: Val) -> Val {
+    map([
+        ("kind", Val::Str("message".into())),
+        ("socket", socket),
+        (field, payload),
+    ])
+}
+
 fn text<'a>(options: &'a BTreeMap<String, Val>, name: &str) -> Checked<Option<&'a str>> {
     match options.get(name) {
         None | Some(Val::Null) => Ok(None),
@@ -1342,9 +1368,12 @@ impl Sockets {
         sock.input.clear();
         sock.peer_closed = true;
         for event in sock.pending.drain(..) {
-            if let Event::Message(text) = event {
-                table.queued = table.queued.saturating_sub(text.len());
-            }
+            let size = match event {
+                Event::Message(text) => text.len(),
+                Event::Binary(bytes) => bytes.len(),
+                Event::Close { .. } | Event::Timer(_) => 0,
+            };
+            table.queued = table.queued.saturating_sub(size);
         }
         sock.queued = 0;
         table.begin_close(id, 1011, false);
@@ -1407,6 +1436,12 @@ impl Sockets {
             return Err(ARGUMENT);
         }
         let origins = strings(options, "origins", 64)?;
+        // Binary messages are refused (1003) unless the app asks for them.
+        let binary = match options.get("binary") {
+            None | Some(Val::Null) => false,
+            Some(Val::Bool(on)) => *on,
+            Some(_) => return Err("KS_TYPE"),
+        };
         // An app may shorten the host's idle limit for its sockets, never
         // lengthen it.
         let wanted = match number(options, "idle")? {
@@ -1467,6 +1502,8 @@ impl Sockets {
             input: remainder,
             fragments: Vec::new(),
             fragmenting: false,
+            binary,
+            binary_message: false,
             out: VecDeque::new(),
             progress: table.now,
             started: None,
@@ -1546,13 +1583,23 @@ impl Sockets {
         }
         match op {
             "send" => {
-                let Some(Val::Str(data)) = options.get("text") else {
-                    return Err("KS_TYPE");
+                // Exactly one of `text` and `bytes`. Bytes go only to a
+                // socket that asked for binary messages.
+                let (opcode, data) = match (options.get("text"), options.get("bytes")) {
+                    (Some(Val::Str(text)), None) => (1, text.as_bytes()),
+                    (None, Some(Val::Bytes(bytes))) => {
+                        if !table.sockets[&id].binary {
+                            return Err(ARGUMENT);
+                        }
+                        (2, &bytes[..])
+                    }
+                    (Some(_), Some(_)) => return Err(ARGUMENT),
+                    _ => return Err("KS_TYPE"),
                 };
                 if data.len() > MAX_MESSAGE {
                     return Err(LIMIT);
                 }
-                let bytes = frame(1, data.as_bytes());
+                let bytes = frame(opcode, data);
                 let used = table.out_total;
                 let now = table.now;
                 let sock = table.sockets.get_mut(&id).unwrap();
