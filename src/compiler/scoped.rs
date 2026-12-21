@@ -2334,6 +2334,15 @@ impl Compiler<'_, '_> {
                     "A segment type is a text type or a model",
                 ));
             }
+            // A provided value comes from `provide(request)`, so the path
+            // text would never be checked against the type.
+            if self.provided(&ty) {
+                return Err(err(
+                    "KS_ROUTE_PARAM",
+                    at,
+                    "A segment cannot have a type that a provider supplies",
+                ));
+            }
             if c.typed.iter().any(|t| t.name == segment.name) {
                 return Err(err(
                     "KS_ROUTE_PARAM",

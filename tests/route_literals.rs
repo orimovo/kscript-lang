@@ -325,3 +325,36 @@ fn a_slash_elsewhere_still_divides_or_comments() {
     let (code, _) = p.rejected("let a = 1\nlet b = 2\nlet c = 3\necho a<b>c\n");
     assert_eq!(code, "KS_SYNTAX");
 }
+
+#[test]
+fn a_provided_type_cannot_type_a_segment() {
+    let p = Project::new();
+    p.put(
+        "keys.kscript",
+        "import './routes.kscript' as routes\nexport type Key with [string] { min: 3 }\nexport fn provide(request: routes.Request): Key? => request.token\n",
+    );
+    let app = |path: &str, handler: &str| {
+        format!(
+            "{HEAD}import './keys.kscript' as keys\n{handler}\nfn serve(): string => routes(\"/k/:key\", {{key: \"x\"}}) {{\n    get({path}, show)\n}}\necho serve()\n"
+        )
+    };
+    for handler in [
+        "fn show(key: keys.Key): string => key",
+        "fn show(): string => \"read by nobody\"",
+    ] {
+        let source = app("/k/:key<keys.Key>", handler);
+        assert_eq!(
+            p.rejected(&source),
+            ("KS_ROUTE_PARAM".into(), ":key<keys.Key>".into())
+        );
+        for args in [
+            &["run", "main.kscript"][..],
+            &["build", "main.kscript", "--out", "app"],
+        ] {
+            assert_eq!(p.invoke(args, 3)["code"], "KS_ROUTE_PARAM");
+        }
+    }
+    // A string path keeps its meaning: the provider supplies the value.
+    let source = app("\"/k/:key\"", "fn show(key: keys.Key): string => key");
+    assert_eq!(p.both_backends(&source), "ann");
+}

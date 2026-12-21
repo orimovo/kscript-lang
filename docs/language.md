@@ -787,6 +787,7 @@ routes {
 | Division and comments | A literal starts only with `/` straight after `(` or `,`. `a / b`, `a < b`, `//` and `/*` are unchanged, and `a<b>c` stays `KS_SYNTAX` |
 | Segment | Fixed text, `:name<Type>` or `:name*<Type>` (rest of the path). A missing type or repeated name is `KS_ROUTE_PARAM` |
 | Types | `int`, `float`, `bool`, `string`, a text type, a rule on one, or a model |
+| Provided types | A type with `provide(request)` is `KS_ROUTE_PARAM`: its value would come from the provider, not the path |
 | Parameters | A handler or guard parameter with the segment's name must have its type (`KS_ROUTE_PARAM` at the literal) |
 | Bad input | Rejected before the handler, never echoed, including a segment no parameter reads. A model segment needs a parameter |
 | `[a, b, handler]` | The same as `->use(a)->use(b)`, ahead of the child's own modifiers. A refusal is 403. No block body, no empty list (`KS_SIGNATURE`) |
