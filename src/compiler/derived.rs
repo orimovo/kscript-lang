@@ -197,7 +197,9 @@ impl Context<'_> {
 
     /// One file marks a private field. A composing struct, or another struct
     /// it composes, that marks it again would let its own file set or read it.
+    /// One that declares it again, unmarked, could give it a default.
     pub(super) fn check_marks(&self, id: usize, traits: &[usize], at: Span) -> Result<()> {
+        let (own, module) = (self.declarations[id], self.owner_of(id));
         let mut files: HashMap<&str, usize> = HashMap::new();
         for &part in std::iter::once(&id).chain(traits) {
             let decl = self.declarations[part];
@@ -206,14 +208,10 @@ impl Context<'_> {
             }
             let file = self.owner_of(part);
             for (field, _) in &decl.private {
-                if *files.entry(field).or_insert(file) != file {
-                    let own = self.declarations[id];
-                    return Err(private_error(self.field_at(
-                        self.owner_of(id),
-                        own,
-                        field,
-                        at,
-                    )));
+                if *files.entry(field).or_insert(file) != file
+                    || file != module && own.members.iter().any(|(name, _)| name == field)
+                {
+                    return Err(private_error(self.field_at(module, own, field, at)));
                 }
             }
         }

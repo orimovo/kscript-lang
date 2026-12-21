@@ -287,6 +287,9 @@ fn a_composing_struct_cannot_take_over_a_private_field() {
         "struct C with [m.Account] { balance from m.Account }",
         "struct C with [m.Account] { balance: private set int }",
         "struct C with [m.Account] { secret?: private string }",
+        "struct C with [m.Account] { balance: int = 9 }",
+        "struct C with [m.Account] { secret?: hidden string = \"x\" }",
+        "struct U { b: int }\nstruct C with [m.Account] { balance from U.b = 9 }",
         "struct B { balance from m.Account }\nstruct C with [B, m.Account] {}",
         "struct B { balance: private set int }\nstruct C with [m.Account, B] {}",
     ] {
