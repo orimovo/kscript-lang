@@ -69,7 +69,8 @@ impl Compiler<'_, '_> {
             if i > 0 {
                 found.push(self.emit(Op::KeepTrue(0)));
             }
-            let word = self.key(part);
+            // `alias.Name` is the error's own name at run time.
+            let word = self.key(part.rsplit('.').next().unwrap_or(part));
             self.emit(Op::LocalField(slot, field, false));
             self.emit(Op::String(word));
             self.emit(Op::Binary(equal));
@@ -78,6 +79,70 @@ impl Compiler<'_, '_> {
             self.patch(jump)
         }
         self.emit(Op::BranchFalse(0))
+    }
+    /// The type a declared `error` gives a handler's binding, when the clause
+    /// names exactly one.
+    fn declared_error(&self, kind: &str) -> Option<String> {
+        if kind.contains('|') {
+            return None;
+        }
+        crate::compiler::declaration(self.cx.modules, self.module, kind)
+            .filter(|decl| decl.error)
+            .map(|_| self.cx.resolve(self.module, kind))
+    }
+    /// Check a caught failure against its declared payload, then give the
+    /// binding that type. A failure that only claims the name stays fatal.
+    fn typed_failure(&mut self, slot: usize, name: &str, kind: Option<&str>) -> Result<()> {
+        let Some(ty) = kind.and_then(|k| self.declared_error(k)) else {
+            return Ok(());
+        };
+        self.emit(Op::Load(slot));
+        self.cast("any", &ty, None)?;
+        self.emit(Op::Store(slot));
+        if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name)) {
+            binding.kind = ty;
+        }
+        Ok(())
+    }
+    /// A `throw` of a declared error checks its payload like a typed value.
+    pub(super) fn throw_declared(&mut self, value: &Expr) -> Result<bool> {
+        let E::Map(fields, _) = &value.kind else {
+            return Ok(false);
+        };
+        let Some((
+            _,
+            Expr {
+                kind: E::Str(name), ..
+            },
+        )) = fields.iter().find(|(key, _)| key == "type")
+        else {
+            return Ok(false);
+        };
+        let Some(ty) = self.declared_error(name) else {
+            return Ok(false);
+        };
+        // A payload names only declared fields, so a misspelling is not
+        // dropped silently when the value is checked.
+        if let Some(decl) = crate::compiler::declaration(self.cx.modules, self.module, name) {
+            for (key, field) in fields {
+                if !decl.members.iter().any(|(declared, _)| declared == key) {
+                    return Err(err("KS_FIELD", span(field), "Unknown error field"));
+                }
+            }
+        }
+        let mut checked = value.clone();
+        if let E::Map(fields, _) = &mut checked.kind {
+            for (key, field) in fields.iter_mut() {
+                if key == "type"
+                    && let E::Str(text) = &mut field.kind
+                {
+                    *text = text.rsplit('.').next().unwrap_or(text).to_owned();
+                }
+            }
+        }
+        let actual = self.expr_for(&checked, &ty)?;
+        self.cast(&actual, &ty, Some(&checked))?;
+        Ok(true)
     }
     pub(super) fn return_value(&mut self, v: Option<&Expr>) -> Result<()> {
         if self.handler.is_some() {
@@ -165,6 +230,7 @@ impl Compiler<'_, '_> {
         let slot = self.declare("err", "map".into(), false)?;
         self.emit(Op::Store(slot));
         let skip = kind.map(|k| self.filter_error(slot, k));
+        self.typed_failure(slot, "err", kind)?;
         self.caught.push(slot);
         let other = match &fallback.kind {
             E::Unary(op, value) if op == "return" && statement => {
@@ -240,6 +306,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(payload));
             self.emit(Op::Store(slot));
             let skip = catch.kind.as_ref().map(|k| self.filter_error(slot, k));
+            self.typed_failure(slot, &catch.name, catch.kind.as_deref())?;
             self.caught.push(payload);
             let filter = if let Some(test) = &catch.filter {
                 self.condition(test)?;

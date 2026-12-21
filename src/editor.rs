@@ -337,7 +337,15 @@ fn site_at<'a>(
             S::Try(_, _, cleanup) if contains(cleanup) => cleanup,
             S::Try(_, catches, _) => {
                 let catch = catches.iter().find(|c| contains(&c.body))?;
-                bindings.insert(&catch.name, Binding::Typed("#exception", false));
+                // A declared `error` gives the binding its payload fields.
+                let declared = catch.kind.as_deref().filter(|kind| {
+                    !kind.contains('|')
+                        && declaration(decls, graph, 0, kind).is_some_and(|d| d.error)
+                });
+                bindings.insert(
+                    &catch.name,
+                    Binding::Typed(declared.unwrap_or("#exception"), false),
+                );
                 &catch.body
             }
             S::Lambda(_, f) if contains(&f.body) => {

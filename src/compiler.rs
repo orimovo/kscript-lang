@@ -444,6 +444,7 @@ static SIGNATURE: Refinement = Refinement {
     pattern: None,
     choices: Vec::new(),
     spans: Vec::new(),
+    error: false,
     hidden: false,
     requires: Vec::new(),
     params: Vec::new(),
@@ -1696,7 +1697,7 @@ fn compile_with_root(
                     }
                 }
                 "interface" => {
-                    descriptor["kind"] = json!("interface");
+                    descriptor["kind"] = json!(if decl.error { "error" } else { "interface" });
                     descriptor["fields"] = json!(
                         decl.members
                             .iter()
@@ -2365,7 +2366,10 @@ impl Compiler<'_, '_> {
         if !known(expected) {
             return Err(err("KS_TYPE", where_, &unknown_type(expected)));
         }
-        if expected == "any" || actual == expected || Some(actual) == expected.strip_suffix('?') {
+        if matches!(expected, "any" | "any?")
+            || actual == expected
+            || Some(actual) == expected.strip_suffix('?')
+        {
             return Ok(());
         }
         let base = expected.trim_end_matches('?');
@@ -3574,7 +3578,9 @@ impl Compiler<'_, '_> {
             }
             E::Throw(value) => {
                 if let Some(value) = value {
-                    self.expr(value)?;
+                    if !self.throw_declared(value)? {
+                        self.expr(value)?;
+                    }
                 } else {
                     let slot = *self
                         .caught

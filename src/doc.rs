@@ -783,7 +783,10 @@ pub(crate) fn warnings(graph: &[Module]) -> Vec<Value> {
                 && let E::Map(fields, _) = &value.kind
                 && let Some((_, kind)) = fields.iter().find(|(key, _)| key == "type")
                 && let E::Str(kind) = &kind.kind
-                && !a.args.iter().any(|d| d.1 == *kind)
+                && !a
+                    .args
+                    .iter()
+                    .any(|d| d.1 == kind.rsplit('.').next().unwrap_or(kind))
             {
                 found.push(warning(
                     "KS_THROWS",

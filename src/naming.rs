@@ -138,7 +138,7 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
                 && let Some((_, kind)) = fields.iter().find(|(key, _)| key == "type")
                 && let E::Str(kind) = &kind.kind
             {
-                errors.insert(kind.clone());
+                errors.insert(kind.rsplit('.').next().unwrap_or(kind).to_owned());
             }
         });
     }

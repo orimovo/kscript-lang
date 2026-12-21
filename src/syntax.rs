@@ -112,6 +112,8 @@ pub struct Refinement {
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
+    /// `error Name { … }`: a failure type whose payload a `catch` can read.
+    pub error: bool,
     /// `hidden: true`: every value of this type is covered.
     pub hidden: bool,
 }
@@ -1760,6 +1762,7 @@ impl<'a> Parser<'a> {
                 requires: requires.clone(),
                 params: type_params.clone(),
                 contract: contract.clone(),
+                error: false,
                 pattern: None,
                 choices: vec![],
                 hidden: false,
@@ -1914,14 +1917,23 @@ impl<'a> Parser<'a> {
             let mut name = "err".to_owned();
             if self.peek().word() && self.text() != "when" {
                 let mut word = self.name()?;
+                // `alias.Name` selects an error another module declared.
+                if self.take(".") {
+                    word.push('.');
+                    word.push_str(&self.type_name()?);
+                }
                 while self.take("|") {
                     word.push('|');
                     word.push_str(&self.name()?);
+                    if self.take(".") {
+                        word.push('.');
+                        word.push_str(&self.type_name()?);
+                    }
                 }
                 if self.take("as") {
                     kind = Some(word);
                     name = self.name()?;
-                } else if word.starts_with(char::is_uppercase) {
+                } else if word.starts_with(char::is_uppercase) || word.contains('.') {
                     kind = Some(word);
                 } else {
                     name = word;
@@ -1956,6 +1968,44 @@ impl<'a> Parser<'a> {
         };
         Ok(S::Try(body, catches, cleanup))
     }
+    // `alias.Name "message"` or `alias.Name(...)` after `throw`.
+    fn qualified_throw(&self) -> bool {
+        self.peek().word()
+            && self.ahead(1) == "."
+            && self.ahead(2).starts_with(char::is_uppercase)
+            && (self.ahead(3) == "(" || self.ahead(3).starts_with(['"', '\'']))
+    }
+    // `{ name: value, ... }` after `throw` or after a thrown message.
+    fn error_fields(&mut self) -> Result<Vec<(String, Expr)>> {
+        let mut fields = vec![];
+        let open = self.at;
+        self.bump();
+        let mut keys = vec![];
+        let mut lines = false;
+        while self.text() != "}" {
+            keys.push(self.at);
+            let key = self.name()?;
+            self.need(":")?;
+            fields.push((key, self.expr(0)?));
+            if self.take(",") {
+                continue;
+            }
+            if !self.peek().newline {
+                break;
+            }
+            lines |= self.text() != "}";
+        }
+        if lines {
+            // Fields separated only by newlines keep one line each.
+            self.tokens[open].block = true;
+            self.tokens[self.at].block = true;
+            for key in keys {
+                self.tokens[key].statement = true;
+            }
+        }
+        self.need("}")?;
+        Ok(fields)
+    }
     fn thrown(&mut self) -> Result<E> {
         let start = self.bump().start;
         self.error_value(start)
@@ -1971,40 +2021,24 @@ impl<'a> Parser<'a> {
         }
         let mut fields = vec![];
         if self.text() == "{" {
-            let open = self.at;
-            self.bump();
-            let mut keys = vec![];
-            let mut lines = false;
-            while self.text() != "}" {
-                keys.push(self.at);
-                let key = self.name()?;
-                self.need(":")?;
-                fields.push((key, self.expr(0)?));
-                if self.take(",") {
-                    continue;
-                }
-                if !self.peek().newline {
-                    break;
-                }
-                lines |= self.text() != "}";
+            fields = self.error_fields()?;
+        } else if self.peek().word() && self.text().starts_with(char::is_uppercase)
+            || self.qualified_throw()
+        {
+            let mut t = self.bump();
+            let mut name = t.text.to_owned();
+            // `alias.Name` throws an error another module declared.
+            if self.text() == "." {
+                self.bump();
+                t = self.bump();
+                name = format!("{name}.{}", t.text);
             }
-            if lines {
-                // Fields separated only by newlines keep one line each.
-                self.tokens[open].block = true;
-                self.tokens[self.at].block = true;
-                for key in keys {
-                    self.tokens[key].statement = true;
-                }
-            }
-            self.need("}")?;
-        } else if self.peek().word() && self.text().starts_with(char::is_uppercase) {
-            let t = self.bump();
             fields.push((
                 "type".into(),
                 Expr {
                     start: t.start,
                     end: t.end,
-                    kind: E::Str(t.text.into()),
+                    kind: E::Str(name),
                 },
             ));
             if self.text() == "(" {
@@ -2017,6 +2051,10 @@ impl<'a> Parser<'a> {
                 }
             } else {
                 fields.push(("message".into(), self.expr(1)?));
+                // `throw Name "message" { field: value }` adds the payload.
+                if self.text() == "{" && !self.peek().newline {
+                    fields.extend(self.error_fields()?);
+                }
             }
         } else {
             return Ok(E::Throw(Some(Box::new(self.expr(1)?))));
@@ -2170,10 +2208,23 @@ impl<'a> Parser<'a> {
             "export"
                 if top
                     && (matches!(self.ahead(1), "type" | "interface" | "enum")
+                        || self.ahead(1) == "error" && self.ahead(3) == "{"
                         || self.ahead(1) == "sealed" && self.ahead(2) == "type") =>
             {
                 self.bump();
                 S::Type(self.refinement(true)?)
+            }
+            // `error` stays an ordinary name unless a name and `{` follow.
+            "error"
+                if self.ahead(2) == "{"
+                    && self.tokens.get(self.at + 1).is_some_and(|next| {
+                        next.word() && !next.newline && !matches!(next.text, "in" | "and" | "or")
+                    }) =>
+            {
+                if !top {
+                    return Err(self.peek().error("Only allowed at top level"));
+                }
+                S::Type(self.refinement(false)?)
             }
             // `sealed` stays an ordinary name anywhere else.
             "sealed"
@@ -2315,7 +2366,79 @@ impl<'a> Parser<'a> {
             };
         }
     }
+    /// `error Name { field: Type }`: a record of `type`, `message`, an optional
+    /// `cause` and the declared payload, which a `throw` of the name checks.
+    fn error_declaration(&mut self, export: bool) -> Result<Refinement> {
+        self.bump();
+        let word = self.peek();
+        let name = self.type_name()?;
+        // The language and the host already throw these with their own shape.
+        if matches!(name.as_str(), "Type" | "Validation") {
+            return Err(diagnostic_at(
+                "KS_DUPLICATE",
+                "A failure the runtime throws cannot be declared",
+                word.start,
+                word.end,
+            ));
+        }
+        self.tokens[self.at].block = true;
+        self.need("{")?;
+        let mut members: Vec<(String, String)> = ["type", "message"]
+            .map(|key| (key.to_owned(), "string".to_owned()))
+            .into();
+        members.push(("cause".into(), "any".into()));
+        let mut spans = vec![(0, 0); members.len()];
+        while !matches!(self.text(), "}" | "") {
+            self.tokens[self.at].statement = true;
+            let field = self.peek();
+            let label = self.name()?;
+            if members.iter().any(|(key, _)| *key == label) {
+                return Err(diagnostic_at(
+                    "KS_DUPLICATE",
+                    "Duplicate or reserved error field",
+                    field.start,
+                    field.end,
+                ));
+            }
+            if members.len() >= 19 {
+                return Err(field.error("Too many error fields"));
+            }
+            self.need(":")?;
+            let kind = self.peek();
+            members.push((label, self.ty()?));
+            spans.push((kind.start, kind.end));
+            if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
+                return Err(self.peek().error("Expected a separator between fields"));
+            }
+        }
+        self.tokens[self.at].block = true;
+        self.need("}")?;
+        Ok(Refinement {
+            sealed: false,
+            export,
+            members,
+            optional: vec!["cause".into()],
+            name,
+            base: "interface".into(),
+            min: None,
+            max: None,
+            one_of: false,
+            fold: 0,
+            with: vec![],
+            requires: vec![],
+            params: vec![],
+            contract: vec![],
+            pattern: None,
+            choices: vec![],
+            hidden: false,
+            error: true,
+            spans,
+        })
+    }
     fn refinement(&mut self, export: bool) -> Result<Refinement> {
+        if self.text() == "error" {
+            return self.error_declaration(export);
+        }
         if self.text() == "enum" {
             let base = self.bump().text.to_owned();
             let name = self.type_name()?;
@@ -2419,6 +2542,7 @@ impl<'a> Parser<'a> {
                             requires: vec![],
                             params: vec![],
                             contract: vec![],
+                            error: false,
                             pattern: None,
                             choices: vec![],
                             hidden: false,
@@ -2443,6 +2567,7 @@ impl<'a> Parser<'a> {
                 requires: vec![],
                 params: vec![],
                 contract: vec![],
+                error: false,
                 pattern: None,
                 choices: vec![],
                 hidden: false,
@@ -2555,6 +2680,7 @@ impl<'a> Parser<'a> {
             requires: vec![],
             params: vec![],
             contract: vec![],
+            error: false,
             pattern,
             choices: choices.unwrap_or_default(),
             hidden,
@@ -3810,7 +3936,9 @@ impl<'a> Parser<'a> {
                 "catch"
                     if !self.clause
                         && !self.peek().newline
-                        && (self.ahead(1) == "=>" || self.ahead(2) == "=>") =>
+                        && (self.ahead(1) == "=>"
+                            || self.ahead(2) == "=>"
+                            || self.ahead(2) == "." && self.ahead(4) == "=>") =>
                 {
                     0
                 }
@@ -3867,7 +3995,13 @@ impl<'a> Parser<'a> {
                     let ty = if self.text() == "=>" {
                         None
                     } else {
-                        Some(self.name()?)
+                        let mut word = self.name()?;
+                        // `alias.Name` selects an error another module declared.
+                        if self.take(".") {
+                            word.push('.');
+                            word.push_str(&self.type_name()?);
+                        }
+                        Some(word)
                     };
                     self.need("=>")?;
                     // `=> return value` ends the enclosing function. The
@@ -4552,6 +4686,7 @@ mod tests {
                 pattern: None,
                 choices: vec![],
                 hidden: false,
+                error: false,
                 spans: vec![],
             })
         );
