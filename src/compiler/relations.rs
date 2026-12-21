@@ -51,10 +51,17 @@ impl Compiler<'_, '_> {
         let Some(&own) = own else {
             return fail("A model with a relation needs a field of the library's Id type");
         };
+        // In a model related to itself its own ID is no link.
+        let decl = self.cx.declarations[target];
+        let own_name = format!("{name}.Id");
+        let key = (record == Some(name) && module == self.module)
+            .then(|| decl.members.iter().find(|(_, ty)| *ty == own_name))
+            .flatten()
+            .map(|(field, _)| field);
         let mut links = self.cx.program.rules[target]
             .fields
             .iter()
-            .filter(|(_, kind)| rule_id(kind) == Some(own));
+            .filter(|(field, kind)| rule_id(kind) == Some(own) && Some(*field) != key);
         let (Some((by, _)), None) = (links.next(), links.next()) else {
             return fail("The other model needs exactly one field of this model's Id type");
         };

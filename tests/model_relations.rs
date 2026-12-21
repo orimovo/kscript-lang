@@ -79,6 +79,7 @@ fn a_model_gets_its_own_id_type() {
     for wrong in [
         "echo post(p.author)",
         "let ids: list<User.Id> = [1]\necho all(ids)",
+        "let ids: list<Post.Id> = [1, p.author]",
         "let u: User = {id: p.id, name: 'x'}",
         "let maybe: User.Id? = 3\nlet q: Post.Id? = maybe",
     ] {
@@ -126,6 +127,18 @@ fn a_relation_reaches_the_library_with_the_field_that_holds_the_id() {
     assert_eq!(user["relations"]["desk"]["by"], "user");
     let post = lines.next().unwrap();
     assert_eq!(post["relations"]["desk"]["by"], "post");
+}
+
+#[test]
+fn a_model_related_to_itself_needs_a_second_id_field() {
+    let p = Project::new("itself");
+    let out = p.output(
+        "orm Cat { id: orm.Id, parent: Cat.Id?, kittens: orm.HasMany<Cat> }\necho Cat->toJson()",
+    );
+    let cat: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(cat["relations"]["kittens"]["by"], "parent");
+    let alone = "orm Cat { id: orm.Id, kittens: orm.HasMany<Cat> }";
+    assert_eq!(p.refused(alone), "KS_RELATION");
 }
 
 #[test]

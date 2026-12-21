@@ -1373,7 +1373,9 @@ fn rows(): list => User->page(limit: 10).rows    // KS_EXPOSE: untyped
 
 - `exposed`, `exposed: true` or `exposed: false` must be written. A variable or expression is refused.
 - To return part of a model, declare a struct with the public fields and return the model as it. Only those fields are kept.
-- ⚠️ The check reads the declared type of the handler's result. Text the program builds itself (`user->toJson()`), view markup, thrown payloads a library's `fail` hook writes out and function values handed to a library are not checked.\n- ⚠️ `map` and `any` fields inside the library's own `handle` type are trusted. A typed `handleX` type with such a field is refused.
+- ⚠️ The check reads the declared type of the handler's result. Text the program builds itself (`user->toJson()`), view markup, thrown payloads a library's `fail` hook writes out and function values handed to a library are not checked.
+- ⚠️ `map` and `any` fields inside the library's own `handle` type are trusted. A typed `handleX` type with such a field is refused.
+- ⚠️ `exposed` covers every field the model has, including those it takes from another model by `with [Secret]`.
 - A field is left out by checking the value against a copy of the type without it, on the VM and in standalone programs. A field the compiler cannot see through still refuses the whole result, and so does a tagged enum whose payload would lose a field.
 
 Check: `cargo test --locked --all-features --test model_exposure`.
@@ -1395,9 +1397,10 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | Rule | Detail |
 | --- | --- |
 | ID type | A field typed as the library's exported `Id` declares `User.Id`, with the library's rules. The first such field counts. An importer writes `models.User.Id` |
-| Mixing IDs | A `Post.Id` where a `User.Id` is expected is `KS_TYPE`, also in lists. A plain `int` is checked against the rules, so `find(7)` and route text still work. IDs are plain scalars when run, so data and `any` carry no model |
+| Mixing IDs | A `Post.Id` where a `User.Id` is expected is `KS_TYPE`, also for a `list<Post.Id>` and a written list. A plain `int` is checked against the rules, so `find(7)` and route text still work |
+| ⚠️ Not caught | IDs are plain scalars when run. A value whose static type is lost carries no model: `a ?? b`, a ternary, `if` as a value, `list->push(id)`, `list[0]`, `any`, and a whole record passed as another record with the same fields |
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
-| Linking field | `by` is the one field of the other model typed as this model's ID. None, several, or a model without its own ID is `KS_RELATION` |
+| Linking field | `by` is the one field of the other model typed as this model's ID. None, several, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
 | Two models naming each other | Allowed. The described `model` lists its own relations with `model: null`, so one `with` loads one level |
 | Other file | The other model's file must be imported directly, else `KS_RELATION` |
 | `list<Self.Field>` | A verb such as `with` takes `[.posts, profile]`, written in place. An unknown field is `KS_ENUM`, a variable is `KS_ARGUMENT` |

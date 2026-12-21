@@ -12,6 +12,24 @@ const FLAG: &str = "exposed";
 /// `Model.field` and the unexposed model it holds, by rule and field.
 type Skipped = BTreeMap<(usize, String), (String, String)>;
 
+/// The declared type a field, a list or a nullable one holds.
+fn held(ty: &str) -> Option<usize> {
+    let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
+    rule_id(ty.trim_end_matches('?').trim_end_matches("[]"))
+}
+
+/// The same type, naming the copy of a rule that has one. A list of lists has
+/// no element rule, so it cannot lose a field.
+fn renamed(ty: &str, copies: &BTreeMap<usize, usize>, at: Span) -> Result<String> {
+    let Some((id, copy)) = held(ty).and_then(|id| Some((id, copies.get(&id)?))) else {
+        return Ok(ty.into());
+    };
+    if ty.contains("[][]") {
+        return Err(unseen(at));
+    }
+    Ok(ty.replacen(&format!("#{id}"), &format!("#{copy}"), 1))
+}
+
 fn unseen(at: Span) -> Value {
     err(
         "KS_EXPOSE",
@@ -115,11 +133,12 @@ impl Compiler<'_, '_> {
             return Ok(());
         }
         let mut skipped = BTreeMap::new();
-        self.visible(actual, at, &mut HashSet::new(), &mut skipped)?;
+        let mut seen = HashSet::new();
+        self.visible(actual, at, &mut seen, &mut skipped)?;
         if skipped.is_empty() {
             return Ok(());
         }
-        self.project(actual, at)?;
+        self.project(actual, at, &seen, &skipped)?;
         let names = |n: fn(&(String, String)) -> &str| {
             let mut found: Vec<_> = skipped.values().map(n).collect();
             found.sort_unstable();
@@ -209,8 +228,7 @@ impl Compiler<'_, '_> {
     /// The unexposed model a type holds, without looking inside an exposed
     /// one: that model leaves out its own fields.
     fn holds_unexposed(&self, ty: &str, seen: &mut HashSet<usize>) -> Option<&str> {
-        let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
-        let id = rule_id(ty.trim_end_matches('?').trim_end_matches("[]"))?;
+        let id = held(ty)?;
         if !seen.insert(id) {
             return None;
         }
@@ -228,10 +246,60 @@ impl Compiler<'_, '_> {
 
     /// Check the value on the stack against a copy of its type without the
     /// skipped fields. A checked record keeps only its declared fields.
-    fn project(&mut self, ty: &str, at: Span) -> Result<()> {
-        let nullable = ty.ends_with('?');
-        let mut made = HashMap::new();
-        let kind = self.projected(ty, at, &mut made)?;
+    fn project(
+        &mut self,
+        ty: &str,
+        at: Span,
+        seen: &HashSet<usize>,
+        skipped: &Skipped,
+    ) -> Result<()> {
+        // Every type that loses a field, or holds one that does, is copied.
+        let mut copies: BTreeMap<usize, usize> = skipped.keys().map(|(id, _)| (*id, 0)).collect();
+        let kept = |id: usize, field: &String| !skipped.contains_key(&(id, field.clone()));
+        loop {
+            let more: Vec<usize> = seen
+                .iter()
+                .copied()
+                .filter(|id| !copies.contains_key(id))
+                .filter(|&id| {
+                    let rule = &self.cx.program.rules[id];
+                    rule.fields.iter().any(|(field, kind)| {
+                        rule.private(field) != Some(true)
+                            && held(kind).is_some_and(|inner| copies.contains_key(&inner))
+                    })
+                })
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            copies.extend(more.into_iter().map(|id| (id, 0)));
+        }
+        for (&id, copy) in &mut copies {
+            // A tagged value is known by its own type, so it loses nothing.
+            if self.cx.program.rules[id].base != "map" {
+                return Err(unseen(at));
+            }
+            *copy = self.cx.program.rules.len();
+            self.cx.program.rules.push(instances::placeholder());
+        }
+        for (&id, &copy) in &copies {
+            let mut rule = self.cx.program.rules[id].clone();
+            rule.fields.retain(|field, _| kept(id, field));
+            rule.optional.retain(|field| kept(id, field));
+            let private: Vec<_> = rule
+                .fields
+                .keys()
+                .filter(|field| rule.private(field) == Some(true))
+                .cloned()
+                .collect();
+            for (field, kind) in &mut rule.fields {
+                if !private.contains(field) {
+                    *kind = renamed(kind, &copies, at)?;
+                }
+            }
+            self.cx.program.rules[copy] = rule;
+        }
+        let kind = renamed(ty, &copies, at)?;
         let plain = kind.trim_end_matches('?');
         let id = match (rule_id(plain), plain.strip_suffix("[]")) {
             (Some(id), _) => id,
@@ -244,56 +312,9 @@ impl Compiler<'_, '_> {
             }
             _ => return Err(unseen(at)),
         };
-        let pc = self.emit(Op::Refine(id, nullable, false));
+        let pc = self.emit(Op::Refine(id, ty.ends_with('?'), false));
         self.spans[pc] = at;
         Ok(())
-    }
-
-    fn projected(
-        &mut self,
-        ty: &str,
-        at: Span,
-        made: &mut HashMap<usize, usize>,
-    ) -> Result<String> {
-        let plain = ty.strip_prefix("hidden ").unwrap_or(ty);
-        let plain = plain.trim_end_matches('?').trim_end_matches("[]");
-        let Some(id) = rule_id(plain) else {
-            return Ok(ty.into());
-        };
-        // Only what holds a skipped field is copied.
-        let mut skipped = BTreeMap::new();
-        self.visible(plain, at, &mut HashSet::new(), &mut skipped)?;
-        if skipped.is_empty() {
-            return Ok(ty.into());
-        }
-        let copy = match made.get(&id) {
-            Some(&copy) => copy,
-            None => {
-                let mut rule = self.cx.program.rules[id].clone();
-                // A tagged value is known by its own type, and a list of
-                // lists has no element rule. Neither can lose a field.
-                if rule.base != "map" || ty.contains("[][]") {
-                    return Err(unseen(at));
-                }
-                let copy = self.cx.program.rules.len();
-                made.insert(id, copy);
-                self.cx.program.rules.push(instances::placeholder());
-                rule.fields
-                    .retain(|field, _| !skipped.contains_key(&(id, field.clone())));
-                rule.optional.retain(|f| rule.fields.contains_key(f));
-                for (field, kind) in std::mem::take(&mut rule.fields) {
-                    let kind = if rule.private(&field) == Some(true) {
-                        kind
-                    } else {
-                        self.projected(&kind, at, made)?
-                    };
-                    rule.fields.insert(field, kind);
-                }
-                self.cx.program.rules[copy] = rule;
-                copy
-            }
-        };
-        Ok(ty.replacen(&format!("#{id}"), &format!("#{copy}"), 1))
     }
 
     /// The name of the model behind `#id` when it is not exposed.

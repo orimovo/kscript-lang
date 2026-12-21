@@ -3324,6 +3324,18 @@ impl Compiler<'_, '_> {
             self.at = saved;
             return Ok(format!("#{id}"));
         }
+        // Once in a list, an ID no longer says which model it is of.
+        if let E::List(items) = &e.kind
+            && items.len() <= 10000
+            && let Some(item) = item_rule(expected).filter(|&id| self.cx.model_id(id).is_some())
+        {
+            for value in items {
+                let kind = self.expr(value)?;
+                self.same_model_id(item, rule_id(&kind), span(value))?;
+            }
+            self.emit(Op::List(items.len()));
+            return Ok("list".into());
+        }
         // A plain call may be a generic record constructor, whose type
         // arguments the slot can fix.
         if matches!(&e.kind, E::Call(callee, _) if match &callee.kind {
