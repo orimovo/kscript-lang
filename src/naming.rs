@@ -452,8 +452,10 @@ impl Lint<'_> {
             // A tagged enum's payload record has no spelling of its own.
             S::Type(decl) if decl.name.contains('#') => {}
             S::Type(decl) => {
-                let at = self.word(&decl.name, start, end, None);
-                if !pascal(&decl.name) {
+                // A nested variant is written by its own name alone.
+                let name = decl.name.rsplit('.').next().unwrap_or(&decl.name);
+                let at = self.word(name, start, end, None);
+                if !pascal(name) {
                     self.warn(NAMING, at, "Use PascalCase for this type name")
                 }
                 if decl.base == "enum" {

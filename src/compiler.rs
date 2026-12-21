@@ -12,6 +12,7 @@ type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
 mod arguments;
+mod derived;
 pub(crate) use arguments::{method_flags, method_words};
 mod builders;
 mod closures;
@@ -431,6 +432,7 @@ fn compose(
             }
         }
     }
+    cx.check_variant(owner, decl, &traits, at)?;
     for &id in &traits {
         let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
         for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {
@@ -583,6 +585,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             rule.variants.push(key.clone());
         } else {
             let at = decl.spans.get(i).copied().unwrap_or(at);
+            cx.check_derived(owner, decl, key, kind, at)?;
             let mut field =
                 cx.inline_rule(owner, &decl.name, key, cx.checked_type(owner, kind, at)?);
             // An optional field reads as `null` when absent, so its type is nullable.
@@ -1221,6 +1224,12 @@ impl<'a> Context<'a> {
         }
     }
     fn resolve(&self, owner: usize, t: &str) -> String {
+        if let Some(spec) = t.strip_prefix(derived::FROM) {
+            // A source that fails is reported where the field is declared.
+            return self
+                .derived(owner, spec, (0, 0))
+                .map_or_else(|_| t.to_owned(), |d| d.kind);
+        }
         if let Some(inner) = t.strip_prefix("hidden ") {
             let inner = self.resolve(owner, inner);
             return match is_hidden(&inner) {
@@ -1343,6 +1352,9 @@ impl<'a> Context<'a> {
             .then(|| kind.clone())
     }
     fn checked_type(&self, owner: usize, t: &str, at: Span) -> Result<String> {
+        if let Some(spec) = t.strip_prefix(derived::FROM) {
+            return Ok(self.derived(owner, spec, at)?.kind);
+        }
         let resolved = self.resolve(owner, t);
         if self.names_mapping(&resolved) {
             return Err(err("KS_TYPE", at, "A JSON mapping is not a type"));
@@ -2025,6 +2037,9 @@ fn compile_with_root(
                             .iter()
                             .filter(|(k, _)| decl.access(k) != Some(true))
                             .map(|(k, v)| {
+                                if v.starts_with(derived::FROM) {
+                                    return (k, cx.derived_kind(m, v));
+                                }
                                 let covered = !is_hidden(v) && is_hidden(&cx.resolve(m, v));
                                 let mark = if covered { "hidden " } else { "" };
                                 (k, format!("{mark}{v}"))
@@ -2088,7 +2103,7 @@ fn compile_with_root(
                 let name = function.name.as_str();
                 let id = names[name];
                 cx.functions.push((m, function));
-                let params:Vec<_>=function.params.iter().map(|p|json!({"name":p.name,"type":p.ty,"optional":p.optional,"group":p.group,"default":p.default.is_some()})).collect();
+                let params:Vec<_>=function.params.iter().map(|p|json!({"name":p.name,"type":cx.param_kind(m, &p.ty),"optional":p.optional,"group":p.group,"default":p.default.is_some()})).collect();
                 symbols.push(json!({"id":id,"module":m,"name":name,"exported":function.export,"parameters":params,"result":function.result,"start":s.start,"end":s.end}));
             }
         }
@@ -2100,7 +2115,7 @@ fn compile_with_root(
         cx.functions.push((*m, f));
         match composer {
             Some(c) => {
-                let method = f.name.split_once('.').map_or("", |(_, m)| m);
+                let method = f.name.rsplit_once('.').map_or("", |(_, m)| m);
                 cx.stamped.insert((*c, method.to_owned()), (*m, id));
             }
             None => {
@@ -2296,6 +2311,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             body: Body {
                 slots: 0,
                 ops: vec![],
+                #[cfg(feature = "parallel-exec")]
+                joins: Default::default(),
             },
             lambdas: HashMap::new(),
             lambda_work: 0,
@@ -4737,27 +4754,34 @@ impl Compiler<'_, '_> {
             }
             E::Name(n) => (self.module, n),
             E::Property(receiver, n, false, _) => {
-                // A field that holds a function, such as `handlers.save(x)`.
-                let E::Name(alias) = &receiver.kind else {
-                    return self.value_call(target, args);
-                };
-                if self.find(alias).is_ok() {
-                    return self.value_call(target, args);
-                }
-                // `Book.update(ctx, book)` and `Counter.increment(state)` call
-                // the function a block lifted (F14 B, F16 B).
-                lifted = format!("{alias}.{n}");
-                if !self.cx.modules[self.module].imports.contains_key(alias)
-                    && self.cx.names[self.module].contains_key(lifted.as_str())
-                {
-                    (self.module, &lifted)
+                if let Some((m, variant)) = self.imported_variant(receiver, n) {
+                    lifted = variant;
+                    (m, &lifted)
                 } else {
-                    let m = self.cx.modules[self.module]
-                        .imports
-                        .get(alias)
-                        .copied()
-                        .ok_or_else(|| err("KS_IMPORT", span(receiver), "Unknown import alias"))?;
-                    (m, n)
+                    // A field that holds a function, such as `handlers.save(x)`.
+                    let E::Name(alias) = &receiver.kind else {
+                        return self.value_call(target, args);
+                    };
+                    if self.find(alias).is_ok() {
+                        return self.value_call(target, args);
+                    }
+                    // `Book.update(ctx, book)` and `Counter.increment(state)` call
+                    // the function a block lifted (F14 B, F16 B).
+                    lifted = format!("{alias}.{n}");
+                    if !self.cx.modules[self.module].imports.contains_key(alias)
+                        && self.cx.names[self.module].contains_key(lifted.as_str())
+                    {
+                        (self.module, &lifted)
+                    } else {
+                        let m = self.cx.modules[self.module]
+                            .imports
+                            .get(alias)
+                            .copied()
+                            .ok_or_else(|| {
+                                err("KS_IMPORT", span(receiver), "Unknown import alias")
+                            })?;
+                        (m, n)
+                    }
                 }
             }
             _ => return self.value_call(target, args),
@@ -4813,6 +4837,19 @@ impl Compiler<'_, '_> {
         self.cast(&t, &ty, Some(d))?;
         self.module = caller;
         Ok(())
+    }
+    /// `alias.Outer.Name`, a nested variant of an imported struct.
+    fn imported_variant(&self, receiver: &Expr, name: &str) -> Option<(usize, String)> {
+        let E::Property(base, outer, false, _) = &receiver.kind else {
+            return None;
+        };
+        let E::Name(alias) = &base.kind else {
+            return None;
+        };
+        if self.find(alias).is_ok() {
+            return None;
+        }
+        self.cx.imported_variant(self.module, alias, outer, name)
     }
     fn bind_call(
         &mut self,
