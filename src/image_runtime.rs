@@ -121,7 +121,8 @@ impl Input {
                     .collect(),
                 name: r.text()?.to_owned(),
                 hidden: r.bool()?,
-                checks: r.list(|r| Some(r.text()?.to_owned()))?,
+                checks: Some(r.list(|r| Some(r.text()?.to_owned()))?)
+                    .filter(|terms| image_codec::checks(terms))?,
             })
         })?;
         // A mapping flag needs a string base and normalised rule values.

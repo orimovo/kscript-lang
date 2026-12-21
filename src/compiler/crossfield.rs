@@ -33,7 +33,7 @@ impl Context<'_> {
                 let mut checks = vec![];
                 for source in traits.into_iter().chain([id]) {
                     let declared_by = &self.modules[self.owner_of(source)];
-                    for rule in &self.declarations[source].rules {
+                    for (rule, _) in &self.declarations[source].rules {
                         let kind =
                             self.rule_term(id, rule, &mut checks)
                                 .and_then(|kind| match kind {
@@ -55,6 +55,38 @@ impl Context<'_> {
             }
         }
         Ok(())
+    }
+
+    /// What `describe` lists: composed structs first, then declaration
+    /// order. A rule that reads a `hidden` field is left out, as its literals
+    /// could say what the field may hold.
+    pub(super) fn cross_field_rules(&self, id: usize) -> Vec<Value> {
+        let rule = &self.program.rules[id];
+        let hidden = |name: &str| {
+            rule.fields.get(name).is_some_and(|kind| {
+                is_hidden(kind) || rule_id(kind).is_some_and(|id| self.program.rules[id].hidden)
+            })
+        };
+        // These traits already resolved in `finish_checks`.
+        let traits = self.traits(id, (0, 0)).unwrap_or_default();
+        let sources = traits
+            .into_iter()
+            .chain([id])
+            .flat_map(|source| &self.declarations[source].rules);
+        rule.checks
+            .split(|term| term == ";")
+            .zip(sources)
+            .filter_map(|(terms, (_, text))| {
+                let mut fields: Vec<&str> = vec![];
+                for name in terms.iter().filter_map(|term| term.strip_prefix('.')) {
+                    if !fields.contains(&name) {
+                        fields.push(name);
+                    }
+                }
+                (!fields.iter().any(|name| hidden(name)))
+                    .then(|| json!({"fields": fields, "rule": text}))
+            })
+            .collect()
     }
 
     fn rule_term(&self, id: usize, e: &Expr, out: &mut Vec<String>) -> Result<Kind> {

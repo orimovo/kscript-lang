@@ -241,13 +241,13 @@ struct Unit {
 
 let input = '{"health": "/up", "sitePort": 0}'->parseJson()
 fn report(error: map) {
-    for field in error.errors { echo "{field.expected}: {field.code}" }
+    for field in error.errors { echo "{field.expected}: {field.code} {field.fields->join(", ")}" }
     return null
 }
 let unit: Unit? = input catch Type => report(err)
 ```
 
-This prints `Unit: KS_REFINEMENT`.
+This prints `Unit: KS_REFINEMENT health, sitePort`.
 
 | Rule | Behaviour |
 | --- | --- |
@@ -256,12 +256,12 @@ This prints `Unit: KS_REFINEMENT`.
 | Where it runs | Wherever the struct is checked, constructors and literals included |
 | Order | After the field rules of the fields it reads. A rule reading a failed field is skipped, the others still run |
 | `null` | `== null` and `!= null` work. Ordering a `null` is unknown, and an unknown rule fails |
-| Failure | `KS_REFINEMENT`. In `errors`, one entry per failing rule: `path` is the struct's (empty at the top), `expected` its name. No value is reported |
+| Failure | `KS_REFINEMENT`. In `errors`, one entry per failing rule: `path` is the struct's (empty at the top), `expected` its name and `fields` the fields the rule reads, once each, in the order first read. A `json` mapping renames `fields` as it does `path`. No value is reported |
 | Constants | A literal that breaks a rule fails when it runs, not at `check` |
 | Composition | `with [A]` keeps `A`'s rules |
 | Not allowed | `interface` or generic structs, more than 32 rules on a struct |
 
-`describe` and editor completion do not show rules yet.
+`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Editor completion does not know rules yet.
 
 ## Private fields
 

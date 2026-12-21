@@ -132,7 +132,8 @@ pub struct Refinement {
     /// field, its wire key and the entry's span.
     pub mapping: Option<Box<JsonMapping>>,
     /// `rule <expression>` lines of a struct, checked after its fields.
-    pub rules: Vec<Expr>,
+    /// Each with its source text, which `describe` shows.
+    pub rules: Vec<(Expr, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1643,7 +1644,7 @@ impl<'a> Parser<'a> {
         let mut defaults = false;
         let mut private: Vec<(String, bool)> = vec![];
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
-        let mut rules: Vec<Expr> = vec![];
+        let mut rules: Vec<(Expr, String)> = vec![];
         let mut contract: Vec<ContractMethod> = vec![];
         // The rule of each `field: T with { .. }`, declared as `Name#field`.
         let mut inline: Vec<Stmt> = vec![];
@@ -1683,7 +1684,9 @@ impl<'a> Parser<'a> {
                 if rules.len() >= 32 {
                     return Err(token.error("A struct declares at most 32 rules"));
                 }
-                rules.push(self.expr(0)?);
+                let from = self.peek().start;
+                let rule = self.expr(0)?;
+                rules.push((rule, self.source[from..self.end()].to_owned()));
             } else if self.text() == "fn" {
                 self.bodyless_ok = keyword_site.0 == "interface";
                 self.bodyless = false;

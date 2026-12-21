@@ -222,3 +222,65 @@ fn an_importer_runs_the_declaring_files_rules() {
     );
     app.parity_fails("KS_REFINEMENT");
 }
+
+#[test]
+fn a_failure_names_the_fields_its_rule_reads_by_the_senders_keys() {
+    let app = Project::new(
+        r#"struct Range {
+    from: int
+    to: int
+    limit: int
+    rule to > from and to > 0
+    rule from < limit
+}
+json RangeApi for Range {
+    from: "start_at"
+    to: "end_at"
+}
+fn report(error: map) {
+    for field in error.errors { echo field.fields->join(",") }
+    return null
+}
+let a: Range? = '{"from": 3, "to": 1, "limit": 2}'->parseJson() catch Type => report(err)
+let b: Range? = '{"start_at": 3, "end_at": 1, "limit": 2}'->parseJson(RangeApi) catch Type => report(err)
+"#,
+    );
+    app.parity("to,from\nfrom,limit\nend_at,start_at\nstart_at,limit");
+}
+
+#[test]
+fn describe_lists_rules_except_those_reading_hidden_fields() {
+    let app = Project::new(
+        r#"type Token with [string] { hidden: true }
+struct Base {
+    low: int
+    high: int
+    rule (low < high) or low == 0
+}
+struct Login with [Base] {
+    password: hidden string
+    confirm: hidden string
+    token: Token
+    rule password == confirm
+    rule token != "letmein"
+    rule high > 1
+}
+struct Plain {
+    a: int
+}
+"#,
+    );
+    let types = app.invoke("describe", &[], 0)["types"].take();
+    let find = |name: &str| {
+        let all = types.as_array().unwrap();
+        all.iter().find(|t| t["name"] == name).unwrap()
+    };
+    assert_eq!(
+        find("Login")["crossFieldRules"],
+        json!([
+            {"fields": ["low", "high"], "rule": "(low < high) or low == 0"},
+            {"fields": ["high"], "rule": "high > 1"},
+        ])
+    );
+    assert!(find("Plain").get("crossFieldRules").is_none());
+}

@@ -192,11 +192,13 @@ impl Rule {
             })
     }
 
-    /// How many cross-field rules fail. `field` gives a checked value, or
-    /// `None` when the field failed its own check, which skips each rule
-    /// that reads it. Errors name no value, so none can leave through here.
-    fn broken(&self, field: impl Fn(&str) -> Option<Val>) -> usize {
-        let mut broken = 0;
+    /// The field names each failing cross-field rule reads, once each and in
+    /// first-read order. `field` gives a checked value, or `None` when the
+    /// field failed its own check, which skips each rule that reads it. Each
+    /// field is asked for once. Errors name no value, so none can leave.
+    fn broken(&self, field: impl Fn(&str) -> Option<Val>) -> Vec<Vec<&str>> {
+        let mut broken = vec![];
+        let mut read: BTreeMap<&str, Option<Val>> = BTreeMap::new();
         for rule in self.checks.split(|term| term == ";") {
             // Unknown, such as ordering a `null`, is `Val::Null` and fails.
             let mut stack: Vec<Val> = vec![];
@@ -204,8 +206,8 @@ impl Rule {
             for term in rule {
                 let (head, rest) = term.split_at(1);
                 let value = match head {
-                    "." => match field(rest) {
-                        Some(value) => value.reveal(),
+                    "." => match read.entry(rest).or_insert_with(|| field(rest)) {
+                        Some(value) => value.clone().reveal(),
                         None => {
                             skip = true;
                             break;
@@ -244,8 +246,15 @@ impl Rule {
                 };
                 stack.push(value);
             }
-            broken +=
-                usize::from(!rule.is_empty() && !skip && stack.pop() != Some(Val::Bool(true)));
+            if !rule.is_empty() && !skip && stack.pop() != Some(Val::Bool(true)) {
+                let mut names: Vec<&str> = vec![];
+                for name in rule.iter().filter_map(|term| term.strip_prefix('.')) {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                broken.push(names);
+            }
         }
         broken
     }
@@ -334,7 +343,8 @@ impl Rule {
                 }
             }
             let fields = copy.as_ref().unwrap_or(items);
-            if self.broken(|key| Some(fields.get(key).cloned().unwrap_or(Val::Null))) > 0 {
+            let broken = self.broken(|key| Some(fields.get(key).cloned().unwrap_or(Val::Null)));
+            if !broken.is_empty() {
                 return Err("KS_REFINEMENT".into());
             }
             // A checked value holds only its declared fields, so nothing
@@ -423,6 +433,8 @@ pub struct Failure {
     pub path: String,
     pub expected: String,
     pub code: String,
+    /// The fields a failing cross-field rule reads. Empty otherwise.
+    pub fields: Vec<String>,
 }
 
 /// A catchable failure lists at most this many fields.
@@ -438,6 +450,7 @@ pub fn locate(input: Val, ty: &str, rules: &[Rule], decode: bool) -> Vec<Failure
             path: String::new(),
             expected: name(ty, rules),
             code: "KS_TYPE".into(),
+            fields: vec![],
         });
     }
     found
@@ -477,6 +490,7 @@ fn fault(
             path: path.to_owned(),
             expected: name(ty, rules),
             code: "KS_PRIVATE".into(),
+            fields: vec![],
         });
         return;
     }
@@ -489,6 +503,7 @@ fn fault(
             path: path.to_owned(),
             expected,
             code,
+            fields: vec![],
         });
     };
     // A list of declared records names each element that fails.
@@ -559,6 +574,7 @@ fn fault(
                 path,
                 expected: name(kind, rules),
                 code: "KS_PRIVATE".into(),
+                fields: vec![],
             });
             continue;
         }
@@ -577,6 +593,7 @@ fn fault(
                 path,
                 expected: name(kind, rules),
                 code: "KS_FIELD".into(),
+                fields: vec![],
             }),
             Some(raw) if raw.ty() == kind.trim_end_matches('?') || kind == "any" => {}
             // Report an optional field's declared type, not its nullable read.
@@ -603,8 +620,12 @@ fn fault(
             }
         }
     });
-    for _ in 0..broken.min(MAX_FAILURES - found.len().min(MAX_FAILURES)) {
+    for fields in broken {
+        if found.len() >= MAX_FAILURES {
+            break;
+        }
         found.push(Failure {
+            fields: fields.into_iter().map(str::to_owned).collect(),
             path: path.to_owned(),
             expected: rule.name.clone(),
             code: "KS_REFINEMENT".into(),

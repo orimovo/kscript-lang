@@ -428,6 +428,7 @@ fn read(
                         path: key.chars().take(MAX_KEY_SHOWN).collect(),
                         expected: owner.name.clone(),
                         code: "KS_FIELD".into(),
+                        fields: vec![],
                     })
                     .collect();
             }
@@ -448,14 +449,19 @@ fn read(
 const MAX_KEY_SHOWN: usize = 128;
 
 fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val> {
-    [
+    let mut record: BTreeMap<String, Val> = [
         ("code", &failure.code),
         ("path", &failure.path),
         ("expected", &failure.expected),
     ]
     .into_iter()
     .map(|(key, value)| (key.into(), Val::Str(value.as_str().into())))
-    .collect()
+    .collect();
+    if !failure.fields.is_empty() {
+        let names = failure.fields.iter().map(|f| Val::Str(f.as_str().into()));
+        record.insert("fields".into(), Val::List(Shared::new(names.collect())));
+    }
+    record
 }
 
 /// A `Type` failure. `code`, `path` and `expected` name the first field.
@@ -500,6 +506,20 @@ fn keyed(failure: Val, map: &crate::refinement::Rule) -> Val {
             return record.clone();
         };
         let mut fields = (**fields).clone();
+        // A rule of the mapped struct itself names its fields by its keys.
+        if matches!(fields.get("path"), Some(Val::Str(path)) if path.is_empty())
+            && let Some(Val::List(names)) = fields.get("fields")
+        {
+            let names = names.iter().map(|name| match name {
+                Val::Str(field) => match map.fields.get(&**field) {
+                    Some(key) => Val::Str(key.as_str().into()),
+                    None => name.clone(),
+                },
+                _ => name.clone(),
+            });
+            let names = Val::List(Shared::new(names.collect()));
+            fields.insert("fields".into(), names);
+        }
         if let Some(Val::Str(path)) = fields.get("path") {
             let at = path.find(['.', '[']).unwrap_or(path.len());
             if let Some(key) = map.fields.get(&path[..at]) {

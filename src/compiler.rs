@@ -2019,6 +2019,10 @@ fn compile_with_root(
                             descriptor["rules"][key][kind] = list;
                         }
                     }
+                    let cross = cx.cross_field_rules(id);
+                    if !cross.is_empty() {
+                        descriptor["crossFieldRules"] = json!(cross);
+                    }
                     if !decl.optional.is_empty() {
                         descriptor["optional"] = json!(decl.optional);
                     }
