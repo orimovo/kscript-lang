@@ -1,0 +1,2 @@
+import "./solution.kscript" { summary }
+echo summary(7, "Broken link")
