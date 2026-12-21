@@ -45,6 +45,8 @@ pub struct Rule {
     pub name: String,
     /// `hidden: true`: every checked value of this type is covered.
     pub hidden: bool,
+    /// A struct's cross-field rules as postfix terms, each ended by `;`.
+    pub checks: Vec<String>,
 }
 
 /// Mapping flags in fixed order: trim, then lower or upper.
@@ -190,6 +192,64 @@ impl Rule {
             })
     }
 
+    /// How many cross-field rules fail. `field` gives a checked value, or
+    /// `None` when the field failed its own check, which skips each rule
+    /// that reads it. Errors name no value, so none can leave through here.
+    fn broken(&self, field: impl Fn(&str) -> Option<Val>) -> usize {
+        let mut broken = 0;
+        for rule in self.checks.split(|term| term == ";") {
+            // Unknown, such as ordering a `null`, is `Val::Null` and fails.
+            let mut stack: Vec<Val> = vec![];
+            let mut skip = false;
+            for term in rule {
+                let (head, rest) = term.split_at(1);
+                let value = match head {
+                    "." => match field(rest) {
+                        Some(value) => value.reveal(),
+                        None => {
+                            skip = true;
+                            break;
+                        }
+                    },
+                    "#" => rest.parse().map_or(Val::Null, Val::Int),
+                    "%" => rest.parse().map_or(Val::Null, Val::Float),
+                    "'" => Val::Str(rest.into()),
+                    "+" => Val::Bool(true),
+                    "-" => Val::Bool(false),
+                    "0" => Val::Null,
+                    _ => {
+                        let right = stack.pop().unwrap_or(Val::Null);
+                        if term == "!" {
+                            match right {
+                                Val::Bool(value) => Val::Bool(!value),
+                                _ => Val::Null,
+                            }
+                        } else {
+                            let left = stack.pop().unwrap_or(Val::Null);
+                            match term.as_str() {
+                                "&" | "|" => {
+                                    let decides = Val::Bool(term == "|");
+                                    if left == decides || right == decides {
+                                        decides
+                                    } else if left == Val::Null || right == Val::Null {
+                                        Val::Null
+                                    } else {
+                                        Val::Bool(term == "&")
+                                    }
+                                }
+                                op => left.binary(op, right).unwrap_or(Val::Null),
+                            }
+                        }
+                    }
+                };
+                stack.push(value);
+            }
+            broken +=
+                usize::from(!rule.is_empty() && !skip && stack.pop() != Some(Val::Bool(true)));
+        }
+        broken
+    }
+
     fn shape(&self, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Result<Val, String> {
         // A list of a declared type is a rule of its own: its one field names
         // the element type.
@@ -272,6 +332,10 @@ impl Rule {
                     copy.get_or_insert_with(|| (**items).clone())
                         .insert(key.clone(), checked);
                 }
+            }
+            let fields = copy.as_ref().unwrap_or(items);
+            if self.broken(|key| Some(fields.get(key).cloned().unwrap_or(Val::Null))) > 0 {
+                return Err("KS_REFINEMENT".into());
             }
             // A checked value holds only its declared fields, so nothing
             // undeclared travels on into JSON, state or a response.
@@ -524,6 +588,27 @@ fn fault(
                 fault(raw.clone(), kind, rules, depth + 1, &path, found, decode);
             }
         }
+    }
+    // Rules join the report beside the field failures, on the struct's path.
+    let broken = rule.broken(|key| {
+        let kind = rule.fields.get(key)?;
+        match items.get(key) {
+            None => rule.optional.contains(key).then_some(Val::Null),
+            Some(raw) => {
+                let null = matches!(raw, Val::Null) && kind.ends_with('?');
+                match null {
+                    true => Some(Val::Null),
+                    false => Rule::kind(kind, raw.clone(), rules, depth, decode).ok(),
+                }
+            }
+        }
+    });
+    for _ in 0..broken.min(MAX_FAILURES - found.len().min(MAX_FAILURES)) {
+        found.push(Failure {
+            path: path.to_owned(),
+            expected: rule.name.clone(),
+            code: "KS_REFINEMENT".into(),
+        });
     }
 }
 

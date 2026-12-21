@@ -57,7 +57,7 @@ Each row is a review boundary. Split compiler and library work into linked PRs a
 | 23 | 22 | Socket timers and test client ([runtime](plan-runtime.md#5-server-sockets)) | A 5 minute idle close passes without waiting |
 | 25 | 20–23, a release and catalogue tag | Libraries run a relay fixture ([integration](plan-integration.md#relay-fixture)) | Every relay case passes on the released CLI |
 | 26 | 22, 23 | Compiler adds a `bytes` type, runtime adds binary messages ([runtime](plan-runtime.md#6-bytes-and-binary-messages)) | 32 KiB of any byte values arrives unchanged |
-| 27 | 14, 16 | Declarative cross-field rules on structs, no function calls or database queries ([language 12](plan-language.md#cross-field-rules)) | A two-field rule fails with the other field errors |
+| 27 | 14, 16 | Declarative cross-field rules on structs, no function calls or database queries ([language 12](plan-language.md#cross-field-rules)) | A two-field rule fails with the other field errors. DONE (21 December): [rules](../docs/language.md#cross-field-rules) |
 
 Steps 20–26 serve the runner-warden-cloud relay, which waits for 20–23 and 25 (owner, 20 December). Step 24 (held requests for long-poll) is withdrawn and its number is not reused: the relay's key check answers 204 at once and the machine polls again every 2 s (relay owner, 20 December). Step 26 follows and blocks neither. They need none of 03–19 and can run beside them. 22 and 23 change the host, so coordinate with 11. Each step extends discovery and docs as 07 requires. Typed route literals (17) apply to socket paths when both exist. They ship in ordinary releases and do not wait for 13.
 

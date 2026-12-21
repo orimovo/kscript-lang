@@ -125,6 +125,7 @@ impl Context<'_> {
             numbers: vec![],
             text: vec![],
             variants: vec![],
+            checks: vec![],
             fields: fields.clone(),
             optional: Default::default(),
             name: spelled,
