@@ -38,6 +38,9 @@ mod host;
 mod image;
 #[cfg(feature = "fast-build")]
 mod image_codec;
+// Plan step 11 prototype. No build can read or write one yet.
+#[cfg(test)]
+mod ir;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]
@@ -51,6 +54,9 @@ mod pack_codec;
 mod process;
 #[cfg(any(test, feature = "fast-build"))]
 mod prune;
+// Plan step 11 prototype. No program can reach it yet.
+#[cfg(all(test, feature = "host"))]
+mod reads;
 mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
