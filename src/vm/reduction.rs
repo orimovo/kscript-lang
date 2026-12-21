@@ -244,6 +244,8 @@ mod tests {
             bodies: vec![Body {
                 slots: 2,
                 ops: vec![Load(0), Load(1), SubInt, Return],
+                #[cfg(feature = "parallel-exec")]
+                joins: Default::default(),
             }],
             slots: vec![vec![1, 0]],
             ..Program::default()

@@ -2282,6 +2282,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             body: Body {
                 slots: 0,
                 ops: vec![],
+                #[cfg(feature = "parallel-exec")]
+                joins: Default::default(),
             },
             lambdas: HashMap::new(),
             lambda_work: 0,
