@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2022, windows-11-arm]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, windows-2022, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -95,12 +95,81 @@ jobs:
           path: dist/kscript-*
           if-no-files-found: error
 
+  # Built and tested as ci.yml does, so the released binaries are the tested kind.
+  macos-binaries:
+    needs: compatibility
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - name: Prepare the macOS linker
+        run: python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
+      - name: Build production and developer tools
+        env:
+          # As in package: the developer CLI rejects a foreign catalogue.
+          KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          out=target/aarch64-apple-darwin/release
+          test -z "$KSCRIPT_CATALOGUE_PUBLIC_KEY" || [[ "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]
+          mkdir -p macos/prod macos/dev
+          cargo build --locked --release --no-default-features --bin kscript --target aarch64-apple-darwin
+          cp "$out/kscript" macos/prod/
+          cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins --target aarch64-apple-darwin
+          cp "$out/kscript" "$out/kscript-fmt" macos/dev/
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: release-macos-binaries # ci.yml runs in this run too, with its own
+          path: macos
+          if-no-files-found: error
+          retention-days: 3
+
+  package-macos:
+    needs: macos-binaries
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-macos-binaries
+          path: macos
+      # Artifacts drop the executable bit.
+      - run: chmod +x macos/*/*
+      - name: Fetch and verify the catalogue named by catalogue.json
+        env:
+          KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+        run: python3 -B tools/catalogue.py fetch --output target
+      - name: Require the publisher key in the developer CLI when one is configured
+        env:
+          KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+        run: test -z "$KEY" || grep -qaF "$KEY" macos/dev/kscript
+      - name: Package production
+        run: python3 -B tools/dist.py --bin-dir macos/prod --output dist --production
+      - name: Package developer tools
+        run: python3 -B tools/dist.py --bin-dir macos/dev --output dist
+      - name: Install and run both archives
+        run: python3 -B tests/installer/smoke.py --dist dist
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: kscript-macos-15
+          path: dist/kscript-*
+          if-no-files-found: error
+
   publish:
-    needs: [package, compatibility, candidate_ci]
+    needs: [package, package-macos, compatibility, candidate_ci]
     # always() because candidate_ci is skipped when there is no candidate.
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/main' &&
       needs.package.result == 'success' &&
+      needs.package-macos.result == 'success' &&
       needs.compatibility.result == 'success' &&
       (inputs.candidate == '' || needs.candidate_ci.result == 'success')
     runs-on: ubuntu-24.04

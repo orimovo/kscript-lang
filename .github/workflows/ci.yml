@@ -147,9 +147,11 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.platforms.outputs.os) }}
+        exclude:
+          - os: macos-15 # package-macos
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -182,6 +184,76 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/guide.py target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Verify managed uninstall and user file preservation
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/uninstall.py --dist dist
+
+  # The Apple Silicon release binaries, built on Linux: optimised builds are the
+  # Mac's slowest work. package-macos installs and runs them natively.
+  macos-binaries:
+    needs: platforms
+    if: contains(fromJSON(needs.platforms.outputs.os), 'macos-15')
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos-binaries
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # After rust-cache: a partial cache restore empties target/.
+      - name: Prepare the macOS linker
+        run: python3 -B tools/macos_cross.py --env "$GITHUB_ENV"
+      - name: Build production and developer tools
+        run: |
+          set -euo pipefail
+          out=target/aarch64-apple-darwin/release
+          mkdir -p macos/prod macos/dev
+          cargo build --locked --release --no-default-features --bin kscript --target aarch64-apple-darwin
+          cp "$out/kscript" macos/prod/
+          cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins --target aarch64-apple-darwin
+          cp "$out/kscript" "$out/kscript-fmt" macos/dev/
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: macos-binaries
+          path: macos
+          if-no-files-found: error
+          retention-days: 3
+
+  package-macos:
+    needs: macos-binaries
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_MACOS || 'macos-15' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: macos-binaries
+          path: macos
+      # Artifacts drop the executable bit.
+      - run: chmod +x macos/*/*
+      - name: Fetch the catalogue named by catalogue.json
+        run: python3 -B tools/catalogue.py fetch --output target
+      - name: Rehearse unsigned production preview
+        run: |
+          mkdir -p target/release
+          cp macos/prod/kscript target/release/
+          python3 -B tools/preview.py
+      - name: Package production
+        run: python3 -B tools/dist.py --bin-dir macos/prod --output dist --production
+      - name: Package developer tools
+        run: python3 -B tools/dist.py --bin-dir macos/dev --output dist
+      - name: Install prebuilt archives without build tools
+        run: python3 -B tests/installer/smoke.py --dist dist
+      - name: Run the first application guide without build tools
+        run: python3 -B tests/installer/guide.py macos/dev/kscript
+      - name: Verify managed uninstall and user file preservation
+        run: python3 -B tests/installer/uninstall.py --dist dist
 
   performance:
     strategy:
@@ -277,22 +349,25 @@ jobs:
 
   required:
     if: always()
-    needs: [platforms, quick, frontend, package, performance, profile]
+    needs: [platforms, quick, frontend, package, macos-binaries, package-macos, performance, profile]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && test "$PERFORMANCE" = success && test "$PROFILE" = success
+      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && [[ "$MACOS_BINARIES/$PACKAGE_MACOS" =~ ^(success/success|skipped/skipped)$ ]] && test "$PERFORMANCE" = success && test "$PROFILE" = success
         env:
           PLATFORMS: ${{ needs.platforms.result }}
           PROFILE: ${{ needs.profile.result }}
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
           PACKAGE: ${{ needs.package.result }}
+          # Both are skipped when a pull request needs no macOS run.
+          MACOS_BINARIES: ${{ needs.macos-binaries.result }}
+          PACKAGE_MACOS: ${{ needs.package-macos.result }}
           QUICK: ${{ needs.quick.result }}
 
   ci-ok:
     if: always()
-    needs: [platforms, quick, frontend, package, performance, profile]
+    needs: [platforms, quick, frontend, package, macos-binaries, package-macos, performance, profile]
     permissions:
       actions: read
     runs-on: ubuntu-24.04

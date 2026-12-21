@@ -219,6 +219,11 @@ fn templates(out: &std::path::Path, target: &str, host: bool) {
             .arg(archive);
         if target == "x86_64-unknown-linux-musl" {
             command.arg("-Clinker=rust-lld");
+        } else if let Some(linker) = env::var_os("RUSTC_LINKER") {
+            // Cargo's linker for the target: set when Linux builds for macOS.
+            let mut flag = std::ffi::OsString::from("-Clinker=");
+            flag.push(linker);
+            command.arg(flag);
         }
         if matches!(name, "scalar" | "copy") {
             command.arg("--cfg").arg(name);
