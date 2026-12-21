@@ -316,7 +316,9 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 ## JSON mappings
 
-[`json Name for Type`](language.md#json-mappings) only renames keys. `parseJson(Name)` builds a new map of declared fields and hands it to the struct's ordinary data check, so it adds no way to build a value: a supplied private field is still `KS_PRIVATE`, and failures carry keys, types and codes, never values. Like a typed request body it decodes nested tagged enums. `toJson(Name)` writes declared fields only and leaves `hidden` and `private` ones out; it is refused for a struct whose own `toJson` could leave more out. Regression: [`tests/json_mapping.rs`](../tests/json_mapping.rs).
+[`json Name for Type`](language.md#json-mappings) renames keys and chooses what happens to unknown ones. `parseJson(Name)` builds a new map of declared fields and hands it to the struct's ordinary data check, so it adds no way to build a value: a supplied private field is still `KS_PRIVATE`, and failures carry keys, types and codes, never values. Like a typed request body it decodes nested tagged enums. `toJson(Name)` writes declared fields only and leaves `hidden` and `private` ones out; it is refused for a struct whose own `toJson` could leave more out. Regression: [`tests/json_mapping.rs`](../tests/json_mapping.rs).
+
+`...field` keeps unknown keys inside one `map` field, never beside the declared fields, so none of them can set a field. A declared field's name or key is never kept, and `toJson(Name)` applies the same filter again, so a map filled by code cannot replace or pose as a declared, `hidden` or `private` field. Kept values are unchecked data: check them before use. A `#tag` among them is data like any other and does not make a tagged enum. `strict` failures carry the unknown key itself (cut at 128 characters, 64 entries), never its value, so treat `path` as untrusted text. Both are bounded by the ordinary `parseJson` limits.
 
 ## Function guards
 

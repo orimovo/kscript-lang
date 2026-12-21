@@ -225,22 +225,25 @@ fn mistakes_are_reported_where_they_are_written() {
 #[test]
 fn it_is_not_a_type_and_fits_only_its_own_struct() {
     let head = "struct User { name: string }\nstruct Other { name: string }\njson Api for User { name: \"n\" }\n";
-    for body in [
-        "let x: Api = null",
-        "fn f(x: Api) => 1",
-        "fn f(): Api => null",
-        "struct B { a: Api }",
-        "struct B { a: list<Api> }",
-        "struct B with [Api] { a: int }",
-        "json Again for Api { }",
-        "echo Other(name: \"a\")->toJson(Api)",
-        "echo 1->parseJson(Api)",
-        "fn f(u: User?) => u->toJson(Api)",
-        "let u: hidden User = {name: \"a\"}\necho u->toJson(Api)",
+    for (body, code) in [
+        ("let x: Api = null", "KS_TYPE"),
+        ("fn f(x: Api) => 1", "KS_TYPE"),
+        ("fn f(): Api => null", "KS_TYPE"),
+        ("struct B { a: Api }", "KS_TYPE"),
+        ("struct B { a: list<Api> }", "KS_TYPE"),
+        ("struct B with [Api] { a: int }", "KS_TYPE"),
+        ("json Again for Api { }", "KS_TYPE"),
+        ("echo Other(name: \"a\")->toJson(Api)", "KS_TYPE"),
+        ("echo 1->parseJson(Api)", "KS_TYPE"),
+        ("fn f(u: User?) => u->toJson(Api)", "KS_NULLABLE"),
+        (
+            "let u: hidden User = {name: \"a\"}\necho u->toJson(Api)",
+            "KS_TYPE",
+        ),
     ] {
         let project = Project::new(&format!("{head}{body}\n"));
         let found = project.invoke("check", &[], 3);
-        eprintln!("{body} => {} {}", found["code"], found["message"]);
+        assert_eq!(found["code"], code, "{body}\n{found}");
     }
     let own = "struct User {\n    name: string\n    fn toJson(): string => \"x\"\n}\njson Api for User { name: \"n\" }\n";
     rejects(
@@ -260,4 +263,173 @@ fn describe_lists_the_keys_and_the_struct() {
     let described = project.invoke("describe", &[], 0).to_string();
     assert!(described.contains(r#""keys":{"name":"n"}"#), "{described}");
     assert!(described.contains(r#""for":"User""#), "{described}");
+}
+
+const OPEN: &str = r#"struct Open {
+    name: string
+    token?: hidden string
+    role: string
+    extra: map
+}
+json OpenApi for Open {
+    name: "full_name"
+    token: "api_token"
+    ...extra
+}
+"#;
+
+#[test]
+fn a_strict_mapping_reports_every_unknown_key_with_the_other_errors() {
+    Project::new(
+        r##"import './models.kscript' { Member }
+struct Login { owner: string, balance: private set int = 0 }
+json Strict for Member strict {
+    email: "email_address"
+}
+fn report(error: map) {
+    echo "{error.code} {error.path}"
+    for field in error.errors { echo "{field.path} {field.code} {field.expected}" }
+    return null
+}
+let ok = '{"email_address":"a@b.co","name":"Ann"}'->parseJson(Strict)
+echo ok->toJson(Strict)
+let a = '{"email_address":"a@b.co","name":"Ann","email":"sk-zq9-never-shown","admin":true}'
+let one: Member? = a->parseJson(Strict) catch Type => report(err)
+let b = '{"email_address":"sk-zq9-never-shown","name":"Ann","#tag":"sk-zq9-never-shown"}'
+let two: Member? = b->parseJson(Strict) catch Type => report(err)"##,
+    )
+    .parity(concat!(
+        r#"{"email_address":"a@b.co","name":"Ann"}"#,
+        "\nKS_FIELD admin\nadmin KS_FIELD Member\nemail KS_FIELD Member\n",
+        "KS_EMAIL email_address\nemail_address KS_EMAIL email\n#tag KS_FIELD Member"
+    ));
+    Project::new(
+        "struct A { id: int }\njson Api for A strict { }\nlet a = '{\"id\":1,\"x\":\"sk-zq9-never-shown\"}'->parseJson(Api)\n",
+    )
+    .parity_fails("KS_FIELD");
+}
+
+#[test]
+fn unknown_key_failures_are_bounded() {
+    let keys: Vec<_> = (0..200)
+        .map(|n| format!("\"{}{n:03}\":1", "k".repeat(200)))
+        .collect();
+    Project::new(&format!(
+        r#"struct A {{ id: int }}
+json Api for A strict {{ }}
+fn report(error: map) {{
+    echo error.errors.length
+    echo error.path.length
+    return null
+}}
+let input = '{{"id":"x",{}}}'
+let a: A? = input->parseJson(Api) catch Type => report(err)"#,
+        keys.join(",")
+    ))
+    .parity("64\n2");
+}
+
+#[test]
+fn kept_keys_round_trip() {
+    Project::new(&format!(
+        r#"{OPEN}let body = '{{"full_name":"Ann","api_token":"t","plan":{{"seats":3}},"extra":1,"tags":[1],"role":"user"}}'
+let open: Open = body->parseJson(OpenApi)
+echo open.extra->toJson()
+echo open->toJson(OpenApi)
+echo open->toJson(OpenApi)->parseJson(OpenApi)->toJson(OpenApi)"#
+    ))
+    .parity(concat!(
+        r#"{"extra":1,"plan":{"seats":3},"tags":[1]}"#,
+        "\n",
+        r#"{"extra":1,"full_name":"Ann","plan":{"seats":3},"role":"user","tags":[1]}"#,
+        "\n",
+        r#"{"extra":1,"full_name":"Ann","plan":{"seats":3},"role":"user","tags":[1]}"#
+    ));
+}
+
+#[test]
+fn kept_keys_never_set_or_impersonate_a_declared_field() {
+    // Names of renamed, hidden and private fields, and a tag, from the wire.
+    Project::new(&format!(
+        r##"{OPEN}let body = '{{"full_name":"Ann","name":"Eve","token":"sk-zq9-never-shown","#tag":"admin","role":"user"}}'
+let open: Open = body->parseJson(OpenApi)
+echo open.name
+echo open.token == null
+echo open.extra->toJson()"##
+    ))
+    .parity("Ann\ntrue\n{\"#tag\":\"admin\"}");
+    // The same names put in the map by code are never written back.
+    Project::new(&format!(
+        r#"{OPEN}let open: Open = {{name: "Ann", role: "user", extra: {{full_name: "Eve", name: "Eve", api_token: "x", token: "x", role: "admin", note: "n"}}}}
+echo open->toJson(OpenApi)"#
+    ))
+    .parity(r#"{"full_name":"Ann","note":"n","role":"user"}"#);
+    let head = "struct A { id: int, balance: private set int = 0, secret?: private string, extra: map }\njson Api for A { ...extra }\n";
+    for key in ["balance", "secret"] {
+        Project::new(&format!(
+            "{head}let a = '{{\"id\":1,\"{key}\":\"sk-zq9-never-shown\"}}'->parseJson(Api)\n"
+        ))
+        .parity_fails("KS_PRIVATE");
+    }
+    Project::new(&format!(
+        "{head}let a = A(id: 1, balance: 5, secret: \"sk-zq9-never-shown\", extra: {{balance: 9, secret: \"x\", n: 2}})\necho a->toJson(Api)\n"
+    ))
+    .parity(r#"{"balance":5,"id":1,"n":2}"#);
+}
+
+#[test]
+fn unknown_key_options_are_checked_where_written() {
+    let user = "struct User { name: string, more?: map, secret?: private map, mine: private set int = 0, cover?: hidden map }\n";
+    for (mapping, code, offending) in [
+        ("json Api for User strict { ...more }", "KS_TYPE", "...more"),
+        ("json Api for User { ...nope }", "KS_FIELD", "...nope"),
+        ("json Api for User { ...name }", "KS_TYPE", "...name"),
+        ("json Api for User { ...cover }", "KS_TYPE", "...cover"),
+        ("json Api for User { ...secret }", "KS_PRIVATE", "...secret"),
+        ("json Api for User { ...mine }", "KS_PRIVATE", "...mine"),
+        (
+            "json Api for User { more: \"m\", ...more }",
+            "KS_DUPLICATE",
+            "...more",
+        ),
+    ] {
+        rejects(&format!("{user}{mapping}\n"), code, offending);
+    }
+    let two = format!("{user}json Api for User {{ ...more, ...more }}\n");
+    assert_eq!(
+        Project::new(&two).invoke("check", &[], 3)["code"],
+        "KS_SYNTAX"
+    );
+    let described = Project::new(&format!(
+        "{user}json Api for User strict {{ }}\njson Open for User {{ ...more }}\n"
+    ))
+    .invoke("describe", &[], 0)
+    .to_string();
+    assert!(described.contains(r#""strict":true"#), "{described}");
+    assert!(described.contains(r#""rest":"more""#), "{described}");
+    // `strict` stays an ordinary name everywhere else.
+    Project::new("let strict = 1\necho strict").parity("1");
+}
+
+#[test]
+fn a_key_that_is_a_private_set_name_is_refused() {
+    rejects(
+        "struct A { owner: string, balance: private set int = 0 }\njson Api for A { owner: \"balance\", balance: \"funds\" }\n",
+        "KS_DUPLICATE",
+        "owner: \"balance\"",
+    );
+}
+
+#[test]
+fn an_indexed_list_element_takes_its_mapping() {
+    Project::using(
+        r#"let all: list<m.Member> = [{email: "a@b.co", name: "Ann"}]
+echo all[0]->toJson(m.MemberApi)"#,
+    )
+    .parity(r#"{"email_address":"a@b.co","full_name":"Ann"}"#);
+    Project::using(
+        r#"let all: list<any> = [{email: "sk-zq9-never-shown", name: "Ann"}]
+echo all[0]->toJson(m.MemberApi)"#,
+    )
+    .parity_fails("KS_EMAIL");
 }

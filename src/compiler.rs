@@ -1074,11 +1074,46 @@ impl<'a> Context<'a> {
             }
         }
         let mut table = BTreeMap::from([("#json".to_owned(), format!("#{id}"))]);
+        if mapping.strict {
+            table.insert("#strict".to_owned(), String::new());
+        }
+        let rest = mapping.rest.first();
+        if let Some((field, start, end)) = rest {
+            let at = (*start, *end);
+            if mapping.strict {
+                return Err(err("KS_TYPE", at, "A strict mapping keeps no unknown keys"));
+            }
+            let Some(kind) = rule.fields.get(field) else {
+                return Err(err("KS_FIELD", at, "Unknown interface field"));
+            };
+            if rule.private(field).is_some() {
+                return Err(private_error(at));
+            }
+            if kind.trim_end_matches('?') != "map" {
+                return Err(err("KS_TYPE", at, "Unknown keys are kept in a map field"));
+            }
+            if keys.contains_key(field.as_str()) {
+                return Err(err("KS_DUPLICATE", at, "Duplicate field"));
+            }
+            table.insert("#rest".to_owned(), field.clone());
+        }
         let mut taken = BTreeMap::new();
         let mut omitted = BTreeSet::new();
         for (field, kind) in &rule.fields {
+            // The field that keeps unknown keys has no key of its own.
+            if rest.is_some_and(|(name, ..)| name == field) {
+                continue;
+            }
             let renamed = keys.get(field.as_str());
             let key = renamed.map_or(field.as_str(), |(key, _)| *key);
+            // Input under a private field's name is refused, so no other
+            // field could ever be read from it.
+            if key != field
+                && rule.private(key).is_some()
+                && let Some((_, at)) = renamed
+            {
+                return Err(err("KS_DUPLICATE", *at, "Two fields share a JSON key"));
+            }
             // Two fields under one key would make input and output ambiguous.
             if let Some(other) = taken.insert(key, field) {
                 let at = renamed
@@ -1903,6 +1938,12 @@ fn compile_with_root(
                     descriptor["kind"] = json!("json");
                     let mut keys = rule.fields.clone();
                     let target = keys.remove("#json").unwrap_or_default();
+                    if keys.remove("#strict").is_some() {
+                        descriptor["strict"] = json!(true);
+                    }
+                    if let Some(rest) = keys.remove("#rest") {
+                        descriptor["rest"] = json!(rest);
+                    }
                     keys.retain(|field, _| !rule.optional.contains(field));
                     descriptor["for"] = json!(cx.written_kind(&target));
                     descriptor["keys"] = json!(keys);
@@ -3472,6 +3513,13 @@ impl Compiler<'_, '_> {
             let k = self.key(name);
             self.emit(Op::Method(k, 0));
         } else {
+            // Indexing a list reads `any`: check it as the struct first.
+            let kind = if kind == "any" {
+                self.cast_argument(&kind, &target, None, false)?;
+                target.clone()
+            } else {
+                kind
+            };
             if kind != target {
                 return Err(err(
                     "KS_TYPE",
