@@ -38,10 +38,12 @@ pub(crate) fn contract(module: &Module) -> Option<&str> {
 }
 
 fn literal(child: &Child) -> Option<&str> {
-    match &child.args.first()?.value.kind {
-        E::Str(s) if !s.contains('\n') => Some(s),
-        _ => None,
-    }
+    child
+        .args
+        .first()?
+        .value
+        .path()
+        .filter(|s| !s.contains('\n'))
 }
 
 fn collect(

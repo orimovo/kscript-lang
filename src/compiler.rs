@@ -3606,6 +3606,13 @@ impl Compiler<'_, '_> {
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
         }
+        if let E::Route(..) = e.kind {
+            return Err(err(
+                "KS_SYNTAX",
+                span(e),
+                "A /path literal is only the path of a route",
+            ));
+        }
         if let E::Fence {
             label, start, body, ..
         } = &e.kind

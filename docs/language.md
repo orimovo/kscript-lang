@@ -762,12 +762,38 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 | Arguments | Each policy parameter takes the guarded function's parameter of the same name. A missing one is `KS_SIGNATURE` |
 | Refusal | Throws `Forbidden` with a fixed message. The body and the function's own `catch` and `finally` do not run. `kscript/routes` answers 403 |
 | Route handler | Reads path segments only, never the query. A policy parameter is never the request body (`KS_ROUTE_PARAM`) |
+| Refusal before 422 | On a route, a refused caller gets 403 even with a bad body, segment or missing record the policy does not read. A valid request asks once |
 | Component actions | `Block.dispatch` fills parameters from client input, so a dispatched member's policy takes none (`KS_SIGNATURE`) |
 | Other blocks | A guarded handler on a non-route leaf never gives a policy a value from `param` (`KS_ROUTE_PARAM`) |
 | Overrides | A composing type's own method replaces the composed one, guard included |
 | Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
 
-Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Not built: typed route literals (`get(/users/:user<int>, [signedIn, show])`). Check: `cargo test --locked --all-features --test function_guards`.
+Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test function_guards`.
+
+## Typed route literals
+
+A route path can be written without quotes, with a type on every segment. The last item of a list is the handler and the items before it are guards.
+
+```text
+routes {
+    get(/users/:user<int>, [signedIn, show])
+    group(/teams/:team<Slug>) { get(/files/:path*<string>, files) }
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Where | The unnamed path of a selection block's child or group. Elsewhere it is `KS_SYNTAX` |
+| Division and comments | A literal starts only with `/` straight after `(` or `,`. `a / b`, `a < b`, `//` and `/*` are unchanged, and `a<b>c` stays `KS_SYNTAX` |
+| Segment | Fixed text, `:name<Type>` or `:name*<Type>` (rest of the path). A missing type or repeated name is `KS_ROUTE_PARAM` |
+| Types | `int`, `float`, `bool`, `string`, a text type, a rule on one, or a model |
+| Provided types | A type with `provide(request)` is `KS_ROUTE_PARAM`: its value would come from the provider, not the path |
+| Parameters | A handler or guard parameter with the segment's name must have its type (`KS_ROUTE_PARAM` at the literal) |
+| Bad input | Rejected before the handler, never echoed, including a segment no parameter reads. A model segment needs a parameter |
+| `[a, b, handler]` | The same as `->use(a)->use(b)`, ahead of the child's own modifiers. A refusal is 403. No block body, no empty list (`KS_SIGNATURE`) |
+| Library | Needs the `param`, `pathParam` and, for a list, `guardUse` hooks. `kscript/routes` has them |
+
+String paths still work and are not type checked. Not built: completion, rename and go-to-definition inside a literal, a literal `prefix:` in `bootstrap`, a typed `resource` path and named errors choosing a guard's status. Check: `cargo test --locked --all-features --test route_literals`.
 
 ## Records: fields, defaults, methods and composition
 

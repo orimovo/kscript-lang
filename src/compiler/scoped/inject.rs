@@ -116,7 +116,15 @@ impl Compiler<'_, '_> {
             && self.exported(c.owner, "input")
     }
 
-    fn reject_tail(&mut self, c: &mut Contract, s: Site, first: usize, hook: usize, name: &str) {
+    fn reject_tail(
+        &mut self,
+        c: &mut Contract,
+        s: Site,
+        first: usize,
+        hook: usize,
+        name: &str,
+    ) -> Result<()> {
+        self.deferred_policy(c, self.at)?;
         if s.guarded {
             self.emit(Op::Unguard);
         }
@@ -128,6 +136,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::String(key));
         self.emit(Op::Call(hook, s.two));
         c.exits.push(self.emit(Op::Jump(0)));
+        Ok(())
     }
 
     fn hidden(&self, p: &Param) -> Arg {
@@ -291,7 +300,7 @@ impl Compiler<'_, '_> {
         if nullable {
             self.emit(Op::Null);
         } else {
-            self.reject_tail(c, s, first, denied, &p.name);
+            self.reject_tail(c, s, first, denied, &p.name)?;
         }
         self.patch(present);
         if let Some(reuse) = reuse {
@@ -385,7 +394,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Call(input, s.one));
         let have = self.emit(Op::KeepValue(0));
         self.emit(Op::Unguard);
-        self.reject_tail(c, s, first, reject, "body");
+        self.reject_tail(c, s, first, reject, "body")?;
         self.patch(have);
         // `~` converts decoded request text to the declared field types.
         let key = self.key(&format!("~{base}"));
@@ -395,6 +404,7 @@ impl Compiler<'_, '_> {
         let ok = self.emit(Op::Jump(0));
         self.patch(guard);
         self.emit(Op::Store(errslot));
+        self.deferred_policy(c, at)?;
         if s.guarded {
             self.emit(Op::Unguard);
         }

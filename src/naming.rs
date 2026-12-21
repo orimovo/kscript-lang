@@ -71,7 +71,7 @@ pub fn handler_uses(graph: &[Module]) -> Vec<HandlerUse> {
 fn segments(args: &[crate::syntax::Arg]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for arg in args {
-        if let E::Str(text) = &arg.value.kind {
+        if let Some(text) = arg.value.path() {
             for part in text.split(':').skip(1) {
                 let name: String = part
                     .chars()
@@ -104,14 +104,13 @@ fn handlers(
         };
         if let Some(nested) = nested {
             handlers(&nested, skip, &names, by_kind, found);
-        } else if let Some(crate::syntax::Arg {
-            value: Expr {
-                kind: E::Name(handler),
-                ..
-            },
+        } else if let Some(Expr {
+            kind: E::Name(handler),
             ..
-        }) = child.args.last()
-        {
+        }) = child.args.last().and_then(|a| match &a.value.kind {
+            E::List(items) => items.last(),
+            _ => Some(&a.value),
+        }) {
             found.push((handler.clone(), skip, names, by_kind.to_vec()));
         }
     }
@@ -341,6 +340,7 @@ fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
         | E::Int(_)
         | E::Float(_)
         | E::Str(_)
+        | E::Route(..)
         | E::Fence { .. }
         | E::Handle(_)
         | E::Duration(_)

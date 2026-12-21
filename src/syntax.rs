@@ -305,6 +305,9 @@ pub enum E {
     Int(i64),
     Float(f64),
     Str(String),
+    /// `/users/:user<int>`: the pattern a library matches, `/users/:user`,
+    /// and the type written on each segment.
+    Route(String, Vec<Segment>),
     Fence {
         label: String,
         start: usize,
@@ -335,6 +338,79 @@ pub enum E {
     /// Built only by `view` lowering, never by the parser. The alias names the
     /// view library whose sealed `Html` and escapers it uses.
     Markup(Markup, String, Box<Expr>),
+}
+
+/// One `:name<Type>` of a route literal, spanning from `:` to `>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segment {
+    pub name: String,
+    pub ty: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Expr {
+    /// The path text of a string or a route literal.
+    pub(crate) fn path(&self) -> Option<&str> {
+        match &self.kind {
+            E::Str(path) | E::Route(path, _) => Some(path),
+            _ => None,
+        }
+    }
+}
+
+/// Read a route literal token at byte `at`.
+fn route(text: &str, at: usize) -> Result<E> {
+    let ident = |s: &str| {
+        s.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+    };
+    let (mut pattern, mut segments, mut from) = (String::new(), vec![], at + 1);
+    for part in text[1..].split('/') {
+        let (start, end) = (from, from + part.len());
+        from = end + 1;
+        pattern.push('/');
+        let Some(param) = part.strip_prefix(':') else {
+            if part.contains([':', '*', '<', '>']) {
+                return Err(diagnostic_at(
+                    "KS_SYNTAX",
+                    "A route segment is fixed text or a whole :name<Type>",
+                    start,
+                    end,
+                ));
+            }
+            pattern.push_str(part);
+            continue;
+        };
+        let (name, ty) = param.split_once('<').unwrap_or((param, ""));
+        let bare = name.strip_suffix('*').unwrap_or(name);
+        if ty.is_empty() && ident(bare) && !param.contains('<') {
+            return Err(diagnostic_at(
+                "KS_ROUTE_PARAM",
+                "Give the segment a type, such as :user<int>",
+                start,
+                end,
+            ));
+        }
+        let ty = ty.strip_suffix('>').filter(|t| t.split('.').all(ident));
+        let Some(ty) = ty.filter(|_| ident(bare)) else {
+            return Err(diagnostic_at(
+                "KS_SYNTAX",
+                "A route segment is fixed text or a whole :name<Type>",
+                start,
+                end,
+            ));
+        };
+        pattern.push(':');
+        pattern.push_str(name);
+        segments.push(Segment {
+            name: bare.into(),
+            ty: ty.into(),
+            start,
+            end,
+        });
+    }
+    Ok(E::Route(pattern, segments))
 }
 
 /// What [`E::Markup`] does with its value.
@@ -602,6 +678,8 @@ struct Token<'a> {
     right: bool,
     block: bool,
     statement: bool,
+    // A route literal such as `/users/:user<int>`, lexed whole.
+    route: bool,
 }
 
 impl Token<'_> {
@@ -625,6 +703,9 @@ struct Lexer<'a> {
     /// then opens with `<` or a slot holds markup, not tokens.
     view: u8,
     parens: u32,
+    /// The last token was `(` or `,`, where a `/` cannot divide and so
+    /// starts a route literal.
+    opened: bool,
 }
 
 /// The `view` state in which the next text may be markup.
@@ -645,6 +726,7 @@ impl<'a> Lexer<'a> {
             pos,
             view: 0,
             parens: 0,
+            opened: false,
         }
     }
     fn rest(&self) -> &'a str {
@@ -775,6 +857,7 @@ impl<'a> Lexer<'a> {
             self.pos = start + c.len_utf8();
         }
         let ident = |x: char| x.is_alphanumeric() || x == '_';
+        let mut route = false;
         if c == '/' && self.eat("/") {
             self.take(|x| x != '\n' && x != '\r');
         } else if c == '/' && self.eat("*") {
@@ -782,6 +865,15 @@ impl<'a> Lexer<'a> {
                 return Err(self.token(start).error("Missing */"));
             };
             self.pos += n + 2;
+        } else if c == '/' && self.opened {
+            route = true;
+            while let Some(x) = self.rest().chars().next() {
+                let comment = self.rest().starts_with("//") || self.rest().starts_with("/*");
+                if comment || !(ident(x) || "-.~/:*<>".contains(x)) {
+                    break;
+                }
+                self.advance();
+            }
         } else if c == '`' && self.eat("``") {
             // Keep the optional label and raw data together, without interpolation.
             self.take(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '-' | '.'));
@@ -861,9 +953,11 @@ impl<'a> Lexer<'a> {
         }
         let token = Token {
             newline: self.source[from..start].contains(['\r', '\n']),
+            route,
             ..self.token(start)
         };
         if !token.comment() {
+            self.opened = matches!(token.text, "(" | ",");
             self.track(token);
         }
         Ok(token)
@@ -3657,6 +3751,10 @@ impl<'a> Parser<'a> {
             return Ok(E::Name(IMPLICIT.into()));
         }
         let t = self.peek();
+        if t.route {
+            self.bump();
+            return route(t.text, t.start);
+        }
         match t.text {
             "if" => self.if_expression(),
             "fn" if self.ahead(1) == "(" => {
@@ -4567,6 +4665,29 @@ pub fn cursor(prefix: &str) -> Option<(Vec<Stmt>, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_route_literal_is_one_token_for_the_parser_and_formatter() {
+        let source =
+            "get(/users/:user<int>, [signedIn, show])\nget(/, home) // note\nlet x = a / b\n";
+        let formatted = format(source).unwrap();
+        for literal in ["/users/:user<int>", "(/,", "a / b", "// note"] {
+            assert!(formatted.contains(literal), "{formatted}");
+        }
+        assert_eq!(format(&formatted).unwrap(), formatted);
+        let S::Expr(call) = &parse(source).unwrap()[0].kind else {
+            panic!()
+        };
+        let E::Call(_, args) = &call.kind else {
+            panic!()
+        };
+        let E::Route(pattern, segments) = &args[0].value.kind else {
+            panic!()
+        };
+        assert_eq!(pattern, "/users/:user");
+        let [segment] = &segments[..] else { panic!() };
+        assert_eq!(&source[segment.start..segment.end], ":user<int>");
+    }
 
     #[test]
     fn typed_members_preserve_source_and_leave_field_calls_intact() {

@@ -296,6 +296,7 @@ impl Walk<'_> {
             | E::Int(_)
             | E::Float(_)
             | E::Str(_)
+            | E::Route(..)
             | E::Fence { .. }
             | E::Handle(_)
             | E::Duration(_)
