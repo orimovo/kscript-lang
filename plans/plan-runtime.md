@@ -32,6 +32,10 @@ let estimate = estimatePoints(issue)
 
 Keep the visibility check outside the group. Roll back by restoring the two individual bindings.
 
+**Recorded so far (step 11, first slice).** `tests/parallel.rs` fixes the sequential reference on the VM and both standalone builds: one typed result, the first failure in declaration order with no output, one step budget shared by all entries, call depth counted per live entry, and `parallel` usable as an ordinary name. No join syntax, scheduler or IR exists.
+
+**Open decision.** Where may `parallel` parse while it is experimental? [One language in every profile](../docs/performance.md#one-language-in-every-profile) rules out a developer-only syntax, and the default build must not ship an experiment. Decide before the syntax slice.
+
 ## 2. Define a portable intermediate representation
 
 [Today's compiler](../docs/compiler.md) exposes inspection JSON and a private image codec in src/image_codec.rs. Keep both separate from the proposed interchange format. Introduce src/ir/ between checked lowering and backend emission. Start with constants, local slots, branches, checked arithmetic, typed calls and returns. Add exceptions, refinements, structured groups, cancellation checkpoints and effect declarations before moving applications. Cross-check each migrated operation against the existing path. Reject unsupported programs explicitly in the prototype.
