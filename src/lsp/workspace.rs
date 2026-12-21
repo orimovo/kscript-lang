@@ -472,10 +472,8 @@ impl Server {
             for (index, part) in file.parts.iter().enumerate() {
                 let (text, types) = read(part)?;
                 *budget = budget.checked_sub(text.len())?;
-                if !types
-                    .iter()
-                    .all(|stmt| matches!(stmt.kind, S::Type(_) | S::Constant { .. }))
-                {
+                // The loader's rule: a record's constructor is a declaration.
+                if modules::code_in(&types).is_some() {
                     return None;
                 }
                 module.overlay_part(index, text)?;

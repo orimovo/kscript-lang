@@ -484,7 +484,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
 // The first statement of a contract file that is not a declaration. The
 // constructor a record generates is one: it returns its parameters, whose
 // defaults are literals, so it runs nothing.
-fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
+pub(crate) fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
     use syntax::E;
     declarations.iter().find(|stmt| match &stmt.kind {
         S::Type(_) | S::Constant { .. } => false,

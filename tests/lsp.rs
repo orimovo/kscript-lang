@@ -2308,4 +2308,324 @@ echo plain";
         assert_eq!(labels(&slots), ["count"], "{slots}");
         c.finish();
     }
+
+    const ROUTES: &str = include_str!("fixtures/route_literals.kscript");
+
+    // The position `skip` bytes into the `nth` match of `needle`.
+    fn find(source: &str, needle: &str, nth: usize, skip: usize) -> (u32, u32) {
+        let at = source.match_indices(needle).nth(nth).unwrap().0 + skip;
+        let line = source[..at].matches('\n').count();
+        let start = source[..at].rfind('\n').map_or(0, |i| i + 1);
+        let col = source[start..at].encode_utf16().count();
+        (line as u32, col as u32)
+    }
+
+    fn word(source: &str, needle: &str, nth: usize, len: u32) -> Value {
+        let (line, col) = find(source, needle, nth, 0);
+        span(line, col, col + len)
+    }
+
+    /// A checked project on disk, with `main.kscript` open. Rename across
+    /// imports needs one.
+    struct Project {
+        client: Client,
+        root: std::path::PathBuf,
+        base: String,
+        source: String,
+    }
+
+    impl Project {
+        fn open(name: &str, source: &str, others: &[(&str, &str)]) -> Option<Self> {
+            let (root, base) = block_workspace(name);
+            for (file, text) in [("main.kscript", source), ("routes.kscript", ROUTES)]
+                .iter()
+                .chain(others)
+            {
+                let path = root.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            }
+            // A project with packages is indexed from its two locks.
+            if root.join("kscript.json").is_file() {
+                for env in [&[][..], &["--env", "dev"]] {
+                    let output = cli()
+                        .current_dir(&root)
+                        .args(["lock", "main.kscript"])
+                        .args(env)
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{output:?}");
+                }
+            }
+            let mut client = Client::launch_with(&mut cli(), Some(&root));
+            if client.initialize()["workspaceSymbolProvider"] != true {
+                assert!(!cfg!(feature = "ide"), "workspace capabilities absent");
+                client.finish();
+                let _ = std::fs::remove_dir_all(root);
+                return None;
+            }
+            let mut project = Self {
+                client,
+                root,
+                base,
+                source: source.to_owned(),
+            };
+            let uri = project.uri("main.kscript");
+            assert_eq!(project.client.open(&uri, source), json!([]));
+            Some(project)
+        }
+
+        fn uri(&self, file: &str) -> String {
+            format!("{}/{file}", self.base)
+        }
+
+        fn ask(&mut self, method: &str, needle: &str, nth: usize, skip: usize) -> Value {
+            let (line, col) = find(&self.source, needle, nth, skip);
+            let p = point(&self.uri("main.kscript"), line, col);
+            self.client.request(method, p)
+        }
+
+        /// `main.kscript` after a rename at the position.
+        fn renamed(&mut self, needle: &str, nth: usize, skip: usize, name: &str) -> Option<String> {
+            let uri = self.uri("main.kscript");
+            let (line, col) = find(&self.source, needle, nth, skip);
+            let mut params = point(&uri, line, col);
+            params["newName"] = json!(name);
+            self.client
+                .send(json!({"id":12,"method":"textDocument/rename","params":params}));
+            let reply = self.client.read();
+            let mut edits = reply["result"]["changes"][&uri].as_array()?.clone();
+            edits.sort_by_key(|e| {
+                let p = &e["range"]["start"];
+                (p["line"].as_u64(), p["character"].as_u64())
+            });
+            let mut lines: Vec<Vec<u16>> = self
+                .source
+                .split('\n')
+                .map(|l| l.encode_utf16().collect())
+                .collect();
+            for e in edits.iter().rev() {
+                let n = |end: &str, key: &str| e["range"][end][key].as_u64().unwrap() as usize;
+                lines[n("start", "line")].splice(
+                    n("start", "character")..n("end", "character"),
+                    e["newText"].as_str().unwrap().encode_utf16(),
+                );
+            }
+            let lines: Vec<_> = lines
+                .iter()
+                .map(|l| String::from_utf16(l).unwrap())
+                .collect();
+            Some(lines.join("\n"))
+        }
+
+        fn finish(self) {
+            self.client.finish();
+            std::fs::remove_dir_all(self.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn route_segments_link_to_handler_and_guard_parameters() {
+        // The astral name makes UTF-16 and byte offsets differ on the line.
+        let source = "import './routes.kscript' as routes\ntype Slug with [string] { max: 9 }\nfn allowed(𝑡eam: Slug): bool => true\nfn member(𝑡eam: Slug): bool => true\nfn show(𝑡eam: Slug, user: int): string->can(allowed) { return \"{𝑡eam} {user}\" }\necho routes('', {}) {\n    group(/𝑡/:𝑡eam<Slug>) { get(/users/:user<int>, [member, show])->use(member, failure: routes.denied) }\n}\n";
+        let Some(mut p) = Project::open("link", source, &[]) else {
+            return;
+        };
+        let definition = p.ask("textDocument/definition", ":user<", 0, 2);
+        assert_eq!(definition["range"], word(source, "user: int", 0, 4));
+        // The handler's parameter comes before the guards'.
+        let definition = p.ask("textDocument/definition", ":𝑡eam<", 0, 1);
+        assert_eq!(definition["range"], word(source, "𝑡eam: Slug", 2, 5));
+        let ty = p.ask("textDocument/definition", "<Slug>", 0, 2);
+        assert_eq!(ty["range"], word(source, "Slug with", 0, 4));
+        for (name, nth) in [("member", 1), ("show]", 0)] {
+            let found = p.ask("textDocument/definition", name, nth, 1);
+            assert!(found["range"].is_object(), "{name}: {found}");
+        }
+        let hover = p.ask("textDocument/hover", ":user<", 0, 2);
+        let text = hover["contents"]["value"].as_str().unwrap();
+        assert!(text.contains("user: int"), "{hover}");
+
+        // Renaming from the literal or a parameter changes every reader.
+        let expected = Some(source.replace("𝑡eam", "crew"));
+        assert_eq!(p.renamed(":𝑡eam<", 0, 1, "crew"), expected);
+        assert_eq!(p.renamed("𝑡eam: Slug", 0, 0, "crew"), expected);
+        assert_eq!(
+            p.renamed(":user<", 0, 2, "person"),
+            Some(
+                source
+                    .replace(":user<", ":person<")
+                    .replace("user: int", "person: int")
+                    .replace("{user}", "{person}")
+            )
+        );
+        assert_eq!(
+            p.renamed("<Slug>", 0, 1, "Name"),
+            Some(source.replace("Slug", "Name"))
+        );
+        assert_eq!(
+            p.renamed("show]", 0, 0, "page"),
+            Some(source.replace("show", "page"))
+        );
+        // A second segment of the same name would not compile.
+        assert_eq!(p.renamed(":user<", 0, 2, "𝑡eam"), None);
+        p.finish();
+    }
+
+    #[test]
+    fn a_segment_read_by_an_imported_handler_navigates_but_does_not_rename() {
+        let pages = "export fn show(user: int): string => \"{user}\"\n";
+        let source = "import './routes.kscript' as routes\nimport './pages.kscript' as pages\nfn member(user: int): bool => true\necho routes('', {}) {\n    get(/users/:user<int>, [member, pages.show])\n    get(/other/:user<int>, pages.show)\n}\n";
+        let Some(mut p) = Project::open("imported", source, &[("pages.kscript", pages)]) else {
+            return;
+        };
+        for (needle, skip) in [(":user<", 2), ("user: int", 0)] {
+            let prepare = p.ask("textDocument/prepareRename", needle, 0, skip);
+            assert_eq!(prepare, Value::Null, "{needle}");
+            assert_eq!(p.renamed(needle, 0, skip, "person"), None, "{needle}");
+        }
+        let found = p.ask("textDocument/definition", ":user<", 1, 2);
+        assert_eq!(found["uri"], p.uri("pages.kscript"));
+        assert_eq!(found["range"], word(pages, "user: int", 0, 4));
+        p.finish();
+    }
+
+    #[test]
+    fn a_package_with_record_contract_files_does_not_block_route_rename() {
+        let source = "import 'team/shared' as shared\nimport './routes.kscript' as routes\nfn show(user: int): string => \"{user}\"\necho routes('', {}) {\n    get(/users/:user<int>, show)\n}\n";
+        let files = [
+            (
+                "kscript.json",
+                r#"{"schemaVersion":1,"main":"main.kscript","dependencies":{"team/shared":{"path":"shared"}}}"#,
+            ),
+            (
+                "shared/kscript.json",
+                r#"{"schemaVersion":1,"name":"team/shared","kind":"library","version":"0.1.0","exports":{".":"src/index.kscript"},"parts":["src/types.kscript"],"dependencies":{},"capabilities":[]}"#,
+            ),
+            ("shared/src/index.kscript", "export fn one(): int => 1\n"),
+            (
+                "shared/src/types.kscript",
+                "export interface Cookie { name: string }\n",
+            ),
+        ];
+        let Some(mut p) = Project::open("package", source, &files) else {
+            return;
+        };
+        assert_eq!(
+            p.renamed(":user<", 0, 2, "person"),
+            Some(
+                source
+                    .replace("user:", "person:")
+                    .replace(":user<", ":person<")
+                    .replace("{user}", "{person}")
+            )
+        );
+        p.finish();
+    }
+
+    const MAIN: &str = "file:///app/main.kscript";
+
+    fn routes_client(source: &str) -> Option<Client> {
+        let mut c = Client::editor()?;
+        c.open("file:///app/routes.kscript", ROUTES);
+        c.open(MAIN, source);
+        Some(c)
+    }
+
+    #[test]
+    fn a_group_of_literals_resolves_without_the_route_library() {
+        let source = "import 'kscript/routes' as routes\nfn show(team: int, user: int): string => ''\nroutes {\n    group(/t/:team<int>) { get(/u/:user<int>, show) }\n}\n";
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        c.open(MAIN, source);
+        for (needle, param) in [(":team<", "team: int"), (":user<", "user: int")] {
+            let (line, col) = find(source, needle, 0, 2);
+            let found = c.request("textDocument/definition", point(MAIN, line, col));
+            assert_eq!(
+                found["range"],
+                word(source, param, 0, param.len() as u32 - 5),
+                "{needle}"
+            );
+        }
+        c.finish();
+    }
+
+    #[test]
+    fn unfinished_route_literals_complete_names_and_types() {
+        let head = "import './routes.kscript' as routes\ntype Slug with [string] { max: 9 }\nfn show(𝑡eam: Slug, user: int, form: map): string => ''\n";
+        let Some(mut c) = routes_client(head) else {
+            return;
+        };
+        let mut version = 1;
+        let mut complete = |c: &mut Client, route: &str| {
+            version += 1;
+            let source = format!(
+                "{head}echo routes('', {{}}) {{ {} }}\n",
+                route.replace('|', "")
+            );
+            c.send(json!({"method":"textDocument/didChange","params":{
+                "textDocument":{"uri":MAIN,"version":version},
+                "contentChanges":[{"text":source}]
+            }}));
+            c.read();
+            let marked = format!("{head}echo routes('', {{}}) {{ {route} }}\n");
+            let (line, col) = find(&marked, "|", 0, 0);
+            c.request("textDocument/completion", point(MAIN, line, col))
+        };
+        let names = complete(&mut c, "get(/𝑡/:|, show)");
+        assert_eq!(labels(&names), ["𝑡eam<Slug>", "user<int>"]);
+        let names = complete(&mut c, "get(/𝑡/:user<int>/:|, show)");
+        assert_eq!(labels(&names), ["𝑡eam<Slug>"]);
+        let names = complete(&mut c, "group(/a/:|) { get(/b, show) }");
+        assert_eq!(labels(&names), ["𝑡eam<Slug>", "user<int>"]);
+        let types = complete(&mut c, "get(/𝑡/:user<|, show)");
+        let found = labels(&types);
+        assert_eq!(found[0], "int>");
+        assert!(
+            found.iter().any(|l| l == "Slug>") && found.iter().any(|l| l == "uuid>"),
+            "{found:?}"
+        );
+        // The replaced range counts UTF-16 units.
+        let typed = complete(&mut c, "get(/𝑡/:x<Sl|>, show)");
+        assert_eq!(labels(&typed), ["Slug"]);
+        let line = "echo routes('', {}) { get(/𝑡/:x<".encode_utf16().count() as u32;
+        assert_eq!(
+            typed["items"][0]["textEdit"]["range"],
+            span(3, line, line + 2)
+        );
+        // No unfinished spelling may stop the server.
+        for route in [
+            "get(/|",
+            "get(/:|",
+            "get(/:a<|",
+            "get(/:a<b.|",
+            "get(/:a*<|>/:|",
+            "get(/:a<int>|",
+            "get(/é/:é|",
+            "get(/x/:|) {",
+            "group(/:a<|",
+            "get(/:a<<>|::|",
+        ] {
+            let route = if route.matches('|').count() > 1 {
+                route.replacen('|', "", route.matches('|').count() - 1)
+            } else {
+                route.to_owned()
+            };
+            complete(&mut c, &route);
+            let (line, col) = (
+                3,
+                "echo routes('', {}) { get(/".encode_utf16().count() as u32,
+            );
+            for method in [
+                "textDocument/definition",
+                "textDocument/hover",
+                "textDocument/prepareRename",
+                "textDocument/references",
+            ] {
+                c.request(method, point(MAIN, line, col));
+            }
+        }
+        c.finish();
+    }
 }

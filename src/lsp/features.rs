@@ -593,7 +593,10 @@ impl Server {
         Some(match method {
             "textDocument/completion" => {
                 let caret = offset(a.source, &params["position"])?;
-                if let Some(answer) = a.fence_complete(caret) {
+                if let Some(answer) = a
+                    .fence_complete(caret)
+                    .or_else(|| a.route_complete(self, uri, caret))
+                {
                     return Some(answer);
                 }
                 a.enrich(

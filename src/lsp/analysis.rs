@@ -152,6 +152,8 @@ pub(super) struct Analysis<'a> {
     parent: Option<usize>,
     /// Names an import lists, with the alias that imports them.
     pub listed: HashMap<String, Rc<str>>,
+    /// Typed route literals and what reads their segments.
+    pub routing: super::routes::Routing,
 }
 
 pub(crate) fn doc_comment(source: &str, at: usize) -> String {
@@ -240,6 +242,7 @@ impl<'a> Analysis<'a> {
             builder: None,
             parent: None,
             listed: HashMap::new(),
+            routing: Default::default(),
         };
         let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
         this.declarations(&tree);
@@ -268,9 +271,15 @@ impl<'a> Analysis<'a> {
             for stmts in declared {
                 // The factory function has no source name of its own.
                 this.declarations(&stmts[..2]);
+                for stmt in &stmts[..2] {
+                    if let S::Type(t) = &stmt.kind {
+                        this.routing.models.insert(t.name.clone());
+                    }
+                }
             }
         }
         this.statements(&tree, source.len());
+        this.link_segments();
         this.uses.sort_unstable_by_key(|u| u.span.start);
         this.hints.sort_by_key(|hint| hint.0);
         this
@@ -350,11 +359,11 @@ impl<'a> Analysis<'a> {
         id
     }
 
-    fn record(&mut self, span: Span, id: usize, write: bool) {
+    pub(super) fn record(&mut self, span: Span, id: usize, write: bool) {
         self.uses.push(Usage { span, id, write });
     }
 
-    fn lookup(&self, name: &str) -> Option<usize> {
+    pub(super) fn lookup(&self, name: &str) -> Option<usize> {
         self.scopes
             .iter()
             .rev()
@@ -567,29 +576,36 @@ impl<'a> Analysis<'a> {
                         call: false,
                         scoped: false,
                     });
-                } else if let Some(alias) = self.listed.get(token).or(self.builder.as_ref()) {
-                    self.external.push(External {
-                        span,
-                        name: token,
-                        alias: Some(alias.clone()),
-                        call: false,
-                        scoped: false,
-                    });
-                } else if let Some(&id) = self.types.get(token) {
-                    self.record(span, id, false);
-                } else if TYPES.contains(&token) {
-                    self.builtin.insert(span.start, (span, token.into()));
                 } else {
-                    self.external.push(External {
-                        span,
-                        name: token,
-                        alias: None,
-                        call: false,
-                        scoped: false,
-                    });
+                    self.type_name(span, token);
                 }
             }
             annotation = matches!(token, ":" | "->" | "|");
+        }
+    }
+
+    /// An unqualified type written at `span`.
+    pub(super) fn type_name(&mut self, span: Span, token: &'a str) {
+        if let Some(alias) = self.listed.get(token).or(self.builder.as_ref()) {
+            self.external.push(External {
+                span,
+                name: token,
+                alias: Some(alias.clone()),
+                call: false,
+                scoped: false,
+            });
+        } else if let Some(&id) = self.types.get(token) {
+            self.record(span, id, false);
+        } else if TYPES.contains(&token) {
+            self.builtin.insert(span.start, (span, token.into()));
+        } else {
+            self.external.push(External {
+                span,
+                name: token,
+                alias: None,
+                call: false,
+                scoped: false,
+            });
         }
     }
 
@@ -653,6 +669,7 @@ impl<'a> Analysis<'a> {
                     // No top-level captures inside a function.
                     let outside = std::mem::replace(&mut self.scopes, vec![params]);
                     self.parent = Some(id);
+                    self.route_policies(id, f);
                     self.returned_view(f, id);
                     for p in &f.params {
                         if let Some(default) = &p.default {
@@ -887,6 +904,19 @@ impl<'a> Analysis<'a> {
         self.expr(&arg.value);
     }
 
+    /// A function named without being called, as a route names its handler
+    /// and guards.
+    fn function_reference(&mut self, e: &Expr) {
+        if let E::Name(name) = &e.kind
+            && self.lookup(name).is_none()
+            && let Some(&id) = self.functions.get(name)
+        {
+            self.record(e.start..e.end, id, false);
+        } else if !self.qualified_member(e, true) {
+            self.expr(e);
+        }
+    }
+
     fn qualified_member(&mut self, e: &Expr, call: bool) -> bool {
         if let E::Property(receiver, name, false, _) = &e.kind
             && let E::Name(alias) = &receiver.kind
@@ -938,6 +968,12 @@ impl<'a> Analysis<'a> {
     }
 
     fn child(&mut self, alias: &Rc<str>, contract: &Contract<'a>, child: &syntax::Child) {
+        let depth = self.enter_route(child);
+        self.child_body(alias, contract, child);
+        self.leave_route(depth);
+    }
+
+    fn child_body(&mut self, alias: &Rc<str>, contract: &Contract<'a>, child: &syntax::Child) {
         let span = child.start..child.start + child.name.len();
         let export = if child.property.is_some() {
             contract.field.then_some("field")
@@ -959,7 +995,16 @@ impl<'a> Analysis<'a> {
             self.closure_body(method, child.end);
             return;
         }
-        let group = contract.groups.contains(&child.name);
+        // A package's route library is only read in a selected project.
+        let group = contract.groups.contains(&child.name)
+            || !contract.selection && super::routes::nests_routes(child);
+        // Only guard hooks make a reader: `failure: http.forbidden` is none.
+        self.route_readers(child, group, |name| {
+            contract
+                .modifiers
+                .get(name)
+                .is_some_and(|export| export.starts_with("guard"))
+        });
         for (i, arg) in child.args.iter().enumerate() {
             if contract.selection
                 && !group
@@ -976,6 +1021,12 @@ impl<'a> Analysis<'a> {
                 if self.qualified_member(&arg.value, true) {
                     continue;
                 }
+                if let E::List(items) = &arg.value.kind {
+                    for item in items {
+                        self.function_reference(item);
+                    }
+                    continue;
+                }
             }
             self.expr(&arg.value);
         }
@@ -989,8 +1040,12 @@ impl<'a> Analysis<'a> {
                     scoped: false,
                 });
             }
-            for arg in &modifier.args {
-                self.expr(&arg.value);
+            for (i, arg) in modifier.args.iter().enumerate() {
+                if contract.selection && i == 0 {
+                    self.function_reference(&arg.value);
+                } else {
+                    self.expr(&arg.value);
+                }
             }
         }
         if group {

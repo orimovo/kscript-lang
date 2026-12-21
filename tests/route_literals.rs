@@ -9,31 +9,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-const ROUTES: &str = r#"
-export interface State { path: string, url: string, token: string, values: map, body: map?, denied: int, groups: list }
-export fn block(url: string, values: map, token: string = "ann", body: map? = null): State => {path: "", url: url, token: token, values: values, body: body, denied: 0, groups: []}
-fn at(self: State, path: string, groups: list, denied: int): State => {path: path, url: self.url, token: self.token, values: self.values, body: self.body, denied: denied, groups: groups}
-export fn group(self: State, prefix: string): State => at(self, "", self.groups->push(prefix), self.denied)
-export fn leaveGroup(self: State): State => at(self, "", self.groups->pop(), self.denied)
-export fn get(self: State, path: string): State => at(self, self.groups->join("") + path, self.groups, self.denied)
-export fn post(self: State, path: string): State => get(self, path)
-export fn matches(self: State): bool => self.path == self.url and self.denied == 0
-export fn request(self: State): Request => {token: self.token}
-export interface Request { token: string }
-export fn input(self: State): map? => self.body
-export fn param(self: State, name: string): string? => name in self.values ? self.values[name] : null
-export fn pathParam(self: State, name: string): string? => self.path->contains(":" + name) ? param(self, name) : null
-export fn guardUse(self: State, allowed: bool, failure: int = 403): State {
-    if allowed or not matches(self) { return self }
-    return at(self, self.path, self.groups, failure)
-}
-export fn reject(self: State, name: string): string => "reject " + name
-export fn unauthorized(self: State, name: string): string => "401 " + name
-export fn invalid(self: State, err: map): string => "422 " + err.path
-export fn handle(self: State, value: string): string => value
-export fn fail(self: State, err: map): string => err.type == "Forbidden" ? "403" : "500 " + err.type
-export fn finish(self: State): string => self.denied > 0 ? "denied {self.denied}" : "miss"
-"#;
+const ROUTES: &str = include_str!("fixtures/route_literals.kscript");
 
 struct Project(PathBuf);
 

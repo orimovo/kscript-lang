@@ -793,7 +793,17 @@ routes {
 | `[a, b, handler]` | The same as `->use(a)->use(b)`, ahead of the child's own modifiers. A refusal is 403. No block body, no empty list (`KS_SIGNATURE`) |
 | Library | Needs the `param`, `pathParam` and, for a list, `guardUse` hooks. `kscript/routes` has them |
 
-String paths still work and are not type checked. Not built: completion, rename and go-to-definition inside a literal, a literal `prefix:` in `bootstrap`, a typed `resource` path and named errors choosing a guard's status. Check: `cargo test --locked --all-features --test route_literals`.
+String paths still work and are not type checked. The editor works inside a literal, using the same symbols as the code around it:
+
+| In a literal | Behaviour |
+| --- | --- |
+| Completion | After `:` the route's handler and guard parameters, after `<` the segment types. Works on an unfinished segment |
+| Go to definition and hover | A segment name goes to the handler's parameter (else a guard's), a type to its declaration |
+| Rename | A segment, the parameters it fills and their `->can` policy parameters change together |
+| Project | A package's route library is read only in a selected project. Without one, guard modifiers are not linked and handler names do not navigate |
+| Rename refused | An imported handler, guard or policy reads the segment, no parameter reads it, or the new name repeats a segment. In a file with imports, rename needs a checked workspace, as elsewhere |
+
+Not built: a literal `prefix:` in `bootstrap`, a typed `resource` path and named errors choosing a guard's status. Check: `cargo test --locked --all-features --test route_literals --test lsp`.
 
 ## Records: fields, defaults, methods and composition
 

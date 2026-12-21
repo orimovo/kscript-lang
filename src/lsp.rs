@@ -10,6 +10,7 @@ mod analysis;
 mod features;
 mod navigation;
 mod queries;
+mod routes;
 mod sql;
 mod workspace;
 #[cfg(feature = "docs")]
