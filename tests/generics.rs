@@ -242,3 +242,62 @@ fn deeply_nested_list_types_are_a_syntax_error_not_a_crash() {
         "{out}"
     );
 }
+
+const FIND: &str = "interface Issue { id: int, closed: bool }\nfn find<T>(self: list<T>, test: fn(T): bool): T? {\n    for item in self {\n        if test(item) => return item\n    }\n    return null\n}\nlet issues: list<Issue> = [{id: 1, closed: true}, {id: 2, closed: false}]\n";
+
+#[test]
+fn a_callback_takes_the_type_the_earlier_arguments_fixed() {
+    parity(
+        &format!(
+            "{FIND}fn open(i: Issue): bool => not i.closed\nlet hit: Issue? = find(issues, fn(i) => not i.closed)\necho hit?.id\necho find(issues, open)?.id\necho find(issues, fn(i: Issue) => i.id == 9)\nlet numbers: list<int> = [1, 2, 3]\necho find(numbers, fn(n) => n > 1)"
+        ),
+        "2\n2\nnull\n2",
+    );
+}
+
+#[test]
+fn an_unrelated_callback_fails_at_the_argument() {
+    for (call, code) in [
+        ("find(issues, fn(i: string) => true)", "KS_TYPE"),
+        ("find(issues, fn(i) => i.id)", "KS_TYPE"),
+        ("find(issues, fn(i) => i.nope)", "KS_FIELD"),
+        ("find(issues, fn(a, b) => true)", "KS_TYPE"),
+        ("find(issues, fn(n: int) => true)", "KS_TYPE"),
+    ] {
+        let error = fails(&format!("{FIND}echo {call}"), code);
+        // The report lands inside the callback, not on the call.
+        let source = format!("{FIND}echo {call}");
+        let callback = source.rfind("fn(").unwrap();
+        let start = error["start"].as_u64().unwrap() as usize;
+        assert!(start >= callback, "{call} {error}");
+    }
+    fails(
+        &format!("{FIND}fn wrong(i: int): bool => true\necho find(issues, wrong)"),
+        "KS_TYPE",
+    );
+}
+
+#[test]
+fn a_list_method_over_any_element_type_works_as_an_import() {
+    let script = Script::new(
+        "import \"./lib.kscript\" as lib\ninterface Issue { id: int }\nlet issues: list<Issue> = [{id: 1}, {id: 2}]\necho issues->find(fn(i) => i.id == 2)?.id\nlet none: Issue? = issues->find(fn(i) => i.id == 7)\necho none == null\n",
+    );
+    std::fs::write(
+        script.0.join("lib.kscript"),
+        "export fn find<T>(self: list<T>, test: fn(T): bool): T? {\n    for item in self {\n        if test(item) => return item\n    }\n    return null\n}\n",
+    )
+    .unwrap();
+    assert_eq!(script.invoke("run", &[], 0)["output"], "2\ntrue");
+}
+
+#[test]
+fn a_contract_bound_accepts_a_real_and_a_fake_and_keeps_the_contract_result() {
+    parity(
+        "interface Labelled { fn label(): string }\nstruct Real {\n    n: string\n    fn label(): string => \"real {this.n}\"\n}\nstruct Fake { fn label(): string => \"fake\" }\nfn name<T: Labelled>(item: T): string => item->label()\nfn same<T: Labelled>(item: T): T => item\nfn each<T: Labelled>(item: T, f: fn(T): string): string => f(item)\necho name(Real(n: \"a\"))\necho name(Fake())\necho same(Real(n: \"b\"))->label()\necho each(Fake(), fn(t) => t->label())",
+        "real a\nfake\nreal b\nfake",
+    );
+    fails(
+        "interface Labelled { fn label(): string }\nstruct Bad { fn label(): int => 1 }\nfn name<T: Labelled>(item: T): string => item->label()\necho name(Bad())",
+        "KS_CONTRACT",
+    );
+}
