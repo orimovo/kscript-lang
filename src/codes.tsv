@@ -1,3 +1,5 @@
+KS_ADDON_PENDING	Add-on cannot run yet	Add-ons are declared and checked, but how one runs is not decided, so none is silently skipped.	Remove the ->name() call and write the behaviour in the function.
+KS_ADDON_TARGET	Add-on does not fit	An add-on declares the functions it fits with 'on fn(..)', and goes only on a declared function.	Use the add-on on a function with the declared parameters and result.
 KS_AGENTS	Agent guide file is unmanaged or has invalid markers	KScript only rewrites AGENTS.md content between one correctly placed pair of markers.	Close any open Markdown fence and keep exactly one pair of KScript markers, each on its own line, in AGENTS.md.
 KS_ARGUMENT	Wrong number of arguments	A function or method call must pass exactly the number of arguments its declaration expects.	Match the call's argument count to the function's parameter list.
 KS_ASSERT	Assertion failed	An assert statement must evaluate to true.	Fix the condition or the value under test so the asserted expression is true.

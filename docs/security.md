@@ -326,6 +326,10 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 A `[guards, handler]` list lowers to `->use`, so it cannot skip a group guard or a function's own `->can`. When a route would reject a body, segment or missing record, it first asks the handler's `->can`, so a refused caller gets 403 and learns nothing about the input. A record or provider the policy itself reads is still resolved first. A guard's own parameters are checked before it runs. [Typed segments](language.md#typed-route-literals) never echo the rejected value. Regression: [`tests/route_literals.rs`](../tests/route_literals.rs).
 
+## Function add-ons
+
+[`->name()`](language.md#add-ons) is refused until add-ons can run, so no written behaviour is dropped in silence and no add-on changes grants or shares a result between users. `->can` must be written first. The pass that links a library's `index()` keeps a guard or add-on written on it. Before this, it removed such a guard. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs).
+
 ## Declared errors: the payload is checked at the handler
 
 `catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload never appears in a diagnostic. Do not use an error's payload as proof of identity: the `type` is only a name.

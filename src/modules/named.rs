@@ -73,6 +73,7 @@ fn declarations(stmts: &[Stmt]) -> HashMap<&str, bool> {
         let (name, export) = match &stmt.kind {
             S::Fn(f) => (&f.name, f.export),
             S::Type(t) => (&t.name, t.export),
+            S::AddOn(a) => (&a.name, a.export),
             // Every top-level constant is exported.
             S::Constant { name, .. } => (name, true),
             _ => continue,
@@ -162,6 +163,7 @@ impl Walk<'_> {
                     self.expr(e);
                 }
             }
+            S::AddOn(a) => self.declare(&a.name, start, end),
             S::Try(body, catches, cleanup) => {
                 self.block(body);
                 for c in catches {
@@ -195,7 +197,9 @@ impl Walk<'_> {
                 }
                 self.block(&mut each.body);
             }
-            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) => self.expr(e),
+            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) | S::Apply(e) => {
+                self.expr(e)
+            }
             S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
         }
     }

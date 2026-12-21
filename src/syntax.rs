@@ -54,6 +54,10 @@ pub enum S {
     /// every way of running the body asks first. It holds the policy and the
     /// function's parameter names, the only values the policy can read.
     Guard(Expr, Vec<String>),
+    /// `export modifier name<T> on fn(..): R`, a module declaration.
+    AddOn(Box<AddOn>),
+    /// `->name()` on a function: the add-on's name, spanning `->` to `)`.
+    Apply(Expr),
     Type(Refinement),
     // A module declaration, never an executable binding or initializer.
     Constant {
@@ -88,6 +92,16 @@ pub struct ForLoop {
     pub items: Expr,
     pub step: Option<Expr>,
     pub body: Vec<Stmt>,
+}
+
+/// A declared add-on and the functions it fits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddOn {
+    pub name: String,
+    pub export: bool,
+    pub vars: Vec<String>,
+    pub params: Vec<String>,
+    pub result: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1455,6 +1469,12 @@ impl<'a> Parser<'a> {
                         found = true;
                         None
                     }
+                    S::AddOn(a) if a.name == name => {
+                        repeated |= a.export;
+                        a.export = true;
+                        found = true;
+                        None
+                    }
                     S::Type(t) if t.name == name => {
                         repeated |= t.export;
                         t.export = true;
@@ -2439,6 +2459,17 @@ impl<'a> Parser<'a> {
                 }
                 S::Type(self.json_mapping(false)?)
             }
+            // `modifier` stays an ordinary name unless a declaration follows.
+            "modifier" if self.add_on_declared(1) => {
+                if !top {
+                    return Err(self.peek().error("Only allowed at top level"));
+                }
+                S::AddOn(Box::new(self.add_on(false)?))
+            }
+            "export" if top && self.ahead(1) == "modifier" && self.add_on_declared(2) => {
+                self.bump();
+                S::AddOn(Box::new(self.add_on(true)?))
+            }
             // `sealed` stays an ordinary name anywhere else.
             "sealed"
                 if self.ahead(1) == "type"
@@ -2466,6 +2497,14 @@ impl<'a> Parser<'a> {
             // keeps the declared form's typed parameters.
             "fn" if !top && self.tokens.get(self.at + 1).is_some_and(|t| t.word()) => {
                 let f = self.function()?;
+                if let Some(s) = f.body.iter().find(|s| matches!(s.kind, S::Apply(_))) {
+                    return Err(diagnostic_at(
+                        "KS_ADDON_TARGET",
+                        "Add-ons go on declared functions",
+                        s.start,
+                        s.end,
+                    ));
+                }
                 S::Lambda(f.name.clone(), Box::new(f))
             }
             "fn" | "export" | "import" if !top => {
@@ -3633,7 +3672,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.need(")")?;
-        let result = if !self.guard_ahead() && self.take("->") {
+        let result = if !self.guard_ahead() && !self.apply_ahead() && self.take("->") {
             Some(self.ty()?)
         } else {
             self.result_type()?
@@ -3641,6 +3680,21 @@ impl<'a> Parser<'a> {
         let mut guards = vec![];
         while self.guard_ahead() {
             guards.push(self.guard()?);
+        }
+        let mut applied = vec![];
+        while self.apply_ahead() {
+            applied.push(self.apply()?);
+        }
+        // Guards are the authorisation boundary, so no add-on ever reads as
+        // wrapping one.
+        if !applied.is_empty() && self.guard_ahead() {
+            return Err(self.peek().error("Write ->can before add-ons"));
+        }
+        if !applied.is_empty() && lambda {
+            return Err(self.peek().error("Add-ons go on declared functions"));
+        }
+        if !applied.is_empty() && self.bodyless_ok && !matches!(self.text(), "{" | "=>") {
+            return Err(self.peek().error("A contract method cannot take an add-on"));
         }
         if !guards.is_empty() && self.bodyless_ok && !lambda && !matches!(self.text(), "{" | "=>") {
             return Err(self
@@ -3721,6 +3775,7 @@ impl<'a> Parser<'a> {
                 start,
                 end,
             })
+            .chain(applied)
             .chain(body)
             .collect();
         Ok(Function {
@@ -3731,6 +3786,90 @@ impl<'a> Parser<'a> {
             params,
             result,
             body,
+        })
+    }
+    // `name<` or `name on` after `modifier`, at token offset `at`.
+    fn add_on_declared(&self, at: usize) -> bool {
+        self.tokens
+            .get(self.at + at)
+            .is_some_and(|name| name.word() && !name.newline)
+            && matches!(self.ahead(at + 1), "<" | "on")
+    }
+    /// `modifier name<T> on fn(A, T): R`.
+    fn add_on(&mut self, export: bool) -> Result<AddOn> {
+        self.bump();
+        let token = self.peek();
+        let name = self.name()?;
+        if name == "can" {
+            return Err(token.error("->can is the built-in guard"));
+        }
+        let mut vars = vec![];
+        if self.text() == "<" {
+            self.join();
+            loop {
+                let at = self.peek();
+                let var = self.type_name()?;
+                if vars.contains(&var) || vars.len() >= 8 {
+                    return Err(at.error("Duplicate or too many type parameters"));
+                }
+                vars.push(var);
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.tokens[self.at].left = true;
+            self.need(">")?;
+        }
+        self.need("on")?;
+        self.need("fn")?;
+        self.tokens[self.at].left = true;
+        self.need("(")?;
+        let mut params = vec![];
+        while self.text() != ")" {
+            params.push(self.ty()?);
+            if !self.take(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        let result = self.result_type()?;
+        Ok(AddOn {
+            name,
+            export,
+            vars,
+            params,
+            result,
+        })
+    }
+    // `->name(`. `->fn(..)` is a function result type, and `_` is the
+    // editor's placeholder for a member not yet typed.
+    fn apply_ahead(&self) -> bool {
+        self.text() == "->"
+            && self.ahead(2) == "("
+            && !matches!(self.ahead(1), "can" | "fn" | "_")
+            && self.tokens.get(self.at + 1).is_some_and(|t| t.word())
+    }
+    fn apply(&mut self) -> Result<Stmt> {
+        let start = self.peek().start;
+        self.join();
+        let at = self.peek().start;
+        let name = self.name()?;
+        let value = Expr {
+            end: at + name.len(),
+            kind: E::Name(name),
+            start: at,
+        };
+        self.tokens[self.at].left = true;
+        self.tokens[self.at].right = true;
+        self.need("(")?;
+        if self.text() != ")" {
+            return Err(self.peek().error("An add-on takes no arguments yet"));
+        }
+        let end = self.bump().end;
+        Ok(Stmt {
+            kind: S::Apply(value),
+            start,
+            end,
         })
     }
     fn guard_ahead(&self) -> bool {
