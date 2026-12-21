@@ -1,0 +1,4 @@
+import "./solution.kscript" { drain }
+for line in drain(["a:2", "b:0", "c:5"], 3) {
+    echo line
+}

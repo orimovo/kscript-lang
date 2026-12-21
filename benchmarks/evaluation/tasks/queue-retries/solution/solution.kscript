@@ -1,0 +1,24 @@
+struct Job { name: string, failures: int, tries: int }
+
+export fn drain(jobs: list<string>, limit: int): list<string> {
+    var queue: list<Job> = []
+    for text in jobs {
+        queue = queue->push(Job(name: text->before(":"), failures: text->after(":")->toInt(), tries: 0))
+    }
+    var out: list<string> = []
+    var at = 0
+    while at < queue.length {
+        let job = queue[at]
+        at += 1
+        let tries = job.tries + 1
+        if tries > job.failures {
+            out = out->push("ok ${job.name}")
+        } else if tries >= limit {
+            out = out->push("dead ${job.name}")
+        } else {
+            out = out->push("retry ${job.name}")
+            queue = queue->push(Job(name: job.name, failures: job.failures, tries: tries))
+        }
+    }
+    return out
+}

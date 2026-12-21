@@ -1,0 +1,7 @@
+struct Issue { id: int, title: string, closed: bool }
+
+export fn summary(id: int, title: string): string {
+    let issue: Issue = {id: id, title: title, closed: false}
+    let state = if issue.closed { "closed" } else { "open" }
+    return "#${issue.id} ${issue.title} (${state})"
+}
