@@ -14,8 +14,17 @@ if kind == "http" {
             if path == "/swap" { options = {maxMessage: 1000, name: "user", replace: true} }
             if path == "/team" { options = {maxMessage: 1000, labels: ["team"]} }
             if path == "/openfail" { options = {maxMessage: 1000} }
+            if path == "/idle" { options = {maxMessage: 1000, idle: 1000} }
+            if path == "/timers" { options = {maxMessage: 1000} }
             if path == "/web" { options = {maxMessage: 1000, origins: ["https://ok.test"]} }
             let result = socket.upgrade(options)
+            if path == "/timers" {
+                let id = result->get("socket", 0)
+                socket.timer(id, "once", 200)
+                socket.repeat(id, "beat", 300)
+                socket.timer(id, "gone", 250)
+                socket.cancelTimer(id, "gone")
+            }
             if path == "/openfail" {
                 let list = [1]
                 let broken = list[5]
@@ -43,10 +52,17 @@ if kind == "http" {
     let data = event->get("data", "")
     if data == "close" {
         socket.close(id, 4005)
+    } else if data == "stop" {
+        socket.cancelTimer(id, "beat")
+        socket.send(id, "stopped")
     } else {
         let size = data.length
         socket.send(id, "echo:{size}")
     }
+} else if kind == "timer" {
+    let id = event->get("socket", 0)
+    let key = event->get("key", "")
+    socket.send(id, "timer:{key}")
 } else if kind == "close" {
     let code = event->get("code", 0)
     if event->get("peer", false) {

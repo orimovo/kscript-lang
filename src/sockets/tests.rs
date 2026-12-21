@@ -71,6 +71,11 @@ fn repeated_or_smuggling_headers_refuse_the_upgrade() {
     for extra in [
         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
         "Origin: a\r\nOrigin: b\r\n",
+        "Host: b\r\n",
+        "Upgrade: websocket\r\n",
+        "Sec-WebSocket-Version: 13\r\n",
+        "Sec-WebSocket-Protocol: a\r\nSec-WebSocket-Protocol: b\r\n",
+        "Content-Length: 0\r\nContent-Length: 0\r\n",
         "Transfer-Encoding: chunked\r\n",
         "Content-Length: 5\r\n",
         "Bad Name: x\r\n",
@@ -78,6 +83,16 @@ fn repeated_or_smuggling_headers_refuse_the_upgrade() {
     ] {
         assert!(handshake(&request(extra)).is_none(), "{extra}");
     }
+    // A proxy may add a second line of a list field. The fields that decide
+    // the upgrade stay single.
+    for extra in [
+        "X-Forwarded-For: 10.0.0.1\r\nX-Forwarded-For: 10.0.0.2\r\n",
+        "Cookie: a=1\r\nCookie: b=2\r\n",
+    ] {
+        assert!(handshake(&request(extra)).is_some(), "{extra}");
+    }
+    let joined = handshake(&request("Connection: keep-alive\r\n"));
+    assert!(joined.is_some());
     // Bytes after the head are not part of the handshake.
     assert!(handshake(&format!("{}GET / HTTP/1.1\r\n\r\n", request(""))).is_none());
 }
@@ -158,11 +173,11 @@ fn server_frames_are_unmasked_with_the_shortest_length() {
 #[test]
 fn close_codes_follow_the_registry() {
     for code in [
-        1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999,
+        1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014, 3000, 4999,
     ] {
         assert!(valid_close_code(code), "{code}");
     }
-    for code in [0, 999, 1004, 1005, 1006, 1012, 1015, 1016, 2999, 5000] {
+    for code in [0, 999, 1004, 1005, 1006, 1015, 1016, 2999, 5000] {
         assert!(!valid_close_code(code), "{code}");
     }
     for code in [1000, 1008, 1009, 4000, 4999] {
@@ -610,6 +625,7 @@ fn a_target_needs_exactly_one_of_handle_or_name() {
 #[test]
 fn the_socket_count_is_bounded() {
     let sockets = Sockets::default();
+    sockets.configure(None, None, Some(256));
     let mut keep = Vec::new();
     for _ in 0..MAX_SOCKETS {
         let (id, client) = open(&sockets, &[]);
@@ -759,3 +775,7 @@ fn a_failed_upgrading_request_closes_the_socket_and_drops_messages() {
     assert!(sockets.event().is_none());
     assert_eq!(sockets.lock().queued, 0);
 }
+
+mod client;
+mod clock;
+mod heads;
