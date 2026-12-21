@@ -3440,14 +3440,14 @@ impl Compiler<'_, '_> {
                 }
             }
             E::Map(items, spans) => {
-                // A key starting with `#` is the compiler's own, such as the
-                // tag of a tagged enum, so source cannot forge one.
+                // `#tag` is the compiler's own key for a tagged enum variant,
+                // so source cannot forge one. Other `#` keys are ordinary.
                 if let Some(at) = items
                     .iter()
                     .zip(spans)
-                    .find_map(|((key, _), at)| key.starts_with('#').then_some(*at))
+                    .find_map(|((key, _), at)| (key == "#tag").then_some(*at))
                 {
-                    return Err(err("KS_SYNTAX", at, "Map keys cannot start with #"));
+                    return Err(err("KS_SYNTAX", at, "Map key #tag is reserved"));
                 }
                 self.map(items, None)?;
                 "map"

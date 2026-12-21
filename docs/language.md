@@ -365,7 +365,7 @@ echo title
 | Subject typed `any` | Checked once as the enum named by the first arm, then matched. It must be a constructed or decoded variant: a plain map is `KS_TYPE` (decode it first) |
 | `r.issue` outside an arm | `KS_FIELD`. A payload is read only where a variant was selected |
 | `match` without a final `_` | Still `KS_SYNTAX`. Coverage checks are a later change |
-| Map literal keys starting with `#` | `KS_SYNTAX`. This only catches an accident. It is not a security boundary: `m["#tag"] = ...` still builds a tag in a script |
+| Map literal key `"#tag"` (other keys starting with `#` stay ordinary) | `KS_SYNTAX`. This only catches an accident. It is not a security boundary: `m["#tag"] = ...` still builds a tag in a script |
 
 Arm results join: all arms of one type give that type, otherwise `any`. Unselected arms do not run. The value is a map holding the tag `#tag` and the payload, so `==`, `echo` and `toJson` work and `kscript describe` lists each variant's fields under `variants` and its `decode`. Requiring one, exhaustive matching and typed exception payloads are the two later changes of plan step 06.
 
