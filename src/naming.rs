@@ -245,7 +245,7 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
                 }
                 visit(&each.body, f);
             }
-            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) => expr(e, f),
+            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) => expr(e, f),
             S::Type(decl) => {
                 for e in &decl.choices {
                     expr(e, f)

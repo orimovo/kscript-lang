@@ -314,6 +314,10 @@ The mark says which type checked a value; it is not a signature. Code in the dec
 
 Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/handler_injection.rs`](../tests/handler_injection.rs).
 
+## Function guards
+
+[`->can(policy)`](language.md#guards-on-functions) is compiled into the function, so no caller can skip it. It is only as good as its inputs: the person a policy checks must come from a provider or other trusted source, never a path segment, query or body. A route handler with a guard reads no query value, and no request body for a policy parameter. A route without any guard is still public.
+
 ## Declared errors: the payload is checked at the handler
 
 `catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload never appears in a diagnostic. Do not use an error's payload as proof of identity: the `type` is only a name.

@@ -253,3 +253,27 @@ fn an_exported_component_is_refused_until_it_can_be_called() {
     );
     assert_eq!(d["code"], "KS_MODULE_BODY", "{d}");
 }
+
+// A component action is one more way of calling a guarded method.
+#[test]
+fn a_guarded_component_action_is_refused() {
+    let p = Project::new("guarded");
+    p.put(
+        "main.test.kscript",
+        r#"import './comp.kscript' as component
+fn mayBump(by: int): bool => by < 10
+component Counter {
+    count: int = 0
+    fn add(by: int)->can(mayBump) {
+        echo "effect"
+        return {count: count + by}
+    }
+}
+let s: Counter = {count: 1}
+let refused = Counter.add(s, 50) catch Forbidden => s
+echo refused.count
+echo Counter.add(s, 2).count"#,
+    );
+    let output = p.ok(&["run", "main.test.kscript"])["output"].clone();
+    assert_eq!(output, "1\neffect\n3");
+}

@@ -382,3 +382,40 @@ echo serve(\"/books\", \"ann\", {{title: \"Go\", pages: 3, key: \"k\"}}, {{}})"
     let out = p.ok(&["run", "main.test.kscript", "--locked"]);
     assert_eq!(out["output"], "ann Go 3\n422 sold\n422 key");
 }
+
+// The person a function's own policy reads comes from a provider or the
+// path, never from the request body.
+#[test]
+fn a_policy_parameter_never_comes_from_the_request_body() {
+    let p = Project::new("policy-body");
+    let app = APP.split("fn serve(").next().unwrap();
+    // A local that shares the policy's name hides nothing.
+    let serve = "fn serve(): string {\n    let titled = 1\n    return routes(\"/b\", \"\", {title: \"t\"}, {}) {\n        post(\"/b\", save)\n    }\n}\n";
+    let guarded = "fn titled(input: NewBook): bool => true\nfn save(user: auth.User, input: NewBook): string->can(titled) => user.name\n";
+    p.put("main.test.kscript", &format!("{app}{guarded}{serve}"));
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_ROUTE_PARAM", "{data}");
+}
+
+// The route and the direct call ask the handler's own policy about the same
+// provided user.
+#[test]
+fn a_provided_user_is_refused_by_the_route_and_the_direct_call() {
+    let p = Project::new("policy-route");
+    let app = APP.split("fn serve(").next().unwrap();
+    let source = r#"fn isAnn(user: auth.User): bool => user.name == "ann"
+fn mine(user: auth.User): string->can(isAnn) => "mine " + user.name
+fn serve(token: string): string {
+    return routes("/m", token, null, {}) {
+        get("/m", mine)
+    }
+}
+echo serve("ann")
+echo serve("bob")
+echo mine({id: 2, name: "bob"}) catch Forbidden => "no""#;
+    p.put("main.test.kscript", &format!("{app}{source}"));
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], "mine ann\nfail Forbidden\nno");
+}

@@ -1795,6 +1795,114 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
+    /// `->can(policy)`: call the declared policy with the guarded function's
+    /// parameters of the same names, and raise `Forbidden` unless it answers
+    /// `true`. Nothing the caller passes can choose the policy.
+    pub(super) fn policy_guard(&mut self, policy: &Expr, params: &[String]) -> Result<()> {
+        let at = span(policy);
+        self.at = at;
+        let root = match &policy.kind {
+            E::Property(alias, ..) => &alias.kind,
+            kind => kind,
+        };
+        if let E::Name(name) = root
+            && self.find(name).is_ok()
+        {
+            return Err(err("KS_NAME", at, "A parameter or local hides the policy"));
+        }
+        let Some((owner, id)) = self.declared_function(policy) else {
+            return Err(err("KS_CALL", at, "Expected a declared policy function"));
+        };
+        self.check_access(owner, id, at)?;
+        let f = self.cx.functions[id - 1].1;
+        // `Block.dispatch` fills an action's parameters from the client's
+        // input, so the policy of a dispatched member reads none of them.
+        if !f.params.is_empty()
+            && let Some((block, _)) = self.function.and_then(|f| f.name.split_once(".@"))
+            && self.cx.names[self.module].contains_key(format!("{block}.dispatch").as_str())
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                at,
+                "A dispatched action's policy cannot read the action input",
+            ));
+        }
+        if f.result
+            .as_deref()
+            .is_none_or(|r| self.cx.resolve(owner, r) != "bool")
+        {
+            return Err(err("KS_SIGNATURE", at, "A policy returns bool"));
+        }
+        let node = |kind| Expr {
+            kind,
+            start: at.0,
+            end: at.1,
+        };
+        let mut args = vec![];
+        for p in &f.params {
+            if !params.contains(&p.name) {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    at,
+                    &format!(
+                        "The policy parameter {} is not a parameter of the guarded function",
+                        p.name
+                    ),
+                ));
+            }
+            args.push(Arg {
+                label: Some(p.name.clone()),
+                start: at.0,
+                end: at.1,
+                value: node(E::Name(p.name.clone())),
+            });
+        }
+        self.bind_call(owner, id, &args, None)?;
+        self.at = at;
+        let refuse = self.emit(Op::BranchFalse(0));
+        let allowed = self.emit(Op::Jump(0));
+        self.patch(refuse);
+        // Constant text: a refusal carries no value of the call.
+        let text = |s: &str| node(E::Str(s.into()));
+        self.expr(&node(E::Map(
+            vec![
+                ("type".into(), text("Forbidden")),
+                ("message".into(), text("Refused by a policy")),
+            ],
+            vec![],
+        )))?;
+        self.emit(Op::Raise);
+        self.patch(allowed);
+        Ok(())
+    }
+
+    /// The names of the parameters the `->can` policies of a function read.
+    /// Resolved in the function's module: a local at the route site that
+    /// shares a policy's name must not hide what the policy reads.
+    fn policy_params(&self, owner: usize, f: &Function) -> Vec<String> {
+        f.body
+            .iter()
+            .filter_map(|s| {
+                let S::Guard(policy, _) = &s.kind else {
+                    return None;
+                };
+                let (module, name) = match &policy.kind {
+                    E::Name(name) => (owner, name),
+                    E::Property(alias, name, ..) => {
+                        let E::Name(alias) = &alias.kind else {
+                            return None;
+                        };
+                        (*self.cx.modules[owner].imports.get(alias)?, name)
+                    }
+                    _ => return None,
+                };
+                self.cx.names[module].get(name.as_str()).copied()
+            })
+            .flat_map(|id| self.cx.functions[id - 1].1.params.iter())
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
     fn handler_reference(
         &mut self,
         c: &mut Contract,
@@ -1826,6 +1934,13 @@ impl Compiler<'_, '_> {
             _ => self.declared_function(target),
         };
         let signature_owner = signature.map_or(self.module, |(owner, _)| owner);
+        // A handler with `->can` on itself is guarded like a route with one:
+        // a query value must not choose what its policy sees.
+        let guarded = signature
+            .is_some_and(|(_, id)| crate::syntax::guard_count(self.cx.functions[id - 1].1) > 0);
+        let policy_params = signature.map_or_else(Vec::new, |(owner, id)| {
+            self.policy_params(owner, self.cx.functions[id - 1].1)
+        });
         let signature = signature.map(|(owner, id)| (owner, &self.cx.functions[id - 1].1.params));
         parameterless |= signature.is_some_and(|(_, p)| p.is_empty());
         if !parameterless && self.exported(c.owner, "context") {
@@ -1856,7 +1971,40 @@ impl Compiler<'_, '_> {
             let rest = &params[args.len()..];
             // Behind a keyed guard every handler parameter is a path segment.
             // A query value could otherwise name a record the guard never saw.
-            let hook = match &c.keyed {
+            // The request body is the client's, so it never supplies a value
+            // a policy reads, as for a route's own guard.
+            if let Some(p) = rest
+                .iter()
+                .find(|p| policy_params.contains(&p.name) && self.bodied(c, owner, p))
+            {
+                return Err(err(
+                    "KS_ROUTE_PARAM",
+                    self.at,
+                    &format!("A policy cannot read the request body parameter {}", p.name),
+                ));
+            }
+            let keyed = c.keyed.clone().or_else(|| {
+                let route = c.leaf.as_ref().map_or_else(
+                    || self.exported(c.owner, "pathParam"),
+                    |p| p.starts_with('/'),
+                );
+                (guarded && route).then(|| c.leaf.clone())
+            });
+            // On any other block `param` answers from the client, so a
+            // policy reads only what the compiler supplies by its type.
+            if guarded
+                && keyed.is_none()
+                && let Some(p) = rest
+                    .iter()
+                    .find(|p| policy_params.contains(&p.name) && !self.injected(c, owner, p))
+            {
+                return Err(err(
+                    "KS_ROUTE_PARAM",
+                    self.at,
+                    &format!("A policy cannot read the client's {}", p.name),
+                ));
+            }
+            let hook = match &keyed {
                 None => {
                     // F22: a required parameter the literal path does not
                     // name has no source, so it is an error, not a 422 at
@@ -2066,6 +2214,11 @@ impl Compiler<'_, '_> {
 
     #[cfg(not(feature = "host"))]
     fn provided(&self, _: &str) -> bool {
+        false
+    }
+
+    #[cfg(not(feature = "host"))]
+    fn bodied(&self, _: &Contract, _: usize, _: &crate::syntax::Param) -> bool {
         false
     }
 

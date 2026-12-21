@@ -195,7 +195,7 @@ impl Walk<'_> {
                 }
                 self.block(&mut each.body);
             }
-            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) => self.expr(e),
+            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) => self.expr(e),
             S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
         }
     }
