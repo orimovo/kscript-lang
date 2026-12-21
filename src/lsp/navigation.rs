@@ -181,6 +181,10 @@ impl Server {
             spans.entry(file.into()).or_default().push(span.clone());
             Some(())
         })?;
+        // All or nothing: a partial rename would leave the package behind.
+        if project && !spans.keys().all(|file| self.workspace.editable(file)) {
+            return None;
+        }
         for (file, mut spans) in spans {
             spans.sort_unstable_by_key(|s| s.start);
             let context = Some((self, file.as_str()));
@@ -208,7 +212,7 @@ impl Server {
                             .first()
                             .is_some_and(|&p| a.symbols[p].name == "self"))
         };
-        (project || a.doc.valid)
+        (project && self.workspace.editable(uri) || !project && a.doc.valid)
             && a.symbol_id(s).is_some_and(|id| !a.routing.frozen(id))
             && !matches!(s.kind, "property" | "enumMember" | "builder")
             && !protocol(s)

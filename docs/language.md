@@ -840,6 +840,7 @@ String paths still work and are not type checked. The editor works inside a lite
 | Go to definition and hover | A segment name goes to the handler's parameter (else a guard's), a type to its declaration |
 | Rename | A segment, the parameters it fills and their `->can` policy parameters change together |
 | Project | A package's route library is read only in a selected project. Without one, guard modifiers are not linked and handler names do not navigate |
+| Pinned packages | A rename that would edit any file inside a pinned dependency is refused whole; unpinned `path` dependencies still rename |
 | Rename refused | An imported handler, guard or policy reads the segment, no parameter reads it, or the new name repeats a segment. In a file with imports, rename needs a checked workspace, as elsewhere |
 
 Not built: a literal `prefix:` in `bootstrap`, a typed `resource` path and named errors choosing a guard's status. Check: `cargo test --locked --all-features --test route_literals --test lsp`.

@@ -489,6 +489,9 @@ impl Server {
                 }
             }
             if !edits.is_empty() {
+                if self.workspace.selected() && !self.workspace.editable(uri) {
+                    return None;
+                }
                 if let Some(file) = self.workspace.files.get(uri) {
                     file.current(self.documents.contains_key(uri))?;
                 }

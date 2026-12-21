@@ -2523,6 +2523,131 @@ echo plain";
         p.finish();
     }
 
+    fn sha(data: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(data))
+    }
+
+    // A pin covers the entry alone, or the hashes of the entry and each part.
+    fn package_sha(entry: &str, parts: &[&str]) -> String {
+        if parts.is_empty() {
+            return sha(entry.as_bytes());
+        }
+        let hashes: String = std::iter::once(&entry)
+            .chain(parts)
+            .map(|text| sha(text.as_bytes()))
+            .collect();
+        sha(hashes.as_bytes())
+    }
+
+    // An edit to a pinned package's source would break its pin.
+    #[test]
+    fn rename_never_edits_a_pinned_package_and_still_edits_the_project() {
+        let record = "export interface Options { code: int = 200 }\n";
+        for (name, part) in [
+            ("pin-record", Some(record)),
+            ("pin-plain", Some("export const code: int = 200\n")),
+            ("pin-none", None),
+        ] {
+            let manifest = format!(
+                r#"{{"schemaVersion":1,"name":"team/shared","kind":"library","version":"0.1.0","exports":{{".":"src/index.kscript"}},{}"dependencies":{{}},"capabilities":[]}}"#,
+                part.map_or("", |_| r#""parts":["src/types.kscript"],"#)
+            );
+            let library =
+                "import './helper.kscript' as helper\nexport fn greet(): string => helper.hi()\n";
+            let source = "import 'team/shared' as demo\nimport './local.kscript' as local\nfn twice(text: string): string => text + text\necho twice(demo.greet() + local.shout())\n";
+            let parts = part.map_or(vec![], |text| vec![text]);
+            let pin = json!({
+                "version": "0.1.0",
+                "manifestSha256": sha(manifest.as_bytes()),
+                "sourceSha256": package_sha(library, &parts),
+            });
+            let app = json!({
+                "schemaVersion": 1,
+                "main": "main.kscript",
+                "dependencies": {"team/shared": {"path": "shared", "pin": pin}},
+            })
+            .to_string();
+            let mut files = vec![
+                ("kscript.json", app.as_str()),
+                ("local.kscript", "export fn shout(): string => \"yo\"\n"),
+                ("shared/kscript.json", manifest.as_str()),
+                ("shared/src/index.kscript", library),
+                (
+                    "shared/src/helper.kscript",
+                    "export fn hi(): string => \"hi\"\n",
+                ),
+            ];
+            files.extend(part.map(|text| ("shared/src/types.kscript", text)));
+            let Some(mut p) = Project::open(name, source, &files) else {
+                return;
+            };
+            let at = p.ask("textDocument/prepareRename", "greet()", 0, 1);
+            assert_eq!(at, Value::Null, "{name}");
+            assert_eq!(p.renamed("greet()", 0, 1, "hello"), None, "{name}");
+            assert_eq!(
+                p.renamed("twice(text", 0, 1, "double"),
+                Some(source.replace("twice", "double")),
+                "{name}"
+            );
+            let (main, local) = (p.uri("main.kscript"), p.uri("local.kscript"));
+            // Renaming a file must not rewrite the import inside the package.
+            let moved = p.uri("shared/src/helper.kscript");
+            let files =
+                json!({"files":[{"oldUri":moved,"newUri":moved.replace("helper", "other")}]});
+            p.client
+                .send(json!({"method":"workspace/willRenameFiles","params":files,"id":900}));
+            assert_eq!(p.client.read()["error"]["code"], -32602, "{name}");
+            let (line, col) = find(source, "shout", 0, 1);
+            let mut params = point(&main, line, col);
+            params["newName"] = json!("call");
+            let changes = p.client.request("textDocument/rename", params);
+            for uri in [&main, &local] {
+                assert_eq!(changes["changes"][uri][0]["newText"], "call", "{name}");
+            }
+            assert_eq!(changes["changes"].as_object().unwrap().len(), 2, "{name}");
+            p.finish();
+        }
+    }
+
+    // The symbol is editable, but one of its readers is inside the pin.
+    #[test]
+    fn rename_refuses_a_project_symbol_that_a_pinned_package_reads() {
+        let manifest = r#"{"schemaVersion":1,"name":"team/shared","kind":"library","version":"0.1.0","exports":{".":"src/index.kscript"},"dependencies":{"team/base":{"shared":true}},"capabilities":[]}"#;
+        let base = r#"{"schemaVersion":1,"name":"team/base","kind":"library","version":"0.1.0","exports":{".":"src/index.kscript"}}"#;
+        let library = "import 'team/base' as base\nexport fn greet(): string => base.title()\n";
+        let source = "import 'team/shared' as demo\nimport 'team/base' as base\necho demo.greet() + base.title()\n";
+        let pin = json!({
+            "version": "0.1.0",
+            "manifestSha256": sha(manifest.as_bytes()),
+            "sourceSha256": package_sha(library, &[]),
+        });
+        let app = json!({
+            "schemaVersion": 1,
+            "main": "main.kscript",
+            "dependencies": {
+                "team/shared": {"path": "shared", "pin": pin},
+                "team/base": {"path": "base"},
+            },
+        })
+        .to_string();
+        let files = [
+            ("kscript.json", app.as_str()),
+            ("base/kscript.json", base),
+            (
+                "base/src/index.kscript",
+                "export fn title(): string => \"t\"\n",
+            ),
+            ("shared/kscript.json", manifest),
+            ("shared/src/index.kscript", library),
+        ];
+        let Some(mut p) = Project::open("pin-reader", source, &files) else {
+            return;
+        };
+        assert_eq!(p.renamed("title()", 0, 1, "label"), None);
+        p.finish();
+    }
+
     const MAIN: &str = "file:///app/main.kscript";
 
     fn routes_client(source: &str) -> Option<Client> {

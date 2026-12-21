@@ -33,6 +33,9 @@ pub(super) struct Snapshot {
     // Keep both strings so an edited alias cannot redirect a checked edge.
     imports: HashMap<String, (String, String)>,
     pub parts: Vec<String>,
+    // Inside a pinned dependency in any graph that reaches it: an edit would
+    // break the pin, so refactors refuse.
+    pinned: bool,
 }
 
 fn directory(path: &Path) -> Option<()> {
@@ -247,6 +250,7 @@ impl Workspace {
                         owner: uri.clone(),
                         imports: HashMap::new(),
                         parts: vec![],
+                        pinned: module.pinned,
                     },
                 ));
             }
@@ -263,12 +267,21 @@ impl Workspace {
                     owner: uri.clone(),
                     imports,
                     parts,
+                    pinned: module.pinned,
                 },
             ));
+        }
+        for (uri, snapshot) in &mut snapshots {
+            snapshot.pinned |= self.files.get(uri).is_some_and(|old| old.pinned);
         }
         self.files.extend(snapshots);
         self.roots.insert(uris[0].clone(), graph);
         Some(())
+    }
+
+    /// Whether a refactor may write to this indexed file.
+    pub(super) fn editable(&self, uri: &str) -> bool {
+        self.files.get(uri).is_some_and(|file| !file.pinned)
     }
 
     pub(super) fn imported(&self, uri: &str, alias: &str, path: &str) -> Option<&str> {
