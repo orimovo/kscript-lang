@@ -16,6 +16,7 @@ pub(crate) use arguments::{method_flags, method_words};
 mod builders;
 mod closures;
 mod contracts;
+mod crossfield;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
@@ -471,6 +472,7 @@ static SIGNATURE: Refinement = Refinement {
     hidden: false,
     private: Vec::new(),
     mapping: None,
+    rules: vec![],
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
@@ -557,6 +559,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         text: vec![],
         numbers: vec![],
         variants: vec![],
+        checks: vec![],
         fields: BTreeMap::new(),
         optional: decl.optional.iter().cloned().collect(),
         // An inline field rule is reported as its base type, never its
@@ -755,6 +758,7 @@ impl<'a> Context<'a> {
             cx.program.rules.push(rule);
         }
         cx.finish_instances()?;
+        cx.finish_checks(first)?;
         cx.finish_mappings(first)?;
         for rule in signatures {
             cx.declarations.push(&SIGNATURE);
@@ -2058,6 +2062,10 @@ fn compile_with_root(
                             descriptor["rules"][key][kind] = list;
                         }
                     }
+                    let cross = cx.cross_field_rules(id);
+                    if !cross.is_empty() {
+                        descriptor["crossFieldRules"] = json!(cross);
+                    }
                     if !decl.optional.is_empty() {
                         descriptor["optional"] = json!(decl.optional);
                     }
@@ -2658,6 +2666,7 @@ impl Compiler<'_, '_> {
                         numbers: vec![],
                         text: vec![],
                         variants: vec![],
+                        checks: vec![],
                         fields: BTreeMap::from([("#item".into(), element)]),
                         optional: Default::default(),
                         name: match self.cx.declarations[item].name.as_str() {
@@ -3305,9 +3314,10 @@ impl Compiler<'_, '_> {
             };
             let trusted = self.own_literal(id, items, keys)?;
             self.map(items, Some(id))?;
-            if trusted {
-                let own = self.own_rule(id);
-                let pc = self.emit(Op::Refine(own, false, false));
+            // Each field is checked above. Cross-field rules need the value.
+            if trusted || !self.cx.program.rules[id].checks.is_empty() {
+                let checked = if trusted { self.own_rule(id) } else { id };
+                let pc = self.emit(Op::Refine(checked, false, false));
                 self.spans[pc] = span(e);
             }
             self.at = saved;

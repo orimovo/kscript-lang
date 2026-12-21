@@ -291,6 +291,10 @@ Known behaviour:
 
 An inline rule (`age: int with { min: 18 }`) runs wherever the struct is checked, so `any`, parsed JSON, `set` or `merge` copies and typed request bodies cannot reach a `Signup` slot without passing it. A caught failure's `errors` holds declared names, list indexes and codes, never input, and stops at 64 entries. Rules validate values; [private fields](#private-fields-are-set-by-their-own-file) restrict who may write them. Regression: [`tests/field_rules.rs`](../tests/field_rules.rs).
 
+## Cross-field rules are data
+
+A struct's `rule` lines compile to a term list that the check evaluates over that struct's fields: no calls, queries or loops, so hostile input only costs one pass over at most 1,024 terms. A rule cannot name a `private` field (`KS_PRIVATE`), so success or failure never describes one. It may read a `hidden` field, so as with a refined type, building the struct answers whether that value satisfies the rule: `hidden` guards against accidental disclosure, not the script's author. A failure reports the struct's path, name, code and the names of the fields the rule reads, never a value. `describe` shows a rule's source, so it omits every rule that reads a `hidden` field: its literals could say what that field may hold. Each referenced field is checked once per failure report however many rules read it, and a decoded image with a malformed rule list is refused. Regression: [`tests/cross_field.rs`](../tests/cross_field.rs).
+
 ## Private fields are set by their own file
 
 `balance: private set int` is read anywhere and written only by the file that declares it. `secret: private string` is neither read nor written elsewhere and is never written to JSON ([rules](language.md#private-fields)).
