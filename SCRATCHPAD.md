@@ -196,3 +196,19 @@ Kept because re-checking a record must revalidate its hidden fields, and writing
 21 December 2026, unowned. Seen on `f94ae23` and on the step 17 editor branch, identical on both.
 In a `kscript make app DIR --fullstack` project with both locks, `kscript lsp --workspace DIR` reports `KS_IMPORT` on opening `main.kscript` ("Import a block library directly") and `routes/web.kscript` ("Imports are disabled for isolated sources"). `bootstrap` route files are not indexed, so rename is refused there.
 Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP regression.
+
+### STEP19-2 · Model IDs and relations, security review · Open
+
+21 December · Compiler maintainers · PR #210. An independent reviewer executed probes against `src/compiler/exposure.rs` and `src/compiler/relations.rs`. No unexposed model reached a response except by composing it into an exposed one.
+
+| Finding | State |
+| --- | --- |
+| A self relation linked by the model's own ID | Fixed: `a_model_related_to_itself_needs_a_second_id_field` |
+| A `User.Id` in a written `list<Post.Id>` | Fixed: `a_model_gets_its_own_id_type` |
+| Slow projection of many exposed models that hold each other | Fixed, no timing test. 45 dense models checked and ran in 1.2 s, debug build |
+| ⚠️ `a ?? b`, a ternary, `if` as a value, `push`, `list[0]` and a whole record passed as another lose the ID's model | Open, listed in [the language chapter](docs/language.md) |
+| ⚠️ `orm Admin(exposed) with [Secret]` sends the fields of `Secret` | Open decision: refuse, or keep as documented |
+| `interface Card with [Secret]`, where `Secret` is a model, reports a false `KS_FIELD` | Open, not compared with the parent revision |
+| A projected value adds the 48 level nesting limit | Open, fails closed |
+
+Not reviewed: hidden record types, private fields across files, tagged enums in standalone builds.
