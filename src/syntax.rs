@@ -137,6 +137,10 @@ pub struct Refinement {
 pub struct JsonMapping {
     pub target: (String, usize, usize),
     pub keys: Vec<(String, String, usize, usize)>,
+    /// `strict`: unknown keys fail instead of being dropped.
+    pub strict: bool,
+    /// `...field`: the field that keeps unknown keys, with its span.
+    pub rest: Vec<(String, usize, usize)>,
 }
 
 impl Refinement {
@@ -2644,6 +2648,12 @@ impl<'a> Parser<'a> {
             spans,
         })
     }
+    fn key_separator(&mut self) -> Result<()> {
+        if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
+            return Err(self.peek().error("Expected a separator between keys"));
+        }
+        Ok(())
+    }
     /// Keys only: rules stay on the struct the mapping names.
     fn json_mapping(&mut self, export: bool) -> Result<Refinement> {
         self.bump();
@@ -2655,12 +2665,28 @@ impl<'a> Parser<'a> {
             target = format!("{target}.{}", self.name()?);
         }
         let target = (target, word.start, self.end());
+        // `strict` is a word only here, between the type and its keys.
+        let strict = self.take("strict");
         self.tokens[self.at].block = true;
         self.need("{")?;
-        let mut keys = vec![];
+        let (mut keys, mut rest) = (vec![], vec![]);
         while !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             let field = self.peek();
+            // `...field` lexes as `..` and an adjoining `.`.
+            if self.take("..") {
+                if self.text() != "." || self.peek().start != self.end() {
+                    return Err(field.error("Expected ...field"));
+                }
+                self.bump();
+                let label = self.name()?;
+                rest.push((label, field.start, self.end()));
+                if rest.len() > 1 {
+                    return Err(field.error("A mapping keeps unknown keys in one field"));
+                }
+                self.key_separator()?;
+                continue;
+            }
             let label = self.name()?;
             self.need(":")?;
             let token = self.bump();
@@ -2678,9 +2704,7 @@ impl<'a> Parser<'a> {
                 return Err(field.error("Too many mapped fields"));
             }
             keys.push((label, key, field.start, token.end));
-            if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
-                return Err(self.peek().error("Expected a separator between keys"));
-            }
+            self.key_separator()?;
         }
         self.tokens[self.at].block = true;
         self.need("}")?;
@@ -2703,7 +2727,12 @@ impl<'a> Parser<'a> {
             choices: vec![],
             hidden: false,
             private: vec![],
-            mapping: Some(Box::new(JsonMapping { target, keys })),
+            mapping: Some(Box::new(JsonMapping {
+                target,
+                keys,
+                strict,
+                rest,
+            })),
             error: false,
             spans: vec![],
         })

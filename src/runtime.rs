@@ -1,7 +1,7 @@
 // Shared value and effect checks for both execution backends.
 use crate::gc::Shared;
 use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
 pub const STEPS: usize = 50_000_000;
@@ -356,26 +356,7 @@ pub fn boundary(
         Err(code) if code.ends_with("LIMIT") => Err(code),
         Err(code) => {
             let failures = crate::refinement::locate(value, ty, rules, decode);
-            let record = |f: &crate::refinement::Failure| {
-                let mut map = BTreeMap::new();
-                for (key, value) in [
-                    ("code", &f.code),
-                    ("path", &f.path),
-                    ("expected", &f.expected),
-                ] {
-                    map.insert(key.into(), Val::Str(value.as_str().into()));
-                }
-                map
-            };
-            let all = failures.iter().map(|f| Val::Map(Shared::new(record(f))));
-            // `code`, `path` and `expected` name the first failing field.
-            let mut error = record(&failures[0]);
-            let text = |v: &str| Val::Str(v.into());
-            error.insert("type".into(), text("Type"));
-            error.insert("message".into(), text("Invalid value type"));
-            error.insert("code".into(), text(&code));
-            error.insert("errors".into(), Val::List(Shared::new(all.collect())));
-            Ok(Err(Val::Map(Shared::new(error))))
+            Ok(Err(type_failure(&code, &failures)))
         }
     }
 }
@@ -389,8 +370,24 @@ fn mapping<'a>(
         .ok_or_else(|| "KS_TYPE".into())
 }
 
-/// Each declared field under its key. Every other key is dropped, and the
-/// struct's own check decides the rest.
+/// The wire keys a mapping's table names.
+fn wire_keys(map: &crate::refinement::Rule) -> BTreeSet<&str> {
+    map.fields
+        .iter()
+        .filter(|(field, _)| !field.starts_with('#'))
+        .map(|(_, key)| key.as_str())
+        .collect()
+}
+
+/// Whether `key` may sit in the `...field` map `rest`: not a mapped key, and
+/// not the name of another declared field, so it can never pose as one.
+fn kept(key: &str, rest: &str, wire: &BTreeSet<&str>, owner: &crate::refinement::Rule) -> bool {
+    !wire.contains(key) && (key == rest || !owner.fields.contains_key(key))
+}
+
+/// Each declared field under its key. Other keys are dropped, kept in the
+/// `...field` map or, when `strict`, reported. The struct's own check decides
+/// the rest.
 fn read(
     value: Val,
     table: &str,
@@ -399,9 +396,11 @@ fn read(
     let map = mapping(table, rules)?;
     let target = map.fields.get("#json").ok_or("KS_TYPE")?;
     let owner = mapping(target, rules)?;
+    let mut unknown = vec![];
     let value = match value {
-        Val::Map(data) => Val::Map(Shared::new(
-            map.fields
+        Val::Map(data) => {
+            let mut fields: BTreeMap<String, Val> = map
+                .fields
                 .iter()
                 .filter(|(field, _)| !field.starts_with('#'))
                 .filter_map(|(field, key)| {
@@ -409,11 +408,89 @@ fn read(
                     let own = owner.private(field).and_then(|_| data.get(field));
                     Some((field.clone(), own.or_else(|| data.get(key))?.clone()))
                 })
-                .collect(),
-        )),
+                .collect();
+            let wire = wire_keys(map);
+            if let Some(rest) = map.fields.get("#rest") {
+                let extra = data
+                    .iter()
+                    .filter(|(key, _)| kept(key, rest, &wire, owner))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                fields.insert(rest.clone(), Val::Map(Shared::new(extra)));
+            }
+            if map.fields.contains_key("#strict") {
+                // A private field's name is already refused as `KS_PRIVATE`.
+                unknown = data
+                    .keys()
+                    .filter(|key| !wire.contains(key.as_str()) && owner.private(key).is_none())
+                    .take(crate::refinement::MAX_FAILURES)
+                    .map(|key| crate::refinement::Failure {
+                        path: key.chars().take(MAX_KEY_SHOWN).collect(),
+                        expected: owner.name.clone(),
+                        code: "KS_FIELD".into(),
+                    })
+                    .collect();
+            }
+            Val::Map(Shared::new(fields))
+        }
         other => other,
     };
-    Ok(boundary(value, &format!("%{target}"), rules)?.map_err(|failure| keyed(failure, map)))
+    let checked =
+        boundary(value, &format!("%{target}"), rules)?.map_err(|failure| keyed(failure, map));
+    Ok(match checked {
+        _ if unknown.is_empty() => checked,
+        Ok(_) => Err(type_failure("KS_FIELD", &unknown)),
+        Err(failure) => Err(with_failures(failure, &unknown)),
+    })
+}
+
+/// An unknown key is named in a failure up to this many characters.
+const MAX_KEY_SHOWN: usize = 128;
+
+fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val> {
+    [
+        ("code", &failure.code),
+        ("path", &failure.path),
+        ("expected", &failure.expected),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.into(), Val::Str(value.as_str().into())))
+    .collect()
+}
+
+/// A `Type` failure. `code`, `path` and `expected` name the first field.
+fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val {
+    let all = failures
+        .iter()
+        .map(|f| Val::Map(Shared::new(failure_record(f))));
+    let mut error = failure_record(&failures[0]);
+    let text = |v: &str| Val::Str(v.into());
+    error.insert("type".into(), text("Type"));
+    error.insert("message".into(), text("Invalid value type"));
+    error.insert("code".into(), text(code));
+    error.insert("errors".into(), Val::List(Shared::new(all.collect())));
+    Val::Map(Shared::new(error))
+}
+
+/// `failure` listing `more` fields after its own, up to the usual bound.
+fn with_failures(failure: Val, more: &[crate::refinement::Failure]) -> Val {
+    let Val::Map(fields) = &failure else {
+        return failure;
+    };
+    let mut fields = (**fields).clone();
+    if let Some(Val::List(all)) = fields.get("errors") {
+        let more = more
+            .iter()
+            .map(|f| Val::Map(Shared::new(failure_record(f))));
+        let all = all
+            .iter()
+            .cloned()
+            .chain(more)
+            .take(crate::refinement::MAX_FAILURES)
+            .collect();
+        fields.insert("errors".into(), Val::List(Shared::new(all)));
+    }
+    Val::Map(Shared::new(fields))
 }
 
 /// A failure names fields by the sender's keys.
@@ -453,16 +530,30 @@ fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         _ => return Err("KS_TYPE".into()),
     };
-    Ok(Val::Map(Shared::new(
-        map.fields
-            .iter()
-            .filter(|(field, _)| !field.starts_with('#') && !map.optional.contains(*field))
-            .filter_map(|(field, key)| {
-                let value = data.get(field).filter(|v| !v.is_private())?;
-                Some((key.clone(), value.clone()))
-            })
-            .collect(),
-    )))
+    let mut out: BTreeMap<String, Val> = map
+        .fields
+        .iter()
+        .filter(|(field, _)| !field.starts_with('#') && !map.optional.contains(*field))
+        .filter_map(|(field, key)| {
+            let value = data.get(field).filter(|v| !v.is_private())?;
+            Some((key.clone(), value.clone()))
+        })
+        .collect();
+    // Kept keys go back beside the declared ones and never replace one,
+    // whatever code put in the map. A hidden map is not opened.
+    if let Some(rest) = map.fields.get("#rest")
+        && let Some(Val::Map(extra)) = data.get(rest)
+    {
+        let owner = mapping(map.fields.get("#json").ok_or("KS_TYPE")?, rules)?;
+        let wire = wire_keys(map);
+        out.extend(
+            extra
+                .iter()
+                .filter(|(key, value)| kept(key, rest, &wire, owner) && !value.is_private())
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+    }
+    Ok(Val::Map(Shared::new(out)))
 }
 
 // Methods are private metadata on a map handle. Reading, rendering and
