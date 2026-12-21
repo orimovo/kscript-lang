@@ -222,7 +222,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         "kscript/redis" => "1f9cfd6ea0b1e80f0cbae55d6b23e6b59383765d3cc36c5de75b3a0555806b27",
         "kscript/process" => "f6cf0508d14f329db0e210b42fe89fae6123ce05565a0d08450ca1586fccb62a",
         // Reviewed with plan step 22, timer wrappers and joined list headers added in step 23. Change this pin with the library.
-        "kscript/socket" => "744ee8cfb6d7b77e9f4fbd50ae4cb755c7cb9c5ac6649eddd4e90c93262aaacc",
+        "kscript/socket" => "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca",
         // Preserve existing 0.2.0 project locks alongside the reviewed
         // character validation changes in 0.2.1-rc.1.
         "kscript/http" => {
