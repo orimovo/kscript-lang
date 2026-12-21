@@ -32,6 +32,18 @@ let estimate = estimatePoints(issue)
 
 Keep the visibility check outside the group. Roll back by restoring the two individual bindings.
 
+**Prototype: cancellable reads (step 11, tests only).** [src/reads.rs](../src/reads.rs) reads a group of granted files on the caller and up to three helpers. No program can reach it: a `parallel` entry still refuses every host operation in every build.
+
+| Part | Behaviour |
+| --- | --- |
+| Grants | The caller's read grant and the package's permission are both needed. Each name passes the same check as `hostRead`. Helper threads hold no grants |
+| Limits | 16 entries, 1 MiB each, three helpers for the process. A full pool reads in order on the caller. Too many entries open nothing |
+| Failure | Stops only later entries, so the failure reported is the one reading in order would meet, except a deadline. Later failures are listed best effort. No partial result |
+| Cancellation | Polled before each open and each 8 KiB transfer. Every thread has ended and every file is closed before the group returns. `KS_CANCELLED` takes precedence |
+| Not covered | Interrupting one transfer inside the operating system (slow network disks). Database reads |
+
+Before a program can use it: admitting `hostRead` in `parallel` changes the language, which must then hold in [every profile](../docs/performance.md#one-language-in-every-profile) (owner decision), and the executor must pass its cancellation and the caller's grant down.
+
 **Decided 21 December (user).** `parallel { ... }` parses in every build and runs sequentially, keeping [one language in every profile](../docs/performance.md#one-language-in-every-profile).
 
 **Built (step 11, unreleased).** `tests/parallel.rs` records the sequential reference on the VM and both standalone builds. The syntax, binder, purity rejection and sequential lowering are in ([rules](../docs/language.md#parallel-blocks)).
@@ -49,7 +61,7 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 | Effects | Child threads have no host grants |
 | Not joined | Any program with an index assignment (its cost depends on shared storage), function values, attached methods, IP and other domain values, blocks with fewer than two entries that call or loop, `--gc-stats`, the debugger, `kscript test`, standalone image and native builds |
 
-**Left.** Cancellation reaching nested joins, uncharged speculative work near a deadline, joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, cancellable reads, result field names in editor completion.
+**Left.** Cancellation reaching nested joins, uncharged speculative work near a deadline, joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, using cancellable reads in a block, result field names in editor completion.
 
 ## 2. Define a portable intermediate representation
 
@@ -58,6 +70,21 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 Specify fixed-width little-endian fields, UTF-8 strings, stable numeric operation IDs, symbolic host imports, typed block parameters and module-relative byte ranges. Exclude pointers, native enum layouts, credentials and resolved permissions. Include magic, major/minor version, required features, host ABI, section lengths and integrity digest. Reject incompatible majors, unsupported semantics and unknown required sections. Skip only length-delimited optional metadata within a compatible major. Never reuse retired IDs. Publish reader/writer fixtures for each supported pair and test older readers against newer output. Rebuild incompatible caches from trusted locked sources. Keep the prior runtime and matching image together for rollback.
 
 Before execution, bound total and decoded sizes, counts, nesting and verifier work. Validate indices, control-flow joins, initialisation, result types, captures, limits and transitive effects. Recheck provenance, lock and host grants independently of the digest. Keep external loading disabled pending review. In tests/portable_ir.rs compare reproducible encodings across machines, round trips and differential execution. Fuzz truncation, overflow, invalid branches, forged effects and malformed source maps. Require bounded rejection before any host call.
+
+**Prototype (step 11, tests only).** [src/ir/](../src/ir/mod.rs) lowers a checked program to version 1.0 of the format, encodes, decodes, verifies and runs it on the VM. No build can write or load a module.
+
+| Part | Built |
+| --- | --- |
+| Slice | Constants, locals, branches, ranges, checked arithmetic, comparison, interpolation, typed calls, returns, `echo`. Plain `int`, `float`, `bool`, `string` and their nullable forms. Anything else is refused by name |
+| Shape | Basic blocks that state the type of every local and operand on entry, so checking is one linear pass |
+| Versions | Another major, an unknown required feature, host ABI, section or operation is refused. An unknown optional section is skipped. Recorded 1.0 bytes must stay the same |
+| Limits | 4 MiB, 4,096 functions, 65,536 blocks, 262,144 instructions, 4,096 locals, 1,024 operands and 8,000,000 verifier steps |
+| Checks | Types, initialisation, control flow, declared effects against those reached through calls, source ranges, SHA-256 (damage only, not origin) |
+| Parity | Same output, failure code, source range and step count as the checked program. Loops the VM folds are compared for output only |
+
+Differs from the sketch: tests live in `src/ir/tests.rs`, because the crate has no library to test from outside. A found case: a range that exits backwards passed the first verifier and panicked the VM. It is now refused.
+
+**Left.** Host imports, exceptions, refinements, records and lists, structured groups, cancellation checkpoints, provenance and grant checks, a committed fuzz target beyond the seeded changes (including loop folding on altered modules), measurements. External loading stays off pending review.
 
 ## 3. Compare the same issue tracker
 
