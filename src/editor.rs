@@ -196,7 +196,9 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
             .or(Some(&e.kind)),
         E::List(items) | E::Interpolate(items) => items.iter().find_map(visit),
         E::Map(items, _) => items.iter().find_map(|(_, item)| visit(item)),
-        E::Throw(Some(item)) | E::Unary(_, item) | E::Property(item, ..) => visit(item),
+        E::Throw(Some(item)) | E::Unary(_, item) | E::Property(item, ..) | E::Parallel(item) => {
+            visit(item)
+        }
         E::Catch(left, _, right) => visit(left).or_else(|| visit(right)),
         E::Match(input, cases, fallback) => visit(input)
             .or_else(|| {
@@ -222,7 +224,7 @@ fn literal_type<'a>(value: &E, fence: &impl Fn(&str) -> &'a str) -> &'a str {
         E::Duration(_) => "duration",
         E::Handle(_) => "handle",
         E::List(_) => "list",
-        E::Map(..) => "map",
+        E::Map(..) | E::Parallel(_) => "map",
         _ => "any",
     }
 }

@@ -32,9 +32,13 @@ let estimate = estimatePoints(issue)
 
 Keep the visibility check outside the group. Roll back by restoring the two individual bindings.
 
-**Recorded so far (step 11, first slice).** `tests/parallel.rs` fixes the sequential reference on the VM and both standalone builds: one typed result, the first failure in declaration order with no output, one step budget shared by all entries, call depth counted per live entry, and `parallel` usable as an ordinary name. No join syntax, scheduler or IR exists.
+**Decided 21 December (user).** `parallel { ... }` parses in every build and runs sequentially, keeping [one language in every profile](../docs/performance.md#one-language-in-every-profile).
 
-**Open decision.** Where may `parallel` parse while it is experimental? [One language in every profile](../docs/performance.md#one-language-in-every-profile) rules out a developer-only syntax, and the default build must not ship an experiment. Decide before the syntax slice.
+**Built (step 11, unreleased).** `tests/parallel.rs` records the sequential reference on the VM and both standalone builds. The syntax, binder, purity rejection and sequential lowering are in ([rules](../docs/language.md#parallel-blocks)).
+
+**Differs from the sketch above.** Entries are compiled inline in the enclosing frame, not as child functions: a child frame would turn known local functions into dynamic calls and drop null narrowing. The executor slice adds the child functions and result slots.
+
+**Left.** The bounded executor with its limits and cancellation, cancellable reads, result field names in editor completion.
 
 ## 2. Define a portable intermediate representation
 

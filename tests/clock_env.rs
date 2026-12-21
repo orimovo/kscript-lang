@@ -193,6 +193,17 @@ fn check_rejects_what_the_manifest_does_not_delegate() {
     assert!(!project.0.join("kscript.lock").exists());
 }
 
+// A delegated host call is allowed, but never inside a `parallel` entry.
+#[test]
+fn a_parallel_entry_cannot_reach_a_delegated_host_operation() {
+    let project = Project::new("parallel", json!(["clock", "env:APP_TOKEN"]));
+    project.write(
+        "main.kscript",
+        "import \"acme/config\" as config\nlet r = parallel { at: config.now() }\n",
+    );
+    assert_eq!(project.code(&["lock", "main.kscript"]), "KS_PARALLEL");
+}
+
 #[test]
 fn a_changed_delegation_needs_another_lock_review() {
     let project = Project::new("lock", json!(["clock", "env:APP_TOKEN"]));

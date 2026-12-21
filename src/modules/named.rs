@@ -267,7 +267,9 @@ impl Walk<'_> {
                     self.expr(value);
                 }
             }
-            E::Unary(_, a) | E::Property(a, ..) | E::Markup(_, _, a) => self.expr(a),
+            E::Unary(_, a) | E::Property(a, ..) | E::Markup(_, _, a) | E::Parallel(a) => {
+                self.expr(a)
+            }
             E::Binary(a, _, b) | E::Index(a, b) => {
                 self.expr(a);
                 self.expr(b);
