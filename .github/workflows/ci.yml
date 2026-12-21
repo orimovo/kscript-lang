@@ -134,6 +134,8 @@ jobs:
       - if: matrix.shard == 1
         run: cargo nextest run --locked --features fmt --test formatter
       - if: matrix.shard == 1
+        run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test parallel
+      - if: matrix.shard == 1
         run: cargo run --locked -- check examples/copy.kscript --json
       - if: matrix.shard == 1
         run: cargo run --locked -- run examples/email.kscript --json

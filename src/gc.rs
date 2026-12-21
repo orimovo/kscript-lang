@@ -122,6 +122,12 @@ thread_local! {
     static ACTIVE: Cell<Option<Stats>> = const { Cell::new(None) };
 }
 
+/// Counts belong to one thread, so a profiled run must not spread.
+#[cfg(feature = "parallel-exec")]
+pub(crate) fn measuring() -> bool {
+    ACTIVE.get().is_some()
+}
+
 fn record(change: impl FnOnce(&mut Stats)) {
     ACTIVE.with(|cell| {
         if let Some(mut stats) = cell.get() {
