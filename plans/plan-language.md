@@ -226,7 +226,7 @@ type AnyMember = UsaMember | GbMember
 
 **Accept** when a changed source rule applies to the derived field, a variant cannot drop a field and a union picks its member by the literal.
 
-Built (step 15 part 1, 21 December): `from` and nested structs ([rules](../docs/language.md#derived-fields-and-nested-structs)). A nested struct is `Outer.Name` composing `Outer`; a derived member resolves in the compiler to the source's type, so there is no opcode, rule field or image change. Open: whether a default is derived, whether another file may derive a `private set` field (both refused today). Not built: literal fields, unions and `toJson(Type, extra)`.
+Built (step 15 part 1, 21 December): `from` and nested structs ([rules](../docs/language.md#derived-fields-and-nested-structs)). A nested struct is `Outer.Name` composing `Outer`; a derived member resolves in the compiler to the source's type, so there is no opcode, rule field or image change. Decided 21 December: a default is never copied, `Outer.Name` is final, nested structs only add fields (no deeper nesting; own methods only if a real library needs them) and `?` must be written. Part 2 relaxes, without breaking valid code: an explicit `= value` on a derived field, checked against the source rule; `?` may differ from the source either way; another file may derive a `private set` field (never `private`), keeping the mark, after its own security review. Not built: literal fields, unions and `toJson(Type, extra)`.
 
 ## 12. JSON in and out
 
