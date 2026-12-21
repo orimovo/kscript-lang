@@ -1,0 +1,6 @@
+import "./solution.kscript" { Issue, open, label }
+let done: Issue = {id: 1, title: "closed door", resolved: true}
+let todo: Issue = {id: 2, title: "Still closed", resolved: false}
+echo open([done, todo])
+echo label(done)
+echo label(todo)

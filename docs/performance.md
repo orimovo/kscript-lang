@@ -77,6 +77,10 @@ python3 -B load.py --workers 4 --output load-4.json
 python3 -B load.py --workers 1 --output load-1.json
 ```
 
+### Step 12 baseline
+
+A [first baseline](../evidence/2026-12-21/step-12-baseline/summary.md) of process workloads, the issue application and the target matrix on a busy macOS arm64 host. It is not the step 12 result. Re-run it with the [evaluation harness](../benchmarks/evaluation/README.md), which lists the limitations.
+
 ## Typed route dispatch
 
 Run `python3 -B libraries/kscript-routes/tests/bench.py /absolute/path/to/kscript` in the libraries checkout with an optimized host and fast-build CLI on Linux. The script compares 32 GET handlers with hand-written calls to the same selection and response functions. Both return the same distinct text for each path. Each measurement uses one loopback connection per request and records the median after 50 warmups and 1,000 checked requests. The listener runs with a single worker. Peak RSS includes startup.

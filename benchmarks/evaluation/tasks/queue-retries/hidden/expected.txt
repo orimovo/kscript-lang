@@ -1,0 +1,7 @@
+retry a
+ok b
+retry c
+retry a
+retry c
+ok a
+dead c

@@ -1,0 +1,35 @@
+struct Issue { id: int, title: string, closed: bool }
+
+export fn run(commands: list<string>): list<string> {
+    var issues: list<Issue> = []
+    var out: list<string> = []
+    var next = 1
+    for command in commands {
+        if command == "list" {
+            for issue in issues {
+                let state = if issue.closed { "closed" } else { "open" }
+                out = out->push("#${issue.id} ${state} ${issue.title}")
+            }
+        } else if command->startsWith("add:") {
+            issues = issues->push(Issue(id: next, title: command->after(":"), closed: false))
+            next += 1
+        } else {
+            let id = command->after(":")
+            var kept: list<Issue> = []
+            var found = false
+            for issue in issues {
+                if "${issue.id}" != id {
+                    kept = kept->push(issue)
+                } else {
+                    found = true
+                    if command->startsWith("close:") {
+                        kept = kept->push(Issue(id: issue.id, title: issue.title, closed: true))
+                    }
+                }
+            }
+            issues = kept
+            if not found { out = out->push("missing ${id}") }
+        }
+    }
+    return out
+}
