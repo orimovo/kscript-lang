@@ -1692,6 +1692,10 @@ pub(crate) fn complete_with(
                     for (name, _) in &d.members {
                         offer(name, "")
                     }
+                    // A tagged enum reads wire data with `Enum.decode(x)`.
+                    if d.members.iter().any(|(_, record)| record.contains('#')) {
+                        offer("decode", "")
+                    }
                 }
             }
             _ => {}

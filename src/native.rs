@@ -862,11 +862,11 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         Refine(k, nullable, choice) => {
             format!(
-                "{{let input=s.pop()?;s.rules[{k}].check(input,{nullable},{choice},&s.rules)?}}"
+                "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"
             )
         }
         Boundary(k) => format!(
-            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{s.thrown=Some(e);return Err(\"KS_TYPE\".into())}}}}",
+            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{let code=runtime::failure_code(&e);s.thrown=Some(e);return Err(code)}}}}",
             string(k)
         ),
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),

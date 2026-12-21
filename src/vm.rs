@@ -453,11 +453,14 @@ impl Program {
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
-                    self.rules[k].check(pop!(), nullable, choice, &self.rules)?
+                    crate::refinement::refine(&self.rules, k, pop!(), nullable, choice)?
                 }
                 Boundary(k) => match runtime::boundary(pop!(), &strings[k], &self.rules)? {
                     Ok(value) => value,
-                    Err(failure) => raise!(failure, "KS_TYPE"),
+                    Err(failure) => {
+                        let code = runtime::failure_code(&failure);
+                        raise!(failure, code)
+                    }
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
                 Parse(k) => runtime::parse_op(pop!(), &strings[k], &self.rules)?,

@@ -158,13 +158,23 @@ pub fn join(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
 /// A checked conversion to a declared type. `hidden T` checks `T` and covers
 /// the result, so only this spelling converts a hidden value.
 pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
+    cast_in(value, ty, rules, false)
+}
+// `decode` reads a tagged enum's wire shape wherever the type nests one.
+fn cast_in(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+    decode: bool,
+) -> Result<Val, String> {
     if value == Val::Null && ty.ends_with('?') {
         return Ok(value);
     }
     if let Some(inner) = ty.strip_prefix("hidden ") {
-        return cast(value.reveal(), inner, rules).map(Val::hide);
+        return cast_in(value.reveal(), inner, rules, decode).map(Val::hide);
     }
     match crate::refinement::rule_id(ty) {
+        Some(id) if decode => rules[id].decode(value, ty.ends_with('?'), rules),
         Some(id) => rules[id].check(value, ty.ends_with('?'), false, rules),
         None => value.coerce(ty.trim_end_matches('?')),
     }
@@ -281,6 +291,16 @@ pub fn type_error() -> Val {
 // A typed binding with an attached `catch`. A value failure becomes a `Type`
 // failure naming the first failing declared field and its declared type.
 // Both come from declarations, never from the input. Limits stay fatal.
+/// The `code` a failed boundary reports, for a failure no `catch` handles.
+pub fn failure_code(failure: &Val) -> String {
+    match failure {
+        Val::Map(fields) => match fields.get("code") {
+            Some(Val::Str(code)) => code.to_string(),
+            _ => "KS_TYPE".into(),
+        },
+        _ => "KS_TYPE".into(),
+    }
+}
 pub fn boundary(
     value: Val,
     ty: &str,
@@ -288,7 +308,13 @@ pub fn boundary(
 ) -> Result<Result<Val, Val>, String> {
     // A leading `~` marks decoded request text: each field of the interface
     // is converted from text to its declared scalar type first (F22).
-    let (ty, text) = ty.strip_prefix('~').map_or((ty, false), |t| (t, true));
+    // A leading `%` is an explicit decode (`Enum.decode`). `~` also decodes,
+    // so a typed body reads its nested tagged enums from their wire shape.
+    let (ty, text, decode) = match (ty.strip_prefix('~'), ty.strip_prefix('%')) {
+        (Some(t), _) => (t, true, true),
+        (_, Some(t)) => (t, false, true),
+        _ => (ty, false, false),
+    };
     let value = match (&value, crate::refinement::rule_id(ty)) {
         (Val::Map(fields), Some(id)) if text => {
             // Undeclared fields are dropped, so a spread never carries `role=admin`.
@@ -316,13 +342,13 @@ pub fn boundary(
     let checked = if nullable && value == Val::Null {
         Ok(Val::Null)
     } else {
-        cast(value.clone(), ty, rules)
+        cast_in(value.clone(), ty, rules, decode)
     };
     match checked {
         Ok(v) => Ok(Ok(v)),
         Err(code) if code.ends_with("LIMIT") => Err(code),
         Err(code) => {
-            let (path, expected) = crate::refinement::locate(value, ty, rules);
+            let (path, expected) = crate::refinement::locate(value, ty, rules, decode);
             Ok(Err(Val::Map(Shared::new(BTreeMap::from([
                 ("type".into(), Val::Str("Type".into())),
                 ("message".into(), Val::Str("Invalid value type".into())),
