@@ -113,7 +113,10 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --listen-public IPV4:PORT  Expose plain HTTP on an IPv4 address, 0.0.0.0 or NAME:PORT
   --workers 1..32            Set the number of workers (default 1)
   --public DIR               Let http.serveFile send static files below DIR
-  --locked                   Require the matching dependency lock
+  --socket-idle SECONDS      Close sockets silent this long (1..3600, default 300)
+  --socket-head SECONDS      Time for a request head (1..5, default 5)
+  --socket-per-ip N          Sockets and half-open connections per address (1..256, default 16)
+  --locked                   Require the matching dependency lock (give it last)
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
 File, process, service and outbound grants are explicit, as in 'kscript help run'.

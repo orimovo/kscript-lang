@@ -65,7 +65,7 @@ Profile first. Prototype runtime-selected SIMD for a demonstrated hot loop with 
 
 ## 5. Server sockets
 
-Step 22 is built (unreleased, `host` builds): see the [rules and limits](../docs/security.md#server-sockets). Step 23 (timers, test client) is proposed. Step 24 (held requests) is withdrawn: the relay polls instead, so the request deadline is unchanged. The HTTP adapter still refuses protocol upgrades, each worker serves one connection at a time and a request has five seconds.
+Step 22 is built (unreleased, `host` builds): see the [rules and limits](../docs/security.md#server-sockets). Step 23 (timers, limits, test client) is built (unreleased, `host` builds), except the KScript-facing test binding. Step 24 (held requests) is withdrawn: the relay polls instead, so the request deadline is unchanged. The HTTP adapter still refuses protocol upgrades, each worker serves one connection at a time and a request has five seconds.
 
 **Built in step 22.** `hostSocket` (listen grant, `kscript/socket` adapter) with `next`, `upgrade`, `send`, `close`, `closeAll`. The host re-checks the handshake, owns the connection and queues events. Tests: `cargo test --locked --features host --bin kscript sockets` and `--test sockets`. Built differently from the sketch below: `open` runs in the upgrading request, the entry reads events with `socket.receive()` and the HTTP adapter is not changed.
 
@@ -79,14 +79,17 @@ Step 22 is built (unreleased, `host` builds): see the [rules and limits](../docs
 | 22 · Labels | A socket may carry close-only labels. `closeAll(label, code)` | A label can never be sent to |
 | 22 · Limits | App sets the maximum message size (1009), 1 MiB ceiling | Bounded socket count, send queue and slow-reader timeout |
 | 23 · Timers | Per socket: one-shot and repeating, replace or cancel. Idle timer reset by messages | Repeating covers app-level pings |
-| 23 · Test client | `testing` builds: connect with any headers, send, expect message or close code, advance a fake clock | Drives the real host limits and timers |
+| 23 · Idle, head, per address | Host idle limit (300 s), request head deadline (5 s) read off the worker, 16 per address. Operator flags only tighten the head deadline | Strict defaults |
+| 23 · Test client | In-process peer for the real host with a hand-driven clock (`cargo test`) | Drives the real host limits and timers. The KScript binding for `kscript test` is not built |
 
 **Accept.**
 
 - 22: bad headers get 401 and no upgrade. A second claim on a name is refused and the first keeps working. An HTTP request closes a named socket and all sockets under a label. 48 KiB arrives intact. Over the app limit closes 1009. VM and standalone agree.
-- 23: idle and one-shot timers fire under the fake clock. A cancelled timer does not.
+- 23: idle and one-shot timers fire under the fake clock. A cancelled timer does not. A 5 minute idle close passes without waiting. Met in `sockets::tests::clock`; real TCP on the VM, two workers and standalone in `tests/sockets.rs`.
 
 **Measure before release:** round trip and throughput with 32 KiB messages (a fresh VM per message), memory per idle socket, and production CLI bytes. A production build without sockets must stay within `cli_bytes`.
+
+**Built in step 23.** Ops `timer`, `cancelTimer` and `idle` on `hostSocket` (events `{kind: "timer", socket, key}`), the `idle` upgrade option, serve flags `--socket-idle`, `--socket-head` and `--socket-per-ip`, a host-thread head reader and one monotonic clock. The kscript-libraries `kscript/socket` adapter needs wrappers for the timer ops (the fixture in `tests/fixtures/sockets` has them) and its digest pin moves with that change. Not built: the KScript-facing test client (a host call for `kscript test` and a `kscript/test` wrapper), which waits on the library work and the compiler's host-function table.
 
 **Not planned:** a WebSocket client, sharing sockets between processes.
 

@@ -9,8 +9,11 @@ use std::{
     collections::{BTreeMap, VecDeque},
     hash::{BuildHasher, RandomState},
     io::{self, Read, Write},
-    net::TcpStream,
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    net::{IpAddr, TcpListener, TcpStream},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -48,6 +51,32 @@ const CLOSE_WAIT: Duration = Duration::from_millis(300);
 const STALLED: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const STALLED: Duration = Duration::from_millis(300);
+// Strict defaults. The operator may change them with `--socket-idle`,
+// `--socket-head` and `--socket-per-ip`, and an app may only shorten the idle
+// timeout for its own sockets.
+/// A socket that sends no complete frame for this long is closed (1008).
+pub const DEFAULT_IDLE: Duration = Duration::from_secs(300);
+const MAX_IDLE: u64 = 3600;
+/// A connection must send its whole request head within this time.
+const DEFAULT_HEAD: Duration = Duration::from_secs(5);
+const MAX_HEAD_SECONDS: u64 = 5;
+/// Connections and sockets one peer address may hold at once.
+const DEFAULT_PER_IP: usize = 16;
+// Request heads being read, and heads read but waiting for a worker.
+const MAX_HEADS: usize = 256;
+const MAX_READY: usize = 64;
+const MAX_HEAD_BYTES: usize = 64 * 1024;
+// Timers: a floor so a timer cannot become a busy loop, a ceiling for sanity,
+// and a few per socket.
+const MIN_TIMER: u64 = 100;
+const MAX_TIMER: u64 = 24 * 3600 * 1000;
+const MAX_TIMERS: usize = 4;
+// The reactor sleeps between ticks, longer while nothing happens.
+const POLL_MIN: Duration = Duration::from_millis(1);
+const POLL_MAX: Duration = Duration::from_millis(5);
+const POLL_EMPTY: Duration = Duration::from_millis(50);
+const QUIET_AFTER: Duration = Duration::from_secs(2);
+const SCAN_QUIET: Duration = Duration::from_millis(20);
 const MAX_LABELS: usize = 8;
 const MAX_TAG: usize = 128;
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -60,13 +89,133 @@ const BAD_DATA: u16 = 1007;
 const POLICY: u16 = 1008;
 const TOO_BIG: u16 = 1009;
 
+/// Time since the host started, from a clock that never goes backwards. Every
+/// timeout and timer reads this one clock, so a test can drive it by hand.
+type Time = Duration;
+
+#[derive(Clone)]
+struct Clock(Arc<ClockState>);
+
+struct ClockState {
+    base: Instant,
+    manual: bool,
+    offset: AtomicU64,
+    last: AtomicU64,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Clock(Arc::new(ClockState {
+            base: Instant::now(),
+            manual: false,
+            offset: AtomicU64::new(0),
+            last: AtomicU64::new(0),
+        }))
+    }
+}
+
+impl Clock {
+    fn now(&self) -> Time {
+        let state = &*self.0;
+        let raw = if state.manual {
+            state.offset.load(Ordering::SeqCst)
+        } else {
+            u64::try_from(state.base.elapsed().as_nanos()).unwrap_or(u64::MAX)
+        };
+        // Never earlier than any reading already given, on any thread.
+        Duration::from_nanos(state.last.fetch_max(raw, Ordering::SeqCst).max(raw))
+    }
+
+    #[cfg(test)]
+    fn manual() -> Self {
+        Clock(Arc::new(ClockState {
+            base: Instant::now(),
+            manual: true,
+            offset: AtomicU64::new(0),
+            last: AtomicU64::new(0),
+        }))
+    }
+
+    #[cfg(test)]
+    fn advance(&self, by: Duration) {
+        let nanos = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
+        let _ = self
+            .0
+            .offset
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |t| {
+                Some(t.saturating_add(nanos))
+            });
+    }
+}
+
+/// What a socket needs from its connection. A real connection is a nonblocking
+/// `TcpStream`; the test client supplies an in-memory pipe.
+pub trait Transport: Send {
+    fn pull(&mut self, buf: &mut [u8]) -> io::Result<usize>;
+    fn push(&mut self, buf: &[u8]) -> io::Result<usize>;
+    fn close(&mut self);
+}
+
+impl Transport for TcpStream {
+    fn pull(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        Read::read(self, buf)
+    }
+    fn push(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Write::write(self, buf)
+    }
+    fn close(&mut self) {
+        let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Sockets(Arc<Inner>);
 
 #[derive(Default)]
 struct Inner {
     table: Mutex<Table>,
+    // Workers wait here for an event. The reactor waits on `wake`.
     ready: Condvar,
+    wake: Condvar,
+}
+
+/// Limits for the whole host.
+struct Limits {
+    idle: Duration,
+    head: Duration,
+    per_ip: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            idle: DEFAULT_IDLE,
+            head: DEFAULT_HEAD,
+            per_ip: DEFAULT_PER_IP,
+        }
+    }
+}
+
+/// A connection that has not finished its request head.
+struct Head {
+    stream: TcpStream,
+    ip: IpAddr,
+    since: Time,
+    bytes: Vec<u8>,
+}
+
+/// A connection whose head is read and that waits for a worker.
+pub struct Ready {
+    pub stream: TcpStream,
+    pub head: String,
+    pub remainder: Vec<u8>,
+    ip: IpAddr,
+}
+
+/// The next piece of work for a worker.
+pub enum Next {
+    Socket(u64, Val),
+    Http(Ready),
 }
 
 #[derive(Default)]
@@ -78,29 +227,51 @@ struct Table {
     queued: usize,
     out_total: usize,
     reactor: bool,
+    clock: Clock,
+    now: Time,
+    limits: Limits,
+    listener: Option<TcpListener>,
+    loopback: bool,
+    heads: Vec<Head>,
+    ready: VecDeque<Ready>,
+    // Heads and sockets per peer address.
+    ips: BTreeMap<IpAddr, usize>,
+    // Alternates between plain requests and socket events.
+    turn: bool,
 }
 
 enum Event {
     Message(String),
     Close { code: u16, peer: bool },
+    Timer(String),
+}
+
+struct Timer {
+    at: Time,
+    every: Option<Duration>,
 }
 
 #[derive(PartialEq)]
 enum State {
     Open,
-    Closing(Instant),
+    Closing(Time),
     Dead,
 }
 
 struct Sock {
-    stream: TcpStream,
+    stream: Box<dyn Transport>,
+    ip: IpAddr,
     max: usize,
     input: Vec<u8>,
     fragments: Vec<u8>,
     fragmenting: bool,
     out: VecDeque<u8>,
-    progress: Instant,
-    started: Option<Instant>,
+    progress: Time,
+    started: Option<Time>,
+    // The last complete frame from the peer, and how long silence is allowed.
+    active: Time,
+    idle: Duration,
+    timers: BTreeMap<String, Timer>,
     name: Option<String>,
     labels: Vec<String>,
     pending: VecDeque<Event>,
@@ -203,7 +374,7 @@ fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
 }
 
 fn valid_close_code(code: u16) -> bool {
-    matches!(code, 1000..=1003 | 1007..=1011 | 3000..=4999)
+    matches!(code, 1000..=1003 | 1007..=1014 | 3000..=4999)
 }
 
 /// Codes an app may close with.
@@ -223,9 +394,9 @@ fn tag(text: &str) -> bool {
 }
 
 impl Sock {
-    fn queue(&mut self, bytes: Vec<u8>, total: &mut usize) {
+    fn queue(&mut self, bytes: Vec<u8>, total: &mut usize, now: Time) {
         if self.out.is_empty() {
-            self.progress = Instant::now();
+            self.progress = now;
         }
         *total += bytes.len();
         self.out.extend(bytes);
@@ -236,6 +407,13 @@ impl Sock {
             self.reported = true;
             self.pending.push_back(Event::Close { code, peer });
         }
+    }
+
+    /// A socket that is closing has no timers, and none of its timer events
+    /// wait to run.
+    fn stop_timers(&mut self) {
+        self.timers.clear();
+        self.pending.retain(|e| !matches!(e, Event::Timer(_)));
     }
 }
 
@@ -249,9 +427,10 @@ impl Table {
         }
         let bytes = frame(8, &code.to_be_bytes());
         let mut total = self.out_total;
-        sock.queue(bytes, &mut total);
+        sock.queue(bytes, &mut total, self.now);
         self.out_total = total;
-        sock.state = State::Closing(Instant::now());
+        sock.state = State::Closing(self.now);
+        sock.stop_timers();
         sock.report(code, peer);
         if let Some(name) = sock.name.take()
             && self.names.get(&name) == Some(&id)
@@ -267,8 +446,9 @@ impl Table {
         self.out_total = self.out_total.saturating_sub(sock.out.len());
         sock.out.clear();
         sock.state = State::Dead;
+        sock.stop_timers();
         sock.report(code, false);
-        let _ = sock.stream.shutdown(std::net::Shutdown::Both);
+        sock.stream.close();
         if let Some(name) = sock.name.take()
             && self.names.get(&name) == Some(&id)
         {
@@ -276,10 +456,158 @@ impl Table {
         }
     }
 
-    fn tick(&mut self) -> bool {
+    /// Reads the clock. Every entry point calls this first.
+    fn refresh(&mut self) {
+        self.now = self.clock.now();
+    }
+
+    fn release_ip(&mut self, ip: IpAddr) {
+        if let Some(count) = self.ips.get_mut(&ip) {
+            *count -= 1;
+            if *count == 0 {
+                self.ips.remove(&ip);
+            }
+        }
+    }
+
+    /// A connection is refused or dropped before it is a socket.
+    fn turn_away(stream: &mut TcpStream, status: &str) {
+        let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let _ = Write::write(stream, reply.as_bytes());
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+    }
+
+    /// New connections, without ever waiting for one to speak.
+    fn accept(&mut self) -> bool {
         let mut active = false;
+        for _ in 0..32 {
+            if self.heads.len() >= MAX_HEADS || self.ready.len() >= MAX_READY {
+                break;
+            }
+            let accepted = match &self.listener {
+                Some(listener) => listener.accept(),
+                None => break,
+            };
+            match accepted {
+                Ok((mut stream, peer)) => {
+                    active = true;
+                    let ip = peer.ip();
+                    if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err()
+                    {
+                        continue;
+                    }
+                    if self.ips.get(&ip).copied().unwrap_or(0) >= self.limits.per_ip {
+                        Self::turn_away(&mut stream, "503 Service Unavailable");
+                        continue;
+                    }
+                    *self.ips.entry(ip).or_default() += 1;
+                    self.heads.push(Head {
+                        stream,
+                        ip,
+                        since: self.now,
+                        bytes: Vec::new(),
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted
+                            | io::ErrorKind::ConnectionAborted
+                            | io::ErrorKind::ConnectionReset
+                    ) => {}
+                Err(_) => break,
+            }
+        }
+        active
+    }
+
+    /// Reads request heads a little at a time. A head that is too slow, too
+    /// big, not text or cut off is dropped, and no worker ever waits for one.
+    fn read_heads(&mut self) -> bool {
+        let mut active = false;
+        let mut kept = Vec::new();
+        for mut head in std::mem::take(&mut self.heads) {
+            let mut verdict = None;
+            for _ in 0..4 {
+                let mut buf = [0u8; 8192];
+                let size = buf.len().min(MAX_HEAD_BYTES + 1 - head.bytes.len());
+                match Read::read(&mut head.stream, &mut buf[..size]) {
+                    Ok(0) => verdict = Some(None),
+                    Ok(n) => {
+                        active = true;
+                        let old = head.bytes.len();
+                        head.bytes.extend_from_slice(&buf[..n]);
+                        let from = old.saturating_sub(3);
+                        if let Some(i) =
+                            head.bytes[from..].windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            let end = from + i + 4;
+                            let remainder = head.bytes.split_off(end);
+                            verdict =
+                                Some(match String::from_utf8(std::mem::take(&mut head.bytes)) {
+                                    Ok(text) => Some((text, remainder)),
+                                    Err(_) => {
+                                        Self::turn_away(&mut head.stream, "400 Bad Request");
+                                        None
+                                    }
+                                });
+                        } else if head.bytes.len() > MAX_HEAD_BYTES {
+                            Self::turn_away(
+                                &mut head.stream,
+                                "431 Request Header Fields Too Large",
+                            );
+                            verdict = Some(None);
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        if self.now.saturating_sub(head.since) > self.limits.head {
+                            Self::turn_away(&mut head.stream, "408 Request Timeout");
+                            verdict = Some(None);
+                        }
+                        break;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => verdict = Some(None),
+                }
+                if verdict.is_some() {
+                    break;
+                }
+            }
+            match verdict {
+                None => kept.push(head),
+                Some(None) => {
+                    active = true;
+                    self.release_ip(head.ip);
+                }
+                Some(Some((text, remainder))) => {
+                    active = true;
+                    self.ready.push_back(Ready {
+                        stream: head.stream,
+                        head: text,
+                        remainder,
+                        ip: head.ip,
+                    });
+                }
+            }
+        }
+        // Heads that arrived while this ran stay in order after the old ones.
+        kept.append(&mut self.heads);
+        self.heads = kept;
+        active
+    }
+
+    /// One pass. `scan` false skips the sockets, for a host that has been
+    /// quiet: new connections are still picked up at once.
+    fn tick(&mut self, scan: bool) -> bool {
+        self.refresh();
+        let mut active = self.accept();
+        active |= self.read_heads();
+        if !scan {
+            return active;
+        }
         let ids: Vec<u64> = self.sockets.keys().copied().collect();
-        let now = Instant::now();
+        let now = self.now;
         for id in ids {
             active |= self.service(id, now);
         }
@@ -293,12 +621,66 @@ impl Table {
             .map(|(id, _)| *id)
             .collect();
         for id in gone {
-            self.sockets.remove(&id);
+            if let Some(sock) = self.sockets.remove(&id) {
+                self.release_ip(sock.ip);
+            }
         }
         active
     }
 
-    fn service(&mut self, id: u64, now: Instant) -> bool {
+    /// A plain request whose head is read.
+    fn take_ready(&mut self) -> Option<Next> {
+        let ready = self.ready.pop_front()?;
+        self.release_ip(ready.ip);
+        Some(Next::Http(ready))
+    }
+
+    fn take_socket(&mut self) -> Option<Next> {
+        let (id, value) = self.take_event()?;
+        Some(Next::Socket(id, value))
+    }
+
+    fn take_event(&mut self) -> Option<(u64, Val)> {
+        let start = self.cursor;
+        let id = self
+            .sockets
+            .range(start..)
+            .chain(self.sockets.range(..start))
+            .find(|(_, s)| !s.busy && !s.pending.is_empty())
+            .map(|(id, _)| *id)?;
+        self.cursor = id.wrapping_add(1);
+        let sock = self.sockets.get_mut(&id)?;
+        sock.busy = true;
+        let event = sock.pending.pop_front()?;
+        let handle = Val::Int(id as i64);
+        let value = match event {
+            Event::Message(data) => {
+                sock.queued -= data.len();
+                let size = data.len();
+                let value = map([
+                    ("kind", Val::Str("message".into())),
+                    ("socket", handle),
+                    ("data", Val::Str(data.into())),
+                ]);
+                self.queued = self.queued.saturating_sub(size);
+                value
+            }
+            Event::Close { code, peer } => map([
+                ("kind", Val::Str("close".into())),
+                ("socket", handle),
+                ("code", Val::Int(i64::from(code))),
+                ("peer", Val::Bool(peer)),
+            ]),
+            Event::Timer(key) => map([
+                ("kind", Val::Str("timer".into())),
+                ("socket", handle),
+                ("key", Val::Str(key.into())),
+            ]),
+        };
+        Some((id, value))
+    }
+
+    fn service(&mut self, id: u64, now: Time) -> bool {
         let Some(sock) = self.sockets.get_mut(&id) else {
             return false;
         };
@@ -309,7 +691,7 @@ impl Table {
         let before = sock.out.len();
         let mut failed = false;
         while !sock.out.is_empty() {
-            match sock.stream.write(sock.out.as_slices().0) {
+            match sock.stream.push(sock.out.as_slices().0) {
                 Ok(0) => {
                     failed = true;
                     break;
@@ -333,20 +715,20 @@ impl Table {
             self.kill(id, ABNORMAL);
             return true;
         }
-        if !sock.out.is_empty() && now.duration_since(sock.progress) > SLOW_READER {
+        if !sock.out.is_empty() && now.saturating_sub(sock.progress) > SLOW_READER {
             self.kill(id, POLICY);
             return true;
         }
         if let State::Closing(since) = sock.state
             && sock.out.is_empty()
-            && (sock.peer_closed || now.duration_since(since) > CLOSE_WAIT)
+            && (sock.peer_closed || now.saturating_sub(since) > CLOSE_WAIT)
         {
             self.kill(id, NORMAL);
             return true;
         }
         if sock
             .started
-            .is_some_and(|t| now.duration_since(t) > STALLED)
+            .is_some_and(|t| now.saturating_sub(t) > STALLED)
         {
             sock.peer_closed = true;
             sock.input.clear();
@@ -354,6 +736,57 @@ impl Table {
             self.begin_close(id, PROTOCOL, false);
             return true;
         }
+        if sock.state == State::Open {
+            // Not reading because workers are behind is not the peer's silence.
+            if sock.pending.len() >= MAX_PENDING || self.queued >= MAX_QUEUED {
+                sock.active = now;
+            }
+            // Only a whole frame is activity, so a trickle of bytes cannot
+            // keep a socket alive.
+            if now.saturating_sub(sock.active) > sock.idle {
+                self.begin_close(id, POLICY, false);
+                return true;
+            }
+            let due: Vec<String> = sock
+                .timers
+                .iter()
+                .filter(|(_, t)| t.at <= now)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for key in due {
+                // One event per timer at a time: a slow worker never builds a
+                // backlog, and a repeating timer skips the beats it missed.
+                if sock
+                    .pending
+                    .iter()
+                    .any(|e| matches!(e, Event::Timer(k) if *k == key))
+                {
+                    // A repeating timer waits for its next beat instead of
+                    // firing again the moment the worker catches up.
+                    if let Some(timer) = sock.timers.get_mut(&key)
+                        && let Some(every) = timer.every
+                    {
+                        timer.at = now + every;
+                    }
+                    continue;
+                }
+                let Some(timer) = sock.timers.get_mut(&key) else {
+                    continue;
+                };
+                match timer.every {
+                    Some(every) => timer.at = now + every,
+                    None => {
+                        sock.timers.remove(&key);
+                    }
+                }
+                sock.pending.push_back(Event::Timer(key));
+                active = true;
+            }
+        }
+        // Most polls find nothing, so probe with a small buffer and only
+        // use a large one once a read fills it.
+        let mut probe = [0u8; 128];
+        let mut wide: Vec<u8> = Vec::new();
         for _ in 0..16 {
             let Some(sock) = self.sockets.get_mut(&id) else {
                 break;
@@ -368,9 +801,13 @@ impl Table {
             {
                 break;
             }
-            let mut buf = [0u8; 16 * 1024];
+            let buf: &mut [u8] = if wide.is_empty() {
+                &mut probe
+            } else {
+                &mut wide
+            };
             let size = buf.len().min(room - sock.input.len());
-            match sock.stream.read(&mut buf[..size]) {
+            match sock.stream.pull(&mut buf[..size]) {
                 Ok(0) => {
                     self.kill(id, ABNORMAL);
                     return true;
@@ -378,6 +815,9 @@ impl Table {
                 Ok(n) => {
                     sock.input.extend_from_slice(&buf[..n]);
                     active = true;
+                    if wide.is_empty() && n == probe.len() {
+                        wide = vec![0u8; 16 * 1024];
+                    }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -411,7 +851,7 @@ impl Table {
                     if sock.input.is_empty() {
                         sock.started = None;
                     } else if sock.started.is_none() {
-                        sock.started = Some(Instant::now());
+                        sock.started = Some(self.now);
                     }
                     break;
                 }
@@ -430,6 +870,7 @@ impl Table {
                 } => {
                     sock.input.drain(..used);
                     sock.started = None;
+                    sock.active = self.now;
                     active = true;
                     self.handle(id, fin, opcode, payload);
                 }
@@ -448,7 +889,7 @@ impl Table {
                 if !closing && sock.out.len() < MAX_OUT && self.out_total < MAX_OUT_TOTAL {
                     let bytes = frame(10, &payload);
                     let mut total = self.out_total;
-                    sock.queue(bytes, &mut total);
+                    sock.queue(bytes, &mut total, self.now);
                     self.out_total = total;
                 }
             }
@@ -624,6 +1065,15 @@ struct Handshake {
     origin: Option<String>,
 }
 
+/// Header fields that may repeat. Everything the upgrade, the origin check or
+/// the framing depends on may not.
+fn repeatable(name: &str) -> bool {
+    !(matches!(
+        name,
+        "host" | "origin" | "upgrade" | "content-length" | "transfer-encoding"
+    ) || name.starts_with("sec-websocket-"))
+}
+
 /// Checks a request head for a WebSocket upgrade. Anything unexpected is a
 /// refusal with no side effect, never a guess: this is the whole of "no valid
 /// headers, no upgrade".
@@ -651,11 +1101,23 @@ fn handshake(head: &str) -> Option<Handshake> {
             || !name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-            || seen
-                .insert(name, value.trim_matches([' ', '\t']).to_owned())
-                .is_some()
         {
             return None;
+        }
+        let value = value.trim_matches([' ', '\t']);
+        match seen.get_mut(&name) {
+            None => {
+                seen.insert(name, value.to_owned());
+            }
+            // A proxy may add a second line of a list field, such as
+            // `X-Forwarded-For`, `Cookie` or `Connection`. The fields that
+            // decide the upgrade, the request's identity or its framing
+            // must appear once, or the two readers could disagree.
+            Some(old) if repeatable(&name) => {
+                old.push_str(", ");
+                old.push_str(value);
+            }
+            Some(_) => return None,
         }
     }
     // A body or a second framing rule could smuggle a request.
@@ -745,48 +1207,93 @@ fn strings(options: &BTreeMap<String, Val>, name: &str, limit: usize) -> Checked
 
 impl Sockets {
     fn lock(&self) -> MutexGuard<'_, Table> {
-        self.0.table.lock().unwrap_or_else(|e| e.into_inner())
+        let mut table = self.0.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.refresh();
+        table
     }
 
     /// The next event for a socket with no event running. Marks the socket
     /// busy until `release`, so one socket's events run in order.
     pub fn event(&self) -> Option<(u64, Val)> {
+        self.lock().take_event()
+    }
+
+    /// The next piece of work, waiting up to `time` for it. A worker that
+    /// waits here holds no connection, and waking is by notification, not by
+    /// polling.
+    pub fn next(&self, time: Duration) -> Option<Next> {
+        let until = Instant::now() + time;
         let mut table = self.lock();
-        let start = table.cursor;
-        let ids: Vec<u64> = table
-            .sockets
-            .range(start..)
-            .chain(table.sockets.range(..start))
-            .filter(|(_, s)| !s.busy && !s.pending.is_empty())
-            .map(|(id, _)| *id)
-            .take(1)
-            .collect();
-        let id = *ids.first()?;
-        table.cursor = id.wrapping_add(1);
-        let sock = table.sockets.get_mut(&id)?;
-        sock.busy = true;
-        let event = sock.pending.pop_front()?;
-        let handle = Val::Int(id as i64);
-        let value = match event {
-            Event::Message(data) => {
-                sock.queued -= data.len();
-                let size = data.len();
-                let value = map([
-                    ("kind", Val::Str("message".into())),
-                    ("socket", handle),
-                    ("data", Val::Str(data.into())),
-                ]);
-                table.queued = table.queued.saturating_sub(size);
-                value
+        loop {
+            table.turn = !table.turn;
+            let work = if table.turn {
+                table.take_ready().or_else(|| table.take_socket())
+            } else {
+                table.take_socket().or_else(|| table.take_ready())
+            };
+            if work.is_some() {
+                return work;
             }
-            Event::Close { code, peer } => map([
-                ("kind", Val::Str("close".into())),
-                ("socket", handle),
-                ("code", Val::Int(i64::from(code))),
-                ("peer", Val::Bool(peer)),
-            ]),
-        };
-        Some((id, value))
+            let left = until.checked_duration_since(Instant::now())?;
+            table = self
+                .0
+                .ready
+                .wait_timeout(table, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    /// Hands the listener to the host thread, which then accepts and reads
+    /// request heads without any worker waiting on a connection. Later calls
+    /// do nothing.
+    pub fn attach(&self, listener: &TcpListener, loopback: bool) -> Checked<()> {
+        let mut table = self.lock();
+        if table.listener.is_some() {
+            return Ok(());
+        }
+        let copy = listener.try_clone().map_err(|_| "KS_IO")?;
+        copy.set_nonblocking(true).map_err(|_| "KS_IO")?;
+        table.listener = Some(copy);
+        table.loopback = loopback;
+        self.start(&mut table)?;
+        drop(table);
+        self.0.wake.notify_all();
+        Ok(())
+    }
+
+    pub fn attached(&self) -> bool {
+        self.lock().listener.is_some()
+    }
+
+    /// Sets the operator's limits, each in whole seconds or a count. Each is
+    /// already checked against its range by the caller.
+    pub fn configure(&self, idle: Option<u64>, head: Option<u64>, per_ip: Option<u64>) {
+        let mut table = self.lock();
+        if let Some(seconds) = idle {
+            table.limits.idle = Duration::from_secs(seconds.min(MAX_IDLE));
+        }
+        if let Some(seconds) = head {
+            table.limits.head = Duration::from_secs(seconds.min(MAX_HEAD_SECONDS));
+        }
+        if let Some(count) = per_ip {
+            table.limits.per_ip = usize::try_from(count).unwrap_or(usize::MAX);
+        }
+    }
+
+    /// The host thread, once. A hand-driven clock has no thread: the test
+    /// client ticks the table itself.
+    fn start(&self, table: &mut Table) -> Checked<()> {
+        if table.reactor || table.clock.0.manual {
+            return Ok(());
+        }
+        let inner = Arc::clone(&self.0);
+        thread::Builder::new()
+            .name("kscript-sockets".into())
+            .spawn(move || reactor(inner))
+            .map_err(|_| "KS_RESOURCE_LIMIT")?;
+        table.reactor = true;
+        Ok(())
     }
 
     /// The upgrading request failed: close with 1011 and deliver nothing
@@ -833,6 +1340,22 @@ impl Sockets {
         head: &str,
         options: &BTreeMap<String, Val>,
     ) -> Checked<Val> {
+        let ip = stream.peer_addr().map_err(|_| "KS_IO")?.ip();
+        let copy = stream.try_clone().map_err(|_| "KS_IO")?;
+        copy.set_nonblocking(true).map_err(|_| "KS_IO")?;
+        let _ = copy.set_nodelay(true);
+        self.register(Box::new(copy), ip, remainder, head, options)
+    }
+
+    /// `upgrade` for any connection that is a `Transport`.
+    fn register(
+        &self,
+        link: Box<dyn Transport>,
+        ip: IpAddr,
+        remainder: Vec<u8>,
+        head: &str,
+        options: &BTreeMap<String, Val>,
+    ) -> Checked<Val> {
         let refuse = |status: i64| Ok(map([("socket", Val::Null), ("status", Val::Int(status))]));
         let max = match number(options, "maxMessage")? {
             None => DEFAULT_MESSAGE,
@@ -849,6 +1372,15 @@ impl Sockets {
             return Err(ARGUMENT);
         }
         let origins = strings(options, "origins", 64)?;
+        // An app may shorten the host's idle limit for its sockets, never
+        // lengthen it.
+        let wanted = match number(options, "idle")? {
+            None => None,
+            Some(n) if (MIN_TIMER as i64..=MAX_TIMER as i64).contains(&n) => {
+                Some(Duration::from_millis(n as u64))
+            }
+            Some(_) => return Err(LIMIT),
+        };
         let Some(shake) = handshake(head) else {
             return refuse(BAD_REQUEST);
         };
@@ -859,24 +1391,21 @@ impl Sockets {
             return refuse(FORBIDDEN);
         }
         let mut table = self.lock();
-        if table.sockets.len() >= MAX_SOCKETS {
+        if table.sockets.len() >= MAX_SOCKETS
+            || table.ips.get(&ip).copied().unwrap_or(0) >= table.limits.per_ip
+        {
             return refuse(UNAVAILABLE);
         }
+        let idle = match wanted {
+            Some(time) if time > table.limits.idle => return Err(LIMIT),
+            Some(time) => time,
+            None => table.limits.idle,
+        };
         let taken = name.as_ref().and_then(|n| table.names.get(n).copied());
         if taken.is_some() && !replace {
             return refuse(CONFLICT);
         }
-        let copy = stream.try_clone().map_err(|_| "KS_IO")?;
-        copy.set_nonblocking(true).map_err(|_| "KS_IO")?;
-        let _ = copy.set_nodelay(true);
-        if !table.reactor {
-            let inner = Arc::clone(&self.0);
-            thread::Builder::new()
-                .name("kscript-sockets".into())
-                .spawn(move || reactor(inner))
-                .map_err(|_| "KS_RESOURCE_LIMIT")?;
-            table.reactor = true;
-        }
+        self.start(&mut table)?;
         if let Some(old) = taken {
             table.begin_close(old, POLICY, false);
             if let Some(name) = &name {
@@ -897,14 +1426,18 @@ impl Sockets {
             accept_key(&shake.key)
         );
         let mut sock = Sock {
-            stream: copy,
+            stream: link,
+            ip,
             max,
             input: remainder,
             fragments: Vec::new(),
             fragmenting: false,
             out: VecDeque::new(),
-            progress: Instant::now(),
+            progress: table.now,
             started: None,
+            active: table.now,
+            idle,
+            timers: BTreeMap::new(),
             name: name.clone(),
             labels,
             pending: VecDeque::new(),
@@ -915,12 +1448,15 @@ impl Sockets {
             reported: false,
         };
         let mut total = table.out_total;
-        sock.queue(response.into_bytes(), &mut total);
+        sock.queue(response.into_bytes(), &mut total, table.now);
         table.out_total = total;
         if let Some(name) = name {
             table.names.insert(name, id);
         }
         table.sockets.insert(id, sock);
+        *table.ips.entry(ip).or_default() += 1;
+        drop(table);
+        self.0.wake.notify_all();
         Ok(map([("socket", Val::Int(id as i64))]))
     }
 
@@ -935,7 +1471,10 @@ impl Sockets {
     }
 
     fn act(&self, op: &str, options: &BTreeMap<String, Val>) -> Checked<Val> {
-        if !matches!(op, "send" | "close" | "closeAll") {
+        if !matches!(
+            op,
+            "send" | "close" | "closeAll" | "timer" | "cancelTimer" | "idle"
+        ) {
             return Err(ARGUMENT);
         }
         let mut table = self.lock();
@@ -951,6 +1490,8 @@ impl Sockets {
             for id in &ids {
                 table.begin_close(*id, code, false);
             }
+            drop(table);
+            self.0.wake.notify_all();
             return Ok(Val::Int(ids.len() as i64));
         }
         let id = match (number(options, "socket")?, text(options, "name")?) {
@@ -978,20 +1519,87 @@ impl Sockets {
                 }
                 let bytes = frame(1, data.as_bytes());
                 let used = table.out_total;
+                let now = table.now;
                 let sock = table.sockets.get_mut(&id).unwrap();
                 if sock.out.len() + bytes.len() > MAX_OUT || used + bytes.len() > MAX_OUT_TOTAL {
                     return Err(LIMIT);
                 }
                 let mut total = used;
-                sock.queue(bytes, &mut total);
+                sock.queue(bytes, &mut total, now);
                 table.out_total = total;
                 drop(table);
-                self.0.ready.notify_all();
+                self.0.wake.notify_all();
                 Ok(Val::Bool(true))
             }
             "close" => {
                 let code = app_close_code(number(options, "code")?.unwrap_or(1000))?;
                 table.begin_close(id, code, false);
+                drop(table);
+                self.0.wake.notify_all();
+                Ok(Val::Bool(true))
+            }
+            // One timer per key on a socket: setting it again replaces it.
+            // `after` is the first delay and `every` repeats it. Both are
+            // milliseconds, from the host's own clock.
+            "timer" => {
+                let key = text(options, "key")?.filter(|k| tag(k)).ok_or(ARGUMENT)?;
+                let delay = |name: &str| -> Checked<Option<Duration>> {
+                    match number(options, name)? {
+                        None => Ok(None),
+                        Some(n) if (MIN_TIMER as i64..=MAX_TIMER as i64).contains(&n) => {
+                            Ok(Some(Duration::from_millis(n as u64)))
+                        }
+                        Some(_) => Err(LIMIT),
+                    }
+                };
+                let (after, every) = (delay("after")?, delay("every")?);
+                let Some(first) = after.or(every) else {
+                    return Err(ARGUMENT);
+                };
+                let now = table.now;
+                let sock = table.sockets.get_mut(&id).unwrap();
+                if !sock.timers.contains_key(key) && sock.timers.len() >= MAX_TIMERS {
+                    return Err(LIMIT);
+                }
+                // A replaced timer's waiting event goes with it.
+                sock.pending
+                    .retain(|e| !matches!(e, Event::Timer(k) if k == key));
+                sock.timers.insert(
+                    key.to_owned(),
+                    Timer {
+                        at: now + first,
+                        every,
+                    },
+                );
+                drop(table);
+                self.0.wake.notify_all();
+                Ok(Val::Bool(true))
+            }
+            "cancelTimer" => {
+                let key = text(options, "key")?.ok_or(ARGUMENT)?;
+                let sock = table.sockets.get_mut(&id).unwrap();
+                let queued = sock.pending.len();
+                sock.pending
+                    .retain(|e| !matches!(e, Event::Timer(k) if k == key));
+                // True when a timer or its waiting event was there to stop.
+                let stopped = sock.timers.remove(key).is_some() || sock.pending.len() < queued;
+                Ok(Val::Bool(stopped))
+            }
+            // The silence allowed on this socket, from now. Never longer than
+            // the host's limit.
+            "idle" => {
+                let ms = number(options, "after")?.ok_or(ARGUMENT)?;
+                if !(MIN_TIMER as i64..=MAX_TIMER as i64).contains(&ms) {
+                    return Err(LIMIT);
+                }
+                let time = Duration::from_millis(ms as u64);
+                if time > table.limits.idle {
+                    return Err(LIMIT);
+                }
+                let now = table.now;
+                let sock = table.sockets.get_mut(&id).unwrap();
+                sock.idle = time;
+                sock.active = now;
                 Ok(Val::Bool(true))
             }
             _ => Err(ARGUMENT),
@@ -999,26 +1607,54 @@ impl Sockets {
     }
 }
 
-// Runs while any host holds the sockets. Idle with no sockets is a slow poll.
+// Runs while any host holds the sockets. It sleeps between ticks, longer while
+// nothing happens, and wakes at once when a worker sends, closes or sets a
+// timer. Rust's standard library has no readiness API, so reads are polled:
+// every few milliseconds while busy, and every `SCAN_QUIET` once nothing has
+// moved for `QUIET_AFTER`, which keeps 256 idle sockets cheap. New
+// connections are checked at the shorter interval either way.
 fn reactor(inner: Arc<Inner>) {
+    let mut pause = POLL_MIN;
+    let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+    table.refresh();
+    let mut last_scan = table.now;
+    let mut last_active = table.now;
+    let mut woken = true;
     loop {
         if Arc::strong_count(&inner) == 1 {
             break;
         }
-        let (active, empty) = {
-            let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
-            let active = table.tick();
-            (active, table.sockets.is_empty())
+        table.refresh();
+        let gap = if table.now.saturating_sub(last_active) > QUIET_AFTER {
+            SCAN_QUIET
+        } else {
+            Duration::ZERO
         };
-        if active {
-            inner.ready.notify_all();
-            continue;
+        let scan = woken || table.now.saturating_sub(last_scan) >= gap;
+        if scan {
+            last_scan = table.now;
         }
-        // An event may have become ready without new input.
+        let active = table.tick(scan);
+        if active {
+            last_active = table.now;
+        }
+        // Events may have become ready without new input.
         inner.ready.notify_all();
-        thread::sleep(Duration::from_millis(if empty { 20 } else { 2 }));
+        let empty = table.sockets.is_empty() && table.heads.is_empty();
+        pause = if active {
+            POLL_MIN
+        } else if empty && table.listener.is_none() {
+            POLL_EMPTY
+        } else {
+            (pause * 2).min(POLL_MAX)
+        };
+        let (guard, result) = inner
+            .wake
+            .wait_timeout(table, pause)
+            .unwrap_or_else(|e| e.into_inner());
+        table = guard;
+        woken = !result.timed_out();
     }
-    let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
     table.reactor = false;
 }
 

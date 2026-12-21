@@ -41,6 +41,10 @@ struct Host {
     announce_http: bool,
     public: bool,
     workers: Option<usize>,
+    // Socket limits from the operator: seconds, seconds and a count.
+    socket_idle: Option<u64>,
+    socket_head: Option<u64>,
+    socket_per_ip: Option<u64>,
     // Names granted with --read-env. Values are never stored.
     env: Vec<String>,
     #[cfg(feature = "ide")]
@@ -252,6 +256,17 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                         .ok_or(DENIED)?,
                 );
             }
+            "--socket-idle" if host.socket_idle.is_none() => {
+                host.socket_idle = Some(budget(value, 3600)?);
+            }
+            // Only shorter than the 5 s default: a longer head wait would
+            // weaken it.
+            "--socket-head" if host.socket_head.is_none() => {
+                host.socket_head = Some(budget(value, 5)?);
+            }
+            "--socket-per-ip" if host.socket_per_ip.is_none() => {
+                host.socket_per_ip = Some(budget(value, 256)?);
+            }
             "--connect" if host.connect.is_none() => {
                 host.connect = Some(crate::connect::grant(value)?)
             }
@@ -303,6 +318,16 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         host.listen
             .get_or_insert(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8000));
     }
+    // Socket limits belong to a service.
+    if !host.serve
+        && (host.socket_idle.is_some()
+            || host.socket_head.is_some()
+            || host.socket_per_ip.is_some())
+    {
+        return Err(DENIED.into());
+    }
+    host.sockets
+        .configure(host.socket_idle, host.socket_head, host.socket_per_ip);
     // Run budgets are for trusted workers. Request handling keeps its own.
     if (host.serve && host.listen.is_none())
         || (host.workers.is_some() && !host.serve)
@@ -715,6 +740,28 @@ impl Host {
         }
         self.release();
         let serve = self.serve;
+        if serve {
+            // The host thread accepts and reads request heads, so this worker
+            // waits on nothing but its own queue: a connection that stalls
+            // before its head is complete costs no worker time.
+            let sockets = self.sockets.clone();
+            if !sockets.attached() {
+                let listener = self.listener()?;
+                sockets.attach(listener, addr.ip().is_loopback())?;
+            }
+            return loop {
+                match self.sockets.next(Duration::from_millis(250)) {
+                    Some(crate::sockets::Next::Socket(id, event)) => {
+                        self.current = Some(id);
+                        // An event is a request: the usual budget, no more.
+                        self.deadline = Some(Instant::now() + TIMEOUT);
+                        break Ok(event);
+                    }
+                    Some(crate::sockets::Next::Http(ready)) => break self.accepted(ready),
+                    None => {}
+                }
+            };
+        }
         let listener = self.listener()?.try_clone().map_err(|_| "KS_IO")?;
         listener.set_nonblocking(true).map_err(|_| "KS_IO")?;
         loop {
@@ -745,6 +792,25 @@ impl Host {
                 Err(_) => return Err("KS_IO"),
             }
         }
+    }
+
+    // A connection whose head the host thread has already read.
+    fn accepted(&mut self, ready: crate::sockets::Ready) -> Checked<Val> {
+        let crate::sockets::Ready {
+            stream,
+            head,
+            remainder,
+            ..
+        } = ready;
+        stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
+        self.deadline = Some(Instant::now() + TIMEOUT);
+        self.stream = Some(Connection {
+            socket: stream,
+            remainder: Some(remainder),
+            head: Some(head.clone()),
+            replay: Some(head.clone()),
+        });
+        Ok(crate::sockets::http(Val::Str(head.into())))
     }
 
     // The request ended. One that upgraded a socket and then failed leaves

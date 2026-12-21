@@ -1,0 +1,378 @@
+//! Timers, idle limits and per-address caps under a hand-driven clock. No test
+//! here sleeps.
+use super::{client::Host, *};
+use std::net::Ipv4Addr;
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn seconds(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+struct NoLink;
+impl Transport for NoLink {
+    fn pull(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+    fn push(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Ok(buf.len())
+    }
+    fn close(&mut self) {}
+}
+
+fn try_register(host: &Host, pairs: &[(&'static str, Val)]) -> Checked<Val> {
+    host.sockets.register(
+        Box::new(NoLink),
+        Ipv4Addr::LOCALHOST.into(),
+        Vec::new(),
+        &request(""),
+        &options(pairs),
+    )
+}
+
+#[test]
+fn a_five_minute_idle_close_needs_no_waiting() {
+    let started = Instant::now();
+    let host = Host::new();
+    let mut client = host.open(&[]).unwrap();
+    host.advance(seconds(299));
+    client.expect_quiet();
+    assert!(host.events().is_empty());
+    host.advance(seconds(2));
+    assert_eq!(client.expect_close(), POLICY);
+    // The app is told, once.
+    assert_eq!(host.events(), [format!("close:{POLICY}")]);
+    assert!(host.events().is_empty());
+    assert!(started.elapsed() < seconds(2));
+}
+
+#[test]
+fn a_whole_frame_resets_the_idle_clock_and_a_trickle_does_not() {
+    let host = Host::new();
+    let mut busy = host.open(&[]).unwrap();
+    let mut trickle = host.open(&[]).unwrap();
+    for _ in 0..4 {
+        host.advance(seconds(200));
+        busy.send_text("still here");
+        // One byte of a frame, never finished.
+        trickle.send_raw(&[0x81]);
+        host.events();
+    }
+    assert_eq!(trickle.expect_close(), PROTOCOL);
+    assert!(!busy.is_closed());
+    host.advance(seconds(301));
+    assert_eq!(busy.expect_close(), POLICY);
+}
+
+#[test]
+fn a_ping_counts_as_activity() {
+    let host = Host::new();
+    let mut client = host.open(&[]).unwrap();
+    host.advance(seconds(250));
+    client.send_ping();
+    host.advance(seconds(250));
+    assert_eq!(client.frame().map(|f| f.0), Some(10));
+    client.expect_quiet();
+}
+
+#[test]
+fn an_app_may_shorten_the_idle_limit_never_lengthen_it() {
+    let host = Host::new();
+    let mut quick = host.open(&[("idle", Val::Int(2000))]).unwrap();
+    host.advance(seconds(3));
+    assert_eq!(quick.expect_close(), POLICY);
+    assert_eq!(
+        try_register(&host, &[("idle", Val::Int(301_000))]).err(),
+        Some(LIMIT)
+    );
+    // The operator can raise the host's own limit.
+    host.sockets.configure(Some(600), None, None);
+    assert!(host.open(&[("idle", Val::Int(500_000))]).is_ok());
+    assert_eq!(
+        try_register(&host, &[("idle", Val::Int(601_000))]).err(),
+        Some(LIMIT)
+    );
+}
+
+#[test]
+fn a_one_shot_timer_fires_exactly_once() {
+    let host = Host::new();
+    let client = host.open(&[]).unwrap();
+    host.set_timer(&client, "once", 1000, None).unwrap();
+    host.advance(Duration::from_millis(999));
+    assert!(host.events().is_empty());
+    host.advance(Duration::from_millis(1));
+    assert_eq!(host.events(), ["timer:once"]);
+    host.advance(seconds(100));
+    assert!(host.events().is_empty());
+    assert_eq!(host.timers(&client), 0);
+}
+
+#[test]
+fn a_repeating_timer_never_builds_a_backlog() {
+    let host = Host::new();
+    host.sockets.configure(Some(3600), None, None);
+    let client = host.open(&[]).unwrap();
+    host.set_timer(&client, "beat", 1000, Some(1000)).unwrap();
+    host.advance(SECOND);
+    assert_eq!(host.events(), ["timer:beat"]);
+    // A long stall is one beat, not sixty.
+    host.advance(seconds(60));
+    assert_eq!(host.events(), ["timer:beat"]);
+    // An undelivered beat is not queued again.
+    host.advance(SECOND);
+    host.advance(SECOND);
+    host.advance(SECOND);
+    assert_eq!(host.events(), ["timer:beat"]);
+    host.advance(Duration::from_millis(500));
+    assert!(host.events().is_empty());
+}
+
+#[test]
+fn a_cancelled_timer_does_not_fire_even_if_queued() {
+    let host = Host::new();
+    let client = host.open(&[]).unwrap();
+    host.set_timer(&client, "gone", 1000, None).unwrap();
+    host.advance(SECOND);
+    // It is queued but not yet run.
+    assert!(host.cancel_timer(&client, "gone"));
+    assert!(host.events().is_empty());
+    host.set_timer(&client, "late", 1000, None).unwrap();
+    assert!(host.cancel_timer(&client, "late"));
+    assert!(!host.cancel_timer(&client, "late"));
+    host.advance(seconds(10));
+    assert!(host.events().is_empty());
+}
+
+#[test]
+fn setting_a_timer_again_replaces_it() {
+    let host = Host::new();
+    let client = host.open(&[]).unwrap();
+    host.set_timer(&client, "t", 1000, None).unwrap();
+    host.set_timer(&client, "t", 5000, None).unwrap();
+    assert_eq!(host.timers(&client), 1);
+    host.advance(seconds(4));
+    assert!(host.events().is_empty());
+    host.advance(SECOND);
+    assert_eq!(host.events(), ["timer:t"]);
+}
+
+#[test]
+fn timer_values_are_bounded() {
+    let host = Host::new();
+    let client = host.open(&[]).unwrap();
+    for bad in [0, 99, MAX_TIMER as i64 + 1, -5] {
+        assert_eq!(host.set_timer(&client, "t", bad, None).err(), Some(LIMIT));
+    }
+    assert!(host.set_timer(&client, "t", 100, None).is_ok());
+    assert_eq!(
+        host.set_timer(&client, "bad key", 1000, None).err(),
+        Some(ARGUMENT)
+    );
+    for key in ["a", "b", "c"] {
+        host.set_timer(&client, key, 1000, None).unwrap();
+    }
+    // Four in all, and a fifth is refused. Replacing one is fine.
+    assert_eq!(host.set_timer(&client, "e", 1000, None).err(), Some(LIMIT));
+    assert!(host.set_timer(&client, "a", 2000, None).is_ok());
+    assert_eq!(host.timers(&client), 4);
+}
+
+#[test]
+fn timers_end_when_the_socket_closes_by_any_route() {
+    // The app closes it.
+    let host = Host::new();
+    let mut client = host.open(&[]).unwrap();
+    host.set_timer(&client, "a", 1000, Some(1000)).unwrap();
+    host.advance(SECOND);
+    host.sockets
+        .act(
+            "close",
+            &options(&[
+                ("socket", Val::Int(client.id as i64)),
+                ("code", Val::Int(4001)),
+            ]),
+        )
+        .unwrap();
+    // The beat that was waiting goes with the socket.
+    assert_eq!(host.timers(&client), 0);
+    assert_eq!(host.events(), ["close:4001"]);
+    host.advance(seconds(60));
+    assert!(host.events().is_empty());
+    assert_eq!(client.expect_close(), 4001);
+
+    // The peer closes it.
+    let mut peer = host.open(&[]).unwrap();
+    host.set_timer(&peer, "a", 1000, Some(1000)).unwrap();
+    peer.send_close(1000);
+    assert_eq!(host.timers(&peer), 0);
+    host.advance(seconds(60));
+    assert_eq!(host.events(), ["close:1000"]);
+
+    // The connection drops.
+    let mut dropped = host.open(&[]).unwrap();
+    host.set_timer(&dropped, "a", 1000, None).unwrap();
+    dropped.disconnect();
+    assert_eq!(host.timers(&dropped), 0);
+    host.advance(seconds(60));
+    assert_eq!(host.events(), [format!("close:{ABNORMAL}")]);
+
+    // The request that opened it failed.
+    let failing = host.open(&[]).unwrap();
+    host.set_timer(&failing, "a", 1000, None).unwrap();
+    host.sockets.fail(failing.id);
+    assert_eq!(host.timers(&failing), 0);
+    host.advance(seconds(60));
+    assert_eq!(host.events(), ["close:1011"]);
+
+    // Idle closes it.
+    host.sockets.configure(Some(600), None, None);
+    let idle = host.open(&[]).unwrap();
+    host.set_timer(&idle, "a", 400_000, None).unwrap();
+    host.advance(seconds(601));
+    assert_eq!(host.timers(&idle), 0);
+    host.advance(seconds(500));
+    assert_eq!(host.events(), [format!("close:{POLICY}")]);
+    // Nothing is left behind.
+    host.advance(seconds(1));
+    host.pump();
+    assert!(host.sockets.lock().sockets.is_empty());
+    assert!(host.sockets.lock().ips.is_empty());
+}
+
+#[test]
+fn timers_cannot_reach_a_closed_or_unknown_socket() {
+    let host = Host::new();
+    let mut client = host.open(&[]).unwrap();
+    client.send_close(1000);
+    assert_eq!(
+        host.set_timer(&client, "a", 1000, None).unwrap(),
+        Val::Bool(false)
+    );
+    let forged = options(&[
+        ("socket", Val::Int(12345)),
+        ("key", Val::Str("a".into())),
+        ("after", Val::Int(1000)),
+    ]);
+    assert_eq!(
+        host.sockets.act("timer", &forged).unwrap(),
+        Val::Bool(false)
+    );
+}
+
+#[test]
+fn the_clock_never_goes_backwards() {
+    let clock = Clock::manual();
+    let mut last = clock.now();
+    for step in [0u64, 1, 0, 5, 0, 1_000_000] {
+        clock.advance(Duration::from_nanos(step));
+        let now = clock.now();
+        assert!(now >= last);
+        last = now;
+    }
+    // A huge step saturates instead of wrapping.
+    clock.advance(Duration::MAX);
+    assert!(clock.now() >= last);
+    last = clock.now();
+    clock.advance(SECOND);
+    assert!(clock.now() >= last);
+
+    // The real clock is steady across threads.
+    let real = Clock::default();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let mut before = real.now();
+                for _ in 0..20_000 {
+                    let now = real.now();
+                    assert!(now >= before);
+                    before = now;
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn one_address_cannot_take_every_slot() {
+    let host = Host::new();
+    host.sockets.configure(None, None, Some(3));
+    let a: IpAddr = Ipv4Addr::new(10, 0, 0, 1).into();
+    let b: IpAddr = Ipv4Addr::new(10, 0, 0, 2).into();
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        held.push(host.open_from(a, "", &[]).unwrap());
+    }
+    assert_eq!(host.open_from(a, "", &[]).err(), Some(UNAVAILABLE));
+    // Another address is untouched.
+    let _other = host.open_from(b, "", &[]).unwrap();
+    // A slot frees when its socket ends.
+    held[0].send_close(1000);
+    host.events();
+    host.pump();
+    assert!(host.open_from(a, "", &[]).is_ok());
+    // Silent sockets are taken back by the idle limit.
+    host.advance(seconds(400));
+    host.advance(seconds(1));
+    host.events();
+    host.pump();
+    assert!(host.sockets.lock().sockets.is_empty());
+    assert!(host.open_from(a, "", &[]).is_ok());
+}
+
+#[test]
+fn a_peer_close_with_a_code_from_1012_to_1014_is_echoed() {
+    let host = Host::new();
+    for code in [1012u16, 1013, 1014] {
+        let mut client = host.open(&[]).unwrap();
+        client.send_close(code);
+        assert_eq!(client.expect_close(), code);
+        assert_eq!(host.events(), [format!("close:{code}")]);
+    }
+    // 1015 stays reserved.
+    let mut client = host.open(&[]).unwrap();
+    client.send_close(1015);
+    assert_eq!(client.expect_close(), PROTOCOL);
+}
+
+#[test]
+fn a_repeated_list_header_still_upgrades() {
+    let host = Host::new();
+    assert!(
+        host.open_from(
+            Ipv4Addr::LOCALHOST.into(),
+            "X-Forwarded-For: 1.1.1.1\r\nX-Forwarded-For: 2.2.2.2\r\n",
+            &[]
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        host.open_from(
+            Ipv4Addr::LOCALHOST.into(),
+            "Origin: a\r\nOrigin: b\r\n",
+            &[]
+        )
+        .err(),
+        Some(BAD_REQUEST)
+    );
+}
+
+#[test]
+fn the_app_sends_to_a_client_by_handle_and_a_timer_event_can_answer() {
+    let host = Host::new();
+    let mut client = host.open(&[]).unwrap();
+    host.set_timer(&client, "ping", 1000, None).unwrap();
+    host.advance(SECOND);
+    assert_eq!(host.events(), ["timer:ping"]);
+    // What the app does on that event.
+    host.sockets
+        .act(
+            "send",
+            &options(&[
+                ("socket", Val::Int(client.id as i64)),
+                ("text", Val::Str("tick".into())),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(client.expect_text(), "tick");
+}

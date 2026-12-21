@@ -248,12 +248,18 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let sockets = if uses("hostSocket") {
             runtime_source(include_str!("sockets.rs"))
         } else {
-            r#"use std::{collections::BTreeMap, net::TcpStream, time::Duration};
+            r#"use std::{collections::BTreeMap, net::{TcpListener, TcpStream}, time::Duration};
             use crate::values::Val;
             #[derive(Clone, Default)] pub struct Sockets;
+            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8> }
+            pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
             impl Sockets {
                 pub fn event(&self) -> Option<(u64, Val)> { None }
+                pub fn next(&self, _: Duration) -> Option<Next> { None }
+                pub fn attach(&self, _: &TcpListener, _: bool) -> Result<(), &'static str> { Err("KS_GRANT") }
+                pub fn attached(&self) -> bool { false }
+                pub fn configure(&self, _: Option<u64>, _: Option<u64>, _: Option<u64>) {}
                 pub fn release(&self, _: u64) {}
                 pub fn fail(&self, _: u64) {}
                 pub fn wait(&self, _: Duration) {}
