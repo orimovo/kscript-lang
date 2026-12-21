@@ -90,6 +90,8 @@ impl Input {
             Some(Body {
                 slots: r.usize()?,
                 ops: r.list(Self::op)?,
+                #[cfg(feature = "parallel-exec")]
+                joins: Default::default(),
             })
         })?;
         let strings = self.list(|r| Some(r.text()?.into()))?;
