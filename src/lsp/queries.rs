@@ -597,7 +597,13 @@ impl Analysis<'_> {
         data
     }
 
-    pub fn edits(&self, spans: &[Span], name: &str, project: bool) -> Option<(String, Value)> {
+    pub fn edits(
+        &self,
+        spans: &[Span],
+        name: &str,
+        context: Option<(&super::Server, &str)>,
+        project: bool,
+    ) -> Option<(String, Value)> {
         // Reject syntax injection, duplicate declarations, and subtle capture in
         // either direction by rebinding the proposed source and comparing IDs.
         if name.is_empty()
@@ -627,8 +633,10 @@ impl Analysis<'_> {
         if !project {
             doc.check().ok()?;
         }
-        let after = Analysis::new(&doc);
+        let after = Analysis::analyze(&doc, context);
         if self.symbols.len() != after.symbols.len()
+            // A new spelling must not join or repeat a route segment.
+            || !self.routing.same_links(&after.routing, self.symbols.len())
             || !self
                 .uses
                 .iter()
@@ -724,6 +732,7 @@ impl Analysis<'_> {
         };
         let s = &self.symbols[u.id];
         let location = |span: &Span| json!({"uri":uri,"range":self.range(span)});
+        let group = self.routing.group(u.id);
         Some(match method {
             "textDocument/hover" => {
                 json!({"text":format!("{}\n\n{}",s.signature,s.docs).trim_end(),"range":self.range(&u.span)})
@@ -739,7 +748,7 @@ impl Analysis<'_> {
                 let results: Vec<_> = self
                     .uses
                     .iter()
-                    .filter(|r| r.id == u.id && (include || r.span != s.selection))
+                    .filter(|r| group.contains(&r.id) && (include || r.span != s.selection))
                     .take((MAX_BYTES / (uri.len() + 256)).min(2048))
                     .map(|r| {
                         if highlights {

@@ -50,7 +50,7 @@ impl Server {
 
     // A module and its contract parts share one namespace. External clients
     // only see public declarations, including those in the parts.
-    fn declaration<'a>(
+    pub(super) fn declaration<'a>(
         &'a self,
         target: &'a str,
         name: &str,
@@ -96,7 +96,8 @@ impl Server {
         mut add: impl FnMut(&str, &Analysis<'_>, &Span) -> Option<()>,
     ) -> Option<()> {
         let symbol = &a.symbols[id];
-        for usage in a.uses.iter().filter(|u| u.id == id) {
+        let group = a.routing.group(id);
+        for usage in a.uses.iter().filter(|u| group.contains(&u.id)) {
             add(uri, a, &usage.span)?;
         }
         if !symbol.exported && !matches!(symbol.kind, "enum" | "interface" | "type") {
@@ -180,10 +181,15 @@ impl Server {
             spans.entry(file.into()).or_default().push(span.clone());
             Some(())
         })?;
+        // All or nothing: a partial rename would leave the package behind.
+        if project && !spans.keys().all(|file| self.workspace.editable(file)) {
+            return None;
+        }
         for (file, mut spans) in spans {
             spans.sort_unstable_by_key(|s| s.start);
-            let source = Analysis::new(self.snapshot(&file)?);
-            let (text, edits) = source.edits(&spans, name, project)?;
+            let context = Some((self, file.as_str()));
+            let source = Analysis::analyze(self.snapshot(&file)?, context);
+            let (text, edits) = source.edits(&spans, name, context, project)?;
             preview.insert(file.clone(), text);
             changes.insert(file, edits);
         }
@@ -206,7 +212,8 @@ impl Server {
                             .first()
                             .is_some_and(|&p| a.symbols[p].name == "self"))
         };
-        (project || a.doc.valid)
+        (project && self.workspace.editable(uri) || !project && a.doc.valid)
+            && a.symbol_id(s).is_some_and(|id| !a.routing.frozen(id))
             && !matches!(s.kind, "property" | "enumMember" | "builder")
             && !protocol(s)
             && !(s.kind == "parameter"
@@ -309,6 +316,11 @@ impl Server {
         {
             let start = json!({"line":0,"character":0});
             return Some(json!({"uri":target,"range":{"start":start,"end":start}}));
+        }
+        if a.selected(at).is_none()
+            && let Some(answer) = self.segment(uri, a, at, method)
+        {
+            return Some(answer);
         }
         let target;
         let external;

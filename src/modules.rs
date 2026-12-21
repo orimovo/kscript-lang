@@ -25,6 +25,10 @@ pub struct Module {
     pub path: PathBuf,
     #[cfg(feature = "lsp")]
     pub(crate) parts: Vec<(PathBuf, String)>,
+    // The file sits inside a dependency the application pins, so its bytes
+    // are fixed by that pin and no editor refactor may write to them.
+    #[cfg(feature = "lsp")]
+    pub(crate) pinned: bool,
     // F17: the literal path and hidden alias of each file an `app` block lists.
     #[cfg(feature = "lsp")]
     pub(crate) listed: Vec<(String, String)>,
@@ -468,6 +472,8 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         part_starts: Vec::new(),
         manifest: None,
         local: true,
+        #[cfg(feature = "lsp")]
+        pinned: false,
         dev: false,
         #[cfg(feature = "host")]
         service_access: false,
@@ -484,7 +490,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
 // The first statement of a contract file that is not a declaration. The
 // constructor a record generates is one: it returns its parameters, whose
 // defaults are literals, so it runs nothing.
-fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
+pub(crate) fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
     use syntax::E;
     declarations.iter().find(|stmt| match &stmt.kind {
         S::Type(_) | S::Constant { .. } => false,
@@ -610,6 +616,8 @@ fn catalogue_visit(
         parts: part_texts,
         manifest: Some(Rc::new(manifest)),
         local: false,
+        #[cfg(feature = "lsp")]
+        pinned: false,
         dev: false,
         source: source.to_owned(),
         imports: BTreeMap::new(),
@@ -1747,6 +1755,14 @@ impl<'a> Graph<'a> {
             part_starts,
             manifest,
             local: std::ptr::eq(package, self.app),
+            #[cfg(feature = "lsp")]
+            pinned: self.app.dependencies.values().any(|dep| {
+                dep.pin.is_some()
+                    && dep
+                        .path
+                        .as_ref()
+                        .is_some_and(|p| path.starts_with(self.app.root.join(p)))
+            }),
             #[cfg(feature = "lsp")]
             parts: package.parts.iter().cloned().zip(parts).collect(),
             #[cfg(feature = "lsp")]

@@ -191,3 +191,8 @@ Kept because re-checking a record must revalidate its hidden fields, and writing
 ### CLI-1 · `--locked` is read by position · Open
 
 21 December · step 23 owner · base `913fb32`. Files: `src/main.rs` (`extra.last()`, `options.last()`), `src/project_command.rs`. `kscript serve main.kscript --port 0 --locked --workers 2` fails `KS_GRANT` while `--workers 2 --locked` works, because `--locked` is only recognised as the last argument. The error does not say so. Help now says "give it last". Needs a decision: accept it anywhere (touches every reader of the flag, security-sensitive), or reject a misplaced `--locked` with a usage error. Next owner: CLI maintainer.
+
+### LSP-BOOTSTRAP-01 · Editor workspace · Open
+21 December 2026, unowned. Seen on `f94ae23` and on the step 17 editor branch, identical on both.
+In a `kscript make app DIR --fullstack` project with both locks, `kscript lsp --workspace DIR` reports `KS_IMPORT` on opening `main.kscript` ("Import a block library directly") and `routes/web.kscript` ("Imports are disabled for isolated sources"). `bootstrap` route files are not indexed, so rename is refused there.
+Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP regression.
