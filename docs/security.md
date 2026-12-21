@@ -267,16 +267,25 @@ The provider uses [rustls server certificate verification](https://docs.rs/rustl
 
 Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.
 
-## Tagged enums are not trust markers
+## Tagged enums: unmarked data is rejected
 
-A tagged enum value is a map with a `#tag` key and its payload. Checking data as the enum accepts any map of that shape, so a value that crossed JSON, HTTP, a session or any other boundary can claim to be any variant. Until an explicit decode lands (plan step 06a-codec), do not use a tagged enum as an auth or permission token, and do not release the feature as one. The `#` literal-key ban is only an accident guard: `m["#tag"] = ...` forges a tag in a script.
+A tagged enum value is a map with a `#tag` key and its payload, plus a runtime **constructed mark**. Only a variant's construction (`Auth.admin(id: 1)`) or an explicit `Auth.decode(x)` sets it. Every implicit check of a value as the enum (`let`, a parameter or result, a struct field, `list<Auth>`, `Auth?`, `Page<Auth>`, a `hidden` field, an `any` `match` subject) rejects a map without the mark as `KS_TYPE`, so `'{"role": {"#tag": "admin", "id": 0}}'->parseJson()` read as a struct with a `role: Auth` field fails instead of becoming `Auth.admin`. Regression: [`tests/tagged_enums.rs`](../tests/tagged_enums.rs) runs each hostile input on the VM and as a standalone program.
 
-Known behaviour, kept until that decode lands:
+| Property | Rule |
+| --- | --- |
+| Where the mark lives | In the shared map object, never in the value or the image. Not serialised: JSON, sessions, the cache and databases lose it |
+| Who sets it | Construction, `Enum.decode(x)` (also used for the enums nested in a typed request body) and nothing else |
+| `==` and `===` | Compare the mark, so `role == Auth.admin(id: 0)` cannot be satisfied by a built map |
+| Writes | Any in-place write, `merge` or `set` clears or never carries it, so `c["#tag"] = "admin"` on a real variant is unmarked data again |
+| Decode output | A new map holding only the declared tag and payload, so extra keys (`#x`) do not travel on |
 
-- A payload is hidden from the type system outside a `match` arm, but readable through an `any` or `map` view of the value.
-- A forged variant may carry extra keys beyond its payload. Checking it as the enum drops them, but an unchecked `any` copy keeps them.
-- Enums are structural, not nominal: two enums with the same variant names and payloads accept each other's maps once checked.
+`decode` is a trust decision: decode data only where you would accept that sender's claim, and match on the decoded value, not the wire map. A payload is still readable outside a `match` arm through an `any` or `map` view, and `toJson` writes `#tag` to clients. The `#` literal-key rule is only an accident guard.
+
+Known behaviour:
+
+- Enums are structural, not nominal: two enums with the same variant names and payloads accept each other's decoded maps. Nominal identity is a later change.
 - An `any` match subject that is not shaped like the first arm's enum is `KS_TYPE`, not a quiet no-match.
+- Model `Parse` binding stays a check, not a decode: a tagged field in a model record is a fatal `KS_TYPE` until plan step 19.
 
 ## HTML from `view` declarations
 

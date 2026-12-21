@@ -362,12 +362,28 @@ echo title
 | `Lookup.found(issue: x)` or `Lookup.found(x)` | Builds the variant. Every payload field is required, each is checked against its declared type, and a wrong, repeated or extra field is `KS_TYPE`, `KS_DUPLICATE` or `KS_ARGUMENT` at the argument |
 | `Lookup.missing` | A variant without a payload is a value. Giving it arguments is `KS_ARGUMENT` |
 | `Lookup.found(item)` as a `match` arm | Binds `item` to the payload by position, inside that arm only. `_` skips a field. A wrong count is `KS_ARGUMENT` and a variant of another enum is `KS_TYPE` |
-| Subject typed `any` | Checked once as the enum named by the first arm (`KS_TYPE`, `KS_ENUM` or `KS_FIELD` when malformed), then matched |
+| Subject typed `any` | Checked once as the enum named by the first arm, then matched. It must be a constructed or decoded variant: a plain map is `KS_TYPE` (decode it first) |
 | `r.issue` outside an arm | `KS_FIELD`. A payload is read only where a variant was selected |
 | `match` without a final `_` | Still `KS_SYNTAX`. Coverage checks are a later change |
 | Map literal keys starting with `#` | `KS_SYNTAX`. This only catches an accident. It is not a security boundary: `m["#tag"] = ...` still builds a tag in a script |
 
-Arm results join: all arms of one type give that type, otherwise `any`. Unselected arms do not run. The value is a map holding the tag `#tag` and the payload, so `==`, `echo` and `toJson` work and `kscript describe` lists each variant's fields under `variants`. A value read back from JSON is checked as the enum and a malformed tag or payload fails. ⚠️ A well-formed `{"#tag": ...}` map from JSON, `parseJson`, an `any` value, a struct field or a list becomes a variant when it is checked as the enum, with no explicit codec. **A tagged enum is not a trust marker** for data that crossed JSON, HTTP, a session or any other boundary. Do not use one as an auth or permission token until the explicit decode lands (plan step 06a-codec). Requiring one, exhaustive matching and typed exception payloads are the two later changes of plan step 06.
+Arm results join: all arms of one type give that type, otherwise `any`. Unselected arms do not run. The value is a map holding the tag `#tag` and the payload, so `==`, `echo` and `toJson` work and `kscript describe` lists each variant's fields under `variants` and its `decode`. Requiring one, exhaustive matching and typed exception payloads are the two later changes of plan step 06.
+
+#### Variants come from construction or `decode`
+
+A variant is a value that was **constructed** (`Lookup.found(...)`) or **decoded**. A map that merely has the right keys is data, whatever it claims. The runtime marks a constructed or decoded map; the mark is never written out, so JSON, a session, the cache or a database give it up and the data must be decoded again.
+
+| Rule | Result |
+| --- | --- |
+| `Lookup.decode(x)` | The one way untyped data becomes a variant. It reads the wire shape `toJson` writes, `{"#tag": "pair", "n": 1, "s": "z"}`, checks the tag and payload, drops any extra key and returns a new variant. A failure is a catchable `Type` (`catch Type => err.code`) with `code` `KS_TYPE` (not a map, no text tag, or a bad payload value), `KS_ENUM` (unknown tag) or `KS_FIELD` (missing payload field), spanned at the call. Uncaught, the run fails with that code |
+| `let t: Lookup = x`, an argument, a result, a struct field, `list<Lookup>`, `Lookup?`, `Page<Lookup>`, a `hidden` field, an `any` `match` subject | Never decode. An unmarked `#tag` map is `KS_TYPE`, and a catchable failure's `path` names the field (`role`, `[0]`) |
+| A typed request body (a handler parameter such as `input: NewUser`) | Decodes the enums nested in the body, like `decode`. A bad one is a 422 for that field, like any other |
+| `==` | Compares the mark, so a built map never equals a variant. `===` too |
+| Any write, such as `c["#tag"] = "admin"`, `merge` or `set` | Gives a new or changed map with no mark. Index assignment on a value typed as a tagged enum is `KS_TYPE` at the statement |
+| A variant named `decode` | `KS_DUPLICATE` at the name. A plain string enum has no `decode` and is unchanged |
+| `const` and `export const` holding a variant | Not allowed (`KS_CONST`): a variant is built at run time. Use a `let` or a function |
+
+⚠️ This changes the first release of tagged enums: a value read back from JSON must go through `Lookup.decode(...)` or a typed body. Enums are still structural, not nominal: a variant of another enum with the same tag and payload is accepted once decoded or constructed (an explicit decode names the enum, so this needs a source-level mix-up, not data).
 
 ### Acceptance examples
 

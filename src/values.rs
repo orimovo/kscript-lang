@@ -1071,8 +1071,10 @@ impl Val {
             (List(a), List(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.equals(y))
             }
+            // A constructed variant never equals a map that only looks like one.
             (Map(a), Map(b)) => {
-                a.len() == b.len()
+                a.marked() == b.marked()
+                    && a.len() == b.len()
                     && a.iter()
                         .zip(b.iter())
                         .all(|((j, x), (k, y))| j == k && x.equals(y))

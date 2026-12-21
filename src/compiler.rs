@@ -1663,6 +1663,8 @@ fn compile_with_root(
                     descriptor["members"] =
                         json!(decl.members.iter().map(|(k, _)| k).collect::<Vec<_>>());
                     if rule.base == "tagged" {
+                        // The one way wire data becomes a variant.
+                        descriptor["decode"] = json!({"value":"any","result":name});
                         descriptor["variants"] = json!(
                             decl.members
                                 .iter()
@@ -3041,7 +3043,33 @@ impl Compiler<'_, '_> {
             end: at.end,
         };
         self.expr_for(&map, &format!("#{record}"))?;
+        // Construction is what makes a variant: this check marks its result.
+        let pc = self.emit(Op::Refine(record, false, false));
+        self.spans[pc] = span(at);
         Ok(format!("#{enum_id}"))
+    }
+    /// `Enum.decode(x)`: the one way untyped data becomes a variant. It reads
+    /// the wire shape `toJson` writes, and a failure is a catchable `Type`.
+    fn decode_variant(&mut self, id: usize, args: &[Arg], call: &Expr) -> Result<String> {
+        let [arg] = args else {
+            return Err(err(
+                "KS_ARGUMENT",
+                span(call),
+                "decode takes the one value to read",
+            ));
+        };
+        if arg.label.is_some() {
+            return Err(err(
+                "KS_ARGUMENT",
+                (arg.start, arg.end),
+                "decode takes the value without a name",
+            ));
+        }
+        self.expr(&arg.value)?;
+        let key = self.key(&format!("%#{id}"));
+        let pc = self.emit(Op::Boundary(key));
+        self.spans[pc] = span(call);
+        Ok(format!("#{id}"))
     }
     /// Read a match arm's variant and the names it binds, in payload order.
     fn variant_pattern(&self, pattern: &Expr, enum_id: usize) -> Result<VariantPattern> {
@@ -3785,7 +3813,16 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Method(k, arity));
                 kind
             }
-            E::Call(target, args) => return self.call(target, args),
+            E::Call(target, args) => {
+                if let E::Property(v, member, false, _) = &target.kind
+                    && member == "decode"
+                    && !matches!(&v.kind, E::Name(local) if self.scopes.iter().any(|scope| scope.contains_key(local)))
+                    && let Some(id) = self.cx.tagged_type(self.module, v)?
+                {
+                    return self.decode_variant(id, args, e);
+                }
+                return self.call(target, args);
+            }
             E::Scope(alias, args, children) => return self.scoped_call(alias, args, children),
             E::Fn(_) => return Ok(self.function_expression(e)?.unwrap_or_default()),
             E::Markup(kind, alias, value) => return self.markup(kind, alias, value),
