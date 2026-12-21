@@ -317,9 +317,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for key in &rule.optional {
             write!(source, "{key:?}.to_owned(),").unwrap();
         }
+        source.push_str("]),checks:vec![");
+        for term in &rule.checks {
+            write!(source, "{term:?}.to_owned(),").unwrap();
+        }
         write!(
             source,
-            "]),name:{:?}.to_owned(),hidden:{}}},",
+            "],name:{:?}.to_owned(),hidden:{}}},",
             rule.name, rule.hidden
         )
         .unwrap();

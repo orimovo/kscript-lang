@@ -228,6 +228,41 @@ This prints `age: KS_REFINEMENT`, `name: KS_REFINEMENT` and `password: KS_REFINE
 
 A rule is checked when a value enters the struct type; it is not access control. For that, mark the field [private](#private-fields).
 
+## Cross-field rules
+
+A rule that needs two fields is a `rule` line on the `struct`.
+
+```kscript
+struct Unit {
+    health: string
+    sitePort: int with { min: 0 }
+    rule health == "" or sitePort > 0
+}
+
+let input = '{"health": "/up", "sitePort": 0}'->parseJson()
+fn report(error: map) {
+    for field in error.errors { echo "{field.expected}: {field.code} {field.fields->join(", ")}" }
+    return null
+}
+let unit: Unit? = input catch Type => report(err)
+```
+
+This prints `Unit: KS_REFINEMENT health, sitePort`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Expression | The struct's own fields (composed ones too), `int`, `float`, `string`, `bool` and `null` literals, `== != < <= > >=`, `and`, `or`, `not` and parentheses. A call is `KS_SYNTAX` |
+| Fields | `int`, `float`, `string`, `handle`, `bool` and string enums, optional or `hidden`. Others are `KS_TYPE`. A `private` field is `KS_PRIVATE`: the result would tell another file about it |
+| Where it runs | Wherever the struct is checked, constructors and literals included |
+| Order | After the field rules of the fields it reads. A rule reading a failed field is skipped, the others still run |
+| `null` | `== null` and `!= null` work. Ordering a `null` is unknown, and an unknown rule fails |
+| Failure | `KS_REFINEMENT`. In `errors`, one entry per failing rule: `path` is the struct's (empty at the top), `expected` its name and `fields` the fields the rule reads, once each, in the order first read. A `json` mapping renames `fields` as it does `path`. No value is reported |
+| Constants | A literal that breaks a rule fails when it runs, not at `check` |
+| Composition | `with [A]` keeps `A`'s rules |
+| Not allowed | `interface` or generic structs, more than 32 rules on a struct |
+
+`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Editor completion does not know rules yet.
+
 ## Private fields
 
 A `struct` field is `private set` (others read it) or `private` (others neither read nor write it). Write it before the type.

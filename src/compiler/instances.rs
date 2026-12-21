@@ -93,6 +93,7 @@ pub(super) fn placeholder() -> Rule {
         numbers: vec![],
         text: vec![],
         variants: vec![],
+        checks: vec![],
         fields: BTreeMap::new(),
         optional: Default::default(),
         name: String::new(),
