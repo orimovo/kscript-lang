@@ -111,6 +111,13 @@ struct Contract<'a> {
     // Models a leaf's guards bind, as (parameter, record, slot). The first
     // guard binds, later guards and the handler reuse that record.
     shared: Vec<(String, String, usize)>,
+    // Typed route segments of the enclosing groups and the current leaf.
+    typed: Vec<Typed>,
+    // The leaf's segments no guard or handler parameter has read yet.
+    unchecked: Vec<Typed>,
+    // The handler's own `->can` policies, asked before a rejection that
+    // would otherwise tell a refused caller about the body or a record.
+    deferred: Option<Deferred>,
     // One past the highest shared slot, cleared where the exits land.
     top: usize,
     // The literal path of each enclosing group, `None` when not literal.
@@ -152,6 +159,26 @@ struct Site {
     one: usize,
     two: usize,
     hit: usize,
+}
+
+/// A route literal's `:name<Type>`, with its type resolved where written.
+#[derive(Clone)]
+struct Typed {
+    name: String,
+    ty: String,
+    // The module and span of the literal.
+    module: usize,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Clone)]
+struct Deferred {
+    owner: usize,
+    // Each `->can` statement of the handler, as its body runs it.
+    guards: Vec<(Expr, Vec<String>)>,
+    // The parameter filled from the older `context` hook.
+    context: Option<String>,
 }
 
 /// Which selection hook a handler's returns feed. Without a `handleText`
@@ -289,6 +316,9 @@ impl Compiler<'_, '_> {
             guards: vec![],
             guard_modules: vec![],
             shared: vec![],
+            typed: vec![],
+            unchecked: vec![],
+            deferred: None,
             top: 0,
             paths: vec![],
             keyed: None,
@@ -851,6 +881,19 @@ impl Compiler<'_, '_> {
         let leave = hook_name("leave", &child.name, member)?;
         let group = self.exported(c.owner, &leave);
         let selection = self.exported(c.owner, "matches");
+        let listed = if selection && !group {
+            self.guard_list(c, child, id)?
+        } else {
+            None
+        };
+        let child = listed.as_ref().unwrap_or(child);
+        let outer = c.typed.len();
+        let literal = if selection {
+            self.route_literal(c, child, id)?
+        } else {
+            None
+        };
+        let child = literal.as_ref().unwrap_or(child);
         // A group label naming a guard hook, such as `use:`, is a lazy guard
         // for every leaf inside. A later label naming one of that hook's
         // options, such as `failure:`, belongs to it. The group never sees them.
@@ -982,6 +1025,7 @@ impl Compiler<'_, '_> {
             c.guards.truncate(depth);
             c.guard_modules.truncate(depth);
             c.paths.pop();
+            c.typed.truncate(outer);
             self.at = member;
             self.bind_call(c.owner, end, &[], Some((&c.state, c.alias)))?;
             return Ok(());
@@ -1047,6 +1091,13 @@ impl Compiler<'_, '_> {
             let done = self.lazy_guard(c, hook, &arg.value, &rest);
             self.module = saved;
             done?;
+        }
+        c.unchecked = c.typed.clone();
+        for (check, m) in checks.iter().zip(&modules) {
+            if let Some((owner, id)) = self.declared_in(*m, check) {
+                let f = self.cx.functions[id - 1].1;
+                self.match_segments(c, owner, f.params.get(lead..).unwrap_or_default())?;
+            }
         }
         for m in &child.modifiers {
             self.at = (m.start, m.start + m.name.len());
@@ -1128,6 +1179,25 @@ impl Compiler<'_, '_> {
         let hook = if let Some(target) = reference {
             self.handler_reference(c, target, &value, s)?
         } else {
+            let target = Expr {
+                kind: E::Null,
+                start: member.0,
+                end: member.1,
+            };
+            let site = Site {
+                hook: "pathParam",
+                slot: s.slot,
+                loaded: true,
+                guarded: s.fail.is_some(),
+                one: s.one,
+                two: s.two,
+                hit: s.hit,
+            };
+            self.scopes.push(HashMap::new());
+            self.check_segments(c, &target, site, first)?;
+            self.pop_scope();
+            self.clear_from(first);
+            self.live = first;
             self.handler_hook(child.body.as_ref().unwrap(), value, open)?
         };
         self.at = member;
@@ -1155,6 +1225,8 @@ impl Compiler<'_, '_> {
         self.clear_from(base);
         self.live = base;
         c.shared.clear();
+        c.typed.truncate(outer);
+        c.unchecked.clear();
         c.keyed = None;
         c.leaf = None;
         self.emit(Op::Load(s.slot));
@@ -1353,8 +1425,11 @@ impl Compiler<'_, '_> {
         let [path, module] = positional[..] else {
             return invalid(member, "Expected resource(path, module)");
         };
-        let E::Str(prefix) = &path.value.kind else {
-            return invalid((path.start, path.end), "Expected a literal path");
+        // A typed segment here would have no type check, so it is refused.
+        let prefix = match &path.value.kind {
+            E::Str(prefix) => prefix,
+            E::Route(prefix, typed) if typed.is_empty() => prefix,
+            _ => return invalid((path.start, path.end), "Expected a literal path"),
         };
         let local = |n: &str| self.scopes.iter().any(|scope| scope.contains_key(n));
         let target = match &module.value.kind {
@@ -1941,6 +2016,18 @@ impl Compiler<'_, '_> {
         let policy_params = signature.map_or_else(Vec::new, |(owner, id)| {
             self.policy_params(owner, self.cx.functions[id - 1].1)
         });
+        let guards: Vec<(Expr, Vec<String>)> = signature.map_or_else(Vec::new, |(_, id)| {
+            self.cx.functions[id - 1]
+                .1
+                .body
+                .iter()
+                .filter_map(|s| match &s.kind {
+                    S::Guard(policy, names) => Some((policy.clone(), names.clone())),
+                    _ => None,
+                })
+                .collect()
+        });
+        let mut context = None;
         let signature = signature.map(|(owner, id)| (owner, &self.cx.functions[id - 1].1.params));
         parameterless |= signature.is_some_and(|(_, p)| p.is_empty());
         if !parameterless && self.exported(c.owner, "context") {
@@ -1953,6 +2040,7 @@ impl Compiler<'_, '_> {
             );
             let slot = self.declare("#context", ty, false)?;
             self.emit(Op::Store(slot));
+            context = signature.and_then(|(_, p)| p.first().map(|p| p.name.clone()));
             args.push(Arg {
                 label: None,
                 start: target.start,
@@ -1964,11 +2052,26 @@ impl Compiler<'_, '_> {
                 },
             });
         }
+        let site = Site {
+            hook: "pathParam",
+            slot: s.slot,
+            loaded: true,
+            guarded: s.fail.is_some(),
+            one: s.one,
+            two: s.two,
+            hit: s.hit,
+        };
+        let mut deferred = (!guards.is_empty()).then_some(Deferred {
+            owner: signature_owner,
+            guards,
+            context,
+        });
         if let Some((owner, params)) = signature
             && params.len() > args.len()
             && self.exported(c.owner, "param")
         {
             let rest = &params[args.len()..];
+            self.match_segments(c, owner, rest)?;
             // Behind a keyed guard every handler parameter is a path segment.
             // A query value could otherwise name a record the guard never saw.
             // The request body is the client's, so it never supplies a value
@@ -2051,17 +2154,26 @@ impl Compiler<'_, '_> {
                     "pathParam"
                 }
             };
-            let site = Site {
-                hook,
-                slot: s.slot,
-                loaded: true,
-                guarded: s.fail.is_some(),
-                one: s.one,
-                two: s.two,
-                hit: s.hit,
-            };
-            self.handler_params(c, target, owner, rest, &mut args, site, first)?;
+            let filling = Site { hook, ..site };
+            // What a policy reads, and who is asking, come first. Every later
+            // rejection asks the policy before it answers.
+            let (early, late): (Vec<_>, Vec<_>) = rest.iter().cloned().partition(|p| {
+                deferred.is_none()
+                    || policy_params.contains(&p.name)
+                    || self.injected(c, owner, p) && !self.bodied(c, owner, p)
+            });
+            if !early.is_empty() {
+                self.handler_params(c, target, owner, &early, &mut args, filling, first)?;
+            }
+            c.deferred = deferred.take();
+            if !late.is_empty() {
+                self.handler_params(c, target, owner, &late, &mut args, filling, first)?;
+            }
         }
+        // A handler that reads no parameter still asks its policies first.
+        c.deferred = c.deferred.take().or(deferred);
+        self.check_segments(c, target, site, first)?;
+        c.deferred = None;
         let actual = self.call(target, &args)?;
         let text = s.text.is_some() && self.is_text(&actual);
         // A result that a view library renders (F24) is rendered here and sent
@@ -2124,6 +2236,217 @@ impl Compiler<'_, '_> {
         self.clear_from(first);
         self.live = first;
         Ok(hook)
+    }
+
+    /// `get(path, [guard, handler])`: each item before the last is a `->use`
+    /// guard, asked before the child's own modifiers.
+    fn guard_list(&self, c: &Contract, child: &Child, id: usize) -> Result<Option<Child>> {
+        let Some((last, rest)) = child.args.split_last() else {
+            return Ok(None);
+        };
+        let E::List(items) = &last.value.kind else {
+            return Ok(None);
+        };
+        if !matches!(last.label.as_deref(), None | Some("handler"))
+            || child.args.len() < self.cx.functions[id - 1].1.params.len()
+            || !self.is_guard(c, "use")
+        {
+            return Ok(None);
+        }
+        let handler = items
+            .last()
+            .filter(|h| matches!(h.kind, E::Name(_) | E::Property(_, _, false, _)));
+        let Some(handler) = handler.filter(|_| child.body.is_none()) else {
+            return Err(err(
+                "KS_SIGNATURE",
+                (last.start, last.end),
+                "A [guards, handler] list ends with a handler function and takes no body",
+            ));
+        };
+        let arg = |label, value: &Expr| Arg {
+            label,
+            start: value.start,
+            end: value.end,
+            value: value.clone(),
+        };
+        let mut new = child.clone();
+        new.args = rest.to_vec();
+        new.args.push(arg(last.label.clone(), handler));
+        new.modifiers = items[..items.len() - 1]
+            .iter()
+            .map(|guard| crate::syntax::Modifier {
+                name: "use".into(),
+                args: vec![arg(None, guard)],
+                start: guard.start,
+                end: guard.end,
+            })
+            .chain(child.modifiers.iter().cloned())
+            .collect();
+        Ok(Some(new))
+    }
+
+    /// Replace a route literal with its pattern and remember its segment
+    /// types. Only a `string` path parameter of a selection child takes one.
+    fn route_literal(
+        &mut self,
+        c: &mut Contract,
+        child: &Child,
+        id: usize,
+    ) -> Result<Option<Child>> {
+        let Some(Arg {
+            label: None, value, ..
+        }) = child.args.first()
+        else {
+            return Ok(None);
+        };
+        let E::Route(pattern, segments) = &value.kind else {
+            return Ok(None);
+        };
+        if self.cx.functions[id - 1]
+            .1
+            .params
+            .get(1)
+            .is_none_or(|p| self.cx.resolve(c.owner, &p.ty) != "string")
+        {
+            return Ok(None);
+        }
+        if !(segments.is_empty()
+            || self.exported(c.owner, "param") && self.exported(c.owner, "pathParam"))
+        {
+            return Err(err(
+                "KS_SIGNATURE",
+                (value.start, value.end),
+                "Typed segments need param and pathParam(self, name: string): string? hooks",
+            ));
+        }
+        for segment in segments {
+            let at = (segment.start, segment.end);
+            let ty = self.cx.checked_type(self.module, &segment.ty, at)?;
+            let id = rule_id(&ty);
+            let kind = id.map_or(ty.as_str(), |id| self.cx.program.rules[id].base);
+            if !matches!(kind, "int" | "float" | "bool" | "string")
+                && !super::text_native(kind)
+                && id.and_then(|id| self.record_model(id)).is_none()
+            {
+                return Err(err(
+                    "KS_TYPE",
+                    at,
+                    "A segment type is a text type or a model",
+                ));
+            }
+            if c.typed.iter().any(|t| t.name == segment.name) {
+                return Err(err(
+                    "KS_ROUTE_PARAM",
+                    at,
+                    "The route repeats a segment name",
+                ));
+            }
+            c.typed.push(Typed {
+                name: segment.name.clone(),
+                ty,
+                module: self.module,
+                start: segment.start,
+                end: segment.end,
+            });
+        }
+        let mut new = child.clone();
+        new.args[0].value.kind = E::Str(pattern.clone());
+        Ok(Some(new))
+    }
+
+    /// A parameter named like a typed segment has the segment's type, and
+    /// reading it is that segment's check.
+    fn match_segments(
+        &self,
+        c: &mut Contract,
+        owner: usize,
+        params: &[crate::syntax::Param],
+    ) -> Result<()> {
+        for p in params {
+            let Some(t) = c.typed.iter().find(|t| t.name == p.name) else {
+                continue;
+            };
+            if self.cx.resolve(owner, &p.ty).trim_end_matches('?') != t.ty {
+                let at = if t.module == self.module {
+                    (t.start, t.end)
+                } else {
+                    self.at
+                };
+                return Err(err(
+                    "KS_ROUTE_PARAM",
+                    at,
+                    &format!("The type of segment :{} differs from its parameter", p.name),
+                ));
+            }
+            c.unchecked.retain(|t| t.name != p.name);
+        }
+        Ok(())
+    }
+
+    /// Check each typed segment that no parameter reads, so bad input never
+    /// reaches the handler.
+    fn check_segments(
+        &mut self,
+        c: &mut Contract,
+        target: &Expr,
+        s: Site,
+        first: usize,
+    ) -> Result<()> {
+        for t in c.unchecked.clone() {
+            if rule_id(&t.ty).is_some_and(|id| self.record_model(id).is_some()) {
+                return Err(err(
+                    "KS_ROUTE_PARAM",
+                    self.at,
+                    &format!("No parameter binds the model segment :{}", t.name),
+                ));
+            }
+            let param = crate::syntax::Param {
+                name: t.name,
+                ty: t.ty,
+                optional: false,
+                default: None,
+                group: None,
+                start: t.start,
+                end: t.end,
+            };
+            self.handler_params(c, target, t.module, &[param], &mut vec![], s, first)?;
+        }
+        Ok(())
+    }
+
+    /// Ask the handler's `->can` policies, with the parameters read so far,
+    /// before a rejection. A refusal raises `Forbidden` while the block's
+    /// `fail` guard is still active. A valid request asks only once, inside
+    /// the function.
+    fn deferred_policy(&mut self, c: &Contract, at: (usize, usize)) -> Result<()> {
+        let Some(d) = &c.deferred else {
+            return Ok(());
+        };
+        // The policy resolves in the handler's module, over its parameters
+        // only: a local at the route site must not choose it.
+        let mut scope = HashMap::new();
+        for name in d.guards.iter().flat_map(|(_, names)| names) {
+            let hidden = if d.context.as_ref() == Some(name) {
+                "#context".into()
+            } else {
+                format!("#{name}")
+            };
+            if let Ok(binding) = self.find(&hidden) {
+                scope.insert(name.clone(), binding);
+            }
+        }
+        let scopes = std::mem::replace(&mut self.scopes, vec![scope]);
+        let module = std::mem::replace(&mut self.module, d.owner);
+        let outer = self.at;
+        let done = d.guards.iter().try_for_each(|(policy, names)| {
+            let mut policy = policy.clone();
+            (policy.start, policy.end) = at;
+            self.policy_guard(&policy, names)
+        });
+        self.at = outer;
+        self.module = module;
+        self.scopes = scopes;
+        done
     }
 
     /// The module and id of a declared function named by `target`, either
@@ -2324,6 +2647,7 @@ impl Compiler<'_, '_> {
             if let Some(absent) = absent {
                 self.patch(absent);
             }
+            self.deferred_policy(c, (target.start, target.end))?;
             if s.guarded {
                 self.emit(Op::Unguard);
             }
@@ -2832,10 +3156,9 @@ fn literal_path(args: &[Arg]) -> Option<String> {
     if args.iter().any(|a| a.label.is_some()) {
         return None;
     }
-    match args.first().map(|a| &a.value.kind) {
+    match args.first() {
         None => Some(String::new()),
-        Some(E::Str(path)) => Some(path.clone()),
-        Some(_) => None,
+        Some(a) => a.value.path().map(str::to_owned),
     }
 }
 
