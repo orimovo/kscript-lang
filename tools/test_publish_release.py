@@ -46,8 +46,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_publish_requires_candidate_ci_and_compatibility(self):
         workflow = (TOOLS.parent / ".github/workflows/release.yml").read_text()
         publish = workflow.split("\n  publish:\n")[1].split("\n    steps:\n")[0]
-        self.assertIn("needs: [package, compatibility, candidate_ci]", publish)
-        for gate in ("needs.package.result == 'success'", "needs.compatibility.result == 'success'",
+        self.assertIn("needs: [package, package-macos, compatibility, candidate_ci]", publish)
+        for gate in ("needs.package.result == 'success'", "needs.package-macos.result == 'success'",
+                     "needs.compatibility.result == 'success'",
                      "(inputs.candidate == '' || needs.candidate_ci.result == 'success')"):
             self.assertIn(gate, publish)
         self.assertNotIn("||", publish.replace("(inputs.candidate == '' ||", ""))
