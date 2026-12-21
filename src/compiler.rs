@@ -2800,6 +2800,7 @@ impl Compiler<'_, '_> {
                     }
                 }
                 S::Lambda(name, f) => self.lambda(name, f, stmt.end - stmt.start)?,
+                S::Guard(policy, params) => self.policy_guard(policy, params)?,
                 // A scalar top-level constant is shared with declared functions.
                 S::Bind { mode, name, .. }
                     if mode == "const"

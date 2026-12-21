@@ -743,6 +743,29 @@ echo describe(9)
 
 A declared function can read a top-level `const` whose value is a scalar literal, as `limit` shows. Other top-level bindings stay private to the script body.
 
+## Guards on functions
+
+`->can(policy)` on a function asks `policy` before the body runs, on every call: direct, through a function value or `any`, `value->method()`, an import, a contract, a route or a component action.
+
+```kscript
+struct User { admin: bool }
+fn canDelete(me: User): bool => me.admin
+fn delete(me: User, id: int): string->can(canDelete) => "deleted {id}"
+
+echo delete({admin: false}, 1) catch Forbidden => "403"
+```
+
+| Rule | Detail |
+| --- | --- |
+| Place | After the parameters and the result type. Repeat it to require every policy |
+| Policy | A declared function, `name` or `alias.name`, returning `bool`. A parameter or local of that name is `KS_NAME`, anything else `KS_CALL`, another result `KS_SIGNATURE` |
+| Arguments | Each policy parameter takes the guarded function's parameter of the same name. A missing one is `KS_SIGNATURE` |
+| Refusal | Throws `Forbidden` with a fixed message. The body and the function's own `catch` and `finally` do not run. `kscript/routes` answers 403 |
+| Route handler | Reads path segments only, never the query. A policy parameter is never the request body (`KS_ROUTE_PARAM`) |
+| Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
+
+Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Not built: typed route literals (`get(/users/:user<int>, [signedIn, show])`). Check: `cargo test --locked --all-features --test function_guards`.
+
 ## Records: fields, defaults, methods and composition
 
 `interface` is the one record keyword. It declares fields, optional fields (`note?: string`), defaults (`wheels: int = 4`) and methods. `this` is the receiver. The compiler also declares a constructor named like the type. The old spellings `type Name { … }` and `class Name { … }` report `KS_RENAMED` with the replacement `interface`. `type` now means only rules on one value (`type Pages with [int] { min: 1 }`). Records stay structural, so a literal that has the fields passes as the type and gains its methods.

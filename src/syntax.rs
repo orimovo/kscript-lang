@@ -50,6 +50,10 @@ pub enum S {
     Echo(Expr),
     Expr(Expr),
     Fn(Function),
+    /// `->can(policy)` on a function: the first statements of its body, so
+    /// every way of running the body asks first. It holds the policy and the
+    /// function's parameter names, the only values the policy can read.
+    Guard(Expr, Vec<String>),
     Type(Refinement),
     // A module declaration, never an executable binding or initializer.
     Constant {
@@ -465,7 +469,7 @@ pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str)> {
             kind: S::Return(Some(value)),
             ..
         },
-    ] = f.body.as_slice()
+    ] = &f.body[guard_count(f)..]
     else {
         return None;
     };
@@ -475,6 +479,14 @@ pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str)> {
         } if f.builder.is_none() && f.generic.is_none() => Some((label, *from, body)),
         _ => None,
     }
+}
+
+/// How many `->can` guards lead a function body.
+pub(crate) fn guard_count(f: &Function) -> usize {
+    f.body
+        .iter()
+        .take_while(|s| matches!(s.kind, S::Guard(..)))
+        .count()
 }
 
 /// An exported named block. Imported files cannot execute top-level code, so
@@ -1880,11 +1892,13 @@ impl<'a> Parser<'a> {
         }
         for (start, end, mut method) in methods {
             if let Some((catches, cleanup)) = &handlers {
-                method.body = vec![Stmt {
+                let guarded = guard_count(&method);
+                let rest = method.body.split_off(guarded);
+                method.body.push(Stmt {
                     start,
                     end,
-                    kind: S::Try(method.body, catches.clone(), cleanup.clone()),
-                }];
+                    kind: S::Try(rest, catches.clone(), cleanup.clone()),
+                });
             }
             output.push(Stmt {
                 start,
@@ -3398,11 +3412,20 @@ impl<'a> Parser<'a> {
             }
         }
         self.need(")")?;
-        let result = if self.take("->") {
+        let result = if !self.guard_ahead() && self.take("->") {
             Some(self.ty()?)
         } else {
             self.result_type()?
         };
+        let mut guards = vec![];
+        while self.guard_ahead() {
+            guards.push(self.guard()?);
+        }
+        if !guards.is_empty() && self.bodyless_ok && !lambda && !matches!(self.text(), "{" | "=>") {
+            return Err(self
+                .peek()
+                .error("A contract method cannot declare a guard"));
+        }
         let generic = (!vars.is_empty()).then(|| {
             // The body and the callee's casts see each variable as its bound,
             // or `any`. Call sites read the original spellings to infer.
@@ -3467,6 +3490,18 @@ impl<'a> Parser<'a> {
         } else {
             body
         };
+        // Outside any `catch` or `finally` of the function, so neither runs on
+        // a refusal.
+        let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+        let body = guards
+            .into_iter()
+            .map(|(policy, start, end)| Stmt {
+                kind: S::Guard(policy, names.clone()),
+                start,
+                end,
+            })
+            .chain(body)
+            .collect();
         Ok(Function {
             builder: None,
             generic,
@@ -3476,6 +3511,44 @@ impl<'a> Parser<'a> {
             result,
             body,
         })
+    }
+    fn guard_ahead(&self) -> bool {
+        self.text() == "->" && self.ahead(1) == "can" && self.ahead(2) == "("
+    }
+    /// `->can(name)` or `->can(alias.name)`, with the policy and its span.
+    fn guard(&mut self) -> Result<(Expr, usize, usize)> {
+        let start = self.peek().start;
+        self.join();
+        self.bump();
+        self.tokens[self.at].left = true;
+        self.tokens[self.at].right = true;
+        self.need("(")?;
+        let at = self.peek().start;
+        let name = self.name()?;
+        let mut end = at + name.len();
+        let mut policy = Expr {
+            kind: E::Name(name),
+            start: at,
+            end,
+        };
+        if self.text() == "." {
+            self.join();
+            let member_at = self.peek().start;
+            let member = self.name()?;
+            end = member_at + member.len();
+            policy = Expr {
+                kind: E::Property(Box::new(policy), member, false, member_at),
+                start: at,
+                end,
+            };
+        }
+        if self.text() != ")" {
+            return Err(self
+                .peek()
+                .error("->can takes one declared policy function"));
+        }
+        let close = self.bump().end;
+        Ok((policy, start, close))
     }
     fn string(&mut self, t: Token<'a>) -> Result<E> {
         let end = t.end - 1;
@@ -4688,6 +4761,20 @@ mod tests {
             assert_eq!(err["start"], source.rfind(token).unwrap(), "{source}");
             assert_eq!(format(source).unwrap_err(), err);
         }
+    }
+
+    #[test]
+    fn guards_format_tight_and_keep_their_statements() {
+        let source = "fn f(x: int) : int -> can( a )->can(lib . b) => x";
+        let formatted = format(source).unwrap();
+        assert_eq!(formatted, "fn f(x: int): int->can(a)->can(lib.b) => x");
+        let guards = |text: &str| {
+            let S::Fn(f) = &parse(text).unwrap()[0].kind else {
+                panic!()
+            };
+            guard_count(f)
+        };
+        assert_eq!((guards(source), guards(&formatted)), (2, 2));
     }
 
     #[test]

@@ -92,6 +92,30 @@ impl Compiler<'_, '_> {
                 && self.exported(c.owner, "input")
     }
 
+    /// Whether `inject` would fill the parameter from the request body.
+    pub(super) fn bodied(&self, c: &Contract, owner: usize, p: &Param) -> bool {
+        let ty = self.cx.resolve(owner, &p.ty);
+        let base = ty.trim_end_matches('?');
+        let Some(id) = rule_id(base) else {
+            return false;
+        };
+        let rule = &self.cx.program.rules[id];
+        let request = self.cx.names[c.owner].get("request").is_some_and(|&f| {
+            self.cx.functions[f - 1]
+                .1
+                .result
+                .as_deref()
+                .is_some_and(|r| self.cx.resolve(c.owner, r) == base)
+        });
+        !request
+            && !self.provided(base)
+            && self.cx.type_ids[c.owner].get("Context") != Some(&id)
+            && rule.base == "map"
+            && !rule.fields.is_empty()
+            && self.record_model(id).is_none()
+            && self.exported(c.owner, "input")
+    }
+
     fn reject_tail(&mut self, c: &mut Contract, s: Site, first: usize, hook: usize, name: &str) {
         if s.guarded {
             self.emit(Op::Unguard);

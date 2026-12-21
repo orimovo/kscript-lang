@@ -3188,7 +3188,9 @@ fn lower_fence_function(
     let slots: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     Some(
         crate::view_html::lower(body, from, &slots, "view", at).map(|(body, layout)| {
-            f.body = body;
+            // The lowered markup replaces the fence, never a `->can` guard.
+            f.body.truncate(syntax::guard_count(f));
+            f.body.extend(body);
             f.result = Some("view.Html".into());
             layout
         }),

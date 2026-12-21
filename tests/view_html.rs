@@ -471,3 +471,23 @@ fn a_view_and_its_layout_can_be_imported_by_name() {
         "{text}"
     );
 }
+
+// Lowering an inline `html` function replaces its fence, never its guard.
+#[test]
+fn a_guarded_html_function_still_asks_its_policy() {
+    let p = Project::new("guarded");
+    p.put(
+        "main.test.kscript",
+        r#"import './view.kscript' as view
+fn known(name: string): bool => name != "<b>"
+fn banner(name: string)->can(known) => ```html
+<p>{name}</p>
+```
+echo banner("a&b")
+echo banner("<b>") catch Forbidden => "no""#,
+    );
+    let output = p.ok(&["run", "main.test.kscript"])["output"].clone();
+    let output = output.as_str().unwrap();
+    assert!(output.contains("a&amp;b"), "{output}");
+    assert!(output.ends_with("\nno"), "{output}");
+}
