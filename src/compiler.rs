@@ -13,6 +13,7 @@ type Span = (usize, usize);
 mod arguments;
 mod derived;
 pub(crate) use arguments::{method_flags, method_words};
+pub(crate) use derived::link_marks;
 mod builders;
 mod closures;
 mod contracts;
@@ -425,6 +426,7 @@ fn compose(
         }
     }
     cx.check_variant(owner, decl, &traits, at)?;
+    cx.check_marks(id, &traits, at)?;
     for &id in &traits {
         let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
         for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {

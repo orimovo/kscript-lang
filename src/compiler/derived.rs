@@ -1,7 +1,11 @@
 //! `field from Type.name` takes the type, rules and marks of the source field,
 //! so a changed source applies to it. A nested variant only adds fields.
-use super::{Context, Result, Span, err, is_hidden, private_error, rule_id};
-use crate::syntax::{Refinement, S};
+use super::{Context, Result, Span, err, is_hidden, private_error, rule_id, type_owner};
+use crate::{
+    modules::Module,
+    syntax::{Refinement, S},
+};
+use std::collections::HashMap;
 
 /// How a derived member's type is written, as `from Type.field`.
 pub(super) const FROM: &str = "from ";
@@ -9,16 +13,102 @@ pub(super) const FROM: &str = "from ";
 pub(super) struct Derived {
     /// The resolved type, an inline rule of the source included.
     pub(super) kind: String,
-    optional: bool,
-    /// The module that marked the source `private` or `private set`, and
-    /// whether it is the latter.
-    mark: Option<(usize, bool)>,
+    /// The strictest mark on the source: `private set` is `true`.
+    mark: Option<bool>,
+    /// Another file marked the source `private`, so only it may name it.
+    foreign: bool,
+}
+
+/// The records and their modules by name, for `link_marks`.
+type Records<'a> = Vec<HashMap<&'a str, &'a Refinement>>;
+
+/// Whether a source in another file is `private set`. A `private` one is left
+/// to the compiler, which refuses it, as it does every mark missed here.
+fn sets_only(graph: &[Module], records: &Records<'_>, owner: usize, spec: &str) -> bool {
+    let (mut owner, mut spec, mut found) = (owner, spec, false);
+    let record = |owner, name| {
+        let (module, name) = type_owner(graph, owner, name)?;
+        Some((module, *records[module].get(name)?))
+    };
+    // Bounded, so two records deriving from each other end.
+    for _ in 0..32 {
+        let Some((name, field)) = spec.rsplit_once('.') else {
+            break;
+        };
+        let mut parts: Vec<_> = record(owner, name).into_iter().collect();
+        let mut next = 0;
+        while let Some(&(module, decl)) = parts.get(next) {
+            next += 1;
+            for part in decl.with.iter().filter_map(|name| record(module, name)) {
+                if parts.len() <= 32 && !parts.iter().any(|p| std::ptr::eq(p.1, part.1)) {
+                    parts.push(part);
+                }
+            }
+        }
+        for (_, decl) in &parts {
+            match decl.access(field) {
+                Some(true) => return false,
+                Some(false) => found = true,
+                None => {}
+            }
+        }
+        let source = parts.iter().find_map(|(module, decl)| {
+            let (_, kind) = decl.members.iter().find(|(n, _)| n == field)?;
+            Some((*module, kind.strip_prefix(FROM)?))
+        });
+        let Some(from) = source else { break };
+        (owner, spec) = from;
+    }
+    found
+}
+
+/// Once every file is linked: a field derived from another file's `private
+/// set` field is `private set` too, for the file that derives it. The parser
+/// already copied the marks of sources in the same file.
+pub(crate) fn link_marks(graph: &mut [Module]) {
+    let mut records: Records<'_> = vec![];
+    let mut marks = vec![];
+    for (owner, module) in graph.iter().enumerate() {
+        for (index, stmt) in module.stmts.iter().enumerate() {
+            let S::Type(decl) = &stmt.kind else { continue };
+            for (field, kind) in &decl.members {
+                let Some(spec) = kind.strip_prefix(FROM) else {
+                    continue;
+                };
+                if decl.access(field).is_some() {
+                    continue;
+                }
+                if records.is_empty() {
+                    records = graph
+                        .iter()
+                        .map(|m| {
+                            m.stmts
+                                .iter()
+                                .filter_map(|s| match &s.kind {
+                                    S::Type(d) => Some((d.name.as_str(), d)),
+                                    _ => None,
+                                })
+                                .collect()
+                        })
+                        .collect();
+                }
+                if sets_only(graph, &records, owner, spec) {
+                    marks.push((owner, index, field.clone()));
+                }
+            }
+        }
+    }
+    for (owner, index, field) in marks {
+        if let S::Type(decl) = &mut graph[owner].stmts[index].kind {
+            decl.private.push((field, true));
+        }
+    }
 }
 
 impl Context<'_> {
     pub(super) fn derived(&self, owner: usize, spec: &str, at: Span) -> Result<Derived> {
-        let (mut owner, mut spec) = (owner, spec);
-        let (mut optional, mut mark) = (None, None);
+        let (file, mut owner, mut spec) = (owner, owner, spec);
+        let (mut mark, mut foreign) = (None::<bool>, false);
         // Bounded, so two records deriving from each other end.
         for _ in 0..32 {
             let (name, field) = spec.rsplit_once('.').unwrap_or_default();
@@ -46,15 +136,13 @@ impl Context<'_> {
                 return Err(err("KS_FIELD", at, "Unknown field to derive from"));
             };
             let module = self.owner_of(c);
-            optional.get_or_insert(decl.optional.iter().any(|n| n == field));
             // The strictest mark wins: any `private` over `private set`.
-            mark = mark
-                .into_iter()
-                .chain(contributors.iter().filter_map(|&c| {
-                    let hidden = self.declarations[c].access(field)?;
-                    Some((self.owner_of(c), !hidden))
-                }))
-                .min_by_key(|&(_, set)| set);
+            for &c in &contributors {
+                if let Some(hidden) = self.declarations[c].access(field) {
+                    mark = Some(!hidden && mark != Some(false));
+                    foreign |= hidden && self.owner_of(c) != file;
+                }
+            }
             if let Some(next) = kind.strip_prefix(FROM) {
                 (owner, spec) = (module, next);
                 continue;
@@ -62,8 +150,8 @@ impl Context<'_> {
             let kind = self.checked_type(module, kind, at)?;
             return Ok(Derived {
                 kind: self.inline_rule(module, &decl.name, field, kind),
-                optional: optional.unwrap_or_default(),
                 mark,
+                foreign,
             });
         }
         Err(err("KS_LIMIT", at, "Fields derive from each other"))
@@ -81,8 +169,9 @@ impl Context<'_> {
             .map_or(fallback, |p| (p.start, p.end))
     }
 
-    /// A derived member keeps its source's `?` and private mark. A mark can
-    /// only be kept in the file that wrote it.
+    /// A derived member keeps its source's private mark. A `private` source is
+    /// only named in its own file. `private set` is then set by the file that
+    /// derives it, which never makes a value of the source.
     pub(super) fn check_derived(
         &self,
         owner: usize,
@@ -100,19 +189,33 @@ impl Context<'_> {
             (error["start"], error["end"]) = (here().0.into(), here().1.into());
             error
         })?;
-        let kept = decl.access(field).map(|hidden| !hidden);
-        if source
-            .mark
-            .is_some_and(|(module, set)| module != owner || kept != Some(set))
-        {
+        if source.foreign || source.mark != decl.access(field).map(|hidden| !hidden) {
             return Err(private_error(here()));
         }
-        if decl.optional.iter().any(|n| n == field) != source.optional {
-            return Err(err(
-                "KS_TYPE",
-                here(),
-                "Write `?` on a derived field only when its source has it",
-            ));
+        Ok(())
+    }
+
+    /// One file marks a private field. A composing struct, or another struct
+    /// it composes, that marks it again would let its own file set or read it.
+    pub(super) fn check_marks(&self, id: usize, traits: &[usize], at: Span) -> Result<()> {
+        let mut files: HashMap<&str, usize> = HashMap::new();
+        for &part in std::iter::once(&id).chain(traits) {
+            let decl = self.declarations[part];
+            if decl.private.is_empty() {
+                continue;
+            }
+            let file = self.owner_of(part);
+            for (field, _) in &decl.private {
+                if *files.entry(field).or_insert(file) != file {
+                    let own = self.declarations[id];
+                    return Err(private_error(self.field_at(
+                        self.owner_of(id),
+                        own,
+                        field,
+                        at,
+                    )));
+                }
+            }
         }
         Ok(())
     }
