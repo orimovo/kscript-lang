@@ -65,7 +65,9 @@ Profile first. Prototype runtime-selected SIMD for a demonstrated hot loop with 
 
 ## 5. Server sockets
 
-Steps 22 and 23, proposed. Step 24 (held requests) is withdrawn: the relay polls instead, so the request deadline is unchanged. Nothing below is built. The HTTP adapter refuses protocol upgrades, each worker serves one connection at a time and a request has five seconds.
+Step 22 is built (unreleased, `host` builds): see the [rules and limits](../docs/security.md#server-sockets). Step 23 (timers, test client) is proposed. Step 24 (held requests) is withdrawn: the relay polls instead, so the request deadline is unchanged. The HTTP adapter still refuses protocol upgrades, each worker serves one connection at a time and a request has five seconds.
+
+**Built in step 22.** `hostSocket` (listen grant, `kscript/socket` adapter) with `next`, `upgrade`, `send`, `close`, `closeAll`. The host re-checks the handshake, owns the connection and queues events. Tests: `cargo test --locked --features host --bin kscript sockets` and `--test sockets`. Built differently from the sketch below: `open` runs in the upgrading request, the entry reads events with `socket.receive()` and the HTTP adapter is not changed.
 
 **Shape.** The host owns the connection. No worker waits on an idle socket. Each event (`upgrade`, `open`, `message`, `close`, `timer`) runs the entry with a fresh VM and the usual budgets, as a request does today, so no new syntax or callbacks. Events for one socket run in order. Host primitives sit behind the `host` feature and a reviewed `kscript/socket` adapter. Routing lives in the library.
 
@@ -88,7 +90,7 @@ Steps 22 and 23, proposed. Step 24 (held requests) is withdrawn: the relay polls
 
 **Not planned:** a WebSocket client, sharing sockets between processes.
 
-Security rules are in [security](../docs/security.md#planned-server-sockets). Step 22 needs an independent review.
+Security rules are in [security](../docs/security.md#server-sockets). Step 22 needs an independent review.
 
 ## 6. Bytes and binary messages
 
