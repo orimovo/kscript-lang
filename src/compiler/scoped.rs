@@ -86,6 +86,7 @@ pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
             property: Some((field.value.start, kind.clone())),
             method: None,
             action: false,
+            computed: false,
             modifiers: vec![],
             args: vec![],
             children: None,
@@ -414,13 +415,13 @@ impl Compiler<'_, '_> {
                     let open = cfg!(feature = "host") && self.exported(owner, "member") && !named;
                     // Without a component nothing would check or expose it.
                     let typed = |id: &usize| self.cx.functions[id - 1].1.typed_field();
-                    if child.action
+                    if (child.action || child.computed)
                         && !(open && self.cx.names[owner].get("field").is_some_and(typed))
                     {
                         return Err(err(
                             "KS_SIGNATURE",
                             self.at,
-                            "Only a component declares an action. Write fn",
+                            "Only a component declares an action or a computed value. Write fn",
                         ));
                     }
                     if open {

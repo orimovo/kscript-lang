@@ -2508,6 +2508,41 @@ echo plain";
         c.finish();
     }
 
+    #[test]
+    fn bound_inputs_and_computed_values_resolve_in_the_fence() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let main = "file:///folder/bind.kscript";
+        let source = "import './component.kscript' as component\ncomponent Counter {\n    count: int = 0\n    computed caption(): string => \"n {count}\"\n    action add(by: int) => {count: count + by}\n    ```html\n    <form on:submit={add}><input bind={by}></form><button on:click={add}>{caption()}</button>\n    ```\n}\n";
+        c.open(main, source);
+        for (used, nth, declared) in [
+            ("by}", 1, "by: int"),
+            ("add}", 1, "add(by"),
+            ("caption()}", 0, "caption()"),
+        ] {
+            let (line, column) = find(source, used, nth, 1);
+            let found = c.request("textDocument/definition", point(main, line, column));
+            let (line, column) = find(source, declared, 0, 0);
+            assert_eq!(
+                found["range"]["start"],
+                json!({"line":line,"character":column}),
+                "{used}"
+            );
+        }
+        let edited = source
+            .replace("bind={by}", "bind={}")
+            .replace("on:click={add}", "on:click={}");
+        let main = "file:///folder/bind-edited.kscript";
+        c.open(main, &edited);
+        for (needle, skip, expected) in [("bind={}", 6, "by"), ("on:click={}", 10, "add")] {
+            let (line, column) = find(&edited, needle, 0, skip);
+            let answer = c.request("textDocument/completion", point(main, line, column));
+            assert_eq!(labels(&answer), [expected], "{answer}");
+        }
+        c.finish();
+    }
+
     const ROUTES: &str = include_str!("fixtures/route_literals.kscript");
 
     // The position `skip` bytes into the `nth` match of `needle`.

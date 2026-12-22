@@ -526,6 +526,8 @@ pub struct Child {
     pub method: Option<Box<Function>>,
     /// The method was written `action name(..)`: a page may call it.
     pub action: bool,
+    /// The method was written `computed name(..): T`: a derived read.
+    pub computed: bool,
     pub children: Option<Vec<Child>>,
     pub name: String,
     pub args: Vec<Arg>,
@@ -546,6 +548,7 @@ impl Child {
             property: None,
             method: None,
             action: false,
+            computed: false,
             children: None,
         }
     }
@@ -4606,10 +4609,10 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `action close(` in a block. `action` is a word only here, so a field
-    /// or a child may still be called action.
-    fn action_ahead(&self) -> bool {
-        self.text() == "action" && self.word_follows() && self.ahead(2) == "("
+    /// `action close(` or `computed caption(` in a block. Each is a word only
+    /// here, so a field or a child may still have that name.
+    fn member_ahead(&self) -> bool {
+        matches!(self.text(), "action" | "computed") && self.word_follows() && self.ahead(2) == "("
     }
 
     fn children(&mut self, typed: bool) -> Result<Vec<Child>> {
@@ -4668,10 +4671,10 @@ impl<'a> Parser<'a> {
                     },
                 ];
                 child
-            } else if typed && (self.text() == "fn" || self.action_ahead()) {
-                let action = self.text() == "action";
+            } else if typed && (self.text() == "fn" || self.member_ahead()) {
+                let (action, computed) = (self.text() == "action", self.text() == "computed");
                 let method_start = self.tokens[self.at + 1].start;
-                let method = if action {
+                let method = if action || computed {
                     self.bump();
                     self.function_from(false)?
                 } else {
@@ -4680,6 +4683,7 @@ impl<'a> Parser<'a> {
                 let mut child = Child::new(method.name.clone(), method_start, self.end());
                 child.method = Some(Box::new(method));
                 child.action = action;
+                child.computed = computed;
                 child
             } else {
                 let mut child = Child::new(self.name()?, start, self.end());

@@ -2998,8 +2998,17 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
             if typed[imports[alias]] {
                 let methods: Vec<&syntax::Child> = children
                     .iter()
-                    .filter(|c| c.method.is_some() && !named_method(library, &c.name))
+                    .filter(|c| {
+                        c.method.is_some() && !c.computed && !named_method(library, &c.name)
+                    })
                     .collect();
+                let mut misnamed = false;
+                for c in children.iter().filter(|c| c.computed) {
+                    if let Some((code, message)) = computed_error(c, children) {
+                        misnamed = true;
+                        unknown = unknown.or(Some((at, (c.start, c.end), code, message)));
+                    }
+                }
                 let fields: Vec<&str> = children
                     .iter()
                     .filter(|c| c.property.is_some())
@@ -3043,13 +3052,16 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 let forms = keys[imports[alias]]
                     .as_ref()
                     .map(|key| (alias.as_str(), key));
-                let plan = match view_plan(children, imports, &declares, &html, forms, stmt.start) {
-                    Ok(plan) => plan,
-                    Err(rejection) => {
-                        refused = refused.or(Some((at, rejection)));
-                        None
-                    }
-                };
+                let plan =
+                    match view_plan(name, children, imports, &declares, &html, forms, stmt.start) {
+                        Ok(plan) => plan,
+                        // The markup may only fail because of the name.
+                        Err(_) if misnamed => None,
+                        Err(rejection) => {
+                            refused = refused.or(Some((at, rejection)));
+                            None
+                        }
+                    };
                 let acts = methods.iter().any(|m| m.action);
                 if let Some(m) = methods.iter().find(|m| match m.name.as_str() {
                     "apply" => acts,
@@ -3068,6 +3080,13 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                     lower_component(name, children, &methods, plan, stmt.start, stmt.end)
                 {
                     lifted.push((at, declared));
+                }
+                for c in children.iter().filter(|c| c.computed) {
+                    let (start, end) = (c.start, c.end);
+                    lifted.extend(lower_computed(name, c, children).map(|f| {
+                        let kind = S::Fn(f);
+                        (at, Stmt { kind, start, end })
+                    }));
                 }
                 continue;
             }
@@ -3096,6 +3115,32 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 module.statement_file(at),
                 Some(rejection.span),
             ));
+        }
+        // The library never learns of a computed value: it is not stored, and
+        // no page can ask for it.
+        for stmt in module.stmts.iter_mut() {
+            let value = match &mut stmt.kind {
+                S::Expr(e) | S::Bind { value: e, .. } => e,
+                S::Fn(f) if f.result.as_deref() == Some(MODEL_FACTORY) => {
+                    let [
+                        Stmt {
+                            kind: S::Return(Some(e)),
+                            ..
+                        },
+                    ] = f.body.as_mut_slice()
+                    else {
+                        continue;
+                    };
+                    e
+                }
+                _ => continue,
+            };
+            if let E::Scope(target, _, children) = &mut value.kind
+                && matches!(&target.kind, E::Name(alias)
+                    if imports.get(alias).is_some_and(|&owner| open[owner] && typed[owner]))
+            {
+                children.retain(|c| !c.computed);
+            }
         }
         // The checked view becomes the library's `view(self, source, refs)`
         // hook. A view library with `Html` has compiled it to code instead.
@@ -3359,15 +3404,13 @@ fn lower_fence_function(
     }
     let slots: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     Some(
-        crate::view_html::lower(body, from, &slots, None, "view", None, at).map(
-            |(body, layout, _)| {
-                // The lowered markup replaces the fence, never a guard or add-on.
-                f.body.truncate(syntax::prefix_count(f));
-                f.body.extend(body);
-                f.result = Some("view.Html".into());
-                layout
-            },
-        ),
+        crate::view_html::lower(body, from, &slots, None, "view", at).map(|(body, layout, _)| {
+            // The lowered markup replaces the fence, never a guard or add-on.
+            f.body.truncate(syntax::prefix_count(f));
+            f.body.extend(body);
+            f.result = Some("view.Html".into());
+            layout
+        }),
     )
 }
 
@@ -3512,7 +3555,7 @@ fn lower_view_declaration(
     let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
     let at = (start, end);
     let lowered = if typed {
-        crate::view_html::lower(&source, offset, &slots, None, alias, None, at)
+        crate::view_html::lower(&source, offset, &slots, None, alias, at)
     } else {
         crate::view_html::declared(source, offset, &slots, alias, at)
             .map(|body| (body, None, false))
@@ -3550,7 +3593,7 @@ fn lower_view(
         .filter(|c| c.property.is_some())
         .map(|c| c.name.clone())
         .collect();
-    let actions = action_names(children);
+    let component = view_component(children, None);
     let Some(at) = children.iter().position(|c| c.name == "#html") else {
         return Ok(());
     };
@@ -3567,7 +3610,7 @@ fn lower_view(
     }
     let (offset, source) = fence_text(&children[at]);
     let slots: Vec<&str> = fields.iter().map(String::as_str).collect();
-    let refs = check(&source, offset, &slots, Some(&actions))
+    let refs = check(&source, offset, &slots, Some(&component))
         .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
     let (start, end) = (children[at].start, children[at].end);
     let literal = |kind| Expr { kind, start, end };
@@ -3605,12 +3648,113 @@ fn fence_text(fence: &syntax::Child) -> (usize, String) {
 
 /// The members a page may call: only those written `action`.
 #[cfg(feature = "host")]
-fn action_names(children: &[syntax::Child]) -> Vec<&str> {
-    children
-        .iter()
-        .filter(|c| c.action)
-        .map(|c| c.name.as_str())
-        .collect()
+fn view_component<'a>(
+    children: &'a [syntax::Child],
+    forms: Option<&'a str>,
+) -> crate::views::Component<'a> {
+    let inputs = |c: &'a syntax::Child| {
+        let params = c.method.iter().flat_map(|m| &m.params);
+        params.map(|p| p.name.as_str()).collect()
+    };
+    crate::views::Component {
+        actions: children
+            .iter()
+            .filter(|c| c.action)
+            .map(|c| (c.name.as_str(), inputs(c)))
+            .collect(),
+        computed: children
+            .iter()
+            .filter(|c| c.computed)
+            .map(|c| c.name.as_str())
+            .collect(),
+        forms,
+    }
+}
+
+/// Why `computed name(): T` cannot be one. What its body does is checked once
+/// everything it calls is compiled.
+#[cfg(feature = "host")]
+fn computed_error(
+    c: &syntax::Child,
+    children: &[syntax::Child],
+) -> Option<(&'static str, &'static str)> {
+    let method = c.method.as_ref()?;
+    if children.iter().filter(|other| other.name == c.name).count() > 1
+        || matches!(c.name.as_str(), "this" | "view" | "component")
+        || !c.name.starts_with(|ch: char| ch.is_ascii_lowercase())
+    {
+        return Some(("KS_DUPLICATE", "Reserved or repeated component member"));
+    }
+    let plain = method.params.is_empty()
+        && method.result.is_some()
+        && method.generic.is_none()
+        && syntax::prefix_count(method) == 0;
+    (!plain).then_some((
+        "KS_SIGNATURE",
+        "Write computed name(): Type. It takes no parameters, guard or add-on",
+    ))
+}
+
+/// `Counter.@computed:caption(this: Counter): string`, whose body sees each
+/// field and each other computed value.
+#[cfg(feature = "host")]
+fn lower_computed(
+    name: &str,
+    c: &syntax::Child,
+    children: &[syntax::Child],
+) -> Option<syntax::Function> {
+    let mut f = c.method.as_deref()?.clone();
+    f.name = format!("{name}.@computed:{}", c.name);
+    f.export = true;
+    f.params = vec![component_param("this", name, c.start, c.end)];
+    let mut body = component_locals(name, children, c.start, c.end);
+    body.append(&mut f.body);
+    f.body = body;
+    Some(f)
+}
+
+/// Each field as a local, then each computed value as `caption()`. A local
+/// function is expanded where it is called, so an unused one emits no code.
+#[cfg(feature = "host")]
+fn component_locals(name: &str, children: &[syntax::Child], start: usize, end: usize) -> Vec<Stmt> {
+    use syntax::{Arg, E, Expr};
+    let expr = |kind| Expr { kind, start, end };
+    let stmt = |kind| Stmt { kind, start, end };
+    let this = || expr(E::Name("this".into()));
+    let fields = children.iter().filter(|c| c.property.is_some()).map(|c| {
+        stmt(S::Bind {
+            mode: "let".into(),
+            name: c.name.clone(),
+            ty: None,
+            value: expr(E::Property(Box::new(this()), c.name.clone(), false, start)),
+        })
+    });
+    let computed = children.iter().filter(|c| c.computed).map(|c| {
+        let target = expr(E::Name(format!("{name}.@computed:{}", c.name)));
+        let given = Arg {
+            label: None,
+            value: this(),
+            start,
+            end,
+        };
+        let call = expr(E::Call(Box::new(target), vec![given]));
+        let read = syntax::Function {
+            builder: None,
+            generic: None,
+            name: String::new(),
+            export: false,
+            params: vec![],
+            result: None,
+            body: vec![stmt(S::Return(Some(call)))],
+        };
+        // The span is its size to the expansion limit: one call, not the block.
+        Stmt {
+            kind: S::Lambda(c.name.clone(), Box::new(read)),
+            start,
+            end: start,
+        }
+    });
+    fields.chain(computed).collect()
 }
 
 /// `on={up}` where `up` is a plain `fn` says how to expose it.
@@ -3912,6 +4056,7 @@ struct ViewPlan {
 /// reports it at its span.
 #[cfg(feature = "host")]
 fn view_plan(
+    name: &str,
     children: &[syntax::Child],
     imports: &std::collections::BTreeMap<String, usize>,
     declares: &[Option<String>],
@@ -3932,7 +4077,7 @@ fn view_plan(
         .filter(|c| c.property.is_some())
         .map(|c| c.name.as_str())
         .collect();
-    let actions = action_names(children);
+    let component = view_component(children, forms.map(|(library, _)| library));
     let at = (start, fence.end);
     let expr = |kind| Expr {
         kind,
@@ -3950,9 +4095,8 @@ fn view_plan(
     };
     let mut body = vec![];
     if html[owner] {
-        let library = forms.map(|(library, _)| library);
         let (built, layout, keyed) =
-            crate::view_html::lower(&source, offset, &fields, Some(&actions), alias, library, at)
+            crate::view_html::lower(&source, offset, &fields, Some(&component), alias, at)
                 .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
         if let Some(layout) = layout {
             return Err(crate::views::Rejection {
@@ -3961,14 +4105,7 @@ fn view_plan(
                 span: layout.span,
             });
         }
-        for field in &fields {
-            body.push(stmt(S::Bind {
-                mode: "let".into(),
-                name: (*field).into(),
-                ty: None,
-                value: property("this", field),
-            }));
-        }
+        body.extend(component_locals(name, children, at.0, at.1));
         body.extend(built);
         return Ok(Some(ViewPlan {
             result: format!("{alias}.Html"),
@@ -3981,7 +4118,7 @@ fn view_plan(
     let Some(result) = declares[owner].as_ref() else {
         return Ok(None);
     };
-    let Ok(refs) = crate::views::check(&source, offset, &fields, Some(&actions)) else {
+    let Ok(refs) = crate::views::check(&source, offset, &fields, Some(&component)) else {
         return Ok(None);
     };
     // The field reads check every `{a.b}` path.
