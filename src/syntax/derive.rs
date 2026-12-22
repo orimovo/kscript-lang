@@ -1,5 +1,5 @@
 //! Derived fields (`id from User`) and nested variants (`Outer.Name`).
-use super::{Parser, Result, S, Stmt};
+use super::{E, Expr, Parser, Refinement, Result, S, Stmt};
 use std::collections::{HashMap, HashSet};
 
 /// `struct Name {` inside a record body.
@@ -36,12 +36,41 @@ pub(super) fn source(p: &mut Parser<'_>, field: &str) -> Result<String> {
     {
         path.push(field.to_owned());
     }
-    if matches!(p.text(), "=" | "with") && !p.peek().newline {
+    if p.text() == "with" && !p.peek().newline {
         return Err(p
             .peek()
             .error("A derived field takes the type and rules of its source alone"));
     }
     Ok(format!("from {}", path.join(".")))
+}
+
+/// `country: "US"`: a string that is always this text. It is the field's only
+/// value (`oneOf`) and its constructor default. The rule is declared as `name`.
+pub(super) fn literal(
+    p: &mut Parser<'_>,
+    name: String,
+    marked: bool,
+) -> Result<(Refinement, Expr)> {
+    let token = p.bump();
+    let E::Str(text) = p.string(token)? else {
+        return Err(token.error("A literal field holds plain text"));
+    };
+    if marked {
+        return Err(token.error("A literal field is always present and public"));
+    }
+    let value = Expr {
+        start: token.start,
+        end: token.end,
+        kind: E::Str(text),
+    };
+    let rule = Refinement {
+        name,
+        base: "string".into(),
+        one_of: true,
+        choices: vec![value.clone()],
+        ..Refinement::default()
+    };
+    Ok((rule, value))
 }
 
 /// Once the whole file is read: a derived field carries the private mark of a

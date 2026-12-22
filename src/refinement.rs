@@ -45,7 +45,9 @@ pub struct Rule {
     pub name: String,
     /// `hidden: true`: every checked value of this type is covered.
     pub hidden: bool,
-    /// A struct's cross-field rules as postfix terms, each ended by `;`.
+    /// A struct's cross-field rules as postfix terms, each ended by `;`. A
+    /// `rule match` is its lines between `,` terms: a test and `?`, then `+`
+    /// and a `*field` for each required field, or `-` to refuse.
     pub checks: Vec<String>,
 }
 
@@ -93,7 +95,7 @@ impl Rule {
 
     // A field or list element of a declared kind: a rule, a list of one, or
     // a built-in type.
-    fn kind(
+    pub(crate) fn kind(
         kind: &str,
         raw: Val,
         rules: &[Rule],
@@ -196,6 +198,7 @@ impl Rule {
     /// first-read order. `field` gives a checked value, or `None` when the
     /// field failed its own check, which skips each rule that reads it. Each
     /// field is asked for once. Errors name no value, so none can leave.
+    /// A chosen `rule match` line that lacks required fields names only them.
     fn broken(&self, field: impl Fn(&str) -> Option<Val>) -> Vec<Vec<&str>> {
         let mut broken = vec![];
         let mut read: BTreeMap<&str, Option<Val>> = BTreeMap::new();
@@ -203,9 +206,30 @@ impl Rule {
             // Unknown, such as ordering a `null`, is `Val::Null` and fails.
             let mut stack: Vec<Val> = vec![];
             let mut skip = false;
-            for term in rule {
+            let mut names: Vec<&str> = vec![];
+            let mut terms = rule.iter();
+            while let Some(term) = terms.next() {
                 let (head, rest) = term.split_at(1);
                 let value = match head {
+                    // This line does not apply, so go on with the next one.
+                    // With no line left the empty stack fails the rule.
+                    "?" => {
+                        if stack.pop() != Some(Val::Bool(true)) {
+                            stack.clear();
+                            terms.by_ref().find(|term| *term == ",");
+                        }
+                        continue;
+                    }
+                    // The end of the line that applied.
+                    "," => break,
+                    // A field that failed its own check is reported there.
+                    "*" => {
+                        let value = read.entry(rest).or_insert_with(|| field(rest));
+                        if matches!(value, Some(value) if value.clone().reveal() == Val::Null) {
+                            names.push(rest);
+                        }
+                        continue;
+                    }
                     "." => match read.entry(rest).or_insert_with(|| field(rest)) {
                         Some(value) => value.clone().reveal(),
                         None => {
@@ -246,8 +270,12 @@ impl Rule {
                 };
                 stack.push(value);
             }
-            if !rule.is_empty() && !skip && stack.pop() != Some(Val::Bool(true)) {
-                let mut names: Vec<&str> = vec![];
+            if skip || rule.is_empty() {
+                continue;
+            }
+            if !names.is_empty() {
+                broken.push(names);
+            } else if stack.pop() != Some(Val::Bool(true)) {
                 for name in rule.iter().filter_map(|term| term.strip_prefix('.')) {
                     if !names.contains(&name) {
                         names.push(name);

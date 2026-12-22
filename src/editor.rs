@@ -35,6 +35,128 @@ fn rule_keys<'a>(tokens: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
     Some((base, tokens[open + 1..].to_vec()))
 }
 
+/// The words that fit after `rule` in a struct body, or anywhere inside a
+/// `rule match`. `None` when the caret is elsewhere.
+fn struct_rule(
+    s: &str,
+    tokens: &[&str],
+    project: &impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> Option<Vec<String>> {
+    let at = tokens.iter().rposition(|t| *t == "rule")?;
+    let last = *tokens.last()?;
+    let body = &tokens[at + 1..];
+    let close = body.iter().position(|t| *t == ")");
+    let open = close.is_some_and(|i| body.get(i + 1) == Some(&"{"));
+    if !body.is_empty()
+        && (!body.starts_with(&["match", "("]) || close.is_some() && !open || body.contains(&"}"))
+    {
+        return None;
+    }
+    // The struct around the rule.
+    let mut depth = 0usize;
+    let brace = tokens[..at].iter().rposition(|t| {
+        match *t {
+            "}" => depth += 1,
+            "{" if depth == 0 => return true,
+            "{" => depth -= 1,
+            _ => {}
+        }
+        false
+    })?;
+    let head = tokens[..brace].iter().rposition(|t| *t == "struct")?;
+    if tokens[head..brace].iter().any(|t| matches!(*t, "{" | "}")) {
+        return None;
+    }
+    // Tokens borrow from the source, so an address gives an offset. Only what
+    // is before the rule is read.
+    let cut = (tokens[at].as_ptr() as usize).checked_sub(s.as_ptr() as usize)?;
+    let tree = recover(s.get(..cut)?, &tokens[..at], "")?;
+    let graph = project(&tree);
+    let find = |name: &str| declaration(&tree, graph.as_deref(), 0, name);
+    let mut structs = vec![find(tokens.get(head + 1)?)?];
+    let mut next = 0;
+    while let Some(&current) = structs.get(next).filter(|_| next < 32) {
+        next += 1;
+        for part in current.with.iter().filter_map(|name| find(name)) {
+            if !structs.iter().any(|d| std::ptr::eq(*d, part)) {
+                structs.push(part);
+            }
+        }
+    }
+    let plain = |ty: &str| {
+        let ty = ty.strip_prefix("private set ").unwrap_or(ty);
+        let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
+        ty.trim_end_matches('?').to_owned()
+    };
+    let fields: Vec<(&String, String, bool)> = structs
+        .iter()
+        .flat_map(|d| {
+            let public = d.members.iter().filter(|(n, _)| d.access(n) != Some(true));
+            public.map(|(n, ty)| (n, plain(ty), ty.ends_with('?') || d.optional.contains(n)))
+        })
+        .collect();
+    let testable = |ty: &str| {
+        matches!(ty, "int" | "string" | "handle" | "bool")
+            || find(ty).is_some_and(|d| matches!(d.base.as_str(), "enum" | "string" | "int"))
+    };
+    let all = |keep: &dyn Fn(&str, &str, bool) -> bool| -> Vec<String> {
+        let kept = fields.iter().filter(|(n, ty, null)| keep(n, ty, *null));
+        kept.map(|(n, ..)| (*n).clone()).collect()
+    };
+    let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let Some(close) = close else {
+        let mut names = all(&|name, ty, _| testable(ty) && !body.contains(&name));
+        if body.is_empty() {
+            names.insert(0, "match".into());
+        } else if !matches!(last, "(" | ",") {
+            names.clear();
+        }
+        return Some(names);
+    };
+    let header = &body[2..close];
+    let lines = &body[close + 2..];
+    // The `[` the caret is in or that the last `]` closes, and what it follows.
+    let list = lines.iter().rposition(|t| *t == "[");
+    let before = |back: usize| list.and_then(|i| lines.get(i.checked_sub(back)?)).copied();
+    let inside = list.is_some_and(|i| !lines[i..].contains(&"]"));
+    let values = |field: Option<&str>| {
+        let ty = fields.iter().find(|(n, ..)| Some(n.as_str()) == field);
+        let ty = ty.map_or("", |(_, ty, _)| ty.as_str());
+        match find(ty).filter(|d| d.base == "enum") {
+            Some(d) => {
+                let members = d.members.iter().map(|(name, _)| format!("\"{name}\""));
+                members
+                    .filter(|m| !inside || !lines[list.unwrap()..].contains(&m.as_str()))
+                    .collect()
+            }
+            None if ty == "bool" => words(&["true", "false"]),
+            None => vec![],
+        }
+    };
+    let tested = lines.len().checked_sub(2).map(|i| lines[i]);
+    Some(match last {
+        "[" | "," if inside && before(1) == Some("=>") => {
+            let given = &lines[list.unwrap()..];
+            all(&|name, _, null| null && !given.contains(&name))
+        }
+        "[" | "," if inside => values(match before(2) {
+            Some("not") => before(3),
+            field => field,
+        }),
+        "]" if before(1) != Some("=>") => words(&["and"]),
+        "{" | "," | "]" | "refuse" => words(&["where", "any"]),
+        "=>" => words(&["refuse"]),
+        "where" | "and" => words(header).into_iter().filter(|w| w != ",").collect(),
+        "==" | "!=" => values(tested),
+        "not" => words(&["in"]),
+        word if header.contains(&word) && matches!(tested, Some("where" | "and")) => {
+            words(&["in", "not"])
+        }
+        _ if tested.is_some_and(|t| matches!(t, "==" | "!=")) => words(&["and"]),
+        _ => vec![],
+    })
+}
+
 /// At a key position of `let x: T = { … }`, the annotated type and the keys
 /// already given at that depth.
 fn literal_keys<'a>(tokens: &[&'a str]) -> Option<(String, Vec<&'a str>)> {
@@ -327,6 +449,10 @@ fn site_at<'a>(
                     bindings.insert(&p.name, Binding::Typed(&p.ty, nullable));
                 }
                 &f.body
+            }
+            S::AddOn(a) if a.body.as_deref().is_some_and(contains) => {
+                bindings.clear();
+                a.body.as_ref()?
             }
             S::Fn(f)
                 if !f.params.iter().any(|p| {
@@ -1377,6 +1503,12 @@ pub(crate) fn complete_with(
             }
         }
     };
+    if let Some(names) = struct_rule(s, &tokens, &project) {
+        for name in names {
+            offer(&name, "");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
     if let Some(names) = listing(&tokens, &decls, &project) {
         for name in names {
             offer(&name, "");

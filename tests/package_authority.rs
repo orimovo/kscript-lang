@@ -342,3 +342,62 @@ fn a_named_import_carries_the_same_grants_as_an_alias() {
     // The host call does not even exist in the library.
     a.cli(&["lock", "main.kscript"], "KS_CALL");
 }
+
+// An add-on's body and the body it wraps each keep their own package's grants.
+#[test]
+fn an_add_on_and_what_it_wraps_never_share_grants() {
+    let a = App::new();
+    fs::create_dir(a.0.join("private")).unwrap();
+    a.put("private/sample", "hello");
+    a.put(
+        "reader/index.kscript",
+        "export fn load(): string => hostRead('sample')\n\
+         export modifier logged<T> on fn(..): T { echo hostRead('sample')\n return next() }",
+    );
+    a.put("wrapper/index.kscript", "export fn get(): string => 'none'");
+    let run = |main: &str, error: &str| {
+        a.put("main.kscript", main);
+        let _ = fs::remove_file(a.0.join("main.kscript.lock"));
+        a.cli(&["lock", "main.kscript"], error);
+        if error.is_empty() {
+            a.cli(&["run", "main.kscript", "--read", "private"], "")["output"].clone()
+        } else {
+            Value::Null
+        }
+    };
+    let logged = "import 'acme/reader' { logged }\n";
+    // The add-on reads with its library's grant, which the function lacks.
+    assert_eq!(
+        run(
+            &format!("{logged}fn f(): string->logged() => 'mine'\necho f()"),
+            ""
+        ),
+        "hello\nmine"
+    );
+    run(
+        &format!("{logged}fn f(): string->logged() => hostRead('sample')\necho f()"),
+        "KS_CALL",
+    );
+    // A package without the grant cannot use the add-on either.
+    a.put(
+        "wrapper/index.kscript",
+        "import 'acme/reader' { logged }\nexport fn get(): string->logged() => 'x'",
+    );
+    run("import 'acme/wrapper' as w\necho w.get()", "KS_GRANT");
+    // An add-on without grants gets none from the function it wraps.
+    a.put(
+        "wrapper/index.kscript",
+        "export modifier peek<T> on fn(..): T { echo hostRead('sample')\n return next() }",
+    );
+    run("import 'acme/wrapper' as w\necho 1", "KS_CALL");
+    a.put(
+        "wrapper/index.kscript",
+        "export modifier plain<T> on fn(..): T => next()\n\
+         export fn call(act: fn(): string): string => act()",
+    );
+    let main = "import 'acme/reader' as reader\nimport 'acme/wrapper' as w { plain }\n\
+                fn f(): string->plain() => reader.load()\n";
+    assert_eq!(run(&format!("{main}echo f()"), ""), "hello");
+    // Nor does wrapping hide what a function value reaches from a package.
+    run(&format!("{main}echo w.call(f)"), "KS_GRANT");
+}

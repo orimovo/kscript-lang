@@ -184,6 +184,22 @@ fn only_a_written_constant_exposes_a_model() {
 }
 
 #[test]
+fn an_add_on_around_a_handler_changes_no_exposure() {
+    let p = Project::new("wrapped");
+    let same = "modifier same<T> on fn(): T { return next() }\n";
+    let route = "get(\"/a\", show)";
+    let book = "{id: 1, hash: 'x'}";
+    let source = format!("{same}{BOOK}fn show(): Book->same() => {book}");
+    assert_eq!(p.diagnostic(&app(&source, route))["code"], "KS_EXPOSE");
+    let source = format!(
+        "{same}{BOOK}orm Shelf(exposed) {{ id: int, book: Book }}\n\
+         fn show(): Shelf->same() => {{id: 5, book: {book}}}"
+    );
+    let (value, notes) = sent(&p, &app(&source, route));
+    assert_eq!((value, notes.len()), (serde_json::json!({"id": 5}), 1));
+}
+
+#[test]
 fn an_exposed_model_composes_only_exposed_ones() {
     let p = Project::new("composed");
     for (declarations, model) in [

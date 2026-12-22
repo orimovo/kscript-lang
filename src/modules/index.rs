@@ -168,12 +168,7 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
                         .collect();
                     // Only the placeholder is replaced, never a `->can`
                     // guard or an add-on written on the function.
-                    f.body.truncate(
-                        f.body
-                            .iter()
-                            .take_while(|s| matches!(s.kind, S::Guard(..) | S::Apply(_)))
-                            .count(),
-                    );
+                    f.body.truncate(crate::syntax::prefix_count(f));
                     f.body.push(Stmt {
                         kind: S::Return(Some(at(E::Map(entries, vec![])))),
                         start: stmt.start,

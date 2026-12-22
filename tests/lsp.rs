@@ -1342,6 +1342,38 @@ routes {
     }
 
     #[test]
+    fn a_match_fix_adds_any_and_a_rule_match_fix_refuses() {
+        for (uri, source, line, added) in [
+            (
+                "file:///match.kscript",
+                "fn f(on: Color?): int => match on {\n    Color.red => 1\n}\nenum Color { red }",
+                2,
+                "    any => null\n",
+            ),
+            (
+                "file:///rule.kscript",
+                "struct R {\n    on: bool\n    rule match (on) {\n        where on == true => []\n    }\n}",
+                4,
+                "        where on == false => refuse\n",
+            ),
+        ] {
+            let mut client = Client::start();
+            client.initialize();
+            let found = client.open(uri, source);
+            assert_eq!(found[0]["code"], "KS_MATCH", "{found}");
+            let at = found[0]["range"]["start"].clone();
+            let actions = client.request(
+                "textDocument/codeAction",
+                json!({"textDocument":{"uri":uri},"range":{"start":at,"end":at},"context":{"only":["quickfix"]}}),
+            );
+            let edit = &actions[0]["edit"]["changes"][uri][0];
+            assert_eq!(edit["newText"], added, "{actions}");
+            assert_eq!(edit["range"]["start"], json!({"line":line,"character":0}));
+            client.finish();
+        }
+    }
+
+    #[test]
     fn route_names_complete_offline_in_a_module_the_entry_imports() {
         use std::fs;
         let (root, base) = block_workspace("named-routes");
@@ -2538,6 +2570,23 @@ echo plain";
         );
         // A second segment of the same name would not compile.
         assert_eq!(p.renamed(":user<", 0, 2, "𝑡eam"), None);
+        p.finish();
+    }
+
+    #[test]
+    fn rename_reaches_the_body_of_an_add_on() {
+        let source = "fn wait(n: int): int => n\nmodifier slow<T> on fn(..): T {\n    let pause = wait(1)\n    echo pause\n    return next()\n}\nfn a(): int->slow() => wait(2)\necho a()\n";
+        let Some(mut p) = Project::open("add-on", source, &[]) else {
+            return;
+        };
+        assert_eq!(
+            p.renamed("wait(2)", 0, 1, "sleep"),
+            Some(source.replace("wait", "sleep"))
+        );
+        assert_eq!(
+            p.renamed("pause =", 0, 1, "held"),
+            Some(source.replace("pause", "held"))
+        );
         p.finish();
     }
 

@@ -46,7 +46,7 @@ A built-in parameter can also take one contextual word, as an [enum parameter](#
 | Numbers compare by value, inside lists and maps too. `===` also compares types | `[1] == [1.0]` and `[1, 2]->contains(1.0)` are true |
 | A float always prints a decimal point. `floor`, `ceil` and `round` return `int` | `6 / 2` prints `3.0`. `7.5->floor()` is the `int` 7 |
 | `.length` is the size of text, a list or a map, even when the map stores a key named `length`. Read that key with `m["length"]`. A declared record or class field named `length` is still read as the field. There is no `->length()`. `->count(f)` counts the items that match a predicate | `{a: 1}.length` is 1. `{length: "x"}.length` is 1. `[1, 2, 3]->count(fn(x) => x > 1)` is 2 |
-| `in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
+| `in`, `not in` and `contains` test membership. `has` tests a map key | `2 in [1, 2]`, `{a: 1}->has("a")` |
 | `+` joins text with text. It never converts a number. Use interpolation | `"a" + 1` is `KS_OPERATOR`. Write `"a{1}"` |
 | A missing map key fails with `KS_KEY` for `m.b` and `m["b"]`. `m->get("b")` returns null | A list position out of range stays `KS_INDEX` |
 | `take`, `skip` and `repeat` reject a negative count with `KS_ARGUMENT` | `[1, 2]->take(0)` is `[]` |
@@ -251,17 +251,60 @@ This prints `Unit: KS_REFINEMENT health, sitePort`.
 
 | Rule | Behaviour |
 | --- | --- |
-| Expression | The struct's own fields (composed ones too), `int`, `float`, `string`, `bool` and `null` literals, `== != < <= > >=`, `and`, `or`, `not` and parentheses. A call is `KS_SYNTAX` |
+| Expression | The struct's own fields (composed ones too), `int`, `float`, `string`, `bool` and `null` literals, `== != < <= > >=`, `in [..]` and `not in [..]` with a field on the left and literals in the list, `and`, `or`, `not` and parentheses. A call is `KS_SYNTAX` |
 | Fields | `int`, `float`, `string`, `handle`, `bool` and string enums, optional or `hidden`. Others are `KS_TYPE`. A `private` field is `KS_PRIVATE`: the result would tell another file about it |
 | Where it runs | Wherever the struct is checked, constructors and literals included |
 | Order | After the field rules of the fields it reads. A rule reading a failed field is skipped, the others still run |
 | `null` | `== null` and `!= null` work. Ordering a `null` is unknown, and an unknown rule fails |
 | Failure | `KS_REFINEMENT`. In `errors`, one entry per failing rule: `path` is the struct's (empty at the top), `expected` its name and `fields` the fields the rule reads, once each, in the order first read. A `json` mapping renames `fields` as it does `path`. No value is reported |
 | Constants | A literal that breaks a rule fails when it runs, not at `check` |
+| Impossible tests | `==`, `!=`, `in` or `not in` with a literal the field never holds is refused at that literal: `KS_REFINEMENT` (`"Root"` on a `lower` field, a value outside its `min` or `pattern`, a handle without `@`), `KS_ENUM` for an unknown enum member, `KS_TYPE` for a decimal on an `int` |
 | Composition | `with [A]` keeps `A`'s rules |
 | Not allowed | `interface` or generic structs, more than 32 rules on a struct |
 
-`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Editor completion does not know rules yet.
+`describe` lists them as `crossFieldRules: [{fields, rule}]`, `rule` being the source text, composed structs first and then in declaration order. A rule that reads a `hidden` field is left out, and the key is absent when none is listed. Completion after `rule ` offers the fields and `match`.
+
+### Required fields by case
+
+When the fields a struct needs depend on other fields, write a `rule match`. Each line says which fields that case requires.
+
+```kscript
+enum Method { card, sepa, cash }
+struct Payment {
+    method: Method
+    country: string
+    zip?: string
+    vatNumber?: string
+    rule match (method, country) {
+        where method == "card" and country in ["US", "CA"] => [zip]
+        where method == "card" => []
+        where method == "sepa" => refuse
+        any => [vatNumber]
+    }
+}
+echo Payment(method: "card", country: "US", zip: "90210").zip
+```
+
+| Part | Meaning |
+| --- | --- |
+| `(method, country)` | The only fields a line may test, one to eight: `int`, `string`, `handle`, `bool` and string enums, optional or `hidden` |
+| `where` | Tests joined by `and`: `==`, `!=`, `in [..]`, `not in [..]`, each a listed field on the left and literals on the right. `or`, `not`, `<` and calls are `KS_SYNTAX`, an unlisted field is `KS_FIELD`, a word the enum lacks is `KS_ENUM` |
+| `any` | Every case left |
+| `=> [zip]` | These fields must not be null. Each must be optional or nullable (`KS_TYPE` otherwise). `[]` requires nothing. At most 64 |
+| `=> refuse` | The combination is not allowed |
+
+| Check | Result |
+| --- | --- |
+| Order | The first line that applies decides. At most 32 lines |
+| A line earlier lines fully cover, or that contradicts itself | `KS_UNREACHABLE` at the line |
+| A forgotten combination | `KS_MATCH` at the closing `}`. `missing` holds one uncovered case, such as `method == "sepa" and country not in ["US"]`, and `arms` the line to add. The quick fix adds it as `refuse` |
+| What counts as covered | Enums and `bool` value by value, and null for an optional field. `string` and `int` need `any` (or a `not in` for the rest) |
+| A rule too large to check | `KS_LIMIT` |
+| A missing required field | `KS_REFINEMENT` whose `fields` names only the missing ones |
+| `refuse` | `KS_REFINEMENT` whose `fields` names the tested ones |
+| A tested field that failed its own check | The rule is skipped |
+
+`describe` gives `{fields, match, lines}` for it, each line with `where` or `any: true` and `requires` or `refuse: true`. It is left out when a line tests a `hidden` field. Completion knows each place in the block. There are no `rule X when Y` lines and no positional arms. Tests: `tests/rule_match.rs`.
 
 ## Private fields
 
@@ -292,7 +335,7 @@ This prints `5`.
 | Other types | A `private` value can sit in an `any` field. Any other rule applied to it is `KS_PRIVATE` without looking at it |
 | Generics | A `private` field cannot have a type parameter type (`KS_TYPE`). `private set T` can |
 | Storage | JSON drops `private` values, so stored or queued data cannot be decoded back with them |
-| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. A composed struct is not accepted where `A` is expected if `A` has private fields |
+| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields |
 | Equality | A checked struct with private fields does not equal a plain map with the same entries |
 | `describe` | Omits `private` fields and lists `private set` under `access` |
 
@@ -310,11 +353,15 @@ struct User {
 }
 struct PublicUser {
     id from User
-    displayName from User.name
+    displayName from User.name = "Guest"
 }
 struct WaitList {
     email: email
     struct Api { source: string }
+}
+struct UsaMember {
+    country: "US"
+    zip: string
 }
 
 let view = PublicUser(id: 1, displayName: "Ann")
@@ -322,19 +369,23 @@ let entry = WaitList.Api(email: "ann@example.com", source: "web")
 let parent: WaitList = entry
 echo view
 echo parent.email
+echo UsaMember(zip: "94016").country
 ```
 
 | Rule | Behaviour |
 | --- | --- |
 | `id from User` | The source field has the same name. `name from User.other` picks another. `alias.User` works for imports |
-| What is derived | The type, [field rules](#field-rules), `hidden`, `private set` and `private`. Not the default: a derived field has none and takes no `with` or `=` |
-| `?` | Write `name? from User` exactly when the source has `?` (`KS_TYPE` otherwise) |
-| Private source | Only in the file that marked it, else `KS_PRIVATE` |
+| What is derived | The type, [field rules](#field-rules), `hidden`, `private set` and `private`. It takes no `with` of its own |
+| Default | Never copied. `name from User = "Ann"` writes one, checked against the source's rules |
+| `?` | Your choice, whatever the source has: `name? from User` is optional, `name from User` is required |
+| `private set` source | Any file may derive it. The field stays `private set`: only the deriving file sets it, on its own struct, and data never does. The result is not accepted as the source struct |
+| `private` source | Only in the file that marked it, else `KS_PRIVATE` |
 | Bad source | Not a visible struct is `KS_TYPE`, an unknown field `KS_FIELD`, fields deriving from each other `KS_LIMIT` |
 | Nested struct | `WaitList.Api` has every field of `WaitList`, its methods, rules and marks, like [`with [WaitList]`](#field-rules). It is exported with its parent |
 | Adds only | Declaring a parent's field again is `KS_DUPLICATE`. Fields only: no methods, `with`, type parameters or deeper nesting (`KS_SYNTAX`) |
+| Literal field | `country: "US"` is a `string` that is always `"US"`. The constructor fills it in; data and map literals must have it. Another value is `KS_REFINEMENT`. Plain text in a `struct` only, without `?`, `hidden`, `private`, `with` or `=` (`KS_SYNTAX`) |
 
-Not built: literal fields, unions of structs and `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
+Not built: unions of structs and `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
 
 ## JSON mappings
 
@@ -557,7 +608,7 @@ let hit: Lookup = Lookup.found(issue: {id: 1, title: "Hi"})
 let title = match hit {
     Lookup.found(item) => item.title
     Lookup.pair(n, s) => "{n}{s}"
-    _ => "No issue"
+    any => "No issue"
 }
 echo title
 ```
@@ -566,17 +617,17 @@ echo title
 | --- | --- |
 | `Lookup.found(issue: x)` or `Lookup.found(x)` | Builds the variant. Every payload field is required, each is checked against its declared type, and a wrong, repeated or extra field is `KS_TYPE`, `KS_DUPLICATE` or `KS_ARGUMENT` at the argument |
 | `Lookup.missing` | A variant without a payload is a value. Giving it arguments is `KS_ARGUMENT` |
-| `Lookup.found(item)` as a `match` arm | Binds `item` to the payload by position, inside that arm only. `_` skips a field. A wrong count is `KS_ARGUMENT` and a variant of another enum is `KS_TYPE` |
+| `Lookup.found(item)` as a `match` arm | Binds `item` to the payload by position, inside that arm only. `any` skips a field, and reading `any` in that arm is `KS_NAME`, even when an outer `any` exists. A wrong count is `KS_ARGUMENT` and a variant of another enum is `KS_TYPE` |
 | Subject typed `any` | Checked once as the enum named by the first arm, then matched. It must be a constructed or decoded variant: a plain map is `KS_TYPE` (decode it first) |
 | `r.issue` outside an arm | `KS_FIELD`. A payload is read only where a variant was selected |
-| `match` without a final `_` | Allowed when every variant is named (see [coverage](#a-match-covers-every-variant)). Otherwise `KS_MATCH` for an enum and `KS_SYNTAX` for an open subject |
+| `match` without a final `any` | Allowed when every variant is named (see [coverage](#a-match-covers-every-variant)). Otherwise `KS_MATCH` for an enum and `KS_SYNTAX` for an open subject |
 | Map literal key `"#tag"` (other keys starting with `#` stay ordinary) | `KS_SYNTAX`. This only catches an accident. It is not a security boundary: `m["#tag"] = ...` still builds a tag in a script |
 
 Arm results join: all arms of one type give that type, otherwise `any`. Unselected arms do not run. The value is a map holding the tag `#tag` and the payload, so `==`, `echo` and `toJson` work and `kscript describe` lists each variant's fields under `variants` and its `decode`. Typed exception payloads, the last change of plan step 06, are in [Exceptions](#typed-payloads).
 
 #### A `match` covers every variant
 
-A `match` over an enum, string-backed or tagged, either names every variant or ends with `_`. A closed enum needs no `_`, so adding a variant fails every `match` that has not handled it.
+A `match` over an enum, string-backed or tagged, either names every variant or ends with `any`. A closed enum needs no `any`, so adding a variant fails every `match` that has not handled it.
 
 ```kscript
 enum Lookup { found(id: int), missing, stale(id: int) }
@@ -590,15 +641,18 @@ echo label(Lookup.stale(id: 2))
 
 | Case | Result |
 | --- | --- |
-| A variant is not named and there is no `_` | `KS_MATCH` at the closing `}`. The diagnostic lists `missing` (names) and `arms` (patterns such as `Lookup.found(id)`, qualified as the existing arms are). The editor's quick fix adds each as `arm => null`, and completion at an arm start offers the unnamed ones |
-| Subject `Lookup?` with no `_` | `KS_MATCH`: null is not a variant, so `_` is the arm that takes it. `arms` ends with `_` |
+| A variant is not named and there is no `any` | `KS_MATCH` at the closing `}`. The diagnostic lists `missing` (names) and `arms` (patterns such as `Lookup.found(id)`, qualified as the existing arms are). The editor's quick fix adds each as `arm => null`, and completion at an arm start offers the unnamed ones |
+| Subject `Lookup?` with no `any` | `KS_MATCH`: null is not a variant, so `any` is the arm that takes it. `arms` ends with `any` |
+| A bare `any` arm for an enum with a variant named `any` | `KS_ENUM` unless the variant is named as `Filter.any`: the bare word is always the catch-all |
 | An arm repeats an earlier variant (`Lookup.missing` twice, `Color.red` then a bare `red`) | `KS_UNREACHABLE` at the repeated pattern |
-| A `_` after every variant of a non-null subject | `KS_UNREACHABLE` at the `_`. Keep `_` for a nullable subject or an open input |
-| A subject that is not an enum (`int`, `string`, `any` with no variant arm) and no `_` | `KS_SYNTAX` at the closing `}`, as before |
+| An `any` after every variant of a non-null subject | `KS_UNREACHABLE` at the `any`. Keep it for a nullable subject or an open input |
+| A subject that is not an enum (`int`, `string`, `any` with no variant arm) and no `any` arm | `KS_SYNTAX` at the closing `}`, as before |
 | A repeated `int`, `string` or `bool` literal arm | `KS_UNREACHABLE` |
 | `any` subject | Checked as the enum its first arm names (a plain map is still `KS_TYPE`), then covered like any other |
 
-There are no guards: an arm is a variant or `_`, so one variant cannot be half covered. The last arm of a closed `match` runs without a test, since earlier arms ruled out every other variant. An arm that is not a literal member (a variable holding one) covers nothing. The check is the same on the VM and the standalone executable because it runs in the compiler. ⚠️ A `match` over an enum that has a `_` after every variant now fails to compile with `KS_UNREACHABLE`; delete the `_`.
+`any` replaces `_` as the catch-all and as the skipped payload field. `_` still works in both places until the libraries have moved. `any =>` starts the catch-all only as an arm of a `match`; in a type position `any` is the untyped type.
+
+There are no guards: an arm is a variant or `any`, so one variant cannot be half covered. The last arm of a closed `match` runs without a test, since earlier arms ruled out every other variant. An arm that is not a literal member (a variable holding one) covers nothing. The check is the same on the VM and the standalone executable because it runs in the compiler. ⚠️ A `match` over an enum that has a catch-all after every variant fails to compile with `KS_UNREACHABLE`; delete it.
 
 #### Variants come from construction or `decode`
 
@@ -672,7 +726,7 @@ echo if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
 echo n > 5 ? "big" : "small"
 ```
 
-Write the logical operators as words: `and`, `or` and `not`. The symbols `&&`, `||` and `!` report `KS_SYNTAX`. The diagnostic's `replacement` field holds the word, and `kscript fmt` rewrites them. A condition must be a `bool`. `if 1 => …` reports `KS_TYPE` with `expected` and `actual` fields. A `match` needs a final `_` arm. Without one it reports `KS_SYNTAX` with `expected: "_"` at the closing brace.
+Write the logical operators as words: `and`, `or` and `not`. The symbols `&&`, `||` and `!` report `KS_SYNTAX`. The diagnostic's `replacement` field holds the word, and `kscript fmt` rewrites them. A condition must be a `bool`. `if 1 => …` reports `KS_TYPE` with `expected` and `actual` fields. A `match` needs a final `any` arm. Without one it reports `KS_SYNTAX` with `expected: "any"` at the closing brace.
 
 `catch` and `finally` are reserved words, so a bare `return` can be followed by a handler on the same line: `try => return catch => echo "failed"`. The other reserved words are `true`, `false`, `null`, `not`, `let`, `var`, `const`, `if`, `else`, `while`, `for`, `fn`, `break`, `continue`, `return`, `echo`, `export` and `import`.
 
@@ -865,7 +919,7 @@ A local `fn` expression can use an enclosing binding. Only the chosen `match` ar
 let prefix = "Unknown "
 let press = fn(button) => match button {
     "ok" => 12
-    _ => throw Validation "{prefix}{button}"
+    any => throw Validation "{prefix}{button}"
 }
 echo press("ok")
 echo press("key") catch Validation => err.message
@@ -935,27 +989,38 @@ Take the person from a provider or another trusted source. A path segment is the
 
 ## Add-ons
 
-A library declares an add-on with the functions it fits. A function takes it with `->name()` after its guards. This build checks add-ons and **cannot run one yet**, so no add-on is ever silently skipped.
+A library wraps behaviour around functions. The add-on has an ordinary body and `next()` runs the function it wraps. A function takes it with `->name()` after its guards.
 
 ```kscript fragment
-export modifier once<T> on fn(): T
+export modifier retry<T> on fn(..): T {
+    for i in 0..2 {
+        try { return next() } catch { echo "Trying again" }
+    }
+    return next()
+}
 ```
 
 ```kscript fragment
-import "./rates.kscript" { once }
-fn rates(): int->once() => 1
+import "./retry.kscript" { retry }
+fn rates(day: string): string->retry() => load(day)
 ```
 
 | Rule | Detail |
 | --- | --- |
-| Declaration | `modifier name<T> on fn(A, B): R` at top level, with `export` or an `export { }` list. `modifier` stays an ordinary name elsewhere |
-| Target | The same number of required positional parameters, each of the same type. A type variable is bound by its first use. Without `: R` any result fits |
+| Declaration | `modifier name<T> on fn(A, B): R` at top level, with `export` or an `export { }` list, then `{ .. }` or `=> value`. `modifier` stays an ordinary name elsewhere |
+| Target | `on fn(..)` fits any parameters, optional and named choices included. Otherwise the same number of required positional parameters, each of the same type. A type variable is bound by its first use |
+| Result | A body must return the declared result, and must declare one (`KS_SIGNATURE`). With `: T` only what `next()` gave fits, so a fallback value, `any` or a generic record of `T` is `KS_TYPE`. A function without a result type gives `T` as `any` |
+| `next()` | Runs the wrapped function with the caller's original arguments, any number of times. It takes no arguments and is not a value. It is called in the add-on's own body, not in a function, block or `parallel` (`KS_ADDON_NEXT`). A file with an add-on body cannot declare or import `next` (`KS_DUPLICATE`) |
+| Order | As written, the left one is outermost. `->can` comes first, and a guard after an add-on is `KS_SYNTAX`. Guards run once per call, and a refusal touches no add-on |
+| Failures | An add-on can catch an ordinary failure of `next()`. `Forbidden` passes every `catch`, naming it is `KS_ADDON_NEXT`, and a `finally` still runs but cannot replace it or leave early. Fatal failures pass as everywhere |
 | Name | Declared in the same file or listed by name in the import. Otherwise `KS_CALL`, or `KS_PRIVATE` for a private one |
 | Wrong target | `KS_ADDON_TARGET` at the `->`. Methods, block members, `fn` expressions and nested functions take none |
-| Right target | `KS_ADDON_PENDING` at the `->`, from `check`, `run` and `build` |
-| Order | `->can` comes first. A guard after an add-on is `KS_SYNTAX` |
+| No body | The add-on only declares. Using it is `KS_ADDON_PENDING` |
+| Cost | Each use compiles its own copy, called directly. A call uses one frame for the function, one per add-on and one for the body, out of 256. At most 2,048 made functions 1 MiB of copied source and 1,048,576 forwarded arguments a program (`KS_LIMIT`) |
 
-Not built: running an add-on, its arguments (`->retry(5)` is `KS_SYNTAX`), add-ons on methods, `->alias.name()`, and editor or `describe` listings. Check: `cargo test --locked --test add_ons`.
+An add-on's body is checked where it is declared, used or not. It keeps its library's grants and the wrapped body keeps its own ([security](security.md#function-add-ons)).
+
+Not built: arguments (`->retry(5)` is `KS_SYNTAX`), `call.key`, `slot`, add-ons on methods, `->alias.name()`, and editor or `describe` listings ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --test add_ons`.
 
 ## Typed route literals
 

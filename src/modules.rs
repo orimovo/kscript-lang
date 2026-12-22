@@ -548,6 +548,7 @@ pub(crate) fn catalogue_graph(
     }
     catalogue_visit(catalogue, name, analysis, 0, &mut modules, &mut seen)?;
     named::bind(&mut modules)?;
+    crate::compiler::link_marks(&mut modules);
     Ok(modules)
 }
 
@@ -2385,7 +2386,9 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
         }
     }
     // Last, so that generated types can be listed and lowered code binds.
-    named::bind(graph)
+    named::bind(graph)?;
+    crate::compiler::link_marks(graph);
+    Ok(())
 }
 
 /// A top-level `alias Book(...) { id: int }` whose library has a typed
@@ -3282,8 +3285,8 @@ fn lower_fence_function(
     let slots: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     Some(
         crate::view_html::lower(body, from, &slots, &[], "view", at).map(|(body, layout)| {
-            // The lowered markup replaces the fence, never a `->can` guard.
-            f.body.truncate(syntax::guard_count(f));
+            // The lowered markup replaces the fence, never a guard or add-on.
+            f.body.truncate(syntax::prefix_count(f));
             f.body.extend(body);
             f.result = Some("view.Html".into());
             layout

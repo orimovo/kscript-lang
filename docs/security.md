@@ -296,6 +296,8 @@ An inline rule (`age: int with { min: 18 }`) runs wherever the struct is checked
 
 A struct's `rule` lines compile to a term list that the check evaluates over that struct's fields: no calls, queries or loops, so hostile input only costs one pass over at most 1,024 terms. A rule cannot name a `private` field (`KS_PRIVATE`), so success or failure never describes one. It may read a `hidden` field, so as with a refined type, building the struct answers whether that value satisfies the rule: `hidden` guards against accidental disclosure, not the script's author. A failure reports the struct's path, name, code and the names of the fields the rule reads, never a value. `describe` shows a rule's source, so it omits every rule that reads a `hidden` field: its literals could say what that field may hold. Each referenced field is checked once per failure report however many rules read it, and a decoded image with a malformed rule list is refused. Regression: [`tests/cross_field.rs`](../tests/cross_field.rs).
 
+A `rule match` is the same term list with three more terms, evaluated line by line and still one pass. A test with a literal the field can never hold is refused at build time, since the `refuse` behind it would never run. It fails closed: no line applying, an unknown test result or forged terms all fail the check. A failure names fields only. `describe` omits it when a line tests a `hidden` field, but may list a hidden field as required. The build's coverage check stops at a fixed number of steps (`KS_LIMIT`), since source is untrusted. Regression: [`tests/rule_match.rs`](../tests/rule_match.rs).
+
 ## Private fields are set by their own file
 
 `balance: private set int` is read anywhere and written only by the file that declares it. `secret: private string` is neither read nor written elsewhere and is never written to JSON ([rules](language.md#private-fields)).
@@ -327,7 +329,7 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 ## Derived fields and nested structs
 
-A [derived field](language.md#derived-fields-and-nested-structs) resolves to the source's own type and rule, so it cannot be looser. A `private` or `private set` source can be derived only in the file that wrote the mark, and keeps it; the mark is then tied to the deriving struct, whose value is not accepted as the source. A nested struct composes its parent and cannot declare a parent field again, so no variant makes one optional, looser or visible. Regression: [`tests/derived_types.rs`](../tests/derived_types.rs).
+A [derived field](language.md#derived-fields-and-nested-structs) resolves to the source's own type and rule, so it cannot be looser. A `private` source can be derived only in the file that wrote the mark. A `private set` source, which every file may read, can be derived anywhere and stays `private set`: only the deriving file sets it, on its own struct, and data never does. A mark is tied to the deriving struct, whose value is not accepted as the source. The compiler checks each derived field against the strictest mark along the whole chain of sources and refuses one whose mark is missing. A default written on a derived field must pass the source's rules, and a [literal field](language.md#derived-fields-and-nested-structs) is a `oneOf` of one value, so input is never filled in or corrected. A nested struct composes its parent and cannot declare a parent field again, so no variant makes one optional, looser or visible. One file marks a private field: if any other part of a composed struct, from another file, declares it, marked or not, that is `KS_PRIVATE`. Otherwise that file could set it, read it, give it a default or clear the default its methods rely on. Regression: [`tests/derived_types.rs`](../tests/derived_types.rs).
 
 ## Function guards
 
@@ -337,7 +339,17 @@ A `[guards, handler]` list lowers to `->use`, so it cannot skip a group guard or
 
 ## Function add-ons
 
-[`->name()`](language.md#add-ons) is refused until add-ons can run, so no written behaviour is dropped in silence and no add-on changes grants or shares a result between users. `->can` must be written first. The pass that links a library's `index()` keeps a guard or add-on written on it. Before this, it removed such a guard. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs).
+[`->name()`](language.md#add-ons) is compiled into the function, so no caller skips it.
+
+| Boundary | Rule |
+| --- | --- |
+| Refusals | Every `->can` of the function runs before its first add-on. A `Forbidden` raised inside the wrapped function cannot be caught, replaced or dropped by an add-on. A function the add-on calls itself is ordinary code |
+| Grants | The add-on's body is checked against its own package's grants and the wrapped body against its own. Neither borrows. A package using an add-on needs every grant of the add-on's package (`KS_GRANT`), as for a call |
+| Function values | A wrapped function passed to a package answers for the add-on and for the body behind it |
+| Trust | An add-on can skip the function, run it twice or keep its result. Install one as you would any library. It does not see the arguments |
+| Drift | A library that adds a host operation to an add-on is lock drift, as for any function |
+
+An add-on without a body is refused where it is used, never dropped in silence. The pass that links a library's `index()` keeps a guard or add-on written on it. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs) and [`tests/package_authority.rs`](../tests/package_authority.rs).
 
 ## Exposed models
 

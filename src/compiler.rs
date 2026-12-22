@@ -10,9 +10,11 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
+mod add_ons;
 mod arguments;
 mod derived;
 pub(crate) use arguments::{method_flags, method_words};
+pub(crate) use derived::link_marks;
 mod builders;
 mod closures;
 mod contracts;
@@ -292,6 +294,9 @@ impl Compiled {
     }
 }
 
+/// The kind of a binding that only hides an outer `any`.
+const SKIPPED: &str = "#skipped";
+
 #[derive(Clone)]
 struct Binding {
     slot: usize,
@@ -376,6 +381,13 @@ struct Context<'a> {
     constructing: bool,
     /// Warnings found while compiling, such as a skipped model field.
     notes: Vec<Value>,
+    /// The outermost add-on of each function that has one, or why it cannot
+    /// run, by the function's address.
+    wrapped: HashMap<*const Function, Result<usize>>,
+    /// What each compiled add-on wraps, by its body.
+    next: HashMap<usize, add_ons::Next>,
+    /// Arguments copied for add-ons so far.
+    forwarded: usize,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -431,6 +443,7 @@ fn compose(
         }
     }
     cx.check_variant(owner, decl, &traits, at)?;
+    cx.check_marks(id, &traits, at)?;
     for &id in &traits {
         let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
         for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {
@@ -694,6 +707,9 @@ impl<'a> Context<'a> {
             closures: vec![],
             parallel: vec![],
             record_ids: HashMap::new(),
+            wrapped: HashMap::new(),
+            next: HashMap::new(),
+            forwarded: 0,
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -1402,11 +1418,12 @@ impl<'a> Context<'a> {
             }) {
                 return Err(err("KS_DUPLICATE", at, "The name is already declared"));
             }
-            for ty in add_on.params.iter().chain(&add_on.result) {
+            for ty in add_on.params.iter().flatten().chain(&add_on.result) {
                 if !add_on.vars.contains(ty) {
                     self.checked_type(module, ty, at)?;
                 }
             }
+            add_ons::check_body(stmts, add_on, at)?;
         }
         Ok(())
     }
@@ -1978,6 +1995,7 @@ fn compile_with_root(
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
     let arena = std::cell::OnceCell::new();
+    let (wrapping, declared) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
     let mut cx = Context::new(modules, 0)?;
     let mut symbols = vec![];
     let mut types = vec![Value::Null; cx.program.rules.len()];
@@ -2134,6 +2152,21 @@ fn compile_with_root(
             }
         }
     }
+    let built = cx.wrap_functions();
+    for (m, f) in wrapping.get_or_init(|| built) {
+        cx.functions.push((*m, f));
+    }
+    let built = cx.add_on_bodies();
+    for (m, f) in declared.get_or_init(|| built) {
+        cx.check_add_on(
+            *m,
+            f,
+            #[cfg(feature = "lsp")]
+            expression_types.as_deref_mut(),
+        )
+        .map_err(|e| in_module(&modules[*m], e))?;
+    }
+    cx.forget_opaque();
     // A composed method that reads a field of a composing type fails on the
     // interface alone. Find those before any call is compiled.
     for (module, fid) in trait_methods(&cx) {
@@ -2162,6 +2195,7 @@ fn compile_with_root(
         let copied = cx.stamped.values().any(|&(_, stamp)| stamp == id);
         let mut c = Compiler::blank(&mut cx, m, function);
         c.copied = copied;
+        c.next = c.cx.next.get(&id).cloned();
         #[cfg(feature = "lsp")]
         {
             // Byte offsets are local to a single document.
@@ -2275,6 +2309,8 @@ struct Compiler<'a, 'b> {
     // Record literals already held to their type: module, span and rule.
     checked: std::cell::RefCell<Vec<(usize, Span, usize)>>,
     expanding: usize,
+    /// The function an add-on's `next()` runs.
+    next: Option<add_ons::Next>,
     // Slots of each required named alternative. One of them holds a value.
     required: Vec<Vec<usize>>,
     handler: Option<Box<scoped::Handler>>,
@@ -2315,6 +2351,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             facts: Facts::new(),
             assigned: vec![],
             expanding: 0,
+            next: None,
             checked: Default::default(),
             required: vec![],
             handler: None,
@@ -2531,7 +2568,34 @@ impl Compiler<'_, '_> {
                 if matches!(&value.kind, E::Scope(_, args, _)
                     if args.first().and_then(crate::syntax::Arg::implicit_name) == Some(&f.name)))
     }
+    /// A name nothing can read, for a payload field skipped with `any`.
+    fn skip_any(&mut self) -> Result<()> {
+        let slot = self.slot()?;
+        self.scopes.last_mut().unwrap().insert(
+            "any".into(),
+            Binding {
+                slot,
+                kind: SKIPPED.into(),
+                mutable: false,
+                model: None,
+                #[cfg(feature = "debug")]
+                start_pc: self.body.ops.len(),
+            },
+        );
+        Ok(())
+    }
+    fn skipped(&self, name: &str) -> bool {
+        let found = self.scopes.iter().rev().find_map(|scope| scope.get(name));
+        found.is_some_and(|b| b.kind == SKIPPED)
+    }
     fn find(&self, name: &str) -> Result<Binding> {
+        if self.skipped(name) {
+            return Err(err(
+                "KS_NAME",
+                self.at,
+                "This arm skips a field with any. Name the field to read it",
+            ));
+        }
         self.scopes
             .iter()
             .rev()
@@ -2612,6 +2676,7 @@ impl Compiler<'_, '_> {
         if is_hidden(actual) && expected != "any" {
             return Err(hidden_error(where_));
         }
+        self.cx.check_opaque(actual, expected, where_)?;
         // A null literal keeps the clearer literal diagnostic.
         if actual != "null" && !accepts_null(expected) {
             present(actual, where_)?;
@@ -2929,6 +2994,7 @@ impl Compiler<'_, '_> {
             info.locals.extend(
                 scope
                     .into_iter()
+                    .filter(|(_, binding)| binding.kind != SKIPPED)
                     .map(|(name, binding)| (name, binding.slot, binding.start_pc..end)),
             );
             return;
@@ -3053,7 +3119,8 @@ impl Compiler<'_, '_> {
                 }
                 S::Lambda(name, f) => self.lambda(name, f, stmt.end - stmt.start)?,
                 S::Guard(policy, params) => self.policy_guard(policy, params)?,
-                S::Apply(add_on) => self.add_on(stmt, add_on)?,
+                // The rest of the body is compiled apart, for `next()`.
+                S::Apply(_) => return self.run_add_ons(),
                 // A scalar top-level constant is shared with declared functions.
                 S::Bind { mode, name, .. }
                     if mode == "const"
@@ -3719,14 +3786,14 @@ impl Compiler<'_, '_> {
             _ => None,
         }
     }
-    /// A `match` over a value that no arm can name needs a final `_`.
+    /// A `match` over a value that no arm can name needs a final `any`.
     fn missing_wildcard(&self, e: &Expr) -> Value {
         let mut error = err(
             "KS_SYNTAX",
             (e.end.saturating_sub(1), e.end),
-            "Add a `_` arm",
+            "Add an `any` arm",
         );
-        error["expected"] = json!("_");
+        error["expected"] = json!("any");
         error
     }
     /// A literal arm repeating an earlier one can never run.
@@ -3747,14 +3814,14 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     /// Arms over a closed enum: none repeats an earlier one, and either every
-    /// variant is named or a final `_` stands for the rest, including null.
+    /// variant is named or a final `any` stands for the rest, including null.
     fn match_coverage(
         &self,
         enum_id: usize,
         nullable: bool,
         members: &[(Option<String>, Span)],
         cases: &[(Expr, Expr)],
-        fallback: &Option<(usize, Box<Expr>)>,
+        fallback: &Option<(Span, Box<Expr>)>,
         e: &Expr,
     ) -> Result<()> {
         let rule = &self.cx.program.rules[enum_id];
@@ -3778,9 +3845,17 @@ impl Compiler<'_, '_> {
         match fallback {
             Some((at, _)) if missing.is_empty() && !nullable => Err(err(
                 "KS_UNREACHABLE",
-                (*at, *at + 1),
-                "Every variant is already named, so `_` never runs",
+                *at,
+                "Every variant is already named, so this arm never runs",
             )),
+            // A bare word names a variant, so `any` could mean either one.
+            Some((at, _)) if at.1 - at.0 == 3 && missing.iter().any(|name| *name == "any") => {
+                Err(err(
+                    "KS_ENUM",
+                    *at,
+                    &format!("Write {}.any for the variant named any", rule.name),
+                ))
+            }
             Some(_) => Ok(()),
             None if missing.is_empty() && !nullable => Ok(()),
             None => {
@@ -3821,12 +3896,12 @@ impl Compiler<'_, '_> {
                     })
                     .collect();
                 if nullable {
-                    arms.push("_".into());
+                    arms.push("any".into());
                 }
                 let mut error = err(
                     "KS_MATCH",
                     (e.end.saturating_sub(1), e.end),
-                    "Name every variant or add a `_` arm",
+                    "Name every variant or add an `any` arm",
                 );
                 error["missing"] = json!(missing);
                 error["arms"] = json!(arms);
@@ -4060,6 +4135,12 @@ impl Compiler<'_, '_> {
                             if name == "_" {
                                 continue;
                             }
+                            // Hide an outer `any`, which this arm would
+                            // otherwise read in place of the skipped field.
+                            if name == "any" {
+                                self.skip_any()?;
+                                continue;
+                            }
                             self.emit(Op::Load(slot));
                             let key = self.key(&field);
                             self.emit(Op::String(key));
@@ -4165,6 +4246,7 @@ impl Compiler<'_, '_> {
             E::Name(name) => {
                 let b = match self.find(name) {
                     Ok(b) => b,
+                    Err(skipped) if self.skipped(name) => return Err(skipped),
                     // A declared function's name is a function value.
                     Err(unknown) => {
                         // A script-level model is unreachable from a function.
@@ -4664,6 +4746,9 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
+        if let Some(kind) = self.next_call(target)? {
+            return Ok(kind);
+        }
         if let E::Property(v, member, false, _) = &target.kind
             && let Some((id, record)) = self.tagged_variant(v, member, span(target))?
         {

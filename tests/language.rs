@@ -817,7 +817,7 @@ echo (3..0).length
 fn diagnostics_name_the_missing_arm_and_the_condition_type() {
     let source = "let x = 1\necho match x { 1 => \"a\" }";
     let err = Script::new(source).fails("check", "KS_SYNTAX");
-    assert_eq!(err["expected"], "_");
+    assert_eq!(err["expected"], "any");
     assert_eq!(err["start"], source.rfind('}').unwrap());
     for source in ["if 1 => echo 2", "while \"x\" { break }", "echo not 3"] {
         let err = Script::new(source).fails("check", "KS_TYPE");
