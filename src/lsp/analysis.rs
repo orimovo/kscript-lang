@@ -1770,7 +1770,7 @@ pub(super) struct FenceRef<'t> {
     /// Offset of the first name.
     pub start: usize,
     pub names: Vec<&'t str>,
-    /// The reference is the value of `on=`.
+    /// The reference is the value of `on=` or `on:submit=`.
     pub handler: bool,
 }
 
@@ -1796,6 +1796,12 @@ pub(super) fn export_list_names(source: &str) -> Vec<(Span, &str)> {
         before = token;
     }
     found
+}
+
+/// Whether fence text before a `=` ends in an attribute that takes an action.
+pub(super) fn action_attribute(before: &str) -> bool {
+    let name = before.trim_end();
+    name.ends_with("on") || name.ends_with("on:submit")
 }
 
 /// The references in fence text, tolerant of an unfinished document: a brace
@@ -1830,7 +1836,7 @@ pub(super) fn fence_references(text: &str) -> Vec<FenceRef<'_>> {
                 if !names.is_empty() && bytes.get(end) == Some(&b'}') {
                     let before = text[..at].trim_end();
                     let handler = before.ends_with('=')
-                        && before[..before.len() - 1].trim_end().ends_with("on")
+                        && action_attribute(&before[..before.len() - 1])
                         && names.len() == 1;
                     found.push(FenceRef {
                         start,

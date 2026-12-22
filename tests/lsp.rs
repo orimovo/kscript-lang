@@ -2492,6 +2492,14 @@ echo plain";
         );
         // `reset` is a helper, which no page can call.
         assert_eq!(labels(&actions), ["add"], "{actions}");
+        let form = edited.replace("<button on={}>+</button>", "<form on:submit={}></form>");
+        let submit = "file:///folder/submit.kscript";
+        c.open(submit, &form);
+        let actions = c.request(
+            "textDocument/completion",
+            point(submit, 6, column(&form, 6, "on:submit={}", 11)),
+        );
+        assert_eq!(labels(&actions), ["add"], "{actions}");
         let slots = c.request(
             "textDocument/completion",
             point(main, 6, column(&edited, 6, "{}</p>", 1)),

@@ -66,8 +66,8 @@ impl<'a> Options<'a> {
     }
 }
 
-/// `BlogPost` as the hidden link table's column: `blog_post`.
-fn column(name: &str) -> String {
+/// `BlogPost` in snake case: `blog_post`, as a link column and in a table name.
+pub(super) fn column(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
     let mut text = String::new();
     for (i, c) in chars.iter().enumerate() {
@@ -164,6 +164,7 @@ impl Compiler<'_, '_> {
                     return refuse(at, "Name the link model too, as in through: PostTag");
                 }
                 let (by, to) = (column(record), column(name));
+                self.claim_link(&table(record, name), record, at)?;
                 // Other relations over the same hidden table would share its rows.
                 if by == to || !this.is_some_and(|this| self.alone(owner, this, target)) {
                     return refuse(

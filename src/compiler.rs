@@ -36,6 +36,7 @@ mod parallel;
 mod queries;
 mod relations;
 mod scoped;
+mod tables;
 mod unions;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
@@ -393,6 +394,7 @@ struct Context<'a> {
     notes: Vec<Value>,
     /// The program's link tables, read when the first relation needs them.
     links: std::cell::OnceCell<relations::Links>,
+    tables: std::cell::RefCell<tables::Tables>,
     /// The outermost add-on of each function that has one, or why it cannot
     /// run, by the function's address.
     wrapped: HashMap<*const Function, Result<usize>>,
@@ -764,6 +766,7 @@ impl<'a> Context<'a> {
             constructing: true,
             notes: vec![],
             links: Default::default(),
+            tables: Default::default(),
             deferred: vec![],
             closures: vec![],
             parallel: vec![],
@@ -4940,7 +4943,9 @@ impl Compiler<'_, '_> {
                         "Application did not delegate this host operation",
                     ));
                 }
-                if args.len() != count || args.iter().any(|a| a.label.is_some()) {
+                // A process may also take its time limit, as a duration.
+                let limited = n == "hostProcess" && args.len() == 2;
+                if args.len() != count && !limited || args.iter().any(|a| a.label.is_some()) {
                     return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
                 }
                 if n == "hostEnv" {
@@ -4962,6 +4967,10 @@ impl Compiler<'_, '_> {
                 }
                 for arg in args {
                     self.expr(&arg.value)?;
+                }
+                if n == "hostProcess" && !limited {
+                    let default = self.key("5s");
+                    self.emit(Op::Literal(default));
                 }
                 let key = self.key(n);
                 self.emit(Op::Host(key));
@@ -5346,7 +5355,11 @@ impl Compiler<'_, '_> {
                 self.default_argument(from.copied().unwrap_or(owner), p, d)?;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
-                return Err(err("KS_MISSING", self.at, &format!("Missing {}", p.name)));
+                return Err(err(
+                    "KS_MISSING",
+                    self.at,
+                    &format!("Missing {}", p.name.trim_start_matches('#')),
+                ));
             }
         }
         let key = self.layout(layout);

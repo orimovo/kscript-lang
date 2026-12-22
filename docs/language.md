@@ -973,7 +973,7 @@ Only three failures are catchable: a `throw` with text `type` and `message`, `KS
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
-| Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
+| Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
@@ -1658,6 +1658,9 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | ⚠️ Not caught | IDs are plain scalars when run. A value whose static type is lost carries no model: `a ?? b`, a ternary, `if` as a value, `list->push(id)`, `list[0]`, `any`, and a whole record passed as another record with the same fields |
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
 | Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
+| Default table | When the library's `block` takes `table: string? = null`, a model without `table:` is named in snake case and plural: `BlogPost` is `blog_posts`, `HTTPLog` is `http_logs`. `kscript/orm` needs a release that does this. See the endings below |
+| Shared table | Two models on one table are `KS_DUPLICATE`, unless both write `table:`. This covers other files, libraries, models declared inside functions and blocks, casing (`HTTPLog`, `HttpLog`) and a default equal to a written `table:`. A model the compiler names can never share a hidden link table. A written `table:` that does is left to the library, as before |
+| Written table | With such a library, `table:` is text or a constant. Anything computed, `null` included, is `KS_CONST`. A direct `orm.block(..)` call is not a model declaration and is not checked |
 | Many to many | The record named `ManyToMany`. Both models need an `Id`. The library receives `by` and `to`, the link table's columns for this model's ID and the other's: each model's name in lower case with underscores, `BlogPost` as `blog_post`. It creates the table |
 | `(through: PostTag)` | Your own link model instead. It needs one field of each model's ID type. The library receives those as `by` and `to`, and the model as `through`. When both models are the same, `by:` names the field with this model's ID: `(through: Follow, by: .follower)` |
 | Link model required | A model linked to itself, or any two relations in the program whose hidden tables would share a name: two to one model, models of one name in two files, or `Blog` with `PostTag` beside `BlogPost` with `Tag`. Also when only the other side has a link model (`KS_RELATION`) |
@@ -1669,7 +1672,15 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | Exposure | A relation to an unexposed model is [left out of a response](#exposed-models) |
 | JSON | `kscript/orm` leaves a relation out until `with` loads it. A loaded one is written under the field name: `"posts": [...]` (`[]` when empty), `"profile": {...}` or `null`. It uses `jsonAs`. ⚠️ That JSON does not check back into the model |
 
-Not built: polymorphic targets (`Post.Id | Video.Id`; [unions](#unions-of-structs) join structs only) and nested loading. Check: `cargo test --locked --all-features --test model_relations`.
+Default table endings apply to the whole name. There are no irregular plurals, so write `table:` for those (`Person` would be `persons`). Name a model in the singular.
+
+| Name ends in | Table adds | Example |
+| --- | --- | --- |
+| A consonant and `y` | `ies` for the `y` | `Category` is `categories`. `Day` is `days` |
+| `s`, `x`, `z`, `ch`, `sh` | `es` | `Status` is `statuses`, `Box` is `boxes`, `Branch` is `branches` |
+| Anything else | `s` | `Book` is `books` |
+
+Not built: polymorphic targets (`Post.Id | Video.Id`; [unions](#unions-of-structs) join structs only) and nested loading. Check: `cargo test --locked --all-features --test model_relations --test default_tables`.
 
 ### Component actions
 
@@ -1703,10 +1714,41 @@ An action has the same body as a component `fn`: it sees each field as a local a
 | `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. With a sealed `Html` it is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>`. With only `declare` it is that library's result, holding just the fields the markup names |
 | `IssueCard.dispatch(this, action, input)` | `view` of what `apply` returns |
 
+#### Forms and inputs
+
+`<form on:submit={name}>` is a real POST form for one action:
+
+````text
+component Counter {
+    label: string
+    count: int
+
+    action add(by: int) => {count: count + by}
+
+    ```html
+    <form on:submit={add}><input name="by" value="1"><button>{label}: {count}</button></form>
+    ```
+}
+
+let shown = Counter.view(state, key)
+let next: Counter = Counter.apply(state, Counter.Action.add, input) catch Validation => return page->refused(component.inputErrors(err))
+````
+
+| Rule | Detail |
+|---|---|
+| What it writes | `method="post"`, the component library's `fields(key: Key)` and a hidden input with the view library's `control(name)` attributes. `fields` must return the view library's `Html` (`KS_SIGNATURE`). The library checks this markup like a hand-written form |
+| The key | A component with `on:submit` takes it last: `view(this, key)` and `dispatch(this, action, input, key)`. Leaving it out is `KS_MISSING` |
+| Placement | First in a lower-case `<form` tag of a component's typed view, outside `select` and any other form. The form closes in the same block. It holds no other form, `template`, `method` or `on=` button (`KS_VIEW`) |
+| Where a form posts | ⚠️ A component with actions cannot hold `formaction`, `formmethod` or `<base>` in its typed view, with either kind of form (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
+| Failed inputs | The `Validation` has `errors`, a list of `{code, path, expected}`. `path` is the declared input. It is empty for an input the action does not declare, whose name is not repeated. No submitted value is included |
+| `int` inputs | `int`, a refinement of it and `int?` accept the number or its canonical text: `12`, `-3`. `012`, `+3`, `-0`, `3.0`, `3e0`, spaces, empty text and a number out of range are `KS_TYPE` at that input |
+
+Only action inputs read text as `int`. An ordinary typed binding still refuses it.
+
 | Mistake | Result |
 |---|---|
 | `on={reopen}` naming a `fn` | `KS_VIEW` at the reference. Write `action` where the method is declared |
-| `on={nope}`, or `on=` on anything but a `button` in a typed view | `KS_NAME`, `KS_VIEW` |
+| `on={nope}`, or `on=` on anything but a `button` in a typed view | `KS_NAME`, `KS_VIEW`. The same for `on:submit=` on anything but a `form` |
 | `apply` with an unknown action | `KS_ENUM`. Bind posted text with `let action: IssueCard.Action = text catch Type => …` |
 | An input that is missing, mistyped or not declared by the action | A catchable `Validation`. The action never runs |
 | A returned field that breaks its refinement or type | A catchable `Validation`, unless the action writes its own result type |
@@ -1718,7 +1760,7 @@ An action has the same body as a component `fn`: it sees each field as a local a
 
 `action` is a word only before a name and `(` inside a named block, so fields and variables may use it. A typed view asks its library for the button's attributes through `control(name: string): string`. A handler can return the view itself: `Html`, or a `declare` result when the block exports `handleHtml(self, value: string)`. A `declare` result without that hook is `KS_TYPE`, so it never falls through to `handleJson`.
 
-⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent, and form values are text, so an `int` parameter needs converting first. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused, and a component cannot be exported: export functions that take its data.
+⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused, and a component cannot be exported: export functions that take its data.
 
 Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
 
