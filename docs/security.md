@@ -503,7 +503,23 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 | Kept results | An entry cannot use an add-on's `slot`. A [kept function](#kept-results) may read in a block of its own, and what it read is then as old as the kept value |
 | Production profile | No host operation exists, so neither does this one |
 
-The provider half is built in [kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110), not merged. Until it is released, `hostServiceRead` answers `ok: false`. Redis reads follow once the host speaks its protocol ([decision](roadmap.md#decided-reads-in-parallel-blocks)). Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
+The provider half is in [kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110) (`kscript-services` 0.1.0-rc.15). An older provider answers `ok: false`. Redis reads follow once the host speaks its protocol ([decision](roadmap.md#decided-reads-in-parallel-blocks)). Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
+
+### Stopping a provider read
+
+A marked read that outlives its deadline is stopped without stopping the provider. Writes are never cancelled: past the deadline their provider is killed, as before.
+
+| Boundary | Rule |
+| --- | --- |
+| Frames | `within`, id, milliseconds left, then the marked read. `cancel`, id. Every frame gets exactly one reply, in order |
+| Reach | One pipe per worker with one request outstanding, so a cancel can only meet that worker's own read. The id makes a late cancel match nothing |
+| Acknowledgement | The host waits 500 ms past the deadline for both replies. If one is missing or malformed it kills the provider. The read fails with `KS_TIMEOUT`. The provider has the same deadline, so its own error can arrive first |
+| Replay | A stopped read is never sent again |
+| Older provider | Before the first read of a provider process the host asks for its `features`. Without `within` it gets the mark alone and is killed at the deadline |
+| ⚠️ Forged frames | `hostService` can send the same fields. They grant nothing and always get their one reply |
+| Provider | Ends the PostgreSQL query (`statement_timeout` and CancelRequest), interrupts SQLite, closes the HTTP connection ([details](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md)) |
+
+Regression: `service::tests` in [service.rs](../src/service.rs).
 
 ## Server sockets
 
