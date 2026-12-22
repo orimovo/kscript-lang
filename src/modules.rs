@@ -2892,8 +2892,10 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         let mut unknown = None;
         let mut views: Vec<(usize, String)> = vec![];
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
-            // An exported component is not supported yet: its members would
-            // lift into a module nothing can call them through.
+            // `export component Card` is a factory like an exported model. A
+            // component has no value of its own, so only what it declares is
+            // exported.
+            let mut exported = false;
             if let S::Fn(f) = &stmt.kind
                 && f.export
                 && let [
@@ -2909,12 +2911,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                     .get(alias)
                     .is_some_and(|&owner| open[owner] && typed[owner])
             {
-                unknown = unknown.or(Some((
-                    at,
-                    (stmt.start, stmt.end),
-                    "KS_MODULE_BODY",
-                    "A component cannot be exported yet. Export functions that take its state",
-                )));
+                exported = true;
+                stmt.kind = S::Expr(value.clone());
             }
             // The block names a model, so it binds nothing of its own.
             // A block with a method the library names is a classic block and
@@ -3078,9 +3076,10 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         "Reserved component member",
                     ));
                 }
-                for declared in
+                for mut declared in
                     lower_component(name, children, &methods, plan, stmt.start, stmt.end)
                 {
+                    share_component(&mut declared, name, exported, &methods);
                     lifted.push((at, declared));
                 }
                 for c in children.iter().filter(|c| c.computed) {
@@ -3707,7 +3706,7 @@ fn lower_computed(
 ) -> Option<syntax::Function> {
     let mut f = c.method.as_deref()?.clone();
     f.name = format!("{name}.@computed:{}", c.name);
-    f.export = true;
+    f.export = false;
     f.params = vec![component_param("this", name, c.start, c.end)];
     let mut body = component_locals(name, children, c.start, c.end);
     body.append(&mut f.body);
@@ -3757,6 +3756,25 @@ fn component_locals(name: &str, children: &[syntax::Child], start: usize, end: u
         }
     });
     fields.chain(computed).collect()
+}
+
+/// What another file may use of a component: its actions, `apply`, `view`,
+/// `dispatch` and `Card.Action`, when it is exported. A `fn` never leaves the
+/// file, and neither does a generated part.
+#[cfg(feature = "host")]
+fn share_component(stmt: &mut Stmt, name: &str, exported: bool, methods: &[&syntax::Child]) {
+    let own = |full: &str| full.strip_prefix(name).map(|rest| rest[1..].to_owned());
+    match &mut stmt.kind {
+        S::Type(t) => t.export = exported && own(&t.name).as_deref() == Some("Action"),
+        S::Fn(f) => {
+            f.export = exported
+                && own(&f.name).is_some_and(|member| {
+                    !member.starts_with('@')
+                        && !methods.iter().any(|m| m.name == member && !m.action)
+                });
+        }
+        _ => {}
+    }
 }
 
 /// `on={up}` where `up` is a plain `fn` says how to expose it.

@@ -846,3 +846,123 @@ fn a_computed_value_is_a_pure_read() {
     // `computed` stays an ordinary name elsewhere.
     p.output("let computed = 1\nfn show(computed: int): int => computed\necho show(computed)");
 }
+
+const LINES: &str = r#"import './component.kscript' as component
+import './view.kscript' as view
+fn allowed(): bool => false
+export component Line {
+    title: string
+    count: int
+    computed caption(): string => "{title} {count}"
+    action add(by: int) => {count: count + by}
+    action wipe()->can(allowed) => {count: 0}
+    fn reset() => {count: 0}
+    ```html
+    <form on:submit={add}><b>{caption()}</b><input bind={by}><button>Add</button></form>
+    ```
+}
+component Draft { n: int
+  action up() => {n: n + 1} }
+"#;
+
+const LINES_APP: &str = r#"echo lines.Line.apply(s, lines.Line.Action.add, {by: "2"}).count
+echo lines.Line.add(s, 3).count
+let html: string = lines.Line.view(s, {token: "t"})
+echo html->contains("<b>a &lt; b 1</b><input name=\"by\">")
+let next: string = lines.Line.dispatch(s, lines.Line.Action.add, {by: 4}, {token: "t"})
+echo next->contains("<b>a &lt; b 5</b>")
+fn post(name: string, input: map): string {
+    let action: lines.Line.Action = name catch Type => return "refused"
+    try { lines.Line.apply({title: "", count: 0}, action, input) } catch Forbidden { return "forbidden" } catch Validation { return "invalid" }
+    return "ran"
+}
+for name in ["add", "wipe", "reset", "caption", "@action:add"] { echo post(name, {}) }
+fn verb(a: lines.Line.Action): string => match a { lines.Line.Action.add => "adds", lines.Line.Action.wipe => "wipes" }
+echo verb("wipe")"#;
+
+#[test]
+fn an_exported_component_runs_in_another_file_on_both_backends() {
+    let p = forms("export");
+    p.put("lines.kscript", LINES);
+    let state = "import './lines.kscript' as lines\nlet s: lines.Line = {title: \"a < b\", count: 1}\n";
+    p.put("main.test.kscript", &format!("{state}{LINES_APP}"));
+    let expected = "3\n4\ntrue\ntrue\ninvalid\nforbidden\nrefused\nrefused\nrefused\nwipes";
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], expected);
+    let exe = format!("lines{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    let built = ["build", "main.test.kscript", "--out", &exe, mode, "--locked"];
+    p.ok(&built);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    // A listed name reads the same.
+    let listed = "import './lines.kscript' { Line }\nlet s: Line = {title: \"x\", count: 1}\necho Line.apply(s, Line.Action.add, {by: 2}).count";
+    assert_eq!(p.output(listed), "3");
+    // The file that exports it still uses it by its own name.
+    let own = "let s: Line = {title: \"x\", count: 1}\necho Line.reset(s).count";
+    assert_eq!(p.output(&format!("{LINES}{own}")), "0");
+}
+
+#[test]
+fn another_file_reaches_only_what_a_component_exports() {
+    let p = forms("export-private");
+    p.put("lines.kscript", LINES);
+    let state = "import './lines.kscript' as lines\nlet s: lines.Line = {title: \"a\", count: 1}\n";
+    for (line, code) in [
+        ("echo lines.Line.reset(s)", "KS_PRIVATE"),
+        ("echo lines.Line.caption(s)", "KS_NAME"),
+        ("echo lines.Line.view(s)", "KS_MISSING"),
+        ("echo lines.Line.Action.reset", "KS_ENUM"),
+        ("echo lines.Line.Action.caption", "KS_ENUM"),
+        ("let p: lines.Line.Patch = {count: 1}", "KS_TYPE"),
+        ("echo lines.Line()", "KS_CALL"),
+        ("echo lines.Line", "KS_NAME"),
+        ("let d: lines.Draft = {n: 1}", "KS_TYPE"),
+        ("echo lines.Draft.up({n: 1})", "KS_PRIVATE"),
+        ("echo lines.Draft.Action.up", "KS_PRIVATE"),
+        ("echo lines.Line.apply(s, \"reset\", {})", "KS_ENUM"),
+        ("let f: any = lines.Line.reset", "KS_NAME"),
+    ] {
+        p.put("main.test.kscript", &format!("{state}{line}"));
+        let (status, data) = p.run(&["run", "main.test.kscript"]);
+        assert_ne!(status, Some(0), "{line}");
+        assert_eq!(data["diagnostics"][0]["code"], code, "{line}\n{data}");
+    }
+    // What the component's own file refuses, an importer cannot skip.
+    let loud = "fn say(): string {\n    echo \"x\"\n    return \"x\"\n}\n";
+    let impure = LINES.replace("\"{title} {count}\"", "say()");
+    p.put("lines.kscript", &format!("{impure}{loud}"));
+    p.put("main.test.kscript", &format!("{state}echo s.count"));
+    let (_, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_COMPUTED", "{data}");
+}
+
+#[test]
+fn an_exported_model_field_is_an_expression_in_another_file() {
+    let p = Project::new("export-field");
+    p.put(
+        "lines.kscript",
+        "import './component.kscript' as component\nexport component Line { title: string }\n",
+    );
+    assert_eq!(
+        p.output("import './lines.kscript' as lines\nlet f: lines.Line.Field = lines.Line.Field.title\necho f"),
+        "title"
+    );
+    assert_eq!(
+        p.refused("import './lines.kscript' as lines\necho lines.Line.Field.nope"),
+        ("KS_ENUM".into(), "nope".into())
+    );
+    // A local of the same name as the import is the local.
+    assert_eq!(
+        p.output("import './lines.kscript' as lines\nfn read(all: map): string => all.Line.Field.title\necho read({Line: {Field: {title: \"own\"}}})"),
+        "own"
+    );
+}

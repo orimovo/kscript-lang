@@ -1538,9 +1538,17 @@ impl<'a> Context<'a> {
         };
         let id = match &target.kind {
             E::Name(name) => self.lookup(owner, name),
-            E::Property(alias, name, false, _) => {
-                let E::Name(alias) = &alias.kind else {
-                    return Ok(None);
+            E::Property(outer, name, false, _) => {
+                let (alias, name) = match &outer.kind {
+                    E::Name(alias) => (alias, std::borrow::Cow::Borrowed(name)),
+                    // `books.Book.Field.title`, declared by an imported block.
+                    E::Property(alias, block, false, _) => match &alias.kind {
+                        E::Name(alias) if self.modules[owner].imports.contains_key(alias) => {
+                            (alias, std::borrow::Cow::Owned(format!("{block}.{name}")))
+                        }
+                        _ => return Ok(None),
+                    },
+                    _ => return Ok(None),
                 };
                 let Some(&module) = self.modules[owner].imports.get(alias) else {
                     // `Book.Field.title` names a block-declared enum member.
@@ -3989,7 +3997,17 @@ impl Compiler<'_, '_> {
     }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
         if let E::Property(receiver, _, _, _) = &e.kind
-            && let E::Name(local) = &receiver.kind
+            && let Some(local) = match &receiver.kind {
+                E::Name(local) => Some(local),
+                E::Property(block, ..) => match &block.kind {
+                    E::Property(alias, ..) => match &alias.kind {
+                        E::Name(local) => Some(local),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            }
             && self.scopes.iter().any(|scope| scope.contains_key(local))
         {
             return Ok(None);

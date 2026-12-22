@@ -245,15 +245,6 @@ fn a_fence_only_reaches_a_component_and_is_checked_once() {
     assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(0));
 }
 
-#[test]
-fn an_exported_component_is_refused_until_it_can_be_called() {
-    let p = Project::new("export");
-    let d = p.code(
-        "import './comp.kscript' as component\nexport component Counter {\n    count: int\n    fn up() => {count: count + 1}\n}\n",
-    );
-    assert_eq!(d["code"], "KS_MODULE_BODY", "{d}");
-}
-
 // A component action is one more way of calling a guarded method.
 #[test]
 fn a_guarded_component_action_is_refused() {
