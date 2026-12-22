@@ -74,16 +74,20 @@ pub(super) fn merge(all: &mut Option<Facts>, facts: &Facts) {
 
 // The names a body assigns, at any depth. An element write cannot make its
 // binding null, and every field below a writable one is already `any`.
-fn written(body: &[Stmt]) -> HashSet<String> {
+// A bare `names->push(x)` keeps its binding present, so only the fields under
+// it are in doubt. The flag tells the two apart.
+fn written(body: &[Stmt]) -> HashSet<(String, bool)> {
     let mut names = HashSet::new();
     visit(body, &mut |item| {
-        if let Item::Stmt(Stmt {
-            kind: S::Assign { name, path, .. },
-            ..
-        }) = item
-            && path.is_empty()
-        {
-            names.insert(name.clone());
+        let Item::Stmt(stmt) = item else { return };
+        match &stmt.kind {
+            S::Assign { name, path, .. } if path.is_empty() => {
+                names.insert((name.clone(), true));
+            }
+            S::Expr(e) => {
+                names.extend(updates::may_update(e).map(|name| (name.to_owned(), false)));
+            }
+            _ => {}
         }
     });
     names
@@ -201,14 +205,14 @@ impl Compiler<'_, '_> {
             let written = lambda.writes.get_or_init(|| written(&lambda.function.body));
             names.extend(written.iter().cloned());
         }
-        let slots: HashSet<usize> = self
-            .scopes
-            .iter()
-            .flat_map(|scope| scope.iter())
-            .filter(|(name, _)| names.contains(*name))
-            .map(|(_, binding)| binding.slot)
-            .collect();
-        self.facts.retain(|(slot, _)| !slots.contains(slot));
+        let mut slots: HashSet<(usize, bool)> = HashSet::new();
+        for (name, whole) in names {
+            let same = self.scopes.iter().filter_map(|scope| scope.get(&name));
+            slots.extend(same.filter(|b| b.mutable).map(|b| (b.slot, whole)));
+        }
+        self.facts.retain(|(slot, path)| {
+            !slots.contains(&(*slot, true)) && (path.is_empty() || !slots.contains(&(*slot, false)))
+        });
     }
 
     // Whether a `??` chain names every member of a required alternative.

@@ -289,11 +289,11 @@ impl Analysis<'_> {
                 edits.push(json!({"name":s.name,"kind":kind,"range":self.range(&(s.span.start..s.span.start+before.len())),"newText":after}));
             }
         }
-        // `KS_RENAMED` and a misspelt `KS_FIELD`: apply the `fix` text.
+        // A renamed or misspelt name: apply the `fix` text.
         if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
             && matches!(
                 self.doc.issue["code"].as_str(),
-                Some("KS_RENAMED" | "KS_FIELD")
+                Some("KS_RENAMED" | "KS_FIELD" | "KS_METHOD" | "KS_CALL")
             )
             && let (Some(start), Some(end), Some(fix)) = (
                 self.doc.issue["start"].as_u64().map(|n| n as usize),

@@ -602,9 +602,53 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 
 A known [currency code](../src/syntax.rs) followed by a digit is a money literal, such as `GBP5`. A binding, function, constant, type or import alias with that spelling fails with `KS_DUPLICATE`. Other words of three capitals and a digit, such as `MAX1`, `UTF8`, `ISO8601` and `SHA1`, are ordinary names.
 
-Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Decide collection mutation separately. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
+Propose `let` for immutable bindings, `var` for reassignment and `const` for compile-time values. Infer static types where possible, require explicit nullable `T?`, narrow after checks and support `?.` and `??`. Distinguish nullable values from omitted arguments.
 
 Every build profile accepts assignment to an element or field of a `var`: `xs[i] = v`, `m['k'] = v`, `rows[i].total += 1`. A list index may equal the length, which appends. Only the final map key may be new. Values stay values: another binding holding the same collection does not change. Assigning under a `let` reports `KS_IMMUTABLE`; models and other typed values report `KS_TYPE`. A bad index, key or size is catchable. A local `fn` called in place writes the outer `var`; once it is held as a function value, its captures are immutable and the write reports `KS_IMMUTABLE`.
+
+### Methods on their own line
+
+A method gives back a new value. On its own line, a call that gives back the type it was called on also stores the result: `names->push(x)` means `names = names->push(x)`. This is one rule for lists, maps, text, numbers, your own types and library types.
+
+```kscript
+struct Page {
+    open: bool
+    fn authorize(permitted: bool): Page => Page(open: this.open and permitted)
+}
+
+var names = ["ada"]
+let before = names
+names->push("joan")
+var title = " dune "
+title->trim()
+var page = Page(open: true)
+page->authorize(false)
+echo names      // [ada, joan]
+echo before     // [ada]
+echo title      // dune
+echo page.open  // false
+```
+
+| A call on its own line | Result |
+| --- | --- |
+| Gives back the receiver's type, on a `var` | Updates it, with the checks of the written assignment: declared types, hidden values, field rules and size limits. A failed update changes nothing |
+| The same, on a `let`, parameter, loop variable, captured binding, type name or the result of a call, as in `xs->push(1)->push(2)` | `KS_IMMUTABLE` |
+| The same, on an item of a declared list, as in `rows[0]->push(1)` for `list<list<int>>` | Updates it. Each key runs once, then the receiver is read, then the arguments run. This works for built-in methods. Assign the result of your own method |
+| The same, in a `match` arm or ternary | `KS_UNUSED_RESULT`. Give the call its own line |
+| Gives a list of other items: `map`, `pluck`, `chunk`, `window`, `zip`, `split`, `flatten` | `KS_UNUSED_RESULT` |
+| On an untyped value, such as parsed JSON or a field of a map literal | `KS_UNUSED_RESULT`. Assign the result, or declare the type |
+| Calls your own method that returns a value and declares no result type | `KS_UNUSED_RESULT` |
+| Gives another type, a value that may be null, or nothing | Unchanged. The result is dropped |
+| Names a method that is both built in and declared by the type | `KS_METHOD_AMBIGUOUS` |
+| A plain function that gives back its first argument's type, as in `sorted(xs)` | `KS_UNUSED_RESULT`. A function never changes its argument. Write `xs = sorted(xs)`, or `let _ = check(xs)` to run it for its failures |
+
+Steps inside a block declaration, such as `get("/", home)->name("home")` in `routes { }`, are applied in order as before.
+
+`pop` is the exception that also gives a value: `let last = xs->pop()` stores the list without its last item and gives that item, wherever it is written. It needs a `var` list. An empty list is `KS_INDEX`, which stops the program, so check `xs.length` first. Use `xs->last()` to read without removing, and `xs->take(xs.length - 1)` for the rest of any list.
+
+An unknown method or function names itself and, where there is one, what to write instead: `KS_METHOD` for `xs->append(1)` suggests `->push`, `xs->length()` suggests `.length`, and `KS_CALL` for `int(x)` suggests `x->toInt()`. The JSON diagnostic has `method` or `function`, `suggestion`, and `fix` where an editor can apply it.
+
+`text->split(..)` returns `list<string>`, and an item of a `list<string>` is a `string`, so `parts[0]->length()` fails the check. ⚠️ A `var` that starts as a split result keeps that type: `parts = parts->map(->toInt())` needs a new binding.
 
 ### Null safety
 

@@ -10,7 +10,8 @@ A compact guide for people and coding agents. `kscript docs --quickstart` prints
 | `fn add(a: int, b: int): int => a + b` | A function. Use a block body with `return` for several statements |
 | `"Hi {name}"` / `'raw {text}'` | Double quotes interpolate. Single quotes keep braces literally |
 | `text.length` / `text->upper()` | `.` reads a property. `->` calls a method |
-| `xs = xs->push(4)` | Lists and maps are values. A method returns a new collection |
+| `xs->push(4)` / `s->trim()` | On its own line, a method that gives back the same type updates its `var`. Copies keep their value. In an expression it only returns the new value |
+| `let last = xs->pop()` | Removes the last item of a `var` list and gives it |
 | `if a and not b { }` | Use `and`, `or` and `not` |
 | `for i in 0..3 { }` / `for x in xs { }` | The range end is exclusive |
 | `type Seats with [int] { min: 1 }` | A refined type checks every value that enters it |
@@ -36,7 +37,7 @@ fn total(price: money, seats: Seats, period: Period): money {
 let buyer: email = "Joan@Example.COM"
 let seats: Seats = 3
 var names = ["ada", "joan"]
-names = names->push("lin")
+names->push("lin")
 echo "{buyer.domain} owes {total(GBP12.50, seats: seats, period: monthly)}"
 echo names->map(fn(n) => n->upper())->join(", ")
 ```
@@ -51,7 +52,7 @@ It prints `example.com owes GBP37.50` and then `ADA, JOAN, LIN`. Set `seats` to 
 | `&&`, `\|\|`, `!` | `and`, `or`, `not`. The compiler suggests the keyword |
 | `strtoupper($s)`, `strings.ToUpper(s)` | `s->upper()` |
 | `count($xs)`, `len(xs)` | `xs.length` |
-| `$xs[] = 4`, `append(xs, 4)` | `xs = xs->push(4)` |
+| `$xs[] = 4`, `append(xs, 4)` | `xs->push(4)` |
 | `if err != nil { return err }` | Let the error propagate, or `try { } catch Name as e { }` |
 | Validating input by hand | Declare a refined or native type and annotate the binding |
 | `"Hello $name"`, `fmt.Sprintf` | `"Hello {name}"` |

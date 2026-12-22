@@ -1,0 +1,603 @@
+//! Method calls whose value is dropped. `names->push(x)` on its own line is
+//! `names = names->push(x)`: a call that gives back the type it was called on
+//! updates its `var`, whoever wrote the method. Where the result has nowhere to
+//! go the build fails. `xs->pop()` shortens its `var` wherever it is written.
+use super::*;
+
+/// Built-in list methods whose items are not the receiver's items.
+const RESHAPES: [&str; 7] = ["chunk", "flatten", "map", "pluck", "split", "window", "zip"];
+
+/// What the declaration of a called function says about its result.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Back {
+    /// The first argument's type.
+    First,
+    /// The function never returns a value.
+    Nothing,
+    /// It returns a value and declares no type for it.
+    Undeclared,
+    Other,
+}
+
+impl Back {
+    pub(super) fn of(f: &Function) -> Self {
+        let (first, back) = match &f.generic {
+            Some(g) => (g.params.first(), g.result.as_ref()),
+            None => (f.params.first().map(|p| &p.ty), f.result.as_ref()),
+        };
+        match back {
+            None if gives_value(&f.body) => Self::Undeclared,
+            None => Self::Nothing,
+            Some(t) if t != "any" && first == back => Self::First,
+            Some(_) => Self::Other,
+        }
+    }
+}
+
+/// Whether running `body` can return a value.
+fn gives_value(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        S::Return(value) => value.is_some(),
+        S::If(branches, last) => {
+            branches.iter().any(|(_, body)| gives_value(body)) || gives_value(last)
+        }
+        S::While(_, body) => gives_value(body),
+        S::For(each) => gives_value(&each.body),
+        S::Try(body, catches, last) => {
+            gives_value(body) || catches.iter().any(|c| gives_value(&c.body)) || gives_value(last)
+        }
+        _ => false,
+    })
+}
+
+/// A call whose value its statement drops, while it is compiled.
+pub(super) struct Dropped {
+    /// The call is the whole statement, so an update has a place to go.
+    alone: bool,
+    /// The receiver's type, once known.
+    receiver: Option<String>,
+    /// It runs a built-in.
+    builtin: bool,
+    settled: bool,
+    /// Nothing is left on the stack.
+    stored: bool,
+}
+
+/// Dropped calls by the address of their node, which outlives the statement.
+pub(super) type Drops = HashMap<usize, Dropped>;
+
+fn node(e: &Expr) -> usize {
+    std::ptr::from_ref(e) as usize
+}
+
+/// The calls that give `e` its value, when nothing reads that value.
+fn drops(e: &Expr) -> Drops {
+    let mut found = Drops::new();
+    let mut pending = vec![(e, true)];
+    while let Some((e, alone)) = pending.pop() {
+        match &e.kind {
+            E::Method(..) | E::Call(..) => {
+                let call = Dropped {
+                    alone,
+                    receiver: None,
+                    builtin: false,
+                    settled: false,
+                    stored: false,
+                };
+                found.insert(node(e), call);
+            }
+            E::Match(_, cases, fallback) => {
+                pending.extend(cases.iter().map(|(_, value)| (value, false)));
+                pending.extend(fallback.iter().map(|(_, value)| (&**value, false)));
+            }
+            E::Catch(value, _, fallback) => {
+                pending.extend([(&**value, false), (&**fallback, false)]);
+            }
+            E::Ternary(_, yes, no) => pending.extend([(&**yes, false), (&**no, false)]),
+            E::Binary(a, op, b) => match op.as_str() {
+                "??" => pending.extend([(&**a, false), (&**b, false)]),
+                "and" | "or" | "&&" | "||" => pending.push((b, false)),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The binding a bare method call may assign. Used before types are known.
+pub(super) fn may_update(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        E::Method(target, ..) => match &target.kind {
+            E::Name(root) => Some(root),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The binding and the steps under it, outermost first, that `e` reads.
+fn target(e: &Expr) -> (&Expr, Vec<&Expr>) {
+    let (mut root, mut steps) = (e, vec![]);
+    while let E::Index(from, _) | E::Property(from, _, false, _) = &root.kind {
+        steps.push(root);
+        root = from;
+    }
+    steps.reverse();
+    (root, steps)
+}
+
+fn keys(steps: &[&Expr]) -> Vec<Expr> {
+    let key = |step: &&Expr| match &step.kind {
+        E::Index(_, key) => (**key).clone(),
+        E::Property(_, field, ..) => Expr {
+            kind: E::Str(field.clone()),
+            start: step.start,
+            end: step.end,
+        },
+        _ => unreachable!("target() keeps only steps"),
+    };
+    steps.iter().map(key).collect()
+}
+
+#[derive(PartialEq)]
+enum Gives {
+    /// The receiver's own type.
+    Same,
+    /// A list of something else.
+    Items,
+    /// The receiver is untyped, so nothing says what comes back.
+    Unknown,
+    Other,
+}
+
+/// Where the code of a call starts.
+pub(super) struct Mark {
+    ops: usize,
+    checks: usize,
+    #[cfg(any(feature = "host", feature = "parallel-exec"))]
+    joins: usize,
+    #[cfg(feature = "debug")]
+    debug: (usize, usize),
+}
+
+impl Compiler<'_, '_> {
+    /// Call before compiling the receiver of `call`.
+    pub(super) fn call_mark(&self, call: &Expr, name: &str) -> Option<Mark> {
+        if name != "pop" && !self.dropped.contains_key(&node(call)) {
+            return None;
+        }
+        Some(Mark {
+            ops: self.body.ops.len(),
+            checks: self.self_checks.len(),
+            #[cfg(any(feature = "host", feature = "parallel-exec"))]
+            joins: self.body.joins.len(),
+            #[cfg(feature = "debug")]
+            debug: self
+                .debug
+                .as_ref()
+                .map_or((0, 0), |d| (d.statements.len(), d.locals.len())),
+        })
+    }
+
+    pub(super) fn call_receiver(&mut self, call: &Expr, kind: &str) {
+        if let Some(drop) = self.dropped.get_mut(&node(call)) {
+            drop.receiver = Some(kind.to_owned());
+        }
+    }
+
+    fn rewind(&mut self, mark: &Mark) {
+        self.body.ops.truncate(mark.ops);
+        self.spans.truncate(mark.ops);
+        self.self_checks.truncate(mark.checks);
+        self.returned = (usize::MAX, Back::Other);
+        #[cfg(any(feature = "host", feature = "parallel-exec"))]
+        self.body.joins.truncate(mark.joins);
+        #[cfg(feature = "debug")]
+        if let Some(info) = &mut self.debug {
+            info.statements.truncate(mark.debug.0);
+            info.locals.truncate(mark.debug.1);
+        }
+    }
+
+    fn gives(&self, receiver: &str, result: &str, reshapes: bool) -> Gives {
+        if rule_id(receiver).is_some()
+            && receiver.trim_end_matches('?') == result
+            && !nullable(result)
+        {
+            return Gives::Same;
+        }
+        let (from, to) = (self.cx.underlying(receiver), self.cx.underlying(result));
+        let from = from.trim_end_matches('?');
+        if super::receiver(from) == "any" {
+            return Gives::Unknown;
+        }
+        // An update never makes its binding null.
+        if nullable(result) {
+            return Gives::Other;
+        }
+        if super::receiver(from) == "list" && super::receiver(&to) == "list" {
+            let item = |t: &str| t.strip_suffix("[]").unwrap_or("any").to_owned();
+            return match !reshapes && item(from) == item(&to) {
+                true => Gives::Same,
+                false => Gives::Items,
+            };
+        }
+        if rule_id(result).is_none() && from == to {
+            Gives::Same
+        } else {
+            Gives::Other
+        }
+    }
+
+    /// The `var` a call writes, or why it cannot.
+    fn written(&mut self, root: &Expr, name: &str) -> Result<Binding> {
+        let binding = match &root.kind {
+            E::Name(name) => self.find(name).ok(),
+            _ => None,
+        };
+        // The editor treats an update as a write of the binding.
+        #[cfg(feature = "lsp")]
+        if binding.is_some()
+            && let Some(types) = &mut self.expression_types
+            && types.updates.len() < 8192
+        {
+            types.updates.insert(root.start);
+        }
+        binding.filter(|b| b.mutable).ok_or_else(|| {
+            let mut error = err(
+                "KS_IMMUTABLE",
+                self.at,
+                &format!("->{name} changes the value it is called on, and this is not a var"),
+            );
+            error["method"] = json!(name);
+            error["help"] = json!(if name == "pop" {
+                "Call it on a var. To read the last item of any list, use ->last()."
+            } else {
+                "Call it on a var to update that var, or keep the result, as in let next = value->change()."
+            });
+            error
+        })
+    }
+
+    fn unused(&self, name: &str, why: &str, help: &str) -> Value {
+        let mut error = err("KS_UNUSED_RESULT", self.at, why);
+        error["method"] = json!(name);
+        error["help"] = json!(help);
+        error
+    }
+
+    /// `call` reached a built-in on a receiver of type `t`, and its arguments
+    /// are not compiled yet. Some once it is compiled in full.
+    pub(super) fn builtin_update(
+        &mut self,
+        call: &Expr,
+        t: &str,
+        owned: bool,
+        mark: &Mark,
+    ) -> Result<Option<String>> {
+        let E::Method(value, name, args, at) = &call.kind else {
+            return Ok(None);
+        };
+        let (root, steps) = target(value);
+        let binding = may_name(root).and_then(|name| self.find(name).ok());
+        // Under a declared list, the item type is known though reading is not.
+        let mut kind = t.to_owned();
+        if super::receiver(t) == "any"
+            && !steps.is_empty()
+            && let Some(b) = &binding
+            && let Some(found) = self.path_kind(b, steps.len())
+        {
+            kind = found;
+        }
+        let base = self.cx.underlying(&kind).into_owned();
+        if name == "pop" && args.is_empty() && matches!(super::receiver(&base), "list" | "any") {
+            if super::receiver(&base) == "any" {
+                return Err(err(
+                    "KS_TYPE",
+                    self.at,
+                    "->pop() needs a value known to be a list. Read it into a var declared as a list",
+                ));
+            }
+            return self.pop(root, &steps, &base, call, mark).map(Some);
+        }
+        let Some(drop) = self.dropped.get_mut(&node(call)) else {
+            return Ok(None);
+        };
+        drop.receiver = Some(kind.clone());
+        drop.builtin = true;
+        let alone = drop.alone;
+        let Some((.., result)) = crate::domain::methods()
+            .find(|(recv, n, ..)| n == name && accepts_receiver(recv, &base))
+        else {
+            return Ok(None);
+        };
+        // The type declares this name too, but here the built-in runs.
+        if owned {
+            return Err(err(
+                "KS_METHOD_AMBIGUOUS",
+                self.at,
+                &format!("{name} is both a built-in and a method of this type"),
+            ));
+        }
+        // The table names no item type, but these keep the receiver's items.
+        let result = match super::receiver(&base) == "list" && result == "list" {
+            true => &base,
+            false => result,
+        };
+        if steps.is_empty()
+            || !alone
+            || self.gives(&kind, result, RESHAPES.contains(&name.as_str())) != Gives::Same
+        {
+            return Ok(None);
+        }
+        // Compile `rows[i]->push(x)` as `rows[i] = rows[i]->push(x)`, with each
+        // key evaluated once and before the read.
+        let binding = self.written(root, name)?;
+        self.rewind(mark);
+        let first = self.live;
+        let (read, path) = self.held_keys(root, &steps)?;
+        let value = Expr {
+            kind: E::Method(Box::new(read), name.clone(), args.clone(), *at),
+            start: call.start,
+            end: call.end,
+        };
+        self.assign_path(&binding, &path, "=", &value)?;
+        self.release_keys(first);
+        if let Some(drop) = self.dropped.get_mut(&node(call)) {
+            drop.settled = true;
+            drop.stored = true;
+        }
+        Ok(Some(kind))
+    }
+
+    /// `xs->pop()`: the last item, after storing the list without it. An empty
+    /// list fails as `xs[xs.length - 1]` does, and stays as it was.
+    fn pop(
+        &mut self,
+        root: &Expr,
+        steps: &[&Expr],
+        base: &str,
+        call: &Expr,
+        mark: &Mark,
+    ) -> Result<String> {
+        let binding = self.written(root, "pop")?;
+        self.rewind(mark);
+        let first = self.live;
+        let (read, path) = self.held_keys(root, steps)?;
+        let site = |kind| Expr {
+            kind,
+            start: call.start,
+            end: call.end,
+        };
+        let length = site(E::Property(
+            Box::new(read.clone()),
+            "length".into(),
+            false,
+            call.start,
+        ));
+        let last = site(E::Binary(
+            Box::new(length),
+            "-".into(),
+            Box::new(site(E::Int(1))),
+        ));
+        let item = site(E::Index(Box::new(read.clone()), Box::new(last.clone())));
+        self.expr(&item)?;
+        let rest = Arg {
+            label: None,
+            value: last,
+            start: call.start,
+            end: call.end,
+        };
+        let rest = site(E::Method(
+            Box::new(read),
+            "take".into(),
+            vec![rest],
+            call.start,
+        ));
+        if path.is_empty() {
+            let kind = self.expr(&rest)?;
+            self.updating = Some(binding.slot);
+            let name = may_name(root).unwrap_or_default();
+            let stored = self.assign_binding(name, &binding, &kind, &rest);
+            self.updating = None;
+            stored?;
+        } else {
+            self.assign_path(&binding, &path, "=", &rest)?;
+        }
+        self.release_keys(first);
+        if let Some(drop) = self.dropped.get_mut(&node(call)) {
+            drop.settled = true;
+        }
+        Ok(self.item_kind(base.strip_suffix("[]").unwrap_or("any")))
+    }
+
+    /// The read of a path and its keys, so that using both evaluates each key
+    /// once. Ends with `release_keys`.
+    fn held_keys(&mut self, root: &Expr, steps: &[&Expr]) -> Result<(Expr, Vec<Expr>)> {
+        let fixed = |key: &Expr| matches!(key.kind, E::Str(_) | E::Int(_));
+        let mut path = keys(steps);
+        self.scopes.push(HashMap::new());
+        // Keys that only read a name cannot change one another.
+        if !path
+            .iter()
+            .all(|key| fixed(key) || matches!(key.kind, E::Name(_)))
+        {
+            for (index, key) in path.iter_mut().enumerate() {
+                if fixed(key) {
+                    continue;
+                }
+                let kind = self.operand(key, true)?;
+                let slot = self.slot()?;
+                self.emit(Op::Store(slot));
+                let name = format!("#key{index}");
+                key.kind = E::Name(name.clone());
+                self.scopes.last_mut().unwrap().insert(
+                    name,
+                    Binding {
+                        slot,
+                        kind,
+                        mutable: false,
+                        model: None,
+                        #[cfg(feature = "debug")]
+                        start_pc: self.body.ops.len(),
+                    },
+                );
+            }
+        }
+        let mut read = root.clone();
+        for (step, key) in steps.iter().zip(&path) {
+            let from = Box::new(read);
+            read = Expr {
+                kind: match &step.kind {
+                    E::Property(_, field, optional, at) => {
+                        E::Property(from, field.clone(), *optional, *at)
+                    }
+                    _ => E::Index(from, Box::new(key.clone())),
+                },
+                start: step.start,
+                end: step.end,
+            };
+        }
+        Ok((read, path))
+    }
+
+    fn release_keys(&mut self, first: usize) {
+        // Not `pop_scope`: a debugger must not list the keys.
+        self.scopes.pop();
+        self.clear_from(first);
+        self.live = first;
+    }
+
+    /// Store the value on the stack in a whole binding, checked as `value`.
+    pub(super) fn assign_binding<'e>(
+        &mut self,
+        name: &str,
+        b: &Binding,
+        actual: &str,
+        value: impl Into<Option<&'e Expr>>,
+    ) -> Result<()> {
+        self.cast(actual, &b.kind, value.into())?;
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(b) = scope.get_mut(name) {
+                b.model = None;
+                break;
+            }
+        }
+        // A method was called on it, so the binding still holds a value.
+        let present = (b.slot, String::new());
+        let held =
+            matches!(self.updating, Some(slot) if slot == b.slot) && self.facts.contains(&present);
+        self.emit(Op::Store(b.slot));
+        self.forget(b.slot);
+        self.assigned.push(b.slot);
+        // An inlined function runs where it is called, so only
+        // a direct assignment can prove the binding present.
+        if held
+            || self.expanding == 0
+                && !nullable(actual)
+                && !matches!(actual, "null" | "any" | "any?")
+                && !actual.contains('|')
+        {
+            self.learn(Facts::from([present]));
+        }
+        Ok(())
+    }
+
+    /// `e` is compiled as `kind`. If its value is dropped, store it or refuse.
+    pub(super) fn settle(&mut self, e: &Expr, kind: &str) -> Result<()> {
+        let Some(drop) = self.dropped.get(&node(e)).filter(|d| !d.settled) else {
+            return Ok(());
+        };
+        // `returned` is about the last call emitted.
+        let back = match self.returned {
+            (end, back) if end == self.body.ops.len() => back,
+            _ => Back::Other,
+        };
+        let (alone, builtin) = (drop.alone, drop.builtin);
+        let E::Method(value, name, ..) = &e.kind else {
+            if back == Back::First {
+                return Err(self.unused(
+                    "",
+                    "This function gives back its first argument's type, and the result is dropped",
+                    "Assign the result, as in value = change(value).",
+                ));
+            }
+            return Ok(());
+        };
+        let Some(receiver) = drop.receiver.clone() else {
+            return Ok(());
+        };
+        if back == Back::Nothing {
+            return Ok(());
+        }
+        if back == Back::Undeclared {
+            return Err(self.unused(
+                name,
+                &format!(
+                    "->{name} declares no result type, so this cannot tell if it updates the value"
+                ),
+                "Declare the method's result type, or assign the result.",
+            ));
+        }
+        let reshapes = builtin && RESHAPES.contains(&name.as_str());
+        match self.gives(&receiver, kind, reshapes) {
+            Gives::Other => return Ok(()),
+            // The table names no item type for a built-in that keeps items.
+            Gives::Items if reshapes || !builtin => {
+                return Err(self.unused(
+                    name,
+                    &format!("->{name} gives a list of other items, and the result is dropped"),
+                    "Assign the result to a new binding. To run code for each item, use for.",
+                ));
+            }
+            Gives::Unknown => {
+                return Err(self.unused(
+                    name,
+                    &format!("The type of this value is not known, so ->{name} cannot update it"),
+                    "Assign the result, as in value = value->change(), or declare the type of the value.",
+                ));
+            }
+            _ => {}
+        }
+        let (root, steps) = target(value);
+        let binding = self.written(root, name)?;
+        if !alone {
+            return Err(self.unused(
+                name,
+                &format!("->{name} updates a var only as a statement of its own"),
+                "Move the call to its own line, or assign the result.",
+            ));
+        }
+        if !steps.is_empty() {
+            return Err(err("KS_TYPE", self.at, REBUILD));
+        }
+        self.updating = Some(binding.slot);
+        let stored = self.assign_binding(may_name(root).unwrap_or_default(), &binding, kind, e);
+        self.updating = None;
+        stored?;
+        if let Some(drop) = self.dropped.get_mut(&node(e)) {
+            drop.settled = true;
+            drop.stored = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn expression_statement(&mut self, e: &Expr) -> Result<()> {
+        // A local function in the arguments has statements of its own.
+        let outer = std::mem::replace(&mut self.dropped, drops(e));
+        self.expr(e)?;
+        let inner = std::mem::replace(&mut self.dropped, outer);
+        if !inner.get(&node(e)).is_some_and(|d| d.stored) {
+            self.emit(Op::Pop);
+        }
+        Ok(())
+    }
+}
+
+fn may_name(root: &Expr) -> Option<&str> {
+    match &root.kind {
+        E::Name(name) => Some(name),
+        _ => None,
+    }
+}

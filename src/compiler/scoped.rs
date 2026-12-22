@@ -858,6 +858,9 @@ impl Compiler<'_, '_> {
             at: self.at,
             spans: vec![],
             wanted: None,
+            dropped: Default::default(),
+            updating: None,
+            returned: (usize::MAX, updates::Back::Other),
         };
         child.declare("self", c.state.clone(), false)?;
         let mut checked = vec![];
@@ -2970,7 +2973,7 @@ pub(super) struct Lambda {
     pub(super) function: Function,
     pub(super) bindings: HashMap<String, Binding>,
     // The names the body assigns, found once.
-    pub(super) writes: std::cell::OnceCell<HashSet<String>>,
+    pub(super) writes: std::cell::OnceCell<HashSet<(String, bool)>>,
     pub(super) size: usize,
     pub(super) declared: Option<(usize, usize)>,
 }
@@ -3071,7 +3074,10 @@ impl Compiler<'_, '_> {
             self.cast(&actual, &expected, Some(&arg.value))?;
             kinds.push(if expected == "any" { actual } else { expected });
         }
-        self.expand(&lambda, first, kinds)
+        let back = updates::Back::of(f);
+        let kind = self.expand(&lambda, first, kinds)?;
+        self.returned = (self.body.ops.len(), back);
+        Ok(kind)
     }
 
     // Apply a callback to the value on top of the stack.

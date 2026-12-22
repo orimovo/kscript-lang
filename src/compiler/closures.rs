@@ -243,6 +243,9 @@ impl Compiler<'_, '_> {
             at: self.at,
             spans: vec![],
             wanted: None,
+            dropped: Default::default(),
+            updating: None,
+            returned: (usize::MAX, updates::Back::Other),
         };
         // Arguments arrive unchecked, so the body checks each declared type.
         let mut captures = vec![];
