@@ -730,3 +730,46 @@ fn completion_offers_derived_and_parent_fields() {
         assert_eq!(serde_json::Value::from(items), expected, "{source}");
     }
 }
+
+#[test]
+fn completion_offers_nested_structs_and_views() {
+    let nested = "struct W {\n  a: int\n  struct Api { b: int }\n  struct Web { c: int }\n}\n";
+    let view = "struct U { id: int }\nstruct P { id from U }\nstruct Q { id: int }\n\
+        json UApi for U { id: \"user_id\" }\nfn f(u: U) => u->toJson(";
+    for (source, expected) in [
+        (format!("{nested}let x: W."), vec!["Api", "Web"]),
+        (format!("{nested}fn f(x: W."), vec!["Api", "Web"]),
+        (format!("{nested}let x = W."), vec!["Api()", "Web()"]),
+        (
+            format!("{nested}fn f() {{\n  return W."),
+            vec!["Api()", "Web()"],
+        ),
+        (
+            "import './models.kscript' as m\nlet x: m.WaitList.".into(),
+            vec!["Api"],
+        ),
+        (
+            "import './models.kscript' as m\nlet x = m.WaitList.".into(),
+            vec!["Api()"],
+        ),
+        (
+            "import './models.kscript' { WaitList }\nlet x: WaitList.".into(),
+            vec!["Api"],
+        ),
+        // A value has fields, not nested structs.
+        (format!("{nested}fn f(w: W) => w."), vec!["a"]),
+        (view.to_owned(), vec!["P", "UApi"]),
+        (view.replace("toJson", "parseJson"), vec!["UApi"]),
+    ] {
+        let project = Project::new(&source);
+        let found = project.invoke("complete", &[&source.len().to_string()], 0);
+        let mut items: Vec<_> = found["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap().to_owned())
+            .collect();
+        items.sort();
+        assert_eq!(items, expected, "{source}");
+    }
+}

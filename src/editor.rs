@@ -209,9 +209,9 @@ fn member_tree(source: &str, at: usize, tokens: &[&str]) -> Option<Vec<Stmt>> {
         }
     }
     let hole = match tokens {
-        [.., "let" | "var" | "const", _, ":", _, "."] | [.., "let" | "var" | "const", _, ":"] => {
-            "_ = null"
-        }
+        [.., "let" | "var" | "const", _, ":"]
+        | [.., "let" | "var" | "const", _, ":", _, "."]
+        | [.., "let" | "var" | "const", _, ":", _, ".", _, "."] => "_ = null",
         [.., "fn", "build", "(", _, ":"] => {
             let mut filled = source[..at].to_owned();
             filled.push_str("_) {} }");
@@ -377,6 +377,29 @@ fn declaration<'a>(
         S::Type(d) if d.name == ty => Some(d),
         _ => None,
     })
+}
+
+/// The `Name` of each nested struct `ty.Name`, where `ty` is written `Outer` or
+/// `alias.Outer`.
+fn nested_structs<'a>(decls: &'a [Stmt], graph: Option<&'a [Module]>, ty: &str) -> Vec<&'a str> {
+    let Some(outer) = declaration(decls, graph, 0, ty).filter(|d| d.base == "interface") else {
+        return vec![];
+    };
+    let holds = |stmts: &[Stmt]| {
+        stmts
+            .iter()
+            .any(|s| matches!(&s.kind, S::Type(d) if std::ptr::eq(d, outer)))
+    };
+    let mut files = graph.into_iter().flatten().map(|m| m.stmts.as_slice());
+    let stmts = files.find(|stmts| holds(stmts)).unwrap_or(decls);
+    let nested = stmts.iter().filter_map(|s| match &s.kind {
+        S::Type(d) if d.base == "interface" => {
+            let name = d.name.strip_prefix(outer.name.as_str())?;
+            name.strip_prefix('.').filter(|n| !n.contains('#'))
+        }
+        _ => None,
+    });
+    nested.collect()
 }
 
 // Whether the tokens end where a union names its next struct.
@@ -863,13 +886,16 @@ fn declared_names(
     #[derive(Clone, Copy)]
     enum Want<'a> {
         Mapping,
+        // Also a struct that derives fields, which `toJson` can write.
+        Written,
         Struct,
         Error,
         Policy(usize),
         Keys(&'a str, usize),
     }
     let want = match head {
-        [.., "->", "parseJson" | "toJson", "("] => Want::Mapping,
+        [.., "->", "parseJson", "("] => Want::Mapping,
+        [.., "->", "toJson", "("] => Want::Written,
         [.., "json", _, "for"] => Want::Struct,
         [.., "throw" | "catch"] => Want::Error,
         [.., "->", "can", "("] => {
@@ -914,7 +940,14 @@ fn declared_names(
     }
     let fits = |stmt: &S| -> Option<String> {
         match (want, stmt) {
-            (Want::Mapping, S::Type(d)) if d.mapping.is_some() => Some(d.name.clone()),
+            (Want::Mapping | Want::Written, S::Type(d)) if d.mapping.is_some() => {
+                Some(d.name.clone())
+            }
+            (Want::Written, S::Type(d))
+                if d.members.iter().any(|(_, ty)| ty.starts_with("from ")) =>
+            {
+                Some(d.name.clone())
+            }
             (Want::Struct, S::Type(d)) if d.base == "interface" && !d.error => Some(d.name.clone()),
             (Want::Error, S::Type(d)) if d.error => Some(d.name.clone()),
             // Every policy parameter takes the function's parameter of the
@@ -2097,10 +2130,16 @@ pub(crate) fn complete_with(
         let target = match tokens.as_slice() {
             [.., "." | "?." | "->", _, ".", _, "."] => return Ok(empty),
             [.., alias, ".", name, "."] => {
-                let Some(d) = declaration(&tree, graph.as_deref(), 0, &format!("{alias}.{name}"))
-                    .filter(|d| d.base == "enum")
-                else {
-                    return Ok(empty);
+                let ty = format!("{alias}.{name}");
+                let enumeration =
+                    declaration(&tree, graph.as_deref(), 0, &ty).filter(|d| d.base == "enum");
+                let Some(d) = enumeration else {
+                    let site = completion_site(&tree, start, Some((name, op)), graph.as_deref());
+                    let types = matches!(site, Some(Site::Annotation));
+                    for name in nested_structs(&tree, graph.as_deref(), &ty) {
+                        offer(name, if types { "" } else { parens });
+                    }
+                    return Ok(json!({"items":items,"start":start,"end":end}));
                 };
                 Some(Site::Fields(d))
             }
@@ -2294,7 +2333,12 @@ pub(crate) fn complete_with(
                             _ => {}
                         }
                     }
-                } else if !annotation
+                } else if annotation || !matches!(target, Some(Site::Kind(..))) {
+                    for name in nested_structs(&tree, graph.as_deref(), receiver) {
+                        offer(name, if annotation { "" } else { parens });
+                    }
+                }
+                if !annotation
                     && let Some(d) = declaration(&tree, graph.as_deref(), 0, receiver)
                     && d.base == "enum"
                 {
