@@ -325,7 +325,7 @@ impl Server {
             if file.owner != uri
                 && let Some(stmt) = tree
                     .iter()
-                    .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
+                    .find(|s| !matches!(s.kind, S::Type(_) | S::AddOn(_) | S::Constant { .. }))
             {
                 return Err(
                     json!({"code":"KS_MODULE_BODY","message":"Expected a type or constant declaration","start":stmt.start,"end":stmt.end}),

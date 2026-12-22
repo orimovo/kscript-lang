@@ -303,7 +303,13 @@ impl Compiler<'_, '_> {
             _ => {}
         }
         self.exposure_flag(owner, args)?;
-        let state = self.bind_call(owner, init, args, None)?;
+        let state = match self.default_table(owner, block, args)? {
+            Some(table) => {
+                let args: Vec<Arg> = args.iter().cloned().chain([table]).collect();
+                self.bind_call(owner, init, &args, None)?
+            }
+            None => self.bind_call(owner, init, args, None)?,
+        };
         if !rule_id(&state).is_some_and(|id| {
             let decl = self.cx.declarations[id];
             decl.export && decl.base == "interface" && !state.ends_with('?')

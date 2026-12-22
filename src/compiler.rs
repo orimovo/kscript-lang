@@ -13,6 +13,9 @@ type Span = (usize, usize);
 mod add_ons;
 mod arguments;
 mod derived;
+#[cfg(feature = "docs")]
+pub(crate) use add_ons::describe as describe_add_on;
+pub(crate) use add_ons::{Fits, list as list_add_ons};
 pub(crate) use arguments::{method_flags, method_words};
 pub(crate) use derived::link_marks;
 mod builders;
@@ -33,6 +36,7 @@ mod parallel;
 mod queries;
 mod relations;
 mod scoped;
+mod tables;
 mod unions;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
@@ -383,11 +387,14 @@ struct Context<'a> {
     unions: bool,
     /// The union each type holds, by rule and what was asked.
     held: std::cell::RefCell<HashMap<(usize, bool, bool), Option<usize>>>,
+    /// Whether each type asked about holds a sealed one.
+    sealed_in: std::cell::RefCell<HashMap<usize, bool>>,
     constructing: bool,
     /// Warnings found while compiling, such as a skipped model field.
     notes: Vec<Value>,
     /// The program's link tables, read when the first relation needs them.
     links: std::cell::OnceCell<relations::Links>,
+    tables: std::cell::RefCell<tables::Tables>,
     /// The outermost add-on of each function that has one, or why it cannot
     /// run, by the function's address.
     wrapped: HashMap<*const Function, Result<usize>>,
@@ -755,9 +762,11 @@ impl<'a> Context<'a> {
             pending: vec![],
             unions: false,
             held: Default::default(),
+            sealed_in: Default::default(),
             constructing: true,
             notes: vec![],
             links: Default::default(),
+            tables: Default::default(),
             deferred: vec![],
             closures: vec![],
             parallel: vec![],

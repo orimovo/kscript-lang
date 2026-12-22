@@ -115,6 +115,25 @@ fn signature(stmts: &[syntax::Stmt], stmt: &S, root: bool) -> Option<String> {
                 .collect();
             format!("fn {}({}){result}{guards}", f.name, params.join(", "))
         }
+        S::AddOn(a) if (root || a.export) && a.body.is_some() => {
+            let vars = match a.vars.is_empty() {
+                true => String::new(),
+                false => format!("<{}>", a.vars.join(", ")),
+            };
+            let inputs: Vec<_> = a
+                .inputs
+                .iter()
+                .map(|p| {
+                    let default = if p.default.is_some() { " = …" } else { "" };
+                    format!("{}: {}{default}", p.name, p.ty)
+                })
+                .collect();
+            let inputs = match inputs.is_empty() {
+                true => String::new(),
+                false => format!("({})", inputs.join(", ")),
+            };
+            format!("modifier {}{vars}{inputs} on {}", a.name, a.target())
+        }
         S::Type(t) if t.name.contains('#') => return None,
         S::Type(t) if root || t.export => {
             // Wire keys are literals and stay out of the guide.

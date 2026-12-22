@@ -854,6 +854,13 @@ fn what_a_key_cannot_cover_is_refused_at_the_arrow() {
         "fn ok(): bool => true\nfn b(): int->can(ok) => 1\nfn c(): int => b()\n\
          fn a(): string->same()->cache() { let f = fn() => c()\n return \"{f()}\" }",
         "sealed type Html with [string] {}\nfn a(): Html->cache() => \"x\"",
+        // A kept one never passes the check on the way out, so it only missed.
+        "sealed type Html with [string] {}\nstruct Page { html: Html }\n\
+         fn a(p: Page): Page->cache() => p",
+        "sealed type Html with [string] {}\nstruct Page { html: Html? }\n\
+         struct Out { pages: list<Page> }\nfn a(o: Out): Out?->cache() => o",
+        "sealed type Html with [string] {}\nenum Pick { none, some(html: Html) }\n\
+         fn a(p: Pick): list<Pick>->cache() => [p]",
     ] {
         let (code, marked) = unkept(body);
         assert_eq!(code, "KS_ADDON_SLOT", "{body}");
@@ -1028,6 +1035,7 @@ fn a_flag_that_shares_a_name_with_anything_is_refused() {
         "const loud = false\n",
         "fn loud(): bool => false\n",
         "modifier loud on fn()\n",
+        "let loud = fn() => false\n",
     ] {
         let main = format!("import './lib.kscript' {{ tell }}\n{head}{tail}");
         let (ok, text, error) = run(&main, TAKING);
@@ -1043,4 +1051,197 @@ fn a_flag_that_shares_a_name_with_anything_is_refused() {
         TAKING,
     );
     assert!(ok, "{text}");
+}
+
+/// What `complete` offers at the caret of `marked`, beside `LISTED`.
+fn offered(marked: &str) -> Vec<String> {
+    let (before, after) = marked.split_once('▏').unwrap();
+    let dir = folder(&format!("{before}{after}"), LISTED);
+    let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(["complete", "main.kscript", &before.len().to_string()])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(out.status.success(), "{marked}: {out:?}");
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let items = data["result"]["items"].as_array().unwrap();
+    items
+        .iter()
+        .map(|item| item.as_str().unwrap().to_owned())
+        .collect()
+}
+
+const LISTED: &str = r#"
+/// Runs the function again after a failure.
+/// - times: how often
+export modifier retry<T>(times: int = 3) on fn(..): T { echo times; return next() }
+export modifier shout on fn(..): string => next()->upper()
+export modifier same<T> on fn(T): T => next()
+export modifier cache<T> on fn(..): T {
+    let kept = slot.get(call.key)
+    if kept != null { return kept }
+    slot.put(call.key, next(), 5m)
+    return next()
+}
+export modifier declared<T> on fn(..): T
+modifier private<T> on fn(..): T => next()
+export modifier unlisted<T> on fn(..): T => next()
+"#;
+const USING: &str = "import './lib.kscript' { retry, shout, same, cache, declared }\n";
+
+#[test]
+fn completion_offers_only_the_add_ons_that_fit() {
+    let all = ["cache()", "retry()", "same()", "shout()"].as_slice();
+    for (code, expected) in [
+        ("fn f(s: string): string->▏ => s", all),
+        // Before the body is written, and with more of the file below.
+        ("fn f(s: string): string->▏", all),
+        ("fn f(s: string): string->▏\nlet x = 1", all),
+        (
+            "fn f(n: int): string->▏ => \"s\"",
+            &["cache()", "retry()", "shout()"],
+        ),
+        (
+            "fn f(n: int): int->▏ { return n }",
+            &["cache()", "retry()", "same()"],
+        ),
+        (
+            "fn f(n: int, m: int = 1): int->▏ => n",
+            &["cache()", "retry()"],
+        ),
+        ("fn f(n: int): int->re▏ => n", &["retry()"]),
+        ("fn f(n: int): int->re▏(2) => n", &["retry"]),
+        ("fn f(act: fn(int): int): int?->▏ => 1", &["retry()"]),
+        ("fn f(n: int): list<int>->▏ => [n]", &["cache()", "retry()"]),
+        // After a guard and after another add-on.
+        (
+            "fn ok(): bool => true\nfn f(n: int): int->can(ok)->▏ => n",
+            &["cache()", "retry()", "same()"],
+        ),
+        (
+            "fn f(n: int): int->retry(times: 2)->▏ => n",
+            &["cache()", "retry()", "same()"],
+        ),
+        // A kept value never covers these.
+        ("fn f(s: hidden string): int->▏ => 1", &["retry()"]),
+        ("fn f(n: int): hidden string->▏ => \"s\"", &["retry()"]),
+        (
+            "sealed type Html with [string] {}\nstruct Page { html: Html }\nfn f(p: Page): Page->▏ => p",
+            &["retry()", "same()"],
+        ),
+        // The file's own, private or not.
+        (
+            "modifier own<T> on fn(): T => next()\nfn f(): int->▏ => 1",
+            &["cache()", "own()", "retry()"],
+        ),
+        // Nothing else takes an add-on, and a guard comes first.
+        (
+            "fn ok(): bool => true\nfn f(n: int): int->▏->can(ok) => n",
+            &[],
+        ),
+        ("struct P { x: int\n fn f(this): int->▏ => 1 }", &[]),
+        ("let f = fn(n: int): int->▏ => n", &[]),
+        ("fn g() {\n fn f(n: int): int->▏ => n\n}", &[]),
+    ] {
+        let mut items = offered(&format!("{USING}{code}"));
+        items.sort();
+        assert_eq!(items, expected, "{code}");
+    }
+    // A result type can stand here too.
+    let items = offered(&format!(
+        "{USING}struct Point {{ x: int }}\nfn f()->▏ {{ }}"
+    ));
+    assert!(items.contains(&"retry()".into()) && items.contains(&"Point".into()));
+    // An ordinary call keeps its own list.
+    let items = offered(&format!("{USING}fn f(s: string): string => s->▏"));
+    assert!(items.contains(&"upper()".into()) && !items.contains(&"retry()".into()));
+    // A file without imports has its own.
+    let own = "modifier own<T> on fn(..): T => next()\nmodifier other on fn(..): int => next()\n";
+    assert_eq!(offered(&format!("{own}fn f(): string->▏")), ["own()"]);
+    let mut items = offered("import './lib.kscript' { ▏");
+    items.sort();
+    assert_eq!(items, ["cache", "retry", "same", "shout", "unlisted"]);
+}
+
+fn described(main: &str) -> Value {
+    let (ok, text, _) = run_command("describe", main, LISTED);
+    assert!(ok, "{text}");
+    serde_json::from_str::<Value>(&text).unwrap()["result"].take()
+}
+
+#[test]
+fn describe_lists_add_ons_and_what_each_function_takes() {
+    let data = described(&format!(
+        "{USING}struct Point {{ x: int }}\nfn f(s: string): string => s\nfn g(n: int)->retry() {{ }}\n"
+    ));
+    let names = |items: &Value| -> Vec<String> {
+        let mut names: Vec<_> = items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| item["name"].as_str().or(item.as_str()).unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    // One without a body can be used nowhere.
+    assert_eq!(
+        names(&data["addOns"]),
+        ["cache", "private", "retry", "same", "shout", "unlisted"]
+    );
+    let find = |list: &str, name: &str| {
+        let items = data[list].as_array().unwrap();
+        items.iter().find(|i| i["name"] == name).unwrap().clone()
+    };
+    let retry = find("addOns", "retry");
+    assert_eq!(retry["on"], "fn(..): T");
+    assert_eq!(retry["exported"], true);
+    assert_eq!(retry["parameters"][0]["type"], "int");
+    assert_eq!(retry["parameters"][0]["default"], true);
+    assert_eq!(
+        names(&find("functions", "f")["fits"]),
+        ["cache", "retry", "same", "shout"]
+    );
+    assert_eq!(names(&find("functions", "g")["fits"]), ["cache", "retry"]);
+    // Nobody wrote the constructor.
+    assert!(find("functions", "Point")["fits"].is_null());
+}
+
+/// The list and the `->` agree for every pair here.
+#[test]
+fn what_is_listed_is_what_compiles() {
+    let types = "struct P { x: int }\nenum Kind { a, b }\nsealed type Html with [string] {}\n\
+                 struct Page { html: Html }\nmodifier point on fn(P): P => next()\n\
+                 modifier pair<A, B> on fn(A, A): B => next()\nmodifier list on fn(list<P>): P? => next()\n";
+    let headers = [
+        "f(): int",
+        "f(n: int): int",
+        "f(n: int?): int?",
+        "f(p: P): P",
+        "f(p: P, q: P): Kind",
+        "f(p: P, q: int): Kind",
+        "f(s: string, (a: int | b: int)): string",
+        "f(p: list<P>): P?",
+        "f(p: list<P>): list<P>",
+        "f(p: Page): Page",
+        "f(h: hidden string): int",
+        "f<T>(items: list<T>): T?",
+        "f(act: fn(int): int): int",
+    ];
+    for header in headers {
+        let main =
+            format!("{USING}{types}fn {header} {{ throw {{type: \"E\", message: \"m\"}} }}\n");
+        let data = described(&main);
+        let items = data["functions"].as_array().unwrap();
+        let fits = &items.iter().find(|i| i["name"] == "f").unwrap()["fits"];
+        for name in [
+            "retry", "shout", "same", "cache", "declared", "point", "pair", "list",
+        ] {
+            let used = main.replace(" { throw", &format!("->{name}() {{ throw"));
+            let (ok, text, _) = run(&used, LISTED);
+            let listed = fits.as_array().is_some_and(|f| f.iter().any(|n| n == name));
+            assert_eq!(ok, listed, "{header} {name}: {text}");
+        }
+    }
 }
