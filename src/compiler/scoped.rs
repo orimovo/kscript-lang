@@ -1801,6 +1801,7 @@ impl Compiler<'_, '_> {
         check: &Expr,
         rest: &[Arg],
     ) -> Result<()> {
+        self.cx.guard_hooks.insert(hook);
         let test = self.fixed_hook(c, "matches", 1)?;
         // F22: a library without `context` hands a guard only its own
         // parameters, which the compiler supplies by kind.
@@ -1905,7 +1906,8 @@ impl Compiler<'_, '_> {
     /// `->can(policy)`: call the declared policy with the guarded function's
     /// parameters of the same names, and raise `Forbidden` unless it answers
     /// `true`. Nothing the caller passes can choose the policy.
-    /// Every `->can` compiles to this, wherever it is written.
+    /// Every `->can` on a function compiles to this. One on a route goes
+    /// through `lazy_guard`.
     pub(super) fn policy_guard(&mut self, policy: &Expr, params: &[String]) -> Result<()> {
         let at = span(policy);
         self.at = at;

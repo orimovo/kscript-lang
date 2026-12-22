@@ -215,3 +215,18 @@ Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP reg
 | A projected value adds the 48 level nesting limit | Open, fails closed |
 
 Not reviewed: hidden record types, private fields across files, tagged enums in standalone builds.
+
+### STEP18-CD · Add-on arguments, `call.key` and `slot`, security review · Closed, limits documented
+
+22 December · Compiler maintainers. An independent reviewer executed probes on the VM and native builds against `src/compiler/add_ons.rs` and `src/slots.rs`. No crossing of packages, users or tenants, no gained grant and no recoverable hidden value was found.
+
+| Finding | State |
+| --- | --- |
+| A `->can` on a route inside a kept function was skipped by a kept value | Fixed, refused, `->use` too: `a_kept_function_cannot_hold_a_guarded_route` |
+| `->say(shared)` meant `true` beside `let shared = false` | Fixed, refused: `a_flag_that_shares_a_name_with_anything_is_refused` |
+| Results typed as a list of a declared type were stored and never found | Fixed: `a_kept_list_of_a_declared_type_is_answered_from_the_slot` |
+| A sealed value returned as `any` is kept, and comes back as `any` | Documented in [security](docs/security.md#kept-results) |
+| Hashing 3 MB of arguments takes about 8 ms, outside the step budget | Documented. The request deadline still holds |
+| A short argument can be guessed from `call.key` | Documented |
+
+Not covered: dev reload, exported calls and the test runner as executed checks, concurrent load on one slot, Linux and Windows.

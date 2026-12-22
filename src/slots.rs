@@ -69,6 +69,7 @@ fn store() -> MutexGuard<'static, Store> {
 }
 
 /// Forget everything, before another program runs in this process.
+#[allow(dead_code)] // The production build runs one.
 pub fn clear() {
     *store() = Store::new();
 }

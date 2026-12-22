@@ -390,6 +390,8 @@ struct Context<'a> {
     forwarded: usize,
     /// Each use of an add-on that reads `call.key` or `slot`.
     keyed: Vec<add_ons::Keyed>,
+    /// Library hooks that receive a guard's decision, as `->can` on a route.
+    guard_hooks: HashSet<usize>,
     /// A digest of every source, made once one is needed.
     identity: Option<String>,
 }
@@ -681,6 +683,40 @@ pub(crate) fn declaration<'a>(
 }
 
 impl<'a> Context<'a> {
+    /// The rule that checks a list item by item, made once.
+    fn list_rule(&mut self, item: usize) -> usize {
+        let element = format!("#{item}");
+        let rules = &mut self.program.rules;
+        match rules
+            .iter()
+            .position(|r| r.base == "list" && r.fields.get("#item") == Some(&element))
+        {
+            Some(id) => id,
+            None => {
+                rules.push(Rule {
+                    base: "list",
+                    min: None,
+                    max: None,
+                    one_of: false,
+                    fold: 0,
+                    pattern: None,
+                    numbers: vec![],
+                    text: vec![],
+                    variants: vec![],
+                    checks: vec![],
+                    fields: BTreeMap::from([("#item".into(), element)]),
+                    optional: Default::default(),
+                    name: match self.declarations[item].name.as_str() {
+                        "" => format!("{}[]", rules[item].name),
+                        name => format!("{name}[]"),
+                    },
+                    hidden: false,
+                });
+                rules.len() - 1
+            }
+        }
+    }
+
     fn new(modules: &'a [Module], first: usize) -> Result<Self> {
         let mut cx = Self {
             modules,
@@ -715,6 +751,7 @@ impl<'a> Context<'a> {
             next: HashMap::new(),
             forwarded: 0,
             keyed: vec![],
+            guard_hooks: HashSet::new(),
             identity: None,
         };
         // Assign stable IDs before binding fields, defaults or signatures.
@@ -2771,36 +2808,7 @@ impl Compiler<'_, '_> {
             if !matches!(base, "any" | "null" | "list") && !listed && !base.contains('|') {
                 return Err(err("KS_TYPE", where_, "Incompatible list type"));
             }
-            let element = format!("#{item}");
-            let rules = &mut self.cx.program.rules;
-            let id = match rules
-                .iter()
-                .position(|r| r.base == "list" && r.fields.get("#item") == Some(&element))
-            {
-                Some(id) => id,
-                None => {
-                    rules.push(Rule {
-                        base: "list",
-                        min: None,
-                        max: None,
-                        one_of: false,
-                        fold: 0,
-                        pattern: None,
-                        numbers: vec![],
-                        text: vec![],
-                        variants: vec![],
-                        checks: vec![],
-                        fields: BTreeMap::from([("#item".into(), element)]),
-                        optional: Default::default(),
-                        name: match self.cx.declarations[item].name.as_str() {
-                            "" => format!("{}[]", rules[item].name),
-                            name => format!("{name}[]"),
-                        },
-                        hidden: false,
-                    });
-                    rules.len() - 1
-                }
-            };
+            let id = self.cx.list_rule(item);
             let pc = self.emit(Op::Refine(id, expected.ends_with('?'), false));
             self.spans[pc] = where_;
             return Ok(());

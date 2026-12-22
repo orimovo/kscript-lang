@@ -964,3 +964,83 @@ fn a_slot_keeps_a_value_for_a_day_at_most() {
         }
     }
 }
+
+// A route's guard is compiled by another path than one on a function.
+#[test]
+fn a_kept_function_cannot_hold_a_guarded_route() {
+    let lib = format!(
+        r#"{KEEPING}
+export interface State {{ path: string, url: string, denied: bool }}
+export fn block(url: string): State => {{path: "", url: url, denied: false}}
+export fn get(self: State, path: string): State => {{path: path, url: self.url, denied: self.denied}}
+export fn matches(self: State): bool => self.path == self.url and not self.denied
+export fn context(self: State): string => self.path
+fn decide(self: State, allowed: bool): State => {{path: self.path, url: self.url, denied: self.denied or (matches(self) and not allowed)}}
+export fn guardCan(self: State, allowed: bool): State => decide(self, allowed)
+export fn guardUse(self: State, allowed: bool): State => decide(self, allowed)
+export fn handle(self: State, value: string): string => value
+export fn finish(self: State): string => self.denied ? "denied" : "miss"
+"#
+    );
+    let main = |keep: &str, guard: &str, handler: &str| {
+        format!(
+            "import './lib.kscript' as routes {{ cache }}\n\
+             fn ok(ctx: string): bool => false\nfn load(): string->cache() => \"secret\"\n\
+             fn show(ctx: string): string => {handler}\n\
+             fn page(url: string): string{keep} {{\n return routes(url) {{ get(\"/a\", show){guard} }}\n}}\n\
+             echo page(\"/a\")\n"
+        )
+    };
+    for guard in ["->can(ok)", "->use(ok)"] {
+        let (ok, text, error) = run(&main("->cache()", guard, "\"x\""), &lib);
+        assert!(!ok, "{guard}: {text}");
+        assert_eq!(error["code"], "KS_ADDON_SLOT", "{guard}: {text}");
+        // The guarded route may call a kept function: the guard is outside it.
+        let (ok, text, _) = run_command("run", &main("", guard, "load()"), &lib);
+        assert!(ok && text.contains("denied"), "{guard}: {text}");
+    }
+    let (ok, text, _) = run(&main("->cache()", "", "\"x\""), &lib);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_kept_list_of_a_declared_type_is_answered_from_the_slot() {
+    keeps(
+        r#"struct P { x: int }
+struct Box<T> { v: T }
+fn a(n: int): list<P>->cache() { echo "a"; return [P(x: n)] }
+fn b(n: int): list<P>?->cache() { echo "b"; return [P(x: n)] }
+fn c(n: int): list<Box<int>>->cache() { echo "c"; return [{v: n}] }
+echo a(1)[0].x + a(1)[0].x
+b(1)
+echo b(1)
+echo c(1)[0].v + c(1)[0].v"#,
+        &["a", "2", "b", "[{x: 1}]", "c", "2"],
+    );
+}
+
+#[test]
+fn a_flag_that_shares_a_name_with_anything_is_refused() {
+    let tail = "fn a(): int->tell(5m, loud) => 1\n";
+    for head in [
+        "let loud = false\n",
+        "var loud = false\n",
+        "const loud = false\n",
+        "fn loud(): bool => false\n",
+        "modifier loud on fn()\n",
+    ] {
+        let main = format!("import './lib.kscript' {{ tell }}\n{head}{tail}");
+        let (ok, text, error) = run(&main, TAKING);
+        assert!(!ok, "{head}");
+        assert_eq!(error["code"], "KS_ADDON_ARGUMENT", "{head}: {text}");
+    }
+    let main = format!("import './lib.kscript' as loud {{ tell }}\n{tail}");
+    let (ok, text, error) = run(&main, TAKING);
+    assert!(!ok);
+    assert_eq!(error["code"], "KS_ADDON_ARGUMENT", "{text}");
+    let (ok, text, _) = run(
+        &format!("import './lib.kscript' {{ tell }}\n{tail}"),
+        TAKING,
+    );
+    assert!(ok, "{text}");
+}

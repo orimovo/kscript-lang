@@ -57,6 +57,8 @@ fn is_name(e: &Expr, wanted: &str) -> bool {
     matches!(&e.kind, E::Name(name) if name == wanted)
 }
 
+const SKIPS: &str = "The function runs a ->can further in, which a kept value would skip. Write the ->can on this function";
+
 fn slot_error(at: Span, message: &str) -> Value {
     err("KS_ADDON_SLOT", at, message)
 }
@@ -403,13 +405,16 @@ impl<'a> Context<'a> {
                 Some((i, name, on))
             });
             let (i, value) = if let Some((i, name, on)) = flag {
-                // A constant or parameter of that name could be meant.
-                let word = Expr {
-                    kind: E::Name(name.clone()),
-                    ..arg.value.clone()
-                };
-                if self.named_constant(module, &word).is_some()
-                    || f.params.iter().any(|p| p.name == *name)
+                // Anything else of that name could be meant.
+                let from = &self.modules[module];
+                if f.params.iter().any(|p| p.name == *name)
+                    || from.imports.contains_key(name)
+                    || from.stmts.iter().any(|s| match &s.kind {
+                        S::Fn(f) => f.name == *name,
+                        S::AddOn(a) => a.name == *name,
+                        S::Constant { name: n, .. } | S::Bind { name: n, .. } => n == name,
+                        _ => false,
+                    })
                 {
                     return Err(input_error(range, "Another name hides this flag. Label it"));
                 }
@@ -644,6 +649,9 @@ impl<'a> Context<'a> {
         let mut reason: Vec<Option<&str>> = vec![None; bodies.len()];
         let mut pending = vec![];
         for (id, body) in bodies.iter().enumerate() {
+            if self.guard_hooks.contains(&id) {
+                reason[id] = Some(SKIPS);
+            }
             for &op in &body.ops {
                 match op {
                     // A function value is made in a body that is followed, or
@@ -653,9 +661,7 @@ impl<'a> Context<'a> {
                     | Op::Attach(_, to, _)
                     | Op::Invoke(to, _, _) => callers[to].push(id),
                     Op::String(k) if &*self.program.strings[k] == scoped::REFUSED => {
-                        reason[id] = Some(
-                            "The function calls one with its own ->can, which a kept value would skip. Write the ->can on this function",
-                        );
+                        reason[id] = Some(SKIPS);
                     }
                     #[cfg(feature = "host")]
                     Op::Host(k)
@@ -902,7 +908,12 @@ impl Compiler<'_, '_> {
             self.emit(Op::Store(kept));
             let guard = self.emit(Op::Guard(0));
             self.emit(Op::Load(kept));
-            let ty = self.key(&found);
+            // A list of a declared type is checked through a rule of its own.
+            let checked = match item_rule(&found) {
+                Some(item) => format!("#{}?", self.cx.list_rule(item)),
+                None => found.clone(),
+            };
+            let ty = self.key(&checked);
             self.emit(Op::Boundary(ty));
             self.emit(Op::Unguard);
             let done = self.emit(Op::Jump(0));
