@@ -264,7 +264,7 @@ impl Program {
         output: &mut String,
         frames: &mut Vec<Frame>,
         mut stack: Vec<Val>,
-        #[cfg(feature = "parallel-exec")] state: &mut parallel::State<'_>,
+        #[cfg(feature = "parallel-exec")] state: &mut parallel::State,
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;

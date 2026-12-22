@@ -7,8 +7,8 @@ use super::{Body, Frame, Join, Op, Program};
 use crate::gc::Shared;
 use crate::values::Val;
 use std::rc::Rc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 
 /// Threads in one join, the caller included.
 const WORKERS: usize = 4;
@@ -30,24 +30,52 @@ thread_local! {
     static JOINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// What every thread of one execution shares: once an attempt is discarded,
+/// none is made again, and sites not worth a thread stay known.
+#[derive(Default)]
+struct Tree {
+    off: AtomicBool,
+    small: Mutex<Vec<(usize, usize)>>,
+    /// Attempts thrown away, for the tests.
+    discarded: AtomicUsize,
+}
+
+/// A join's stop signal. A nested join's also stops when its parent's does.
+struct Cancel {
+    flag: AtomicBool,
+    parent: Option<Arc<Cancel>>,
+}
+
+impl Cancel {
+    fn set(&self) -> bool {
+        self.flag.load(Relaxed) || self.parent.as_ref().is_some_and(|parent| parent.set())
+    }
+}
+
 /// What one execution knows about joining.
 #[derive(Default)]
-pub(crate) struct State<'a> {
-    /// Set after a failed attempt, so nothing is attempted twice.
-    pub off: bool,
-    /// Blocks not worth another attempt: too small, or their values do not fit.
-    small: Vec<(usize, usize)>,
+pub(crate) struct State {
+    tree: Arc<Tree>,
     /// A child's step budget and the steps left at its end.
     pub budget: Option<usize>,
     pub left: usize,
-    cancel: Option<&'a AtomicBool>,
+    cancel: Option<Arc<Cancel>>,
     /// Captured values already live when a child starts.
     pub live: usize,
+    /// A child runs in a temporary body that copies this one: its id and the
+    /// real body's.
+    temp: Option<(usize, usize)>,
 }
 
-impl State<'_> {
+impl State {
+    /// Sites are named by the real body, never by a child's temporary copy.
+    fn site(&self, body: usize, index: usize) -> (usize, usize) {
+        let home = self.temp.filter(|&(temp, _)| temp == body);
+        (home.map_or(body, |(_, home)| home), index)
+    }
+
     pub fn cancelled(&self) -> bool {
-        self.cancel.is_some_and(|flag| flag.load(Relaxed))
+        self.cancel.as_ref().is_some_and(|cancel| cancel.set())
     }
 }
 
@@ -218,7 +246,7 @@ impl Program {
         entry: usize,
         at: &At,
         snapshot: &[(usize, Packed)],
-        state: &mut State<'_>,
+        state: &mut State,
     ) -> Option<Val> {
         let mut locals = vec![Val::Null; at.base + self.bodies[frame.body].slots];
         for (slot, value) in snapshot {
@@ -283,10 +311,12 @@ pub(crate) fn join(
     index: usize,
     at: At,
     locals: &[Val],
-    state: &mut State<'_>,
+    state: &mut State,
 ) -> Option<(Vec<Val>, usize)> {
-    let site = (at.body, index);
-    if state.off || state.small.contains(&site) || crate::gc::measuring() {
+    let site = state.site(at.body, index);
+    let tree = state.tree.clone();
+    let small = |site| tree.small.lock().is_ok_and(|small| small.contains(&site));
+    if tree.off.load(Relaxed) || small(site) || crate::gc::measuring() || state.cancelled() {
         return None;
     }
     let body = &program.bodies[at.body];
@@ -300,7 +330,7 @@ pub(crate) fn join(
     let mut snapshot = Vec::new();
     for slot in inputs(program, body, join) {
         let Some(value) = room.pack(locals.get(at.base + slot)?, 0) else {
-            state.small.push(site);
+            tree.small.lock().ok()?.push(site);
             return None;
         };
         snapshot.push((slot, value));
@@ -311,7 +341,10 @@ pub(crate) fn join(
     let deadline = crate::system::deadline();
     let next = AtomicUsize::new(0);
     let spent = AtomicUsize::new(0);
-    let cancel = AtomicBool::new(false);
+    let cancel = Arc::new(Cancel {
+        flag: AtomicBool::new(false),
+        parent: state.cancel.clone(),
+    });
     let results: Vec<Mutex<Option<(Packed, usize)>>> =
         (0..count).map(|_| Mutex::new(None)).collect();
     let work = || {
@@ -321,7 +354,7 @@ pub(crate) fn join(
             rules: rules.clone(),
             strings: strings.iter().map(|s| (*s).into()).collect(),
         };
-        while !cancel.load(Relaxed) {
+        while !cancel.set() {
             let entry = next.fetch_add(1, Relaxed);
             // Once the entries done so far have used the budget, the rest
             // cannot succeed. This bounds the work thrown away.
@@ -343,8 +376,10 @@ pub(crate) fn join(
                     });
                     let mut child = State {
                         live: at.live,
+                        temp: Some((bodies.len(), site.0)),
                         budget: Some(at.remaining),
-                        cancel: Some(&cancel),
+                        cancel: Some(cancel.clone()),
+                        tree: tree.clone(),
                         ..State::default()
                     };
                     let value = local.entry(
@@ -364,7 +399,7 @@ pub(crate) fn join(
                 })
                 .flatten();
             let Some(value) = value else {
-                cancel.store(true, Relaxed);
+                cancel.flag.store(true, Relaxed);
                 break;
             };
             *results[entry].lock().ok()? = Some(value);
@@ -402,11 +437,14 @@ pub(crate) fn join(
         values.push(unpack(&value));
     }
     if !joined || values.len() != count || total > at.remaining {
-        state.off = true;
+        tree.off.store(true, Relaxed);
+        tree.discarded.fetch_add(1, Relaxed);
         return None;
     }
-    if total < MIN_STEPS {
-        state.small.push(site);
+    if total < MIN_STEPS
+        && let Ok(mut small) = tree.small.lock()
+    {
+        small.push(site);
     }
     #[cfg(test)]
     JOINED.set(JOINED.get() + 1);
@@ -508,6 +546,71 @@ mod tests {
             assert_eq!(end.unwrap_err().0, code, "{block}");
             assert_eq!(joined, 0, "{block}");
         }
+    }
+
+    // Runs an armed program and returns what its joins discarded.
+    fn discards(source: &str) -> usize {
+        let mut program = program(source);
+        program.arm();
+        let mut state = State::default();
+        let mut frame = Frame::default();
+        let locals = vec![Val::Null; program.bodies[0].slots];
+        let mut output = String::new();
+        let end = program.execute_with(
+            &mut frame,
+            locals,
+            &mut output,
+            &mut Vec::new(),
+            Vec::new(),
+            &mut state,
+            #[cfg(feature = "debug")]
+            None,
+        );
+        assert!(end.is_ok(), "{end:?}");
+        state.tree.discarded.load(Relaxed)
+    }
+
+    // An inner block whose values cannot cross discards its attempt once for
+    // the whole execution, not once in every entry of every outer join.
+    #[test]
+    fn a_discarded_attempt_stops_every_thread_of_the_execution() {
+        let source = format!(
+            "{WORK}fn mk(n: int): ip {{ work(n)\n return \"10.0.0.1\" }}\n\
+             fn inner(n: int): int {{ let r = parallel {{ a: mk(n), b: work(n) }}\n return r.b }}\n\
+             var total = 0\nfor i in 0..8 {{\n let o = parallel {{ a: inner(30000), b: inner(30000) }}\n total += o.a + o.b\n}}\n"
+        );
+        let discarded = discards(&source);
+        // Zero when no helper thread was free, as on a two-core machine.
+        assert!(discarded <= 3, "{discarded}");
+    }
+
+    #[test]
+    fn a_child_names_its_sites_by_the_real_body() {
+        let child = State {
+            temp: Some((9, 2)),
+            ..State::default()
+        };
+        assert_eq!(child.site(9, 1), (2, 1));
+        assert_eq!(child.site(3, 1), (3, 1));
+        assert_eq!(State::default().site(9, 1), (9, 1));
+    }
+
+    #[test]
+    fn a_nested_join_stops_with_its_parent() {
+        let parent = Arc::new(Cancel {
+            flag: AtomicBool::new(false),
+            parent: None,
+        });
+        let child = State {
+            cancel: Some(Arc::new(Cancel {
+                flag: AtomicBool::new(false),
+                parent: Some(parent.clone()),
+            })),
+            ..State::default()
+        };
+        assert!(!child.cancelled());
+        parent.flag.store(true, Relaxed);
+        assert!(child.cancelled());
     }
 
     #[test]
