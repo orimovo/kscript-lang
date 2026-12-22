@@ -355,6 +355,9 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
         return crate::codec::shown(&receiver, args);
     }
     // Compiler-owned helpers for loops and callbacks. Source cannot spell them.
+    if name.starts_with("#slot") {
+        return crate::slots::call(&receiver, name, args);
+    }
     if name.starts_with('#') {
         return receiver.internal(name, args);
     }

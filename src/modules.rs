@@ -76,6 +76,14 @@ fn test_spelling(path: &Path) -> bool {
 }
 
 impl Module {
+    /// A digest of everything this module was read from. The manifest holds
+    /// the digests of its contract files.
+    pub(crate) fn fingerprint(&self) -> String {
+        let manifest = self.manifest.as_ref().map(|m| m.to_string());
+        let source = digest(&self.source);
+        digest(&format!("{source} {}", manifest.unwrap_or_default()))
+    }
+
     /// The application's own file, not a package's.
     pub(crate) fn is_local(&self) -> bool {
         self.local

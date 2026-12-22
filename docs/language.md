@@ -994,8 +994,8 @@ Take the person from a provider or another trusted source. A path segment is the
 A library wraps behaviour around functions. The add-on has an ordinary body and `next()` runs the function it wraps. A function takes it with `->name()` after its guards.
 
 ```kscript fragment
-export modifier retry<T> on fn(..): T {
-    for i in 0..2 {
+export modifier retry<T>(times: int = 2) on fn(..): T {
+    for i in 0..times {
         try { return next() } catch { echo "Trying again" }
     }
     return next()
@@ -1004,15 +1004,16 @@ export modifier retry<T> on fn(..): T {
 
 ```kscript fragment
 import "./retry.kscript" { retry }
-fn rates(day: string): string->retry() => load(day)
+fn rates(day: string): string->retry(5) => load(day)
 ```
 
 | Rule | Detail |
 | --- | --- |
-| Declaration | `modifier name<T> on fn(A, B): R` at top level, with `export` or an `export { }` list, then `{ .. }` or `=> value`. `modifier` stays an ordinary name elsewhere |
+| Declaration | `modifier name<T>(a: int = 1) on fn(A, B): R` at top level, the argument list optional, with `export` or an `export { }` list, then `{ .. }` or `=> value`. `modifier` stays an ordinary name elsewhere |
 | Target | `on fn(..)` fits any parameters, optional and named choices included. Otherwise the same number of required positional parameters, each of the same type. A type variable is bound by its first use |
 | Result | A body must return the declared result, and must declare one (`KS_SIGNATURE`). With `: T` only what `next()` gave fits, so a fallback value, `any` or a generic record of `T` is `KS_TYPE`. A function without a result type gives `T` as `any` |
 | `next()` | Runs the wrapped function with the caller's original arguments, any number of times. It takes no arguments and is not a value. It is called in the add-on's own body, not in a function, block or `parallel` (`KS_ADDON_NEXT`). A file with an add-on body cannot declare or import `next` (`KS_DUPLICATE`) |
+| Arguments | `int`, `float`, `bool`, `string` or `duration`, with or without a default. At the `->` each is a literal or a file constant, by position, by name or as a `flag`. A computed value, a parameter, `null`, a hidden constant, a wrong type, or a flag that shares its name with anything in the file is `KS_ADDON_ARGUMENT`, checked while compiling. Inside the body they are read-only |
 | Order | As written, the left one is outermost. `->can` comes first, and a guard after an add-on is `KS_SYNTAX`. Guards run once per call, and a refusal touches no add-on |
 | Failures | An add-on can catch an ordinary failure of `next()`. `Forbidden` passes every `catch`, naming it is `KS_ADDON_NEXT`, and a `finally` still runs but cannot replace it or leave early. Fatal failures pass as everywhere |
 | Name | Declared in the same file or listed by name in the import. Otherwise `KS_CALL`, or `KS_PRIVATE` for a private one |
@@ -1020,9 +1021,34 @@ fn rates(day: string): string->retry() => load(day)
 | No body | The add-on only declares. Using it is `KS_ADDON_PENDING` |
 | Cost | Each use compiles its own copy, called directly. A call uses one frame for the function, one per add-on and one for the body, out of 256. At most 2,048 made functions 1 MiB of copied source and 1,048,576 forwarded arguments a program (`KS_LIMIT`) |
 
+### Keep a result
+
+`call.key` is a digest of the wrapped function and every argument of this call. `slot` keeps a result under it, in the process's memory.
+
+```kscript fragment
+export modifier cache<T>(age: duration = 5m) on fn(..): T {
+    let kept = slot.get(call.key)
+    if kept != null { return kept }
+    let value = next()
+    slot.put(call.key, value, age)
+    return value
+}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Spelling | `call.key`, `slot.get(call.key)` and `slot.put(call.key, value, age)`, in the add-on's own body. Another key, method or use is `KS_ADDON_SLOT`. A body that uses `call` or `slot` cannot declare that name, nor can its file (`KS_DUPLICATE`) |
+| Key | Covers the program's sources, the function and each argument with its type, so `1`, `"1"` and `1.0` differ. A default and the same value written out are one key. At most 4 MiB of arguments (`KS_VALUE_LIMIT`) |
+| Slot | One for each use of an add-on. Two functions, packages or uses never share. Requests and workers of one process do. A restart, a dev reload or a new test starts empty |
+| Kept | For 1 ms to 1 day (`KS_ADDON_SLOT` otherwise). `null` and results over 1 MiB are not kept. A slot holds 1,024 values and 4 MiB and drops its soonest to end. The process holds 64 MiB and then keeps nothing new |
+| Read | `T?`. A value past its age, damaged or no longer of the declared type is `null` |
+| Refused | At the `->` (`KS_ADDON_SLOT`): a hidden or function parameter, a hidden, sealed or function result, and a function that itself, or through what it calls, reads or answers the current request, or runs a `->can` or `->use` further in, on a function or a route. As it runs: a hidden value (`KS_HIDDEN`) or function (`KS_TYPE`) inside an argument or result |
+
+The function's own guards run on every call, kept or not. Pass whatever decides the answer, such as the person or the tenant, as an argument ([security](security.md#kept-results)).
+
 An add-on's body is checked where it is declared, used or not. It keeps its library's grants and the wrapped body keeps its own ([security](security.md#function-add-ons)).
 
-Not built: arguments (`->retry(5)` is `KS_SYNTAX`), `call.key`, `slot`, add-ons on methods, `->alias.name()`, and editor or `describe` listings ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --test add_ons`.
+Not built: clearing a kept value, keys of your own, add-ons on methods, `->alias.name()`, and editor or `describe` listings ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test add_ons --test add_on_slots`.
 
 ## Typed route literals
 

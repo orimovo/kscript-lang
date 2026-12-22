@@ -165,9 +165,28 @@ impl Walk<'_> {
             }
             S::AddOn(a) => {
                 self.declare(&a.name, start, end);
+                for p in &mut a.inputs {
+                    self.declare(&p.name, p.start, p.end);
+                    if let Some(e) = &mut p.default {
+                        self.expr(e);
+                    }
+                }
                 if let Some(body) = &mut a.body {
                     // `next()` is the wrapped function, never an import.
+                    // Nor are these two, where the body names them.
                     self.declare("next", start, end);
+                    let mut used = vec![];
+                    crate::naming::visit(body, &mut |item| {
+                        if let crate::naming::Item::Expr(e) = item
+                            && let E::Name(name) = &e.kind
+                            && matches!(name.as_str(), "call" | "slot")
+                        {
+                            used.push(name.clone());
+                        }
+                    });
+                    for name in used {
+                        self.declare(&name, start, end);
+                    }
                     self.block(body);
                 }
             }
@@ -204,8 +223,12 @@ impl Walk<'_> {
                 }
                 self.block(&mut each.body);
             }
-            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) | S::Apply(e) => {
-                self.expr(e)
+            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) => self.expr(e),
+            S::Apply(e, args) => {
+                self.expr(e);
+                for arg in args {
+                    self.expr(&mut arg.value);
+                }
             }
             S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
         }
