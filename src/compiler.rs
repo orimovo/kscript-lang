@@ -5443,7 +5443,7 @@ impl Compiler<'_, '_> {
         declared: &str,
         result: &str,
     ) -> Result<()> {
-        if model.is_some() && declared.trim_end_matches('?') == "Self" {
+        if model.is_some() && matches!(declared.trim_end_matches('?'), "Self" | "Self[]") {
             let checked = self.own_type(declared);
             self.cast(&checked, result, None)?;
             self.self_checks.push(self.body.ops.len() - 1);

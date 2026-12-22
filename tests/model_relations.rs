@@ -456,6 +456,8 @@ export fn block(name: string, exposed: bool = false): Model => {table: name}
 export fn field(self: Model, name: string, type: FieldType): Model => self
 export fn back(self: Model, values: Self): Self => values
 export fn maybe(self: Model, values: Self): Self? => values
+export fn rows(self: Model): list<Self> => [{id: 6}]
+export fn bad(self: Model): list<Self> => [{posts: {items: [], loaded: true}}]
 export fn row(self: Model): Self => {id: 1, posts: {items: [], loaded: true}}
 export fn short(self: Model): Self => {posts: {items: [], loaded: true}}
 export fn wrong(self: Model): Self => {id: 1, posts: 3}
@@ -477,12 +479,14 @@ task Author {
 }
 ";
     let valid = format!(
-        "{models}echo Author->back(id: 1)\necho Author->maybe(id: 2)?.id\necho Author->perform(id: 5)\necho Author->row().posts.loaded"
+        "{models}echo Author->back(id: 1)\necho Author->maybe(id: 2)?.id\necho Author->perform(id: 5)\necho Author->row().posts.loaded\necho Author->rows()"
     );
-    let expected = "{id: 1}\n2\ntrue\ntrue";
+    let expected = "{id: 1}\n2\ntrue\ntrue\n[{id: 6}]";
     assert_eq!(p.output(&valid), expected);
     let failing = [
         "Author->short()",
+        "Author->bad()",
+        "Author->rows()[0].posts",
         "Author->wrong()",
         "Author->empty()",
         "Author->back(id: 1).posts",

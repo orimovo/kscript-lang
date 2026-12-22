@@ -1,0 +1,3 @@
+# Link tables and typed rows
+
+Unreleased, every profile; compiler change, security-relevant, for plan step 19. ⚠️ A model whose `table:` is the hidden table of a many to many relation is now `KS_DUPLICATE`. It could read and write the pairs before ([rules](../docs/language.md#model-ids-and-relations)). ⚠️ A library result declared `list<Self>` is now a list of the model, so each row is checked and undeclared keys are dropped ([rules](../docs/language.md#query-fields)). `kscript/orm` had no such result, so released programs are unchanged by the second. Gap: a table only known when run is still not compared with the released `kscript/orm`, which takes `table` as a plain string. Check: `cargo test --locked --all-features --test default_tables --test queries`.
