@@ -204,7 +204,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 
 ### Trimming the CLI without slowing it
 
-22 December, base `2ff98c1`. Rows are local musl builds with `rust-lld`; the CI total is in the table above.
+22 December, base `2ff98c1`. Rows are local musl builds with `rust-lld`; the CI total is in the table above. [Raw data](../evidence/2026-12-22/cli-trim.json).
 
 | Change | Bytes | Why it was there | Evidence |
 | --- | ---: | --- | --- |
