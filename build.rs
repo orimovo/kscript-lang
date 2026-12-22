@@ -99,9 +99,10 @@ fn error_table(out: &std::path::Path) {
 // information in the prebuilt standard library makes LLVM emit them for every
 // function anyway, about 190 KB of the CLI. The panic message, its location
 // and the exit status do not use them. `INSERT` keeps the default layout. GNU
-// ld takes it only through `-T`.
-const DISCARD: &str = "SECTIONS { /DISCARD/ : { *(.eh_frame .eh_frame.*) \
-    *(.gcc_except_table .gcc_except_table.*) } } INSERT AFTER .text;\n";
+// ld takes it only through `-T`, and the C startup objects refer to their own tables.
+const DISCARD: &str = "SECTIONS { /DISCARD/ : { \
+    *(EXCLUDE_FILE(*crtbegin*.o *crtend*.o) .eh_frame) \
+    *(.eh_frame.* .gcc_except_table .gcc_except_table.*) } } INSERT AFTER .text;\n";
 
 fn discard_unwind_tables(out: &std::path::Path) {
     let is = |name: &str, value: &str| env::var(name).is_ok_and(|v| v == value);
