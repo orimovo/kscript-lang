@@ -2,7 +2,9 @@
 //! Entries are pure, so running them on other threads is speculation: any
 //! failure, limit or value that cannot be copied discards the attempt and the
 //! interpreter runs the entries one after another. Failures, their positions
-//! and the step budget are therefore those of the sequential order.
+//! and the step budget are therefore those of the sequential order. An entry
+//! that can read through the host is never joined: a discarded attempt would
+//! read twice, and a child thread holds no grant.
 use super::{Body, Frame, Join, Op, Program};
 use crate::gc::Shared;
 use crate::values::Val;
@@ -90,8 +92,18 @@ impl Program {
         if self.bodies.iter().any(writes) {
             return;
         }
+        #[cfg(feature = "host")]
+        let hosts = self.hosts();
         for body in &mut self.bodies {
             for (index, join) in body.joins.iter().enumerate() {
+                #[cfg(feature = "host")]
+                if join
+                    .entries
+                    .iter()
+                    .any(|&(start, end)| uses_host(&body.ops[start..end], &hosts))
+                {
+                    continue;
+                }
                 let Some(&(first, _)) = join.entries.first() else {
                     continue;
                 };
@@ -109,6 +121,37 @@ impl Program {
                     body.ops[first - 1] = Op::Fork(index);
                 }
             }
+        }
+    }
+}
+
+#[cfg(feature = "host")]
+fn uses_host(ops: &[Op], hosts: &[bool]) -> bool {
+    ops.iter().any(|op| match *op {
+        // The compiler refuses a target it cannot follow, so none is here.
+        Op::Host(_) | Op::Apply(_) | Op::Invoke(..) => true,
+        Op::Call(next, _) | Op::Closure(next, _, _) | Op::Attach(_, next, _) => {
+            hosts.get(next).copied().unwrap_or(true)
+        }
+        _ => false,
+    })
+}
+
+#[cfg(feature = "host")]
+impl Program {
+    // The bodies that hold a host operation or can reach one.
+    fn hosts(&self) -> Vec<bool> {
+        let mut hosts = vec![false; self.bodies.len()];
+        loop {
+            let next: Vec<bool> = self
+                .bodies
+                .iter()
+                .map(|body| uses_host(&body.ops, &hosts))
+                .collect();
+            if next == hosts {
+                return hosts;
+            }
+            hosts = next;
         }
     }
 }
@@ -638,6 +681,38 @@ mod tests {
                 .flat_map(|b| &b.ops)
                 .all(|op| !matches!(op, Op::Fork(_)))
         );
+    }
+
+    // Neither an entry that reads nor a block around one is joined. A block
+    // that only computes still is.
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_block_that_can_reach_the_host_is_not_armed() {
+        let forks = |p: &Program| {
+            let ops = p.bodies.iter().flat_map(|b| &b.ops);
+            ops.filter(|op| matches!(op, Op::Fork(_))).count()
+        };
+        let source = format!(
+            "{WORK}fn load(n: int): int => work(n)\n\
+             fn inner(n: int): int {{ let r = parallel {{ a: load(n), b: work(n) }}\n return r.b }}\n\
+             let q = parallel {{ a: work(1), b: work(2) }}\n\
+             let r = parallel {{ a: inner(1), b: work(2) }}\necho r.a + q.a"
+        );
+        let mut plain = program(&source);
+        plain.arm();
+        assert_eq!(forks(&plain), 3);
+        // An application file cannot name a host operation, so put one, never
+        // run, at the end of the body that only `load` stands for.
+        let mut reads = program(&source);
+        let calls = |ops: &[Op]| ops.iter().filter(|op| matches!(op, Op::Call(..))).count();
+        let load = reads
+            .bodies
+            .iter()
+            .position(|b| b.joins.is_empty() && calls(&b.ops) == 1 && b.ops.len() < 6)
+            .unwrap();
+        reads.bodies[load].ops.push(Op::Host(0));
+        reads.arm();
+        assert_eq!(forks(&reads), 1);
     }
 
     #[test]

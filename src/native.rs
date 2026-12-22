@@ -219,14 +219,15 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn exchange(_: std::net::SocketAddr,_:&str,_:&str,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod connect {{\n{connect}\n}}").unwrap();
-        let service = if uses("hostService") {
+        let provider = uses("hostService") || uses("hostServiceRead");
+        let service = if provider {
             include_str!("service.rs")
         } else {
             r#"#[derive(Default)] pub struct Service;
-                impl Service {pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}}"#
+                impl Service {pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:bool,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}}"#
         };
         writeln!(source, "mod service {{\n{service}\n}}").unwrap();
-        let process = if uses("hostProcess") || uses("hostService") {
+        let process = if uses("hostProcess") || provider {
             include_str!("process.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::path::PathBuf,&'static str> {Err("KS_GRANT")}

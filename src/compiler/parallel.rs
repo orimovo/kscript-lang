@@ -10,7 +10,12 @@ const MUTABLE: &str = "A parallel entry cannot use a var binding. Copy it into a
 const ESCAPES: &str = "A parallel entry cannot return from the enclosing function";
 const OUTPUT: &str = "A parallel entry cannot write output";
 #[cfg(feature = "host")]
-const HOST: &str = "A parallel entry cannot use a host operation";
+const HOST: &str = "A parallel entry can only read through the host";
+/// The host operations an entry may use: a file, a length and a provider
+/// operation the host itself knows is a read. Anything not listed is refused,
+/// so a new operation stays out until it is added here.
+#[cfg(feature = "host")]
+const READS: [&str; 3] = ["hostRead", "hostByteLength", "hostServiceRead"];
 const DYNAMIC: &str = "A parallel entry cannot call a function value or a contract method";
 /// A result's type name is for diagnostics. A nested result is abbreviated
 /// and the whole name capped, or each level of nesting would double it.
@@ -167,6 +172,8 @@ impl Context<'_> {
                 for &op in ops {
                     let message = match op {
                         Op::Echo => OUTPUT,
+                        #[cfg(feature = "host")]
+                        Op::Host(k) if READS.contains(&&*self.program.strings[k]) => continue,
                         #[cfg(feature = "host")]
                         Op::Host(_) => HOST,
                         Op::Apply(_) | Op::Invoke(..) => DYNAMIC,

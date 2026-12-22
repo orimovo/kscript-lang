@@ -4819,7 +4819,7 @@ impl Compiler<'_, '_> {
                     "hostClock" => (0, "int"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
-                    "hostProcess" | "hostService" => (1, "map"),
+                    "hostProcess" | "hostService" | "hostServiceRead" => (1, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostSend" => (1, "bool"),
                     "hostSocket" => (1, "map"),

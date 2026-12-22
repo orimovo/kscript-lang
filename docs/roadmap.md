@@ -64,3 +64,22 @@ Treat migrations as explicit application projects. Inventory current behaviour a
 | Package isolation and trusted core | Independent review, cross-platform denial tests and measured overhead |
 | Application scope | Parity ledger for existing sites, scripts, desktop apps, tooling and package authors |
 | Competitive claims | Reproducible application, security and model evaluation reports with known limitations |
+
+## Decided: reads in parallel blocks
+
+Agreed by the user, 22 December.
+
+| Decision | Detail |
+| --- | --- |
+| What an entry may do | Every read: files, SQL, HTTP `GET` and `HEAD`, redis. Never a write |
+| Where | Concurrently in every build, standalone included. 1.0 waits for the cancellation this needs |
+| ⚠️ Exception for redis | The redis protocol may move from `kscript/redis` into the host. This departs from "keep provider logic in KScript libraries" in [AGENTS.md](../AGENTS.md) |
+
+**Why the exception.** The host sees a redis call as bytes for `hostExchange`, so `GET` and `SET` look the same. Letting the library say which one it sends would trust the caller. Only redis reads are covered: other providers stay in libraries.
+
+| Slice | State |
+| --- | --- |
+| 1 · Listed reads, still in order ([rules](security.md#reads-in-parallel-blocks)) | Built, unreleased |
+| 2 · Providers run a marked read read-only (kscript-libraries) | Not built |
+| 3 · Redis reads in the host | Not built |
+| 4 · Concurrent executor with cancellation, every build | Not built |

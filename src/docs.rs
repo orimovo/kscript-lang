@@ -205,7 +205,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostRead" => "read",
                         "hostWrite" => "write",
                         "hostExchange" => "connect",
-                        "hostService" => "service",
+                        "hostService" | "hostServiceRead" => "service",
                         "hostProcess" => "exec",
                         "hostClock" => "clock",
                         "hostEnv" => "env",

@@ -711,7 +711,8 @@ echo "{summary.heading} ({summary.estimate})"
 | Order | Entries are evaluated as written. The first failure stops the block and no record is returned |
 | Result | Each field keeps its own type. An unknown field is `KS_FIELD` |
 | Names | At least one entry, each name once (`KS_DUPLICATE`). An entry cannot read a sibling |
-| Independence | An entry that reads or assigns a `var`, writes output, uses a host operation, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
+| Independence | An entry that reads or assigns a `var`, writes output, uses a host operation other than a listed read, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
+| Reads | An entry may call a library that reads a file (`hostRead`), measures text (`hostByteLength`) or asks the service provider for a read (`hostServiceRead`: a SQL `SELECT`, or HTTP `GET` or `HEAD`). The grants are those needed outside a block ([limits](security.md#reads-in-parallel-blocks)) |
 | Limits | All entries spend the same request budget |
 
 The check is conservative: what it cannot prove, it refuses. A callback written in place, such as `items->map(fn(x) => x + 1)`, is allowed. `parallel` is contextual: it stays an ordinary name elsewhere, and an import named `parallel` keeps its library block.

@@ -225,6 +225,7 @@ fn host_operations_are_independent() {
         ("exec", "hostProcess(['x'])"),
         ("connect", "hostExchange('hello','')"),
         ("service", "hostService(['x'])"),
+        ("service", "hostServiceRead(['sql.query'])"),
         ("listen", "hostReceive('x')"),
         ("listen", "hostReceiveBytes(10)"),
         ("listen", "hostSend('x')"),
