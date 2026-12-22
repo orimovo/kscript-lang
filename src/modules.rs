@@ -212,13 +212,17 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                     &digest(source),
                 );
         }
-        let (entry, types) = match name {
+        let (entries, types): (&[&str], _) = match name {
             "kscript/service" => (
-                "53f51991cbfd33f810dc3cf212dfe71553fc7328e5321d5da221a32aebfdc9d0",
+                &[
+                    "53f51991cbfd33f810dc3cf212dfe71553fc7328e5321d5da221a32aebfdc9d0",
+                    // 0.1.0-rc.3 adds `read` over `hostServiceRead`.
+                    "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e",
+                ],
                 "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c",
             ),
             "kscript/http" => (
-                "804729d6e5d9cdc47ea4f326abb93b132c616a9e0f8ffe12320467ac8fc160a9",
+                &["804729d6e5d9cdc47ea4f326abb93b132c616a9e0f8ffe12320467ac8fc160a9"],
                 "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf",
             ),
             _ => return false,
@@ -226,7 +230,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         return parts
             .as_object()
             .is_some_and(|o| o.len() == 1 && parts["types.kscript"] == types)
-            && digest(source) == entry;
+            && entries.contains(&digest(source).as_str());
     }
     let expected = match name {
         "kscript/io" => "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7",
@@ -378,6 +382,22 @@ fn http_pair(status: &str, source: &str) -> bool {
             source == "d89d7c80d6b5a628353fd13f9c01ef50df4ee1a5b68f33164e33fd806ddedef7"
         }
         _ => false,
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn an_altered_service_adapter_is_not_reviewed() {
+    // The pinned types do not carry trust to other code that reads or calls.
+    let types = json!({
+        "types.kscript": "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"
+    });
+    for source in [
+        "export fn read(fields: list<string>): Reply => hostServiceRead(fields)\n",
+        "export fn read(fields: list<string>): Reply => hostService(fields)\n",
+    ] {
+        assert!(!reviewed("kscript/service", source, Some(&types)));
+        assert!(!reviewed("kscript/service", source, None));
     }
 }
 
