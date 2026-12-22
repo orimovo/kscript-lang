@@ -313,8 +313,8 @@ impl Compiler<'_, '_> {
         Ok(Some(format!("{kind}[]")))
     }
 
-    /// The struct a match arm names, unless a binding has that name.
-    fn named_struct(&self, pattern: &Expr) -> Option<usize> {
+    /// The struct a match arm or argument names, unless a binding has that name.
+    pub(super) fn named_struct(&self, pattern: &Expr) -> Option<usize> {
         let name = dotted(pattern)?;
         let root = name.split('.').next().unwrap_or(&name);
         if self.scopes.iter().any(|scope| scope.contains_key(root)) {

@@ -2684,6 +2684,72 @@ echo plain";
     }
 
     #[test]
+    fn a_nested_struct_navigates_and_renames() {
+        let source = "struct Wait {\n    email: string\n    struct Api { source: string }\n}\nstruct Other {\n    id: int\n    struct Api { note: string }\n}\nlet e: Wait.Api = Wait.Api(email: \"a\", source: \"b\")\nfn f(x: Wait.Api): Wait.Api => x\nstruct View { source from Wait.Api\n    from_ from Wait.Api.source\n    mail from Wait.email }\necho f(e)->toJson(View, {from_: \"c\"})\nlet o: Other.Api = Other.Api(id: 1, note: \"n\")\n";
+        let Some(mut p) = Project::open("nested", source, &[]) else {
+            return;
+        };
+        let declared = word(source, "Api {", 0, 3);
+        for nth in 0..source.matches("Wait.Api").count() {
+            let found = p.ask("textDocument/definition", "Wait.Api", nth, 6);
+            assert_eq!(found["range"], declared, "{nth}: {found}");
+            let found = p.ask("textDocument/definition", "Wait.Api", nth, 1);
+            assert_eq!(
+                found["range"],
+                word(source, "Wait {", 0, 4),
+                "{nth}: {found}"
+            );
+        }
+        let found = p.ask("textDocument/definition", "Wait.email", 0, 6);
+        assert_eq!(found["range"], word(source, "email: string", 0, 5));
+        let found = p.ask("textDocument/typeDefinition", "e: Wait", 0, 0);
+        assert_eq!(found["range"], declared);
+        let found = p.ask("textDocument/prepareRename", "Wait.Api", 0, 6);
+        assert_eq!(found["placeholder"], "Api");
+
+        // The other struct's `Api` is another type.
+        let renamed =
+            source
+                .replace("Wait.Api", "Wait.Web")
+                .replacen("struct Api", "struct Web", 1);
+        for (needle, nth, skip) in [("Wait.Api", 0, 6), ("Wait.Api", 1, 6), ("Api {", 0, 0)] {
+            assert_eq!(
+                p.renamed(needle, nth, skip, "Web").as_deref(),
+                Some(renamed.as_str()),
+                "{needle} {nth}"
+            );
+        }
+        p.finish();
+    }
+
+    #[test]
+    fn an_imported_nested_struct_navigates_and_renames() {
+        let models =
+            "export struct Wait {\n    email: string\n    struct Api { source: string }\n}\n";
+        for (import, name) in [("as m", "m.Wait.Api"), ("{ Wait }", "Wait.Api")] {
+            let source = format!(
+                "import './models.kscript' {import}\nlet e: {name} = {name}(email: \"a\", source: \"b\")\nstruct View {{ source from {name} }}\necho e->toJson(View)\n"
+            );
+            let Some(mut p) =
+                Project::open("nested-import", &source, &[("models.kscript", models)])
+            else {
+                return;
+            };
+            let last = name.len() - 2;
+            for nth in 0..3 {
+                let found = p.ask("textDocument/definition", name, nth, last);
+                assert_eq!(found["range"], word(models, "Api", 0, 3), "{name} {nth}");
+                assert_eq!(found["uri"], p.uri("models.kscript"));
+                let found = p.ask("textDocument/definition", name, nth, last - 3);
+                assert_eq!(found["range"], word(models, "Wait", 0, 4), "{name} {nth}");
+            }
+            let expected = source.replace(".Api", ".Web");
+            assert_eq!(p.renamed(name, 0, last, "Web"), Some(expected), "{name}");
+            p.finish();
+        }
+    }
+
+    #[test]
     fn completion_lists_the_add_ons_that_fit() {
         let library = "export modifier again<T> on fn(..): T => next()\nexport modifier loud on fn(..): string => next()\n";
         let source = "import './lib.kscript' { again, loud }\nfn f(n: int): int->again() => n\nfn g(): string->loud() => \"g\"\n";

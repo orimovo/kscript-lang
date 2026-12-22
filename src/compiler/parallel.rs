@@ -11,11 +11,16 @@ const ESCAPES: &str = "A parallel entry cannot return from the enclosing functio
 const OUTPUT: &str = "A parallel entry cannot write output";
 #[cfg(feature = "host")]
 const HOST: &str = "A parallel entry can only read through the host";
-/// The host operations an entry may use: a file, a length and a provider
-/// operation the host itself knows is a read. Anything not listed is refused,
+/// The host operations an entry may use: a file, a length, and a provider
+/// operation or Redis command the host itself knows is a read. Anything not listed is refused,
 /// so a new operation stays out until it is added here.
 #[cfg(feature = "host")]
-const READS: [&str; 3] = ["hostRead", "hostByteLength", "hostServiceRead"];
+const READS: [&str; 4] = [
+    "hostRead",
+    "hostByteLength",
+    "hostServiceRead",
+    "hostRedisRead",
+];
 const SLOT: &str = "A parallel entry cannot use an add-on's slot";
 const DYNAMIC: &str = "A parallel entry cannot call a function value or a contract method";
 /// A result's type name is for diagnostics. A nested result is abbreviated

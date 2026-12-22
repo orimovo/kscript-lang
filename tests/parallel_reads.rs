@@ -90,15 +90,20 @@ fn failure(output: &Output) -> String {
 // admit: the delegation is not accepted and the name is unknown.
 #[cfg(not(feature = "host"))]
 #[test]
-fn the_production_build_has_no_provider_read() {
-    let library = "export fn row(): any => hostServiceRead([\"sql.query\"])\n";
-    let main = "let r = parallel { a: lib.row() }\n";
-    let project = Project::new("omitted", &["service"], library, main);
-    assert_eq!(project.lock_code(), "KS_MANIFEST");
-    fs::remove_file(project.0.join("kscript.json")).unwrap();
-    project.write("alone.kscript", "echo hostServiceRead([\"sql.query\"])\n");
-    let output = project.cli(&["check", "alone.kscript"]);
-    assert_eq!(failure(&output), "KS_CALL");
+fn the_production_build_has_no_provider_or_redis_read() {
+    for (label, grant, call) in [
+        ("omitted", "service", "hostServiceRead([\"sql.query\"])"),
+        ("no-redis", "connect", "hostRedisRead([\"PING\"])"),
+    ] {
+        let library = format!("export fn row(): any => {call}\n");
+        let main = "let r = parallel { a: lib.row() }\n";
+        let project = Project::new(label, &[grant], &library, main);
+        assert_eq!(project.lock_code(), "KS_MANIFEST", "{call}");
+        fs::remove_file(project.0.join("kscript.json")).unwrap();
+        project.write("alone.kscript", &format!("echo {call}\n"));
+        let output = project.cli(&["check", "alone.kscript"]);
+        assert_eq!(failure(&output), "KS_CALL", "{call}");
+    }
 }
 
 #[cfg(feature = "host")]
@@ -184,6 +189,12 @@ export fn send(fields: list<string>): any => hostService(fields)
             let library = "export fn go(): any => hostServiceRead([\"sql.query\"])\n";
             let main = "let r = parallel { a: lib.go() }\n";
             let project = Project::new("service", grants, library, main);
+            assert_eq!(project.lock_code(), "KS_GRANT", "{grants:?}");
+        }
+        for grants in [&["read"][..], &["exec", "service"]] {
+            let library = "export fn go(): any => hostRedisRead([\"PING\"])\n";
+            let main = "let r = parallel { a: lib.go() }\n";
+            let project = Project::new("redis-grant", grants, library, main);
             assert_eq!(project.lock_code(), "KS_GRANT", "{grants:?}");
         }
         // Application code holds no host operation, in a block or out.
@@ -281,6 +292,84 @@ export fn send(fields: list<string>): any => hostService(fields)
 
     const LIBRARY_FILES: &str = "export fn text(name: string): string => hostRead(name)\n\
                                  export fn size(text: string): int => hostByteLength(text)\n";
+
+    const LIBRARY_REDIS: &str = "export fn ask(args: list<string>): string => hostRedisRead(args)\n\
+                                 export fn send(data: string): string => hostExchange(data, \"\")\n";
+
+    /// Answers one connection for each reply, in order, and returns what each sent.
+    fn redis(replies: &'static [&'static str]) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let answer = |reply: &&str| {
+                let (mut client, _) = listener.accept().unwrap();
+                let mut sent = String::new();
+                client.read_to_string(&mut sent).unwrap();
+                client.write_all(reply.as_bytes()).unwrap();
+                sent
+            };
+            let sent = replies.iter().map(answer).collect();
+            listener.set_nonblocking(true).unwrap();
+            assert!(listener.accept().is_err(), "a read was sent twice");
+            sent
+        });
+        (addr, server)
+    }
+
+    #[test]
+    fn redis_reads_agree_on_every_backend_and_need_the_same_grant() {
+        let main = "let r = parallel {\n\
+             name: lib.ask([\"GET\", \"né\"]),\n\
+             there: lib.ask([\"EXISTS\", \"n\"]),\n\
+             up: lib.ask([\"PING\"])\n}\n\
+             echo r.name->contains(\"Ann\") and r.there->contains(\":1\") and r.up->contains(\"PONG\")\n\
+             lib.send(\"SET\")\n";
+        let project = Project::new("redis", &["connect"], LIBRARY_REDIS, main);
+        let quit = "*1\r\n$4\r\nQUIT\r\n";
+        let expected = [
+            format!("*2\r\n$3\r\nGET\r\n$3\r\nné\r\n{quit}"),
+            format!("*2\r\n$6\r\nEXISTS\r\n$1\r\nn\r\n{quit}"),
+            format!("*1\r\n$4\r\nPING\r\n{quit}"),
+            // An ordinary exchange is unchanged.
+            "SET".into(),
+        ];
+        for program in programs(&project) {
+            let (addr, server) = redis(&[
+                "$3\r\nAnn\r\n+OK\r\n",
+                ":1\r\n+OK\r\n",
+                "+PONG\r\n+OK\r\n",
+                "+OK",
+            ]);
+            let output = start(&project, &program, &["--connect", &addr]);
+            assert_eq!(printed(&output, &program), "true", "{program}");
+            assert_eq!(server.join().unwrap(), expected, "{program}");
+            assert_eq!(failure(&start(&project, &program, &[])), "KS_GRANT");
+        }
+        // The first failure stops the block: the later entry is never sent.
+        let main = "let r = parallel { a: lib.ask([\"PING\"]), b: lib.ask([\"SET\", \"n\", \"1\"]), c: lib.ask([\"PING\"]) }\n";
+        let project = Project::new("redis-stop", &["connect"], LIBRARY_REDIS, main);
+        for program in programs(&project) {
+            let (addr, server) = redis(&["+PONG\r\n+OK\r\n"]);
+            let output = start(&project, &program, &["--connect", &addr]);
+            assert_eq!(failure(&output), "KS_READ_ONLY", "{program}");
+            assert_eq!(server.join().unwrap().len(), 1, "{program}");
+        }
+    }
+
+    // A program whose only network call is the read still carries it.
+    #[test]
+    fn a_redis_read_alone_works_in_a_standalone_program() {
+        let library = "export fn ask(args: list<string>): string => hostRedisRead(args)\n";
+        let main = "echo lib.ask([\"PING\"])->contains(\"PONG\")\n";
+        let project = Project::new("redis-only", &["connect"], library, main);
+        for program in programs(&project) {
+            let (addr, server) = redis(&["+PONG\r\n+OK\r\n"]);
+            let output = start(&project, &program, &["--connect", &addr]);
+            assert_eq!(printed(&output, &program), "true", "{program}");
+            server.join().unwrap();
+        }
+    }
 
     // Answers every frame with one value and keeps the frames it was sent.
     #[cfg(unix)]

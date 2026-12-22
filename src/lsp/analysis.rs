@@ -480,14 +480,24 @@ impl<'a> Analysis<'a> {
                 }
                 _ => continue,
             };
+            // A nested struct writes only the last part of `Outer.Name`. Its
+            // constructor is the same symbol, so a rename reaches both.
+            let nested = nested_name(&s.kind);
+            if let (Some(_), S::Fn(_)) = (nested, &s.kind) {
+                if let Some(&id) = self.types.get(name) {
+                    self.functions.insert(name.clone(), id);
+                }
+                continue;
+            }
+            let written = nested.unwrap_or(name);
             let Some((offset, _)) = syntax::editor_tokens(&self.source[span.clone()])
                 .filter(|(_, token)| !comment(token) && *token != "export")
                 .nth(1)
-                .filter(|(_, token)| *token == name)
+                .filter(|(_, token)| *token == written)
             else {
                 continue;
             };
-            let selection = s.start + offset..s.start + offset + name.len();
+            let selection = s.start + offset..s.start + offset + written.len();
             let header = match &s.kind {
                 S::Fn(f) if f.builder.is_some() => f.params[0].end,
                 _ => selection.end,
@@ -497,6 +507,9 @@ impl<'a> Analysis<'a> {
                 .map_or(s.end, |(i, _)| i + header);
             let signature = self.source[s.start..end].trim_end().to_owned();
             let id = self.declare(span, selection, kind, ty, signature);
+            if nested.is_some() {
+                self.symbols[id].name.clone_from(name);
+            }
             if let S::Fn(f) = &s.kind {
                 self.symbols[id].exported = f.export;
                 self.symbols[id].scope_child =
@@ -576,33 +589,115 @@ impl<'a> Analysis<'a> {
 
     /// `annotation` says that the first word is a type.
     fn type_names(&mut self, start: usize, end: usize, mut annotation: bool) {
-        let mut tokens = syntax::editor_tokens(&self.source[start..end])
+        let tokens: Vec<_> = syntax::editor_tokens(&self.source[start..end])
             .filter(|(_, t)| !comment(t))
-            .peekable();
-        while let Some((offset, token)) = tokens.next() {
+            .collect();
+        let text = |at: usize| tokens.get(at).map_or("", |(_, t)| *t);
+        let mut at = 0;
+        while at < tokens.len() {
             if annotation {
-                let span = start + offset..start + offset + token.len();
-                if tokens.next_if(|(_, t)| *t == ".").is_some()
-                    && let Some((i, member)) = tokens.next()
-                {
-                    self.external.push(External {
-                        span: start + i..start + i + member.len(),
-                        name: member,
-                        alias: Some(token.into()),
-                        call: false,
-                        scoped: false,
-                    });
-                } else {
-                    self.type_name(span, token);
+                let mut path = vec![];
+                loop {
+                    let (offset, token) = tokens[at];
+                    path.push(start + offset..start + offset + token.len());
+                    if path.len() == 4 || text(at + 1) != "." || at + 2 >= tokens.len() {
+                        break;
+                    }
+                    at += 2;
+                }
+                self.type_path(&path);
+            }
+            // `id from User` and `id from alias.User` name a type too.
+            let next = text(at + 1);
+            annotation = matches!(text(at), ":" | "->" | "|")
+                || text(at) == "from"
+                    && (next.starts_with(char::is_uppercase)
+                        || next.starts_with(char::is_alphabetic) && text(at + 2) == ".");
+            at += 1;
+        }
+    }
+
+    /// A written type: `Name`, `alias.Name`, `Outer.Name`,
+    /// `alias.Outer.Name`, or one of them and the field it derives from.
+    fn type_path(&mut self, path: &[Span]) {
+        let source = self.source;
+        let word = |at: &Span| &source[at.clone()];
+        let first = word(&path[0]);
+        let [_, second, ..] = path else {
+            self.type_name(path[0].clone(), first);
+            return;
+        };
+        if let Some(&outer) = self.types.get(first) {
+            self.record(path[0].clone(), outer, false);
+            let mut owner = outer;
+            for at in &path[1..] {
+                let full = format!("{first}.{}", word(at));
+                if let Some(&id) = self.types.get(&full).filter(|_| owner == outer) {
+                    self.record(at.clone(), id, false);
+                    owner = id;
+                } else if let Some(&id) = self.members.get(&owner).and_then(|m| m.get(word(at))) {
+                    self.record(at.clone(), id, false);
+                    break;
                 }
             }
-            // `id from User` names a type too.
-            annotation = matches!(token, ":" | "->" | "|")
-                || token == "from"
-                    && tokens
-                        .peek()
-                        .is_some_and(|(_, t)| t.starts_with(char::is_uppercase));
+        } else if let Some(alias) = self.listed.get(first).cloned() {
+            self.type_name(path[0].clone(), first);
+            self.imported_nested(&path[0], second, alias);
+        } else {
+            let alias: Rc<str> = first.into();
+            self.external.push(External {
+                span: second.clone(),
+                name: word(second),
+                alias: Some(alias.clone()),
+                call: false,
+                scoped: false,
+            });
+            if let Some(third) = path.get(2) {
+                self.imported_nested(second, third, alias);
+            }
         }
+    }
+
+    /// `Outer.Name` of an imported file, whose symbol has that whole name.
+    fn imported_nested(&mut self, outer: &Span, name: &Span, alias: Rc<str>) {
+        let whole = &self.source[outer.start..name.end];
+        // Only as one word: a comment or a space can sit between the two.
+        if self.source[name.clone()].starts_with(char::is_uppercase) && name.start == outer.end + 1
+        {
+            self.external.push(External {
+                span: name.clone(),
+                name: whole,
+                alias: Some(alias),
+                call: false,
+                scoped: false,
+            });
+        }
+    }
+
+    /// `Outer.Name` or `alias.Outer.Name` in an expression, with `Name` at `at`.
+    fn nested_struct(&mut self, receiver: &Expr, name: &str, at: &Span) -> bool {
+        match &receiver.kind {
+            E::Name(outer) if self.lookup(outer).is_none() => {
+                if let Some(&id) = self.types.get(&format!("{outer}.{name}")) {
+                    self.record(at.clone(), id, false);
+                    return true;
+                }
+                if let Some(alias) = self.listed.get(outer).cloned() {
+                    self.imported_nested(&(receiver.start..receiver.end), at, alias);
+                }
+            }
+            E::Property(base, outer, false, _) => {
+                if let E::Name(alias) = &base.kind
+                    && self.lookup(alias).is_none()
+                    && self.imports.iter().any(|(_, _, name)| name == alias)
+                    && let Some(outer) = name_span(self.source, base.end..receiver.end, outer)
+                {
+                    self.imported_nested(&outer, at, alias.as_str().into());
+                }
+            }
+            _ => {}
+        }
+        false
     }
 
     /// An unqualified type written at `span`.
@@ -722,6 +817,8 @@ impl<'a> Analysis<'a> {
                     self.annotations(s.start, value.start);
                     self.expr(value);
                 }
+                // The struct around a nested one has read its types already.
+                S::Type(_) if nested_name(&s.kind).is_some() => {}
                 S::Type(t) if t.base == "interface" => self.annotations(s.start, s.end),
                 // Each struct follows the `=` or a `|`.
                 S::Type(t) if t.base == syntax::UNION => {
@@ -972,6 +1069,7 @@ impl<'a> Analysis<'a> {
                 (receiver.start..receiver.end, "block")
             } else if self.lookup(alias).is_none()
                 && !self.types.contains_key(alias)
+                && !self.listed.contains_key(alias)
                 && let Some(span) = name_span(self.source, receiver.end..e.end, name)
             {
                 let member = &self.source[span.clone()];
@@ -1577,7 +1675,8 @@ impl<'a> Analysis<'a> {
                     compiler::receiver(&base)
                 };
                 if let Some(at) = name_span(self.source, receiver.end..e.end, name) {
-                    if method
+                    if !method && self.nested_struct(receiver, name, &at) {
+                    } else if method
                         && let Some((alias, export)) =
                             self.doc.types.deferred.get(&(e.start, e.end))
                     {
@@ -1644,6 +1743,17 @@ impl<'a> Analysis<'a> {
             .cloned()
             .unwrap_or(ty)
     }
+}
+
+/// The `Name` a nested struct `Outer.Name` or its constructor is written with.
+fn nested_name(kind: &S) -> Option<&str> {
+    let name = match kind {
+        S::Type(t) if t.base == "interface" => &t.name,
+        S::Fn(f) if f.builder.is_none() => &f.name,
+        _ => return None,
+    };
+    let (_, last) = name.split_once('.')?;
+    (!name.contains('#')).then_some(last)
 }
 
 /// A type written as a name or `alias.Name`.

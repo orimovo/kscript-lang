@@ -66,7 +66,11 @@ impl Server {
         let mut found = None;
         for uri in std::iter::once(target).chain(parts.filter(|_| !call)) {
             let document = self.snapshot(uri)?;
-            if !document.text.contains(name) {
+            // A nested struct `Outer.Name` is declared by its last part.
+            if !document
+                .text
+                .contains(name.rsplit('.').next().unwrap_or(name))
+            {
                 continue;
             }
             let analysis = Analysis::new(document);
@@ -380,12 +384,24 @@ impl Server {
             {
                 Value::Null
             }
-            "textDocument/prepareRename" => json!({"range":a.range(span),"placeholder":s.name}),
+            "textDocument/prepareRename" => json!({
+                "range":a.range(span),
+                // `Outer.Name` is renamed by its last part.
+                "placeholder":s.name.rsplit('.').next(),
+            }),
             "textDocument/rename" => self.rename(file, source, id, params["newName"].as_str()?)?,
             "textDocument/typeDefinition" => {
                 let ty = s.ty.trim_end_matches('?');
                 let public = self.owner(uri) != self.owner(file);
-                let resolved = if let Some((alias, name)) = ty.split_once('.') {
+                // `Outer.Name` is one type of this file or of a listed import.
+                let imported = ty
+                    .split_once('.')
+                    .filter(|_| !source.types.contains_key(ty));
+                let imported = imported.map(|(first, name)| match source.listed.get(first) {
+                    Some(alias) => (alias.as_ref(), ty),
+                    None => (first, name),
+                });
+                let resolved = if let Some((alias, name)) = imported {
                     source.unique_imports().get(alias).copied().flatten()
                         .and_then(|path| self.imported_uri(file,path,alias))
                         .and_then(|owner| self.declaration(&owner,name,false,true)
