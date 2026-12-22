@@ -13,6 +13,7 @@ type Span = (usize, usize);
 mod arguments;
 mod derived;
 pub(crate) use arguments::{method_flags, method_words};
+pub(crate) use derived::link_marks;
 mod builders;
 mod closures;
 mod contracts;
@@ -292,6 +293,9 @@ impl Compiled {
     }
 }
 
+/// The kind of a binding that only hides an outer `any`.
+const SKIPPED: &str = "#skipped";
+
 #[derive(Clone)]
 struct Binding {
     slot: usize,
@@ -431,6 +435,7 @@ fn compose(
         }
     }
     cx.check_variant(owner, decl, &traits, at)?;
+    cx.check_marks(id, &traits, at)?;
     for &id in &traits {
         let (module, trait_decl) = (cx.owner_of(id), cx.declarations[id]);
         for (key, kind) in trait_decl.members.iter().filter(|(key, _)| key != "#class") {
@@ -2531,7 +2536,34 @@ impl Compiler<'_, '_> {
                 if matches!(&value.kind, E::Scope(_, args, _)
                     if args.first().and_then(crate::syntax::Arg::implicit_name) == Some(&f.name)))
     }
+    /// A name nothing can read, for a payload field skipped with `any`.
+    fn skip_any(&mut self) -> Result<()> {
+        let slot = self.slot()?;
+        self.scopes.last_mut().unwrap().insert(
+            "any".into(),
+            Binding {
+                slot,
+                kind: SKIPPED.into(),
+                mutable: false,
+                model: None,
+                #[cfg(feature = "debug")]
+                start_pc: self.body.ops.len(),
+            },
+        );
+        Ok(())
+    }
+    fn skipped(&self, name: &str) -> bool {
+        let found = self.scopes.iter().rev().find_map(|scope| scope.get(name));
+        found.is_some_and(|b| b.kind == SKIPPED)
+    }
     fn find(&self, name: &str) -> Result<Binding> {
+        if self.skipped(name) {
+            return Err(err(
+                "KS_NAME",
+                self.at,
+                "This arm skips a field with any. Name the field to read it",
+            ));
+        }
         self.scopes
             .iter()
             .rev()
@@ -2929,6 +2961,7 @@ impl Compiler<'_, '_> {
             info.locals.extend(
                 scope
                     .into_iter()
+                    .filter(|(_, binding)| binding.kind != SKIPPED)
                     .map(|(name, binding)| (name, binding.slot, binding.start_pc..end)),
             );
             return;
@@ -3719,14 +3752,14 @@ impl Compiler<'_, '_> {
             _ => None,
         }
     }
-    /// A `match` over a value that no arm can name needs a final `_`.
+    /// A `match` over a value that no arm can name needs a final `any`.
     fn missing_wildcard(&self, e: &Expr) -> Value {
         let mut error = err(
             "KS_SYNTAX",
             (e.end.saturating_sub(1), e.end),
-            "Add a `_` arm",
+            "Add an `any` arm",
         );
-        error["expected"] = json!("_");
+        error["expected"] = json!("any");
         error
     }
     /// A literal arm repeating an earlier one can never run.
@@ -3747,14 +3780,14 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     /// Arms over a closed enum: none repeats an earlier one, and either every
-    /// variant is named or a final `_` stands for the rest, including null.
+    /// variant is named or a final `any` stands for the rest, including null.
     fn match_coverage(
         &self,
         enum_id: usize,
         nullable: bool,
         members: &[(Option<String>, Span)],
         cases: &[(Expr, Expr)],
-        fallback: &Option<(usize, Box<Expr>)>,
+        fallback: &Option<(Span, Box<Expr>)>,
         e: &Expr,
     ) -> Result<()> {
         let rule = &self.cx.program.rules[enum_id];
@@ -3778,9 +3811,17 @@ impl Compiler<'_, '_> {
         match fallback {
             Some((at, _)) if missing.is_empty() && !nullable => Err(err(
                 "KS_UNREACHABLE",
-                (*at, *at + 1),
-                "Every variant is already named, so `_` never runs",
+                *at,
+                "Every variant is already named, so this arm never runs",
             )),
+            // A bare word names a variant, so `any` could mean either one.
+            Some((at, _)) if at.1 - at.0 == 3 && missing.iter().any(|name| *name == "any") => {
+                Err(err(
+                    "KS_ENUM",
+                    *at,
+                    &format!("Write {}.any for the variant named any", rule.name),
+                ))
+            }
             Some(_) => Ok(()),
             None if missing.is_empty() && !nullable => Ok(()),
             None => {
@@ -3821,12 +3862,12 @@ impl Compiler<'_, '_> {
                     })
                     .collect();
                 if nullable {
-                    arms.push("_".into());
+                    arms.push("any".into());
                 }
                 let mut error = err(
                     "KS_MATCH",
                     (e.end.saturating_sub(1), e.end),
-                    "Name every variant or add a `_` arm",
+                    "Name every variant or add an `any` arm",
                 );
                 error["missing"] = json!(missing);
                 error["arms"] = json!(arms);
@@ -4060,6 +4101,12 @@ impl Compiler<'_, '_> {
                             if name == "_" {
                                 continue;
                             }
+                            // Hide an outer `any`, which this arm would
+                            // otherwise read in place of the skipped field.
+                            if name == "any" {
+                                self.skip_any()?;
+                                continue;
+                            }
                             self.emit(Op::Load(slot));
                             let key = self.key(&field);
                             self.emit(Op::String(key));
@@ -4165,6 +4212,7 @@ impl Compiler<'_, '_> {
             E::Name(name) => {
                 let b = match self.find(name) {
                     Ok(b) => b,
+                    Err(skipped) if self.skipped(name) => return Err(skipped),
                     // A declared function's name is a function value.
                     Err(unknown) => {
                         // A script-level model is unreachable from a function.
