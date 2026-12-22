@@ -51,7 +51,9 @@ pub(super) fn instance_spellings(t: &str) -> Vec<&str> {
             i += 1;
             continue;
         }
-        if c == b'<' && i > word && t[word..].starts_with(|c: char| c.is_ascii_uppercase()) {
+        // The declaration's own name decides, so `orm.Page<Issue>` counts too.
+        let head = t[word..i].rsplit('.').next().unwrap_or_default();
+        if c == b'<' && head.starts_with(|c: char| c.is_ascii_uppercase()) {
             let mut depth = 0;
             let mut end = None;
             for (at, &b) in bytes.iter().enumerate().skip(i) {

@@ -141,6 +141,8 @@ struct Document {
     text: String,
     valid: bool,
     issue: Value,
+    /// Compiler warnings for this file, with its byte offsets.
+    notes: Vec<Value>,
     types: compiler::ExpressionTypes,
 }
 
@@ -152,6 +154,7 @@ impl Document {
             text,
             valid: false,
             issue: Value::Null,
+            notes: vec![],
             types: compiler::ExpressionTypes::default(),
         }
     }
@@ -161,7 +164,7 @@ impl Document {
         if crate::host_call(&module) {
             frontend::parse(&self.text)?;
         } else {
-            compiler::check_editor(std::slice::from_ref(&module), &mut self.types)?;
+            self.notes = compiler::check_editor(std::slice::from_ref(&module), &mut self.types)?;
             if let Some(error) = crate::doc::errors(&module, std::slice::from_ref(&module))
                 .into_iter()
                 .next()
@@ -319,8 +322,16 @@ impl Server {
                 .unwrap_or("Invalid KScript");
             json!({"range":range(&document.text,&e), "code":e["code"], "message":message})
         });
+        let mut reply = json!({"uri":uri, "version":version, "issue":issue});
+        if !document.notes.is_empty() {
+            let note = |n: &Value| {
+                json!({"range":range(&document.text, n), "code":n["code"],
+                    "message":n["message"], "severity":"warning"})
+            };
+            reply["issues"] = document.notes.iter().take(64).map(note).collect();
+        }
         self.documents.insert(uri.into(), document);
-        Some(json!({"uri":uri, "version":version, "issue":issue}))
+        Some(reply)
     }
 
     fn handle(&mut self, request: &Value) -> io::Result<Option<Value>> {
