@@ -164,6 +164,7 @@ impl Compiler<'_, '_> {
                     return refuse(at, "Name the link model too, as in through: PostTag");
                 }
                 let (by, to) = (column(record), column(name));
+                self.claim_link(&table(record, name), record, at)?;
                 // Other relations over the same hidden table would share its rows.
                 if by == to || !this.is_some_and(|this| self.alone(owner, this, target)) {
                     return refuse(

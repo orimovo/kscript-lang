@@ -302,7 +302,7 @@ impl Compiler<'_, '_> {
             _ => {}
         }
         self.exposure_flag(owner, args)?;
-        let state = match self.default_table(block, args)? {
+        let state = match self.default_table(owner, block, args)? {
             Some(table) => {
                 let args: Vec<Arg> = args.iter().cloned().chain([table]).collect();
                 self.bind_call(owner, init, &args, None)?

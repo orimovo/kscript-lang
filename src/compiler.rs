@@ -389,7 +389,7 @@ struct Context<'a> {
     notes: Vec<Value>,
     /// The program's link tables, read when the first relation needs them.
     links: std::cell::OnceCell<relations::Links>,
-    tables: std::cell::OnceCell<tables::Tables>,
+    tables: std::cell::RefCell<tables::Tables>,
     /// The outermost add-on of each function that has one, or why it cannot
     /// run, by the function's address.
     wrapped: HashMap<*const Function, Result<usize>>,

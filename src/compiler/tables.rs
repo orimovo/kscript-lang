@@ -1,15 +1,30 @@
 //! The table of a block-declared model. When the library's `block` takes
 //! `table: string? = null` and the header leaves it out, the compiler names it:
-//! the model name in snake case, plural. No two models may share such a name.
+//! the model name in snake case, plural. A model named that way shares its
+//! table with no other model and with no hidden many to many link. Each use is
+//! recorded as it is compiled, so declarations at any depth count.
 use super::*;
-use std::collections::BTreeMap;
 
 const PARAM: &str = "table";
 
-/// The models of the program by table, each with whether its table was named
-/// by the compiler.
+/// The program's tables and who uses each.
 #[derive(Default)]
-pub(super) struct Tables(BTreeMap<String, Vec<(usize, String, bool)>>);
+pub(super) struct Tables(HashMap<String, Vec<User>>);
+
+#[derive(Clone, PartialEq)]
+struct User {
+    /// The module and place of the declaration: two of one name are two.
+    at: (usize, usize),
+    name: String,
+    named: Named,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Named {
+    Model,
+    Header,
+    Link,
+}
 
 /// Common English endings only. Any other word only gains an `s`.
 fn plural(mut word: String) -> String {
@@ -29,27 +44,23 @@ fn plural(mut word: String) -> String {
     word
 }
 
-/// The table the header writes: nothing when it is left out, and no text when
-/// it is computed. A bare flag such as `exposed` is not a table.
-fn written<'a>(block: &Function, args: &'a [Arg]) -> Option<Option<&'a str>> {
-    let flag = |name: &str| {
-        block
-            .params
-            .iter()
-            .any(|p| p.name == name && p.ty == "bool")
-    };
-    let arg = args
-        .iter()
-        .find(|a| a.label.as_deref() == Some(PARAM))
-        .or_else(|| {
-            args.iter().skip(1).find(|a| {
-                a.label.is_none() && !matches!(&a.value.kind, E::Name(name) if flag(name))
-            })
-        })?;
-    Some(match &arg.value.kind {
-        E::Str(text) => Some(text),
-        _ => None,
-    })
+/// The `table:` the header writes, by name or in the place of that parameter.
+/// A bare flag such as `exposed` takes no place.
+fn written<'a>(block: &Function, args: &'a [Arg]) -> Option<&'a Expr> {
+    let named = args.iter().find(|a| a.label.as_deref() == Some(PARAM));
+    let arg = named.or_else(|| {
+        let flag = |name: &str| {
+            block
+                .params
+                .iter()
+                .any(|p| p.name == name && p.ty == "bool")
+        };
+        let place = block.params.iter().position(|p| p.name == PARAM)?;
+        args.iter()
+            .filter(|a| a.label.is_none() && !matches!(&a.value.kind, E::Name(name) if flag(name)))
+            .nth(place)
+    })?;
+    Some(&arg.value)
 }
 
 fn names_tables(block: &Function) -> bool {
@@ -60,65 +71,96 @@ fn names_tables(block: &Function) -> bool {
 }
 
 impl Compiler<'_, '_> {
-    fn tables(&self) -> &Tables {
-        self.cx.tables.get_or_init(|| {
-            let mut found = Tables::default();
-            for (module, types) in self.cx.type_ids.iter().enumerate() {
-                let mut names: Vec<_> = types.keys().copied().collect();
-                names.sort_unstable();
-                for name in names {
-                    let source = &self.cx.modules[module];
-                    let Some((alias, args, _)) = exposure::declared(source, name) else {
-                        continue;
-                    };
-                    let block = source
-                        .imports
-                        .get(alias)
-                        .and_then(|&owner| self.cx.names[owner].get("block"))
-                        .map(|&id| self.cx.functions[id - 1].1);
-                    let Some(block) = block.filter(|block| names_tables(block)) else {
-                        continue;
-                    };
-                    let (table, defaulted) = match written(block, args) {
-                        None => (plural(relations::column(name)), true),
-                        Some(Some(table)) => (table.to_owned(), false),
-                        Some(None) => continue,
-                    };
-                    let users = found.0.entry(table).or_default();
-                    users.push((module, name.to_owned(), defaulted));
-                }
-            }
-            found
-        })
+    /// Records `user` of `table`, and refuses it when it or an earlier user is a
+    /// model the compiler named. Written tables and hidden links are the
+    /// author's and the library's to check.
+    fn claim(&self, table: &str, user: User, at: Span) -> Result<()> {
+        let mut tables = self.cx.tables.borrow_mut();
+        let users = tables.0.entry(table.to_owned()).or_default();
+        let clashes = |other: &&User| {
+            other.at != user.at && (other.named == Named::Model || user.named == Named::Model)
+        };
+        if let Some(other) = users.iter().find(clashes) {
+            let (name, other_name) = (&user.name, &other.name);
+            let link = user.named == Named::Link || other.named == Named::Link;
+            let fix = if link {
+                "One is a hidden link table, so give the model another table:"
+            } else {
+                "Write table: on both"
+            };
+            let text = format!("{other_name} and {name} would share the table {table}. {fix}");
+            return Err(err("KS_DUPLICATE", at, &text));
+        }
+        if !users.contains(&user) {
+            users.push(user);
+        }
+        Ok(())
+    }
+
+    /// The hidden link table of a many to many relation of `model`.
+    pub(super) fn claim_link(&self, table: &str, model: &str, at: Span) -> Result<()> {
+        let user = User {
+            at: (self.module, at.0),
+            name: format!("a relation of {model}"),
+            named: Named::Link,
+        };
+        self.claim(table, user, at)
     }
 
     /// The `table:` argument to add to a model that leaves it out, after
-    /// refusing a table that two models would share by accident.
+    /// refusing a table that two would share by accident.
     #[inline(never)]
-    pub(super) fn default_table(&self, block: &Function, args: &[Arg]) -> Result<Option<Arg>> {
-        let Some(first) = args.first() else {
+    pub(super) fn default_table(
+        &self,
+        owner: usize,
+        block: &Function,
+        args: &[Arg],
+    ) -> Result<Option<Arg>> {
+        let typed = self.cx.names[owner]
+            .get("field")
+            .is_some_and(|&id| self.cx.functions[id - 1].1.typed_field());
+        let takes = block.params.iter().any(|p| p.name == PARAM);
+        let Some(first) = args.first().filter(|_| typed && takes) else {
             return Ok(None);
         };
-        let Some(name) = first.implicit_name().filter(|_| names_tables(block)) else {
+        let Some(name) = first.implicit_name() else {
             return Ok(None);
         };
-        let table = match written(block, args) {
-            None => plural(relations::column(name)),
-            Some(Some(table)) => table.to_owned(),
-            Some(None) => return Ok(None),
+        let header = written(block, args);
+        let (table, named) = match header {
+            None if names_tables(block) => (plural(relations::column(name)), Named::Model),
+            None => return Ok(None),
+            Some(value) => {
+                let constant = self.inline_constant(value);
+                let text = match (&value.kind, constant) {
+                    (E::Str(text), _) => Some(text.clone()),
+                    (_, Some(index)) => match &self.cx.constant_values[index].value {
+                        Val::Str(text) => Some(text.to_string()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match text {
+                    Some(text) => (text, Named::Header),
+                    // A table only known when run could be another model's.
+                    None if names_tables(block) => {
+                        return Err(err(
+                            "KS_CONST",
+                            span(value),
+                            "table: is written as text or a constant",
+                        ));
+                    }
+                    None => return Ok(None),
+                }
+            }
         };
-        if let Some(users) = self.tables().0.get(&table)
-            && users.iter().any(|(_, _, defaulted)| *defaulted)
-            && let Some((_, other, _)) = users
-                .iter()
-                .find(|(module, user, _)| (*module, user.as_str()) != (self.module, name))
-        {
-            let text = format!(
-                "Models {name} and {other} would share the table {table}. Write table: on both"
-            );
-            return Err(err("KS_DUPLICATE", span(&first.value), &text));
-        }
-        Ok(written(block, args).is_none().then(|| Arg {
+        let user = User {
+            at: (self.module, first.start),
+            name: name.to_owned(),
+            named,
+        };
+        self.claim(&table, user, span(&first.value))?;
+        Ok(header.is_none().then(|| Arg {
             label: Some(PARAM.into()),
             start: first.start,
             end: first.end,
