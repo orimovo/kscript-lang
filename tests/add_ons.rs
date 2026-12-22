@@ -123,7 +123,6 @@ fn an_add_on_must_be_declared_exported_and_imported_by_name() {
 fn guards_come_first_and_the_undecided_forms_do_not_parse() {
     for function in [
         "fn a(): int->once()->can(ok) => 1",
-        "fn a(): int->once(5) => 1",
         "fn a(): int->once => 1",
         "let f = fn(): int->once() => 1",
         "modifier can on fn()",
@@ -210,8 +209,12 @@ export modifier masked on fn(..): string {
 /// What `main` prints on the VM and in every standalone build.
 fn prints(main: &str, expected: &[&str]) {
     let names = "retry, outer, inner, plain, twice, shout, never, fallback, inlined, masked";
+    prints_from(RUNNING, names, main, expected);
+}
+
+fn prints_from(lib: &str, names: &str, main: &str, expected: &[&str]) {
     let main = format!("import './lib.kscript' {{ {names} }}\n{main}\n");
-    let dir = folder(&main, RUNNING);
+    let dir = folder(&main, lib);
     let invoke = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .args(args)
@@ -491,4 +494,107 @@ fn copied_arguments_are_bounded() {
         params.join(", ")
     );
     assert_eq!(refused(&main).0, "KS_LIMIT");
+}
+
+const TAKING: &str = r#"
+export const often = 2
+export const twice = 2
+export modifier retry<T>(times: int = often, label: string = "try") on fn(..): T {
+    for i in 0..times {
+        try { return next() } catch { echo "{label} {i}" }
+    }
+    return next()
+}
+export modifier tell<T>(wait: duration, scale: float = 1, loud: bool = false) on fn(..): T {
+    echo "{wait.seconds} {scale} {loud}"
+    return next()
+}
+export modifier bare<T>() on fn(..): T => next()
+"#;
+
+#[test]
+fn an_add_on_takes_constants() {
+    prints_from(
+        TAKING,
+        "retry, tell, twice, bare",
+        r#"const pause: duration = "90s"
+const name = "mine"
+fn bad(n: int): int { throw {type: "Bad", message: "m"} }
+fn a(n: int): int->retry() => bad(n)
+fn b(n: int): int->retry(1, name) => bad(n)
+fn c(n: int): int->retry(label: "c", times: twice)->bare() => bad(n)
+fn d(times: int): int->tell(5m)->tell(pause, 2, loud) => times
+fn e(): int->tell(1500ms, not loud, scale: 0.5) => 3
+fn attempt(act: fn(int): int) { try { echo act(1) } catch { echo err.type } }
+attempt(a)
+attempt(b)
+attempt(c)
+echo d(7)
+echo e()"#,
+        &[
+            "try 0", "try 1", "Bad", "mine 0", "Bad", "c 0", "c 1", "Bad", "300.0 1.0 false",
+            "90.0 2.0 true", "7", "1.5 0.5 false", "3",
+        ],
+    );
+}
+
+#[test]
+fn an_argument_that_is_not_a_constant_is_refused_where_it_is_written() {
+    let head = "import './lib.kscript' { retry, tell, bare }\nconst loud = true\n\
+                fn some(): int => 2\nlet held = 2\n";
+    for (function, marked) in [
+        ("fn a(n: int): int->retry(n) => n", "n"),
+        ("fn a(): int->retry(some()) => 1", "some()"),
+        ("fn a(): int->retry(1 + 1) => 1", "1 + 1"),
+        ("fn a(): int->retry(held) => 1", "held"),
+        ("fn a(): int->retry(unknown) => 1", "unknown"),
+        ("fn a(): int->retry(1, \"{held}\") => 1", "\"{held}\""),
+        ("fn a(): int->retry(\"2\") => 1", "\"2\""),
+        ("fn a(): int->retry(2.0) => 1", "2.0"),
+        ("fn a(): int->retry(null) => 1", "null"),
+        ("fn a(): int->retry([1]) => 1", "[1]"),
+        ("fn a(): int->tell(\"5m\") => 1", "\"5m\""),
+        // The constant and the flag share a name.
+        ("fn a(): int->tell(5m, loud) => 1", "loud"),
+        ("fn a(loud: bool): int->tell(5m, not loud) => 1", "not loud"),
+        ("fn a(): int->retry(1, \"a\", 3) => 1", "3"),
+        ("fn a(): int->bare(1) => 1", "1"),
+        ("fn a(): int->retry(often: 1) => 1", "often: 1"),
+        ("fn a(): int->retry(1, times: 1) => 1", "times: 1"),
+        ("fn a(): int->retry(times: 1, \"a\") => 1", "\"a\""),
+        ("fn a(): int->tell() => 1", "->tell()"),
+        ("fn a(): int->tell(scale: 1) => 1", "->tell(scale: 1)"),
+    ] {
+        let main = format!("{head}{function}\n");
+        let (ok, text, error) = run(&main, TAKING);
+        assert!(!ok, "{function}");
+        assert_eq!(error["code"], "KS_ADDON_ARGUMENT", "{function}: {text}");
+        let at = |key: &str| error[key].as_u64().unwrap() as usize;
+        assert_eq!(&main[at("start")..at("end")], marked, "{function}");
+    }
+}
+
+// Checked where they are declared, used or not.
+#[test]
+fn an_add_on_declares_arguments_it_can_be_given() {
+    for (declaration, code) in [
+        ("m<T>(a: T) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
+        ("m<T>(a: any) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
+        ("m<T>(a: int?) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
+        ("m<T>(a: list<int>) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
+        ("m<T>(a: fn(): int) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
+        ("m<T>(a: hidden string) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
+        ("m<T>(a: int = \"x\") on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
+        ("m<T>(a: int = f()) on fn(..): T => next()\nfn f(): int => 1", "KS_ADDON_ARGUMENT"),
+        ("m<T>(a: int, a: int) on fn(..): T => next()", "KS_DUPLICATE"),
+        ("m<T>(next: int) on fn(..): T => next()", "KS_DUPLICATE"),
+        ("m<T>(a: int) on fn(..): T => next()\nexport const a = 1", "KS_DUPLICATE"),
+        ("m<T>(a: int) on fn(..): T { let a = 1\n return next() }", "KS_DUPLICATE"),
+        ("m<T>(a: int) on fn(..): T { a = 1\n return next() }", "KS_IMMUTABLE"),
+        ("m<T>(a: int) on fn(..): T => a", "KS_TYPE"),
+        ("m<T>(a) on fn(..): T => next()", "KS_SYNTAX"),
+    ] {
+        let source = format!("export modifier {declaration}\n");
+        assert_eq!(library(&source), code, "{declaration}");
+    }
 }

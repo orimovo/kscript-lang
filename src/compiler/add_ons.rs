@@ -6,11 +6,13 @@
 //! belongs to the module that wrote it and is checked against its own grants.
 use super::*;
 use crate::naming::{self, Item, visit};
-use crate::syntax::{AddOn, Param};
+use crate::syntax::{AddOn, Arg, Param};
 use exceptions::Exit;
 
 /// The rule base of a type variable while an add-on is checked alone.
 const OPAQUE: &str = "T";
+/// What an add-on can take. Values of these types are written in source.
+const INPUTS: &[&str] = &["int", "float", "bool", "string", "duration"];
 /// Most functions made for add-ons in one program, and the source they copy.
 const MAX_BODIES: usize = 2048;
 const MAX_SOURCE: usize = 1_048_576;
@@ -29,6 +31,10 @@ pub(super) struct Next {
 
 fn next_error(at: Span, message: &str) -> Value {
     err("KS_ADDON_NEXT", at, message)
+}
+
+fn input_error(at: Span, message: &str) -> Value {
+    err("KS_ADDON_ARGUMENT", at, message)
 }
 
 fn is_next(e: &Expr) -> bool {
@@ -205,6 +211,167 @@ impl<'a> Context<'a> {
             .map_or_else(|| "any".into(), |r| self.resolve(module, r))
     }
 
+    /// What an add-on declares it takes, used or not.
+    pub(super) fn check_inputs(&self, module: usize, add_on: &AddOn) -> Result<()> {
+        for (i, p) in add_on.inputs.iter().enumerate() {
+            let at = (p.start, p.end);
+            let name = p.name.as_str();
+            // One name never means both an argument and something else.
+            if name == "next"
+                || add_on.inputs[..i].iter().any(|other| other.name == name)
+                || self.modules[module].imports.contains_key(name)
+                || self.constants[module].contains_key(name)
+                || self.local_constants[module].contains_key(name)
+            {
+                return Err(err("KS_DUPLICATE", at, "The name is already declared"));
+            }
+            if !INPUTS.contains(&p.ty.as_str()) {
+                return Err(input_error(
+                    at,
+                    "An add-on takes only int, float, bool, string or duration",
+                ));
+            }
+            if let Some(default) = &p.default {
+                self.input(module, None, p, default)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The constant `e` names in `module`.
+    fn named_constant(&self, module: usize, e: &Expr) -> Option<&Constant> {
+        let index = self.exported_constant(module, e).or_else(|| match &e.kind {
+            E::Name(name) => *self.local_constants[module].get(name.as_str())?,
+            _ => None,
+        })?;
+        Some(&self.constant_values[index])
+    }
+
+    /// The literal an argument or default stands for in `module`.
+    fn input(&self, module: usize, f: Option<&Function>, p: &Param, e: &Expr) -> Result<E> {
+        let refuse = || {
+            input_error(
+                span(e),
+                "Expected a literal or a named constant of the declared type",
+            )
+        };
+        // The function's own parameter is a caller's value, not a constant.
+        if let E::Name(name) = &e.kind
+            && f.is_some_and(|f| f.params.iter().any(|p| p.name == *name))
+        {
+            return Err(refuse());
+        }
+        let value = match self.named_constant(module, e) {
+            Some(constant) => {
+                let kind = constant.kind.as_str();
+                if is_hidden(kind)
+                    || rule_id(kind).is_some_and(|id| self.program.rules[id].hidden)
+                {
+                    return Err(refuse());
+                }
+                let value = constant.value.clone();
+                if text_native(kind) {
+                    value.coerce(kind)
+                } else {
+                    Ok(value)
+                }
+            }
+            None => rule_literal(e, &self.blocks[module]).ok_or_else(refuse)?,
+        };
+        Ok(match (p.ty.as_str(), value.map_err(|_| refuse())?) {
+            ("int", Val::Int(n)) => E::Int(n),
+            ("float", Val::Float(n)) => E::Float(n),
+            ("float", Val::Int(n)) => E::Float(n as f64),
+            ("bool", Val::Bool(b)) => E::Bool(b),
+            ("string", Val::Str(s)) => E::Str(s.to_string()),
+            ("duration", value @ Val::Duration(_)) => E::Duration(value.text()),
+            _ => return Err(refuse()),
+        })
+    }
+
+    /// Bind the arguments at a `->`, checked, as the first lines of the
+    /// add-on's body.
+    fn inputs(
+        &self,
+        module: usize,
+        f: &Function,
+        owner: usize,
+        add_on: &AddOn,
+        args: &[Arg],
+        at: Span,
+    ) -> Result<Vec<Stmt>> {
+        let mut given: Vec<Option<E>> = vec![None; add_on.inputs.len()];
+        let mut named = false;
+        for (position, arg) in args.iter().enumerate() {
+            let range = (arg.start, arg.end);
+            let word = match &arg.value.kind {
+                _ if arg.label.is_some() => None,
+                E::Name(name) => Some((name, true)),
+                E::Unary(op, value) if op == "not" => match &value.kind {
+                    E::Name(name) => Some((name, false)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let find = |name: &str| add_on.inputs.iter().position(|p| p.name == name);
+            let flag = word.and_then(|(name, on)| {
+                let i = find(name).filter(|&i| add_on.inputs[i].ty == "bool")?;
+                Some((i, name, on))
+            });
+            let (i, value) = if let Some((i, name, on)) = flag {
+                // A constant or parameter of that name could be meant.
+                let word = Expr {
+                    kind: E::Name(name.clone()),
+                    ..arg.value.clone()
+                };
+                if self.named_constant(module, &word).is_some()
+                    || f.params.iter().any(|p| p.name == *name)
+                {
+                    return Err(input_error(range, "Another name hides this flag. Label it"));
+                }
+                named = true;
+                (i, E::Bool(on))
+            } else {
+                let i = match &arg.label {
+                    Some(label) => {
+                        named = true;
+                        find(label)
+                    }
+                    None => Some(position).filter(|&i| !named && i < given.len()),
+                }
+                .ok_or_else(|| input_error(range, "The add-on takes no such argument"))?;
+                let value = self.input(module, Some(f), &add_on.inputs[i], &arg.value)?;
+                (i, value)
+            };
+            if given[i].replace(value).is_some() {
+                return Err(input_error(range, "Duplicate argument"));
+            }
+        }
+        let mut bound = vec![];
+        for (p, value) in add_on.inputs.iter().zip(given) {
+            let kind = match (value, &p.default) {
+                (Some(value), _) => value,
+                (None, Some(default)) => self.input(owner, None, p, default)?,
+                (None, None) => {
+                    let text = format!("The add-on needs its argument {}", p.name);
+                    return Err(input_error(at, &text));
+                }
+            };
+            let (start, end) = (p.start, p.end);
+            bound.push(Stmt {
+                kind: S::Bind {
+                    mode: "let".into(),
+                    name: p.name.clone(),
+                    ty: Some(p.ty.clone()),
+                    value: Expr { kind, start, end },
+                },
+                start,
+                end,
+            });
+        }
+        Ok(bound)
+    }
+
     /// Make the bodies of every function with an add-on. A failure is kept
     /// for the function itself, so an editor still types the ones before it.
     pub(super) fn wrap_functions(&mut self) -> Vec<(usize, Function)> {
@@ -212,7 +379,7 @@ impl<'a> Context<'a> {
         let mut source = 0;
         for index in 0..self.functions.len() {
             let (module, f) = self.functions[index];
-            if f.body.iter().any(|s| matches!(s.kind, S::Apply(_))) {
+            if f.body.iter().any(|s| matches!(s.kind, S::Apply(..))) {
                 let outer = self.wrap(module, f, &mut made, &mut source);
                 self.wrapped.insert(f, outer);
             }
@@ -230,7 +397,7 @@ impl<'a> Context<'a> {
         let kind = self.result_kind(module, f);
         let mut around = vec![];
         for stmt in &f.body {
-            let S::Apply(target) = &stmt.kind else {
+            let S::Apply(target, args) = &stmt.kind else {
                 continue;
             };
             let at = (stmt.start, stmt.end);
@@ -260,7 +427,16 @@ impl<'a> Context<'a> {
             #[cfg(feature = "host")]
             self.check_grants(module, owner, at)?;
             *source += body.last().map_or(0, |s| s.end) - body.first().map_or(0, |s| s.start);
-            around.push((owner, add_on, body));
+            let mut given = self.inputs(module, f, owner, add_on, args, at)?;
+            for s in &given {
+                if let S::Bind { value, .. } = &s.kind
+                    && let E::Str(text) = &value.kind
+                {
+                    *source += text.len();
+                }
+            }
+            given.extend(body.iter().cloned());
+            around.push((owner, add_on, given));
             if *source > MAX_SOURCE || made.len() + around.len() >= MAX_BODIES {
                 return Err(err("KS_LIMIT", at, "Too many add-ons in one program"));
             }
@@ -270,7 +446,7 @@ impl<'a> Context<'a> {
         let mut inner = f.clone();
         inner
             .body
-            .retain(|s| !matches!(s.kind, S::Guard(..) | S::Apply(_)));
+            .retain(|s| !matches!(s.kind, S::Guard(..) | S::Apply(..)));
         made.push((module, inner));
         // The last one written is the closest to the body.
         for (owner, add_on, body) in around.into_iter().rev() {
@@ -298,7 +474,7 @@ impl<'a> Context<'a> {
                 .collect();
             made.push((
                 owner,
-                plain(&add_on.name, params, kind.clone(), body.clone()),
+                plain(&add_on.name, params, kind.clone(), body),
             ));
             self.next.insert(first + made.len() - 1, next);
         }
@@ -325,7 +501,11 @@ impl<'a> Context<'a> {
             } else {
                 self.resolve(module, result)
             };
-            made.push((module, plain(&add_on.name, vec![], result, body.clone())));
+            let mut params = add_on.inputs.clone();
+            for p in &mut params {
+                p.default = None;
+            }
+            made.push((module, plain(&add_on.name, params, result, body.clone())));
         }
         made
     }

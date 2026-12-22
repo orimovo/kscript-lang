@@ -244,15 +244,24 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
                 }
                 visit(&each.body, f);
             }
-            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) | S::Apply(e) => {
-                expr(e, f)
+            S::Return(Some(e)) | S::Echo(e) | S::Expr(e) | S::Guard(e, _) => expr(e, f),
+            S::Apply(e, args) => {
+                expr(e, f);
+                for arg in args {
+                    expr(&arg.value, f)
+                }
             }
             S::Type(decl) => {
                 for e in &decl.choices {
                     expr(e, f)
                 }
             }
-            S::AddOn(a) => visit(a.body.as_deref().unwrap_or_default(), f),
+            S::AddOn(a) => {
+                for e in a.inputs.iter().filter_map(|p| p.default.as_ref()) {
+                    expr(e, f)
+                }
+                visit(a.body.as_deref().unwrap_or_default(), f)
+            }
             S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
         }
     }
@@ -448,7 +457,12 @@ impl Lint<'_> {
                 }
             }
             S::Fn(f) => self.function(f, start, end),
-            S::AddOn(a) => self.binding(&a.name, self.word(&a.name, start, end, None)),
+            S::AddOn(a) => {
+                self.binding(&a.name, self.word(&a.name, start, end, None));
+                for p in &a.inputs {
+                    self.binding(&p.name, (p.start, p.end))
+                }
+            }
             // A tagged enum's payload record has no spelling of its own.
             S::Type(decl) if decl.name.contains('#') => {}
             S::Type(decl) => {

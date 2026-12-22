@@ -698,7 +698,15 @@ impl<'a> Analysis<'a> {
                     self.builder = None;
                     self.scopes = outside;
                 }
+                S::Apply(_, args) => {
+                    for arg in args {
+                        self.expr(&arg.value);
+                    }
+                }
                 S::AddOn(a) => {
+                    for e in a.inputs.iter().filter_map(|p| p.default.as_ref()) {
+                        self.expr(e);
+                    }
                     if let Some(body) = &a.body {
                         // As in a function, no top-level captures.
                         let outside = std::mem::replace(&mut self.scopes, vec![Scope::new()]);

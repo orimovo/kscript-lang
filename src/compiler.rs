@@ -1423,6 +1423,7 @@ impl<'a> Context<'a> {
                     self.checked_type(module, ty, at)?;
                 }
             }
+            self.check_inputs(module, add_on)?;
             add_ons::check_body(stmts, add_on, at)?;
         }
         Ok(())
@@ -3142,7 +3143,7 @@ impl Compiler<'_, '_> {
                 S::Lambda(name, f) => self.lambda(name, f, stmt.end - stmt.start)?,
                 S::Guard(policy, params) => self.policy_guard(policy, params)?,
                 // The rest of the body is compiled apart, for `next()`.
-                S::Apply(_) => return self.run_add_ons(),
+                S::Apply(..) => return self.run_add_ons(),
                 // A scalar top-level constant is shared with declared functions.
                 S::Bind { mode, name, .. }
                     if mode == "const"
