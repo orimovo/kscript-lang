@@ -238,7 +238,14 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
     let expected = match name {
         "kscript/io" => "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7",
         "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
-        "kscript/redis" => "1f9cfd6ea0b1e80f0cbae55d6b23e6b59383765d3cc36c5de75b3a0555806b27",
+        "kscript/redis" => {
+            return matches!(
+                digest(source).as_str(),
+                "1f9cfd6ea0b1e80f0cbae55d6b23e6b59383765d3cc36c5de75b3a0555806b27"
+                    // 0.1.3 reads over `hostRedisRead`.
+                    | "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60"
+            );
+        }
         "kscript/process" => "f6cf0508d14f329db0e210b42fe89fae6123ce05565a0d08450ca1586fccb62a",
         // Reviewed with plan step 22, timer wrappers and joined list headers added in step 23. Change this pin with the library.
         "kscript/socket" => "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca",
@@ -401,6 +408,18 @@ fn an_altered_service_adapter_is_not_reviewed() {
     ] {
         assert!(!reviewed("kscript/service", source, Some(&types)));
         assert!(!reviewed("kscript/service", source, None));
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn an_altered_redis_adapter_is_not_reviewed() {
+    for source in [
+        "",
+        "export fn get(key: string): string => hostRedisRead([\"GET\", key])\n",
+        "export fn get(key: string): string => hostExchange(key, \"\")\n",
+    ] {
+        assert!(!reviewed("kscript/redis", source, None));
     }
 }
 

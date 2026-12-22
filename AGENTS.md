@@ -18,6 +18,7 @@ Read the [shared scratch pad](SCRATCHPAD.md) before parallel work. Check for ove
 - Distinguish agreed decisions, proposed experiments and open questions. Test open questions with reversible experiments. Avoid unrelated syntax, dependencies, features and architectural changes.
 
 - Develop KScript packages in [kscript-libraries](https://github.com/orimovo/kscript-libraries). Keep package sources and generated assets out of this repository. Select the library catalogue only by the `catalog/*` tag and SHA-256 in [catalogue.json](catalogue.json). Never pin a kscript-libraries commit or action. Raise the tag through the compatibility job's PR and never lower it. Test current downloads against the same host permissions. Keep HTML rendering and XML data processing in libraries. Do not introduce an XML script dialect.
+- One approved exception (22 December): the host writes the request of a [listed Redis read](docs/security.md#redis-reads), because it must know that the command cannot write. Replies, writes and every other provider stay in libraries.
 - Distribute the `kscript` command as prebuilt release archives. The installer must never fetch source, invoke a compiler or install build tools. Verify archive integrity, platform, profile, upgrades and rollback.
 
 ## Exceptions

@@ -80,7 +80,7 @@ impl Grants {
         match primitive {
             "hostRead" => self.has("read"),
             "hostWrite" => self.has("write"),
-            "hostExchange" => self.has("connect"),
+            "hostExchange" | "hostRedisRead" => self.has("connect"),
             "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => self.has("listen"),
             "hostProcess" => self.has("exec"),
             "hostService" | "hostServiceRead" => self.has("service"),
