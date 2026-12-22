@@ -321,6 +321,8 @@ impl Analysis<'_> {
             && let arms = arms.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>()
             && !arms.is_empty()
         {
+            // A `rule match` line refuses until its fields are written.
+            let result = self.doc.issue["result"].as_str().unwrap_or("null");
             let line = self.source[..start].rfind('\n').map_or(0, |i| i + 1);
             let before = &self.source[line..start];
             let (at, text) = if before.trim().is_empty() {
@@ -332,13 +334,16 @@ impl Analysis<'_> {
                 };
                 let text: String = arms
                     .iter()
-                    .map(|arm| format!("{before}    {arm} => null{eol}"))
+                    .map(|arm| format!("{before}    {arm} => {result}{eol}"))
                     .collect();
                 (line, text)
             } else {
                 let head = self.source[..start].trim_end();
                 let sep = if head.ends_with(',') { " " } else { ", " };
-                let text: Vec<_> = arms.iter().map(|arm| format!("{arm} => null")).collect();
+                let text: Vec<_> = arms
+                    .iter()
+                    .map(|arm| format!("{arm} => {result}"))
+                    .collect();
                 (head.len(), format!("{sep}{}", text.join(", ")))
             };
             edits.push(json!({"name":"Add the missing match arms","kind":"quickfix","range":self.range(&(at..at)),"newText":text}));
