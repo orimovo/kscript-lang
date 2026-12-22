@@ -20,7 +20,7 @@ fn run(main: &str, lib: &str) -> (bool, String, Value) {
     run_command("check", main, lib)
 }
 
-fn run_command(command: &str, main: &str, lib: &str) -> (bool, String, Value) {
+fn folder(main: &str, lib: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir: PathBuf = std::env::temp_dir().join(format!(
         "kscript-add-ons-{}-{}",
@@ -30,6 +30,11 @@ fn run_command(command: &str, main: &str, lib: &str) -> (bool, String, Value) {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("main.kscript"), main).unwrap();
     fs::write(dir.join("lib.kscript"), lib).unwrap();
+    dir
+}
+
+fn run_command(command: &str, main: &str, lib: &str) -> (bool, String, Value) {
+    let dir = folder(main, lib);
     let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
         .args([command, "main.kscript"])
         .current_dir(&dir)
@@ -78,9 +83,10 @@ fn a_wrong_target_fails_at_the_arrow() {
     }
 }
 
-// How an add-on runs is undecided, so a fitting one never compiles to nothing.
+// A declaration without a body has nothing to run, so it never compiles to
+// nothing.
 #[test]
-fn a_fitting_add_on_is_refused_rather_than_skipped() {
+fn an_add_on_without_a_body_is_refused_rather_than_skipped() {
     for function in [
         "fn a(): int->once() => 1",
         "fn a(): int->listed() => 1",
@@ -167,4 +173,322 @@ fn a_linked_index_keeps_its_guard_and_add_on() {
     let (ok, text, _) = run_command("run", caught, &lib("->can(refuse)"));
     assert!(ok, "{text}");
     assert!(text.contains("refused"), "{text}");
+}
+
+const RUNNING: &str = r#"
+export modifier retry<T> on fn(..): T {
+    for i in 0..2 {
+        try { return next() } catch { echo "retry {err.type}" }
+    }
+    return next()
+}
+export modifier outer<T> on fn(..): T {
+    echo "outer in"
+    let value = next()
+    echo "outer out"
+    return value
+}
+export modifier inner<T> on fn(..): T { echo "inner"; return next() }
+export modifier plain<T> on fn(..): T => next()
+export modifier twice<T> on fn(..): T { next(); return next() }
+export modifier shout on fn(string): string => next()->upper()
+export modifier never on fn(..): string => "skipped"
+export modifier fallback on fn(..): string {
+    try { return next() } catch { return "swallowed" }
+}
+export modifier inlined on fn(..): string {
+    let value = next() catch => "swallowed"
+    return value
+}
+export modifier masked on fn(..): string {
+    try {
+        try { return next() } finally { echo "cleanup"; throw {type: "Other", message: "x"} }
+    } catch { return "swallowed" }
+}
+"#;
+
+/// What `main` prints on the VM and in every standalone build.
+fn prints(main: &str, expected: &[&str]) {
+    let names = "retry, outer, inner, plain, twice, shout, never, fallback, inlined, masked";
+    let main = format!("import './lib.kscript' {{ {names} }}\n{main}\n");
+    let dir = folder(&main, RUNNING);
+    let invoke = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{main}\n{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let output = invoke(&["run", "main.kscript"]);
+    let lines: Vec<_> = output["result"]["output"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(lines, expected, "{main}");
+    let mut modes = vec!["--native"];
+    if cfg!(feature = "fast-build") {
+        modes.push("--fast");
+    }
+    for mode in modes {
+        let exe = dir.join(format!("app{mode}{}", std::env::consts::EXE_SUFFIX));
+        invoke(&[
+            "build",
+            "main.kscript",
+            "--out",
+            exe.to_str().unwrap(),
+            mode,
+        ]);
+        let out = Command::new(&exe).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.lines().collect::<Vec<_>>(), expected, "{mode}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_left_add_on_is_outermost_and_next_passes_the_original_arguments() {
+    prints(
+        r#"interface Person { name: string }
+fn full(n: int, word: string = "d", (a: int | b: int)?): string->outer()->inner() {
+    echo "body {n} {word} {a} {b}"
+    return "done"
+}
+fn person(name: string): Person->plain()->plain() { return {name: name} }
+fn hello(name: string): string->shout() => "hi {name}"
+fn bare()->outer() { echo "bare" }
+fn first<T>(items: list<T>): T?->plain() => items[0]
+fn down(n: int): int->plain() => n == 0 ? 0 : down(n - 1)
+fn maybe(n: int): int?->plain() => n > 0 ? n : null
+fn skip(): string->never() { echo "never"; return "body" }
+echo full(1, b: 2)
+echo person("ann").name
+echo hello("bob")
+bare()
+echo first([4, 5])
+echo down(5)
+echo maybe(0) ?? 7
+echo skip()
+let held = hello
+echo ["a"]->map(hello)
+let value: fn(string): string = hello
+echo value("c")"#,
+        &[
+            "outer in",
+            "inner",
+            "body 1 d null 2",
+            "outer out",
+            "done",
+            "ann",
+            "HI BOB",
+            "outer in",
+            "bare",
+            "outer out",
+            "4",
+            "0",
+            "7",
+            "skipped",
+            "[HI A]",
+            "HI C",
+        ],
+    );
+}
+
+#[test]
+fn guards_run_once_per_call_before_any_add_on() {
+    prints(
+        r#"fn ok(n: int): bool { echo "asked"; return n > 0 }
+fn guarded(n: int): int->can(ok)->outer()->twice() { echo "body"; return n }
+echo guarded(1)
+try { echo guarded(0) } catch Forbidden as e { echo "refused" }"#,
+        &[
+            "asked",
+            "outer in",
+            "body",
+            "body",
+            "outer out",
+            "1",
+            "asked",
+            "refused",
+        ],
+    );
+}
+
+// A refusal inside the wrapped body leaves through every kind of handler. An
+// ordinary failure is the add-on's to handle.
+#[test]
+fn an_add_on_never_swallows_a_refusal() {
+    prints(
+        r#"fn no(): bool => false
+fn secret(): string->can(no) => "secret"
+fn a(): string->fallback() => secret()
+fn b(): string->inlined() => secret()
+fn c(): string->masked() => secret()
+fn d(): string->fallback()->masked()->retry() => secret()
+fn e(): string->fallback() { throw {type: "Bad", message: "m"} }
+fn f(): string->masked() { throw {type: "Bad", message: "m"} }
+fn g(): string->inlined() { throw {type: "Bad", message: "m"} }
+fn attempt(act: fn(): string) {
+    try { echo act() } catch { echo err.type }
+}
+attempt(a)
+attempt(b)
+attempt(c)
+attempt(d)
+attempt(e)
+attempt(f)
+attempt(g)"#,
+        &[
+            "Forbidden",
+            "Forbidden",
+            "cleanup",
+            "Forbidden",
+            "cleanup",
+            "Forbidden",
+            "swallowed",
+            "cleanup",
+            "swallowed",
+            "swallowed",
+        ],
+    );
+}
+
+#[test]
+fn a_fatal_failure_passes_through_next() {
+    for body in ["[1][n]", "a(n)", "9223372036854775807 + n"] {
+        let main = format!(
+            "import './lib.kscript' {{ retry }}\nfn a(n: int): int->retry() => {body}\necho a(5)\n"
+        );
+        let plain = main.replace("->retry()", "");
+        let (ok, text, error) = run_command("run", &main, RUNNING);
+        let (_, _, expected) = run_command("run", &plain, RUNNING);
+        assert!(!ok, "{text}");
+        assert_eq!(error["code"], expected["code"], "{text}");
+        assert_ne!(error["code"], "KS_SYNTAX", "{text}");
+        assert!(!text.contains("retry Type"), "{text}");
+    }
+}
+
+/// The code for a library whose only add-on has this source.
+fn library(source: &str) -> String {
+    let (ok, text, error) = run("import './lib.kscript' as lib\necho 1\n", source);
+    assert!(!ok, "{source}: {text}");
+    assert!(
+        error["file"].as_str().unwrap().ends_with("lib.kscript"),
+        "{text}"
+    );
+    error["code"].as_str().unwrap_or_default().into()
+}
+
+// Checked once where it is declared, used or not.
+#[test]
+fn next_is_only_a_call_in_the_add_ons_own_body() {
+    for body in [
+        "return next(1)",
+        "let f = next\n return next()",
+        "return next",
+        "echo [next]\n return next()",
+        "let f = fn() => next()\n return next()",
+        "fn f() { return next() }\n return next()",
+        "let r = parallel { a: next() }\n return next()",
+        "let next = 1\n return next()",
+        "for next in [1] { echo 1 }\n return next()",
+        "let f = fn(next) => 1\n return next()",
+        "try { return next() } catch Forbidden as e { throw e }",
+        "try { return next() } catch Bad|Forbidden as e { throw e }",
+        "let v = next() catch Forbidden => next()\n return v",
+        "try { return next() } finally { return next() }",
+        "for i in 0..2 { try { next() } finally { break } }\n return next()",
+        "for i in 0..2 { try { next() } finally { continue } }\n return next()",
+    ] {
+        let source = format!("export modifier m<T> on fn(..): T {{\n {body}\n}}\n");
+        assert_eq!(library(&source), "KS_ADDON_NEXT", "{body}");
+    }
+    // Nor can an import take the name.
+    let dir = folder(
+        "import './lib.kscript' { next }\nmodifier m<T> on fn(..): T => next()\n",
+        "export fn next(): int => 1\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .args(["check", "main.kscript"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["diagnostics"][0]["code"], "KS_DUPLICATE", "{data}");
+    // A loop inside the cleanup is its own.
+    let source = "export modifier m<T> on fn(..): T {\n try { return next() } \
+                  finally { for i in 0..2 { break } }\n}\n";
+    let (ok, text, _) = run("import './lib.kscript' as lib\necho 1\n", source);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_body_returns_what_the_target_declares() {
+    for (declaration, code) in [
+        ("m<T> on fn(..): T => 1", "KS_TYPE"),
+        ("m<T> on fn(..): T => null", "KS_TYPE"),
+        ("m<T> on fn(..): T => \"1\"->parseJson()", "KS_TYPE"),
+        (
+            "m<T> on fn(..): T { let v = next() catch => 1\n return v }",
+            "KS_TYPE",
+        ),
+        ("m<T> on fn(..): T { next() }", "KS_RETURN"),
+        (
+            "m<T> on fn(..): T => mk(next(), 1).v\nstruct Bx<T> { v: T }\n\
+             fn mk<T>(x: T, y: any): Bx<T> => {v: y}",
+            "KS_TYPE",
+        ),
+        (
+            "m<T> on fn(..): T => Bx(next())->put(1).v\nstruct Bx<T> { v: T\n\
+             fn put(x: any): Bx<T> => {v: x} }",
+            "KS_TYPE",
+        ),
+        ("m on fn(..): string => 1 + 1", "KS_TYPE"),
+        ("m on fn(..) { next() }", "KS_SIGNATURE"),
+        ("m<T> on fn(..): T => missing()", "KS_CALL"),
+        (
+            "m<T> on fn(..): T => next()\nfn next() => 1",
+            "KS_DUPLICATE",
+        ),
+    ] {
+        assert_eq!(
+            library(&format!("export modifier {declaration}\n")),
+            code,
+            "{declaration}"
+        );
+    }
+    for function in ["fn a(): int->shout() => 1", "fn a(): int->never() => 1"] {
+        let main = format!("import './lib.kscript' {{ shout, never }}\n{function}\n");
+        let (ok, text, error) = run(&main, RUNNING);
+        assert!(!ok, "{text}");
+        assert_eq!(error["code"], "KS_ADDON_TARGET", "{function}");
+    }
+}
+
+// Host work and output behind an add-on are still seen from outside.
+#[test]
+fn a_parallel_entry_sees_what_an_add_on_does() {
+    let main = "import './lib.kscript' { inner, plain }\nfn a(): int->plain()->ADD() => 1\n\
+                echo (parallel { a: a() }).a\n";
+    let (ok, text, error) = run(&main.replace("ADD", "inner"), RUNNING);
+    assert!(!ok, "{text}");
+    assert_eq!(error["code"], "KS_PARALLEL", "{text}");
+    let (ok, text, _) = run(&main.replace("ADD", "plain"), RUNNING);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn copied_arguments_are_bounded() {
+    let params: Vec<_> = (0..1024).map(|i| format!("a{i}: int")).collect();
+    let main = format!(
+        "modifier m<T> on fn(..): T {{\n{}return next()\n}}\nfn f({}): int->m() => 1\n",
+        "next()\n".repeat(1024),
+        params.join(", ")
+    );
+    assert_eq!(refused(&main).0, "KS_LIMIT");
 }
