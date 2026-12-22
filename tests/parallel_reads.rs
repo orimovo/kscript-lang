@@ -251,6 +251,34 @@ export fn send(fields: list<string>): any => hostService(fields)
         }
     }
 
+    // Text read in an entry is untyped data, so its literal field names the
+    // struct. A union made in an entry keeps its struct in the block's result.
+    #[test]
+    fn a_union_read_or_made_in_an_entry_keeps_its_struct() {
+        const TYPES: &str = "struct Cat { name: string }\nstruct Dog { name: string }\ntype Pet = Cat | Dog\n\
+             struct Usa { country: \"US\", zip: string }\nstruct Gb { country: \"GB\", postcode: string }\ntype Any = Usa | Gb\n\
+             fn pet(dog: bool): Pet {\n    if dog { return Dog(name: \"x\") }\n    return Cat(name: \"x\")\n}\n\
+             fn say(p: Pet): string => match p { Cat => \"cat\", Dog => \"dog\" }\n\
+             fn area(m: Any): string => match m { Usa => m.zip, Gb => m.postcode }\n";
+        let main = format!(
+            "{TYPES}fn load(name: string): Any => lib.text(name)->parseJson()\n\
+             let r = parallel {{ cat: pet(false), dog: pet(true), said: say(pet(true)), gb: load(\"gb.json\") }}\n\
+             echo \"{{say(r.cat)}} {{say(r.dog)}} {{r.said}} {{area(r.gb)}}\"\n"
+        );
+        let project = Project::new("unions", &["read"], LIBRARY_FILES, &main);
+        project.write("data/gb.json", r#"{"country":"GB","postcode":"N1"}"#);
+        for program in programs(&project) {
+            let output = start(&project, &program, &["--read", "data"]);
+            assert_eq!(printed(&output, &program), "cat dog dog N1");
+        }
+        let main = format!(
+            "{TYPES}fn load(name: string): Pet => lib.text(name)->parseJson()\n\
+             let r = parallel {{ a: load(\"gb.json\") }}\n"
+        );
+        project.sources(LIBRARY_FILES, &main);
+        assert_eq!(project.lock_code(), "KS_TYPE");
+    }
+
     const LIBRARY_FILES: &str = "export fn text(name: string): string => hostRead(name)\n\
                                  export fn size(text: string): int => hostByteLength(text)\n";
 

@@ -6,7 +6,11 @@ use std::{fs::File, io::Read, path::Path};
 mod derive;
 #[path = "syntax/rules.rs"]
 pub(crate) mod rules;
+#[path = "syntax/union.rs"]
+mod union;
 pub use rules::StructRule;
+#[allow(unused_imports)] // The standalone formatter has no compiler.
+pub(crate) use union::{UNION, union_member};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {
@@ -3110,6 +3114,9 @@ impl<'a> Parser<'a> {
         let sealed = self.take("sealed");
         self.need("type")?;
         let name = self.type_name()?;
+        if !sealed && self.take("=") {
+            return union::members(self, name, export);
+        }
         self.need("with")?;
         self.need("[")?;
         let base = self.name()?;

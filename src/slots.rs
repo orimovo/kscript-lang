@@ -226,10 +226,12 @@ fn encode(value: &Val, out: &mut Vec<u8>, depth: usize, limit: usize) -> Result<
         }
         // Methods hold captured values that nothing here can compare.
         Val::Map(items) if !items.metadata.is_empty() => return Err("KS_TYPE".into()),
-        // Any other mark is a struct with private fields.
-        Val::Map(items) if items.mark() > TAGGED => return Err("KS_HIDDEN".into()),
+        // Any other proof is a struct with private fields.
+        Val::Map(items) if items.proof() > TAGGED => return Err("KS_HIDDEN".into()),
         Val::Map(items) => {
-            out.extend([b'm', items.mark() as u8]);
+            out.extend([b'm', items.proof() as u8]);
+            // Two structs of a union can hold the same fields.
+            out.extend(items.member().to_le_bytes());
             out.extend((items.len() as u64).to_le_bytes());
             for (key, item) in items.iter() {
                 text(key, out);
@@ -303,15 +305,16 @@ impl<'a> Input<'a> {
             }
             b'm' => {
                 let mark = u32::from(self.take(1)?[0]);
+                let member = u32::from_le_bytes(self.take(4)?.try_into().ok()?);
                 let mut items = BTreeMap::new();
                 for _ in 0..self.len()? {
                     items.insert(self.text()?.to_owned(), self.value(depth + 1)?);
                 }
                 let map = Shared::new(items);
-                Val::Map(if mark == TAGGED {
-                    map.with_mark(TAGGED)
-                } else {
-                    map
+                Val::Map(match (mark, member) {
+                    (TAGGED, _) => map.with_mark(TAGGED),
+                    (_, 0) => map,
+                    (_, member) => map.with_member(member),
                 })
             }
             b'x' => {

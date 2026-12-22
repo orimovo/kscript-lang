@@ -441,6 +441,67 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         format!("fn {}({params}){result}", f["name"].as_str().unwrap())
     }
 
+    /// `@param` text joins its typed parameter and never replaces the list.
+    #[test]
+    fn describe_keeps_every_typed_parameter() {
+        let manifest = json!({"schemaVersion":1,"name":"kscript/page","kind":"library",
+            "version":"0.1.0","exports":{".":"src/index.kscript"},"dependencies":{},
+            "capabilities":[]})
+        .to_string();
+        let source = "/// One parameter has docs.\n\
+            ///\n\
+            /// - second: the other one\n\
+            export fn partly(first: string, second: int = 1): string => first\n\
+            /// No parameter has docs.\n\
+            export fn plain(value: string): string => value\n";
+        let catalogue = json!({"schemaVersion":1,"files":{
+            "kscript-page/kscript.json": manifest,
+            "kscript-page/src/index.kscript": source,
+        }});
+        let dir = scratch("describe-params");
+        let path = dir.join("kscript-libraries-v1.json");
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let output = cli()
+            .args(["describe", "kscript/page", "--json"])
+            .env("KSCRIPT_CATALOG", &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let described = json_out(&output)["result"].clone();
+        let shape = |name: &str| {
+            described["functions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == name)
+                .unwrap()["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    (
+                        p["name"].as_str().unwrap().to_owned(),
+                        p["type"].as_str().unwrap().to_owned(),
+                        p["default"] == true,
+                        p["docs"].is_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = |name: &str, kind: &str, default, docs| {
+            (name.to_owned(), kind.to_owned(), default, docs)
+        };
+        assert_eq!(
+            shape("partly"),
+            [
+                row("first", "string", false, false),
+                row("second", "int", true, true)
+            ]
+        );
+        assert_eq!(shape("plain"), [row("value", "string", false, false)]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// `describe` lowers `view` blocks the way a normal load does.
     #[test]
     fn describe_lowers_view_declarations() {
@@ -526,7 +587,27 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
                 .output()
                 .unwrap();
             let described = json_out(&described)["result"].clone();
+            // The page and `describe` share their data, so compare that data
+            // with the source: a declaration with parameters must list some.
+            let prefix = format!("kscript-{slug}/");
+            let sources = data["files"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(path, _)| path.starts_with(&prefix) && path.ends_with(".kscript"))
+                .filter_map(|(_, source)| source.as_str())
+                .collect::<Vec<_>>();
             for f in described["functions"].as_array().unwrap() {
+                let opening = format!("export fn {}(", f["name"].as_str().unwrap());
+                let takes_parameters = sources.iter().flat_map(|s| s.lines()).any(|line| {
+                    line.strip_prefix(&opening)
+                        .is_some_and(|rest| !rest.starts_with(')'))
+                });
+                assert!(
+                    !takes_parameters || !f["parameters"].as_array().unwrap().is_empty(),
+                    "{slug} {}",
+                    f["name"]
+                );
                 assert!(
                     page.contains(&escape(&signature(f))),
                     "{slug} {}",

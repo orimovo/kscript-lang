@@ -870,6 +870,7 @@ impl Compiler<'_, '_> {
         child.at = self.at;
         for (slot, kind) in checked {
             let key = child.key(&kind);
+            child.cx.decodable(&kind, self.at)?;
             child.emit(Op::Load(slot));
             child.emit(Op::Boundary(key));
             child.emit(Op::Store(slot));
@@ -2835,6 +2836,7 @@ impl Compiler<'_, '_> {
             self.self_checks.pop();
         }
         let key = self.key(record);
+        self.cx.decodable(record, at)?;
         let pc = self.emit(Op::Parse(key));
         self.spans[pc] = at;
         Ok(())
