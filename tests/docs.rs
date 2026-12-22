@@ -502,6 +502,51 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn describe_lists_exported_add_ons() {
+        let manifest = json!({"schemaVersion":1,"name":"kscript/page","kind":"library",
+            "version":"0.1.0","exports":{".":"src/index.kscript"},"dependencies":{},
+            "capabilities":[]})
+        .to_string();
+        let source = "/// Tries again.\n\
+            ///\n\
+            /// - times: how often\n\
+            /// ```kscript\n\
+            /// fn f(): int->again(2) => 1\n\
+            /// ```\n\
+            export modifier again<T>(times: int = 73) on fn(..): T => next()\n\
+            export modifier only on fn()\n\
+            modifier own<T> on fn(..): T => next()\n";
+        let catalogue = json!({"schemaVersion":1,"files":{
+            "kscript-page/kscript.json": manifest,
+            "kscript-page/src/index.kscript": source,
+        }});
+        let dir = scratch("describe-add-ons");
+        let path = dir.join("kscript-libraries-v1.json");
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let output = cli()
+            .args(["describe", "kscript/page", "--json"])
+            .env("KSCRIPT_CATALOG", &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let described = json_out(&output)["result"].clone();
+        let [again] = described["addOns"].as_array().unwrap().as_slice() else {
+            panic!("{described}");
+        };
+        assert_eq!(again["name"], "again");
+        assert_eq!(again["on"], "fn(..): T");
+        assert_eq!(again["examples"].as_array().unwrap().len(), 1);
+        let times = &again["parameters"][0];
+        assert_eq!(
+            (&times["type"], &times["default"]),
+            (&json!("int"), &json!(true))
+        );
+        assert!(times["docs"].is_string());
+        assert!(!described.to_string().contains("73"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// `describe` lowers `view` blocks the way a normal load does.
     #[test]
     fn describe_lowers_view_declarations() {

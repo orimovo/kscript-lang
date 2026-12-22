@@ -325,7 +325,7 @@ impl Server {
             if file.owner != uri
                 && let Some(stmt) = tree
                     .iter()
-                    .find(|s| !matches!(s.kind, S::Type(_) | S::Constant { .. }))
+                    .find(|s| !matches!(s.kind, S::Type(_) | S::AddOn(_) | S::Constant { .. }))
             {
                 return Err(
                     json!({"code":"KS_MODULE_BODY","message":"Expected a type or constant declaration","start":stmt.start,"end":stmt.end}),
@@ -481,7 +481,7 @@ impl Server {
                         self.workspace.imported(&key, alias, path)?;
                         remaining.remove(alias)?;
                     }
-                    S::Fn(_) | S::Type(_) | S::Constant { .. } => {}
+                    S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {}
                     _ if i > 0 => return None,
                     _ => {}
                 }

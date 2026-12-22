@@ -548,8 +548,10 @@ fn command(
                 .into_iter()
                 .flatten()
                 .for_each(omit_hidden);
+            let mut functions = compiled.symbols.clone();
+            let add_ons = compiler::list_add_ons(&modules, &mut functions)?;
             #[allow(unused_mut)]
-            let mut result = json!({"modules":module_info(),"functions":compiled.symbols,"types":types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()});
+            let mut result = json!({"modules":module_info(),"functions":functions,"addOns":add_ons,"types":types,"instructions":compiled.program.bodies.iter().map(|b|b.ops.len()).sum::<usize>()});
             #[cfg(feature = "lsp")]
             {
                 result["docs"] = doc::describe(&modules);

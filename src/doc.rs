@@ -33,6 +33,13 @@ pub(crate) struct Entry {
     pub params: Vec<String>,
 }
 
+impl Entry {
+    /// Whether its doc lines can describe parameters.
+    fn takes_arguments(&self) -> bool {
+        matches!(self.kind, "fn" | "modifier")
+    }
+}
+
 /// Targets that accept each attribute.
 fn allowed(attr: &str, entry: &Entry, member: bool) -> bool {
     match attr {
@@ -197,6 +204,7 @@ fn declared(stmt: &Stmt) -> Option<(String, &'static str, bool)> {
             },
             t.export,
         )),
+        S::AddOn(a) if a.body.is_some() => Some((a.name.clone(), "modifier", a.export)),
         S::Constant { name, .. } => Some((name.clone(), "const", true)),
         S::Bind { mode, name, .. } if mode == "const" => Some((name.clone(), "const", false)),
         _ => None,
@@ -312,6 +320,7 @@ pub(crate) fn entries(source: &str, stmts: &[Stmt]) -> Vec<Entry> {
             let (lines, attrs) = leading(source, from, start);
             let params = match &stmt.kind {
                 S::Fn(f) => f.params.iter().map(|p| p.name.clone()).collect(),
+                S::AddOn(a) => a.inputs.iter().map(|p| p.name.clone()).collect(),
                 _ => vec![],
             };
             let members = if kind == "interface" || kind == "enum" {
@@ -353,7 +362,7 @@ fn parts(entry: &Entry) -> Parts {
     let mut parameters = Vec::new();
     for (_, line) in &entry.lines {
         match parameter_line(line) {
-            Some((name, doc)) if entry.kind == "fn" => {
+            Some((name, doc)) if entry.takes_arguments() => {
                 parameters.push((name.to_owned(), doc.to_owned()))
             }
             _ => prose.push(line.as_str()),
@@ -405,7 +414,7 @@ fn metadata_of(entry: &Entry) -> Value {
     if let Some(a) = attr(entry, "throws") {
         item["throws"] = json!(a.args.iter().map(|x| &x.1).collect::<Vec<_>>());
     }
-    if entry.kind == "fn" {
+    if entry.takes_arguments() {
         item["parameters"] = json!(
             doc.parameters
                 .iter()
@@ -593,7 +602,7 @@ pub(crate) fn errors(module: &Module, graph: &[Module]) -> Vec<Value> {
         for member in &entry.members {
             check_entry(member, true, module, graph, &mut found);
         }
-        if entry.kind == "fn" {
+        if entry.takes_arguments() {
             for (at, line) in &entry.lines {
                 if let Some((name, _)) = parameter_line(line)
                     && !entry.params.iter().any(|p| p == name)

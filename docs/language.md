@@ -1105,6 +1105,7 @@ fn rates(day: string): string->retry(5) => load(day)
 | Order | As written, the left one is outermost. `->can` comes first, and a guard after an add-on is `KS_SYNTAX`. Guards run once per call, and a refusal touches no add-on |
 | Failures | An add-on can catch an ordinary failure of `next()`. `Forbidden` passes every `catch`, naming it is `KS_ADDON_NEXT`, and a `finally` still runs but cannot replace it or leave early. Fatal failures pass as everywhere |
 | Name | Declared in the same file or listed by name in the import. Otherwise `KS_CALL`, or `KS_PRIVATE` for a private one |
+| Listings | After a function's header, `->` completes the add-ons in the file or listed in its imports that fit it. `describe FILE` lists every add-on in `addOns` and, on each function of the application, their names in `fits`. `describe kscript/NAME` lists the exported ones. One without a body is never listed. A `- name: text` line in the doc comment documents an argument, and one that names none is `KS_DOC`. ⚠️ An add-on that keeps results is still listed for a function whose body reads the request or runs a `->can` further in, and is refused when it is used |
 | Wrong target | `KS_ADDON_TARGET` at the `->`. Methods, block members, `fn` expressions and nested functions take none |
 | No body | The add-on only declares. Using it is `KS_ADDON_PENDING` |
 | Cost | Each use compiles its own copy, called directly. A call uses one frame for the function, one per add-on and one for the body, out of 256. At most 2,048 made functions 1 MiB of copied source and 1,048,576 forwarded arguments a program (`KS_LIMIT`) |
@@ -1130,13 +1131,13 @@ export modifier cache<T>(age: duration = 5m) on fn(..): T {
 | Slot | One for each use of an add-on. Two functions, packages or uses never share. Requests and workers of one process do. A restart, a dev reload or a new test starts empty |
 | Kept | For 1 ms to 1 day (`KS_ADDON_SLOT` otherwise). `null` and results over 1 MiB are not kept. A slot holds 1,024 values and 4 MiB and drops its soonest to end. The process holds 64 MiB and then keeps nothing new |
 | Read | `T?`. A value past its age, damaged or no longer of the declared type is `null` |
-| Refused | At the `->` (`KS_ADDON_SLOT`): a hidden or function parameter, a hidden, sealed or function result, and a function that itself, or through what it calls, reads or answers the current request, or runs a `->can` or `->use` further in, on a function or a route. As it runs: a hidden value (`KS_HIDDEN`) or function (`KS_TYPE`) inside an argument or result |
+| Refused | At the `->` (`KS_ADDON_SLOT`): a hidden or function parameter, a hidden or function result, a result that is sealed or holds a sealed type at any depth, and a function that itself, or through what it calls, reads or answers the current request, or runs a `->can` or `->use` further in, on a function or a route. As it runs: a hidden value (`KS_HIDDEN`) or function (`KS_TYPE`) inside an argument or result |
 
 The function's own guards run on every call, kept or not. Pass whatever decides the answer, such as the person or the tenant, as an argument ([security](security.md#kept-results)).
 
 An add-on's body is checked where it is declared, used or not. It keeps its library's grants and the wrapped body keeps its own ([security](security.md#function-add-ons)).
 
-Not built: clearing a kept value, keys of your own, add-ons on methods, `->alias.name()`, and editor or `describe` listings ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test add_ons --test add_on_slots`.
+Not built: clearing a kept value, keys of your own, add-ons on methods, `->alias.name()`, and hover, definition and rename on an add-on's name ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test add_ons --test add_on_slots`.
 
 ## Typed route literals
 

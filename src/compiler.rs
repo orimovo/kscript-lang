@@ -13,6 +13,9 @@ type Span = (usize, usize);
 mod add_ons;
 mod arguments;
 mod derived;
+#[cfg(feature = "docs")]
+pub(crate) use add_ons::describe as describe_add_on;
+pub(crate) use add_ons::{Fits, list as list_add_ons};
 pub(crate) use arguments::{method_flags, method_words};
 pub(crate) use derived::link_marks;
 mod builders;
@@ -384,6 +387,8 @@ struct Context<'a> {
     unions: bool,
     /// The union each type holds, by rule and what was asked.
     held: std::cell::RefCell<HashMap<(usize, bool, bool), Option<usize>>>,
+    /// Whether each type asked about holds a sealed one.
+    sealed_in: std::cell::RefCell<HashMap<usize, bool>>,
     constructing: bool,
     /// Warnings found while compiling, such as a skipped model field.
     notes: Vec<Value>,
@@ -757,6 +762,7 @@ impl<'a> Context<'a> {
             pending: vec![],
             unions: false,
             held: Default::default(),
+            sealed_in: Default::default(),
             constructing: true,
             notes: vec![],
             links: Default::default(),
