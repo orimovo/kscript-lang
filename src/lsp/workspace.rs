@@ -476,12 +476,9 @@ impl Server {
             module.stmts = tree;
             let mut remaining = module.imports.clone();
             for stmt in &module.stmts {
-                match &stmt.kind {
-                    S::Import { path, alias, .. } => {
-                        self.workspace.imported(&key, alias, path)?;
-                        remaining.remove(alias)?;
-                    }
-                    _ => {}
+                if let S::Import { path, alias, .. } = &stmt.kind {
+                    self.workspace.imported(&key, alias, path)?;
+                    remaining.remove(alias)?;
                 }
             }
             if !remaining.is_empty() {
