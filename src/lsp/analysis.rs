@@ -1279,17 +1279,37 @@ impl<'a> Analysis<'a> {
                     .result
                     .as_deref()
                     .map_or(String::new(), |r| format!(": {r}"));
-                let word = if child.action { "action" } else { "fn" };
+                let word = match (child.action, child.computed) {
+                    (true, _) => "action",
+                    (_, true) => "computed",
+                    _ => "fn",
+                };
                 let signature = format!("{word} {}({}){result}", child.name, params.join(", "));
                 let id = declare(
                     self,
                     &child.name,
                     name_at,
                     child.end,
-                    "action",
-                    "action",
+                    if child.computed { "slot" } else { "action" },
+                    match &method.result {
+                        Some(ty) if child.computed => ty,
+                        _ => "action",
+                    },
                     signature,
                 );
+                if child.computed {
+                    slots.push(id);
+                }
+                // The body was read first, so its parameters are known.
+                self.symbols[id].parameters = method
+                    .params
+                    .iter()
+                    .filter_map(|p| {
+                        self.symbols
+                            .iter()
+                            .position(|s| s.kind == "parameter" && s.selection.start == p.start)
+                    })
+                    .collect();
                 // Only an action completes and resolves in `on={…}`.
                 if child.action {
                     actions.push(id);
@@ -1337,6 +1357,18 @@ impl<'a> Analysis<'a> {
     /// `{name.path}` and `on={action}` in fence text that starts at `base`.
     fn fence_path(&mut self, base: usize, text: &str, r: &FenceRef<'_>, actions: &[usize]) {
         let at = base + r.start;
+        if let Some(action) = r.input {
+            let input = actions
+                .iter()
+                .find(|&&id| self.symbols[id].name == action)
+                .into_iter()
+                .flat_map(|&id| &self.symbols[id].parameters)
+                .find(|&&id| self.symbols[id].name == r.names[0]);
+            if let Some(&id) = input {
+                self.record(at..at + r.names[0].len(), id, false);
+            }
+            return;
+        }
         if r.handler {
             let name = &text[r.start..r.start + r.names[0].len()];
             if let Some(&id) = actions.iter().find(|&&id| self.symbols[id].name == name) {
@@ -1633,7 +1665,11 @@ impl<'a> Analysis<'a> {
             E::Call(target, args) => {
                 let mut function = None;
                 if let E::Name(name) = &target.kind {
-                    function = self.functions.get(name).copied();
+                    // A computed value of the component comes before a function.
+                    let slot = self
+                        .lookup(name)
+                        .filter(|&id| self.symbols[id].kind == "slot");
+                    function = slot.or_else(|| self.functions.get(name).copied());
                     if let Some(at) = name_span(self.source, target.start..target.end, name) {
                         if let Some(id) = function {
                             self.record(at, id, false);
@@ -1772,6 +1808,8 @@ pub(super) struct FenceRef<'t> {
     pub names: Vec<&'t str>,
     /// The reference is the value of `on=` or `on:submit=`.
     pub handler: bool,
+    /// The action whose input this `bind=` names.
+    pub input: Option<&'t str>,
 }
 
 /// Each name in a top-level `export { … }` list, with its span.
@@ -1801,7 +1839,26 @@ pub(super) fn export_list_names(source: &str) -> Vec<(Span, &str)> {
 /// Whether fence text before a `=` ends in an attribute that takes an action.
 pub(super) fn action_attribute(before: &str) -> bool {
     let name = before.trim_end();
-    name.ends_with("on") || name.ends_with("on:submit")
+    ["on", "on:submit", "on:click"]
+        .iter()
+        .any(|attribute| name.ends_with(attribute))
+}
+
+/// The action whose input a `bind` before a `=` names: that of the form open
+/// at this point of the fence.
+pub(super) fn bound_action(before: &str) -> Option<&str> {
+    let rest = before.trim_end().strip_suffix("bind")?;
+    if !rest.ends_with(|c: char| c.is_ascii_whitespace()) {
+        return None;
+    }
+    let (_, form) = rest.rsplit_once("on:submit")?;
+    let (name, inside) = form
+        .trim_start()
+        .strip_prefix('=')?
+        .trim_start()
+        .strip_prefix('{')?
+        .split_once('}')?;
+    (!inside.contains("</form")).then_some(name)
 }
 
 /// The references in fence text, tolerant of an unfinished document: a brace
@@ -1838,7 +1895,12 @@ pub(super) fn fence_references(text: &str) -> Vec<FenceRef<'_>> {
                     let handler = before.ends_with('=')
                         && action_attribute(&before[..before.len() - 1])
                         && names.len() == 1;
+                    let input = before
+                        .strip_suffix('=')
+                        .filter(|_| names.len() == 1)
+                        .and_then(bound_action);
                     found.push(FenceRef {
+                        input,
                         start,
                         names,
                         handler,
