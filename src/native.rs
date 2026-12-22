@@ -232,11 +232,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 .flat_map(|b| &b.ops)
                 .any(|op| matches!(*op,Op::Host(k) if program.strings[k].as_ref()==name))
         };
-        let connect = if uses("hostExchange") {
+        let connect = if uses("hostExchange") || uses("hostRedisRead") {
             include_str!("connect.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::net::SocketAddr,&'static str> {Err("KS_GRANT")}
-            pub fn exchange(_: std::net::SocketAddr,_:&str,_:&str,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+            pub fn exchange(_: std::net::SocketAddr,_:&str,_:&str,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}
+            pub fn read(_: std::net::SocketAddr,_:&crate::values::Val,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod connect {{\n{connect}\n}}").unwrap();
         let provider = uses("hostService") || uses("hostServiceRead");

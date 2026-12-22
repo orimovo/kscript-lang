@@ -170,7 +170,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | --- | --- | --- |
 | `read`, `write` | `hostRead`, `hostWrite` respectively | Each operation has its own directory grant |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
-| `connect` | `hostExchange` | One approved network endpoint |
+| `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` | One absolute executable |
 | `service` | `hostService`, `hostServiceRead` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
 | `clock` | `hostClock` | None. The delegation is the whole grant |
@@ -192,7 +192,7 @@ A library that delegates HTTP calls to the reviewed adapter needs `"listen": tru
 
 Run `kscript serve` in a generated full-stack or API project. It serves plain HTTP on `127.0.0.1:8000`. No certificate, directory, process, provider or outbound connection is required. The file-backed web starter needs `kscript serve --read data`. Supply a file explicitly or use the project entry. To require a current lock append `--locked`. Use `--port 0` for an available port, or explicitly choose one listener. The server prints its URL after binding. The developer command warns when you opt in to public HTTP. Network observers can read or change plaintext traffic. Keep credentials off public HTTP and leave secure cookies and outbound certificate checks enabled.
 
-**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls ignores its arguments. See the [budget regressions](../tests/budgets.rs).
+**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls ignores its arguments. See the [budget regressions](../tests/budgets.rs).
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives a UTF-8 HTTP/1.1 request with bounded headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. Concurrency can multiply total memory and simultaneously exercise the same grants. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
@@ -331,6 +331,8 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 A [derived field](language.md#derived-fields-and-nested-structs) resolves to the source's own type and rule, so it cannot be looser. A `private` source can be derived only in the file that wrote the mark. A `private set` source, which every file may read, can be derived anywhere and stays `private set`: only the deriving file sets it, on its own struct, and data never does. A mark is tied to the deriving struct, whose value is not accepted as the source. The compiler checks each derived field against the strictest mark along the whole chain of sources and refuses one whose mark is missing. A default written on a derived field must pass the source's rules, and a [literal field](language.md#derived-fields-and-nested-structs) is a `oneOf` of one value, so input is never filled in or corrected. A nested struct composes its parent and cannot declare a parent field again, so no variant makes one optional, looser or visible. One file marks a private field: if any other part of a composed struct, from another file, declares it, marked or not, that is `KS_PRIVATE`. Otherwise that file could set it, read it, give it a default or clear the default its methods rely on. Regression: [`tests/derived_types.rs`](../tests/derived_types.rs).
 
+[`value->toJson(Struct, {..})`](language.md#write-a-value-as-another-struct) builds the struct only to write it: the program gets text, never the value. So another file may fill a derived `private set` field from the value it could read anyway, and may not give one itself (`KS_PRIVATE`). A `private` field is read only in its own file and never written. Elsewhere an optional one is left out and a required one is `KS_PRIVATE`. Only fields written `from` the value's struct are copied, so a field added to the source later is not published.
+
 ## Unions of structs
 
 A [union](language.md#unions-of-structs) adds no way to read a field. It says which struct a value is, and that struct's own rules decide the rest.
@@ -462,7 +464,27 @@ flowchart TD
 
 `--exec` grants one absolute executable. The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
 
-The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, clears the child environment, closes stdin and caps each UTF-8 stream at 1 MiB. Its deadline is five seconds or the remaining request budget. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
+The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, clears the child environment, closes stdin and caps each UTF-8 stream at 1 MiB. Its [time limit](#process-time-limit) is five seconds unless the call sets another. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
+
+### Process time limit
+
+A program started by `p.run` is stopped after five seconds. Set `timeout:` to change that, from `1ms` to `15m`.
+
+```kscript fragment
+import "kscript/process" as p
+
+let built = p.run(args: ["build"], timeout: 2m)
+```
+
+| Case | Result |
+| --- | --- |
+| `timeout:` passes first | `KS_PROCESS_TIMEOUT`. Raise `timeout:` |
+| A request deadline or `--deadline` passes first | `KS_TIMEOUT`. A longer `timeout:` does not help |
+| `timeout:` under `1ms` or over `15m` | `KS_VALUE_LIMIT` |
+
+No grant changes: `--exec` still decides what runs, and `timeout:` only how long. The parameter needs the `kscript/process` release that has it, and a compiler newer than 0.13.0. A delegated package calls `hostProcess(args)` or `hostProcess(args, timeout)`.
+
+On the first run of a newly built program, Windows can take longer than usual to start it, probably because of an antivirus scan (not measured). Check: `cargo test --locked --all-features --test process_timeout --test process`.
 
 `--connect` grants a single numeric loopback or private TCP endpoint. The [network](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-net/src/index.kscript) and [Redis](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-redis/src/index.kscript) adapters share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. Redis currently requires unauthenticated RESP2, QUIT and the default database. Never assume a timed-out write was rolled back.
 
@@ -494,7 +516,7 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 
 | Boundary | Rule |
 | --- | --- |
-| Host operations in an entry | A fixed list in the [compiler](../src/compiler/parallel.rs): `hostRead`, `hostByteLength`, `hostServiceRead`. Any other, including one added later, is `KS_PARALLEL`, also when a called function reaches it. A function value is refused whatever it holds |
+| Host operations in an entry | A fixed list in the [compiler](../src/compiler/parallel.rs): `hostRead`, `hostByteLength`, `hostServiceRead`, `hostRedisRead`. Any other, including one added later, is `KS_PARALLEL`, also when a called function reaches it. A function value is refused whatever it holds |
 | Provider operations | A fixed list in the [host](../src/service.rs), matched exactly: `sql.query`, and `http.request` with `GET` or `HEAD`. Anything else is `KS_READ_ONLY` before the provider starts or receives a byte |
 | The mark | `hostServiceRead` puts the field `read` before the operation and refuses a script that sends it. A provider that does not know the mark refuses the frame. ⚠️ The mark asks for a read, it proves nothing: `hostService` can send the same fields, so the provider must check the operation behind the mark itself |
 | ⚠️ SQL text | The host does not parse it. A `SELECT` can write through a function, so the provider must run a marked query where the database itself refuses writes, such as a read-only transaction |
@@ -503,7 +525,22 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 | Kept results | An entry cannot use an add-on's `slot`. A [kept function](#kept-results) may read in a block of its own, and what it read is then as old as the kept value |
 | Production profile | No host operation exists, so neither does this one |
 
-The provider half is in [kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110) (`kscript-services` 0.1.0-rc.15). An older provider answers `ok: false`. Redis reads follow once the host speaks its protocol ([decision](roadmap.md#decided-reads-in-parallel-blocks)). Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
+The provider half is in [kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110) (`kscript-services` 0.1.0-rc.15). An older provider answers `ok: false`. Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
+
+### Redis reads
+
+`hostRedisRead(args)` sends one Redis command and returns the raw reply. It takes the delegation, the `--connect` endpoint and the limits of `hostExchange`.
+
+| Boundary | Rule |
+| --- | --- |
+| Commands | A fixed list in the [host](../src/connect.rs), matched exactly with its operand count: `PING`, `GET key`, `EXISTS key`. Any other command is `KS_READ_ONLY`, and an argument that is not a list of text is `KS_TYPE`, before a connection opens |
+| Request | The host writes it, with each operand behind its length in bytes, then `QUIT`. An operand that holds line breaks or another command stays data |
+| Reply | Not read by the host. `kscript/redis` checks it, as before |
+| Deadline | The connection is closed at the deadline (`KS_TIMEOUT`) and nothing is sent again. The server may still finish a read it has received |
+| ⚠️ Endpoint | The grant names an address, not a protocol. The command only reads if a Redis server answers there and has not renamed its commands. A line-based service such as memcached could take the lines of a key as commands, writes included, also from a `parallel` entry. Grant a Redis endpoint only |
+| ⚠️ Other calls | `hostExchange` with the same delegation can still send any bytes, a write included. It is refused in a `parallel` entry |
+
+Why the host and not `kscript-services`: a provider operation would replace the `--connect` grant with `--service`. Regression: `connect::tests` in [connect.rs](../src/connect.rs) and [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
 
 ### Stopping a provider read
 

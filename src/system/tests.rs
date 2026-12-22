@@ -537,6 +537,21 @@ fn sending_a_file_does_not_raise_the_request_budget() {
 }
 
 #[test]
+fn a_redis_read_spends_what_is_left_of_the_request() {
+    // Accepts into the backlog and never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = silent.local_addr().unwrap().to_string();
+    flags(&["--connect", &addr]).unwrap();
+    let started = Instant::now();
+    HOST.with_borrow_mut(|h| h.deadline = Some(started + Duration::from_millis(100)));
+    let mut stack = vec![Val::List(crate::gc::Shared::new(vec![text("PING")]))];
+    assert_eq!(call("hostRedisRead", &mut stack), Err("KS_TIMEOUT".into()));
+    // Well under the limit of a call outside a request.
+    assert!(started.elapsed() < TIMEOUT / 2);
+    HOST.with_borrow_mut(|h| h.deadline = None);
+}
+
+#[test]
 fn host_calls_refuse_hidden_values_before_anything_else() {
     // No grant is set, so only the earlier refusal can answer KS_HIDDEN.
     let hidden = Val::Str("secret".into()).hide();
@@ -545,10 +560,26 @@ fn host_calls_refuse_hidden_values_before_anything_else() {
         ("hostRead", vec![hidden.clone()]),
         ("hostSend", vec![nested.clone()]),
         ("hostService", vec![nested.clone()]),
-        ("hostServiceRead", vec![nested]),
+        ("hostServiceRead", vec![nested.clone()]),
+        ("hostRedisRead", vec![nested]),
         ("hostWrite", vec![Val::Str("a.txt".into()), hidden]),
     ] {
         let mut stack = args;
         assert_eq!(call(name, &mut stack), Err("KS_HIDDEN".into()), "{name}");
+    }
+}
+
+#[test]
+fn a_request_deadline_bounds_a_process_whatever_its_own_limit() {
+    let request = Instant::now() + Duration::from_secs(2);
+    assert_eq!(
+        process_deadline(900_000, Some(request)),
+        Ok((request, false))
+    );
+    let (deadline, own) = process_deadline(100, Some(request)).unwrap();
+    assert!(own && deadline < request);
+    assert!(process_deadline(30_000, None).unwrap().1);
+    for refused in [i64::MIN, -1, 0, 900_001, i64::MAX] {
+        assert_eq!(process_deadline(refused, None), Err("KS_VALUE_LIMIT"));
     }
 }

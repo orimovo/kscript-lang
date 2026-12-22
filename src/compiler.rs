@@ -4633,6 +4633,13 @@ impl Compiler<'_, '_> {
                 {
                     return self.mapped_json(v, name, mapping, e);
                 }
+                if name == "toJson"
+                    && let [shape] | [shape, _] = args.as_slice()
+                    && shape.label.is_none()
+                    && let Some(target) = self.named_struct(&shape.value)
+                {
+                    return self.derived_json(v, target, args, e);
+                }
                 // `x->withHidden()->toJson()` is the one way to ask for hidden
                 // values in JSON, for that output only.
                 if name == "toJson"
@@ -4908,6 +4915,7 @@ impl Compiler<'_, '_> {
                     "hostClock" => (0, "int"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
+                    "hostRedisRead" => (1, "string"),
                     "hostProcess" | "hostService" | "hostServiceRead" => (1, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostSend" => (1, "bool"),
@@ -4926,7 +4934,9 @@ impl Compiler<'_, '_> {
                         "Application did not delegate this host operation",
                     ));
                 }
-                if args.len() != count || args.iter().any(|a| a.label.is_some()) {
+                // A process may also take its time limit, as a duration.
+                let limited = n == "hostProcess" && args.len() == 2;
+                if args.len() != count && !limited || args.iter().any(|a| a.label.is_some()) {
                     return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
                 }
                 if n == "hostEnv" {
@@ -4948,6 +4958,10 @@ impl Compiler<'_, '_> {
                 }
                 for arg in args {
                     self.expr(&arg.value)?;
+                }
+                if n == "hostProcess" && !limited {
+                    let default = self.key("5s");
+                    self.emit(Op::Literal(default));
                 }
                 let key = self.key(n);
                 self.emit(Op::Host(key));
