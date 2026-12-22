@@ -24,7 +24,8 @@ const TIMEOUT: &str = "KS_TIMEOUT";
 const MAX_FIELDS: usize = 8192;
 /// Sent before the operation of a read. A provider that does not know it
 /// finds no operation of this name and refuses, so an old one never runs a
-/// read without its own check that nothing is written.
+/// read without its own check that nothing is written. It is a request, not a
+/// proof: an ordinary call can send the same fields.
 const READ: &str = "read";
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 struct Permit;

@@ -467,7 +467,7 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 | --- | --- |
 | Host operations in an entry | A fixed list in the [compiler](../src/compiler/parallel.rs): `hostRead`, `hostByteLength`, `hostServiceRead`. Any other, including one added later, is `KS_PARALLEL`, also when a called function reaches it. A function value is refused whatever it holds |
 | Provider operations | A fixed list in the [host](../src/service.rs), matched exactly: `sql.query`, and `http.request` with `GET` or `HEAD`. Anything else is `KS_READ_ONLY` before the provider starts or receives a byte |
-| The mark | The host puts the field `read` before the operation. Only the host adds it: a script that sends it is refused. A provider that does not know the mark refuses the frame |
+| The mark | `hostServiceRead` puts the field `read` before the operation and refuses a script that sends it. A provider that does not know the mark refuses the frame. ⚠️ The mark asks for a read, it proves nothing: `hostService` can send the same fields, so the provider must check the operation behind the mark itself |
 | ⚠️ SQL text | The host does not parse it. A `SELECT` can write through a function, so the provider must run a marked query where the database itself refuses writes, such as a read-only transaction |
 | ⚠️ HTTP | `GET` is a read by convention. A remote service that changes state on `GET` still does |
 | Experimental executor | A block that can reach the host is never joined, so a discarded attempt cannot repeat a read |
