@@ -14,7 +14,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 type Checked<T> = Result<T, &'static str>;
@@ -27,6 +27,11 @@ const MAX_FIELDS: usize = 8192;
 /// read without its own check that nothing is written. It is a request, not a
 /// proof: an ordinary call can send the same fields.
 const READ: &str = "read";
+/// Before the mark, if the provider lists it: an id and the time left, so that
+/// the read can be stopped without stopping the provider.
+const WITHIN: &str = "within";
+/// Time to acknowledge a cancel, past the deadline. Then the provider goes.
+const GRACE: Duration = Duration::from_millis(500);
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 struct Permit;
 impl Drop for Permit {
@@ -39,6 +44,10 @@ struct Channel {
     permit: Arc<Permit>,
     requests: mpsc::Sender<Vec<u8>>,
     responses: mpsc::Receiver<Vec<u8>>,
+    /// Whether the provider can stop a read. Asked before its first one.
+    stops: Option<bool>,
+    /// The last read. A cancel names it, so a late one matches no other.
+    id: u64,
 }
 impl Drop for Channel {
     fn drop(&mut self) {
@@ -48,9 +57,7 @@ impl Drop for Channel {
     }
 }
 
-fn transfer(input: &mut impl Write, output: &mut impl Read, request: &[u8]) -> Option<Vec<u8>> {
-    input.write_all(request).ok()?;
-    input.flush().ok()?;
+fn receive(output: &mut impl Read) -> Option<Vec<u8>> {
     let mut header = [0; 4];
     output.read_exact(&mut header).ok()?;
     let size = u32::from_le_bytes(header) as usize;
@@ -81,20 +88,41 @@ impl Channel {
         let mut input = child.stdin.take().unwrap();
         let mut output = child.stdout.take().unwrap();
         let (requests, rx) = mpsc::channel::<Vec<u8>>();
+        let (sent, expected) = mpsc::channel();
         let (tx, responses) = mpsc::channel();
         let channel = Self {
             child: Some(child),
             permit: Arc::clone(&permit),
             requests,
             responses,
+            stops: None,
+            id: 0,
         };
-        // At most one outstanding request. A child that never drains its
-        // stdin or stalls midway through a reply cannot block the caller.
+        // At most one outstanding request, and a cancel behind it. A child
+        // that never drains its stdin or stalls midway through a reply cannot
+        // block the caller.
+        let held = Arc::clone(&permit);
+        thread::Builder::new()
+            .spawn(move || {
+                let _permit = held;
+                for request in rx {
+                    if input
+                        .write_all(&request)
+                        .and_then(|()| input.flush())
+                        .is_err()
+                        || sent.send(()).is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| IO)?;
+        // One reply is read for each frame sent, never one more.
         thread::Builder::new()
             .spawn(move || {
                 let _permit = permit;
-                for request in rx {
-                    let Some(response) = transfer(&mut input, &mut output, &request) else {
+                for () in expected {
+                    let Some(response) = receive(&mut output) else {
                         break;
                     };
                     if tx.send(response).is_err() {
@@ -107,10 +135,15 @@ impl Channel {
     }
 
     fn exchange(&self, request: Vec<u8>, deadline: Instant) -> Checked<Val> {
-        let budget = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or(TIMEOUT)?;
+        if deadline <= Instant::now() {
+            return Err(TIMEOUT);
+        }
         self.requests.send(request).map_err(|_| IO)?;
+        self.reply(deadline)
+    }
+
+    fn reply(&self, deadline: Instant) -> Checked<Val> {
+        let budget = deadline.saturating_duration_since(Instant::now());
         let reply = self
             .responses
             .recv_timeout(budget)
@@ -120,6 +153,72 @@ impl Channel {
             })?;
         decode(&reply)
     }
+
+    /// Sends a read once. The error is final: nothing is sent again. The flag
+    /// says whether the provider is still in step and can be kept.
+    fn read(&mut self, fields: &[u8], deadline: Instant) -> Result<Val, (&'static str, bool)> {
+        let lost = |code| (code, false);
+        if self.stops.is_none() {
+            // An older provider knows no such operation and says so.
+            let request = frame(&["features"], &[]).map_err(lost)?;
+            let reply = self.exchange(request, deadline).map_err(lost)?;
+            self.stops = Some(lists(&reply, WITHIN));
+        }
+        if self.stops != Some(true) {
+            let request = frame(&[READ], fields).map_err(lost)?;
+            return self.exchange(request, deadline).map_err(lost);
+        }
+        // Rounded up: the provider must not end a read the host still awaits.
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or((TIMEOUT, true))?;
+        let left = (left.as_millis() + 1).to_string();
+        self.id += 1;
+        let id = self.id.to_string();
+        // Nothing was sent, so the provider is still in step.
+        let request = frame(&[WITHIN, &id, &left, READ], fields).map_err(|code| (code, true))?;
+        match self.exchange(request, deadline) {
+            Err(TIMEOUT) => Err((TIMEOUT, self.cancel(&id))),
+            other => other.map_err(lost),
+        }
+    }
+
+    /// True once both the read and the cancel are answered, whatever they say.
+    fn cancel(&self, id: &str) -> bool {
+        let until = Instant::now() + GRACE;
+        frame(&["cancel", id], &[])
+            .and_then(|request| self.exchange(request, until))
+            .and_then(|_| self.reply(until))
+            .is_ok()
+    }
+}
+
+/// The size, the leading fields and then fields already encoded.
+fn frame(first: &[&str], fields: &[u8]) -> Checked<Vec<u8>> {
+    let mut request = vec![0; 4];
+    for text in first {
+        put(&mut request, text);
+    }
+    request.extend_from_slice(fields);
+    let size = request.len() - 4;
+    if size > MAX_BYTES {
+        return Err(LIMIT);
+    }
+    request[..4].copy_from_slice(&(size as u32).to_le_bytes());
+    Ok(request)
+}
+
+fn put(bytes: &mut Vec<u8>, text: &str) {
+    bytes.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(text.as_bytes());
+}
+
+fn lists(reply: &Val, feature: &str) -> bool {
+    let Val::Map(reply) = reply else {
+        return false;
+    };
+    matches!(reply.get("values"), Some(Val::List(values))
+        if values.iter().any(|value| matches!(value, Val::Str(text) if &**text == feature)))
 }
 
 fn field<'a>(bytes: &mut &'a [u8]) -> Checked<&'a str> {
@@ -177,37 +276,44 @@ impl Service {
         let Val::List(fields) = args else {
             return Err("KS_TYPE");
         };
-        if fields.is_empty() || fields.len() + usize::from(read) > MAX_FIELDS {
+        // The provider counts the fields in front of a read too.
+        let first = if read { 4 } else { 0 };
+        if fields.is_empty() || fields.len() + first > MAX_FIELDS {
             return Err(LIMIT);
         }
         if read && !reads(fields) {
             return Err("KS_READ_ONLY");
         }
-        let mark = read.then(|| Val::Str(READ.into()));
-        let mut request = vec![0u8; 4];
-        for value in mark.iter().chain(fields.iter()) {
+        let mut encoded = Vec::new();
+        for value in fields.iter() {
             let Val::Str(s) = value else {
                 return Err("KS_TYPE");
             };
-            if request.len() + s.len() > MAX_BYTES {
+            if encoded.len() + 4 + s.len() > MAX_BYTES {
                 return Err(LIMIT);
             }
-            request.extend_from_slice(&(s.len() as u32).to_le_bytes());
-            request.extend_from_slice(s.as_bytes());
+            put(&mut encoded, s);
         }
-        let size = (request.len() - 4) as u32;
-        request[..4].copy_from_slice(&size.to_le_bytes());
         if deadline <= Instant::now() {
             return Err(TIMEOUT);
         }
         if self.0.is_none() {
             self.0 = Some(Channel::start(path)?);
         }
-        let result = self.0.as_ref().unwrap().exchange(request, deadline);
-        if result.is_err() {
-            self.0 = None;
-        }
-        result
+        let channel = self.0.as_mut().unwrap();
+        let result = if read {
+            channel.read(&encoded, deadline)
+        } else {
+            frame(&[], &encoded)
+                .and_then(|request| channel.exchange(request, deadline))
+                .map_err(|code| (code, false))
+        };
+        result.map_err(|(code, keep)| {
+            if !keep {
+                self.0 = None;
+            }
+            code
+        })
     }
 }
 
@@ -224,9 +330,7 @@ mod tests {
             vec![0xff; 4],
             vec![5, 0, 0, 0, 0, 0, 0, 0],
         ] {
-            let mut output = Vec::new();
-            assert!(transfer(&mut output, &mut Cursor::new(bytes), b"once").is_none());
-            assert_eq!(output, b"once");
+            assert!(receive(&mut Cursor::new(bytes)).is_none());
         }
         for bytes in [
             vec![0, 0, 0, 0, 1],
@@ -287,7 +391,7 @@ mod tests {
         let mut service = Service::default();
         let mut call = |field: Val, read| {
             let args = Val::List(Shared::new(vec![field]));
-            let deadline = Instant::now() + std::time::Duration::from_secs(30);
+            let deadline = Instant::now() + Duration::from_secs(30);
             service.call(Path::new("/missing/provider"), &args, read, deadline)
         };
         let text = |s: &str| Val::Str(s.into());
@@ -300,10 +404,160 @@ mod tests {
         assert!(matches!(call(text("sql.execute"), false), Err(IO)));
     }
 
+    /// Keeps the frames it gets. Never answers a field `slow` before a cancel,
+    /// and then as `MODE` says.
+    #[cfg(unix)]
+    const STOPPABLE: &str = r#"#!/bin/sh
+echo start >> starts
+empty() { printf '\004\000\000\000\000\000\000\000'; }
+failed() { printf '\015\000\000\000\011\000\000\000cancelled'; }
+while :; do
+    size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+    [ -n "$size" ] || exit 0
+    dd bs=1 count="$size" of=last 2>/dev/null
+    cat last >> frames
+    case "$(tr -d '\000-\037' < last)" in
+    features)
+        if [ MODE = old ]; then
+            printf '\015\000\000\000\011\000\000\000operation'
+        else
+            printf '\016\000\000\000\000\000\000\000\006\000\000\000within'
+        fi ;;
+    cancel*)
+        case MODE in
+        both) failed; empty ;;
+        one) failed ;;
+        broken) failed; printf '\001\000\000\000x' ;;
+        esac ;;
+    *slow*) ;;
+    *) empty ;;
+    esac
+done
+"#;
+
+    #[cfg(unix)]
+    struct Stoppable(std::path::PathBuf);
+    #[cfg(unix)]
+    impl Drop for Stoppable {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    #[cfg(unix)]
+    impl Stoppable {
+        fn new(mode: &str) -> Self {
+            use std::{fs, os::unix::fs::PermissionsExt};
+            let name = format!("service-stop-{mode}-{}", std::process::id());
+            let root = std::env::temp_dir().join(name);
+            fs::create_dir(&root).unwrap();
+            let path = root.join("provider");
+            fs::write(&path, STOPPABLE.replace("MODE", mode)).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            Self(root)
+        }
+
+        fn read(&self, service: &mut Service, text: &str, budget: Duration) -> Checked<Val> {
+            let fields = ["sql.query", text].map(|s| Val::Str(s.into()));
+            let args = Val::List(Shared::new(fields.to_vec()));
+            let deadline = Instant::now() + budget;
+            service.call(&self.0.join("provider"), &args, true, deadline)
+        }
+
+        fn starts(&self) -> usize {
+            let starts = std::fs::read_to_string(self.0.join("starts")).unwrap();
+            starts.lines().count()
+        }
+
+        /// The fields of every frame, with the time left out.
+        fn frames(&self) -> Vec<String> {
+            let bytes = std::fs::read(self.0.join("frames")).unwrap();
+            let (mut rest, mut all) = (&bytes[..], vec![]);
+            while !rest.is_empty() {
+                all.push(field(&mut rest).unwrap().to_owned());
+            }
+            for index in 0..all.len() {
+                if all[index] == WITHIN {
+                    let left: u64 = all[index + 2].parse().unwrap();
+                    assert!((1..=30_001).contains(&left), "{left}");
+                    all[index + 2] = "ms".into();
+                }
+            }
+            all
+        }
+    }
+
+    #[cfg(unix)]
+    const PATIENT: Duration = Duration::from_secs(30);
+    #[cfg(unix)]
+    const SHORT: Duration = Duration::from_millis(500);
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_read_keeps_the_provider_and_is_not_sent_again() {
+        let provider = Stoppable::new("both");
+        let mut service = Service::default();
+        assert!(provider.read(&mut service, "fast", PATIENT).is_ok());
+        let slow = provider.read(&mut service, "slow", SHORT);
+        assert!(matches!(slow, Err(TIMEOUT)));
+        assert!(service.0.is_some());
+        // The answers to the stopped read are not taken for this one's.
+        assert!(matches!(
+            provider.read(&mut service, "after", PATIENT),
+            Ok(Val::Map(reply)) if matches!(reply.get("ok"), Some(Val::Bool(true)))
+        ));
+        assert_eq!(provider.starts(), 1);
+        assert_eq!(
+            provider.frames().join(" "),
+            "features within 1 ms read sql.query fast within 2 ms read sql.query slow \
+             cancel 2 within 3 ms read sql.query after"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unacknowledged_cancel_stops_the_provider() {
+        for mode in ["none", "one", "broken"] {
+            let provider = Stoppable::new(mode);
+            let mut service = Service::default();
+            assert!(provider.read(&mut service, "fast", PATIENT).is_ok());
+            let start = Instant::now();
+            let slow = provider.read(&mut service, "slow", SHORT);
+            assert!(matches!(slow, Err(TIMEOUT)), "{mode}");
+            assert!(start.elapsed() < SHORT + GRACE + Duration::from_secs(2));
+            assert!(service.0.is_none(), "{mode}");
+            assert!(provider.read(&mut service, "after", PATIENT).is_ok());
+            assert_eq!(provider.starts(), 2, "{mode}");
+            // A new process has its own ids and is asked again.
+            assert_eq!(
+                provider.frames().join(" "),
+                "features within 1 ms read sql.query fast within 2 ms read sql.query slow \
+                 cancel 2 features within 1 ms read sql.query after",
+                "{mode}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_provider_gets_only_the_mark_and_is_stopped_at_the_deadline() {
+        let provider = Stoppable::new("old");
+        let mut service = Service::default();
+        for text in ["one", "two"] {
+            assert!(provider.read(&mut service, text, PATIENT).is_ok());
+        }
+        let slow = provider.read(&mut service, "slow", SHORT);
+        assert!(matches!(slow, Err(TIMEOUT)));
+        assert!(service.0.is_none());
+        assert_eq!(
+            provider.frames().join(" "),
+            "features read sql.query one read sql.query two read sql.query slow"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn timeout_discards_channel_without_replay() {
-        use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+        use std::{fs, os::unix::fs::PermissionsExt};
         let root = std::env::temp_dir().join(format!("service-timeout-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let provider = root.join("provider");

@@ -297,7 +297,9 @@ done
         let project = Project::new("frames", &["read", "service"], LIBRARY, main);
         let path = provider(&project);
         // An ordinary call is not marked, so what it may do is unchanged.
+        // This provider does not offer to stop a read, so it is not asked to.
         let expected = [
+            frame(&["features"]),
             frame(&["read", "sql.query", "SELECT 1", "0"]),
             frame(&["read", "http.request", "GET", "https://a.test"]),
             frame(&["read", "http.request", "HEAD", "https://a.test"]),
@@ -331,7 +333,10 @@ done
             let output = start(&project, &program, &["--service", &path]);
             assert_eq!(failure(&output), "KS_INDEX", "{program}");
             for (file, once) in [
-                ("frames", frame(&["read", "sql.query"])),
+                (
+                    "frames",
+                    [frame(&["features"]), frame(&["read", "sql.query"])].concat(),
+                ),
                 ("starts", b"start\n".to_vec()),
             ] {
                 let file = project.0.join("provider").join(file);
@@ -367,7 +372,11 @@ export modifier cache<T> on fn(..): T {{
             let output = start(&project, &program, &["--service", &path]);
             assert_eq!(printed(&output, &program), "true 1\ntrue 1", "{program}");
             let frames = project.0.join("provider/frames");
-            let once = frame(&["read", "sql.query", "SELECT 1", "0"]);
+            let once = [
+                frame(&["features"]),
+                frame(&["read", "sql.query", "SELECT 1", "0"]),
+            ]
+            .concat();
             assert_eq!(fs::read(&frames).unwrap(), once, "{program}");
             fs::remove_file(frames).unwrap();
         }

@@ -80,6 +80,7 @@ Agreed by the user, 22 December.
 | Slice | State |
 | --- | --- |
 | 1 · Listed reads, still in order ([rules](security.md#reads-in-parallel-blocks)) | Built, unreleased |
-| 2 · Providers run a marked read read-only ([kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110)) | Adapter pinned here. Provider and libraries built, not merged: they need the next release |
-| 3 · Redis reads in the host | Not built |
-| 4 · Concurrent executor with cancellation, every build | Not built |
+| 2 · Providers run a marked read read-only ([kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110)) | Built. Needs KScript 0.12.0 |
+| 3 · A running provider read can be stopped ([rules](security.md#stopping-a-provider-read)) | Built, unreleased. Only the deadline stops one today: the executor adds the other causes |
+| 4 · Redis reads in the host | Not built |
+| 5 · Concurrent executor with cancellation, every build | Not built |
