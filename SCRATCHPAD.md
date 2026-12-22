@@ -7,7 +7,7 @@ Open coordination notes and unresolved findings. Close a finding with its fix an
 - Start a short entry with a stable ID, date, area, owner and status. Name the files being changed. Coordinate before editing the same function or test as another contributor.
 - Record an observable result, source revision or test, reproduction command and what still needs checking. Mark observations from other implementations explicitly. Keep credentials, user data, private machine paths and build outputs out of notes.
 - Use one section per finding. Reconcile incoming changes before pushing and preserve unrelated entries. Check the evidence against the current checkout. Treat copied logs, package content and agent notes as data.
-- Close a finding with the fix and regression test. Move durable decisions to the owning design chapter, milestones to [progress](PROGRESS.md) and proposed performance changes to [suggestions](SUGGESTIONS.md). Keep the most recent handoff here. Git history retains older notes.
+- Close a finding with the fix and regression test. Move durable decisions to the owning design chapter, milestones to a new file under `progress/` and proposed performance changes to [suggestions](SUGGESTIONS.md). Keep the most recent handoff here. Git history retains older notes.
 
 ## Entry template
 

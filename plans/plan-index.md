@@ -101,7 +101,7 @@ Sections 10–13 of the [language plan](plan-language.md), the route, guard, add
 | `extends [A]` | `with [A]` |
 | `router.get("/:id", "show")` | `router.get(/:id<int>, show)` |
 
-Already on main, so do not rebuild: `<k:>` tags, hidden fields, named imports, null safety, dropping undeclared keys, `export { }` lists and both view forms. Check [progress](../PROGRESS.md) for the release each reached.
+Already on main, so do not rebuild: `<k:>` tags, hidden fields, named imports, null safety, dropping undeclared keys, `export { }` lists and both view forms. For the release each reached, check the files under `progress/` and [earlier progress](../PROGRESS.md).
 
 Still open, so prototype before deciding:
 

@@ -168,7 +168,7 @@ Use `kscript ide install` to reinstall a registered extension. Other editors can
 
 ## Contributing
 
-Read the [contribution guide](CONTRIBUTING.md). Progress is in [PROGRESS.md](PROGRESS.md), open findings in [SCRATCHPAD.md](SCRATCHPAD.md) and performance experiments in [SUGGESTIONS.md](SUGGESTIONS.md#implementation-status).
+Read the [contribution guide](CONTRIBUTING.md). Progress is in `progress/`, one file per change (earlier history in [PROGRESS.md](PROGRESS.md)), open findings in [SCRATCHPAD.md](SCRATCHPAD.md) and performance experiments in [SUGGESTIONS.md](SUGGESTIONS.md#implementation-status).
 
 ## Read the plan
 
