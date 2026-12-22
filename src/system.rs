@@ -392,8 +392,9 @@ fn named(value: &str) -> Result<SocketAddrV4, String> {
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
-        "hostService" | "hostServiceRead" | "hostProcess" | "hostRead" | "hostReceive"
-        | "hostReceiveBytes" | "hostByteLength" | "hostSend" | "hostFileInfo" | "hostSocket" => 1,
+        "hostService" | "hostServiceRead" | "hostRedisRead" | "hostProcess" | "hostRead"
+        | "hostReceive" | "hostReceiveBytes" | "hostByteLength" | "hostSend" | "hostFileInfo"
+        | "hostSocket" => 1,
         "hostSendFile" => 3,
         "hostExchange" | "hostWrite" => 2,
         "hostEnv" => 1,
@@ -428,6 +429,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
+        }
+        ("hostRedisRead", [args]) => {
+            crate::connect::read(host.connect.ok_or(DENIED)?, args, deadline)
         }
         ("hostService" | "hostServiceRead", [args]) => host.service.call(
             host.provider.as_deref().ok_or(DENIED)?,

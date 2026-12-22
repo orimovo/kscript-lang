@@ -170,7 +170,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | --- | --- | --- |
 | `read`, `write` | `hostRead`, `hostWrite` respectively | Each operation has its own directory grant |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
-| `connect` | `hostExchange` | One approved network endpoint |
+| `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` | One absolute executable |
 | `service` | `hostService`, `hostServiceRead` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
 | `clock` | `hostClock` | None. The delegation is the whole grant |
@@ -494,7 +494,7 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 
 | Boundary | Rule |
 | --- | --- |
-| Host operations in an entry | A fixed list in the [compiler](../src/compiler/parallel.rs): `hostRead`, `hostByteLength`, `hostServiceRead`. Any other, including one added later, is `KS_PARALLEL`, also when a called function reaches it. A function value is refused whatever it holds |
+| Host operations in an entry | A fixed list in the [compiler](../src/compiler/parallel.rs): `hostRead`, `hostByteLength`, `hostServiceRead`, `hostRedisRead`. Any other, including one added later, is `KS_PARALLEL`, also when a called function reaches it. A function value is refused whatever it holds |
 | Provider operations | A fixed list in the [host](../src/service.rs), matched exactly: `sql.query`, and `http.request` with `GET` or `HEAD`. Anything else is `KS_READ_ONLY` before the provider starts or receives a byte |
 | The mark | `hostServiceRead` puts the field `read` before the operation and refuses a script that sends it. A provider that does not know the mark refuses the frame. ⚠️ The mark asks for a read, it proves nothing: `hostService` can send the same fields, so the provider must check the operation behind the mark itself |
 | ⚠️ SQL text | The host does not parse it. A `SELECT` can write through a function, so the provider must run a marked query where the database itself refuses writes, such as a read-only transaction |
@@ -503,7 +503,22 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 | Kept results | An entry cannot use an add-on's `slot`. A [kept function](#kept-results) may read in a block of its own, and what it read is then as old as the kept value |
 | Production profile | No host operation exists, so neither does this one |
 
-The provider half is in [kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110) (`kscript-services` 0.1.0-rc.15). An older provider answers `ok: false`. Redis reads follow once the host speaks its protocol ([decision](roadmap.md#decided-reads-in-parallel-blocks)). Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
+The provider half is in [kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110) (`kscript-services` 0.1.0-rc.15). An older provider answers `ok: false`. Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
+
+### Redis reads
+
+`hostRedisRead(args)` sends one Redis command and returns the raw reply. It takes the delegation, the `--connect` endpoint and the limits of `hostExchange`.
+
+| Boundary | Rule |
+| --- | --- |
+| Commands | A fixed list in the [host](../src/connect.rs), matched exactly with its operand count: `PING`, `GET key`, `EXISTS key`. Any other command is `KS_READ_ONLY`, and an argument that is not a list of text is `KS_TYPE`, before a connection opens |
+| Request | The host writes it, with each operand behind its length in bytes, then `QUIT`. An operand that holds line breaks or another command stays data |
+| Reply | Not read by the host. `kscript/redis` checks it, as before |
+| Deadline | The connection is closed at the deadline (`KS_TIMEOUT`) and nothing is sent again. The server may still finish a read it has received |
+| ⚠️ Endpoint | The grant names an address, not a protocol. The command only reads if a Redis server answers there and has not renamed its commands. A line-based service such as memcached could take the lines of a key as commands, writes included, also from a `parallel` entry. Grant a Redis endpoint only |
+| ⚠️ Other calls | `hostExchange` with the same delegation can still send any bytes, a write included. It is refused in a `parallel` entry |
+
+Why the host and not `kscript-services`: a provider operation would replace the `--connect` grant with `--service`. Regression: `connect::tests` in [connect.rs](../src/connect.rs) and [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
 
 ### Stopping a provider read
 
