@@ -4633,6 +4633,13 @@ impl Compiler<'_, '_> {
                 {
                     return self.mapped_json(v, name, mapping, e);
                 }
+                if name == "toJson"
+                    && let [shape] | [shape, _] = args.as_slice()
+                    && shape.label.is_none()
+                    && let Some(target) = self.named_struct(&shape.value)
+                {
+                    return self.derived_json(v, target, args, e);
+                }
                 // `x->withHidden()->toJson()` is the one way to ask for hidden
                 // values in JSON, for that output only.
                 if name == "toJson"
