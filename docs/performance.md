@@ -77,9 +77,9 @@ python3 -B load.py --workers 4 --output load-4.json
 python3 -B load.py --workers 1 --output load-1.json
 ```
 
-### Step 12 baseline
+### Step 12 runs
 
-A [first baseline](../evidence/2026-12-21/step-12-baseline/summary.md) of process workloads, the issue application and the target matrix on a busy macOS arm64 host. It is not the step 12 result. Re-run it with the [evaluation harness](../benchmarks/evaluation/README.md), which lists the limitations.
+The [22 December results](../evidence/2026-12-22/step-12/README.md) hold repeated process and HTTP rounds, the issue tracker, parallel reads, the platform table and every unsuccessful trial, on a shared macOS arm64 host with Linux x64 budgets from CI. KScript led Go on startup and integer loops there and took 3.7 to 3.9 times as long on both text workloads. No model has run the coding tasks. Re-run with the [evaluation harness](../benchmarks/evaluation/README.md), which lists the limitations. The [21 December baseline](../evidence/2026-12-21/step-12-baseline/summary.md) is older and was measured before steps 09 to 11 merged.
 
 ## Typed route dispatch
 

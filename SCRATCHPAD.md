@@ -208,6 +208,11 @@ Open question for library maintainers: `page->refresh` keeps a 403 from the read
 `src/refinement.rs` `Rule::kind`: converting a record with an already hidden field to a refined field type (`oneOf`, `min`, `pattern`) validates the content, so success or a `Type` failure answers a question about it without `->reveal()`.
 Kept because re-checking a record must revalidate its hidden fields, and writing the type is as deliberate as `reveal` ([limits](docs/language.md#hidden-fields)). Next owner: the user, if `hidden` should ever bind script authors.
 
+### CI-REDIS-1 · Redis "nothing but reads is sent" test failed once · Open
+
+22 December · step 12 · base `f2bdd0a`, [CI run 51180712941](https://github.com/orimovo/kscript-lang/actions/runs/51180712941), `frontend (ubuntu-24.04, 2)`. `tests/parallel_reads.rs:365` in `redis_reads_agree_on_every_backend_and_need_the_same_grant`: a connection the fake recorded did not contain `PING`, on the VM. The message does not print what was recorded. 150 local macOS arm64 runs passed.
+Unverified guess: a helper connects and the block fails before it writes, which records an empty string. Next: print `sent` in the assertion. Do not relax it until that confirms no non-read was sent. Next owner: step 11.
+
 ### CLI-1 · `--locked` is read by position · Open
 
 21 December · step 23 owner · base `913fb32`. Files: `src/main.rs` (`extra.last()`, `options.last()`), `src/project_command.rs`. `kscript serve main.kscript --port 0 --locked --workers 2` fails `KS_GRANT` while `--workers 2 --locked` works, because `--locked` is only recognised as the last argument. The error does not say so. Help now says "give it last". Needs a decision: accept it anywhere (touches every reader of the flag, security-sensitive), or reject a misplaced `--locked` with a usage error. Next owner: CLI maintainer.
