@@ -437,7 +437,23 @@ pub(crate) fn metadata(source: &str, at: usize) -> Option<Value> {
     let entry = entries(source, &stmts)
         .into_iter()
         .find(|e| e.start == at)?;
-    Some(metadata_of(&entry))
+    Some(public_metadata(&entry, &stmts))
+}
+
+/// What others see of a declaration: a `private` field is left out.
+fn public_metadata(entry: &Entry, stmts: &[syntax::Stmt]) -> Value {
+    let mut item = metadata_of(entry);
+    let record = stmts.iter().find_map(|s| match &s.kind {
+        S::Type(t) if t.name == entry.name => Some(t),
+        _ => None,
+    });
+    if let (Some(t), Some(members)) = (
+        record,
+        item.get_mut("members").and_then(Value::as_array_mut),
+    ) {
+        members.retain(|m| m["name"].as_str().is_none_or(|n| t.access(n) != Some(true)));
+    }
+    item
 }
 
 /// Per-module documentation for `kscript describe FILE`.
@@ -448,18 +464,7 @@ pub(crate) fn describe(graph: &[Module]) -> Value {
             if !entry.export && entry.attrs.is_empty() && entry.lines.is_empty() {
                 continue;
             }
-            let mut item = metadata_of(&entry);
-            // `private` fields are not part of what others see.
-            let record = module.stmts.iter().find_map(|s| match &s.kind {
-                S::Type(t) if t.name == entry.name => Some(t),
-                _ => None,
-            });
-            if let (Some(t), Some(members)) = (
-                record,
-                item.get_mut("members").and_then(Value::as_array_mut),
-            ) {
-                members.retain(|m| m["name"].as_str().is_none_or(|n| t.access(n) != Some(true)));
-            }
+            let mut item = public_metadata(&entry, &module.stmts);
             item["module"] = json!(index);
             item["name"] = json!(entry.name);
             item["kind"] = json!(entry.kind);

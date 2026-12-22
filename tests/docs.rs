@@ -545,6 +545,45 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// `members` carries the same names as `fields`: a `private` field is in
+    /// neither, a `private set` one is in both.
+    #[test]
+    fn describe_omits_private_members() {
+        let manifest = json!({"schemaVersion":1,"name":"kscript/page","kind":"library",
+            "version":"0.1.0","exports":{".":"src/index.kscript"},"dependencies":{},
+            "capabilities":[]})
+        .to_string();
+        let source = "export struct Account {\n\
+            \x20   owner: string\n\
+            \x20   /// Documented and still private.\n\
+            \x20   secret?: private string\n\
+            \x20   balance: private set int = 0\n\
+            }\n";
+        let catalogue = json!({"schemaVersion":1,"files":{
+            "kscript-page/kscript.json": manifest,
+            "kscript-page/src/index.kscript": source,
+        }});
+        let dir = scratch("describe-private");
+        let path = dir.join("kscript-libraries-v1.json");
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let output = cli()
+            .args(["describe", "kscript/page", "--json"])
+            .env("KSCRIPT_CATALOG", &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let account = json_out(&output)["result"]["types"][0].clone();
+        let members: Vec<_> = account["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(members, ["owner", "balance"]);
+        assert!(account["fields"]["secret"].is_null());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Every installed library has a page, and each exported function's
     /// signature there is the one `kscript describe kscript/NAME` reports.
     #[test]
