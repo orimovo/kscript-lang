@@ -2684,6 +2684,26 @@ echo plain";
     }
 
     #[test]
+    fn completion_lists_the_add_ons_that_fit() {
+        let library = "export modifier again<T> on fn(..): T => next()\nexport modifier loud on fn(..): string => next()\n";
+        let source = "import './lib.kscript' { again, loud }\nfn f(n: int): int->again() => n\nfn g(): string->loud() => \"g\"\n";
+        let Some(mut p) = Project::open("add-on-list", source, &[("lib.kscript", library)]) else {
+            return;
+        };
+        for (at, expected) in [("again()", &["again"][..]), ("loud()", &["again", "loud"])] {
+            let found = p.ask("textDocument/completion", at, 0, 0);
+            let labels: Vec<_> = found["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["label"].as_str().unwrap())
+                .collect();
+            assert_eq!(labels, expected, "{at}");
+        }
+        p.finish();
+    }
+
+    #[test]
     fn rename_reaches_the_body_of_an_add_on() {
         let source = "fn wait(n: int): int => n\nmodifier slow<T> on fn(..): T {\n    let pause = wait(1)\n    echo pause\n    return next()\n}\nfn a(): int->slow() => wait(2)\necho a()\n";
         let Some(mut p) = Project::open("add-on", source, &[]) else {

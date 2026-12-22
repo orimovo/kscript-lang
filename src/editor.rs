@@ -999,6 +999,7 @@ fn listing(
         .filter_map(|stmt| match &stmt.kind {
             S::Fn(f) if f.export && !f.name.contains(['#', '.']) => Some(&f.name),
             S::Type(t) if t.export && !t.name.contains(['#', '.']) => Some(&t.name),
+            S::AddOn(a) if a.export && a.body.is_some() => Some(&a.name),
             S::Constant { name, .. } => Some(name),
             _ => None,
         });
@@ -1008,6 +1009,55 @@ fn listing(
             .cloned()
             .collect(),
     )
+}
+
+// Whether the tokens end in the header of a declared function, before its body.
+fn function_header(tokens: &[&str]) -> bool {
+    let mut depth = 0;
+    for (i, token) in tokens.iter().enumerate().rev() {
+        match *token {
+            "}" if depth == 0 => return false,
+            ")" | "]" | "}" => depth += 1,
+            "(" | "[" | "{" if depth > 0 => depth -= 1,
+            "(" | "[" | "{" | ";" | "=>" | "=" if depth == 0 => return false,
+            // `fn(` starts a function type or value.
+            "fn" if depth == 0 && tokens.get(i + 1) != Some(&"(") => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+// After `->` in a function's header, the add-ons that fit it, and whether a
+// result type can stand there instead. The parser finds the function from an
+// add-on written at the caret.
+fn fitting(
+    s: &str,
+    start: usize,
+    end: usize,
+    tokens: &[&str],
+    project: &impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> Option<(Vec<String>, bool)> {
+    if tokens.last() != Some(&"->") || !function_header(tokens) {
+        return None;
+    }
+    let (head, after) = (&s[..start], &s[end..]);
+    let next = after.trim_start();
+    let parens = if next.starts_with('(') { "" } else { "()" };
+    let tree = syntax::parse(&format!("{head}addOn{parens}{after}"))
+        .or_else(|_| syntax::parse(&format!("{head}addOn() {{}}{after}")))
+        // An add-on never comes before a `->can`.
+        .or_else(|e| match next.starts_with("->") {
+            true => Err(e),
+            false => syntax::parse(&format!("{head}addOn() {{}}")),
+        })
+        .ok()?;
+    let graph = project(&tree)?;
+    let here = |s: &Stmt| matches!(&s.kind, S::Apply(target, _) if target.start == start);
+    let f = functions(&graph[0].stmts, false).find(|f| f.body.iter().any(here))?;
+    let names = compiler::Fits::new(&graph).ok()?.of(0, f);
+    let bare = f.result.is_none() && syntax::prefix_count(f) == 1;
+    Some((names.into_iter().map(str::to_owned).collect(), bare))
 }
 
 // The struct `receiver` is known to be, when the tokens end inside a `match`
@@ -1875,6 +1925,14 @@ pub(crate) fn complete_with(
         return Ok(json!({"items":items,"start":start,"end":end}));
     }
     let parens = if after.starts_with('(') { "" } else { "()" };
+    if let Some((names, bare)) = fitting(s, start, end, &tokens, &project) {
+        for name in names {
+            offer(&name, parens);
+        }
+        if !bare {
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
+    }
     let contract = contract_site(s, start, &tokens, after, &project);
     if let Some(ContractSite::Names(names)) = contract {
         for name in names {

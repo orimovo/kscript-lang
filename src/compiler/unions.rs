@@ -141,21 +141,36 @@ impl<'a> Context<'a> {
             return *found;
         }
         // A list of work, as a chain of types can be longer than the stack.
-        let (mut seen, mut left) = (HashSet::from([id]), vec![id]);
-        let mut found = None;
-        while let Some(id) = left.pop() {
+        let found = self.held_by(id, decode, |id| {
             let rule = &self.program.rules[id];
-            if rule.base == UNION && (!open || rule.text.is_empty()) {
-                found = Some(id);
-                break;
+            rule.base == UNION && (!open || rule.text.is_empty())
+        });
+        self.held.borrow_mut().insert(key, found);
+        found
+    }
+
+    /// The first type `wanted` accepts among `id` and every type it holds,
+    /// through a tagged enum too with `tagged`.
+    fn held_by(&self, id: usize, tagged: bool, wanted: impl Fn(usize) -> bool) -> Option<usize> {
+        let (mut seen, mut left) = (HashSet::from([id]), vec![id]);
+        while let Some(id) = left.pop() {
+            if wanted(id) {
+                return Some(id);
             }
-            if matches!(rule.base, "map" | "list" | UNION) || rule.base == "tagged" && decode {
+            let rule = &self.program.rules[id];
+            if matches!(rule.base, "map" | "list" | UNION) || rule.base == "tagged" && tagged {
                 let next = rule.fields.values().filter_map(|kind| held_rule(kind));
                 left.extend(next.filter(|&id| seen.insert(id)));
             }
         }
-        self.held.borrow_mut().insert(key, found);
-        found
+        None
+    }
+
+    /// Whether a type is sealed or holds a sealed one at any depth.
+    pub(super) fn holds_sealed(&self, ty: &str) -> bool {
+        held_rule(ty)
+            .and_then(|id| self.held_by(id, true, |id| self.sealed(id)))
+            .is_some()
     }
 
     /// Untyped data can become this type: every union in it can be told apart.

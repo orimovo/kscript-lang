@@ -227,7 +227,128 @@ fn plain(name: &str, params: Vec<Param>, result: String, body: Vec<Stmt>) -> Fun
     }
 }
 
+/// Whether a function is a declared one, which `->name()` can follow.
+fn takes_add_ons(f: &Function) -> bool {
+    f.builder.is_none() && !f.name.contains(['#', '@', '.'])
+}
+
+/// The add-ons a function can take, for completion and offline discovery.
+/// It asks the checks of the `->` itself. Only what the function's body
+/// reaches is left for the build (`check_keyed_calls`).
+pub(crate) struct Fits<'a>(Context<'a>);
+
+impl<'a> Fits<'a> {
+    pub(crate) fn new(modules: &'a [Module]) -> Result<Self> {
+        Context::new(modules, 0).map(Self)
+    }
+
+    /// The names `module` can write after the header of its function `f`.
+    pub(crate) fn of(&self, module: usize, f: &Function) -> Vec<&'a str> {
+        let modules = self.0.modules;
+        let from = &modules[module];
+        if !takes_add_ons(f) {
+            return vec![];
+        }
+        let own = add_ons(from).map(|a| (module, a));
+        let listed = from.named.iter().filter_map(|(name, alias)| {
+            let owner = *from.imports.get(alias)?;
+            let found = add_ons(&modules[owner]).find(|a| a.export && a.name == *name)?;
+            Some((owner, found))
+        });
+        own.chain(listed)
+            .filter(|(owner, a)| self.0.takes(module, f, *owner, a))
+            .map(|(_, a)| a.name.as_str())
+            .collect()
+    }
+}
+
+/// The add-ons a module declares that have something to run.
+fn add_ons(module: &Module) -> impl Iterator<Item = &AddOn> {
+    module.stmts.iter().filter_map(|s| match &s.kind {
+        S::AddOn(a) if a.body.is_some() => Some(&**a),
+        _ => None,
+    })
+}
+
+/// An add-on as data, without the value of any default.
+pub(crate) fn describe(add_on: &AddOn) -> Value {
+    let parameters: Vec<_> = add_on
+        .inputs
+        .iter()
+        .map(|p| json!({"name": p.name, "type": p.ty, "default": p.default.is_some()}))
+        .collect();
+    json!({
+        "name": add_on.name,
+        "typeParameters": add_on.vars,
+        "parameters": parameters,
+        "on": add_on.target(),
+    })
+}
+
+/// Every add-on of the program for `kscript describe FILE`. Each function
+/// written in an application file also gets the names that `fits` it.
+pub(crate) fn list(modules: &[Module], functions: &mut Value) -> Result<Vec<Value>> {
+    let mut found = vec![];
+    for (id, module) in modules.iter().enumerate() {
+        for s in &module.stmts {
+            if let S::AddOn(a) = &s.kind
+                && a.body.is_some()
+            {
+                let mut item = describe(a);
+                item["module"] = json!(id);
+                item["exported"] = json!(a.export);
+                item["start"] = json!(s.start);
+                item["end"] = json!(s.end);
+                found.push(item);
+            }
+        }
+    }
+    if found.is_empty() {
+        return Ok(found);
+    }
+    // Constructors and named blocks are functions nobody wrote with `fn`.
+    let mut written = HashMap::new();
+    for (id, module) in modules.iter().enumerate().filter(|(_, m)| m.is_local()) {
+        for s in module.own_statements() {
+            let S::Fn(f) = &s.kind else { continue };
+            let text = module.source.get(s.start..).unwrap_or_default();
+            let text = text.strip_prefix("export").unwrap_or(text).trim_start();
+            if text.starts_with("fn") {
+                written.insert((id, f.name.as_str()), f);
+            }
+        }
+    }
+    let fits = Fits::new(modules)?;
+    for symbol in functions.as_array_mut().into_iter().flatten() {
+        let id = symbol["module"].as_u64().unwrap_or(0) as usize;
+        let name = symbol["name"].as_str().unwrap_or_default();
+        let names = written
+            .get(&(id, name))
+            .map_or_else(Vec::new, |f| fits.of(id, f));
+        if !names.is_empty() {
+            symbol["fits"] = json!(names);
+        }
+    }
+    Ok(found)
+}
+
 impl<'a> Context<'a> {
+    /// Whether `->name()` of this add-on passes every check of the `->`.
+    fn takes(&self, module: usize, f: &Function, owner: usize, add_on: &AddOn) -> bool {
+        let at = (0, 0);
+        let (call, slot) = keyed(add_on.body.as_deref().unwrap_or_default());
+        let kind = self.result_kind(module, f);
+        #[cfg(feature = "host")]
+        if self.check_grants(module, owner, at).is_err() {
+            return false;
+        }
+        self.fits(module, f, owner, add_on)
+            && (!(call || slot)
+                || self
+                    .check_keyed(module, f, slot.then_some(kind.as_str()), at)
+                    .is_ok())
+    }
+
     /// The add-on `->name()` names in `module`, and the module declaring it.
     fn find_add_on(&self, module: usize, target: &Expr, at: Span) -> Result<(usize, &'a AddOn)> {
         let modules = self.modules;
@@ -412,7 +533,9 @@ impl<'a> Context<'a> {
                     || from.stmts.iter().any(|s| match &s.kind {
                         S::Fn(f) => f.name == *name,
                         S::AddOn(a) => a.name == *name,
-                        S::Constant { name: n, .. } | S::Bind { name: n, .. } => n == name,
+                        S::Constant { name: n, .. } | S::Bind { name: n, .. } | S::Lambda(n, _) => {
+                            n == name
+                        }
                         _ => false,
                     })
                 {
@@ -491,7 +614,7 @@ impl<'a> Context<'a> {
                 continue;
             };
             let at = (stmt.start, stmt.end);
-            if f.builder.is_some() || f.name.contains(['#', '@', '.']) {
+            if !takes_add_ons(f) {
                 return Err(err(
                     "KS_ADDON_TARGET",
                     at,
@@ -623,7 +746,7 @@ impl<'a> Context<'a> {
                 "This add-on makes a key of every argument. A hidden value or function has none",
             ));
         }
-        if kept.is_some_and(|kind| closed(kind) || self.sealed_result(kind)) {
+        if kept.is_some_and(|kind| closed(kind) || self.holds_sealed(kind)) {
             return Err(slot_error(
                 at,
                 "This add-on keeps results. A hidden or sealed value or a function is never kept",

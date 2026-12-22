@@ -94,7 +94,6 @@ impl Module {
 
     /// The entry file's own statements, without contract parts, whose
     /// offsets point into other files.
-    #[cfg(any(feature = "lsp", feature = "testing"))]
     pub(crate) fn own_statements(&self) -> &[Stmt] {
         let end = self.part_starts.first().map_or(self.stmts.len(), |p| p.0);
         &self.stmts[..end.min(self.stmts.len())]

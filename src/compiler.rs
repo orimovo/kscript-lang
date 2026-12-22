@@ -13,6 +13,9 @@ type Span = (usize, usize);
 mod add_ons;
 mod arguments;
 mod derived;
+#[cfg(feature = "docs")]
+pub(crate) use add_ons::describe as describe_add_on;
+pub(crate) use add_ons::{Fits, list as list_add_ons};
 pub(crate) use arguments::{method_flags, method_words};
 pub(crate) use derived::link_marks;
 mod builders;
