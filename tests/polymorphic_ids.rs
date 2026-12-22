@@ -210,6 +210,17 @@ fn a_catch_does_not_hide_whose_id_a_literal_holds() {
     }
     let unread = bound("Note.on", "{type: kind, id: v}", "Type");
     assert_eq!(p.refused(&unread), "KS_CONST");
+    // A catch inside the literal keeps the field's type too.
+    for (kind, value) in [
+        (
+            "Note",
+            "({id: 1, on: ({type: \"post\", id: v} catch Type => {type: \"post\", id: 1})})",
+        ),
+        ("Pin", "({id: 1, post: (v catch Type => 1)})"),
+    ] {
+        let source = bound(kind, value, "Type");
+        assert_eq!(p.refused(&source), "KS_TYPE", "{kind} {value}");
+    }
     // Outside a binding as well, and in what a catch falls back to.
     for body in [
         "return note({type: \"post\", id: v} catch Type => {type: \"post\", id: 1})",

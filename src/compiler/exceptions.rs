@@ -219,6 +219,14 @@ impl Compiler<'_, '_> {
                 self.emit(Op::List(items.len()));
                 "list".into()
             }
+            (E::Catch(input, kind, fallback), _, _) => self.recover(
+                input,
+                kind.as_deref(),
+                fallback,
+                Some(expected),
+                false,
+                false,
+            )?,
             _ => self.expr(e)?,
         };
         self.at = saved;
