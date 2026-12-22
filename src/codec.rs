@@ -24,6 +24,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("bool", "toJson", 0, "string"),
     ("list", "toJson", 0, "string"),
     ("map", "toJson", 0, "string"),
+    ("map", "jsonAs", 1, "map"),
     ("null", "toJson", 0, "string"),
     ("money", "toJson", 0, "string"),
     ("duration", "toJson", 0, "string"),
@@ -59,6 +60,10 @@ pub fn shown(value: &Val, args: &[Val]) -> Result<Val, String> {
 // The named fields of a record, or of each record in a list. Anything hidden
 // below them stays out.
 fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Result<(), String> {
+    let Some(value) = value.json_view() else {
+        out.push_str("null");
+        return Ok(());
+    };
     match value {
         Val::List(items) if depth == 0 => {
             out.push('[');
@@ -66,9 +71,9 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
                 if i > 0 {
                     out.push(',');
                 }
-                match item {
-                    Val::Hidden(_) => out.push_str("null"),
-                    item => selected(item, names, out, depth + 1)?,
+                match item.json_view() {
+                    None | Some(Val::Hidden(_)) => out.push_str("null"),
+                    Some(item) => selected(item, names, out, depth + 1)?,
                 }
             }
             out.push(']');
@@ -80,20 +85,22 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
                     .any(|n| matches!(n, Val::Str(n) if &**n == key))
             };
             out.push('{');
-            let written = items
-                .iter()
-                .filter(|(k, v)| !v.is_private() && (named(k) || !matches!(v, Val::Hidden(_))));
+            // A named field is uncovered, and only that one level: the
+            // cover comes off the entry itself, never off what it is written as.
+            let written = items.iter().filter_map(|(k, v)| {
+                let item = match v {
+                    Val::Hidden(inner) if named(k) && !v.is_private() => inner,
+                    v => v,
+                };
+                let item = item.json_view()?;
+                (!matches!(item, Val::Hidden(_))).then_some((k, item))
+            });
             for (i, (key, item)) in written.enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
                 quote(key, out);
                 out.push(':');
-                // A named field is uncovered, and only that one level.
-                let item = match item {
-                    Val::Hidden(inner) => inner,
-                    item => item,
-                };
                 encode(item, out, depth + 1, false)?;
                 if out.len() > MAX_BYTES {
                     return Err("KS_VALUE_LIMIT".into());
@@ -123,6 +130,14 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         return Err("KS_METHOD".into());
     }
     match (name, value) {
+        ("jsonAs", Val::Map(items)) => {
+            let written: &str = match args {
+                [Val::Null] => "",
+                [Val::Str(key)] if !key.is_empty() && items.contains_key(&**key) => key,
+                _ => return Err("KS_TYPE".into()),
+            };
+            Ok(Val::Map(items.clone().with_written(Some(written.into()))))
+        }
         ("toJson", _) => {
             let mut out = String::new();
             encode(value, &mut out, 0, false)?;
@@ -287,6 +302,10 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
     if depth > MAX_DEPTH {
         return Err("KS_VALUE_LIMIT".into());
     }
+    let Some(value) = value.json_view() else {
+        out.push_str("null");
+        return Ok(());
+    };
     match value {
         Val::Null => out.push_str("null"),
         Val::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -299,9 +318,12 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
                 if i > 0 {
                     out.push(',');
                 }
-                match item {
-                    Val::Hidden(_) if !shown || item.is_private() => out.push_str("null"),
-                    _ => encode(item, out, depth + 1, shown)?,
+                match item.json_view() {
+                    Some(item @ Val::Hidden(_)) if !shown || item.is_private() => {
+                        out.push_str("null")
+                    }
+                    Some(item) => encode(item, out, depth + 1, shown)?,
+                    None => out.push_str("null"),
                 }
             }
             out.push(']');
@@ -310,6 +332,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
             out.push('{');
             let written = items
                 .iter()
+                .filter_map(|(k, v)| Some((k, v.json_view()?)))
                 .filter(|(_, v)| !v.is_private() && (shown || !matches!(v, Val::Hidden(_))));
             for (i, (key, item)) in written.enumerate() {
                 if i > 0 {

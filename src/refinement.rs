@@ -462,6 +462,12 @@ impl Rule {
             if let Some(fields) = copy {
                 let mut checked = Shared::new(fields);
                 checked.metadata = items.metadata.clone();
+                let written = items.written().filter(|key| {
+                    let key: &str = key;
+                    key.is_empty() || checked.contains_key(key)
+                });
+                let written = written.cloned();
+                checked = checked.with_written(written);
                 if stamp {
                     checked = checked.with_mark(mark);
                 }

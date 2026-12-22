@@ -53,6 +53,9 @@ pub(crate) fn from_json(value: Value) -> Result<Val, String> {
 
 pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
     fn encode(value: &Val) -> Result<Value, String> {
+        let Some(value) = value.json_view() else {
+            return Ok(Value::Null);
+        };
         Ok(match value {
             Val::Null => Value::Null,
             Val::Bool(b) => Value::Bool(*b),
@@ -63,9 +66,9 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
             Val::List(items) => Value::Array(
                 items
                     .iter()
-                    .map(|v| match v {
-                        Val::Hidden(_) => Ok(Value::Null),
-                        v => encode(v),
+                    .map(|v| match v.json_view() {
+                        Some(Val::Hidden(_)) => Ok(Value::Null),
+                        _ => encode(v),
                     })
                     .collect::<Result<_, _>>()?,
             ),
@@ -73,6 +76,7 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
             Val::Map(items) => Value::Object(
                 items
                     .iter()
+                    .filter_map(|(k, v)| Some((k, v.json_view()?)))
                     .filter(|(_, v)| !matches!(v, Val::Hidden(_)))
                     .map(|(k, v)| Ok((k.clone(), encode(v)?)))
                     .collect::<Result<_, String>>()?,
@@ -156,6 +160,22 @@ mod tests {
         })
         .unwrap();
         assert_eq!(output, format!("{line}\n").as_bytes());
+    }
+
+    #[test]
+    fn json_as_shapes_protocol_replies_too() {
+        let map = |items: Vec<(&str, Val)>| {
+            let items = items.into_iter().map(|(k, v)| (k.to_owned(), v));
+            Shared::new(items.collect::<std::collections::BTreeMap<_, _>>())
+        };
+        let loaded = map(vec![("items", Val::Int(1))]).with_written(Some("items".into()));
+        let unloaded = map(vec![]).with_written(Some("".into()));
+        let value = Val::Map(map(vec![
+            ("a", Val::Map(loaded)),
+            ("b", Val::Map(unloaded.clone())),
+            ("c", Val::List(Shared::new(vec![Val::Map(unloaded)]))),
+        ]));
+        assert_eq!(to_json(&value).unwrap(), json!({"a": 1, "c": [null]}));
     }
 
     #[test]

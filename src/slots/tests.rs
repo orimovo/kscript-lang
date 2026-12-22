@@ -69,6 +69,9 @@ fn samples() -> Vec<Val> {
         Val::Map(map(&[("a", text("b"))])),
         Val::Map(map(&[("#tag", text("b"))])),
         Val::Map(map(&[("#tag", text("b"))]).with_mark(TAGGED)),
+        // What `jsonAs` asked for is kept with the value.
+        Val::Map(map(&[("a", text("b"))]).with_written(Some("a".into()))),
+        Val::Map(map(&[("a", text("b"))]).with_written(Some("".into()))),
     ]
 }
 

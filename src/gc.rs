@@ -37,6 +37,9 @@ struct Object<T> {
     // explicit decode produced, or the type of a struct with private fields.
     // Any write clears it. An add-on's `slot` keeps `TAGGED` and `MEMBER`.
     mark: Cell<u32>,
+    // What `jsonAs` asked JSON to write: one entry's key, or "" for nothing.
+    // Not part of the value's equality. Any write clears it.
+    written: Option<Rc<str>>,
 }
 
 impl<T: PartialEq> PartialEq for Object<T> {
@@ -55,6 +58,7 @@ impl<T: Clone> Clone for Object<T> {
             value: self.value.clone(),
             size: self.size.clone(),
             mark: self.mark.clone(),
+            written: self.written.clone(),
         }
     }
 }
@@ -66,6 +70,7 @@ impl<T, M: Default> Shared<T, M> {
                 value,
                 size: Cell::new(0),
                 mark: Cell::new(0),
+                written: None,
             }),
             metadata: M::default(),
         };
@@ -93,6 +98,7 @@ impl<T: Clone, M> Shared<T, M> {
     pub fn make_mut(&mut self) -> &mut T {
         let object = Rc::make_mut(&mut self.value);
         object.mark.set(0);
+        object.written = None;
         &mut object.value
     }
 
@@ -102,6 +108,18 @@ impl<T: Clone, M> Shared<T, M> {
             Rc::make_mut(&mut self.value).mark.set(mark);
         }
         self
+    }
+
+    /// This map with what `jsonAs` asked for, copied first when shared.
+    pub fn with_written(mut self, written: Option<Rc<str>>) -> Self {
+        if self.value.written != written {
+            Rc::make_mut(&mut self.value).written = written;
+        }
+        self
+    }
+
+    pub fn written(&self) -> Option<&Rc<str>> {
+        self.value.written.as_ref()
     }
 
     pub fn mark(&self) -> u32 {
