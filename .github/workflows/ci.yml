@@ -86,13 +86,16 @@ jobs:
       # Debug builds of kscript skip rustc -O for the programs tests build,
       # release candidates included. compatibility.yml runs them optimised nightly.
       KSCRIPT_TEST_NO_OPT: '1'
+      # No debug info in test builds: panics keep file and line, and there is
+      # less to write and link. Debug assertions and overflow checks stay on.
+      CARGO_PROFILE_DEV_DEBUG: '0'
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.platforms.outputs.os) }}
-        # The tests are CPU-bound on the runner's 4 cores, so two shards each run
-        # half of every nextest step. Together they run every test once.
-        shard: [1, 2]
+        # The tests are CPU-bound on the runner's 3 or 4 cores, so four shards each
+        # run a quarter of every partitioned step. Together they run every test once.
+        shard: [1, 2, 3, 4]
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
@@ -108,7 +111,7 @@ jobs:
         with:
           cache-bin: 'false'
           key: frontend
-          # Both shards build the same targets; one saves the shared cache.
+          # All shards build the same test targets; one saves the shared cache.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
@@ -120,24 +123,24 @@ jobs:
       - name: Install cargo-nextest by digest
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       # nextest runs the test binaries in parallel. There are no doctests.
-      - run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/2
+      - run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/4
       - name: Run the catalogue tests offline with the stand-ins each test builds
         shell: bash
         run: |
           unset KSCRIPT_CATALOG
-          cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/2 --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
+          cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/4 --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
       # Every target, never a list of names, so a feature-gated test file cannot
       # be left out. tools/check.py holds this step to that.
       - env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/2 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - if: matrix.shard == 1
+        run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/4 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      - if: matrix.shard == 2
         run: cargo nextest run --locked --features fmt --test formatter
-      - if: matrix.shard == 1
+      - if: matrix.shard == 2
         run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test parallel --test parallel_reads
-      - if: matrix.shard == 1
+      - if: matrix.shard == 2
         run: cargo run --locked -- check examples/copy.kscript --json
-      - if: matrix.shard == 1
+      - if: matrix.shard == 2
         run: cargo run --locked -- run examples/email.kscript --json
 
   # Release builds, packaging and installs run beside the tests, not after them.

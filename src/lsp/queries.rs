@@ -324,7 +324,7 @@ impl Analysis<'_> {
         let handler = brace.is_some_and(|open| {
             open.trim_end()
                 .strip_suffix('=')
-                .is_some_and(|t| t.trim_end().ends_with("on"))
+                .is_some_and(super::analysis::action_attribute)
         });
         let mut items = vec![];
         let mut push = |s: &Symbol| {

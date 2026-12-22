@@ -385,7 +385,41 @@ echo UsaMember(zip: "94016").country
 | Adds only | Declaring a parent's field again is `KS_DUPLICATE`. Fields only: no methods, `with`, type parameters or deeper nesting (`KS_SYNTAX`) |
 | Literal field | `country: "US"` is a `string` that is always `"US"`. The constructor fills it in; data and map literals must have it. Another value is `KS_REFINEMENT`. Plain text in a `struct` only, without `?`, `hidden`, `private`, `with` or `=` (`KS_SYNTAX`) |
 
-Not built: `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
+The editor offers `Api` after `WaitList.` in a type and as a constructor, and follows it in go-to-definition, references and rename, also through an import. As for any struct, a name inside `with [..]`, `list<..>`, `fn(..)` or after `json Name for` is not followed yet, and a rename that would miss one is refused.
+
+### Write a value as another struct
+
+`value->toJson(Struct, {field: value})` writes a value as a struct derived from it. Fields derived from the value's type are read from it. The second argument gives the others.
+
+```kscript
+struct User {
+    id: int
+    name: string
+    token?: hidden string
+}
+struct PublicUser {
+    id from User
+    displayName from User.name
+    age: int with { min: 18 }
+}
+
+let user = User(id: 1, name: "Ann", token: "t")
+echo user->toJson(PublicUser, {age: 30})
+```
+
+This prints `{"age":30,"displayName":"Ann","id":1}`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Read from the value | A field written `from` the value's struct or one it composes. A field with the same name but no `from` is not |
+| Second argument | A map literal, left out when nothing is needed. It may also replace a derived field. An unknown field is `KS_FIELD`, anything but a literal `KS_ARGUMENT` |
+| Left over | Its default or [literal](#derived-fields-and-nested-structs), else it is absent when optional and `KS_FIELD` when required |
+| May be null | A source that may be null and a target that may not is `KS_NULLABLE`: give the field in the second argument |
+| Checks | Every rule of the target, field and [cross-field](#cross-field-rules). A failure stops the program, like the struct's own literal |
+| `hidden`, `private` | Never written. `private set` is written from the value, and only its own file may give another |
+| Refused, `KS_TYPE` | A list, a union, a map or an untyped value (use a typed `let` first), and a struct with its own `toJson` on either side. An own `toJson` that takes arguments is called instead |
+
+Check: `cargo test --locked --all-features --test derived_types --test lsp`.
 
 ## Unions of structs
 
@@ -438,7 +472,7 @@ for pet in pets { echo say(pet) }
 
 ⚠️ A `match` arm naming a struct needs a union. On any other subject it is `KS_TYPE`; it used to compile and never run.
 
-Not built: narrowing with `if`, unions of models, and `toJson(OtherStruct, extra)`. Check: `cargo test --locked --all-features --test struct_unions`.
+Not built: narrowing with `if` and unions of models. Check: `cargo test --locked --all-features --test struct_unions`.
 
 ## JSON mappings
 
@@ -939,7 +973,7 @@ Only three failures are catchable: a `throw` with text `type` and `message`, `KS
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
-| Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
+| Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
@@ -1679,10 +1713,41 @@ An action has the same body as a component `fn`: it sees each field as a local a
 | `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. With a sealed `Html` it is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>`. With only `declare` it is that library's result, holding just the fields the markup names |
 | `IssueCard.dispatch(this, action, input)` | `view` of what `apply` returns |
 
+#### Forms and inputs
+
+`<form on:submit={name}>` is a real POST form for one action:
+
+````text
+component Counter {
+    label: string
+    count: int
+
+    action add(by: int) => {count: count + by}
+
+    ```html
+    <form on:submit={add}><input name="by" value="1"><button>{label}: {count}</button></form>
+    ```
+}
+
+let shown = Counter.view(state, key)
+let next: Counter = Counter.apply(state, Counter.Action.add, input) catch Validation => return page->refused(component.inputErrors(err))
+````
+
+| Rule | Detail |
+|---|---|
+| What it writes | `method="post"`, the component library's `fields(key: Key)` and a hidden input with the view library's `control(name)` attributes. `fields` must return the view library's `Html` (`KS_SIGNATURE`). The library checks this markup like a hand-written form |
+| The key | A component with `on:submit` takes it last: `view(this, key)` and `dispatch(this, action, input, key)`. Leaving it out is `KS_MISSING` |
+| Placement | First in a lower-case `<form` tag of a component's typed view, outside `select` and any other form. The form closes in the same block. It holds no other form, `template`, `method` or `on=` button (`KS_VIEW`) |
+| Where a form posts | ⚠️ A component with actions cannot hold `formaction`, `formmethod` or `<base>` in its typed view, with either kind of form (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
+| Failed inputs | The `Validation` has `errors`, a list of `{code, path, expected}`. `path` is the declared input. It is empty for an input the action does not declare, whose name is not repeated. No submitted value is included |
+| `int` inputs | `int`, a refinement of it and `int?` accept the number or its canonical text: `12`, `-3`. `012`, `+3`, `-0`, `3.0`, `3e0`, spaces, empty text and a number out of range are `KS_TYPE` at that input |
+
+Only action inputs read text as `int`. An ordinary typed binding still refuses it.
+
 | Mistake | Result |
 |---|---|
 | `on={reopen}` naming a `fn` | `KS_VIEW` at the reference. Write `action` where the method is declared |
-| `on={nope}`, or `on=` on anything but a `button` in a typed view | `KS_NAME`, `KS_VIEW` |
+| `on={nope}`, or `on=` on anything but a `button` in a typed view | `KS_NAME`, `KS_VIEW`. The same for `on:submit=` on anything but a `form` |
 | `apply` with an unknown action | `KS_ENUM`. Bind posted text with `let action: IssueCard.Action = text catch Type => …` |
 | An input that is missing, mistyped or not declared by the action | A catchable `Validation`. The action never runs |
 | A returned field that breaks its refinement or type | A catchable `Validation`, unless the action writes its own result type |
@@ -1694,7 +1759,7 @@ An action has the same body as a component `fn`: it sees each field as a local a
 
 `action` is a word only before a name and `(` inside a named block, so fields and variables may use it. A typed view asks its library for the button's attributes through `control(name: string): string`. A handler can return the view itself: `Html`, or a `declare` result when the block exports `handleHtml(self, value: string)`. A `declare` result without that hook is `KS_TYPE`, so it never falls through to `handleJson`.
 
-⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent, and form values are text, so an `int` parameter needs converting first. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused, and a component cannot be exported: export functions that take its data.
+⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused, and a component cannot be exported: export functions that take its data.
 
 Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
 
