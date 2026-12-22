@@ -98,7 +98,8 @@ fn error_table(out: &std::path::Path) {
 // Release builds abort on panic, so nothing reads the unwind tables. Debug
 // information in the prebuilt standard library makes LLVM emit them for every
 // function anyway, about 190 KB of the CLI. The panic message, its location
-// and the exit status do not use them. `INSERT` keeps the default layout.
+// and the exit status do not use them. `INSERT` keeps the default layout. GNU
+// ld takes it only through `-T`.
 const DISCARD: &str = "SECTIONS { /DISCARD/ : { *(.eh_frame .eh_frame.*) \
     *(.gcc_except_table .gcc_except_table.*) } } INSERT AFTER .text;\n";
 
@@ -107,7 +108,7 @@ fn discard_unwind_tables(out: &std::path::Path) {
     if is("CARGO_CFG_TARGET_ENV", "musl") && is("PROFILE", "release") {
         let script = out.join("discard-unwind.ld");
         std::fs::write(&script, DISCARD).unwrap();
-        println!("cargo:rustc-link-arg-bins={}", script.display());
+        println!("cargo:rustc-link-arg-bins=-T{}", script.display());
     }
 }
 
