@@ -369,6 +369,33 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// A stop can land once a helper has connected. The server then sees a
+// connection and not one byte of the read.
+#[test]
+fn a_helper_stopped_before_it_writes_sends_nothing() {
+    use std::io::Read;
+    let ping = Val::List(crate::gc::Shared::new(vec![Val::Str("PING".into())]));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let block = Arc::new(Block::default());
+    block.stop.store(true, SeqCst);
+    let place = Place {
+        marker: 0,
+        depth: 0,
+        range: (0, 0),
+        entry: 1,
+        read: 0,
+    };
+    ROLE.set(Role::Helper(place, block));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let reply = crate::connect::read(addr, &ping, deadline);
+    ROLE.set(Role::Idle);
+    assert_eq!(reply, Err(STOPPED));
+    let mut sent = Vec::new();
+    listener.accept().unwrap().0.read_to_end(&mut sent).unwrap();
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
 /// The loop of a site that `kscript run` manages, which is not `worker`.
 #[cfg(feature = "ide")]
 #[test]

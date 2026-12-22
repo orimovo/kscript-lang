@@ -208,7 +208,7 @@ Open question for library maintainers: `page->refresh` keeps a 403 from the read
 `src/refinement.rs` `Rule::kind`: converting a record with an already hidden field to a refined field type (`oneOf`, `min`, `pattern`) validates the content, so success or a `Type` failure answers a question about it without `->reveal()`.
 Kept because re-checking a record must revalidate its hidden fields, and writing the type is as deliberate as `reveal` ([limits](docs/language.md#hidden-fields)). Next owner: the user, if `hidden` should ever bind script authors.
 
-### CI-REDIS-1 · Redis "nothing but reads is sent" test failed once · Open
+### CI-REDIS-1 · Redis "nothing but reads is sent" test failed once · Closed: a stopped helper may connect and send nothing, fixed in the test by #253
 
 22 December · step 12 · base `f2bdd0a`, [CI run 51180712941](https://github.com/orimovo/kscript-lang/actions/runs/51180712941), `frontend (ubuntu-24.04, 2)`. `tests/parallel_reads.rs:365` in `redis_reads_agree_on_every_backend_and_need_the_same_grant`: a connection the fake recorded did not contain `PING`, on the VM. The message does not print what was recorded. 150 local macOS arm64 runs passed.
 Unverified guess: a helper connects and the block fails before it writes, which records an empty string. Next: print `sent` in the assertion. Do not relax it until that confirms no non-read was sent. Next owner: step 11.
