@@ -124,9 +124,10 @@ def emulated(cli, image):
     with tempfile.TemporaryDirectory(prefix="kscript-eval-", dir=cli.parent) as directory:
         shutil.copy(cli, Path(directory) / "kscript")
         shutil.copy(ROOT / "benchmarks/evaluation/smoke.kscript", directory)
-        out = output(["docker", "run", "--rm", "--pull=never", "--network", "none", "-v",
-                      f"{directory}:/x:ro", "-w", "/x", image, "./kscript", "run", "smoke.kscript"],
-                     timeout=120)
+        # Only stdout is the result. Docker warns on stderr about an emulated platform.
+        out = sp.check_output(["docker", "run", "--rm", "--pull=never", "--network", "none", "-v",
+                               f"{directory}:/x:ro", "-w", "/x", image, "./kscript", "run", "smoke.kscript"],
+                              text=True, timeout=120)
     if json.loads(out)["result"]["output"].strip() != "42":
         raise ValueError(out[-500:])
     return f"passed, emulated in {image}"
