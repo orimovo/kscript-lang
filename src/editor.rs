@@ -289,12 +289,15 @@ enum Binding<'a> {
     Block(&'a E, bool),
     // A type written in the given module, as a `fn(..)` signature does.
     Of(&'a str, usize),
+    // The entry map of a `parallel` block, whose names are the result's fields.
+    Entries(&'a E),
 }
 type Scope<'a> = HashMap<&'a str, Binding<'a>>;
 
 enum Site<'a> {
     Kind(&'a str, Option<&'a Refinement>),
     Fields(&'a Refinement),
+    Entries(&'a E),
     Annotation,
     Call(&'a E, Scope<'a>),
 }
@@ -432,6 +435,7 @@ fn site_at<'a>(
                         &target.kind,
                         children.iter().any(|child| child.body.is_some()),
                     ),
+                    (_, E::Parallel(map)) => Binding::Entries(&map.kind),
                     (_, literal) => Binding::Typed(literal_type(literal, &fence), false),
                 };
                 bindings.insert(name, binding);
@@ -582,6 +586,12 @@ fn site_at<'a>(
     let (mut ty, nullable, mut owner) = match binding {
         Binding::Typed(ty, nullable) => (ty, nullable, 0),
         Binding::Of(ty, owner) => (ty, false, owner),
+        Binding::Entries(map) => {
+            return Some(match op {
+                "->" => Site::Kind("map", None),
+                _ => Site::Entries(map),
+            });
+        }
         Binding::Block(target, handles) => {
             let E::Name(alias) = target else { return None };
             let graph = graph?;
@@ -804,6 +814,123 @@ fn listed_alias<'a>(decls: &'a [Stmt], name: &str) -> Option<&'a str> {
         }
         _ => None,
     })
+}
+
+type Names = Vec<(String, &'static str)>;
+
+// Positions where only a declared name can be written: a mapping, its struct
+// and keys, a `->can` policy and an error after `throw` or `catch`.
+fn declared_names(
+    s: &str,
+    start: usize,
+    tokens: &[&str],
+    decls: &[Stmt],
+    project: &impl Fn(&[Stmt]) -> Option<Vec<Module>>,
+) -> Option<Names> {
+    // `alias.` narrows the names to one import.
+    let (head, qualifier) = match tokens {
+        [head @ .., alias, "."] if alias.starts_with(char::is_alphabetic) => (head, Some(*alias)),
+        _ => (tokens, None),
+    };
+    #[derive(Clone, Copy)]
+    enum Want<'a> {
+        Mapping,
+        Struct,
+        Error,
+        Policy(usize),
+        Keys(&'a str, usize),
+    }
+    let want = match head {
+        [.., "->", "parseJson" | "toJson", "("] => Want::Mapping,
+        [.., "json", _, "for"] => Want::Struct,
+        [.., "throw" | "catch"] => Want::Error,
+        [.., "->", "can", "("] => {
+            // Only a function header declares a guard.
+            let open = head[..head.len() - 3]
+                .iter()
+                .rposition(|t| matches!(*t, "fn" | "{" | "}" | "=>" | "=" | ";"))?;
+            (head[open] == "fn").then_some(Want::Policy(open))?
+        }
+        _ => {
+            let open = head.iter().rposition(|t| matches!(*t, "{" | "}"))?;
+            let ty = match &head[..open] {
+                [.., "json", _, "for", ty] | [.., "json", _, "for", ty, "strict"]
+                    if head[open] == "{" =>
+                {
+                    *ty
+                }
+                _ => return None,
+            };
+            let line = s[..start].trim_end_matches([' ', '\t']);
+            if !(matches!(head.last(), Some(&("{" | ","))) || line.ends_with('\n')) {
+                return None;
+            }
+            Want::Keys(ty, open)
+        }
+    };
+    let tree = syntax::parse(s)
+        .ok()
+        .or_else(|| recover(&s[..start], tokens, "_"));
+    let tree = tree.as_deref().unwrap_or(decls);
+    let graph = project(tree);
+    if let Want::Keys(ty, open) = want {
+        let rule = declaration(tree, graph.as_deref(), 0, ty).filter(|d| d.base == "interface")?;
+        let used = |name: &str| head[open..].windows(2).any(|w| w == [name, ":"]);
+        return Some(
+            rule.members
+                .iter()
+                .filter(|(n, _)| rule.access(n) != Some(true) && !used(n))
+                .map(|(n, _)| (n.clone(), ": "))
+                .collect(),
+        );
+    }
+    let fits = |stmt: &S| -> Option<String> {
+        match (want, stmt) {
+            (Want::Mapping, S::Type(d)) if d.mapping.is_some() => Some(d.name.clone()),
+            (Want::Struct, S::Type(d)) if d.base == "interface" && !d.error => Some(d.name.clone()),
+            (Want::Error, S::Type(d)) if d.error => Some(d.name.clone()),
+            // Every policy parameter takes the function's parameter of the
+            // same name.
+            (Want::Policy(open), S::Fn(f))
+                if f.result.as_deref() == Some("bool")
+                    && f.params
+                        .iter()
+                        .all(|p| head[open..].windows(2).any(|w| w == [p.name.as_str(), ":"])) =>
+            {
+                Some(f.name.clone())
+            }
+            _ => None,
+        }
+    };
+    let mut names = vec![];
+    if qualifier.is_none() {
+        names.extend(tree.iter().filter_map(|s| fits(&s.kind)));
+    }
+    if let Some(graph) = &graph {
+        for (alias, &owner) in &graph[0].imports {
+            if qualifier.is_some_and(|q| q != alias) {
+                continue;
+            }
+            for stmt in &graph[owner].stmts {
+                let exported = match &stmt.kind {
+                    S::Type(d) => d.export,
+                    S::Fn(f) => f.export,
+                    _ => false,
+                };
+                let Some(name) = fits(&stmt.kind).filter(|_| exported) else {
+                    continue;
+                };
+                if qualifier.is_some() || listed_owner(graph, &name) == Some(owner) {
+                    names.push(name);
+                } else if !syntax::is_hidden_alias(alias) {
+                    names.push(format!("{alias}.{name}"));
+                }
+            }
+        }
+    }
+    // A user method may share a name with `toJson` or follow `throw`.
+    let names: Names = names.into_iter().map(|n| (n, "")).collect();
+    (!names.is_empty()).then_some(names)
 }
 
 // Inside `import "x" {`, the exports not yet listed. The recovered statement
@@ -1604,6 +1731,12 @@ pub(crate) fn complete_with(
             return Ok(json!({"items":items,"start":start,"end":end}));
         }
     }
+    if let Some(names) = declared_names(s, start, &tokens, &decls, &project) {
+        for (name, suffix) in names {
+            offer(&name, suffix);
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
     let parens = if after.starts_with('(') { "" } else { "()" };
     let contract = contract_site(s, start, &tokens, after, &project);
     if let Some(ContractSite::Names(names)) = contract {
@@ -1896,6 +2029,11 @@ pub(crate) fn complete_with(
                     if recv == kind {
                         offer(n, "")
                     }
+                }
+            }
+            Some(Site::Entries(E::Map(entries, _))) => {
+                for (name, _) in entries {
+                    offer(name, "")
                 }
             }
             Some(Site::Fields(rule)) => {
@@ -2238,6 +2376,27 @@ pub(crate) fn complete_with(
         };
         let Some(params) = params else {
             return Ok(empty);
+        };
+        // Another file's constructor never takes its `private` fields.
+        let shown: Vec<syntax::Param>;
+        let params = match graph.get(param_owner).filter(|_| param_owner != 0) {
+            Some(module) => {
+                let record = functions(&module.stmts, false)
+                    .find(|f| std::ptr::eq(f.params.as_slice(), params))
+                    .and_then(|f| declaration(&[], Some(&graph), param_owner, &f.name));
+                match record {
+                    Some(rule) => {
+                        shown = params
+                            .iter()
+                            .filter(|p| rule.access(&p.name) != Some(true))
+                            .cloned()
+                            .collect();
+                        shown.as_slice()
+                    }
+                    None => params,
+                }
+            }
+            None => params,
         };
         let mut used = Vec::new();
         let mut named = false;

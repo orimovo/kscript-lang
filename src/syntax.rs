@@ -613,6 +613,25 @@ pub(crate) fn guard_count(f: &Function) -> usize {
         .count()
 }
 
+/// The policies of a function's `->can` guards, as written.
+pub(crate) fn guard_names(f: &Function) -> Vec<String> {
+    f.body
+        .iter()
+        .take(prefix_count(f))
+        .filter_map(|s| match &s.kind {
+            S::Guard(policy, _) => match &policy.kind {
+                E::Name(name) => Some(name.clone()),
+                E::Property(base, name, ..) => match &base.kind {
+                    E::Name(alias) => Some(format!("{alias}.{name}")),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 /// How many `->can` guards and add-ons lead a function body.
 pub(crate) fn prefix_count(f: &Function) -> usize {
     f.body
@@ -5101,6 +5120,8 @@ pub fn format(source: &str) -> Result<String> {
     let mut out = String::new();
     let mut prev = Token::default();
     let mut indent = 0;
+    // `...field` of a mapping lexes as `..` and an adjoining `.`.
+    let mut spread = false;
     for t in tokens {
         if t.text.is_empty() || t.text == ";" {
             continue;
@@ -5113,6 +5134,7 @@ pub fn format(source: &str) -> Result<String> {
             || close
             || prev.text.starts_with("//")
             || (t.comment() && (t.newline || prev.block && prev.text == "{"));
+        let dots = prev.text == ".." && t.text == "." && prev.end == t.start;
         if !out.is_empty() {
             if newline {
                 out.push('\n');
@@ -5121,6 +5143,8 @@ pub fn format(source: &str) -> Result<String> {
                     out.push_str("    ")
                 }
             } else if !t.left
+                && !dots
+                && !spread
                 && !prev.right
                 && !matches!(t.text, "," | ":" | ")" | "]")
                 && !matches!(prev.text, "(" | "[")
@@ -5138,6 +5162,7 @@ pub fn format(source: &str) -> Result<String> {
         if t.block && t.text == "{" {
             indent += 1
         }
+        spread = dots;
         prev = t;
     }
     Ok(out)
@@ -5224,6 +5249,15 @@ mod tests {
         assert_eq!(pattern, "/users/:user");
         let [segment] = &segments[..] else { panic!() };
         assert_eq!(&source[segment.start..segment.end], ":user<int>");
+    }
+
+    #[test]
+    fn a_rest_field_keeps_its_three_dots_when_formatted() {
+        let source = "json A for B {\n  c: \"d\"\n     ...rest\n}\n";
+        let formatted = format(source).unwrap();
+        assert!(formatted.contains("\n    ...rest\n"), "{formatted}");
+        assert_eq!(format(&formatted).unwrap(), formatted);
+        assert!(parse(&formatted).is_ok(), "{formatted}");
     }
 
     #[test]

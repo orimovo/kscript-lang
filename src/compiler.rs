@@ -2098,8 +2098,13 @@ fn compile_with_root(
                     if !cross.is_empty() {
                         descriptor["crossFieldRules"] = json!(cross);
                     }
-                    if !decl.optional.is_empty() {
-                        descriptor["optional"] = json!(decl.optional);
+                    let optional: Vec<_> = decl
+                        .optional
+                        .iter()
+                        .filter(|k| decl.access(k) != Some(true))
+                        .collect();
+                    if !optional.is_empty() {
+                        descriptor["optional"] = json!(optional);
                     }
                     if !decl.params.is_empty() {
                         descriptor["parameters"] = json!(decl.params);
@@ -2130,8 +2135,19 @@ fn compile_with_root(
                 let name = function.name.as_str();
                 let id = names[name];
                 cx.functions.push((m, function));
-                let params:Vec<_>=function.params.iter().map(|p|json!({"name":p.name,"type":cx.param_kind(m, &p.ty),"optional":p.optional,"group":p.group,"default":p.default.is_some()})).collect();
-                symbols.push(json!({"id":id,"module":m,"name":name,"exported":function.export,"parameters":params,"result":function.result,"start":s.start,"end":s.end}));
+                // A struct constructor's `private` fields are not part of
+                // what others see.
+                let record = module.stmts.iter().find_map(|s| match &s.kind {
+                    S::Type(t) if t.name == name => Some(t),
+                    _ => None,
+                });
+                let params:Vec<_>=function.params.iter().filter(|p|record.is_none_or(|t|t.access(&p.name)!=Some(true))).map(|p|json!({"name":p.name,"type":cx.param_kind(m, &p.ty),"optional":p.optional,"group":p.group,"default":p.default.is_some()})).collect();
+                let mut symbol = json!({"id":id,"module":m,"name":name,"exported":function.export,"parameters":params,"result":function.result,"start":s.start,"end":s.end});
+                let guards = crate::syntax::guard_names(function);
+                if !guards.is_empty() {
+                    symbol["guards"] = json!(guards);
+                }
+                symbols.push(symbol);
             }
         }
         cx.names.push(names)
@@ -2269,7 +2285,13 @@ fn compile_with_root(
         sources,
         own,
         symbols: json!(symbols),
-        types: json!(types),
+        // Inline rules and payload records have no descriptor of their own.
+        types: json!(
+            types
+                .into_iter()
+                .filter(|t| !t.is_null())
+                .collect::<Vec<_>>()
+        ),
     })
 }
 struct Compiler<'a, 'b> {

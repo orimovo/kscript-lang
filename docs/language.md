@@ -337,7 +337,7 @@ This prints `5`.
 | Storage | JSON drops `private` values, so stored or queued data cannot be decoded back with them |
 | Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields |
 | Equality | A checked struct with private fields does not equal a plain map with the same entries |
-| `describe` | Omits `private` fields and lists `private set` under `access` |
+| `describe` | Omits `private` fields, constructor parameters included, and lists `private set` under `access` |
 
 `private hidden` is `KS_SYNTAX`: `private` already covers the value. A literal inside a list or a `match`, ternary or `??` branch is not yet treated as the declaring file's own, and fails with `KS_PRIVATE` when it runs; call the constructor there.
 
@@ -441,6 +441,7 @@ This prints `{"plan_name":"pro","seats":3}`. Read through `StrictPlan`, the same
 | `toJson(Name)` | Writes the declared fields under their keys. `hidden` and `private` fields are never written |
 | `private set` | Written under its key. Input that supplies it, under its key or its name, is `KS_PRIVATE` |
 | `private` | Naming it in a mapping is `KS_PRIVATE`, in every file |
+| Editor | Completion offers mapping names in `parseJson(` and `toJson(`, struct names after `for` and unmapped fields inside the braces. `kscript fmt` keeps `...field` |
 | Scope | The keys of this struct only. A nested struct keeps its own names |
 | Sharing | `export json`, or `export { Name }`, then import it like a type |
 | Not a type | A mapping is only an argument of these two methods. A struct with its own `toJson` refuses `toJson(Name)` |
@@ -796,7 +797,7 @@ The output is `ab after 3: Issue missing`, then `cd`.
 | Other modules | Write `lib.NotFound` in `throw` and `catch` for an exported error. A private or unknown one is `KS_TYPE` (Unknown or private type), as for a type. The failure's `type` stays `NotFound` |
 | Forged failures | A thrown map that only claims the name is checked where it is caught: a mismatch is a fatal `KS_TYPE` or `KS_FIELD` and no handler runs. Two modules that declare the same error name share one `type`, so catch the one you mean by its qualified name |
 | Enums in a payload | A tagged enum field needs a constructed or decoded variant, so a value that crossed JSON must go through `Enum.decode` before it is thrown |
-| Editor | `describe` lists the declaration with `kind: "error"`, and completion after `e.` offers the payload fields |
+| Editor | `describe` lists the declaration with `kind: "error"`, and completion after `e.` offers the payload fields. `throw` and `catch` complete declared error names |
 | Not changed | Natives, the host and workers throw `Type`, `Validation` and the library types as before, and fatal codes stay fatal. A payload never appears in a diagnostic |
 
 ### Lists and generic functions
@@ -981,6 +982,7 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 | Route handler | Reads path segments only, never the query. A policy parameter is never the request body (`KS_ROUTE_PARAM`) |
 | Refusal before 422 | On a route, a refused caller gets 403 even with a bad body, segment or missing record the policy does not read. A valid request asks once |
 | [Component actions](#component-actions) | The guard holds for `Block.apply`, `Block.dispatch` and a direct call. Their input comes from the client, so an action's policy takes no parameters (`KS_SIGNATURE`) |
+| Editor | `describe` lists a function's `guards`. Completion after `->can(` offers the `bool` functions whose parameters fit |
 | Other blocks | A guarded handler on a non-route leaf never gives a policy a value from `param` (`KS_ROUTE_PARAM`) |
 | Overrides | A composing type's own method replaces the composed one, guard included |
 | Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
