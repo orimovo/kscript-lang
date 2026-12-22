@@ -1044,18 +1044,26 @@ fn fitting(
     let (head, after) = (&s[..start], &s[end..]);
     let next = after.trim_start();
     let parens = if next.starts_with('(') { "" } else { "()" };
-    let tree = syntax::parse(&format!("{head}addOn{parens}{after}"))
-        .or_else(|_| syntax::parse(&format!("{head}addOn() {{}}{after}")))
-        // An add-on never comes before a `->can`.
-        .or_else(|e| match next.starts_with("->") {
-            true => Err(e),
-            false => syntax::parse(&format!("{head}addOn() {{}}")),
-        })
-        .ok()?;
-    let graph = project(&tree)?;
+    let mut filled = vec![
+        format!("{head}addOn{parens}{after}"),
+        format!("{head}addOn() {{}}{after}"),
+    ];
+    // An add-on never comes before a `->can`.
+    if !next.starts_with("->") {
+        filled.push(format!("{head}addOn() {{}}"));
+    }
+    let (text, tree) = filled
+        .iter()
+        .find_map(|text| Some((text, syntax::parse(text).ok()?)))?;
+    // A file without imports needs no project.
+    let graph = project(&tree).or_else(|| Some(vec![modules::memory_source(text, false).ok()?]))?;
+    // An imported file shown in the entry's place keeps its own grants.
+    let own = (1..graph.len())
+        .find(|&id| graph[id].path == graph[0].path)
+        .unwrap_or(0);
     let here = |s: &Stmt| matches!(&s.kind, S::Apply(target, _) if target.start == start);
     let f = functions(&graph[0].stmts, false).find(|f| f.body.iter().any(here))?;
-    let names = compiler::Fits::new(&graph).ok()?.of(0, f);
+    let names = compiler::Fits::new(&graph).ok()?.of(own, f);
     let bare = f.result.is_none() && syntax::prefix_count(f) == 1;
     Some((names.into_iter().map(str::to_owned).collect(), bare))
 }

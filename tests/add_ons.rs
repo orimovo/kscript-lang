@@ -1156,6 +1156,9 @@ fn completion_offers_only_the_add_ons_that_fit() {
     // An ordinary call keeps its own list.
     let items = offered(&format!("{USING}fn f(s: string): string => s->▏"));
     assert!(items.contains(&"upper()".into()) && !items.contains(&"retry()".into()));
+    // A file without imports has its own.
+    let own = "modifier own<T> on fn(..): T => next()\nmodifier other on fn(..): int => next()\n";
+    assert_eq!(offered(&format!("{own}fn f(): string->▏")), ["own()"]);
     let mut items = offered("import './lib.kscript' { ▏");
     items.sort();
     assert_eq!(items, ["cache", "retry", "same", "shout", "unlisted"]);

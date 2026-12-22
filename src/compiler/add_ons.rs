@@ -290,11 +290,16 @@ pub(crate) fn describe(add_on: &AddOn) -> Value {
 pub(crate) fn list(modules: &[Module], functions: &mut Value) -> Result<Vec<Value>> {
     let mut found = vec![];
     for (id, module) in modules.iter().enumerate() {
-        for s in &module.stmts {
+        for (index, s) in module.stmts.iter().enumerate() {
             if let S::AddOn(a) = &s.kind
                 && a.body.is_some()
             {
                 let mut item = describe(a);
+                // The offsets are in this file, not the module's own.
+                let file = module.statement_file(index);
+                if file != module.path {
+                    item["file"] = json!(file);
+                }
                 item["module"] = json!(id);
                 item["exported"] = json!(a.export);
                 item["start"] = json!(s.start);

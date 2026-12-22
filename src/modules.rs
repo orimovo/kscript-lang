@@ -474,7 +474,6 @@ pub(crate) fn memory(source: &str) -> Result<Module> {
     memory_source(source, false)
 }
 
-#[cfg(any(feature = "mcp", feature = "lsp"))]
 pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
     if source.len() as u64 > MAX_BYTES {
         return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));

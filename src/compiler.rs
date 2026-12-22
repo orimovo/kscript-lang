@@ -386,6 +386,8 @@ struct Context<'a> {
     unions: bool,
     /// The union each type holds, by rule and what was asked.
     held: std::cell::RefCell<HashMap<(usize, bool, bool), Option<usize>>>,
+    /// Whether each type asked about holds a sealed one.
+    sealed_in: std::cell::RefCell<HashMap<usize, bool>>,
     constructing: bool,
     /// Warnings found while compiling, such as a skipped model field.
     notes: Vec<Value>,
@@ -758,6 +760,7 @@ impl<'a> Context<'a> {
             pending: vec![],
             unions: false,
             held: Default::default(),
+            sealed_in: Default::default(),
             constructing: true,
             notes: vec![],
             links: Default::default(),

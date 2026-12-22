@@ -168,9 +168,15 @@ impl<'a> Context<'a> {
 
     /// Whether a type is sealed or holds a sealed one at any depth.
     pub(super) fn holds_sealed(&self, ty: &str) -> bool {
-        held_rule(ty)
-            .and_then(|id| self.held_by(id, true, |id| self.sealed(id)))
-            .is_some()
+        let Some(id) = held_rule(ty) else {
+            return false;
+        };
+        if let Some(&found) = self.sealed_in.borrow().get(&id) {
+            return found;
+        }
+        let found = self.held_by(id, true, |id| self.sealed(id)).is_some();
+        self.sealed_in.borrow_mut().insert(id, found);
+        found
     }
 
     /// Untyped data can become this type: every union in it can be told apart.
