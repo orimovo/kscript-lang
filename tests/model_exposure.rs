@@ -444,3 +444,30 @@ fn a_model_posing_as_a_view_is_refused() {
     );
     assert_eq!(d["code"], "KS_EXPOSE", "{d}");
 }
+
+// A library that also takes methods lowers its blocks to declarations only.
+// The model behind such a block is still one.
+#[test]
+fn a_library_with_methods_keeps_the_rule_wherever_the_model_is_declared() {
+    let p = Project::new("members");
+    let member = "export fn member(self: Model, name: string): Model => self\n";
+    p.put("orm.kscript", &format!("{ORM}{member}"));
+    let serve = "fn serve(): string {\n    return routes('/a') {\n        get('/a', show)\n    }\n}\necho serve()\n";
+    let imported = |name: &str| {
+        format!(
+            "import './models.kscript' as models\nimport './routes.kscript' as routes\nfn show(): models.{name} => {{id: 1, {}}}\n{serve}",
+            if name == "Post" {
+                "title: 'x'"
+            } else {
+                "hash: 'x'"
+            }
+        )
+    };
+    assert_eq!(p.diagnostic(&imported("Secret"))["code"], "KS_EXPOSE");
+    p.accepts(&imported("Post"));
+    let own = format!(
+        "import './orm.kscript' as orm\nimport './routes.kscript' as routes\norm Book {{ id: int }}\nfn show(): Book => {{id: 1}}\n{serve}"
+    );
+    assert_eq!(p.diagnostic(&own)["code"], "KS_EXPOSE");
+    p.accepts(&own.replace("orm Book {", "orm Book(exposed) {"));
+}

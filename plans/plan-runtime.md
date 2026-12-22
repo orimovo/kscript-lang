@@ -32,19 +32,16 @@ let estimate = estimatePoints(issue)
 
 Keep the visibility check outside the group. Roll back by restoring the two individual bindings.
 
-**Prototype: cancellable reads (step 11, tests only).** [src/reads.rs](../src/reads.rs) reads a group of granted files on the caller and up to three helpers. No program can reach it: the reads of a `parallel` entry still run in order in every build.
+**Built: concurrent reads (step 11, slice 5, unreleased).** The reads of a block start together in every `host` build ([rules](../docs/security.md#reading-ahead), [executor](../src/ahead.rs)). It replaces the tests-only prototype `src/reads.rs`.
 
-| Part | Behaviour |
+| Choice | Why |
 | --- | --- |
-| Grants | The caller's read grant and the package's permission are both needed. Each name passes the same check as `hostRead`. Helper threads hold no grants |
-| Limits | 16 entries, 1 MiB each, three helpers for the process. A full pool reads in order on the caller. Too many entries open nothing |
-| Failure | Stops only later entries, so the failure reported is the one reading in order would meet, except a deadline. Later failures are listed best effort. No partial result |
-| Cancellation | Polled before each open and each 8 KiB transfer. Every thread has ended and every file is closed before the group returns. `KS_CANCELLED` takes precedence |
-| Not covered | Interrupting one transfer inside the operating system (slow network disks). Database reads |
+| The caller runs every entry in order and helpers only start reads early | Values, first failure, position and steps are the sequential ones by construction, not by comparison |
+| Markers replace the key instruction of each entry | No instruction moves, so positions and step counts stay the same on the VM, image and native builds |
+| A read is claimed, never retried | A discarded attempt cannot repeat it |
+| Calculations stay on the caller | Only `parallel-exec` joins those, and it stays experimental |
 
-Before a program can use it, the executor must pass its cancellation and the caller's grant down.
-
-**Decided 22 December (user).** Entries may do every read, concurrently in every build ([decision and slices](../docs/roadmap.md#decided-reads-in-parallel-blocks)). Slice 1 is built, still in order: entries admit `hostRead`, `hostByteLength` and `hostServiceRead`, which sends listed provider reads only and marks them ([rules](../docs/security.md#reads-in-parallel-blocks)). Slice 4 adds `hostRedisRead` ([rules](../docs/security.md#redis-reads)).
+**Decided 22 December (user).** Entries may do every read, concurrently in every build ([decision and slices](../docs/roadmap.md#decided-reads-in-parallel-blocks)). Slice 1: entries admit `hostRead`, `hostByteLength` and `hostServiceRead`, which sends listed provider reads only and marks them ([rules](../docs/security.md#reads-in-parallel-blocks)). Slice 4 adds `hostRedisRead` ([rules](../docs/security.md#redis-reads)).
 
 **Decided 21 December (user).** `parallel { ... }` parses in every build and runs sequentially, keeping [one language in every profile](../docs/performance.md#one-language-in-every-profile).
 
@@ -63,4 +60,4 @@ Before a program can use it, the executor must pass its cancellation and the cal
 | Effects | Child threads have no host grants. A block that can reach a host operation is not joined, so no read is repeated |
 | Not joined | Any program with an index assignment (its cost depends on shared storage), function values, attached methods, IP and other domain values, blocks with fewer than two entries that call or loop, `--gc-stats`, the debugger, `kscript test`, standalone image and native builds |
 
-**Left.** The one discarded attempt per execution is not charged as steps (at most one pass of each thread, bounded by the step budget and the deadline), so near a deadline an armed run can time out where the sequential one would not. Must be settled before any build enables the feature. Also left: joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, using cancellable reads in a block, result field names in editor completion.
+**Left.** The one discarded attempt per execution is not charged as steps (at most one pass of each thread, bounded by the step budget and the deadline), so near a deadline an armed run can time out where the sequential one would not. Must be settled before any build enables the feature. Also left for `parallel-exec`: joining in standalone builds, charging copied bytes, the performance gates. Left for blocks in general: stopping when the client disconnects, secondary failures in declaration order (only the first is reported), result field names in editor completion.

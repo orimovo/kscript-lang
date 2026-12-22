@@ -65,17 +65,16 @@ fn declared<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg], &
                 mode,
                 ..
             } if mode == "let" && n == name => value,
-            S::Fn(f) if f.export && f.name == name && f.params.is_empty() => {
-                match f.body.as_slice() {
-                    [
-                        Stmt {
-                            kind: S::Return(Some(value)),
-                            ..
-                        },
-                    ] => value,
-                    _ => return None,
-                }
-            }
+            // Also the private factory of a block that binds no value.
+            S::Fn(f) if f.name == name && f.params.is_empty() => match f.body.as_slice() {
+                [
+                    Stmt {
+                        kind: S::Return(Some(value)),
+                        ..
+                    },
+                ] => value,
+                _ => return None,
+            },
             _ => return None,
         };
         let E::Scope(target, args, children) = &value.kind else {

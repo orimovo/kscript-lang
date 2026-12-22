@@ -2,6 +2,8 @@
 #![allow(dead_code)]
 // The publisher produces separate pure and host-enabled runtimes. Neither
 // accepts external instruction files. Host permissions are always explicit.
+#[cfg(feature = "host")]
+mod ahead;
 mod assign;
 mod codec;
 #[cfg(feature = "host")]
@@ -12,6 +14,8 @@ mod email;
 mod files;
 mod gc;
 mod host;
+#[cfg(feature = "host")]
+mod packed;
 #[cfg(feature = "host")]
 mod process;
 mod refinement;
@@ -92,7 +96,7 @@ impl Input {
             Some(Body {
                 slots: r.usize()?,
                 ops: r.list(Self::op)?,
-                #[cfg(feature = "parallel-exec")]
+                #[cfg(any(feature = "host", feature = "parallel-exec"))]
                 joins: Default::default(),
             })
         })?;
@@ -139,12 +143,17 @@ impl Input {
             strings,
             slots,
             rules,
+            #[cfg(feature = "host")]
+            ahead: Default::default(),
         })
     }
 }
 
 pub fn start(bytes: &'static [u8]) {
+    #[cfg(not(feature = "host"))]
     let program = Input(bytes).program().unwrap_or_else(|| invalid());
+    #[cfg(feature = "host")]
+    let program = lent(bytes);
     #[cfg(not(feature = "host"))]
     launch(|| program.run());
     #[cfg(feature = "host")]
@@ -157,13 +166,32 @@ pub fn start(bytes: &'static [u8]) {
             system::run(
                 || program.run(),
                 || {
-                    let local = Input(bytes).program().unwrap_or_else(|| invalid());
+                    let local = lent(bytes);
                     move || local.run()
                 },
                 |fault| &fault.code,
             )
         });
     }
+}
+
+// A program whose blocks helper threads can read ahead for. Each decodes its
+// own copy, once.
+#[cfg(feature = "host")]
+fn lent(bytes: &'static [u8]) -> Program {
+    use std::{cell::OnceCell, sync::Arc};
+    thread_local! {
+        static OWN: OnceCell<Option<Program>> = const { OnceCell::new() };
+    }
+    let mut program = Input(bytes).program().unwrap_or_else(|| invalid());
+    program.ahead.0 = Some(Arc::new(move |body, pc, locals| {
+        OWN.with(|own| {
+            if let Some(program) = own.get_or_init(|| Input(bytes).program()) {
+                program.run_entry(body, pc, locals);
+            }
+        });
+    }));
+    program
 }
 
 pub fn copy(bytes: &[u8]) {

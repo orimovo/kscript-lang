@@ -73,7 +73,15 @@ impl Server {
             {
                 continue;
             }
-            let analysis = Analysis::new(document);
+            // Its imports say which blocks are components.
+            let analysis = Analysis::analyze(document, Some((self, uri)));
+            if let Some(id) = analysis.exported_method(name) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some((uri, analysis, id));
+                continue;
+            }
             let mut matching = analysis.symbols.iter().enumerate().filter(|(_, s)| {
                 s.name == name
                     && (s.kind == "function") == call
@@ -108,6 +116,7 @@ impl Server {
             return Some(());
         }
         let owner = self.owner(uri);
+        let names = a.outside_names(id);
         for (other, doc) in self.snapshots() {
             if other == uri
                 || project_only && !self.workspace.files.contains_key(other)
@@ -137,7 +146,7 @@ impl Server {
                 if (usage.call == (symbol.kind == "function")
                     || other_doc.listed.contains_key(usage.name))
                     && (!usage.scoped || symbol.scope_child)
-                    && usage.name == symbol.name
+                    && names.iter().any(|name| name == usage.name)
                     && usage
                         .alias
                         .as_deref()
@@ -219,6 +228,7 @@ impl Server {
         (project && self.workspace.editable(uri) || !project && a.doc.valid)
             && a.symbol_id(s).is_some_and(|id| !a.routing.frozen(id))
             && !matches!(s.kind, "property" | "enumMember" | "builder")
+            && !s.wire
             && !protocol(s)
             && !(s.kind == "parameter"
                 && s.parent.is_some_and(|p| {

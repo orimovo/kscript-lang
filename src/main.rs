@@ -1,5 +1,9 @@
 #[cfg(feature = "host")]
 mod agents;
+#[cfg(feature = "host")]
+mod ahead;
+#[cfg(any(feature = "host", feature = "parallel-exec"))]
+mod arm;
 mod assign;
 mod backend;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
@@ -50,13 +54,12 @@ mod modules;
 mod naming;
 mod native;
 mod pack_codec;
+#[cfg(any(feature = "host", feature = "parallel-exec"))]
+mod packed;
 #[cfg(feature = "host")]
 mod process;
 #[cfg(any(test, feature = "fast-build"))]
 mod prune;
-// Plan step 11 prototype. No program can reach it yet.
-#[cfg(all(test, feature = "host"))]
-mod reads;
 mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
@@ -366,11 +369,19 @@ fn command(
             _ => Err(usage()),
         };
     }
-    #[cfg_attr(not(feature = "parallel-exec"), allow(unused_mut))]
+    #[cfg_attr(
+        not(any(feature = "host", feature = "parallel-exec")),
+        allow(unused_mut)
+    )]
     let mut compiled = compiler::compile(&modules)?;
     #[cfg(feature = "parallel-exec")]
     if action == "run" {
         compiled.program.arm();
+    }
+    #[cfg(feature = "host")]
+    if matches!(action, "run" | "serve" | "bench" | "emit-rust") {
+        compiled.program.arm_reads();
+        compiled.program.lend();
     }
     #[cfg(feature = "lsp")]
     if matches!(action, "check" | "explain" | "describe")
@@ -417,6 +428,7 @@ fn command(
                 strings,
                 slots,
                 rules,
+                ahead,
             } = &compiled.program;
             // Rc literals belong to one thread. Borrow their immutable text
             // across the scope and materialize a local pool once per worker.
@@ -433,6 +445,7 @@ fn command(
                         slots: slots.clone(),
                         rules: rules.clone(),
                         strings: literals.iter().map(|s| (*s).into()).collect(),
+                        ahead: ahead.clone(),
                     };
                     move || program.run()
                 },
@@ -625,7 +638,10 @@ fn build_session(
             backend::build(&source, target, musl).map_err(error)?;
             false
         } else {
-            let compiled = compiler::compile(&modules)?;
+            #[allow(unused_mut)]
+            let mut compiled = compiler::compile(&modules)?;
+            #[cfg(feature = "host")]
+            compiled.program.arm_reads();
             let (image, entry) = native::split(&compiled.program)?;
             session.build(&image, &entry, target).map_err(error)?
         };
@@ -676,6 +692,8 @@ fn fast_build(
     } else {
         let mut program = compiler::compile(modules)?.program;
         program.prune();
+        #[cfg(feature = "host")]
+        program.arm_reads();
         image::emit(&program)?
     };
     runtime
@@ -957,7 +975,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             let code = if host_call(&loaded[0]) {
                 frontend::parse(&loaded[0].source)?.lower()?.rust_source()
             } else {
-                native::emit(&compiler::compile(&loaded)?.program)?
+                {
+                    #[allow(unused_mut)]
+                    let mut program = compiler::compile(&loaded)?.program;
+                    #[cfg(feature = "host")]
+                    program.arm_reads();
+                    native::emit(&program)?
+                }
             };
             backend::build(&code, Path::new(out), musl)
                 .map_err(|message| diagnostic("KS_BUILD", &message))?;
@@ -1235,7 +1259,9 @@ fn managed_site(
                 if lock == graph && current == fingerprint(&next) {
                     return Ok(None);
                 }
-                let candidate = compiler::compile(&next)?;
+                let mut candidate = compiler::compile(&next)?;
+                candidate.program.arm_reads();
+                candidate.program.lend();
                 let p = &candidate.program;
                 if !p.bodies.iter().flat_map(|b| &b.ops).any(
                         |op| matches!(*op,vm::Op::Host(k) if matches!(p.strings[k].as_ref(), "hostReceive" | "hostSocket")),
