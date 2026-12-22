@@ -10,7 +10,7 @@ if ($PSBoundParameters.ContainsKey('LibrariesTag')) {
         throw 'Expected -LibrariesTag catalog/NUMBER.NUMBER'
     }
 }
-$version = '0.12.0'
+$version = '0.13.0'
 $base = "https://github.com/orimovo/kscript-lang/releases/download/v$version"
 $arch = $env:PROCESSOR_ARCHITEW6432
 if (-not $arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
@@ -177,8 +177,8 @@ try {
     } else {
         $libraries = 'https://github.com/orimovo/kscript-libraries/releases'
         # The catalogue this release was tested with. cut_release.py copies it from catalogue.json.
-        $pinnedTag = 'catalog/356.1'
-        $pinnedSha256 = '94837403b2caaa39f4f776b82dc5162d640a3fe33b941eb251ac7b7dc969f463'
+        $pinnedTag = 'catalog/371.1'
+        $pinnedSha256 = 'e659d171f014a96e7ccbd397c3a46896d3a8a55d2188d24e14a39c7859bea01f'
         $base = "$libraries/download/$(if ($LibrariesTag) { $LibrariesTag } else { $pinnedTag })"
         Remove-Item -LiteralPath (Join-Path $temp 'SHA256SUMS')
         Get-KScriptAsset SHA256SUMS 65536
