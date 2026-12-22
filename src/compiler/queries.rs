@@ -14,6 +14,25 @@ pub(crate) fn self_form(ty: &str) -> bool {
     ) || header_form(ty)
 }
 
+/// The word of a written `.author` and where it starts.
+pub(super) fn dotted(value: &Expr) -> Option<(&str, usize)> {
+    let E::Fn(f) = &value.kind else {
+        return None;
+    };
+    let ([param], [stmt]) = (f.params.as_slice(), f.body.as_slice()) else {
+        return None;
+    };
+    let S::Return(Some(body)) = &stmt.kind else {
+        return None;
+    };
+    let E::Property(it, word, false, at) = &body.kind else {
+        return None;
+    };
+    let implicit = crate::syntax::IMPLICIT;
+    (param.name == implicit && matches!(&it.kind, E::Name(n) if n == implicit))
+        .then_some((word.as_str(), *at))
+}
+
 /// `Self.queues`: one of the blocks the receiver's header lists under a label.
 pub(crate) fn header_form(ty: &str) -> bool {
     // Host builds only: the production CLI keeps its size.
@@ -227,40 +246,20 @@ impl Compiler<'_, '_> {
     /// shorthand is read as a word and never compiled as a function.
     #[inline(never)]
     pub(super) fn field_word(&mut self, value: &Expr, expected: &str) -> Result<Option<String>> {
-        let E::Fn(f) = &value.kind else {
+        let Some((word, at)) = dotted(value) else {
             return Ok(None);
         };
-        let [param] = f.params.as_slice() else {
-            return Ok(None);
-        };
-        let [
-            Stmt {
-                kind: S::Return(Some(body)),
-                ..
-            },
-        ] = f.body.as_slice()
-        else {
-            return Ok(None);
-        };
-        let E::Property(it, word, false, at) = &body.kind else {
-            return Ok(None);
-        };
-        if param.name != crate::syntax::IMPLICIT
-            || !matches!(&it.kind, E::Name(n) if n == crate::syntax::IMPLICIT)
-        {
-            return Ok(None);
-        }
         let Some(id) = rule_id(expected) else {
             return Ok(None);
         };
         if self.cx.program.rules[id]
             .variants
-            .binary_search(word)
+            .binary_search_by(|v| v.as_str().cmp(word))
             .is_err()
         {
             return Err(err(
                 "KS_ENUM",
-                (*at, at + word.len()),
+                (at, at + word.len()),
                 "Unknown field of this model",
             ));
         }

@@ -529,6 +529,16 @@ impl Compiler<'_, '_> {
                     kind.push('?');
                 }
                 let at = (child.start, child.end);
+                // The options name fields of the other model's own relation.
+                if exposure::field_child(&self.cx.modules[module], &decl.name, key)
+                    .is_some_and(|c| c.modifiers.iter().any(|m| m.option()))
+                {
+                    return Err(err(
+                        "KS_RELATION",
+                        at,
+                        "Write a relation that has options in this model",
+                    ));
+                }
                 let spelled = Child::new(key.clone(), at.0, at.1);
                 let ty = self.field_type(owner, &kind, at.0, &spelled, record)?;
                 let text = Arg {
@@ -619,8 +629,12 @@ impl Compiler<'_, '_> {
         if covered && declared.is_some_and(|d| d.optional.iter().any(|n| n == "hidden")) {
             fields.push(("hidden".into(), expr(E::Bool(true))));
         }
-        if let Some(relation) = self.relation(owner, &resolved, record, at)? {
+        let options: Vec<_> = child.modifiers.iter().filter(|m| m.option()).collect();
+        if let Some(relation) = self.relation(owner, &resolved, record, &options, at)? {
             fields.push(("relation".into(), relation));
+        } else if let Some(option) = options.first() {
+            let at = (option.start, option.end);
+            return Err(err("KS_ARGUMENT", at, "Only a relation takes this option"));
         }
         // Value rules as data, for a library that can enforce them in storage.
         if let (Some(id), true) = (
@@ -646,7 +660,7 @@ impl Compiler<'_, '_> {
             );
             fields.push(("rule".into(), expr(E::List(rule))));
         }
-        for flag in &child.modifiers {
+        for flag in child.modifiers.iter().filter(|m| !m.option()) {
             let at = (flag.start, flag.end);
             let known = flag.name != "hidden"
                 && declared.is_some_and(|d| {
