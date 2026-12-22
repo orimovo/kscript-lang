@@ -326,11 +326,26 @@ impl Analysis<'_> {
                 .strip_suffix('=')
                 .is_some_and(super::analysis::action_attribute)
         });
+        let input = brace
+            .and_then(|open| super::analysis::bound_action(open.trim_end().strip_suffix('=')?));
         let mut items = vec![];
         let mut push = |s: &Symbol| {
             items.push(rich_item(&s.name, s.kind, &s.signature, &s.docs));
         };
-        if handler {
+        if let Some(action) = input {
+            if !names.is_empty() {
+                return None;
+            }
+            fence
+                .actions
+                .iter()
+                .map(|&id| &self.symbols[id])
+                .filter(|s| s.name == action)
+                .flat_map(|s| &s.parameters)
+                .map(|&id| &self.symbols[id])
+                .filter(|s| s.name.starts_with(prefix))
+                .for_each(&mut push);
+        } else if handler {
             if !names.is_empty() {
                 return None;
             }

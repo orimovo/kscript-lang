@@ -8,7 +8,7 @@
 //! the production binary.
 
 use crate::syntax::{self, Arg, E, Expr, Markup, S, Stmt};
-use crate::views::{Directive, Piece, Range, Reference, Rejection, Site, check, typed};
+use crate::views::{Component, Directive, Piece, Range, Reference, Rejection, Site, check, typed};
 
 /// A view's `{layout …}` call: the module alias, when qualified, and the name.
 pub(crate) struct Layout {
@@ -30,8 +30,7 @@ struct Lower<'a> {
     alias: &'a str,
     pieces: std::vec::IntoIter<Piece>,
     temporaries: usize,
-    /// The component library, when it writes the hidden fields of a form.
-    forms: Option<&'a str>,
+    component: Option<&'a Component<'a>>,
     keyed: bool,
     layout: Option<(Expr, Layout)>,
 }
@@ -214,6 +213,16 @@ impl Lower<'_> {
                 }
                 Piece::Slot(code, context) => {
                     let value = self.expr(code)?;
+                    if let E::Name(name) = &value.kind
+                        && self
+                            .component
+                            .is_some_and(|c| c.computed.contains(&name.as_str()))
+                    {
+                        let mut rejection = self.invalid(self.file(code));
+                        rejection.message =
+                            "Read a computed value with (), as in {caption()}".into();
+                        return Err(rejection);
+                    }
                     let kind = match context {
                         Site::Text => Markup::Text,
                         Site::Url(attribute, next) => Markup::Url(attribute, next),
@@ -231,7 +240,7 @@ impl Lower<'_> {
                 // The same fields and name a hand-written form carries.
                 Piece::Submit(code) => {
                     let code = self.file(code);
-                    let Some(library) = self.forms else {
+                    let Some(library) = self.component.and_then(|c| c.forms) else {
                         let mut rejection = self.invalid(code);
                         rejection.message =
                             "on:submit needs a component library that exports fields(key: Key)"
@@ -379,12 +388,11 @@ pub(crate) fn lower(
     source: &str,
     base: usize,
     params: &[&str],
-    actions: &[&str],
+    component: Option<&Component<'_>>,
     alias: &str,
-    forms: Option<&str>,
     at: Range,
 ) -> Result<(Vec<Stmt>, Option<Layout>, bool), Rejection> {
-    let pieces = typed(source, base, params, actions)?;
+    let pieces = typed(source, base, params, component)?;
     let mut padded = " ".repeat(base);
     padded.push_str(source);
     let mut lower = Lower {
@@ -393,7 +401,7 @@ pub(crate) fn lower(
         alias,
         pieces: pieces.into_iter(),
         temporaries: 0,
-        forms,
+        component,
         keyed: false,
         layout: None,
     };
@@ -429,7 +437,7 @@ pub(crate) fn declared(
     alias: &str,
     at: Range,
 ) -> Result<Vec<Stmt>, Rejection> {
-    let refs = check(&source, base, params, &[])?;
+    let refs = check(&source, base, params, None)?;
     let mut body = vec![];
     for r in refs.iter().filter(|r| !r.path.is_empty()) {
         let mut access = name(&r.name, r.span);

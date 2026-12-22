@@ -1765,11 +1765,40 @@ let next: Counter = Counter.apply(state, Counter.Action.add, input) catch Valida
 | What it writes | `method="post"`, the component library's `fields(key: Key)` and a hidden input with the view library's `control(name)` attributes. `fields` must return the view library's `Html` (`KS_SIGNATURE`). The library checks this markup like a hand-written form |
 | The key | A component with `on:submit` takes it last: `view(this, key)` and `dispatch(this, action, input, key)`. Leaving it out is `KS_MISSING` |
 | Placement | First in a lower-case `<form` tag of a component's typed view, outside `select` and any other form. The form closes in the same block. It holds no other form, `template`, `method` or `on=` button (`KS_VIEW`) |
-| Where a form posts | ⚠️ A component with actions cannot hold `formaction`, `formmethod` or `<base>` in its typed view, with either kind of form (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
+| Where a form posts | ⚠️ No component's `html` fence can hold `formaction`, `formmethod` or `<base>`, with or without actions (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
 | Failed inputs | The `Validation` has `errors`, a list of `{code, path, expected}`. `path` is the declared input. It is empty for an input the action does not declare, whose name is not repeated. No submitted value is included |
 | `int` inputs | `int`, a refinement of it and `int?` accept the number or its canonical text: `12`, `-3`. `012`, `+3`, `-0`, `3.0`, `3e0`, spaces, empty text and a number out of range are `KS_TYPE` at that input |
 
 Only action inputs read text as `int`. An ordinary typed binding still refuses it.
+
+#### Bound inputs, clicks and computed values
+
+````text
+component Rename {
+    title: string
+    computed caption(): string => "Rename {title}"
+    action rename(title: Title) => {title: title->toString()}
+    action clear() => {title: "Untitled"}
+
+    ```html
+    <form on:submit={rename}>
+      <label>{caption()} <input bind={title} value="{title}"></label><button>Save</button>
+    </form>
+    <button on:click={clear}>Clear</button>
+    ```
+}
+````
+
+| Rule | Detail |
+|---|---|
+| `bind={title}` | Names an input of the action of the `on:submit` form around it, never a field. It writes `name="title"`, or accepts that same name written before it. It does not write the value. An input the action does not declare is `KS_NAME` |
+| Where `bind` fits | On `input`, `textarea` or `select` that sends one text value: no `checkbox`, `radio` or `file`, and no `form`, `multiple` or `disabled` (`KS_VIEW`). Not inside a `k:` block of the form, where it could be missing or repeated, nor in `svg`, `math` or another `select`. ⚠️ A disabled `fieldset` around it still leaves it out |
+| All or none | A form that binds one input binds each input of the action once (`KS_VIEW`). Beside a `bind`, write other names in full, without a slot or a character reference. A form without `bind` is as before |
+| `on:click={clear}` | The same as `on={clear}`: a real submit button. No script is involved. In a component, `on:click` or `bind` without braces is `KS_VIEW` outside `k:raw` |
+| `computed name(): Type` | Read as `{name()}` in the markup and in other computed values. It is not a field, an input or an action. An action, a `fn` and code outside the component cannot call it. It takes no parameters, guard or add-on, and its type is required (`KS_SIGNATURE`). Needs a [typed view](#typed-views) |
+| Pure | A computed value reads only the fields. Output, any host call such as the clock or a file, a call through a function value, an [add-on that keeps results](#keep-a-result), and a value that reaches itself are `KS_COMPUTED`. Everything it calls is checked too |
+
+`computed` is a word only before a name and `(` inside a named block.
 
 | Mistake | Result |
 |---|---|
@@ -1779,7 +1808,7 @@ Only action inputs read text as `int`. An ordinary typed binding still refuses i
 | An input that is missing, mistyped or not declared by the action | A catchable `Validation`. The action never runs |
 | A returned field that breaks its refinement or type | A catchable `Validation`, unless the action writes its own result type |
 | `->can(policy)` on an action where the policy takes a parameter | `KS_SIGNATURE`: it would check what the client sent. The guard also holds for `apply`, `dispatch` and a direct call |
-| `action` in any other block | `KS_SIGNATURE` |
+| `action` or `computed` in any other block | `KS_SIGNATURE` |
 | An action called `apply`, or a member called `view` or `dispatch` beside a view library | `KS_DUPLICATE` |
 
 `kscript/component` runs this through its page lifecycle: `component.declared` checks the token, origin, instance, revision and allowed action before you call `apply` ([guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md)).
