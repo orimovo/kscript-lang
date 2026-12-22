@@ -186,6 +186,18 @@ fn main() {
         .output()
         .unwrap();
     assert!(build_fixture.status.success(), "{build_fixture:?}");
+    // The first launch of a new executable can outlast the 5 s host deadline on
+    // a loaded Windows runner (inferred: antivirus scan). Pay that here, not in
+    // the first `p.run`. The deadline and the slow cases are unchanged.
+    let start = Instant::now();
+    let warm = Command::new(&helper)
+        .current_dir(project.0.join("bin"))
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(warm.status.success(), "{warm:?}");
+    eprintln!("first helper launch: {:?}", start.elapsed());
     project.write(
         "main.test.kscript",
         r#"import "kscript/process" as p
