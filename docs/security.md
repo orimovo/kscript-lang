@@ -503,7 +503,7 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 | Kept results | An entry cannot use an add-on's `slot`. A [kept function](#kept-results) may read in a block of its own, and what it read is then as old as the kept value |
 | Production profile | No host operation exists, so neither does this one |
 
-Left: the provider in kscript-libraries does not accept the mark yet, so `hostServiceRead` answers `ok: false` with the released one. Redis reads follow once the host speaks its protocol ([decision](roadmap.md#decided-reads-in-parallel-blocks)). Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
+The provider half is built in [kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110), not merged. Until it is released, `hostServiceRead` answers `ok: false`. Redis reads follow once the host speaks its protocol ([decision](roadmap.md#decided-reads-in-parallel-blocks)). Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
 
 ## Server sockets
 

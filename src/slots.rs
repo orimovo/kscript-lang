@@ -306,9 +306,10 @@ impl<'a> Input<'a> {
             b'm' => {
                 let mark = u32::from(self.take(1)?[0]);
                 let member = u32::from_le_bytes(self.take(4)?.try_into().ok()?);
-                let items = (0..self.len()?)
-                    .map(|_| Some((self.text()?.to_owned(), self.value(depth + 1)?)))
-                    .collect::<Option<BTreeMap<_, _>>>()?;
+                let mut items = BTreeMap::new();
+                for _ in 0..self.len()? {
+                    items.insert(self.text()?.to_owned(), self.value(depth + 1)?);
+                }
                 let map = Shared::new(items);
                 Val::Map(match (mark, member) {
                     (TAGGED, _) => map.with_mark(TAGGED),

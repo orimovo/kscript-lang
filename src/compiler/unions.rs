@@ -43,7 +43,7 @@ impl<'a> Context<'a> {
                 let rule = &mut self.program.rules[id];
                 rule.text = label.into_iter().collect();
                 // An absent shared field reads as null, like a struct's.
-                rule.optional = shared.into_iter().collect();
+                rule.optional.extend(shared);
             }
         }
         Ok(())

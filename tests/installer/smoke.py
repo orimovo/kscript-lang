@@ -100,7 +100,7 @@ class InstallSmoke(unittest.TestCase):
         self.assertTrue(any(item["package"] == "kscript/chrome" and item["scope"] == "global" for item in visible))
         self.assertFalse(list(self.root.glob("chrome-*")))
         files = catalogue["files"]
-        for name in ("auth", "service", "client", "web", "middleware", "live", "queue", "openapi", "sql", "ide"):
+        for name in ("auth", "service", "client", "web", "middleware", "component", "queue", "openapi", "sql", "ide"):
             manifest = json.loads(files[f"kscript-{name}/kscript.json"])
             self.assertEqual(manifest["name"], f"kscript/{name}")
             self.assertIn(f"kscript-{name}/src/index.kscript", files)
