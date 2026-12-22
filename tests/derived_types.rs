@@ -651,6 +651,13 @@ fn a_view_with_a_mistake_is_reported_where_it_is_written() {
     let own = "struct A { id: int\n  fn toJson(): string => \"own\" }\nstruct B { id from A }\n\
         let r = A(id: 1)->toJson(B)";
     assert_eq!(Project::new(own).invoke("check", &[], 3)["code"], "KS_TYPE");
+    // One that takes a constructor is still the method called.
+    Project::new(
+        "struct P { id: int }\nstruct A { id: int\n  \
+         fn toJson(make: fn(int): P): string => \"mine {make(this.id).id}\" }\n\
+         echo A(id: 3)->toJson(P)",
+    )
+    .parity("mine 3");
 }
 
 #[test]

@@ -335,6 +335,14 @@ impl Compiler<'_, '_> {
                     "Writing it as another struct needs a value of a struct type",
                 )
             })?;
+        // A `toJson` of its own that takes arguments may take a constructor.
+        if let Some((owner, method)) = self.cx.method_of(self.module, source, "toJson")
+            && self.cx.functions[method - 1].1.params.len() > 1
+        {
+            #[cfg(feature = "host")]
+            self.cx.check_grants(self.module, owner, span(call))?;
+            return self.bind_call(owner, method, args, Some((&kind, receiver)));
+        }
         // Either struct's own `toJson` may leave out what this would write.
         for id in [source, target] {
             let owner = self.cx.owner_of(id);
