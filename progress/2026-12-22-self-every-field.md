@@ -1,0 +1,12 @@
+# `Self` means every field
+
+| Change | Detail |
+|---|---|
+| `payload: Self` | A missing field is `KS_FIELD` at build time. Defaults are written into the map. `null` only for `T?` |
+| `values: Self.Partial` | Some of the fields, what `Self` meant before. For query verbs |
+| ⚠️ Libraries | `where` and `findBy` in `kscript/orm` need `Self.Partial`. An older compiler refuses that word |
+| ⚠️ Hidden fields | `Self` hands them over still hidden. A job with one is refused at dispatch, where it used to store plain text |
+
+[Rules](../docs/language.md#query-fields). Check: `cargo test --locked --all-features --test queries --test model_relations`.
+
+Known gap: a block with no fields declares no record, so a job without fields is still refused.

@@ -18,6 +18,7 @@ export fn field(self: Model, name: string, type: FieldType): Model {
     return self->set("columns", self.columns->push(name))
 }
 export fn with(self: Model, relations: list<Self.Field>): Model => self->set("load", relations)
+export fn create(self: Model, values: Self): string => values->keys()->join(",")
 "#;
 
 struct Project(PathBuf);
@@ -419,4 +420,23 @@ fn a_relation_says_which_fields_its_ids_come_from() {
         (&json!("ref"), &json!("num"))
     );
     assert_eq!(relation(&p, models, "Post", "notes")["key"], "ref");
+}
+
+// The rows a relation names are not the record's own data.
+#[test]
+fn a_whole_record_leaves_its_relations_out() {
+    let p = Project::new("whole");
+    let models = "orm Post { id: orm.Id, author: Author.Id }\norm Author { id: orm.Id, posts: orm.HasMany<Post> }\n";
+    assert_eq!(
+        p.output(&format!("{models}echo Author->create(id: 1)"))
+            .trim(),
+        "id"
+    );
+    for (call, code) in [
+        ("Author->create()", "KS_FIELD"),
+        ("Post->create(id: 1)", "KS_FIELD"),
+        ("Author->create(id: 1, posts: null)", "KS_ARGUMENT"),
+    ] {
+        assert_eq!(p.refused(&format!("{models}echo {call}")), code, "{call}");
+    }
 }

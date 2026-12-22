@@ -421,7 +421,7 @@ impl Compiler<'_, '_> {
             let key = self.key(&param.name);
             self.emit(Op::String(key));
             let from = self.cx.default_owners.get(&(id, i)).copied();
-            self.default_argument(from.unwrap_or(owner), param, default)?;
+            self.default_argument(from.unwrap_or(owner), &param.ty, default)?;
         }
         self.pop_scope();
         self.emit(Op::Map(count));

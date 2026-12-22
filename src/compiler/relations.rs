@@ -87,7 +87,7 @@ pub(super) fn column(name: &str) -> String {
 impl Compiler<'_, '_> {
     /// The generic record's ID and the model it names, when a field of this
     /// kind is a relation of the library `owner`.
-    fn related(&self, owner: usize, kind: &str) -> Option<(usize, usize)> {
+    pub(super) fn related(&self, owner: usize, kind: &str) -> Option<(usize, usize)> {
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
         let (gid, args) = self.cx.instance_view(kind)?;
         let types = self.cx.lookup(owner, FIELD_TYPE)?;

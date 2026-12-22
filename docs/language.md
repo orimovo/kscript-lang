@@ -1370,7 +1370,16 @@ A library names the model's fields with receiver-bound forms. They are a closed 
 | --- | --- |
 | `Self`, `Self?`, `list<Self>` | The model whose block value starts the chain. Results are checked data |
 | `column: Self.Field` | One field word, `.title` or a bare `title`. A local binding wins over a bare word |
-| `values: Self` | Named arguments that are model fields, each checked against its field type. `null` means `IS NULL`. Lists are not supported yet |
+| `values: Self.Partial` | Named arguments that are some of the model's fields, at least one. `null` means `IS NULL`. Lists are not supported yet. Only a parameter takes this form |
+| `payload: Self` | Named arguments that are every field of the model, as in a record literal |
+
+| Every field (`Self`) | Rule |
+| --- | --- |
+| Left out | Its default from the block is written into the map. Without one, `KS_FIELD` at the call, also for a nullable field. With every field defaulted the call needs none |
+| `null` | Only for a `T?` field |
+| `hidden` field | The library receives it still hidden. `Self.Partial` takes the plain value |
+| Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT` |
+| Field from `with [..]` | Has no default here, so write it |
 
 ```kscript fragment
 let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()

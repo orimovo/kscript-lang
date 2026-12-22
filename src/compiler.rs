@@ -1658,6 +1658,9 @@ impl<'a> Context<'a> {
                 }
             };
             if let Some(t) = &function.result {
+                if t.trim_end_matches('?') == queries::PARTIAL {
+                    return Err(err("KS_TYPE", at, "Only a parameter is Self.Partial"));
+                }
                 self_type(t, at)?;
             }
             let mut parameters = HashSet::new();
@@ -5046,19 +5049,14 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
-    pub(super) fn default_argument(
-        &mut self,
-        owner: usize,
-        p: &crate::syntax::Param,
-        d: &Expr,
-    ) -> Result<()> {
+    pub(super) fn default_argument(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
         // The declaration was checked in its own file. Instructions
         // inserted here belong to the caller's whole call expression.
         // Lower a checked enum member as text so a caller's local
         // with the same name cannot shadow the defining enum.
         if let Some(entry) = self.cx.exported_constant(owner, d) {
             let kind = self.emit_constant(entry);
-            return self.cast(&kind, &self.cx.resolve(owner, &p.ty), None);
+            return self.cast(&kind, &self.cx.resolve(owner, written), None);
         }
         let member;
         let d = if let E::Property(_, name, _, _) | E::Name(name) = &d.kind {
@@ -5075,10 +5073,10 @@ impl Compiler<'_, '_> {
         let caller = std::mem::replace(&mut self.module, owner);
         let t = self.expression(d)?;
         // A header-list default is `null`: the word type is a string inside.
-        let ty = if queries::header_form(&p.ty) {
+        let ty = if queries::header_form(written) {
             "string?".to_owned()
         } else {
-            self.cx.resolve(owner, &p.ty)
+            self.cx.resolve(owner, written)
         };
         self.cast(&t, &ty, Some(d))?;
         self.module = caller;
@@ -5118,8 +5116,9 @@ impl Compiler<'_, '_> {
         }
         let mut layout = vec![];
         let mut seen = HashSet::new();
-        // `match: Self` collects the named arguments that are model fields.
-        let collector = model.and_then(|_| f.params.iter().position(|p| p.ty == "Self"));
+        // `payload: Self` collects the named arguments that are model fields.
+        let collector = model.and_then(|_| f.params.iter().position(|p| queries::collects(&p.ty)));
+        let partial = collector.is_some_and(|c| f.params[c].ty == queries::PARTIAL);
         let mut collected = 0..0;
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
@@ -5149,7 +5148,8 @@ impl Compiler<'_, '_> {
                 continue;
             }
             if let (Some(m), Some(c)) = (model, collector)
-                && let Some(end) = self.field_run(f, m, args, index, !collected.is_empty())?
+                && let Some(end) =
+                    self.field_run(f, partial, m, args, index, !collected.is_empty())?
             {
                 seen.insert(c);
                 layout.push(c);
@@ -5227,7 +5227,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_DUPLICATE", range, "Duplicate argument"));
             }
             let p = &f.params[i];
-            if model.is_some() && p.ty.trim_end_matches('?') == "Self" {
+            if model.is_some() && queries::collects(p.ty.trim_end_matches('?')) {
                 return Err(err(
                     "KS_ARGUMENT",
                     range,
@@ -5358,11 +5358,21 @@ impl Compiler<'_, '_> {
             if seen.contains(&i) {
                 continue;
             }
+            // No field was named. The record may still be complete.
+            if let Some((record, _)) = model
+                && collector == Some(i)
+                && !partial
+            {
+                let count = self.other_fields(record, &[])?;
+                self.emit(Op::Map(count));
+                layout.push(i);
+                continue;
+            }
             if let Some(d) = &p.default {
                 // A composed default means what it meant in the module that
                 // declared it.
                 let from = self.cx.default_owners.get(&(id, i));
-                self.default_argument(from.copied().unwrap_or(owner), p, d)?;
+                self.default_argument(from.copied().unwrap_or(owner), &p.ty, d)?;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err(

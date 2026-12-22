@@ -2695,7 +2695,7 @@ impl Compiler<'_, '_> {
             let present = self.emit(Op::KeepValue(0));
             let mut absent = None;
             if let Some(d) = &p.default {
-                self.default_argument(owner, p, d)?;
+                self.default_argument(owner, &p.ty, d)?;
             } else if nullable {
                 self.emit(Op::Null);
             } else {

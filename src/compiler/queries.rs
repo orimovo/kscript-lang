@@ -1,16 +1,26 @@
-// F8: receiver-bound `Self` forms on `self` exports. A query library writes
-// `fn where(self: Query, match: Self): Query` and `column: Self.Field`; the
-// compiler binds `Self` to the block-declared model that started the chain.
+// F8: receiver-bound `Self` forms on `self` exports. A library writes
+// `fn dispatch(self: Spec, payload: Self)` for every field of the model,
+// `fn where(self: Query, match: Self.Partial)` for some of them and `column:
+// Self.Field` for one name. The compiler binds each to the block-declared
+// model that started the chain.
 use super::*;
 
 /// A block-declared record interface and its `Field` enum.
 pub(super) type Model = (usize, usize);
 
+/// Some of the model's fields. Only a parameter takes it.
+pub(super) const PARTIAL: &str = "Self.Partial";
+
+/// A parameter that collects the named arguments that are model fields.
+pub(super) fn collects(ty: &str) -> bool {
+    matches!(ty, "Self" | PARTIAL)
+}
+
 /// A parameter or result type written in terms of the receiver's model.
 pub(crate) fn self_form(ty: &str) -> bool {
     matches!(
         ty.trim_end_matches('?'),
-        "Self" | "Self[]" | "Self.Field" | "Self.Field[]"
+        "Self" | PARTIAL | "Self[]" | "Self.Field" | "Self.Field[]"
     ) || header_form(ty)
 }
 
@@ -57,7 +67,7 @@ impl Compiler<'_, '_> {
         }
         let nullable = if ty.ends_with('?') { "?" } else { "" };
         let base = match ty.trim_end_matches('?') {
-            "Self" => "map",
+            "Self" | PARTIAL => "map",
             "Self.Field" => "string",
             _ if header_form(ty) => "string",
             _ => "list",
@@ -159,6 +169,7 @@ impl Compiler<'_, '_> {
         let nullable = if ty.ends_with('?') { "?" } else { "" };
         Ok(match ty.trim_end_matches('?') {
             "Self" => format!("#{record}{nullable}"),
+            PARTIAL => format!("map{nullable}"),
             "Self.Field" => format!("#{fields}{nullable}"),
             label if header_form(label) => {
                 let Some(id) = self.header_enum(record, &label["Self.".len()..]) else {
@@ -303,11 +314,13 @@ impl Compiler<'_, '_> {
 
     /// At a labelled argument that names a model field, emit the run of
     /// model fields that starts there as one map and return where it ends.
-    /// Each field is checked against its type; `null` means `IS NULL`.
+    /// Each field is checked against its type. For `Self.Partial` a `null`
+    /// means `IS NULL`. `Self` takes the record's own types and every field.
     #[inline(never)]
     pub(super) fn field_run(
         &mut self,
         f: &Function,
+        partial: bool,
         (record, _): Model,
         args: &[Arg],
         index: usize,
@@ -353,20 +366,73 @@ impl Compiler<'_, '_> {
             let Some(kind) = self.cx.program.rules[record].fields.get(label).cloned() else {
                 return Err(err("KS_LABEL", range, "Unknown field of this model"));
             };
-            // A query compares what is stored, so it takes the plain value. A
-            // hidden one must be revealed here.
-            let kind = kind.strip_prefix("hidden ").unwrap_or(&kind).to_owned();
-            let expected = if kind.ends_with('?') {
-                kind
+            let expected = if partial {
+                // A query compares what is stored, so it takes the plain
+                // value. A hidden one must be revealed here.
+                let kind = kind.strip_prefix("hidden ").unwrap_or(&kind);
+                let null = if kind.ends_with('?') { "" } else { "?" };
+                format!("{kind}{null}")
+            } else if self.is_relation(record, &kind) {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    range,
+                    "A relation is not part of the record. Leave it out",
+                ));
             } else {
-                format!("{kind}?")
+                kind
             };
             let k = self.key(label);
             self.emit(Op::String(k));
             let actual = self.expr_for(&arg.value, &expected)?;
             self.cast(&actual, &expected, Some(&arg.value))?;
         }
-        self.emit(Op::Map(run.len()));
+        let rest = if partial {
+            0
+        } else {
+            self.other_fields(record, run)?
+        };
+        self.emit(Op::Map(run.len() + rest));
         Ok(Some(end))
+    }
+
+    /// Whether a field of this kind is a relation of the library that
+    /// declared the model. The rows it names are not the record's own data.
+    fn is_relation(&self, record: usize, kind: &str) -> bool {
+        let name = &self.cx.declarations[record].name;
+        let module = &self.cx.modules[self.cx.owner_of(record)];
+        exposure::library(module, name).is_some_and(|library| self.related(library, kind).is_some())
+    }
+
+    /// Emit the default of each field of the model that `given` leaves out and
+    /// return how many. A field without one must be written, even when it may
+    /// be null, as in a record literal.
+    #[inline(never)]
+    pub(super) fn other_fields(&mut self, record: usize, given: &[Arg]) -> Result<usize> {
+        let owner = self.cx.owner_of(record);
+        let (modules, decl) = (self.cx.modules, self.cx.declarations[record]);
+        let fields: Vec<(String, String)> = self.cx.program.rules[record]
+            .fields
+            .iter()
+            .filter(|(name, _)| {
+                !name.starts_with('#') && !given.iter().any(|a| a.label.as_ref() == Some(name))
+            })
+            .map(|(name, kind)| (name.clone(), kind.clone()))
+            .collect();
+        let mut count = 0;
+        for (name, kind) in fields {
+            if self.is_relation(record, &kind) {
+                continue;
+            }
+            let written = exposure::field_child(&modules[owner], &decl.name, &name);
+            let Some(default) = written.and_then(|child| child.args.first()) else {
+                let text = format!("Missing required field {name}");
+                return Err(err("KS_FIELD", self.at, &text));
+            };
+            let key = self.key(&name);
+            self.emit(Op::String(key));
+            self.default_argument(owner, &kind, &default.value)?;
+            count += 1;
+        }
+        Ok(count)
     }
 }
