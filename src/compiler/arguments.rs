@@ -126,7 +126,7 @@ impl Compiler<'_, '_> {
         let required = |position: usize| match (kind, name) {
             ("any", _) | ("string", "toInt" | "toNumber") => false,
             ("list", "push" | "prepend" | "contains" | "indexOf" | "countOf" | "remove")
-            | ("map", "contains") => false,
+            | ("map", "contains" | "jsonAs") => false,
             ("list", "insert" | "replaceAt") | ("map", "set" | "get") => position == 0,
             _ => true,
         };

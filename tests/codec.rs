@@ -195,3 +195,77 @@ fn own_methods_scalars_and_programs_without_one_still_work() {
         assert!(codes.is_empty(), "{label}: {reply}");
     }
 }
+
+// `jsonAs` is how a library says what one of its values looks like as JSON.
+// It can only write less: hidden and private values stay out.
+#[test]
+fn json_as_writes_one_entry_or_nothing() {
+    parity(
+        "json-as",
+        r#"
+struct Relation { items: list<int>, loaded: bool }
+let loaded = {items: [1, 2], loaded: true}->jsonAs("items")
+let empty = {items: [], loaded: true}->jsonAs("items")
+let unloaded = {items: [], loaded: false}->jsonAs(null)
+assert(loaded.loaded and loaded.items == [1, 2])
+assert(loaded == {items: [1, 2], loaded: true})
+
+fn read(value: any): any => value->toJson()->parseJson()
+assert(read({a: loaded, b: unloaded, c: empty}) == {a: [1, 2], c: []})
+assert(read([loaded, unloaded]) == [[1, 2], null])
+assert(read(unloaded) == null)
+
+// Naming a field uncovers that field alone, never the entry it is written as,
+// and the whole value's own mark still applies.
+struct Named { a: any, b: int }
+let covered: Named = {a: {items: "s"->hide(), loaded: true}->jsonAs("items"), b: 1}
+assert(covered->withHidden([.a])->toJson()->parseJson() == {b: 1})
+let outer: Named = {a: {items: ["x"->hide()], loaded: true}->jsonAs("items")->hide(), b: 1}
+assert(outer->withHidden([.a])->toJson()->parseJson() == {a: [null], b: 1})
+let whole: Named = {a: 1, b: 2}
+let gone: Named = whole->jsonAs(null)
+let only: Named = whole->jsonAs("a")
+assert(gone->withHidden([.a])->toJson() == 'null')
+assert(only->withHidden([.a])->toJson() == '1')
+
+// A type check that drops the named entry drops the choice with it.
+struct Trimmed { id: int }
+let trimmed: Trimmed = {id: 1, view: 2}->jsonAs("view")
+assert(read(trimmed) == {id: 1})
+assert(read(trimmed->set("view", 3)->jsonAs("view")) == 3)
+assert(read({a: {item: null, loaded: true}->jsonAs("item")}) == {a: null})
+
+// A type check keeps the mark, and a write drops it.
+let typed: Relation = loaded
+let kept: Relation = unloaded
+assert(read({a: typed, b: kept}) == {a: [1, 2]})
+assert(read(loaded->set("loaded", true)) == {items: [1, 2], loaded: true})
+
+// What is written still hides what it did before.
+let row = {name: "a", token: "s"->hide()}
+let wrapped = {items: [row], loaded: true}->jsonAs("items")
+assert(read(wrapped) == [{name: "a"}])
+assert(read({a: {items: "s"->hide(), loaded: true}->jsonAs("items")}) == {})
+assert(wrapped->withHidden()->toJson()->parseJson() == [{name: "a", token: "s"}])
+assert({a: unloaded}->withHidden()->toJson()->parseJson() == {})
+struct Pair { a: any, b: any }
+let pair: Pair = {a: wrapped, b: unloaded}
+assert(pair->withHidden([.a, .b])->toJson()->parseJson() == {a: [{name: "a"}]})
+
+// A private value chosen by name is still never written.
+struct Vault {
+    key: private string
+    open: int
+}
+let vault = {items: Vault(key: "k", open: 1), loaded: true}->jsonAs("items")
+assert(read(vault) == {open: 1})
+assert(vault->withHidden()->toJson()->parseJson() == {open: 1})
+
+fn refused(field: any): bool {
+    let value = {items: [1]}->jsonAs(field) catch Type => return true
+    return false
+}
+assert(refused("missing") and refused("") and refused(1))
+"#,
+    );
+}
