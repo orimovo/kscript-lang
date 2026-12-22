@@ -3,7 +3,7 @@ use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt},
-    values::{FIELDS, TYPES, Val},
+    values::{FIELDS, TYPES, Val, ordered},
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::{Value, json};
@@ -2079,19 +2079,15 @@ fn compile_with_root(
                     if rule.base == "tagged" {
                         // The one way wire data becomes a variant.
                         descriptor["decode"] = json!({"value":"any","result":name});
-                        descriptor["variants"] = json!(
-                            decl.members
-                                .iter()
-                                .filter_map(|(k, record)| {
-                                    let id = *cx.type_ids[m].get(record.as_str())?;
-                                    let fields = cx.payload(id).iter().map(|(field, ty)| {
-                                        let ty = cx.written_kind(&cx.resolve(m, ty));
-                                        (field.clone(), ty)
-                                    });
-                                    Some((k.clone(), fields.collect::<BTreeMap<_, _>>()))
-                                })
-                                .collect::<BTreeMap<_, _>>()
-                        );
+                        let variants = decl.members.iter().filter_map(|(k, record)| {
+                            let id = *cx.type_ids[m].get(record.as_str())?;
+                            let fields = cx.payload(id).iter().map(|(field, ty)| {
+                                let ty = cx.written_kind(&cx.resolve(m, ty));
+                                (field.clone(), ty)
+                            });
+                            Some((k.clone(), json!(ordered(fields))))
+                        });
+                        descriptor["variants"] = json!(ordered(variants));
                     }
                 }
                 "interface" => {
@@ -2102,20 +2098,18 @@ fn compile_with_root(
                             descriptor["access"][key] = json!("privateSet");
                         }
                     }
-                    descriptor["fields"] = json!(
-                        decl.members
-                            .iter()
-                            .filter(|(k, _)| decl.access(k) != Some(true))
-                            .map(|(k, v)| {
-                                if v.starts_with(derived::FROM) {
-                                    return (k, cx.derived_kind(m, v));
-                                }
-                                let covered = !is_hidden(v) && is_hidden(&cx.resolve(m, v));
-                                let mark = if covered { "hidden " } else { "" };
-                                (k, format!("{mark}{v}"))
-                            })
-                            .collect::<BTreeMap<_, _>>()
-                    );
+                    let seen = decl
+                        .members
+                        .iter()
+                        .filter(|(k, _)| decl.access(k) != Some(true));
+                    descriptor["fields"] = json!(ordered(seen.map(|(k, v)| {
+                        if v.starts_with(derived::FROM) {
+                            return (k.clone(), cx.derived_kind(m, v));
+                        }
+                        let covered = !is_hidden(v) && is_hidden(&cx.resolve(m, v));
+                        let mark = if covered { "hidden " } else { "" };
+                        (k.clone(), format!("{mark}{v}"))
+                    })));
                     // Inline field rules, composed ones included. A hidden
                     // field is spelled `hidden #id`, so it has no rule ID here.
                     for (key, kind) in &rule.fields {
@@ -2305,12 +2299,12 @@ fn compile_with_root(
             "kind": "interface",
             "generic": cx.declarations[*gid].name,
             "arguments": args.iter().map(|a| cx.written_kind(a)).collect::<Vec<_>>(),
-            "fields": rule
-                .fields
-                .iter()
-                .filter(|(k, _)| rule.private(k) != Some(true))
-                .map(|(k, v)| (k.clone(), cx.written_kind(v)))
-                .collect::<BTreeMap<_, _>>(),
+            "fields": ordered(
+                rule.fields
+                    .iter()
+                    .filter(|(k, _)| rule.private(k) != Some(true))
+                    .map(|(k, v)| (k.clone(), cx.written_kind(v))),
+            ),
         });
     }
     // Deferred bodies follow all named functions, so earlier references

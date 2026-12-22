@@ -313,7 +313,7 @@ impl Compiler<'_, '_> {
         skipped: &Skipped,
     ) -> Result<()> {
         // Every type that loses a field, or holds one that does, is copied.
-        let mut copies: BTreeMap<usize, usize> = skipped.keys().map(|(id, _)| (*id, 0)).collect();
+        let mut copies = ordered(skipped.keys().map(|(id, _)| (*id, 0)));
         let kept = |id: usize, field: &String| !skipped.contains_key(&(id, field.clone()));
         loop {
             let more: Vec<usize> = seen
