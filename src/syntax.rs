@@ -106,8 +106,11 @@ pub struct AddOn {
     pub name: String,
     pub export: bool,
     pub vars: Vec<String>,
-    pub params: Vec<String>,
+    /// `None` for `on fn(..)`, which fits any parameters.
+    pub params: Option<Vec<String>>,
     pub result: Option<String>,
+    /// What runs around the function. Without one the add-on only declares.
+    pub body: Option<Vec<Stmt>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -590,7 +593,7 @@ pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str)> {
             kind: S::Return(Some(value)),
             ..
         },
-    ] = &f.body[guard_count(f)..]
+    ] = &f.body[prefix_count(f)..]
     else {
         return None;
     };
@@ -607,6 +610,14 @@ pub(crate) fn guard_count(f: &Function) -> usize {
     f.body
         .iter()
         .take_while(|s| matches!(s.kind, S::Guard(..)))
+        .count()
+}
+
+/// How many `->can` guards and add-ons lead a function body.
+pub(crate) fn prefix_count(f: &Function) -> usize {
+    f.body
+        .iter()
+        .take_while(|s| matches!(s.kind, S::Guard(..) | S::Apply(_)))
         .count()
 }
 
@@ -3897,6 +3908,32 @@ impl<'a> Parser<'a> {
             )),
             (_, result) => result,
         };
+        let body = self.function_body(lambda)?;
+        // Outside any `catch` or `finally` of the function, so neither runs on
+        // a refusal.
+        let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+        let body = guards
+            .into_iter()
+            .map(|(policy, start, end)| Stmt {
+                kind: S::Guard(policy, names.clone()),
+                start,
+                end,
+            })
+            .chain(applied)
+            .chain(body)
+            .collect();
+        Ok(Function {
+            builder: None,
+            generic,
+            name,
+            export,
+            params,
+            result,
+            body,
+        })
+    }
+    /// `{ .. }` or `=> value`, with any `catch` and `finally` after it.
+    fn function_body(&mut self, lambda: bool) -> Result<Vec<Stmt>> {
         let body = if self.text() == "=>" {
             // The formatter joins a split arrow. Everything else keeps the
             // arrow and the start of the body on the header line, as loops do.
@@ -3922,38 +3959,15 @@ impl<'a> Parser<'a> {
             self.braced = self.at;
             body
         };
-        let body = if matches!(self.text(), "catch" | "finally") && !self.bodyless {
+        if matches!(self.text(), "catch" | "finally") && !self.bodyless {
             let start = body.first().map_or(self.end(), |s| s.start);
-            vec![Stmt {
+            return Ok(vec![Stmt {
                 start,
                 kind: self.handlers(body, true)?,
                 end: self.end(),
-            }]
-        } else {
-            body
-        };
-        // Outside any `catch` or `finally` of the function, so neither runs on
-        // a refusal.
-        let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
-        let body = guards
-            .into_iter()
-            .map(|(policy, start, end)| Stmt {
-                kind: S::Guard(policy, names.clone()),
-                start,
-                end,
-            })
-            .chain(applied)
-            .chain(body)
-            .collect();
-        Ok(Function {
-            builder: None,
-            generic,
-            name,
-            export,
-            params,
-            result,
-            body,
-        })
+            }]);
+        }
+        Ok(body)
     }
     // `name<` or `name on` after `modifier`, at token offset `at`.
     fn add_on_declared(&self, at: usize) -> bool {
@@ -3962,7 +3976,7 @@ impl<'a> Parser<'a> {
             .is_some_and(|name| name.word() && !name.newline)
             && matches!(self.ahead(at + 1), "<" | "on")
     }
-    /// `modifier name<T> on fn(A, T): R`.
+    /// `modifier name<T> on fn(A, T): R`, with an optional body.
     fn add_on(&mut self, export: bool) -> Result<AddOn> {
         self.bump();
         let token = self.peek();
@@ -3991,21 +4005,34 @@ impl<'a> Parser<'a> {
         self.need("fn")?;
         self.tokens[self.at].left = true;
         self.need("(")?;
-        let mut params = vec![];
-        while self.text() != ")" {
-            params.push(self.ty()?);
-            if !self.take(",") {
-                break;
+        let params = if self.text() == ".." {
+            self.tokens[self.at].left = true;
+            self.tokens[self.at].right = true;
+            self.bump();
+            None
+        } else {
+            let mut params = vec![];
+            while self.text() != ")" {
+                params.push(self.ty()?);
+                if !self.take(",") {
+                    break;
+                }
             }
-        }
+            Some(params)
+        };
         self.need(")")?;
         let result = self.result_type()?;
+        let body = match self.text() {
+            "{" | "=>" => Some(self.function_body(false)?),
+            _ => None,
+        };
         Ok(AddOn {
             name,
             export,
             vars,
             params,
             result,
+            body,
         })
     }
     // `->name(`. `->fn(..)` is a function result type, and `_` is the

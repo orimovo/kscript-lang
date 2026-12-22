@@ -991,27 +991,38 @@ Take the person from a provider or another trusted source. A path segment is the
 
 ## Add-ons
 
-A library declares an add-on with the functions it fits. A function takes it with `->name()` after its guards. This build checks add-ons and **cannot run one yet**, so no add-on is ever silently skipped.
+A library wraps behaviour around functions. The add-on has an ordinary body and `next()` runs the function it wraps. A function takes it with `->name()` after its guards.
 
 ```kscript fragment
-export modifier once<T> on fn(): T
+export modifier retry<T> on fn(..): T {
+    for i in 0..2 {
+        try { return next() } catch { echo "Trying again" }
+    }
+    return next()
+}
 ```
 
 ```kscript fragment
-import "./rates.kscript" { once }
-fn rates(): int->once() => 1
+import "./retry.kscript" { retry }
+fn rates(day: string): string->retry() => load(day)
 ```
 
 | Rule | Detail |
 | --- | --- |
-| Declaration | `modifier name<T> on fn(A, B): R` at top level, with `export` or an `export { }` list. `modifier` stays an ordinary name elsewhere |
-| Target | The same number of required positional parameters, each of the same type. A type variable is bound by its first use. Without `: R` any result fits |
+| Declaration | `modifier name<T> on fn(A, B): R` at top level, with `export` or an `export { }` list, then `{ .. }` or `=> value`. `modifier` stays an ordinary name elsewhere |
+| Target | `on fn(..)` fits any parameters, optional and named choices included. Otherwise the same number of required positional parameters, each of the same type. A type variable is bound by its first use |
+| Result | A body must return the declared result, and must declare one (`KS_SIGNATURE`). With `: T` only what `next()` gave fits, so a fallback value, `any` or a generic record of `T` is `KS_TYPE`. A function without a result type gives `T` as `any` |
+| `next()` | Runs the wrapped function with the caller's original arguments, any number of times. It takes no arguments and is not a value. It is called in the add-on's own body, not in a function, block or `parallel` (`KS_ADDON_NEXT`). A file with an add-on body cannot declare or import `next` (`KS_DUPLICATE`) |
+| Order | As written, the left one is outermost. `->can` comes first, and a guard after an add-on is `KS_SYNTAX`. Guards run once per call, and a refusal touches no add-on |
+| Failures | An add-on can catch an ordinary failure of `next()`. `Forbidden` passes every `catch`, naming it is `KS_ADDON_NEXT`, and a `finally` still runs but cannot replace it or leave early. Fatal failures pass as everywhere |
 | Name | Declared in the same file or listed by name in the import. Otherwise `KS_CALL`, or `KS_PRIVATE` for a private one |
 | Wrong target | `KS_ADDON_TARGET` at the `->`. Methods, block members, `fn` expressions and nested functions take none |
-| Right target | `KS_ADDON_PENDING` at the `->`, from `check`, `run` and `build` |
-| Order | `->can` comes first. A guard after an add-on is `KS_SYNTAX` |
+| No body | The add-on only declares. Using it is `KS_ADDON_PENDING` |
+| Cost | Each use compiles its own copy, called directly. A call uses one frame for the function, one per add-on and one for the body, out of 256. At most 2,048 made functions 1 MiB of copied source and 1,048,576 forwarded arguments a program (`KS_LIMIT`) |
 
-Not built: running an add-on, its arguments (`->retry(5)` is `KS_SYNTAX`), add-ons on methods, `->alias.name()`, and editor or `describe` listings. Check: `cargo test --locked --test add_ons`.
+An add-on's body is checked where it is declared, used or not. It keeps its library's grants and the wrapped body keeps its own ([security](security.md#function-add-ons)).
+
+Not built: arguments (`->retry(5)` is `KS_SYNTAX`), `call.key`, `slot`, add-ons on methods, `->alias.name()`, and editor or `describe` listings ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --test add_ons`.
 
 ## Typed route literals
 

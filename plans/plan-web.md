@@ -115,14 +115,33 @@ A policy returns `bool`. A refusal is 403 and skips the body. The person checked
 
 ## Library add-ons
 
+Approved by the owner on 21 December 2026. An add-on is an ordinary KScript body in a library. `next()` runs the wrapped function.
+
 ```text
-export modifier once<T> on fn(): T
-fn rates(): Rates->retry(5)->cache(5m) { ... }
+export modifier retry<T>(times: int) on fn(..): T {
+    for i in 1..times { try { return next() } catch { } }
+    return next()
+}
+fn rates(): Rates->can(member)->retry(5)->cache(5m) { ... }
 ```
 
-A library declares each add-on, its arguments and which functions it fits. It must be imported, it keeps the function's signature, and using it on an unsupported target fails at the `->`. Add-ons never widen grants.
+| Topic | Rule | Status |
+| --- | --- | --- |
+| Body | Must return `T`. A `modifier` without a body only declares | Built (18b) |
+| `next()` | Runs the function with the caller's original arguments. Takes none and is not a value: storing, passing or returning it is `KS_ADDON_NEXT` | Built (18b) |
+| Target | `on fn(..): T` means any parameters. Exact forms keep working. A wrong one fails at the `->` | Built (18a, 18b) |
+| Order | As written, left is outermost. Every `->can` runs first on every call, and a refusal touches no add-on | Built (18b) |
+| Failures | `Forbidden` and fatal failures pass through `next()`. An add-on cannot catch them | Built (18b) |
+| Grants | The add-on's body runs with its library's grants, the wrapped body with its own package's. Neither borrows. A new host operation is lock drift | Built (18b) |
+| Lowering | Fixed at compile time with no function value. The VM, images and native builds match | Built (18b) |
+| Arguments | An add-on declares a parameter list (the spelling above is a sketch until 18c). Each argument at the `->` is a constant, checked while compiling, otherwise `KS_ADDON_ARGUMENT` | 18c |
+| `call.key` | A hash of the function's identity and every argument, so two callers with different arguments never share an entry | 18d |
+| `slot` | A bounded in-process store, private to each (add-on, function) pair. A value is decoded as `T` when read, so a stale or wrong one is a miss, never trusted | 18d |
+| Listings | Editor and offline discovery list only the add-ons that fit | Not built |
 
-**Accept** when a wrong target or signature fails checking, and editor and offline discovery list only the add-ons that fit.
+Out of scope until decided: add-ons on methods and `->alias.name()`.
+
+**Accept** when a wrong target or signature fails checking, a refused call runs no add-on, neither side gains a grant, every backend prints the same, and editor and offline discovery list only the add-ons that fit.
 
 ## Views, live views and assets
 
