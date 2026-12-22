@@ -80,9 +80,11 @@ User->with([.posts])->find(id)
 | Library handle types | Decided by the user: a block library's own `handle` type, such as `web.Response`, stays trusted. Its `map` and `any` fields are not checked |
 | Ids | Built in the compiler: `Post.Id` from the library's `Id`. Two models' IDs do not mix |
 | One to one, one to many | Built in the compiler ([rules](../docs/language.md#model-ids-and-relations)). `with` is a `kscript/orm` change: one query per named relation, however many rows |
+| Two linking fields | Built in the compiler: `orm.HasMany<Post>(by: .author)`, required only when the choice is ambiguous |
+| Many to many | Built in the compiler: `orm.ManyToMany<Tag>` over a hidden table, or `(through: PostTag)`. The hidden table is `post_tag` with columns `post` and `tag`. `kscript/orm` creates it from `linkSchema` in an ordinary migration |
 | Account defaults | Already in `kscript/auth`: 15 characters, checked by the provider, and `SameSite=Lax` with `Strict` by parameter or `http.sessionSameSite` |
 
-Open questions: how a many-to-many link names its table, which rule turns a model name into a table name, what a relation looks like in JSON (now `{"items": [...], "loaded": true}`), and how to choose between two linking fields. Polymorphic targets wait for unions.
+Open questions: which rule turns a model name into its own table name, and what a relation looks like in JSON (now `{"items": [...], "loaded": true}`). Polymorphic targets wait for unions.
 
 ## Package work in kscript-libraries
 
