@@ -18,6 +18,8 @@ export fn take(self: Query, count: int): Query => {table: self.table, filters: s
 export fn page(self: Model, size: int, values: Self): Query => {table: self.table, filters: values, order: "", limit: size}
 export fn describe(self: Query): string => "{self.table} {self.filters} {self.order} {self.limit}"
 export fn first(self: Query): Self? => null
+export fn rows(self: Query): list<Self> => [{id: 7, owner: "ann", pages: self.limit, note: "x"}]
+export fn broken(self: Query): list<Self> => [{id: "7", owner: "ann", pages: 1}]
 export fn scoped(self: Model, values: Self, owner?: string): Query => {table: self.table, filters: values, order: "", limit: 0}
 export fn tag(self: Model, label: string): Model => self
 "#;
@@ -110,6 +112,30 @@ echo Book->page(5, id: id)->describe()
 let found: Book? = Book->where(id: id)->first()
 echo found == null",
         "books {owner: ann, pages: 3} id DESC 10\nbooks {owner: null} pages 0\nbooks {id: 7}  5\ntrue",
+    );
+}
+
+#[test]
+fn a_list_of_self_holds_checked_records() {
+    let p = Project::new("rows");
+    p.parity(
+        "let rows = Book->where(id: 7)->take(3)->rows()
+fn pages(books: list<Book>): int => books.length
+echo pages(rows)
+for book in rows { echo \"{book.owner} {book.pages}\" }
+echo rows->toJson()
+fn refused(): bool {
+    let rows: list<Book> = Book->where(id: 7)->broken() catch Type => return true
+    return false
+}
+echo refused()",
+        "1\nann 3\n[{\"id\":7,\"owner\":\"ann\",\"pages\":3}]\ntrue",
+    );
+    // The rows have the model's type, so a wrong field is found here.
+    p.reject(
+        "for book in Book->where(id: 7)->rows() { echo book.colour }",
+        "KS_FIELD",
+        "colour",
     );
 }
 

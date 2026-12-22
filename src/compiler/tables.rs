@@ -71,14 +71,14 @@ fn names_tables(block: &Function) -> bool {
 }
 
 impl Compiler<'_, '_> {
-    /// Records `user` of `table`, and refuses it when it or an earlier user is a
-    /// model the compiler named. Written tables and hidden links are the
-    /// author's and the library's to check.
+    /// Records `user` of `table`, and refuses it beside an earlier user unless
+    /// both are models that write the table, or both are hidden links. A model
+    /// on a hidden link table would read and write its pairs.
     fn claim(&self, table: &str, user: User, at: Span) -> Result<()> {
         let mut tables = self.cx.tables.borrow_mut();
         let users = tables.0.entry(table.to_owned()).or_default();
         let clashes = |other: &&User| {
-            other.at != user.at && (other.named == Named::Model || user.named == Named::Model)
+            other.at != user.at && (other.named != user.named || user.named == Named::Model)
         };
         if let Some(other) = users.iter().find(clashes) {
             let (name, other_name) = (&user.name, &other.name);
