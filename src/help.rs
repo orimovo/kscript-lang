@@ -187,6 +187,7 @@ references in .kscript/agents from the application entry and its imports.
   kscript make TYPE NAME[,NAME...] [--dry-run]
   kscript make templates [TYPE...] [--dry-run]
   kscript make app DIR [--web|--api|--fullstack]
+  kscript make app DIR --issues [--dry-run]
   kscript make lib NAME DIR
 
 Examples

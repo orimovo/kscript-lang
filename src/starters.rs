@@ -15,11 +15,17 @@ macro_rules! template {
     };
 }
 
-pub(crate) fn create(kind: &str, root: &Path) -> Result<Value> {
+pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
     if root.as_os_str().is_empty() || root.as_os_str().as_encoded_bytes().starts_with(b"-") {
         return Err(crate::usage());
     }
     crate::entry::directory(root.parent().ok_or_else(crate::usage)?)?;
+    if kind == "issues" {
+        return crate::issues_starter::create(root, dry);
+    }
+    if dry {
+        return Err(crate::usage());
+    }
     if kind == "web" {
         return crate::web_starter::create(root);
     }
@@ -177,8 +183,12 @@ pub(crate) fn library<'a>(
     Ok(())
 }
 
+pub(crate) fn occupied() -> Value {
+    crate::diagnostic("KS_CREATE", "Use a fresh application directory.")
+}
+
 pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value> {
-    let fail = |_| crate::diagnostic("KS_CREATE", "Use a fresh application directory.");
+    let fail = |_| occupied();
     fs::create_dir(root).map_err(fail)?;
     let mut created = Vec::new();
     let mut dirs = Vec::new();
