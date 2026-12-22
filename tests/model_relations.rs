@@ -400,6 +400,12 @@ fn a_hidden_table_belongs_to_one_pair_of_models() {
     ] {
         assert_eq!(p.refused(source), "KS_RELATION", "{source}");
     }
+    // Both sides of the link model are written, so the hidden table is a
+    // relation of its own.
+    let beside = "orm Post { id: orm.Id, tags: orm.ManyToMany<Tag>, pinned: orm.ManyToMany<Tag>(through: Pin) }\n\
+                  orm Tag { id: orm.Id, pinnedBy: orm.ManyToMany<Post>(through: Pin) }\n\
+                  orm Pin { id: orm.Id, post: Post.Id, tag: Tag.Id }";
+    assert_eq!(relation(&p, beside, "Post", "tags")["to"], "tag");
 }
 
 #[test]

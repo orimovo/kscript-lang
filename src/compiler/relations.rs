@@ -294,8 +294,11 @@ impl Compiler<'_, '_> {
         let users = links.hidden.get(&key).map_or(&[][..], Vec::as_slice);
         let same = users.iter().filter(|&&u| u == (own, target)).count();
         let back = users.iter().filter(|&&u| u == (target, own)).count();
-        // The other side reads a declared link model, so the two disagree.
-        let split = back == 0 && links.declared.contains(&(owner, target, own));
+        // The other side reads a declared link model, so the two disagree,
+        // unless this model has a relation by one as well.
+        let split = back == 0
+            && links.declared.contains(&(owner, target, own))
+            && !links.declared.contains(&(owner, own, target));
         same <= 1 && back <= 1 && same + back == users.len() && !split
     }
 

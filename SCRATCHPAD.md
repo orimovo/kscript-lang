@@ -225,6 +225,9 @@ Not reviewed: hidden record types, private fields across files, tagged enums in 
 | Two models of one name shared a hidden link table and read each other's rows | Fixed, refused across the program: `a_hidden_table_belongs_to_one_pair_of_models` |
 | A link model on one side only, so the sides read different tables | Fixed, refused: same test |
 | `key:` naming a field other than the `Id` linked the wrong rows, also for `HasMany` | Fixed: the compiler sends `key` and `toKey`, `kscript/orm` throws `ModelError`. `a_relation_says_which_fields_its_ids_come_from` and `storage-many` |
+| Re-review: a hidden relation beside a two-sided link model was refused | Fixed: same test |
+| Re-review: a link model whose `table:` equals the hidden table's name | Fixed in `kscript/orm` when one model has both relations: `storage-many`. Otherwise only the migration fails |
+| Two sides that name different link models are accepted | Open, both are written out |
 | A table name over 63 characters fails only when run | Open, fails closed |
 | `post: hidden Post.Id` is not seen as a linking field, and the message does not say so | Open, refused |
 
