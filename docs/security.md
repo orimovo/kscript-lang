@@ -511,11 +511,11 @@ The provider half is in [kscript-libraries#110](https://github.com/orimovo/kscri
 
 | Boundary | Rule |
 | --- | --- |
-| Commands | A fixed list in the [host](../src/connect.rs), matched exactly with its operand count: `PING`, `GET key`, `EXISTS key`. Anything else is `KS_READ_ONLY` before a connection opens |
+| Commands | A fixed list in the [host](../src/connect.rs), matched exactly with its operand count: `PING`, `GET key`, `EXISTS key`. Any other command is `KS_READ_ONLY`, and an argument that is not a list of text is `KS_TYPE`, before a connection opens |
 | Request | The host writes it, with each operand behind its length in bytes, then `QUIT`. An operand that holds line breaks or another command stays data |
 | Reply | Not read by the host. `kscript/redis` checks it, as before |
 | Deadline | The connection is closed at the deadline (`KS_TIMEOUT`) and nothing is sent again. The server may still finish a read it has received |
-| ⚠️ Endpoint | The grant names an address, not a protocol. The command only reads if a Redis server answers there and has not renamed its commands |
+| ⚠️ Endpoint | The grant names an address, not a protocol. The command only reads if a Redis server answers there and has not renamed its commands. A line-based service such as memcached could take the lines of a key as commands, writes included, also from a `parallel` entry. Grant a Redis endpoint only |
 | ⚠️ Other calls | `hostExchange` with the same delegation can still send any bytes, a write included. It is refused in a `parallel` entry |
 
 Why the host and not `kscript-services`: a provider operation would replace the `--connect` grant with `--service`. Regression: `connect::tests` in [connect.rs](../src/connect.rs) and [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).

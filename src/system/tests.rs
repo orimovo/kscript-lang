@@ -537,6 +537,21 @@ fn sending_a_file_does_not_raise_the_request_budget() {
 }
 
 #[test]
+fn a_redis_read_spends_what_is_left_of_the_request() {
+    // Accepts into the backlog and never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = silent.local_addr().unwrap().to_string();
+    flags(&["--connect", &addr]).unwrap();
+    let started = Instant::now();
+    HOST.with_borrow_mut(|h| h.deadline = Some(started + Duration::from_millis(100)));
+    let mut stack = vec![Val::List(crate::gc::Shared::new(vec![text("PING")]))];
+    assert_eq!(call("hostRedisRead", &mut stack), Err("KS_TIMEOUT".into()));
+    // Well under the limit of a call outside a request.
+    assert!(started.elapsed() < TIMEOUT / 2);
+    HOST.with_borrow_mut(|h| h.deadline = None);
+}
+
+#[test]
 fn host_calls_refuse_hidden_values_before_anything_else() {
     // No grant is set, so only the earlier refusal can answer KS_HIDDEN.
     let hidden = Val::Str("secret".into()).hide();
