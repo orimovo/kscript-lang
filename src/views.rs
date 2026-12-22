@@ -100,7 +100,7 @@ pub(crate) enum Site {
     /// Any later slot in such a value, or any slot after a literal path prefix
     /// such as `/books/`. The library percent-encodes it.
     Path(String),
-    /// The value of `on=`.
+    /// The value of `on=` or `on:submit=`.
     Handler,
 }
 
@@ -139,6 +139,9 @@ pub(crate) enum Piece {
     Nullable(String, Range),
     /// `on={close}` in a component: the action's name.
     Control(Range),
+    /// The end of `<form on:submit={rename}>`: the form's hidden fields and
+    /// the action's name.
+    Submit(Range),
     Block(Directive, Range, Range),
     Else,
     End,
@@ -166,6 +169,7 @@ struct Block {
     kind: Kind,
     foreign: Vec<String>,
     select: bool,
+    submit: Option<Range>,
     otherwise: bool,
     cases: usize,
     at: Range,
@@ -243,6 +247,10 @@ struct Scan<'a> {
     foreign: Vec<String>,
     /// Inside `<select>`, where older parsers ignore most start tags.
     select: bool,
+    /// The action of the open `<form on:submit={…}>`.
+    submit: Option<Range>,
+    /// Inside any form.
+    form: bool,
     blocks: Vec<Block>,
 }
 
@@ -563,22 +571,29 @@ impl Scan<'_> {
             source: &masked,
             base: self.base + from,
             typed: true,
-            handlers: &[],
+            handlers: self.handlers,
             names: vec![],
             pieces: vec![],
             from: 0,
             count: 0,
             foreign: self.foreign.clone(),
             select: self.select,
+            submit: self.submit,
+            form: self.form,
             blocks: vec![],
         };
         let mut next = 0;
         while let Some(found) = masked[next..].find('<') {
             next = body.element(next + found)?;
         }
-        if body.foreign != self.foreign || body.select != self.select || partial(&masked) {
+        if body.foreign != self.foreign
+            || body.select != self.select
+            || body.submit != self.submit
+            || partial(&masked)
+        {
             return Err(self.reject("k:raw holds complete markup", at, to));
         }
+        self.form = body.form;
         // The empty text on each side takes the trimming of the outer text.
         for text in ["", &source[from..to], ""] {
             self.pieces.push(Piece::Static(text.to_owned()));
@@ -596,6 +611,7 @@ impl Scan<'_> {
             kind,
             foreign: self.foreign.clone(),
             select: self.select,
+            submit: self.submit,
             otherwise: false,
             cases: 0,
             at,
@@ -609,11 +625,13 @@ impl Scan<'_> {
     }
 
     fn balanced(&self, block: usize, at: Range) -> Result<(), Bad> {
-        if self.blocks[block].foreign == self.foreign && self.blocks[block].select == self.select {
+        let open = &self.blocks[block];
+        if open.foreign == self.foreign && open.select == self.select && open.submit == self.submit
+        {
             Ok(())
         } else {
             Err(self.reject(
-                "A block opens and closes svg, math and select equally",
+                "A block opens and closes svg, math, select and on:submit forms equally",
                 at.0,
                 at.1,
             ))
@@ -683,13 +701,29 @@ impl Scan<'_> {
                 if closes(source, at, "select") {
                     self.select = false;
                 }
+                if closes(source, at, "form") {
+                    self.submit = None;
+                    self.form = false;
+                }
             }
             return Ok(next);
         }
         if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
             return Ok(at + 1);
         }
+        let outer = self.submit;
         let (next, name) = self.tag(at)?;
+        self.form |= name == "form";
+        // A browser ignores `</form>` in there, so the two would disagree.
+        if name == "template" && outer.is_some() {
+            return Err(self.reject("An on:submit form holds no template", at, next));
+        }
+        if outer.is_none()
+            && let Some(action) = self.submit
+        {
+            self.flush(next);
+            self.push(Piece::Submit(action), next, next)?;
+        }
         if !self.foreign.is_empty() {
             // An svg icon's description: literal text with no markup or slot.
             if name == "desc" {
@@ -850,6 +884,12 @@ impl Scan<'_> {
             return Err(self.reject("A slot cannot name a tag", start, at));
         }
         let name = source[start + 1..at].to_ascii_lowercase();
+        if name == "base" && self.acts() {
+            return Err(self.reject("A component holds no base element", start, at));
+        }
+        if name == "form" && self.submit.is_some() {
+            return Err(self.reject("A form holds no other form", start, at));
+        }
         loop {
             while at < bytes.len() && (blank(bytes[at]) || bytes[at] == b'/') {
                 at += 1;
@@ -874,6 +914,15 @@ impl Scan<'_> {
                 return Err(self.reject("Attribute name is too long", from, at));
             }
             let attribute = source[from..at].to_ascii_lowercase();
+            // `on:submit` comes first, so it is known here.
+            if name == "form" && attribute == "method" && self.submit.is_some() {
+                return Err(self.reject("on:submit writes the method", from, at));
+            }
+            // A component's forms carry a token, which these send elsewhere or
+            // put in the address.
+            if self.acts() && listed("formaction formmethod", &attribute) {
+                return Err(self.reject("The form decides where it posts", from, at));
+            }
             while at < bytes.len() && blank(bytes[at]) {
                 at += 1;
             }
@@ -921,6 +970,11 @@ impl Scan<'_> {
         }
     }
 
+    /// A component with actions, in a typed view.
+    fn acts(&self) -> bool {
+        self.typed && !self.handlers.is_empty()
+    }
+
     /// `attribute={value}` of `tag`, which starts at `name` and whose brace is
     /// at `at`.
     fn bare(&mut self, tag: &str, attribute: &str, name: usize, at: usize) -> Result<usize, Bad> {
@@ -931,7 +985,8 @@ impl Scan<'_> {
             tail.starts_with("/>") || tail.bytes().next().is_some_and(|b| blank(b) || b == b'>');
         let flag = self.typed && listed(BOOLEAN, attribute);
         // Only a component declares actions.
-        let control = self.typed && attribute == "on" && !self.handlers.is_empty();
+        let submit = attribute == "on:submit";
+        let control = self.acts() && (attribute == "on" || submit);
         let takes = if self.typed {
             (flag || control || allowed(attribute))
                 && retired(&self.source[at + 1..close]).is_none()
@@ -949,8 +1004,35 @@ impl Scan<'_> {
         }
         if control {
             self.name(at, close, &Site::Handler)?;
+            if submit {
+                // The library reads the start of the tag, so this comes first.
+                let start = self.source[..name].trim_end();
+                if tag != "form" || !start.ends_with("<form") {
+                    return Err(self.reject(
+                        "Write on:submit first, as in <form on:submit={name}>",
+                        name,
+                        end,
+                    ));
+                }
+                if self.select || self.form {
+                    return Err(self.reject(
+                        "A form cannot start inside a select or another form",
+                        name,
+                        end,
+                    ));
+                }
+                self.flush(start.len());
+                self.pieces
+                    .push(Piece::Static(" method=\"post\"".to_owned()));
+                self.from = end;
+                self.submit = Some((at + 1, close));
+                return Ok(end);
+            }
             if tag != "button" {
                 return Err(self.reject("Only a button takes on=", at, end));
+            }
+            if self.submit.is_some() {
+                return Err(self.reject("The form already names its action", at, end));
             }
         }
         self.flush(name);
@@ -1061,6 +1143,9 @@ impl Scan<'_> {
         if !self.foreign.is_empty() {
             return Err(self.reject("svg or math is not closed", source.len(), source.len()));
         }
+        if let Some((from, to)) = self.submit {
+            return Err(self.reject("This form is not closed", from - 1, to + 1));
+        }
         let text = source.trim_end_matches(|c: char| c.is_ascii_whitespace());
         if partial(text) {
             return Err(self.reject("The view ends inside markup", text.len(), text.len()));
@@ -1089,6 +1174,8 @@ fn scan(
         count: 0,
         foreign: vec![],
         select: false,
+        submit: None,
+        form: false,
         blocks: vec![],
     };
     if source.len() > MAX_SOURCE {

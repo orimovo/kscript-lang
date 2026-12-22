@@ -20,6 +20,9 @@ pub(crate) struct Layout {
 /// The accumulator. No source name holds `#`, so no slot can reach it.
 const OUT: &str = "#out";
 
+/// The key a component's view takes for its forms.
+pub(crate) const KEY: &str = "#key";
+
 struct Lower<'a> {
     /// The fence at its file offset, so parsed spans are the file's.
     source: String,
@@ -27,6 +30,9 @@ struct Lower<'a> {
     alias: &'a str,
     pieces: std::vec::IntoIter<Piece>,
     temporaries: usize,
+    /// The component library, when it writes the hidden fields of a form.
+    forms: Option<&'a str>,
+    keyed: bool,
     layout: Option<(Expr, Layout)>,
 }
 
@@ -183,6 +189,13 @@ impl Lower<'_> {
         node(E::Markup(kind, self.alias.into(), Box::new(value)), at)
     }
 
+    /// The attributes that submit the action named at `code`.
+    fn control(&self, code: Range) -> Expr {
+        let action = string(&self.source[code.0..code.1], code);
+        let hook = member(name(self.alias, code), "control", code);
+        node(E::Call(Box::new(hook), vec![argument(action)]), code)
+    }
+
     /// Statements up to the piece that closes this branch.
     fn branch(&mut self, at: Range) -> Result<(Vec<Stmt>, Stop), Rejection> {
         let (mut body, mut parts) = (vec![], vec![]);
@@ -213,10 +226,25 @@ impl Lower<'_> {
                 // The library writes the attributes that submit the action.
                 Piece::Control(code) => {
                     let code = self.file(code);
-                    let action = string(&self.source[code.0..code.1], code);
-                    let hook = member(name(self.alias, code), "control", code);
-                    let call = E::Call(Box::new(hook), vec![argument(action)]);
-                    parts.push(node(call, code));
+                    parts.push(self.control(code));
+                }
+                // The same fields and name a hand-written form carries.
+                Piece::Submit(code) => {
+                    let code = self.file(code);
+                    let Some(library) = self.forms else {
+                        let mut rejection = self.invalid(code);
+                        rejection.message =
+                            "on:submit needs a component library that exports fields(key: Key)"
+                                .into();
+                        return Err(rejection);
+                    };
+                    self.keyed = true;
+                    let hook = member(name(library, code), "fields", code);
+                    let call = E::Call(Box::new(hook), vec![argument(name(KEY, code))]);
+                    parts.push(self.markup(Markup::Fields, node(call, code)));
+                    parts.push(string("<input type=\"hidden\" ", code));
+                    parts.push(self.control(code));
+                    parts.push(string(">", code));
                 }
                 Piece::Bool(flag, code) => {
                     let value = self.expr(code)?;
@@ -346,14 +374,16 @@ impl Lower<'_> {
 
 /// The body of a checked view: it builds the string from literals and escaped
 /// slots and returns it as the library's `Html`, through the layout if any.
+/// The last value is whether a form needs [`KEY`].
 pub(crate) fn lower(
     source: &str,
     base: usize,
     params: &[&str],
     actions: &[&str],
     alias: &str,
+    forms: Option<&str>,
     at: Range,
-) -> Result<(Vec<Stmt>, Option<Layout>), Rejection> {
+) -> Result<(Vec<Stmt>, Option<Layout>, bool), Rejection> {
     let pieces = typed(source, base, params, actions)?;
     let mut padded = " ".repeat(base);
     padded.push_str(source);
@@ -363,6 +393,8 @@ pub(crate) fn lower(
         alias,
         pieces: pieces.into_iter(),
         temporaries: 0,
+        forms,
+        keyed: false,
         layout: None,
     };
     let mut body = vec![bind("var", OUT, string("", at), at)];
@@ -382,7 +414,7 @@ pub(crate) fn lower(
         layout = Some(target);
     }
     push(&mut body, S::Return(Some(result)), at);
-    Ok((body, layout))
+    Ok((body, layout, lower.keyed))
 }
 
 /// The body of a view kept as source: `alias.declare(source, refs, values)`.

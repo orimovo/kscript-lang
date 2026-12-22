@@ -2858,6 +2858,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         .collect();
     let declares = view_libraries(graph);
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
+    let keys: Vec<Option<String>> = graph.iter().map(|m| form_key(&m.stmts)).collect();
     for module in graph {
         let imports = &module.imports;
         let mut lifted = vec![];
@@ -3015,7 +3016,10 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 if children.iter().any(|c| c.name == "#html") {
                     views.push((at, name.to_string()));
                 }
-                let plan = match view_plan(children, imports, &declares, &html, stmt.start) {
+                let forms = keys[imports[alias]]
+                    .as_ref()
+                    .map(|key| (alias.as_str(), key));
+                let plan = match view_plan(children, imports, &declares, &html, forms, stmt.start) {
                     Ok(plan) => plan,
                     Err(rejection) => {
                         refused = refused.or(Some((at, rejection)));
@@ -3227,6 +3231,22 @@ fn exports_html(stmts: &[Stmt]) -> bool {
     })
 }
 
+/// The type `fields(key: Key)` of a component library takes, when it writes
+/// the hidden fields of a component's forms.
+#[cfg(feature = "host")]
+fn form_key(stmts: &[Stmt]) -> Option<String> {
+    stmts.iter().find_map(|s| match &s.kind {
+        S::Fn(f) if f.export && f.name == "fields" => match f.params.as_slice() {
+            [key] => stmts
+                .iter()
+                .any(|s| matches!(&s.kind, S::Type(t) if t.export && t.name == key.ty))
+                .then(|| key.ty.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 /// Each view and the view it is wrapped in, with where that is written.
 type Layouts = Vec<((usize, String), (usize, String), (PathBuf, (usize, usize)))>;
 
@@ -3315,13 +3335,15 @@ fn lower_fence_function(
     }
     let slots: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     Some(
-        crate::view_html::lower(body, from, &slots, &[], "view", at).map(|(body, layout)| {
-            // The lowered markup replaces the fence, never a guard or add-on.
-            f.body.truncate(syntax::prefix_count(f));
-            f.body.extend(body);
-            f.result = Some("view.Html".into());
-            layout
-        }),
+        crate::view_html::lower(body, from, &slots, &[], "view", None, at).map(
+            |(body, layout, _)| {
+                // The lowered markup replaces the fence, never a guard or add-on.
+                f.body.truncate(syntax::prefix_count(f));
+                f.body.extend(body);
+                f.result = Some("view.Html".into());
+                layout
+            },
+        ),
     )
 }
 
@@ -3466,11 +3488,12 @@ fn lower_view_declaration(
     let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
     let at = (start, end);
     let lowered = if typed {
-        crate::view_html::lower(&source, offset, &slots, &[], alias, at)
+        crate::view_html::lower(&source, offset, &slots, &[], alias, None, at)
     } else {
-        crate::view_html::declared(source, offset, &slots, alias, at).map(|body| (body, None))
+        crate::view_html::declared(source, offset, &slots, alias, at)
+            .map(|body| (body, None, false))
     };
-    Some(lowered.map(|(body, layout)| {
+    Some(lowered.map(|(body, layout, _)| {
         let function = syntax::Function {
             builder: None,
             name: name.to_string(),
@@ -3809,7 +3832,8 @@ fn lower_component(
                     value: expr(E::Catch(
                         Box::new(call),
                         Some("Type".into()),
-                        Box::new(invalid_input(start, end)),
+                        // The state is at fault, not an input.
+                        Box::new(invalid_input(expr(E::List(vec![])), start, end)),
                     )),
                 }),
                 stmt(S::Return(Some(merged))),
@@ -3852,6 +3876,8 @@ fn lower_component(
 #[cfg(feature = "host")]
 struct ViewPlan {
     result: String,
+    /// The type of the key its `on:submit` forms print.
+    key: Option<String>,
     body: Vec<Stmt>,
 }
 
@@ -3866,6 +3892,7 @@ fn view_plan(
     imports: &std::collections::BTreeMap<String, usize>,
     declares: &[Option<String>],
     html: &[bool],
+    forms: Option<(&str, &String)>,
     start: usize,
 ) -> std::result::Result<Option<ViewPlan>, crate::views::Rejection> {
     use syntax::{Arg, E, Expr};
@@ -3899,8 +3926,9 @@ fn view_plan(
     };
     let mut body = vec![];
     if html[owner] {
-        let (built, layout) =
-            crate::view_html::lower(&source, offset, &fields, &actions, alias, at)
+        let library = forms.map(|(library, _)| library);
+        let (built, layout, keyed) =
+            crate::view_html::lower(&source, offset, &fields, &actions, alias, library, at)
                 .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
         if let Some(layout) = layout {
             return Err(crate::views::Rejection {
@@ -3920,6 +3948,9 @@ fn view_plan(
         body.extend(built);
         return Ok(Some(ViewPlan {
             result: format!("{alias}.Html"),
+            key: forms
+                .filter(|_| keyed)
+                .map(|(library, key)| format!("{library}.{key}")),
             body,
         }));
     }
@@ -3974,6 +4005,7 @@ fn view_plan(
     body.push(stmt(S::Return(Some(declare))));
     Ok(Some(ViewPlan {
         result: format!("{alias}.{result}"),
+        key: None,
         body,
     }))
 }
@@ -3996,7 +4028,8 @@ fn component_param(name: &str, ty: &str, start: usize, end: usize) -> syntax::Pa
 /// the next state, so the caller decides what to store. `Counter.Action` is
 /// closed and holds only declared actions. Each action's inputs arrive as the
 /// map `input` and cross a typed boundary. A missing, mistyped or undeclared
-/// input is a `Validation` failure and the action never runs.
+/// input is a `Validation` failure that lists each one in `errors`, and the
+/// action never runs. Text for an `int` is read as one ([`syntax::Markup`]).
 #[cfg(feature = "host")]
 fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize) -> Vec<Stmt> {
     use syntax::{Arg, E, Expr, Refinement};
@@ -4033,7 +4066,18 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
         arm.push(stmt(S::If(
             vec![(
                 binary(property(local("input"), "length"), "!=", known),
-                vec![stmt(S::Expr(invalid_input(start, end)))],
+                vec![stmt(S::Expr(invalid_input(
+                    expr(E::List(vec![expr(E::Map(
+                        ["code", "path", "expected"]
+                            .into_iter()
+                            .zip(["KS_FIELD", "", ""])
+                            .map(|(key, text)| (key.into(), expr(E::Str(text.into()))))
+                            .collect(),
+                        vec![],
+                    ))])),
+                    start,
+                    end,
+                )))],
             )],
             vec![],
         )));
@@ -4069,13 +4113,42 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
                 error: false,
             })));
             arm.push(stmt(S::Bind {
+                mode: "var".into(),
+                name: "#sent".into(),
+                ty: None,
+                value: local("input"),
+            }));
+            for p in method.params.iter().filter(|p| p.ty != "string") {
+                // By key: `.length` on a map is its size.
+                let key = expr(E::Str(p.name.clone()));
+                let sent = expr(E::Index(Box::new(local("#sent")), Box::new(key)));
+                let read = E::Markup(syntax::Markup::Input, p.ty.clone(), Box::new(sent));
+                arm.push(stmt(S::If(
+                    vec![(
+                        binary(expr(E::Str(p.name.clone())), "in", local("input")),
+                        vec![stmt(S::Assign {
+                            name: "#sent".into(),
+                            path: vec![],
+                            op: "=".into(),
+                            value: expr(E::Method(
+                                Box::new(local("#sent")),
+                                "set".into(),
+                                vec![arg(expr(E::Str(p.name.clone()))), arg(expr(read))],
+                                start,
+                            )),
+                        })],
+                    )],
+                    vec![],
+                )));
+            }
+            arm.push(stmt(S::Bind {
                 mode: "let".into(),
                 name: "args".into(),
                 ty: Some(input),
                 value: expr(E::Catch(
-                    Box::new(local("input")),
+                    Box::new(local("#sent")),
                     Some("Type".into()),
-                    Box::new(invalid_input(start, end)),
+                    Box::new(invalid_input(property(local("err"), "errors"), start, end)),
                 )),
             }));
             for p in &method.params {
@@ -4102,7 +4175,7 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
         result: Some(name.into()),
         body: vec![
             stmt(S::If(arms, vec![])),
-            stmt(S::Expr(invalid_input(start, end))),
+            stmt(S::Expr(invalid_input(expr(E::List(vec![])), start, end))),
         ],
     })));
     declared
@@ -4110,7 +4183,7 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
 
 /// `Counter.view(this)` builds the view from the state. With actions,
 /// `Counter.dispatch(this, action, input)` is the view of what
-/// `Counter.apply` returns.
+/// `Counter.apply` returns. Both take the key last when a form prints it.
 #[cfg(feature = "host")]
 fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usize) -> Vec<Stmt> {
     use syntax::{Arg, E, Expr};
@@ -4129,7 +4202,12 @@ fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usi
         end,
     };
     let this = || component_param("this", name, start, end);
-    let mut declared = vec![function("view", vec![this()], plan.body.clone())];
+    let key = plan
+        .key
+        .as_ref()
+        .map(|ty| component_param(crate::view_html::KEY, ty, start, end));
+    let params = std::iter::once(this()).chain(key.clone()).collect();
+    let mut declared = vec![function("view", params, plan.body.clone())];
     if acts {
         let call = |of: &str, args: Vec<Expr>| {
             let args = args.into_iter().map(|value| Arg {
@@ -4143,13 +4221,18 @@ fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usi
         };
         let given = ["this", "action", "input"].map(|n| expr(E::Name(n.into())));
         let next = call("apply", given.into());
-        let params = vec![
+        let mut params = vec![
             this(),
             component_param("action", &format!("{name}.Action"), start, end),
             component_param("input", "map", start, end),
         ];
+        let mut shown = vec![next];
+        if let Some(key) = key {
+            shown.push(expr(E::Name(key.name.clone())));
+            params.push(key);
+        }
         let body = vec![Stmt {
-            kind: S::Return(Some(call("view", vec![next]))),
+            kind: S::Return(Some(call("view", shown))),
             start,
             end,
         }];
@@ -4159,13 +4242,14 @@ fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usi
 }
 
 #[cfg(feature = "host")]
-fn invalid_input(start: usize, end: usize) -> syntax::Expr {
+fn invalid_input(errors: syntax::Expr, start: usize, end: usize) -> syntax::Expr {
     use syntax::{E, Expr};
     let expr = |kind| Expr { kind, start, end };
     expr(E::Throw(Some(Box::new(expr(E::Map(
         vec![
             ("type".into(), expr(E::Str("Validation".into()))),
             ("message".into(), expr(E::Str("Invalid input".into()))),
+            ("errors".into(), errors),
         ],
         vec![],
     ))))))

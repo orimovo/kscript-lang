@@ -5332,7 +5332,11 @@ impl Compiler<'_, '_> {
                 self.default_argument(from.copied().unwrap_or(owner), p, d)?;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
-                return Err(err("KS_MISSING", self.at, &format!("Missing {}", p.name)));
+                return Err(err(
+                    "KS_MISSING",
+                    self.at,
+                    &format!("Missing {}", p.name.trim_start_matches('#')),
+                ));
             }
         }
         let key = self.layout(layout);
