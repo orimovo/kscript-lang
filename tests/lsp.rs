@@ -2660,7 +2660,7 @@ echo plain";
 
     const COMPONENT: &str = "export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Comp { members: int }\nexport fn block(name: string): Comp => {members: 0}\nexport fn field(self: Comp, name: string, type: FieldType): Comp => self\nexport fn member(self: Comp, name: string): Comp => self\n";
     const HTML: &str = "export sealed type Html with [string] {}\nexport fn escapeValue(value: any): string => \"{value}\"\nexport fn escapeUrl(value: any, attribute: string, next: string): string => \"{value}\"\nexport fn escapePath(value: any): string => \"{value}\"\nexport fn control(action: string): string => action\n";
-    const CARD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ntype Step with [int] { min: 1 }\nexport component Card {\n    count: int\n    computed caption(): string => \"n {count}\"\n    computed twice(): string => caption() + caption()\n    action add(by: Step) => {count: count + by}\n    fn reset() => {count: 0}\n    ```html\n    <p>{twice()}</p><button on={add}>+</button>\n    ```\n}\nfn one(c: Card): Card => Card.apply(c, Card.Action.add, {by: 1})\nfn two(c: Card): Card => Card.reset(c)\n";
+    const CARD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ntype Step with [int] { min: 1 }\nexport component Card {\n    count: int\n    computed caption(): string => \"n {count}\"\n    computed twice(): string => caption() + caption()\n    action add(by: Step) => {count: count + by}\n    fn reset() => {count: 0}\n    ```html\n    <p>{twice()}</p><button on={add}>+</button>\n    ```\n}\nfn one(c: Card): Card => Card.apply(c, Card.Action.add, {by: 1})\nfn two(c: Card): Card => Card.reset(c)\ncomponent Draft { n: int }\nview Note(n: int) {\n    ```html\n<i>{n}</i>\n    ```\n}\n";
 
     #[test]
     fn component_bodies_navigate_and_rename_only_what_is_not_data() {
@@ -2726,7 +2726,7 @@ echo plain";
         let members = p.ask("textDocument/completion", "Card.add", 0, 5);
         assert_eq!(
             labels(&members),
-            ["Action", "add", "apply", "view", "dispatch"]
+            ["Action", "add", "apply", "view", "dispatch", "Field"]
         );
         let actions = p.ask("textDocument/completion", "Action.add", 0, 7);
         assert_eq!(labels(&actions), ["add"]);

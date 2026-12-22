@@ -448,8 +448,9 @@ fn component_members<'a>(
         .iter()
         .filter_map(|s| match &s.kind {
             S::Fn(f) if shared(f.export) => Some((member(&f.name)?, true)),
-            S::Type(d) if d.base == "enum" && d.name.ends_with(".Action") && shared(d.export) => {
-                Some((member(&d.name)?, false))
+            S::Type(d) if d.base == "enum" && shared(d.export) => {
+                let name = member(&d.name)?;
+                matches!(name, "Action" | "Field").then_some((name, false))
             }
             _ => None,
         })

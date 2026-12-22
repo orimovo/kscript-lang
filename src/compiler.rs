@@ -3997,17 +3997,7 @@ impl Compiler<'_, '_> {
     }
     fn enum_member(&self, e: &Expr) -> Result<Option<usize>> {
         if let E::Property(receiver, _, _, _) = &e.kind
-            && let Some(local) = match &receiver.kind {
-                E::Name(local) => Some(local),
-                E::Property(block, ..) => match &block.kind {
-                    E::Property(alias, ..) => match &alias.kind {
-                        E::Name(local) => Some(local),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            }
+            && let E::Name(local) = &receiver.kind
             && self.scopes.iter().any(|scope| scope.contains_key(local))
         {
             return Ok(None);

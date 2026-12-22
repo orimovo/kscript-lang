@@ -2633,6 +2633,10 @@ fn plain_factory(stmt: &Stmt, targets: &BTreeSet<String>) -> Option<Stmt> {
 /// which parses as a call of the library's `block`.
 fn names_blocks(value: &syntax::Expr, imports: &BTreeMap<String, usize>) -> bool {
     use syntax::E;
+    // A view's header names types, never blocks.
+    if views_block(value) {
+        return false;
+    }
     match &value.kind {
         E::Scope(target, ..) => matches!(target.kind, E::Name(_)),
         E::Call(target, _) => matches!(&target.kind, E::Property(library, member, ..)
@@ -2747,6 +2751,10 @@ impl BlockRefs<'_> {
     /// list such as `queues: [Reading, Mail]` rewrites each of its items.
     fn function(&self, value: &mut syntax::Expr, typed: &dyn Fn(&str) -> bool, depth: usize) {
         use syntax::E;
+        // A view's header names types, never blocks.
+        if views_block(value) {
+            return;
+        }
         let E::Scope(target, args, _) = &mut value.kind else {
             return;
         };
@@ -2891,28 +2899,25 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         let mut refused = None;
         let mut unknown = None;
         let mut views: Vec<(usize, String)> = vec![];
+        let component = |alias: &str| {
+            let owner = *imports.get(alias)?;
+            (open[owner] && typed[owner]).then_some(hooks[owner].as_slice())
+        };
+        let shared = exported_components(&mut module.stmts, &mut module.part_starts, &component);
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
-            // `export component Card` is a factory like an exported model. A
-            // component has no value of its own, so only what it declares is
-            // exported.
-            let mut exported = false;
-            if let S::Fn(f) = &stmt.kind
-                && f.export
-                && let [
-                    Stmt {
-                        kind: S::Return(Some(value)),
-                        ..
-                    },
-                ] = f.body.as_slice()
+            // A block that keeps a value cannot also share its other methods.
+            if let Some((true, name, value)) = named_block(stmt)
                 && let E::Scope(target, args, _) = &value.kind
                 && let E::Name(alias) = &target.kind
-                && args.first().and_then(syntax::Arg::implicit_name) == Some(&f.name)
-                && imports
-                    .get(alias)
-                    .is_some_and(|&owner| open[owner] && typed[owner])
+                && args.first().and_then(syntax::Arg::implicit_name) == Some(name)
+                && component(alias).is_some()
             {
-                exported = true;
-                stmt.kind = S::Expr(value.clone());
+                unknown = unknown.or(Some((
+                    at,
+                    (stmt.start, stmt.end),
+                    "KS_MODULE_BODY",
+                    "This block cannot be exported. Export functions that take its state",
+                )));
             }
             // The block names a model, so it binds nothing of its own.
             // A block with a method the library names is a classic block and
@@ -3079,7 +3084,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 for mut declared in
                     lower_component(name, children, &methods, plan, stmt.start, stmt.end)
                 {
-                    share_component(&mut declared, name, exported, &methods);
+                    share_component(&mut declared, name, shared.contains(name), &methods);
                     lifted.push((at, declared));
                 }
                 for c in children.iter().filter(|c| c.computed) {
@@ -3206,6 +3211,32 @@ fn views_block(value: &syntax::Expr) -> bool {
     matches!(&value.kind, syntax::E::Scope(target, _, children)
         if matches!(&target.kind, syntax::E::Name(n) if n == "view")
             && children.iter().any(|c| c.name == "#html"))
+}
+
+/// The modules whose named blocks only declare names, as the loader finds them.
+#[cfg(feature = "lsp")]
+pub(crate) fn member_libraries(graph: &[Module]) -> Vec<bool> {
+    #[cfg(feature = "host")]
+    return graph.iter().map(|m| member_hook(&m.stmts)).collect();
+    #[cfg(not(feature = "host"))]
+    return vec![false; graph.len()];
+}
+
+/// Whether an imported module may hold this statement: a view, or a block of a
+/// library in `open`.
+#[cfg(feature = "lsp")]
+pub(crate) fn declares_block(kind: &S, imports: &BTreeMap<String, usize>, open: &[bool]) -> bool {
+    let (S::Expr(value) | S::Bind { value, .. }) = kind else {
+        return false;
+    };
+    views_block(value)
+        || matches!(&value.kind, syntax::E::Scope(target, args, _)
+            if matches!(&target.kind, syntax::E::Name(alias)
+                if imports.get(alias).is_some_and(|&owner| open[owner]))
+            && args
+                .first()
+                .and_then(syntax::Arg::implicit_name)
+                .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase())))
 }
 
 /// A view library exports `declare(source, refs, values)`. Its result type
@@ -3756,6 +3787,71 @@ fn component_locals(name: &str, children: &[syntax::Child], start: usize, end: u
         }
     });
     fields.chain(computed).collect()
+}
+
+/// `export component Card` is parsed as a factory, like an exported model. A
+/// component has no value to export, so it becomes the private block with its
+/// private factory, and its names are returned. A block that keeps methods its
+/// library names has a value and stays as written.
+#[cfg(feature = "host")]
+fn exported_components<'a>(
+    stmts: &mut Vec<Stmt>,
+    part_starts: &mut [(usize, PathBuf)],
+    component: &dyn Fn(&str) -> Option<&'a [String]>,
+) -> BTreeSet<String> {
+    let mut shared = BTreeSet::new();
+    let mut at = 0;
+    while at < stmts.len() {
+        at += 1;
+        let stmt = &mut stmts[at - 1];
+        let Some((true, name, value)) = named_block(stmt) else {
+            continue;
+        };
+        let E::Scope(target, args, children) = &value.kind else {
+            continue;
+        };
+        let E::Name(alias) = &target.kind else {
+            continue;
+        };
+        if args.first().and_then(syntax::Arg::implicit_name) != Some(name)
+            || !component(alias).is_some_and(|hooks| {
+                !children
+                    .iter()
+                    .any(|c| c.method.is_some() && named_method(hooks, &c.name))
+            })
+        {
+            continue;
+        }
+        let (name, value) = (name.clone(), value.clone());
+        let (start, end) = (stmt.start, stmt.end);
+        if let S::Fn(factory) = &mut stmt.kind {
+            factory.export = false;
+            factory.result = Some(MODEL_FACTORY.into());
+        }
+        let bind = S::Bind {
+            mode: "let".into(),
+            name: name.clone(),
+            ty: None,
+            value,
+        };
+        let factory = std::mem::replace(&mut stmt.kind, bind);
+        stmts.insert(
+            at,
+            Stmt {
+                kind: factory,
+                start,
+                end,
+            },
+        );
+        for (first, _) in part_starts.iter_mut() {
+            if *first >= at {
+                *first += 1;
+            }
+        }
+        shared.insert(name);
+        at += 1;
+    }
+    shared
 }
 
 /// What another file may use of a component: its actions, `apply`, `view`,

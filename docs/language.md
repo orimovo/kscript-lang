@@ -1776,7 +1776,7 @@ let html = cards.IssueCard.view(next)
 
 | Another file can use | It cannot use |
 |---|---|
-| The state type `cards.IssueCard` and its `Field` enum | A `fn` or `computed` of the component. A `fn` is `KS_PRIVATE` |
+| The state type `cards.IssueCard` and its `Field` enum | A `fn` or `computed` of the component (`KS_PRIVATE`) |
 | `Action`, `apply`, `view` and `dispatch` | `cards.IssueCard` as a value or a call. A component has no value |
 | An action called directly, with its `->can` guard | Anything of a component that is not exported |
 

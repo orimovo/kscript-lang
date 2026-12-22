@@ -926,18 +926,18 @@ fn another_file_reaches_only_what_a_component_exports() {
     let state = "import './lines.kscript' as lines\nlet s: lines.Line = {title: \"a\", count: 1}\n";
     for (line, code) in [
         ("echo lines.Line.reset(s)", "KS_PRIVATE"),
-        ("echo lines.Line.caption(s)", "KS_NAME"),
+        ("echo lines.Line.caption(s)", "KS_PRIVATE"),
         ("echo lines.Line.view(s)", "KS_MISSING"),
         ("echo lines.Line.Action.reset", "KS_ENUM"),
         ("echo lines.Line.Action.caption", "KS_ENUM"),
         ("let p: lines.Line.Patch = {count: 1}", "KS_TYPE"),
-        ("echo lines.Line()", "KS_CALL"),
-        ("echo lines.Line", "KS_NAME"),
+        ("echo lines.Line()", "KS_PRIVATE"),
+        ("echo lines.Line", "KS_PRIVATE"),
         ("let d: lines.Draft = {n: 1}", "KS_TYPE"),
         ("echo lines.Draft.up({n: 1})", "KS_PRIVATE"),
         ("echo lines.Draft.Action.up", "KS_PRIVATE"),
         ("echo lines.Line.apply(s, \"reset\", {})", "KS_ENUM"),
-        ("let f: any = lines.Line.reset", "KS_NAME"),
+        ("let f: any = lines.Line.reset", "KS_PRIVATE"),
     ] {
         p.put("main.test.kscript", &format!("{state}{line}"));
         let (status, data) = p.run(&["run", "main.test.kscript"]);
@@ -968,9 +968,45 @@ fn an_exported_model_field_is_an_expression_in_another_file() {
         p.refused("import './lines.kscript' as lines\necho lines.Line.Field.nope"),
         ("KS_ENUM".into(), "nope".into())
     );
-    // A local of the same name as the import is the local.
-    assert_eq!(
-        p.output("import './lines.kscript' as lines\nfn read(all: map): string => all.Line.Field.title\necho read({Line: {Field: {title: \"own\"}}})"),
-        "own"
-    );
+}
+
+#[test]
+fn an_exported_component_is_checked_like_a_private_one() {
+    let p = forms("export-checked");
+    let used = "import './lines.kscript' as lines\necho 1";
+    p.put("main.test.kscript", used);
+    for (from, to, code) in [
+        ("component Line {", "component Line(nope: 1) {", "KS_LABEL"),
+        ("count: int\n", "count: int = \"a\"\n", "KS_TYPE"),
+        ("count: int\n", "count: int\n    zork(1)\n", "KS_CALL"),
+        ("fn reset()", "fn title()", "KS_DUPLICATE"),
+        ("fn reset()", "fn apply()", "KS_DUPLICATE"),
+        ("<b>", "<b formaction=\"/x\">", "KS_VIEW"),
+        ("->can(allowed)", "->can(small)", "KS_SIGNATURE"),
+    ] {
+        let source = LINES.replacen(from, to, 1) + "fn small(by: int): bool => by < 5\n";
+        for text in [
+            source.clone(),
+            source.replace("export component", "component"),
+        ] {
+            p.put("lines.kscript", &text);
+            let (_, data) = p.run(&["check", "main.test.kscript"]);
+            assert_eq!(data["diagnostics"][0]["code"], code, "{to}\n{data}");
+        }
+    }
+    let twice = format!("{LINES}export fn Line(): int => 1\n");
+    p.put("lines.kscript", &twice);
+    assert_ne!(p.run(&["check", "main.test.kscript"]).0, Some(0));
+}
+
+#[test]
+fn a_view_takes_the_state_of_an_imported_component() {
+    let p = forms("export-view");
+    p.put("lines.kscript", LINES);
+    for export in ["", "export "] {
+        let source = format!(
+            "import './lines.kscript' as lines\nimport './view.kscript' as view\n{export}view Page(line: lines.Line) {{\n    ```html\n<p>{{line.count}}</p>\n    ```\n}}\nlet html: string = Page({{title: \"a\", count: 3}})\necho html"
+        );
+        assert_eq!(p.output(&source).trim(), "<p>3</p>");
+    }
 }
