@@ -248,6 +248,20 @@ Not reviewed: hidden record types, private fields across files, tagged enums in 
 
 Not covered: dev reload, exported calls and the test runner as executed checks, concurrent load on one slot, Linux and Windows.
 
+### STEP18-E · Add-on listings and sealed results, security review · Closed, one older gap
+
+22 December · Compiler maintainers. An independent reviewer executed probes against `src/compiler/add_ons.rs`, `src/editor.rs` and `src/lsp/workspace.rs`. No way past the slot refusal, no leaked default and no panic was found.
+
+| Finding | State |
+| --- | --- |
+| `describe` walked the result's types once per function and add-on: 25 s for 48 KB | Fixed, kept per type: 0.6 s in a debug build. No regression test |
+| A file without imports was never offered its own add-ons | Fixed: `completion_offers_only_the_add_ons_that_fit` |
+| The editor offered a package an add-on it lacks the grants for | Fixed: `a_package_is_offered_only_add_ons_it_has_the_grants_for` |
+| `describe FILE` gave offsets into a `parts` file without naming it | Fixed, `file` names it. No regression test |
+| An error in a `parts` file's add-on is shown on the index file | Open, older. The build still fails |
+
+Not covered: MCP, Linux and Windows outside CI, release-build timings.
+
 ### STEP19-3 · `by:` and many to many, security review · Open
 
 22 December · Compiler maintainers · PR #219 and kscript-libraries#109. An independent reviewer executed probes on the VM and standalone with SQLite. No SQL injection, exposure bypass or panic found.

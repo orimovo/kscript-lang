@@ -139,6 +139,15 @@ mod developer {
         assert_eq!(p.agents(&[], 0)["files"], json!([INDEX]));
         assert!(p.read(INDEX).contains("fn changed(): int"));
         assert_eq!(p.agents(&["--check"], 0)["upToDate"], true);
+        // Add-ons are listed without a default's value or a body.
+        p.write(
+            "start.kscript",
+            "modifier again<T>(times: int = 73) on fn(..): T => next()\nmodifier only on fn()\n",
+        );
+        p.agents(&[], 0);
+        let index = p.read(INDEX);
+        assert!(index.contains("modifier again<T>(times: int = …) on fn(..): T"));
+        assert!(!index.contains("73") && !index.contains("modifier only"));
         p.write(
             "example.kscript",
             block

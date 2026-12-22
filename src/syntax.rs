@@ -120,6 +120,21 @@ pub struct AddOn {
     pub body: Option<Vec<Stmt>>,
 }
 
+impl AddOn {
+    /// The functions it fits, as written after `on`.
+    pub fn target(&self) -> String {
+        let params = self
+            .params
+            .as_ref()
+            .map_or_else(|| "..".into(), |p| p.join(", "));
+        let result = self
+            .result
+            .as_ref()
+            .map_or(String::new(), |r| format!(": {r}"));
+        format!("fn({params}){result}")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Refinement {
     pub export: bool,
