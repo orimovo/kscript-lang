@@ -137,7 +137,7 @@ fn rates(): Rates->can(member)->retry(5)->cache(5m) { ... }
 | Arguments | An add-on declares a parameter list of `int`, `float`, `bool`, `string` or `duration`. Each argument at the `->` is a literal or a file constant, checked while compiling, otherwise `KS_ADDON_ARGUMENT` | Built (18c) |
 | `call.key` | A hash of the function's identity and every argument, so two callers with different arguments never share an entry | Built (18d) |
 | `slot` | A bounded in-process store, private to each (add-on, function) pair. A value is decoded as `T` when read, so a stale or wrong one is a miss, never trusted. Its only key is `call.key`, and a function that reads the request or runs a guard further in cannot be kept ([rules](../docs/language.md#keep-a-result)) | Built (18d) |
-| Listings | Editor and offline discovery list only the add-ons that fit | Not built |
+| Listings | Editor and offline discovery list only the add-ons that fit ([rules](../docs/language.md#add-ons)) | Built (18e) |
 
 Out of scope until decided: add-ons on methods and `->alias.name()`.
 

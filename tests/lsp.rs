@@ -2793,6 +2793,93 @@ echo plain";
     }
 
     #[test]
+    fn completion_lists_the_add_ons_that_fit() {
+        let library = "export modifier again<T> on fn(..): T => next()\nexport modifier loud on fn(..): string => next()\n";
+        let source = "import './lib.kscript' { again, loud }\nfn f(n: int): int->again() => n\nfn g(): string->loud() => \"g\"\n";
+        let Some(mut p) = Project::open("add-on-list", source, &[("lib.kscript", library)]) else {
+            return;
+        };
+        for (at, expected) in [("again()", &["again"][..]), ("loud()", &["again", "loud"])] {
+            let found = p.ask("textDocument/completion", at, 0, 0);
+            let labels: Vec<_> = found["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["label"].as_str().unwrap())
+                .collect();
+            assert_eq!(labels, expected, "{at}");
+        }
+        p.finish();
+    }
+
+    /// A package open in the editor keeps its own grants, not the entry's.
+    #[test]
+    fn a_package_is_offered_only_add_ons_it_has_the_grants_for() {
+        use std::fs;
+        for (host, expected) in [(json!(["clock"]), &[][..]), (json!(["read"]), &["keeps()"])] {
+            let (root, base) = block_workspace(&format!("add-on-grants-{}", expected.len()));
+            for name in ["keep", "pages"] {
+                fs::create_dir(root.join(name)).unwrap();
+            }
+            let keep = "export modifier keeps<T> on fn(..): T {\n    let x = hostRead(\"a\")\n    return next()\n}\n";
+            let pages = "import 'acme/keep' { keeps }\nexport fn page(): int => 1\n";
+            let package = |name: &str, dependencies: Value| {
+                json!({"schemaVersion":1,"kind":"library","name":name,"version":"1.0.0",
+                    "exports":{".":"index.kscript"},"dependencies":dependencies})
+                .to_string()
+            };
+            for (file, text) in [
+                ("keep/index.kscript", keep.to_owned()),
+                ("keep/kscript.json", package("acme/keep", json!({}))),
+                ("pages/index.kscript", pages.to_owned()),
+                (
+                    "pages/kscript.json",
+                    package("acme/pages", json!({"acme/keep":{"shared":true}})),
+                ),
+                (
+                    "main.kscript",
+                    "import 'acme/pages' as pages\necho pages.page()\n".to_owned(),
+                ),
+                (
+                    "kscript.json",
+                    json!({"schemaVersion":1,"dependencies":{
+                    "acme/keep":{"path":"keep","host":["read"]},
+                    "acme/pages":{"path":"pages","host":host}}})
+                    .to_string(),
+                ),
+            ] {
+                fs::write(root.join(file), text).unwrap();
+            }
+            for env in [&[][..], &["--env", "dev"]] {
+                let output = cli()
+                    .current_dir(&root)
+                    .args(["lock", "main.kscript"])
+                    .args(env)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+            }
+            let mut c = Client::launch_with(&mut cli(), Some(&root));
+            if c.initialize()["workspaceSymbolProvider"] == true {
+                let uri = format!("{base}/pages/index.kscript");
+                let edited = pages.replace("int =>", "int-> =>");
+                c.open(&uri, &edited);
+                let (line, col) = find(&edited, "int->", 0, 5);
+                let found = c.request("textDocument/completion", point(&uri, line, col));
+                let labels: Vec<_> = found["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|i| i["label"].as_str().unwrap())
+                    .collect();
+                assert_eq!(labels, expected);
+            }
+            c.finish();
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
     fn rename_reaches_the_body_of_an_add_on() {
         let source = "fn wait(n: int): int => n\nmodifier slow<T> on fn(..): T {\n    let pause = wait(1)\n    echo pause\n    return next()\n}\nfn a(): int->slow() => wait(2)\necho a()\n";
         let Some(mut p) = Project::open("add-on", source, &[]) else {

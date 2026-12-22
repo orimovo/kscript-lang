@@ -94,7 +94,6 @@ impl Module {
 
     /// The entry file's own statements, without contract parts, whose
     /// offsets point into other files.
-    #[cfg(any(feature = "lsp", feature = "testing"))]
     pub(crate) fn own_statements(&self) -> &[Stmt] {
         let end = self.part_starts.first().map_or(self.stmts.len(), |p| p.0);
         &self.stmts[..end.min(self.stmts.len())]
@@ -501,7 +500,6 @@ pub(crate) fn memory(source: &str) -> Result<Module> {
     memory_source(source, false)
 }
 
-#[cfg(any(feature = "mcp", feature = "lsp"))]
 pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
     if source.len() as u64 > MAX_BYTES {
         return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));

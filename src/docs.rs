@@ -111,7 +111,23 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
             constants.push(item);
         }
     }
+    let mut add_ons = Vec::new();
+    for stmt in &root.stmts {
+        if let S::AddOn(a) = &stmt.kind
+            && a.export
+            && a.body.is_some()
+        {
+            let mut item = compiler::describe_add_on(a);
+            if let Some((source, start)) =
+                declaration(root, |s| matches!(s, S::AddOn(b) if b.name == a.name))
+            {
+                comment(&mut item, source, start);
+            }
+            add_ons.push(item);
+        }
+    }
     info["functions"] = json!(functions);
+    info["addOns"] = json!(add_ons);
     info["types"] = json!(types);
     info["constants"] = json!(constants);
     Ok(info)
