@@ -5,7 +5,7 @@
 //! and the step budget are therefore those of the sequential order. An entry
 //! that can read through the host is never joined: a discarded attempt would
 //! read twice, and a child thread holds no grant.
-use super::{Body, Frame, Join, Op, Program};
+use super::{Body, Frame, Op, Program};
 use crate::packed::{Packed, Room, unpack};
 use crate::values::Val;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
@@ -188,8 +188,8 @@ impl Program {
     }
 }
 
-fn room(share: usize) -> Room {
-    Room::new(MAX_NODES / share, MAX_COPIED / share)
+fn share(of: usize) -> Room {
+    Room::new(MAX_NODES / of, MAX_COPIED / of)
 }
 
 struct Permits(usize);
@@ -247,7 +247,7 @@ pub(crate) fn join(
     if permits.0 == 0 {
         return None;
     }
-    let mut room = room(1);
+    let mut room = share(1);
     let mut snapshot = Vec::new();
     let read = join.entries.iter();
     let read = read.flat_map(|&(start, end)| crate::arm::inputs(program, &body.ops[start..end]));
@@ -320,7 +320,7 @@ pub(crate) fn join(
                     )?;
                     let used = at.remaining - child.left;
                     spent.fetch_add(used, Relaxed);
-                    Some((room(count).pack(&value, 0)?, used))
+                    Some((share(count).pack(&value, 0)?, used))
                 })
                 .flatten();
             let Some(value) = value else {
@@ -424,7 +424,7 @@ mod tests {
         for written in [Some("a"), Some(""), None] {
             let items = std::collections::BTreeMap::from([("a".to_owned(), Val::Int(1))]);
             let value = Val::Map(Shared::new(items).with_written(written.map(Into::into)));
-            let back = unpack(&room(1).pack(&value, 0).unwrap());
+            let back = unpack(&share(1).pack(&value, 0).unwrap());
             assert_eq!(back.json_view(), value.json_view(), "{written:?}");
         }
     }
