@@ -1486,6 +1486,16 @@ impl Val {
 
 // Method results use the same caps as literals, ranges and interpolation.
 // Stop expanding before consuming the rest of an oversized iterator.
+/// Build a map by insertion. `collect` first sorts a temporary list, and each
+/// item type and iterator adds its own copy of the sort: about 4 KB a site.
+pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K, V> {
+    let mut map = BTreeMap::new();
+    for (key, value) in items {
+        map.insert(key, value);
+    }
+    map
+}
+
 fn list(items: impl Iterator<Item = Val>) -> ValueResult {
     let out: Vec<_> = items.take(MAX_ITEMS + 1).collect();
     if out.len() > MAX_ITEMS {
@@ -1961,12 +1971,9 @@ fn pluck(xs: &[Val], selector: &Val) -> ValueResult {
                 names.push(key.as_str());
             }
             list(xs.iter().map(|row| {
-                Map(Shared::new(
-                    names
-                        .iter()
-                        .map(|&key| (key.to_string(), field(row, key)))
-                        .collect(),
-                ))
+                Map(Shared::new(ordered(
+                    names.iter().map(|&key| (key.to_string(), field(row, key))),
+                )))
             }))
         }
         _ => Err("KS_ARGUMENT".into()),
