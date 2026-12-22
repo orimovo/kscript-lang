@@ -1101,6 +1101,27 @@ impl Val {
         }
     }
 
+    /// Whether a check left this value as it was. Unlike `==` it also sees
+    /// which union member a map was marked as.
+    pub(crate) fn unchanged(&self, r: &Self) -> bool {
+        match (self, r) {
+            (Map(a), Map(b)) => {
+                a.same(b)
+                    || a.mark() == b.mark()
+                        && a.len() == b.len()
+                        && a.iter()
+                            .zip(b.iter())
+                            .all(|((j, x), (k, y))| j == k && x.unchanged(y))
+            }
+            (List(a), List(b)) => {
+                a.same(b)
+                    || a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.unchanged(y))
+            }
+            (Hidden(a), Hidden(b)) => a.unchanged(b) && self == r,
+            _ => self == r,
+        }
+    }
+
     fn equals(&self, r: &Self) -> bool {
         match (self, r) {
             (Native(_), _) | (_, Native(_)) => self.compare(r) == Some(Ordering::Equal),
@@ -1115,7 +1136,7 @@ impl Val {
             }
             // A constructed variant never equals a map that only looks like one.
             (Map(a), Map(b)) => {
-                a.mark() == b.mark()
+                a.proof() == b.proof()
                     && a.len() == b.len()
                     && a.iter()
                         .zip(b.iter())
@@ -1129,6 +1150,13 @@ impl Val {
         // A hidden value answers only `??` and a test for `null`.
         match op {
             "??" => {}
+            // A union arm asks for its member's mark. Source cannot write it.
+            "#is" => {
+                return Ok(Bool(matches!(
+                    (&self, &right),
+                    (Map(items), Int(tag)) if i64::from(items.mark()) == *tag
+                )));
+            }
             "==" | "!=" | "===" | "!==" => {
                 if self != Null && right != Null && (self.holds_hidden() || right.holds_hidden()) {
                     return Err(SECRET.into());

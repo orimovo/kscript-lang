@@ -197,6 +197,21 @@ Kept because re-checking a record must revalidate its hidden fields, and writing
 In a `kscript make app DIR --fullstack` project with both locks, `kscript lsp --workspace DIR` reports `KS_IMPORT` on opening `main.kscript` ("Import a block library directly") and `routes/web.kscript` ("Imports are disabled for isolated sources"). `bootstrap` route files are not indexed, so rename is refused there.
 Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP regression.
 
+### STEP15-U · Unions of structs, security review · Open
+
+22 December · Compiler maintainers · `feat/struct-unions`. An independent reviewer executed probes on the VM and standalone executable. No private or hidden value was readable, and no arm ran with a value that breaks its struct's types or rules.
+
+| Finding | State |
+| --- | --- |
+| A member with a function-typed field panicked the compiler | Fixed: `a_member_may_have_a_function_field` |
+| Long struct chains overflowed the stack, and many casts compiled slowly | Fixed, one cached walk: `a_union_costs_no_depth_and_long_type_chains_compile`. No timing test |
+| A value kept its old member mark after a check as another struct | Fixed: `a_value_checked_as_another_struct_is_no_longer_the_member` |
+| A union used two depth levels | Fixed, same test as the chain |
+| Callbacks, generic results and untyped functions are checked at run time, not by the compiler | Documented, fails closed |
+| `Box<Pet>` from `Box(item: Dog(..))` is `KS_TYPE` | Open, fails closed |
+
+Not reviewed: language server, formatter, released libraries, Windows and Linux.
+
 ### STEP19-2 · Model IDs and relations, security review · Open
 
 21 December · Compiler maintainers · PR #210. An independent reviewer executed probes against `src/compiler/exposure.rs` and `src/compiler/relations.rs`. An unexposed model's fields reached a response only when an exposed model composed it (now refused) or declared the same fields itself (documented).

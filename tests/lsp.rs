@@ -840,6 +840,12 @@ mod protocol {
                 40,
                 ", A.y => null",
             ),
+            (
+                "struct A { n: int }\nstruct B { m: int }\ntype U = A | B\nfn f(u: U): int => match u {\n    A => u.n\n}",
+                5,
+                0,
+                "    B => null\n",
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -2609,6 +2615,26 @@ echo plain";
         );
         // A second segment of the same name would not compile.
         assert_eq!(p.renamed(":user<", 0, 2, "𝑡eam"), None);
+        p.finish();
+    }
+
+    #[test]
+    fn a_union_and_its_arms_navigate_and_rename() {
+        let source = "struct Cat { name: string }\nstruct Dog { name: string }\ntype Pet = Cat | Dog\nfn say(p: Pet): string => match p {\n    Cat => p.name\n    Dog => \"dog\"\n}\n";
+        let Some(mut p) = Project::open("union", source, &[]) else {
+            return;
+        };
+        for nth in [1, 2] {
+            let found = p.ask("textDocument/definition", "Dog", nth, 1);
+            assert_eq!(found["range"], word(source, "Dog", 0, 3), "{found}");
+        }
+        for (old, new) in [("Dog", "Hound"), ("Pet", "Animal")] {
+            assert_eq!(
+                p.renamed(old, 0, 1, new),
+                Some(source.replace(old, new)),
+                "{old}"
+            );
+        }
         p.finish();
     }
 

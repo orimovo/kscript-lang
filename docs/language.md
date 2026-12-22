@@ -385,7 +385,60 @@ echo UsaMember(zip: "94016").country
 | Adds only | Declaring a parent's field again is `KS_DUPLICATE`. Fields only: no methods, `with`, type parameters or deeper nesting (`KS_SYNTAX`) |
 | Literal field | `country: "US"` is a `string` that is always `"US"`. The constructor fills it in; data and map literals must have it. Another value is `KS_REFINEMENT`. Plain text in a `struct` only, without `?`, `hidden`, `private`, `with` or `=` (`KS_SYNTAX`) |
 
-Not built: unions of structs and `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
+Not built: `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
+
+## Unions of structs
+
+`type AnyMember = UsaMember | GbMember` is a value that is one of several structs. `match` on the struct names says which, and the variable then has that struct's type.
+
+```kscript
+struct Member { id: int }
+struct UsaMember with [Member] { country: "US", zip: string }
+struct GbMember with [Member] { country: "GB", postcode: string }
+type AnyMember = UsaMember | GbMember
+
+fn area(m: AnyMember): string => match m {
+    UsaMember => m.zip
+    GbMember => m.postcode
+}
+fn read(text: string): string {
+    let m: AnyMember = text->parseJson()
+    return "{m.id} {area(m)}"
+}
+echo area(UsaMember(id: 1, zip: "94016"))
+echo read('{"country": "GB", "id": 2, "postcode": "N1"}')
+```
+
+| Rule | Behaviour |
+| --- | --- |
+| Members | 2 to 32 visible structs, separated by the vertical bar. No generics, enums, errors, contracts, block models or other unions (`KS_TYPE`), no `?` or `list<..>` (`KS_SYNTAX`), no repeats (`KS_DUPLICATE`) |
+| Before a `match` | Only fields every member has with the same type are readable, else `KS_FIELD`. A literal such as `country`, two inline rules, and a field `private` in any member are not the same type |
+| `m["zip"]` | `KS_TYPE`. Use a dot on a shared field, or match |
+| `match m` | Arms are struct names. Every member is named or the match ends with `any`, else [`KS_MATCH`](#a-match-covers-every-variant). A repeated arm is `KS_UNREACHABLE` |
+| Narrowing | The matched variable, inside a struct's arm. `match order.member` selects but narrows nothing: use a `let` first |
+| What enters | A member struct, a union of some of the members, or untyped data. Another struct is `KS_TYPE`, even with the same fields |
+| Untyped data | `parseJson`, request bodies, map literals and `any` need one field that is a different literal in every member. Without one, `KS_TYPE` where the data becomes the union. A callback (`list->map(f)`), a generic result and an untyped function are checked when they run instead, with the same `KS_TYPE` |
+| `==`, `toJson`, printing | As the struct itself. `toJson` is `KS_METHOD` when a member has its own `toJson`: match first |
+
+A union that is never read from data needs no literal field:
+
+```kscript
+struct Cat { name: string, lives: int }
+struct Dog { name: string }
+type Pet = Cat | Dog
+fn say(p: Pet): string => match p {
+    Cat => "{p.name} has {p.lives} lives"
+    any => "{p.name} is a dog"
+}
+let pets: list<Pet> = [Cat(name: "Tom", lives: 9), Dog(name: "Rex")]
+for pet in pets { echo say(pet) }
+```
+
+⚠️ A value forgets its struct once it is untyped: `list[0]`, a ternary, a `match` result, a map literal or an untyped list. Give it the union type first (`for pet in pets`, a typed `let`, parameter or result keeps it), or add a literal field.
+
+⚠️ A `match` arm naming a struct needs a union. On any other subject it is `KS_TYPE`; it used to compile and never run.
+
+Not built: narrowing with `if`, unions of models, and `toJson(OtherStruct, extra)`. Check: `cargo test --locked --all-features --test struct_unions`.
 
 ## JSON mappings
 
@@ -1547,7 +1600,7 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | `list<Self.Field>` | A verb such as `with` takes `[.posts, profile]`, written in place. An unknown field is `KS_ENUM`, a variable is `KS_ARGUMENT` |
 | Exposure | A relation to an unexposed model is [left out of a response](#exposed-models) |
 
-Not built: many to many, polymorphic targets (`Post.Id | Video.Id`, needs unions), choosing between two linking fields, and nested loading. Check: `cargo test --locked --all-features --test model_relations`.
+Not built: many to many, polymorphic targets (`Post.Id | Video.Id`; [unions](#unions-of-structs) join structs only), choosing between two linking fields, and nested loading. Check: `cargo test --locked --all-features --test model_relations`.
 
 ### Component actions
 
@@ -1836,6 +1889,6 @@ fn status(request: http.Request): http.StatusCode {
 
 In the compiler preview, `export const badRequest: StatusCode = 400` exposes `http.badRequest` as a value. A declaration can use a boolean, integer (including a negative integer), floating point or string literal, or a visible enum member. An explicit type can refine the underlying value. Native constants such as `export const queue: slug = "reading-plan"` are checked even when unused. The same typed value is available to field access and default arguments. Calls, interpolation, containers and module initializers are rejected. The compiler checks the declaration even if unused and inlines referenced values. A local `const` retains its ordinary scope and expression rules. A function can see module declarations such as `export const` and a top-level `const` with a scalar literal value. It cannot capture any other binding from the top-level script body.
 
-A declared field must be present even when its value may be null, unless it is declared optional: `interface Reply { status: int, location?: string }`. A literal or input may omit an optional field, or give `null`. The checked value stays without the field, and `r.location` has type `string?` and reads `null` when absent (`r.location ?? "/"`). A given optional field keeps its declared type, which a failed check reports as `expected`. The interface description lists optional fields under `optional`. Only interface fields can be optional. A checked value holds [only its declared fields](#declared-fields-only). Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. Arrays and unions of user-defined types remain unsupported.
+A declared field must be present even when its value may be null, unless it is declared optional: `interface Reply { status: int, location?: string }`. A literal or input may omit an optional field, or give `null`. The checked value stays without the field, and `r.location` has type `string?` and reads `null` when absent (`r.location ?? "/"`). A given optional field keeps its declared type, which a failed check reports as `expected`. The interface description lists optional fields under `optional`. Only interface fields can be optional. A checked value holds [only its declared fields](#declared-fields-only). Known literals are checked at compile time. Dynamic maps are checked at typed boundaries on the VM and in standalone applications. Nested checks stop at depth 48. User-defined types can be nullable. A named [union](#unions-of-structs) joins structs. An inline union of user-defined types remains unsupported.
 
 An exported function can declare a required first parameter such as `self: Setup` for arrow calls. A named receiver matches its defining declaration across aliases. A different package declaring its own `Setup` does not receive those methods. Built-in method conflicts still need an explicit qualified function call. Project completion follows the same visibility and graph lock rules. The [contract tests](../tests/contracts.rs) and [method tests](../tests/extensions.rs) exercise both backends.

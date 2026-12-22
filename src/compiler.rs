@@ -2,7 +2,7 @@
 use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
-    syntax::{Arg, E, Expr, Function, Refinement, S, Stmt},
+    syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
     values::{FIELDS, TYPES, Val},
     vm::{Body, Fault, Op, Program},
 };
@@ -33,6 +33,7 @@ mod parallel;
 mod queries;
 mod relations;
 mod scoped;
+mod unions;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
 pub(crate) use relations::PLAIN;
@@ -378,6 +379,10 @@ struct Context<'a> {
     instance_sites: HashMap<usize, Span>,
     /// Instances whose rules wait for the signature rules' IDs.
     pending: Vec<usize>,
+    /// Whether any type is a union, so other programs skip looking for one.
+    unions: bool,
+    /// The union each type holds, by rule and what was asked.
+    held: std::cell::RefCell<HashMap<(usize, bool, bool), Option<usize>>>,
     constructing: bool,
     /// Warnings found while compiling, such as a skipped model field.
     notes: Vec<Value>,
@@ -521,6 +526,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     let base = match decl.base.as_str() {
         "json" => "map",
         "enum" if tagged => "tagged",
+        UNION => UNION,
         "enum" if !decl.members.is_empty() => "string",
         "interface" if !decl.members.is_empty() || !decl.with.is_empty() => "map",
         other => REFINEMENT_BASES
@@ -597,7 +603,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         } else if decl.base == "enum" {
             rule.variants.push(key.clone());
         } else {
-            let at = decl.spans.get(i).copied().unwrap_or(at);
+            let at = match decl.spans.get(i) {
+                Some(&at) => at,
+                None if base == UNION => unions::written_at(&cx.modules[owner], at, i),
+                None => at,
+            };
             cx.check_derived(owner, decl, key, kind, at)?;
             let mut field =
                 cx.inline_rule(owner, &decl.name, key, cx.checked_type(owner, kind, at)?);
@@ -701,6 +711,8 @@ impl<'a> Context<'a> {
             instance_count: HashMap::new(),
             instance_sites: HashMap::new(),
             pending: vec![],
+            unions: false,
+            held: Default::default(),
             constructing: true,
             notes: vec![],
             deferred: vec![],
@@ -786,6 +798,8 @@ impl<'a> Context<'a> {
             cx.declarations.push(&SIGNATURE);
             cx.program.rules.push(rule);
         }
+        // A member's field may name a signature.
+        cx.finish_unions(first)?;
         for (owner, module) in modules.iter().enumerate().skip(first) {
             for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Constant { name, ty, value } = &stmt.kind else {
@@ -2047,6 +2061,15 @@ fn compile_with_root(
                         );
                     }
                 }
+                UNION => {
+                    descriptor["kind"] = json!(UNION);
+                    descriptor["members"] =
+                        json!(decl.members.iter().map(|(_, ty)| ty).collect::<Vec<_>>());
+                    // The field that says which member untyped data is.
+                    if let Some(literal) = rule.text.first() {
+                        descriptor["literal"] = json!(literal);
+                    }
+                }
                 "interface" => {
                     descriptor["kind"] = json!(if decl.error { "error" } else { "interface" });
                     // A `private` field is not part of what others see.
@@ -2763,6 +2786,9 @@ impl Compiler<'_, '_> {
             if !matches!(base, "any" | "null" | "list") && !listed && !base.contains('|') {
                 return Err(err("KS_TYPE", where_, "Incompatible list type"));
             }
+            if value.is_some() {
+                self.cx.check_decode(actual, expected, where_)?;
+            }
             let element = format!("#{item}");
             let rules = &mut self.cx.program.rules;
             let id = match rules
@@ -2804,6 +2830,9 @@ impl Compiler<'_, '_> {
             if self.cx.sealed(id) {
                 return self.seal(actual, expected, id, choice, where_);
             }
+            if self.cx.program.rules[id].base == UNION {
+                return self.cast_union(actual, expected, id, value, choice);
+            }
             self.same_model_id(id, rule_id(actual), where_)?;
             let nullable = expected.ends_with('?');
             let rule = &self.cx.program.rules[id];
@@ -2841,6 +2870,9 @@ impl Compiler<'_, '_> {
                 || (text_native(base) && rule.base == "string");
             if !compatible {
                 return Err(err("KS_TYPE", where_, "Incompatible refinement base"));
+            }
+            if value.is_some() {
+                self.cx.check_decode(actual, expected, where_)?;
             }
             let pc = self.emit(Op::Refine(id, nullable, choice));
             self.spans[pc] = where_;
@@ -3441,6 +3473,9 @@ impl Compiler<'_, '_> {
             self.at = saved;
             return Ok(format!("#{id}"));
         }
+        if let Some(kind) = self.union_items(e, expected)? {
+            return Ok(kind);
+        }
         // Once in a list, an ID no longer says which model it is of.
         if let E::List(items) = &e.kind
             && items.len() <= 10000
@@ -3658,6 +3693,7 @@ impl Compiler<'_, '_> {
             ));
         }
         self.expr(&arg.value)?;
+        self.cx.decodable(&format!("#{id}"), span(call))?;
         let key = self.key(&format!("%#{id}"));
         let pc = self.emit(Op::Boundary(key));
         self.spans[pc] = span(call);
@@ -3698,6 +3734,7 @@ impl Compiler<'_, '_> {
             if !matches!(&*self.cx.underlying(&kind), "string" | "any") {
                 return Err(err("KS_TYPE", span(receiver), "parseJson reads a string"));
             }
+            self.cx.decodable(&target, span(call))?;
             let k = self.key(name);
             self.emit(Op::Method(k, 0));
         } else {
@@ -3855,7 +3892,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_UNREACHABLE", *at, "Arm repeats an earlier one"));
             }
         }
-        let names: Vec<&String> = if rule.base == "tagged" {
+        let names: Vec<&String> = if matches!(rule.base, "tagged" | UNION) {
             rule.fields.keys().collect()
         } else {
             rule.variants.iter().collect()
@@ -3898,6 +3935,9 @@ impl Compiler<'_, '_> {
                 let mut arms: Vec<String> = missing
                     .iter()
                     .map(|name| {
+                        if rule.base == UNION {
+                            return self.spelled_member(&rule.fields[*name]);
+                        }
                         let fields: Vec<String> = self
                             .cx
                             .variant_record(enum_id, name, span(e))
@@ -3925,7 +3965,8 @@ impl Compiler<'_, '_> {
                     (e.end.saturating_sub(1), e.end),
                     "Name every variant or add an `any` arm",
                 );
-                error["missing"] = json!(missing);
+                let shown = missing.iter().map(|name| name.trim_start_matches('#'));
+                error["missing"] = json!(shown.collect::<Vec<_>>());
                 error["arms"] = json!(arms);
                 Err(error)
             }
@@ -4009,6 +4050,7 @@ impl Compiler<'_, '_> {
             && rule_id(kind).is_some_and(|id| {
                 let rule = &self.cx.program.rules[id];
                 rule.base == "map" && rule.fields.contains_key("length")
+                    || rule.base == UNION && self.cx.shared_field(id, "length").is_some()
             })
     }
 
@@ -4117,6 +4159,11 @@ impl Compiler<'_, '_> {
                 }
                 let slot = self.slot()?;
                 self.emit(Op::Store(slot));
+                if let Some(id) =
+                    rule_id(&subject).filter(|&id| self.cx.program.rules[id].base == UNION)
+                {
+                    return self.union_match(id, &subject, slot, e);
+                }
                 let equal = self.key("==");
                 if let Some(enum_id) =
                     rule_id(&subject).filter(|&id| self.cx.program.rules[id].base == "tagged")
@@ -4221,6 +4268,7 @@ impl Compiler<'_, '_> {
                         if fallback.is_none() {
                             return Err(self.missing_wildcard(e));
                         }
+                        self.refuse_struct_arms(cases)?;
                         self.literal_duplicates(cases)?;
                     }
                 }
@@ -4427,6 +4475,13 @@ impl Compiler<'_, '_> {
             }
             E::Index(v, key) => {
                 let t = self.operand(v, true)?;
+                if rule_id(&t).is_some_and(|id| self.cx.program.rules[id].base == UNION) {
+                    return Err(err(
+                        "KS_TYPE",
+                        span(v),
+                        "Read a shared field with a dot, or match the union first",
+                    ));
+                }
                 if let E::Str(name) = &key.kind {
                     self.private_key(&t, name, false, span(key))?;
                 }
@@ -4487,6 +4542,21 @@ impl Compiler<'_, '_> {
                         self.at,
                         "Use ?. when reading a nullable value",
                     ));
+                }
+                if let Some(id) = rule_id(&t)
+                    && self.cx.program.rules[id].base == UNION
+                {
+                    let mut kind = self.cx.shared_field(id, name).ok_or_else(|| {
+                        err(
+                            "KS_FIELD",
+                            (*at, at + name.len()),
+                            "Not every struct in this union has this field with one type. Match the union to read it",
+                        )
+                    })?;
+                    if *optional && t.ends_with('?') && !kind.ends_with('?') {
+                        kind.push('?');
+                    }
+                    return Ok(kind);
                 }
                 if let Some(id) = rule_id(&t)
                     && self.cx.program.rules[id].base == "map"
@@ -4570,6 +4640,14 @@ impl Compiler<'_, '_> {
                 let mut base = self.cx.underlying(&t);
                 // A tagged value is a map to write out and nothing else.
                 if base == "tagged" && matches!(name.as_str(), "toJson") {
+                    base = "map".into();
+                }
+                // So is a union, unless a member writes itself differently.
+                if let Some(id) = rule_id(&t)
+                    && name == "toJson"
+                    && self.cx.program.rules[id].base == UNION
+                {
+                    self.cx.plain_json(id, self.at)?;
                     base = "map".into();
                 }
                 let mut foreign = None;

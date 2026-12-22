@@ -379,6 +379,31 @@ fn declaration<'a>(
     })
 }
 
+// Whether the tokens end where a union names its next struct.
+fn union_members(tokens: &[&str]) -> bool {
+    matches!(tokens.last(), Some(&("=" | "|")))
+        && tokens
+            .iter()
+            .rposition(|t| *t == "=")
+            .is_some_and(|at| at >= 2 && tokens[at - 2] == "type")
+}
+
+// The last word of each struct arm before the caret, in the innermost match.
+fn arm_names<'a>(tokens: &[&'a str]) -> Vec<&'a str> {
+    let mut depth = 0i32;
+    let mut names = vec![];
+    for (at, token) in tokens.iter().enumerate().rev() {
+        match *token {
+            "}" | ")" | "]" => depth += 1,
+            "{" | "(" | "[" if depth == 0 => break,
+            "{" | "(" | "[" => depth -= 1,
+            "=>" if depth == 0 && at > 0 => names.push(tokens[at - 1]),
+            _ => {}
+        }
+    }
+    names
+}
+
 // A colon can introduce a type, map value, alternative or named argument.
 // Only classify annotations from the enclosing parsed declaration.
 fn completion_site<'a>(
@@ -980,6 +1005,115 @@ fn listing(
             .cloned()
             .collect(),
     )
+}
+
+// The struct `receiver` is known to be, when the tokens end inside a `match`
+// arm that names one: `match m { UsaMember => m`.
+fn narrowed_arm(tokens: &[&str], receiver: &str) -> Option<String> {
+    let mut end = tokens.len();
+    loop {
+        let mut depth = 0usize;
+        let open = tokens[..end].iter().rposition(|t| match *t {
+            "}" => {
+                depth += 1;
+                false
+            }
+            "{" if depth > 0 => {
+                depth -= 1;
+                false
+            }
+            "{" => true,
+            _ => false,
+        })?;
+        if matches!(&tokens[..open], [.., "match", subject] if *subject == receiver) {
+            let mut depth = 0i32;
+            let mut arm = None;
+            for (at, token) in tokens[open + 1..end].iter().enumerate() {
+                match *token {
+                    "{" | "(" | "[" => depth += 1,
+                    "}" | ")" | "]" => depth -= 1,
+                    "=>" if depth == 0 => arm = Some(open + 1 + at),
+                    _ => {}
+                }
+            }
+            return arm.and_then(|at| arm_struct(&tokens[open + 1..at]));
+        }
+        end = open;
+    }
+}
+
+// The dotted name the tokens end with, such as `lib.UsaMember`.
+fn arm_struct(tokens: &[&str]) -> Option<String> {
+    let mut name = (*tokens.last()?).to_owned();
+    let mut rest = &tokens[..tokens.len() - 1];
+    while let [before @ .., part, "."] = rest {
+        name = format!("{part}.{name}");
+        rest = before;
+    }
+    name.starts_with(char::is_alphabetic).then_some(name)
+}
+
+// The fields every struct of a union has with one type, as the compiler reads
+// them. An inline rule or a literal makes a field's type its own struct's.
+fn shared_fields<'a>(
+    decls: &'a [Stmt],
+    graph: Option<&'a [Module]>,
+    union: &Refinement,
+) -> Vec<&'a str> {
+    type Field<'a> = (&'a str, &'a str, Option<&'a Refinement>);
+    let home = |d: &Refinement| {
+        let own = |s: &Stmt| matches!(&s.kind, S::Type(t) if std::ptr::eq(t, d));
+        graph.and_then(|g| g.iter().position(|m| m.stmts.iter().any(own)))
+    };
+    let owner = home(union).unwrap_or(0);
+    let mut shared: Option<Vec<Field<'a>>> = None;
+    for (_, ty) in &union.members {
+        let Some(member) = declaration(decls, graph, owner, ty) else {
+            return vec![];
+        };
+        let mut parts = vec![member];
+        let mut fields: Vec<Field<'a>> = vec![];
+        let mut next = 0;
+        while let Some(&part) = parts.get(next).filter(|_| next < 32) {
+            next += 1;
+            let owner = home(part).unwrap_or(0);
+            for (name, ty) in &part.members {
+                if name.starts_with('#') || part.access(name) == Some(true) {
+                    continue;
+                }
+                let rule = format!("{}#{name}", part.name);
+                let own = declaration(decls, graph, owner, &rule).map(|_| part);
+                fields.push((name, ty, own));
+            }
+            for name in &part.with {
+                if let Some(part) = declaration(decls, graph, owner, name)
+                    && !parts.iter().any(|d| std::ptr::eq(*d, part))
+                {
+                    parts.push(part);
+                }
+            }
+        }
+        let same = |a: &Field<'_>, b: &Field<'_>| {
+            a.0 == b.0
+                && a.1 == b.1
+                && match (a.2, b.2) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => std::ptr::eq(a, b),
+                    _ => false,
+                }
+        };
+        shared = Some(match shared {
+            None => fields,
+            Some(found) => found
+                .into_iter()
+                .filter(|a| fields.iter().any(|b| same(a, b)))
+                .collect(),
+        });
+    }
+    let mut names: Vec<_> = shared.unwrap_or_default().iter().map(|f| f.0).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 // The subject name and the members already named, when the tokens end inside
@@ -1792,6 +1926,37 @@ pub(crate) fn complete_with(
         }
         return Ok(json!({"items":items,"start":start,"end":end}));
     }
+    // `type Pet = Cat | `: offer the file's structs and those it imports.
+    if union_members(&tokens) {
+        let graph = project(&decls);
+        let plain = |d: &Refinement| d.base == "interface" && !d.error && d.contract.is_empty();
+        for stmt in &decls {
+            if let S::Type(d) = &stmt.kind
+                && plain(d)
+                && !d.name.contains('#')
+                && !tokens
+                    .iter()
+                    .rev()
+                    .take_while(|t| **t != "=")
+                    .any(|t| **t == d.name)
+            {
+                offer(&d.name, "");
+            }
+        }
+        if let Some(g) = &graph {
+            for (alias, &owner) in &g[0].imports {
+                if !syntax::is_hidden_alias(alias)
+                    && g[owner]
+                        .stmts
+                        .iter()
+                        .any(|s| matches!(&s.kind, S::Type(d) if d.export && plain(d)))
+                {
+                    offer(alias, ".");
+                }
+            }
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
+    }
     // At the start of a `match` arm, offer an arm for each enum member the
     // match does not yet name.
     if let Some((subject, qualifier, named)) = match_arms(&tokens)
@@ -1802,6 +1967,25 @@ pub(crate) fn complete_with(
         && let Some(tree) = recover(&s[..start], &tokens, "_ => null")
     {
         let graph = project(&tree);
+        if let Some(Site::Kind(_, Some(rule))) =
+            completion_site(&tree, start, Some((subject, "->")), graph.as_deref())
+            && rule.base == syntax::UNION
+        {
+            let named = arm_names(&tokens);
+            // A library's struct is written with the alias the first arm uses.
+            let prefix = qualifier.map_or(String::new(), |alias| alias + ".");
+            for (_, ty) in &rule.members {
+                let last = ty.rsplit('.').next().unwrap_or(ty);
+                if named.contains(&last) {
+                    continue;
+                }
+                match ty.contains('.') {
+                    true => offer(ty, ""),
+                    false => offer(&format!("{prefix}{ty}"), ""),
+                }
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
         if let Some(Site::Kind(_, Some(rule))) =
             completion_site(&tree, start, Some((subject, "->")), graph.as_deref())
             && rule.base == "enum"
@@ -1920,6 +2104,28 @@ pub(crate) fn complete_with(
             [.., ")", "->", _, "."] => Some(Site::Annotation),
             [.., "." | "?." | "->", _, _] => return Ok(empty),
             _ => completion_site(&tree, start, Some((receiver, op)), graph.as_deref()),
+        };
+        // Inside an arm, a matched union reads as the struct the arm names.
+        let target = match target {
+            Some(Site::Kind(kind, Some(rule))) if rule.base == syntax::UNION => {
+                let arm = narrowed_arm(&tokens[..tokens.len() - 2], receiver)
+                    .and_then(|name| declaration(&tree, graph.as_deref(), 0, &name));
+                match arm {
+                    Some(arm) if *op == "->" => Some(Site::Kind("map", Some(arm))),
+                    Some(arm) => Some(Site::Fields(arm)),
+                    None if *op == "->" => {
+                        offer("toJson", parens);
+                        Some(Site::Kind(kind, Some(rule)))
+                    }
+                    None => {
+                        for name in shared_fields(&tree, graph.as_deref(), rule) {
+                            offer(name, "");
+                        }
+                        return Ok(json!({"items":items,"start":start,"end":end}));
+                    }
+                }
+            }
+            target => target,
         };
         match target {
             // A behaviour contract exposes only its own methods.

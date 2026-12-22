@@ -6,6 +6,14 @@ use std::{cell::Cell, ops::Deref, rc::Rc};
 /// The mark of a constructed tagged variant. A struct's mark is its type's
 /// rule ID plus two, so it is never zero or this.
 pub const TAGGED: u32 = 1;
+/// Set in the mark of a struct held as a union member. It says which member,
+/// and proves nothing: it is not part of the value's equality.
+pub const MEMBER: u32 = 1 << 31;
+
+/// The mark, unless it only names a union member.
+fn proof(mark: u32) -> u32 {
+    if mark & MEMBER == 0 { mark } else { 0 }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shared<T, M = ()> {
@@ -26,7 +34,7 @@ struct Object<T> {
 
 impl<T: PartialEq> PartialEq for Object<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.value == other.value && self.mark.get() == other.mark.get()
+        self.value == other.value && proof(self.mark.get()) == proof(other.mark.get())
     }
 }
 
@@ -91,6 +99,16 @@ impl<T: Clone, M> Shared<T, M> {
 
     pub fn mark(&self) -> u32 {
         self.value.mark.get()
+    }
+
+    /// The mark of a constructed variant or a struct with private fields.
+    pub fn proof(&self) -> u32 {
+        proof(self.mark())
+    }
+
+    /// Both handles hold the same object.
+    pub fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.value, &other.value)
     }
 
     pub fn size(&self) -> &Cell<usize> {

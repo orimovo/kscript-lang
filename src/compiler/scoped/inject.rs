@@ -86,7 +86,7 @@ impl Compiler<'_, '_> {
                     .result
                     .as_deref()
                     .is_some_and(|r| self.cx.resolve(c.owner, r) == base)
-            || rule.base == "map"
+            || matches!(rule.base, "map" | UNION)
                 && !rule.fields.is_empty()
                 && self.record_model(id).is_none()
                 && self.exported(c.owner, "input")
@@ -110,7 +110,7 @@ impl Compiler<'_, '_> {
         !request
             && !self.provided(base)
             && self.cx.type_ids[c.owner].get("Context") != Some(&id)
-            && rule.base == "map"
+            && matches!(rule.base, "map" | UNION)
             && !rule.fields.is_empty()
             && self.record_model(id).is_none()
             && self.exported(c.owner, "input")
@@ -209,7 +209,7 @@ impl Compiler<'_, '_> {
             return Ok(true);
         }
         let rule = &self.cx.program.rules[id];
-        if rule.base == "map"
+        if matches!(rule.base, "map" | UNION)
             && !rule.fields.is_empty()
             && self.record_model(id).is_none()
             && self.exported(c.owner, "input")
@@ -396,6 +396,7 @@ impl Compiler<'_, '_> {
         self.emit(Op::Unguard);
         self.reject_tail(c, s, first, reject, "body")?;
         self.patch(have);
+        self.cx.decodable(base, at)?;
         // `~` converts decoded request text to the declared field types.
         let key = self.key(&format!("~{base}"));
         let boundary = self.emit(Op::Boundary(key));

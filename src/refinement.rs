@@ -1,7 +1,7 @@
 // A rule is data only. The same code checks constants and dynamic inputs in
 // both backends. Values keep the representation of their base type.
 use crate::{
-    gc::{Shared, TAGGED},
+    gc::{MEMBER, Shared, TAGGED},
     values::Val,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -287,7 +287,79 @@ impl Rule {
         broken
     }
 
+    /// The only text this rule accepts, if it is a literal field's.
+    pub(crate) fn literal(&self) -> Option<&str> {
+        let plain = self.base == "string"
+            && self.one_of
+            && !self.hidden
+            && self.min.or(self.max).is_none()
+            && self.fold == 0
+            && self.pattern.is_none();
+        match self.text.as_slice() {
+            [text] if plain => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The mark a value of the member `kind` carries inside a union.
+    pub(crate) fn member_mark(kind: &str, rules: &[Rule]) -> Option<u32> {
+        let id = rule_id(kind)?;
+        Some(match rules.get(id)?.mark() {
+            (0, _) => (id as u32 + 2) | MEMBER,
+            (mark, _) => mark,
+        })
+    }
+
+    /// Which member of this union a map is: the one it was checked as, else
+    /// the one whose literal field it holds. `text` names that field, and a
+    /// union without one never takes a map of unknown origin.
+    pub(crate) fn member(
+        &self,
+        items: &BTreeMap<String, Val>,
+        mark: u32,
+        rules: &[Rule],
+    ) -> Result<&str, &'static str> {
+        let mut kinds = self.fields.values();
+        if let (Some(only), 1) = (kinds.next(), self.fields.len()) {
+            return Ok(only);
+        }
+        // No member's mark is zero.
+        let known = |kind: &&String| Self::member_mark(kind, rules) == Some(mark);
+        if let Some(kind) = self.fields.values().find(known) {
+            return Ok(kind);
+        }
+        let key = self.text.first().ok_or("KS_TYPE")?;
+        let Val::Str(value) = items.get(key).ok_or("KS_FIELD")? else {
+            return Err("KS_TYPE");
+        };
+        let holds = |kind: &&String| {
+            rule_id(kind)
+                .and_then(|id| rules.get(id)?.fields.get(key))
+                .and_then(|field| rules.get(rule_id(field)?)?.literal())
+                == Some(&**value)
+        };
+        self.fields
+            .values()
+            .find(holds)
+            .map(String::as_str)
+            .ok_or("KS_REFINEMENT")
+    }
+
     fn shape(&self, input: Val, rules: &[Rule], depth: usize, decode: bool) -> Result<Val, String> {
+        // A union is checked as exactly one of its structs, then marked as it.
+        if self.base == "union" {
+            let Val::Map(items) = &input else {
+                return Err("KS_TYPE".into());
+            };
+            let kind = self.member(items, items.mark(), rules)?;
+            let mark = Self::member_mark(kind, rules).ok_or("KS_TYPE")?;
+            // The union is no level of its own in the data.
+            let depth = depth.saturating_sub(1);
+            return match Self::kind(kind, input, rules, depth, decode)? {
+                Val::Map(items) => Ok(Val::Map(items.with_mark(mark))),
+                _ => Err("KS_TYPE".into()),
+            };
+        }
         // A list of a declared type is a rule of its own: its one field names
         // the element type.
         if self.base == "list" {
@@ -365,7 +437,7 @@ impl Rule {
                 }
                 // Preserve aliases to the original map. Only allocate a new
                 // map when conversion changes a field's representation.
-                if checked != *raw {
+                if !checked.unchanged(raw) {
                     copy.get_or_insert_with(|| (**items).clone())
                         .insert(key.clone(), checked);
                 }
@@ -389,7 +461,7 @@ impl Rule {
             }
             // A value with no private field to vouch for is this type too,
             // unless another type already vouched for it.
-            let stamp = mark != 0 && (trusted || !supplied && items.mark() == 0);
+            let stamp = mark != 0 && (trusted || !supplied && items.proof() == 0);
             if let Some(fields) = copy {
                 let mut checked = Shared::new(fields);
                 checked.metadata = items.metadata.clone();
@@ -402,6 +474,10 @@ impl Rule {
             }
             if stamp {
                 return Ok(Val::Map(items.clone().with_mark(mark)));
+            }
+            // Checked as this struct, it is no longer the union member it was.
+            if items.mark() != items.proof() {
+                return Ok(Val::Map(items.clone().with_mark(0)));
             }
             return Ok(value);
         }
@@ -575,8 +651,35 @@ fn fault(
         elements(items, item, found);
         return;
     }
+    // A union fails as the member the value is, or at the field naming it.
+    if rule.base == "union"
+        && depth < 48
+        && let Val::Map(items) = &input
+    {
+        match rule.member(items, items.mark(), rules) {
+            Ok(kind) => return fault(input.clone(), kind, rules, depth, path, found, decode),
+            Err(code) => {
+                let path = match (rule.text.first(), path) {
+                    (None, _) => path.to_owned(),
+                    (Some(key), "") => key.clone(),
+                    (Some(key), _) => format!("{path}.{key}"),
+                };
+                let expected = match rule.text.is_empty() {
+                    true => rule.name.clone(),
+                    false => "string".to_owned(),
+                };
+                found.push(Failure {
+                    path,
+                    expected,
+                    code: code.into(),
+                    fields: vec![],
+                });
+            }
+        }
+        return;
+    }
     // A tagged enum's fields are its variants, so it fails as a whole.
-    if rule.fields.is_empty() || rule.base == "tagged" || depth >= 48 {
+    if rule.fields.is_empty() || matches!(rule.base, "tagged" | "union") || depth >= 48 {
         if let Err(code) = rule.validate(input, rules, depth, decode) {
             report(found, name(ty, rules), code);
         }

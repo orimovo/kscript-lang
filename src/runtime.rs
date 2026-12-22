@@ -322,7 +322,15 @@ pub fn boundary(
         (_, Some(t)) => (t, false, true),
         _ => (ty, false, false),
     };
-    let value = match (&value, crate::refinement::rule_id(ty)) {
+    // A union body is converted as the struct its literal field names.
+    let shape = match (&value, crate::refinement::rule_id(ty)) {
+        (Val::Map(fields), Some(id)) if text && rules[id].base == "union" => rules[id]
+            .member(fields, 0, rules)
+            .ok()
+            .and_then(crate::refinement::rule_id),
+        (_, id) => id,
+    };
+    let value = match (&value, shape) {
         (Val::Map(fields), Some(id)) if text => {
             // Undeclared fields are dropped, so a spread never carries `role=admin`.
             let converted = |(k, v): (&String, &Val)| {

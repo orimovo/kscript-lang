@@ -571,7 +571,11 @@ impl<'a> Analysis<'a> {
     }
 
     fn annotations(&mut self, start: usize, end: usize) {
-        let mut annotation = false;
+        self.type_names(start, end, false);
+    }
+
+    /// `annotation` says that the first word is a type.
+    fn type_names(&mut self, start: usize, end: usize, mut annotation: bool) {
         let mut tokens = syntax::editor_tokens(&self.source[start..end])
             .filter(|(_, t)| !comment(t))
             .peekable();
@@ -711,6 +715,14 @@ impl<'a> Analysis<'a> {
                     self.expr(value);
                 }
                 S::Type(t) if t.base == "interface" => self.annotations(s.start, s.end),
+                // Each struct follows the `=` or a `|`.
+                S::Type(t) if t.base == syntax::UNION => {
+                    let text = &self.source[s.start..s.end];
+                    let equals = syntax::editor_tokens(text).find(|(_, token)| *token == "=");
+                    if let Some((at, _)) = equals {
+                        self.type_names(s.start + at + 1, s.end, true);
+                    }
+                }
                 S::Bind {
                     mode,
                     name,

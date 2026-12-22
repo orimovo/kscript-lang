@@ -331,6 +331,19 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 A [derived field](language.md#derived-fields-and-nested-structs) resolves to the source's own type and rule, so it cannot be looser. A `private` source can be derived only in the file that wrote the mark. A `private set` source, which every file may read, can be derived anywhere and stays `private set`: only the deriving file sets it, on its own struct, and data never does. A mark is tied to the deriving struct, whose value is not accepted as the source. The compiler checks each derived field against the strictest mark along the whole chain of sources and refuses one whose mark is missing. A default written on a derived field must pass the source's rules, and a [literal field](language.md#derived-fields-and-nested-structs) is a `oneOf` of one value, so input is never filled in or corrected. A nested struct composes its parent and cannot declare a parent field again, so no variant makes one optional, looser or visible. One file marks a private field: if any other part of a composed struct, from another file, declares it, marked or not, that is `KS_PRIVATE`. Otherwise that file could set it, read it, give it a default or clear the default its methods rely on. Regression: [`tests/derived_types.rs`](../tests/derived_types.rs).
 
+## Unions of structs
+
+A [union](language.md#unions-of-structs) adds no way to read a field. It says which struct a value is, and that struct's own rules decide the rest.
+
+| Boundary | Behaviour |
+| --- | --- |
+| Unknown data | The literal field picks one struct, and only that one is checked, so its rules, unknown-field handling and `private` refusals apply. No member is tried in turn. Nothing matching fails, naming the field and never its value |
+| No literal field | Refused by the compiler where data would become the union, and at run time for a callback, a generic result or an untyped function |
+| Typed value | Marked with its struct when it enters. The mark is not in JSON, printed text or equality, and a write to the map, or a check as a plain struct, clears it |
+| `private`, `hidden` | A field `private` in one member is not readable through the union, in any file. `m["name"]` is refused. After a `match`, the struct's own rules apply |
+| Exposed models | Every member is checked, so a union holding an unexposed model or an untyped field is `KS_EXPOSE`. Nothing is dropped from a union: it is refused |
+| A member's own `toJson` | `toJson` on the union is refused, as it would write what that method leaves out. As for a plain struct, `toJson` on a list or struct holding the value, and `withHidden`, still use the built-in one: mark such fields `private` or `hidden` |
+
 ## Function guards
 
 [`->can(policy)`](language.md#guards-on-functions) is compiled into the function, so no caller can skip it. It is only as good as its inputs: the person a policy checks must come from a provider or other trusted source, never a path segment, query or body. A route handler with a guard reads no query value, and no request body for a policy parameter. A route without any guard is still public.

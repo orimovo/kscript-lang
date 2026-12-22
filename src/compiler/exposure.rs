@@ -252,7 +252,7 @@ impl Compiler<'_, '_> {
         let rule = &self.cx.program.rules[id];
         match rule.base {
             "map" if !rule.fields.is_empty() => {}
-            "list" | "tagged" => {}
+            "list" | "tagged" | UNION => {}
             // A refinement or a string enum is its scalar base. Any other
             // kind of rule is refused until it is understood here.
             base if scalar(base) => return Ok(()),
