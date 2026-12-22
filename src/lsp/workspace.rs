@@ -467,7 +467,7 @@ impl Server {
                 syntax::parse_source(text, doc.test_source).ok()?,
             ))
         };
-        for (i, module) in graph.iter_mut().enumerate() {
+        for module in &mut graph {
             let key = file_uri(&module.path)?;
             let file = self.workspace.files.get(&key)?;
             let (text, tree) = read(&key)?;
@@ -476,14 +476,9 @@ impl Server {
             module.stmts = tree;
             let mut remaining = module.imports.clone();
             for stmt in &module.stmts {
-                match &stmt.kind {
-                    S::Import { path, alias, .. } => {
-                        self.workspace.imported(&key, alias, path)?;
-                        remaining.remove(alias)?;
-                    }
-                    S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {}
-                    _ if i > 0 => return None,
-                    _ => {}
+                if let S::Import { path, alias, .. } = &stmt.kind {
+                    self.workspace.imported(&key, alias, path)?;
+                    remaining.remove(alias)?;
                 }
             }
             if !remaining.is_empty() {
@@ -499,6 +494,17 @@ impl Server {
                 module.overlay_part(index, text)?;
                 module.stmts.extend(types);
             }
+        }
+        // The loader's rule for an imported module, once each library is read.
+        let open = modules::member_libraries(&graph);
+        let declares = |module: &Module| {
+            module.stmts.iter().all(|stmt| match &stmt.kind {
+                S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => true,
+                kind => modules::declares_block(kind, &module.imports, &open),
+            })
+        };
+        if !graph.iter().skip(1).all(declares) {
+            return None;
         }
         modules::link_factories(&mut graph).ok()?;
         Some(graph)
