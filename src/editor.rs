@@ -395,11 +395,65 @@ fn nested_structs<'a>(decls: &'a [Stmt], graph: Option<&'a [Module]>, ty: &str) 
     let nested = stmts.iter().filter_map(|s| match &s.kind {
         S::Type(d) if d.base == "interface" => {
             let name = d.name.strip_prefix(outer.name.as_str())?;
-            name.strip_prefix('.').filter(|n| !n.contains('#'))
+            let name = name.strip_prefix('.').filter(|n| !n.contains('#'))?;
+            // The patch a component's methods return is not a struct to write.
+            let part = |s: &Stmt| {
+                matches!(&s.kind, S::Fn(f) if f.name.strip_prefix(outer.name.as_str())
+                    .is_some_and(|rest| rest.starts_with(".@")))
+            };
+            (name != "Patch" || !stmts.iter().any(part)).then_some(name)
         }
         _ => None,
     });
     nested.collect()
+}
+
+/// The enum `alias.Outer.Name`.
+fn outer_enum<'a>(
+    decls: &'a [Stmt],
+    graph: Option<&'a [Module]>,
+    alias: &str,
+    outer: &str,
+    name: &str,
+) -> Option<&'a Refinement> {
+    graph?.first()?.imports.get(alias)?;
+    let ty = format!("{alias}.{outer}.{name}");
+    declaration(decls, graph, 0, &ty).filter(|d| d.base == "enum")
+}
+
+/// What follows `Card.` for a component `ty`, written `Card` or `alias.Card`:
+/// its methods, and `Action`. The flag says that the name is called.
+fn component_members<'a>(
+    decls: &'a [Stmt],
+    graph: Option<&'a [Module]>,
+    ty: &str,
+) -> Vec<(&'a str, bool)> {
+    let (Some(outer), Some(graph)) = (declaration(decls, graph, 0, ty), graph) else {
+        return vec![];
+    };
+    let Some(home) = graph.iter().position(|m| {
+        m.stmts
+            .iter()
+            .any(|s| matches!(&s.kind, S::Type(d) if std::ptr::eq(d, outer)))
+    }) else {
+        return vec![];
+    };
+    let member = |name: &'a str| {
+        let name = name.strip_prefix(outer.name.as_str())?.strip_prefix('.')?;
+        (!name.contains(['#', '@', '.'])).then_some(name)
+    };
+    let shared = |export: bool| home == 0 || export;
+    graph[home]
+        .stmts
+        .iter()
+        .filter_map(|s| match &s.kind {
+            S::Fn(f) if shared(f.export) => Some((member(&f.name)?, true)),
+            S::Type(d) if d.base == "enum" && d.name.ends_with(".Action") && shared(d.export) => {
+                Some((member(&d.name)?, false))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 // Whether the tokens end where a union names its next struct.
@@ -1792,8 +1846,9 @@ pub(crate) fn complete_with(
     }
     let mut items = Vec::new();
     let mut offer = |name: &str, suffix: &str| {
-        // A tagged enum's payload record is not a spelling anyone writes.
-        if name.starts_with(needle) && !name.contains('#') {
+        // Neither a tagged enum's payload record nor a generated part of a
+        // component is a spelling anyone writes.
+        if name.starts_with(needle) && !name.contains(['#', '@']) {
             let insertion = format!("{name}{suffix}");
             if !items.contains(&insertion) {
                 items.push(insertion);
@@ -2128,6 +2183,12 @@ pub(crate) fn complete_with(
         };
         let graph = project(&tree);
         let target = match tokens.as_slice() {
+            // `cards.Card.Action.` names an enum an imported block declares.
+            [.., alias, ".", outer, ".", name, "."]
+                if outer_enum(&tree, graph.as_deref(), alias, outer, name).is_some() =>
+            {
+                outer_enum(&tree, graph.as_deref(), alias, outer, name).map(Site::Fields)
+            }
             [.., "." | "?." | "->", _, ".", _, "."] => return Ok(empty),
             [.., alias, ".", name, "."] => {
                 let ty = format!("{alias}.{name}");
@@ -2138,6 +2199,11 @@ pub(crate) fn complete_with(
                     let types = matches!(site, Some(Site::Annotation));
                     for name in nested_structs(&tree, graph.as_deref(), &ty) {
                         offer(name, if types { "" } else { parens });
+                    }
+                    for (name, call) in component_members(&tree, graph.as_deref(), &ty) {
+                        if !(call && types) {
+                            offer(name, if call { parens } else { "" });
+                        }
                     }
                     return Ok(json!({"items":items,"start":start,"end":end}));
                 };
@@ -2288,7 +2354,8 @@ pub(crate) fn complete_with(
                 // `private` members are read only in the declaring file.
                 let local = declared_here(&decls, rule);
                 // A nested variant `Parent.Name` also has its parent's.
-                let parent = rule.name.split_once('.').and_then(|(parent, _)| {
+                let nested = rule.name.split_once('.').filter(|_| rule.base != "enum");
+                let parent = nested.and_then(|(parent, _)| {
                     [tree.as_slice(), decls.as_slice()]
                         .into_iter()
                         .chain(
@@ -2336,6 +2403,11 @@ pub(crate) fn complete_with(
                 } else if annotation || !matches!(target, Some(Site::Kind(..))) {
                     for name in nested_structs(&tree, graph.as_deref(), receiver) {
                         offer(name, if annotation { "" } else { parens });
+                    }
+                    for (name, call) in component_members(&tree, graph.as_deref(), receiver) {
+                        if !(call && annotation) {
+                            offer(name, if call { parens } else { "" });
+                        }
                     }
                 }
                 if !annotation

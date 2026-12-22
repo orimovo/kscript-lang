@@ -4438,7 +4438,7 @@ fn invalid_input(errors: syntax::Expr, start: usize, end: usize) -> syntax::Expr
 
 /// `let Book = …` or the factory of `export model Book …`: whether it is
 /// exported, its name and the block.
-fn named_block(stmt: &Stmt) -> Option<(bool, &String, &syntax::Expr)> {
+pub(crate) fn named_block(stmt: &Stmt) -> Option<(bool, &String, &syntax::Expr)> {
     match &stmt.kind {
         S::Bind {
             mode, name, value, ..

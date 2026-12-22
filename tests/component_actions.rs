@@ -884,7 +884,8 @@ echo verb("wipe")"#;
 fn an_exported_component_runs_in_another_file_on_both_backends() {
     let p = forms("export");
     p.put("lines.kscript", LINES);
-    let state = "import './lines.kscript' as lines\nlet s: lines.Line = {title: \"a < b\", count: 1}\n";
+    let state =
+        "import './lines.kscript' as lines\nlet s: lines.Line = {title: \"a < b\", count: 1}\n";
     p.put("main.test.kscript", &format!("{state}{LINES_APP}"));
     let expected = "3\n4\ntrue\ntrue\ninvalid\nforbidden\nrefused\nrefused\nrefused\nwipes";
     p.ok(&["lock", "main.test.kscript"]);
@@ -896,7 +897,14 @@ fn an_exported_component_runs_in_another_file_on_both_backends() {
     } else {
         "--native"
     };
-    let built = ["build", "main.test.kscript", "--out", &exe, mode, "--locked"];
+    let built = [
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ];
     p.ok(&built);
     let output = Command::new(p.0.join(&exe))
         .current_dir(&p.0)
