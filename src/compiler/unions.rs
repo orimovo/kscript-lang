@@ -16,7 +16,10 @@ impl<'a> Context<'a> {
                 }
                 let mut members = vec![];
                 for (at, (_, ty)) in decl.members.iter().enumerate() {
-                    let at = written_at(module, (stmt.start, stmt.end), at);
+                    let at = match decl.spans.get(at) {
+                        Some(&at) => at,
+                        None => written_at(module, (stmt.start, stmt.end), at),
+                    };
                     let checked = self
                         .union_member(owner, ty, at)
                         .and_then(|id| match members.contains(&id) {
@@ -93,6 +96,31 @@ impl<'a> Context<'a> {
                     .all(|&id| literal(id, field).is_some_and(|text| seen.insert(text)))
             })
             .cloned()
+    }
+
+    /// A union a block lowered from `Post.Id | Video.Id`.
+    pub(super) fn id_union(&self, id: usize) -> bool {
+        self.program.rules[id].base == UNION
+            && self
+                .declarations
+                .get(id)
+                .is_some_and(|d| !d.spans.is_empty())
+    }
+
+    /// The model ID type a member of such a union holds.
+    pub(super) fn held_id(&self, member: &str) -> Option<usize> {
+        let rule = self.program.rules.get(rule_id(member)?)?;
+        rule_id(rule.fields.get("id")?)
+    }
+
+    /// The text that marks the model of ID `model` in the union `kind`.
+    pub(super) fn id_label(&self, kind: &str, model: usize) -> Option<&str> {
+        let id = rule_id(kind).filter(|&id| self.id_union(id))?;
+        let rules = &self.program.rules;
+        let mut members = rules[id].fields.values();
+        let member = members.find(|member| self.held_id(member) == Some(model))?;
+        let label = rules[rule_id(member)?].fields.get("type")?;
+        rules[rule_id(label)?].literal()
     }
 
     fn union_members(&self, id: usize) -> impl Iterator<Item = usize> {
@@ -294,6 +322,36 @@ impl Compiler<'_, '_> {
         })
     }
 
+    /// `{type: "post", id: p.id}` where `Post.Id | Video.Id` is expected is
+    /// checked as the struct its `type` names, so another model's ID is refused.
+    #[inline(never)]
+    pub(super) fn id_entry(&self, e: &Expr, expected: &str) -> Result<Option<String>> {
+        let (E::Map(items, _), Some(id)) = (&e.kind, rule_id(expected)) else {
+            return Ok(None);
+        };
+        let kind = items.iter().find(|(key, _)| key == "type");
+        let Some((_, value)) = kind.filter(|_| self.cx.id_union(id)) else {
+            return Ok(None);
+        };
+        let E::Str(text) = &value.kind else {
+            return Ok(None);
+        };
+        let mut members = self.cx.program.rules[id].fields.values();
+        let named = |member: &&String| {
+            let label = self.cx.held_id(member);
+            let label = label.and_then(|model| self.cx.id_label(expected, model));
+            label == Some(text.as_str())
+        };
+        match members.find(named) {
+            Some(member) => Ok(Some(member.clone())),
+            None => Err(err(
+                "KS_TYPE",
+                span(value),
+                "This names no model the field can hold",
+            )),
+        }
+    }
+
     /// `[a, b]` where a list of a type holding unions is expected: each item
     /// enters with its own type, which the list would forget.
     pub(super) fn union_items(&mut self, e: &Expr, expected: &str) -> Result<Option<String>> {
@@ -371,20 +429,22 @@ impl Compiler<'_, '_> {
         };
         let mut arms = vec![];
         for (pattern, _) in cases {
-            let member = self.named_struct(pattern).and_then(|member| {
-                let kind = format!("#{member}");
-                let fields = &self.cx.program.rules[id].fields;
-                fields
-                    .iter()
-                    .find(|(_, k)| **k == kind)
-                    .map(|(n, k)| (n.clone(), k.clone()))
-            });
+            let fields = &self.cx.program.rules[id].fields;
+            let member = match self.cx.id_union(id) {
+                true => dotted(pattern)
+                    .and_then(|name| self.cx.lookup(self.module, &name))
+                    .and_then(|model| {
+                        let holds = |kind: &str| self.cx.held_id(kind) == Some(model);
+                        fields.iter().find(|(_, kind)| holds(kind))
+                    }),
+                false => self.named_struct(pattern).and_then(|member| {
+                    let kind = format!("#{member}");
+                    fields.iter().find(|(_, k)| **k == kind)
+                }),
+            };
+            let member = member.map(|(n, k)| (n.clone(), k.clone()));
             arms.push(member.ok_or_else(|| {
-                err(
-                    "KS_TYPE",
-                    span(pattern),
-                    "Expected the name of a struct in this union",
-                )
+                err("KS_TYPE", span(pattern), "Expected a name this union joins")
             })?);
         }
         let named: Vec<_> = arms

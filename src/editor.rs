@@ -395,7 +395,7 @@ fn nested_structs<'a>(decls: &'a [Stmt], graph: Option<&'a [Module]>, ty: &str) 
     let nested = stmts.iter().filter_map(|s| match &s.kind {
         S::Type(d) if d.base == "interface" => {
             let name = d.name.strip_prefix(outer.name.as_str())?;
-            name.strip_prefix('.').filter(|n| !n.contains('#'))
+            name.strip_prefix('.').filter(|n| !n.contains(['#', '.']))
         }
         _ => None,
     });
@@ -411,20 +411,20 @@ fn union_members(tokens: &[&str]) -> bool {
             .is_some_and(|at| at >= 2 && tokens[at - 2] == "type")
 }
 
-// The last word of each struct arm before the caret, in the innermost match.
-fn arm_names<'a>(tokens: &[&'a str]) -> Vec<&'a str> {
+// Where the pattern of each arm before the caret ends, in the innermost match.
+fn arm_ends(tokens: &[&str]) -> Vec<usize> {
     let mut depth = 0i32;
-    let mut names = vec![];
+    let mut ends = vec![];
     for (at, token) in tokens.iter().enumerate().rev() {
         match *token {
             "}" | ")" | "]" => depth += 1,
             "{" | "(" | "[" if depth == 0 => break,
             "{" | "(" | "[" => depth -= 1,
-            "=>" if depth == 0 && at > 0 => names.push(tokens[at - 1]),
+            "=>" if depth == 0 && at > 0 => ends.push(at),
             _ => {}
         }
     }
-    names
+    ends
 }
 
 // A colon can introduce a type, map value, alternative or named argument.
@@ -1145,6 +1145,35 @@ fn arm_struct(tokens: &[&str]) -> Option<String> {
         rest = before;
     }
     name.starts_with(char::is_alphabetic).then_some(name)
+}
+
+// The arms of `Post.Id | Video.Id`, as the open file writes them, each with
+// the struct it narrows to. Another union has none.
+fn id_arms<'a>(
+    union: &Refinement,
+    graph: Option<&'a [Module]>,
+) -> Option<Vec<(String, Option<&'a Refinement>)>> {
+    if union.spans.is_empty() {
+        return None;
+    }
+    let graph = graph?;
+    let own = |s: &Stmt| matches!(&s.kind, S::Type(t) if t.name == union.name && t == union);
+    let owner = graph.iter().position(|m| m.stmts.iter().any(own))?;
+    let mut imports = graph[0].imports.iter();
+    let alias = imports.find(|(alias, at)| **at == owner && !syntax::is_hidden_alias(alias));
+    let arms = union.members.iter().map(|(id, ty)| {
+        let id = id.trim_start_matches('#');
+        let listed = |id: &str| {
+            let name = id.split('.').next().unwrap_or(id);
+            graph[0].named.contains_key(name)
+        };
+        let id = match alias {
+            Some((alias, _)) if owner != 0 && !listed(id) => format!("{alias}.{id}"),
+            _ => id.to_owned(),
+        };
+        (id, crate::compiler::declaration(graph, owner, ty))
+    });
+    Some(arms.collect())
 }
 
 // The fields every struct of a union has with one type, as the compiler reads
@@ -2073,7 +2102,16 @@ pub(crate) fn complete_with(
             completion_site(&tree, start, Some((subject, "->")), graph.as_deref())
             && rule.base == syntax::UNION
         {
-            let named = arm_names(&tokens);
+            if let Some(ids) = id_arms(rule, graph.as_deref()) {
+                let ends = arm_ends(&tokens).into_iter();
+                let named: Vec<_> = ends.filter_map(|at| arm_struct(&tokens[..at])).collect();
+                for (id, _) in ids.iter().filter(|(id, _)| !named.contains(id)) {
+                    offer(id, "");
+                }
+                return Ok(json!({"items":items,"start":start,"end":end}));
+            }
+            let ends = arm_ends(&tokens).into_iter();
+            let named: Vec<_> = ends.map(|at| tokens[at - 1]).collect();
             // A library's struct is written with the alias the first arm uses.
             let prefix = qualifier.map_or(String::new(), |alias| alias + ".");
             for (_, ty) in &rule.members {
@@ -2216,8 +2254,14 @@ pub(crate) fn complete_with(
         // Inside an arm, a matched union reads as the struct the arm names.
         let target = match target {
             Some(Site::Kind(kind, Some(rule))) if rule.base == syntax::UNION => {
-                let arm = narrowed_arm(&tokens[..tokens.len() - 2], receiver)
-                    .and_then(|name| declaration(&tree, graph.as_deref(), 0, &name));
+                let ids = id_arms(rule, graph.as_deref());
+                let arm =
+                    narrowed_arm(&tokens[..tokens.len() - 2], receiver).and_then(
+                        |name| match ids {
+                            Some(ids) => ids.into_iter().find(|(id, _)| *id == name)?.1,
+                            None => declaration(&tree, graph.as_deref(), 0, &name),
+                        },
+                    );
                 match arm {
                     Some(arm) if *op == "->" => Some(Site::Kind("map", Some(arm))),
                     Some(arm) => Some(Site::Fields(arm)),
@@ -2354,7 +2398,9 @@ pub(crate) fn complete_with(
                 // `private` members are read only in the declaring file.
                 let local = declared_here(&decls, rule);
                 // A nested variant `Parent.Name` also has its parent's.
-                let parent = rule.name.split_once('.').and_then(|(parent, _)| {
+                let nested = rule.name.split_once('.');
+                let nested = nested.filter(|(_, name)| !name.contains('.'));
+                let parent = nested.and_then(|(parent, _)| {
                     [tree.as_slice(), decls.as_slice()]
                         .into_iter()
                         .chain(

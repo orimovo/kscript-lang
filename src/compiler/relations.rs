@@ -67,7 +67,7 @@ impl<'a> Options<'a> {
 }
 
 /// `BlogPost` in snake case: `blog_post`, as a link column and in a table name.
-pub(super) fn column(name: &str) -> String {
+pub(crate) fn column(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
     let mut text = String::new();
     for (i, c) in chars.iter().enumerate() {
@@ -154,8 +154,8 @@ impl Compiler<'_, '_> {
                 let at = span(through);
                 let link = self.link_model(through)?;
                 let place = self.partner(owner, link, at)?;
-                let by = self.linking(place, link, own, options.by, None, at)?;
-                let to = self.linking(place, link, other, None, Some(by), at)?;
+                let by = self.linking(place, link, own, options.by, None, false, at)?;
+                let to = self.linking(place, link, other, None, Some(by), false, at)?;
                 fields.push(("by".into(), text(by)));
                 fields.push(("to".into(), text(to)));
                 fields.push(("through".into(), expr(self.plain_model(place, link, at)?)));
@@ -176,8 +176,14 @@ impl Compiler<'_, '_> {
                 fields.push(("to".into(), text(&to)));
             }
         } else {
-            let by = self.linking(module, target, own, options.by, None, at)?;
+            let by = self.linking(module, target, own, options.by, None, true, at)?;
             fields.push(("by".into(), text(by)));
+            // The field holds IDs of other models too, so the library must also
+            // match the model.
+            let held = &self.cx.program.rules[target].fields[by];
+            if let Some(label) = self.cx.id_label(held, own) {
+                fields.push(("target".into(), text(label)));
+            }
         }
         let model = self.plain_model(module, target, at)?;
         fields.push(("model".into(), expr(model)));
@@ -214,8 +220,47 @@ impl Compiler<'_, '_> {
         rule_id(&kind).map_or_else(|| refuse(span(value), "A relation names another model"), Ok)
     }
 
+    /// The models a field typed `Post.Id | Video.Id` can name, for a library
+    /// that asks for `targets` and whose relations say which one they match.
+    #[inline(never)]
+    pub(super) fn targets(&self, owner: usize, union: usize, at: Span) -> Result<Vec<String>> {
+        let optional = |name: &str, field: &str| {
+            let id = self.cx.lookup(owner, name)?;
+            let decl = self.cx.declarations[id];
+            let kind = decl.members.iter().find(|(n, _)| n == field);
+            kind.filter(|_| decl.optional.iter().any(|n| n == field))
+                .map(|(_, kind)| kind.trim_end_matches('?'))
+        };
+        let relation = optional(FIELD_TYPE, "relation");
+        if optional(FIELD_TYPE, "targets").is_none()
+            || relation.and_then(|kind| optional(kind, "target")).is_none()
+        {
+            return refuse(
+                at,
+                "This library cannot store the ID of one of several models",
+            );
+        }
+        let mut found = vec![];
+        for member in self.cx.program.rules[union].fields.values() {
+            let model = self.cx.held_id(member).and_then(|id| {
+                let name = self.cx.model_id(id)?.strip_suffix(".Id")?;
+                let module = self.cx.owner_of(id);
+                self.cx.type_ids[module].get(name).map(|&model| (id, model))
+            });
+            let Some((id, model)) = model else {
+                return refuse(at, "Each part names the Id of a model");
+            };
+            self.partner(owner, model, at)?;
+            let label = self.cx.id_label(&format!("#{union}"), id);
+            found.push(label.unwrap_or_default().to_owned());
+        }
+        Ok(found)
+    }
+
     /// The field of `model` typed as the ID `id`: the one named by `by`, else
-    /// the only one apart from `taken`. A model's own key is no link.
+    /// the only one apart from `taken`. A model's own key is no link. With
+    /// `shared`, a field that holds the ID of one of several models counts.
+    #[allow(clippy::too_many_arguments)]
     fn linking(
         &self,
         module: usize,
@@ -223,13 +268,16 @@ impl Compiler<'_, '_> {
         id: usize,
         by: Option<(&str, Span)>,
         taken: Option<&str>,
+        shared: bool,
         at: Span,
     ) -> Result<&str> {
         let key = exposure::key_field(&self.cx.modules[module], self.cx.declarations[model]);
         let mut links = self.cx.program.rules[model]
             .fields
             .iter()
-            .filter(|(_, kind)| rule_id(kind) == Some(id))
+            .filter(|(_, kind)| {
+                rule_id(kind) == Some(id) || shared && self.cx.id_label(kind, id).is_some()
+            })
             .map(|(field, _)| field.as_str())
             .filter(|&field| Some(field) != key && Some(field) != taken);
         if let Some((by, at)) = by {

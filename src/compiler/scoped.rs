@@ -587,7 +587,15 @@ impl Compiler<'_, '_> {
     ) -> Result<Expr> {
         let default = child.args.first();
         let at = (start, start + kind.len());
-        let resolved = self.cx.checked_type(self.module, kind, at)?;
+        // `Post.Id | Video.Id` was declared as the union `Comment.target`.
+        let union = record.map(|record| format!("{record}.{}", child.name));
+        let union = union.filter(|name| {
+            let id = self.cx.lookup(self.module, name);
+            kind.contains('|') && id.is_some_and(|id| self.cx.id_union(id))
+        });
+        let resolved = self
+            .cx
+            .checked_type(self.module, union.as_deref().unwrap_or(kind), at)?;
         let nullable = kind.ends_with('?');
         let spelled = kind.trim_end_matches('?');
         let plain = spelled.strip_prefix("hidden ").unwrap_or(spelled);
@@ -618,9 +626,16 @@ impl Compiler<'_, '_> {
             Some(_) => E::Str(plain.into()),
             None => E::Null,
         };
+        let union = rule_id(&resolved).filter(|&id| self.cx.id_union(id));
+        let targets = union.map(|id| self.targets(owner, id, at)).transpose()?;
+        // The library stores such a field by the type its IDs have.
+        let id = union.and_then(|id| {
+            let member = self.cx.program.rules[id].fields.values().next()?;
+            Some(format!("#{}", self.cx.held_id(member)?))
+        });
         let base = self
             .cx
-            .underlying(&resolved)
+            .underlying(id.as_deref().unwrap_or(&resolved))
             .trim_end_matches('?')
             .to_owned();
         let mut fields = vec![
@@ -629,6 +644,11 @@ impl Compiler<'_, '_> {
             ("refinement".into(), expr(refinement)),
             ("default".into(), value),
         ];
+        if let Some(targets) = targets {
+            fields[2].1 = expr(E::Null);
+            let names = targets.into_iter().map(|name| expr(E::Str(name)));
+            fields.push(("targets".into(), expr(E::List(names.collect()))));
+        }
         // A flag is an optional `bool` member the library's FieldType declares.
         let declared = self
             .cx
@@ -647,7 +667,7 @@ impl Compiler<'_, '_> {
         }
         // Value rules as data, for a library that can enforce them in storage.
         if let (Some(id), true) = (
-            rule_id(&resolved),
+            rule_id(&resolved).filter(|_| union.is_none()),
             declared.is_some_and(|d| d.optional.iter().any(|n| n == "rule")),
         ) {
             let r = &self.cx.program.rules[id];

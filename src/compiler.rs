@@ -40,7 +40,7 @@ mod tables;
 mod unions;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
-pub(crate) use relations::PLAIN;
+pub(crate) use relations::{PLAIN, column as snake_case};
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
@@ -3468,6 +3468,8 @@ impl Compiler<'_, '_> {
     // still have types and spans. Only nonliteral maps need a whole-map check.
     fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
         self.refuse_listed_member(e, expected)?;
+        let named = self.id_entry(e, expected)?;
+        let expected = named.as_deref().unwrap_or(expected);
         self.strict_literal(e, expected)?;
         if let Some(kind) = self.contextual(e, expected) {
             return Ok(kind);
@@ -3958,7 +3960,13 @@ impl Compiler<'_, '_> {
                     .iter()
                     .map(|name| {
                         if rule.base == UNION {
-                            return self.spelled_member(&rule.fields[*name]);
+                            let kind = &rule.fields[*name];
+                            // An arm of `Post.Id | Video.Id` names the ID.
+                            let id = self.cx.id_union(enum_id).then(|| self.cx.held_id(kind));
+                            return match id.flatten() {
+                                Some(id) => self.spelled_member(&format!("#{id}")),
+                                None => self.spelled_member(kind),
+                            };
                         }
                         let fields: Vec<String> = self
                             .cx
