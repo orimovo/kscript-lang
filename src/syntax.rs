@@ -478,6 +478,12 @@ pub enum Markup {
     Url(String, String),
     /// A later URL slot.
     Path,
+    /// A form's hidden fields, which only `Html` can hold.
+    Fields,
+    /// A posted component input. The node's name is the declared type, not a
+    /// view library: text for an `int` is read as one.
+    #[cfg(feature = "host")]
+    Input,
 }
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.

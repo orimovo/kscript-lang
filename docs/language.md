@@ -1702,10 +1702,41 @@ An action has the same body as a component `fn`: it sees each field as a local a
 | `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. With a sealed `Html` it is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>`. With only `declare` it is that library's result, holding just the fields the markup names |
 | `IssueCard.dispatch(this, action, input)` | `view` of what `apply` returns |
 
+#### Forms and inputs
+
+`<form on:submit={name}>` is a real POST form for one action:
+
+````text
+component Counter {
+    label: string
+    count: int
+
+    action add(by: int) => {count: count + by}
+
+    ```html
+    <form on:submit={add}><input name="by" value="1"><button>{label}: {count}</button></form>
+    ```
+}
+
+let shown = Counter.view(state, key)
+let next: Counter = Counter.apply(state, Counter.Action.add, input) catch Validation => return page->refused(component.inputErrors(err))
+````
+
+| Rule | Detail |
+|---|---|
+| What it writes | `method="post"`, the component library's `fields(key: Key)` and a hidden input with the view library's `control(name)` attributes. `fields` must return the view library's `Html` (`KS_SIGNATURE`). The library checks this markup like a hand-written form |
+| The key | A component with `on:submit` takes it last: `view(this, key)` and `dispatch(this, action, input, key)`. Leaving it out is `KS_MISSING` |
+| Placement | First in a lower-case `<form` tag of a component's typed view, outside `select` and any other form. The form closes in the same block. It holds no other form, `template`, `method` or `on=` button (`KS_VIEW`) |
+| Where a form posts | ⚠️ A component with actions cannot hold `formaction`, `formmethod` or `<base>` in its typed view, with either kind of form (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
+| Failed inputs | The `Validation` has `errors`, a list of `{code, path, expected}`. `path` is the declared input. It is empty for an input the action does not declare, whose name is not repeated. No submitted value is included |
+| `int` inputs | `int`, a refinement of it and `int?` accept the number or its canonical text: `12`, `-3`. `012`, `+3`, `-0`, `3.0`, `3e0`, spaces, empty text and a number out of range are `KS_TYPE` at that input |
+
+Only action inputs read text as `int`. An ordinary typed binding still refuses it.
+
 | Mistake | Result |
 |---|---|
 | `on={reopen}` naming a `fn` | `KS_VIEW` at the reference. Write `action` where the method is declared |
-| `on={nope}`, or `on=` on anything but a `button` in a typed view | `KS_NAME`, `KS_VIEW` |
+| `on={nope}`, or `on=` on anything but a `button` in a typed view | `KS_NAME`, `KS_VIEW`. The same for `on:submit=` on anything but a `form` |
 | `apply` with an unknown action | `KS_ENUM`. Bind posted text with `let action: IssueCard.Action = text catch Type => …` |
 | An input that is missing, mistyped or not declared by the action | A catchable `Validation`. The action never runs |
 | A returned field that breaks its refinement or type | A catchable `Validation`, unless the action writes its own result type |
@@ -1717,7 +1748,7 @@ An action has the same body as a component `fn`: it sees each field as a local a
 
 `action` is a word only before a name and `(` inside a named block, so fields and variables may use it. A typed view asks its library for the button's attributes through `control(name: string): string`. A handler can return the view itself: `Html`, or a `declare` result when the block exports `handleHtml(self, value: string)`. A `declare` result without that hook is `KS_TYPE`, so it never falls through to `handleJson`.
 
-⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent, and form values are text, so an `int` parameter needs converting first. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused, and a component cannot be exported: export functions that take its data.
+⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused, and a component cannot be exported: export functions that take its data.
 
 Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
 

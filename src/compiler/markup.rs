@@ -8,6 +8,10 @@ use crate::syntax::Markup;
 
 impl Compiler<'_, '_> {
     pub(super) fn markup(&mut self, kind: &Markup, alias: &str, value: &Expr) -> Result<String> {
+        #[cfg(feature = "host")]
+        if matches!(kind, Markup::Input) {
+            return self.posted(alias, value);
+        }
         let html = self
             .cx
             .checked_type(self.module, &format!("{alias}.Html"), self.at)?;
@@ -16,6 +20,18 @@ impl Compiler<'_, '_> {
             return Err(sealed_error(at));
         };
         let actual = self.expr(value)?;
+        // Anything else would show the token as text.
+        if matches!(kind, Markup::Fields) {
+            return if actual == html {
+                Ok("string".into())
+            } else {
+                Err(err(
+                    "KS_SIGNATURE",
+                    at,
+                    "on:submit needs fields(key: Key) to return the view library's Html",
+                ))
+            };
+        }
         if matches!(kind, Markup::Seal) {
             return if actual == "string" && !self.copied {
                 Ok(html)
@@ -72,5 +88,25 @@ impl Compiler<'_, '_> {
         let layout = self.layout((0..=literals.len()).collect());
         self.emit(Op::Call(id, layout));
         Ok("string".into())
+    }
+
+    /// A form sends text. Canonical decimal text for an `int` input, or a type
+    /// over one, becomes the number. Anything else stays as sent, so the typed
+    /// boundary after this names the input that failed.
+    #[cfg(feature = "host")]
+    fn posted(&mut self, ty: &str, value: &Expr) -> Result<String> {
+        let ty = self.cx.checked_type(self.module, ty, self.at)?;
+        let plain = ty.trim_end_matches('?');
+        let plain = plain.strip_prefix("hidden ").unwrap_or(plain);
+        let base = rule_id(plain).map_or(plain, |id| self.cx.program.rules[id].base);
+        self.expr(value)?;
+        if base == "int" {
+            let key = self.key("int");
+            self.emit(Op::Parse(key));
+            let read = self.emit(Op::KeepValue(0));
+            self.expr(value)?;
+            self.patch(read);
+        }
+        Ok("any".into())
     }
 }
