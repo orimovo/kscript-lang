@@ -25,6 +25,9 @@ pub(super) struct Symbol {
     pub parent: Option<usize>,
     pub exported: bool,
     pub scope_child: bool,
+    /// Also written as data: a key of the state, a posted name or an input.
+    /// A rename cannot find those.
+    pub wire: bool,
     pub visible: Span,
     pub parameters: Vec<usize>,
 }
@@ -74,8 +77,21 @@ struct Contract<'a> {
     groups: std::collections::HashSet<String>,
     field: bool,
     typed: bool,
+    /// Its named blocks are components: typed fields and any methods.
+    component: bool,
     id: Option<syntax::Refinement>,
     selection: bool,
+}
+
+/// The symbols a `view` or `component` block declares.
+#[derive(Default)]
+struct Names {
+    /// What `{…}` may name: parameters, fields and computed values.
+    slots: Vec<usize>,
+    /// What `on={…}` may name.
+    actions: Vec<usize>,
+    /// Each method, with where its child starts.
+    methods: Vec<(usize, usize)>,
 }
 
 impl<'a> Contract<'a> {
@@ -92,6 +108,11 @@ impl<'a> Contract<'a> {
             id: crate::modules::id_type(&tree),
             ..Self::default()
         };
+        let member = |f: &syntax::Function| {
+            f.name == "member" && f.params.len() == 2 && f.params[0].name == "self"
+        };
+        result.component =
+            functions().any(|(_, f)| f.typed_field()) && functions().any(|(_, f)| member(f));
         for (stmt, f) in functions() {
             result.selection |= f.name == "matches";
             if !compiler::receiver_hook(block, f) {
@@ -134,6 +155,10 @@ pub(super) struct Analysis<'a> {
     pub functions: Scope,
     pub types: Scope,
     pub members: HashMap<usize, Scope>,
+    /// The names of each component, by where its block starts.
+    components: HashMap<usize, Names>,
+    /// The methods of a component, by the symbol of its type.
+    methods: HashMap<usize, Scope>,
     pub hints: Vec<(usize, String, &'static str)>,
     pub imports: Vec<(Span, String, String)>,
     pub external: Vec<External<'a>>,
@@ -241,6 +266,8 @@ impl<'a> Analysis<'a> {
             functions: Scope::new(),
             types: Scope::new(),
             members: HashMap::new(),
+            components: HashMap::new(),
+            methods: HashMap::new(),
             scopes: vec![Scope::new()],
             constants: Scope::new(),
             builder: None,
@@ -289,6 +316,7 @@ impl<'a> Analysis<'a> {
                     }
                 }
             }
+            this.component_blocks(&tree);
         }
         this.statements(&tree, source.len());
         this.link_segments();
@@ -363,6 +391,7 @@ impl<'a> Analysis<'a> {
             parent: self.parent,
             exported: false,
             scope_child: false,
+            wire: false,
             parameters: vec![],
             span,
             selection: selection.clone(),
@@ -658,11 +687,12 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// `Outer.Name` of an imported file, whose symbol has that whole name.
+    /// `Outer.Name` of an imported file, whose symbol has that whole name, or
+    /// a component's `Card.add` or `Card.Action.add`.
     fn imported_nested(&mut self, outer: &Span, name: &Span, alias: Rc<str>) {
         let whole = &self.source[outer.start..name.end];
         // Only as one word: a comment or a space can sit between the two.
-        if self.source[name.clone()].starts_with(char::is_uppercase) && name.start == outer.end + 1
+        if self.source[outer.clone()].starts_with(char::is_uppercase) && name.start == outer.end + 1
         {
             self.external.push(External {
                 span: name.clone(),
@@ -674,8 +704,41 @@ impl<'a> Analysis<'a> {
         }
     }
 
+    /// `Card.Action.add` or `alias.Card.Action.add` of an imported file.
+    fn imported_action(&mut self, card: &Expr, receiver: &Expr, at: &Span) -> bool {
+        let (alias, outer) = match &card.kind {
+            E::Name(name) => (self.listed.get(name).cloned(), Some(card.start..card.end)),
+            E::Property(base, name, false, _) => match &base.kind {
+                E::Name(alias) if self.lookup(alias).is_none() => (
+                    Some(alias.as_str().into()),
+                    name_span(self.source, base.end..card.end, name),
+                ),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        if let (Some(alias), Some(outer)) = (alias, outer) {
+            self.imported_nested(&(outer.start..receiver.end), at, alias);
+        }
+        false
+    }
+
     /// `Outer.Name` or `alias.Outer.Name` in an expression, with `Name` at `at`.
     fn nested_struct(&mut self, receiver: &Expr, name: &str, at: &Span) -> bool {
+        // `Card.Action.add` starts at `Card`.
+        let receiver = match &receiver.kind {
+            E::Property(card, kind, false, _)
+                if kind == "Action"
+                    && !name.starts_with(char::is_uppercase)
+                    && match &card.kind {
+                        E::Name(card) => self.listed.contains_key(card),
+                        kind => matches!(kind, E::Property(..)),
+                    } =>
+            {
+                return self.imported_action(card, receiver, at);
+            }
+            _ => receiver,
+        };
         match &receiver.kind {
             E::Name(outer) if self.lookup(outer).is_none() => {
                 if let Some(&id) = self.types.get(&format!("{outer}.{name}")) {
@@ -743,6 +806,13 @@ impl<'a> Analysis<'a> {
                     .take(80)
                     .collect();
                 self.blocks.push((span.clone(), label));
+            }
+            // A component binds no value of its own.
+            if let Some((_, _, value)) = crate::modules::named_block(s)
+                && self.components.contains_key(&value.start)
+            {
+                self.expr(value);
+                continue;
             }
             match &s.kind {
                 S::Fn(f) => {
@@ -1205,26 +1275,104 @@ impl<'a> Analysis<'a> {
         }
     }
 
-    /// Names the slots and actions of a `view` or `component` block and reads
-    /// each `{slot.path}` and `on={action}` in its html fence as the
-    /// expression it stands for, so hover, definition, references and rename
-    /// use the same model as code.
-    fn fence(&mut self, args: &[Arg], children: &[syntax::Child]) {
-        let Some(fence) = children.iter().find(|c| c.name == "#html") else {
-            return;
-        };
-        let (mut base, mut text) = (0, "");
-        for arg in &fence.args {
-            match (arg.label.as_deref(), &arg.value.kind) {
-                (Some("offset"), E::Int(n)) => base = *n as usize,
-                (Some("source"), E::Str(t)) => text = t,
-                _ => {}
+    /// Declares every component of the file before any code is read, so that a
+    /// function above one can name its methods.
+    fn component_blocks(&mut self, tree: &[Stmt]) {
+        for stmt in tree {
+            let Some((exported, name, value)) = crate::modules::named_block(stmt) else {
+                continue;
+            };
+            let E::Scope(target, args, children) = &value.kind else {
+                continue;
+            };
+            let named = args.first().and_then(syntax::Arg::implicit_name) == Some(name);
+            if !named
+                || !matches!(&target.kind, E::Name(alias)
+                    if self.contracts.get(alias).is_some_and(|c| c.component))
+            {
+                continue;
             }
+            // A component has no value, so its type is its one symbol.
+            let Some(&ty) = self.types.get(name) else {
+                continue;
+            };
+            if exported && let Some(id) = self.functions.remove(name) {
+                self.symbols[id].kind = "slot";
+                self.symbols[id].exported = false;
+                self.uses.retain(|u| u.id != id);
+            }
+            let names = self.block_names(args, children, true);
+            let mut methods = Scope::new();
+            for &(id, _) in &names.methods {
+                let s = &mut self.symbols[id];
+                s.exported = exported && names.actions.contains(&id);
+                methods.insert(s.name.clone(), id);
+            }
+            self.methods.insert(ty, methods);
+            self.components.insert(value.start, names);
         }
-        // The fence text must be the file's own bytes at its offset.
-        if text.is_empty() || self.source.get(base..base + text.len()) != Some(text) {
-            return;
+    }
+
+    /// The fields a component method reads as locals. Only a computed value
+    /// reads the others.
+    fn component_scope(&self, names: &Names, child: &syntax::Child) -> Scope {
+        let method = |id: usize| names.methods.iter().any(|m| m.0 == id);
+        names
+            .slots
+            .iter()
+            .filter(|&&id| child.method.is_some() && (child.computed || !method(id)))
+            .map(|&id| (self.symbols[id].name.clone(), id))
+            .collect()
+    }
+
+    /// The types a component's field or method header names.
+    fn component_types(&mut self, child: &syntax::Child) {
+        let (start, end) = match (&child.property, &child.method) {
+            (Some((start, ty)), _) => (*start, start + ty.len()),
+            (_, Some(f)) => {
+                let body = f.body.first().map_or(child.end, |s| s.start);
+                (child.start, body.max(child.start))
+            }
+            _ => return,
+        };
+        if self.source.get(start..end).is_some() {
+            self.type_names(start, end, child.property.is_some());
         }
+    }
+
+    /// The parameters of each method, known once its body was read.
+    fn method_parameters(&mut self, names: &Names, children: &[syntax::Child], wire: bool) {
+        for &(id, start) in &names.methods {
+            let Some(method) = children
+                .iter()
+                .find(|c| c.start == start)
+                .and_then(|c| c.method.as_ref())
+            else {
+                continue;
+            };
+            let parameters: Vec<usize> = method
+                .params
+                .iter()
+                .filter_map(|p| {
+                    self.symbols
+                        .iter()
+                        .position(|s| s.kind == "parameter" && s.selection.start == p.start)
+                })
+                .collect();
+            for &p in &parameters {
+                self.symbols[p].wire |= wire;
+            }
+            self.symbols[id].parameters = parameters;
+        }
+    }
+
+    /// Declares what a `view` or `component` block names. A view declares
+    /// parameters, a component declares fields and methods.
+    fn block_names(&mut self, args: &[Arg], children: &[syntax::Child], component: bool) -> Names {
+        if !component && !children.iter().any(|c| c.name == "#html") {
+            return Names::default();
+        }
+        let mut methods = vec![];
         let mut slots = vec![];
         let mut actions = vec![];
         let declare = |this: &mut Self,
@@ -1238,7 +1386,6 @@ impl<'a> Analysis<'a> {
             this.symbols[id].visible = 0..0;
             id
         };
-        // A view declares parameters, a component declares fields and methods.
         for arg in args.iter().skip(1) {
             if let (Some(label), Some(ty)) = (&arg.label, type_text(&arg.value)) {
                 let id = declare(
@@ -1300,22 +1447,94 @@ impl<'a> Analysis<'a> {
                 if child.computed {
                     slots.push(id);
                 }
-                // The body was read first, so its parameters are known.
-                self.symbols[id].parameters = method
-                    .params
-                    .iter()
-                    .filter_map(|p| {
-                        self.symbols
-                            .iter()
-                            .position(|s| s.kind == "parameter" && s.selection.start == p.start)
-                    })
-                    .collect();
+                methods.push((id, child.start));
                 // Only an action completes and resolves in `on={…}`.
                 if child.action {
                     actions.push(id);
                 }
             }
         }
+        if component {
+            for &id in slots
+                .iter()
+                .chain(&actions)
+                .chain(methods.iter().map(|m| &m.0))
+            {
+                self.symbols[id].wire = true;
+            }
+            // Only markup and other computed values read a computed value.
+            for (id, _) in methods.iter().filter(|m| slots.contains(&m.0)) {
+                self.symbols[*id].wire = false;
+            }
+        }
+        Names {
+            slots,
+            actions,
+            methods,
+        }
+    }
+
+    /// The method `Card.add`, or the action `Card.Action.add`.
+    fn component_method(&self, receiver: &Expr, name: &str) -> Option<usize> {
+        let (outer, action) = match &receiver.kind {
+            E::Name(outer) => (outer, false),
+            E::Property(outer, kind, false, _) if kind == "Action" => match &outer.kind {
+                E::Name(outer) => (outer, true),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if self.lookup(outer).is_some() {
+            return None;
+        }
+        let id = *self.methods.get(self.types.get(outer)?)?.get(name)?;
+        (!action || self.symbols[id].signature.starts_with("action ")).then_some(id)
+    }
+
+    /// How another file writes a symbol after the import's alias.
+    pub(super) fn outside_names(&self, id: usize) -> Vec<String> {
+        let name = &self.symbols[id].name;
+        let owner = self
+            .methods
+            .iter()
+            .find(|(_, methods)| methods.values().any(|&m| m == id));
+        owner.map_or_else(
+            || vec![name.clone()],
+            |(&ty, _)| {
+                let card = &self.symbols[ty].name;
+                vec![format!("{card}.{name}"), format!("{card}.Action.{name}")]
+            },
+        )
+    }
+
+    /// An exported action written `Card.add` or `Card.Action.add` elsewhere.
+    pub(super) fn exported_method(&self, name: &str) -> Option<usize> {
+        let (outer, name) = name.split_once('.')?;
+        let name = name.strip_prefix("Action.").unwrap_or(name);
+        let id = *self.methods.get(self.types.get(outer)?)?.get(name)?;
+        self.symbols[id].exported.then_some(id)
+    }
+
+    /// Reads each `{slot.path}` and `on={action}` in its html fence as the
+    /// expression it stands for, so hover, definition, references and rename
+    /// use the same model as code.
+    fn fence(&mut self, children: &[syntax::Child], names: Names) {
+        let Some(fence) = children.iter().find(|c| c.name == "#html") else {
+            return;
+        };
+        let (mut base, mut text) = (0, "");
+        for arg in &fence.args {
+            match (arg.label.as_deref(), &arg.value.kind) {
+                (Some("offset"), E::Int(n)) => base = *n as usize,
+                (Some("source"), E::Str(t)) => text = t,
+                _ => {}
+            }
+        }
+        // The fence text must be the file's own bytes at its offset.
+        if text.is_empty() || self.source.get(base..base + text.len()) != Some(text) {
+            return;
+        }
+        let Names { slots, actions, .. } = names;
         let mut scope = Scope::new();
         for &id in &slots {
             scope.insert(self.symbols[id].name.clone(), id);
@@ -1657,10 +1876,21 @@ impl<'a> Analysis<'a> {
                     self.expr(&arg.value);
                 }
                 let contract = self.contracts.get(name).cloned().unwrap_or_default();
+                let names = self.components.remove(&e.start);
+                let component = names.is_some();
+                let names = names.unwrap_or_else(|| self.block_names(args, children, false));
                 for child in children {
+                    if component {
+                        self.component_types(child);
+                        self.scopes.push(self.component_scope(&names, child));
+                    }
                     self.child(&alias, &contract, child);
+                    if component {
+                        self.scopes.pop();
+                    }
                 }
-                self.fence(args, children);
+                self.method_parameters(&names, children, component);
+                self.fence(children, names);
             }
             E::Call(target, args) => {
                 let mut function = None;
@@ -1711,7 +1941,9 @@ impl<'a> Analysis<'a> {
                     compiler::receiver(&base)
                 };
                 if let Some(at) = name_span(self.source, receiver.end..e.end, name) {
-                    if !method && self.nested_struct(receiver, name, &at) {
+                    if !method && let Some(id) = self.component_method(receiver, name) {
+                        self.record(at, id, false);
+                    } else if !method && self.nested_struct(receiver, name, &at) {
                     } else if method
                         && let Some((alias, export)) =
                             self.doc.types.deferred.get(&(e.start, e.end))

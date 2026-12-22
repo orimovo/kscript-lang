@@ -1547,9 +1547,17 @@ impl<'a> Context<'a> {
         };
         let id = match &target.kind {
             E::Name(name) => self.lookup(owner, name),
-            E::Property(alias, name, false, _) => {
-                let E::Name(alias) = &alias.kind else {
-                    return Ok(None);
+            E::Property(outer, name, false, _) => {
+                let (alias, name) = match &outer.kind {
+                    E::Name(alias) => (alias, std::borrow::Cow::Borrowed(name)),
+                    // `books.Book.Field.title`, declared by an imported block.
+                    E::Property(alias, block, false, _) => match &alias.kind {
+                        E::Name(alias) if self.modules[owner].imports.contains_key(alias) => {
+                            (alias, std::borrow::Cow::Owned(format!("{block}.{name}")))
+                        }
+                        _ => return Ok(None),
+                    },
+                    _ => return Ok(None),
                 };
                 let Some(&module) = self.modules[owner].imports.get(alias) else {
                     // `Book.Field.title` names a block-declared enum member.
