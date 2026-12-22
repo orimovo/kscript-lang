@@ -534,11 +534,11 @@ A block with two or more entries that can read outside the process starts those 
 | Boundary | Rule |
 | --- | --- |
 | Once | Each read is claimed by one thread and never sent again, also after a failure. A finished read answers only the same operation with the same arguments |
-| Grants | A helper holds the caller's read folder, Redis address and provider path while it works on the block, and nothing afterwards. It can call `hostRead`, `hostServiceRead`, `hostRedisRead` and `hostByteLength`. Anything else is `KS_GRANT`, even if the compiler were to admit it |
+| Grants | A helper holds the caller's read folder, Redis address and provider path until it has stopped work on the block. It can call `hostRead`, `hostServiceRead`, `hostRedisRead` and `hostByteLength`. Anything else is `KS_GRANT`, even if the compiler were to admit it |
 | Threads | Three helpers for the process, shared by all workers. With none free, the caller reads in order |
 | Work | The first 16 entries. In each, a helper spends at most 100,000 steps and never more than the caller had left when the block began |
 | Memory | Values copied to the helpers of a block: 10,000 and 256 KiB. More is read in order. Replies waiting for their caller: 16 MiB for each block |
-| Provider processes | A helper has its own, kept for the next block. All count towards the limit of 32, and helpers leave one place for each worker. One that does not start is not an answer: the caller asks its own |
+| Provider processes | A helper has its own, kept for the next block. All count towards the limit of 32, and helpers leave one place for each worker. One that does not start is not an answer: the caller asks its own. They are ended with the run |
 | Deadlines | The request's and the run's apply to helpers. ⚠️ Outside a request each read has 5 s from when it is sent. A server that answers one read at a time can therefore time out in a block where separate reads would not |
 | Stopping | At the end of the block, on a failure, when a handler outside it catches one, and at the end of the request. A failure can wait up to 750 ms for that, longer than a provider has to acknowledge a cancel. A helper stuck past it, such as in a connection attempt, keeps its thread until its own deadline |
 | ⚠️ More is sent | A later entry's reads can go out although an earlier entry fails. Reads only, but an HTTP `GET` that changes something still does |

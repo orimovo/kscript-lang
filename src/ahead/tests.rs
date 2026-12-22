@@ -303,7 +303,7 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     std::fs::write(dir.join("a.txt"), "a").unwrap();
     let path = dir.to_str().unwrap().to_owned();
     // Everything a plain run can hold, this process's own program included.
-    let exec = dir.join("app");
+    let exec = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(std::env::current_exe().unwrap(), &exec).unwrap();
     let flags = [
         "--read",
@@ -418,4 +418,16 @@ fn a_managed_site_leaves_no_block_behind_after_a_failed_request() {
     assert_eq!(busy(), 0);
     let next = block(4, Val::Null, |_| ask("a", || text("new")));
     assert!(next.iter().all(|reply| *reply == text("new")));
+}
+
+#[test]
+fn closing_ends_resting_helpers_and_a_later_block_starts_new_ones() {
+    let _alone = alone();
+    for _ in 0..20 {
+        let all = block(4, Val::Null, |n| ask(&n.to_string(), || text("a")));
+        assert!(all.iter().all(|reply| *reply == text("a")));
+        close();
+        assert_eq!(Pool::get().threads, 0);
+        assert_eq!(busy(), 0);
+    }
 }

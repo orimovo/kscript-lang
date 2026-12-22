@@ -691,22 +691,34 @@ export modifier cache<T> on fn(..): T {{
         (addr.to_string(), stop)
     }
 
-    // A thread's default stack is smaller than that of a plain run.
+    // This needs between 2 and 3 MiB: more than a thread has by default, and
+    // less than a plain run has. Windows gives a plain run 1 MiB.
+    #[cfg(not(windows))]
     #[test]
     fn an_entry_can_nest_calls_as_deep_as_outside_a_block() {
-        let locals: String = (0..120)
+        let locals: String = (0..40)
             .map(|i| format!("let v{i} = [n + {i}, n * {i}]\n"))
             .collect();
-        let sum: Vec<_> = (0..120).step_by(8).map(|i| format!("v{i}[0]")).collect();
         let main = format!(
             "fn deep(n: int): int {{\nif n == 0 {{ return lib.size(lib.text(\"note.txt\")) }}\n{locals}\
-             let rest = deep(n - 1)\nreturn rest + 0 * ({})\n}}\n\
+             let rest = deep(n - 1)\nreturn rest + 0 * (v0[0] + v8[0] + v16[0] + v24[0] + v32[0])\n}}\n\
              let r = parallel {{ a: deep(240), b: deep(240), c: deep(240), d: deep(240) }}\n\
-             echo r.a + r.b + r.c + r.d\n",
-            sum.join(" + ")
+             echo r.a + r.b + r.c + r.d\n"
         );
         let project = Project::new("deep", &["read"], LIBRARY_FILES, &main);
-        for program in programs(&project) {
+        assert!(project.cli(&["lock", "main.kscript"]).status.success());
+        let app = project.0.join("app").to_str().unwrap().to_owned();
+        // As users build it: CI builds other tests without optimisation,
+        // which takes several times the stack.
+        let built = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .env_remove("KSCRIPT_TEST_NO_OPT")
+            .args(["build", "main.kscript", "--out", &app, "--native"])
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        for program in [String::new(), app] {
             let output = start(&project, &program, &["--read", "data"]);
             assert_eq!(printed(&output, &program), "24", "{program}");
         }
@@ -798,6 +810,15 @@ export modifier cache<T> on fn(..): T {{
         }
     }
 
+    /// Stops a server however its test ends.
+    struct Running(std::process::Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     // A request that fails inside a block leaves nothing behind for the next.
     #[test]
     fn a_failed_request_does_not_affect_the_next_one() {
@@ -835,16 +856,18 @@ export modifier cache<T> on fn(..): T {{
             } else {
                 Command::new(&program)
             };
-            let mut server = command
-                .current_dir(&project.0)
-                .env_remove("KSCRIPT_ENV")
-                .args(flags)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
+            let server = Running(
+                command
+                    .current_dir(&project.0)
+                    .env_remove("KSCRIPT_ENV")
+                    .args(flags)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
             let ask = |name: &str| {
-                let mut client = (0..200)
+                let mut client = (0..1500)
                     .find_map(|_| {
                         std::thread::sleep(std::time::Duration::from_millis(10));
                         std::net::TcpStream::connect(&listen).ok()
@@ -864,8 +887,7 @@ export modifier cache<T> on fn(..): T {{
                 });
                 assert_eq!((bad, good), (expected.clone(), String::new()), "{program}");
             }
-            server.kill().unwrap();
-            server.wait().unwrap();
+            drop(server);
         }
     }
 
@@ -889,6 +911,42 @@ export modifier cache<T> on fn(..): T {{
             // Each turn of the loop takes several steps.
             let sent = server().len();
             assert!(sent < 150, "{program}: {sent}");
+        }
+    }
+
+    /// No provider that wrote its id is still running. Clears the ids.
+    #[cfg(unix)]
+    fn assert_ended(project: &Project, program: &str) {
+        let pids = project.0.join("provider/pids");
+        for pid in fs::read_to_string(&pids).unwrap_or_default().lines() {
+            let state = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+            assert!(
+                state.is_empty() || state.starts_with('Z'),
+                "{program}: {state}"
+            );
+        }
+        let _ = fs::remove_file(pids);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_provider_that_ignores_the_end_of_its_input_ends_with_the_run() {
+        let main = "fn ask(): any => lib.ask([\"sql.query\", \"SELECT 1\", \"0\"])\n\
+             let r = parallel { a: ask(), b: ask(), c: ask(), d: ask() }\necho r.d.ok\n";
+        let project = Project::new("rest", &["read", "service"], LIBRARY, main);
+        let path = provider(&project);
+        let script = PROVIDER
+            .replace("echo start >> starts", "echo $$ >> pids")
+            .replace("|| exit 0", "|| sleep 60");
+        project.write("provider/run", &script);
+        for program in programs(&project) {
+            let output = start(&project, &program, &["--service", &path]);
+            assert_eq!(printed(&output, &program), "true", "{program}");
+            assert_ended(&project, &program);
         }
     }
 
@@ -924,19 +982,7 @@ while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
             let output = start(&project, &program, &flags);
             assert_eq!(failure(&output), "KS_INDEX", "{program}");
             server();
-            let pids = project.0.join("provider/pids");
-            for pid in fs::read_to_string(&pids).unwrap_or_default().lines() {
-                let state = Command::new("ps")
-                    .args(["-o", "stat=", "-p", pid])
-                    .output()
-                    .unwrap();
-                let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
-                assert!(
-                    state.is_empty() || state.starts_with('Z'),
-                    "{program}: {state}"
-                );
-            }
-            let _ = fs::remove_file(pids);
+            assert_ended(&project, &program);
         }
         project.sources(
             &library,

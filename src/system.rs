@@ -115,6 +115,11 @@ pub(crate) fn borrow(lent: Lent) {
     });
 }
 
+/// A helper thread ends, and its provider process now rather than later.
+pub(crate) fn end_help() {
+    HOST.set(Host::default());
+}
+
 /// Between blocks a helper has no grants.
 pub(crate) fn give_back() {
     HOST.with_borrow_mut(|host| {
@@ -258,9 +263,11 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
     error_code: fn(&E) -> &str,
 ) -> Result<T, E> {
     if !parallel() {
-        return worker(execute, error_code);
+        let result = worker(execute, error_code);
+        crate::ahead::close();
+        return result;
     }
-    std::thread::scope(|scope| {
+    let result = std::thread::scope(|scope| {
         let make_worker = &make_worker;
         let workers = HOST.with_borrow_mut(|host| {
             host.listener = Some(Arc::default());
@@ -298,7 +305,9 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
             }
         }
         worker(execute, error_code)
-    })
+    });
+    crate::ahead::close();
+    result
 }
 
 // Reuse code and the listener, never a failed execution's state or budget.
@@ -1284,5 +1293,6 @@ pub(crate) fn managed(
             eprintln!("Request failed: {}", err["code"])
         }
     }
+    crate::ahead::close();
     Ok(String::new())
 }

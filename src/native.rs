@@ -249,6 +249,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn helping() -> bool { false }
             pub fn stopped() -> bool { false }
             pub fn finish() {}
+            pub fn close() {}
             pub fn read(_:&str,_:&[crate::values::Val],_:std::time::Instant,_:impl FnOnce()->bool,run:impl FnOnce()->Checked<Reply>)->Checked<Reply>{run()}"#
         };
         writeln!(source, "mod ahead {{\n{ahead}\n}}").unwrap();

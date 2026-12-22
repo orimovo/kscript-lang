@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Threads beside the callers, across the process. They stay for its life.
+/// Threads beside the callers, across the process. They stay until its run ends.
 pub const HELPERS: usize = 3;
 /// Entries of one block that a helper may run. Later ones wait for the caller.
 const MAX_ENTRIES: usize = 16;
@@ -453,13 +453,16 @@ struct Pool {
     threads: usize,
     busy: usize,
     jobs: VecDeque<Job>,
+    closing: bool,
 }
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     threads: 0,
     busy: 0,
     jobs: VecDeque::new(),
+    closing: false,
 });
 static WORK: Condvar = Condvar::new();
+static CLOSED: Condvar = Condvar::new();
 
 impl Pool {
     fn get() -> MutexGuard<'static, Pool> {
@@ -492,12 +495,41 @@ impl Pool {
     }
 }
 
+/// At the end of a run: helpers at rest end, and their providers with them.
+pub fn close() {
+    let until = Instant::now() + GRACE;
+    let mut pool = Pool::get();
+    if pool.threads == 0 {
+        return;
+    }
+    pool.closing = true;
+    WORK.notify_all();
+    while pool.threads > pool.busy {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        pool = match CLOSED.wait_timeout(pool, left) {
+            Ok((pool, _)) => pool,
+            Err(e) => e.into_inner().0,
+        };
+    }
+    pool.closing = false;
+}
+
 fn serve() {
     loop {
         let mut pool = Pool::get();
         let job = loop {
             match pool.jobs.pop_front() {
                 Some(job) => break job,
+                // Never one that a block has reserved.
+                None if pool.closing && pool.threads > pool.busy => {
+                    crate::system::end_help();
+                    pool.threads -= 1;
+                    CLOSED.notify_all();
+                    return;
+                }
                 None => pool = WORK.wait(pool).unwrap_or_else(|e| e.into_inner()),
             }
         };
