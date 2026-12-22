@@ -110,3 +110,74 @@ impl Compiler<'_, '_> {
         Ok("any".into())
     }
 }
+
+#[cfg(feature = "host")]
+impl Context<'_> {
+    /// A `computed` value is read while a page is drawn, any number of times.
+    /// So nothing it reaches may have an effect, depend on anything but the
+    /// component's fields, or come back to it. The compiled calls are followed,
+    /// which covers methods, guards and add-ons too.
+    pub(super) fn check_computed(&self, sources: &[(String, Vec<Span>)]) -> Result<()> {
+        let bodies: Vec<&Body> = self
+            .program
+            .bodies
+            .iter()
+            .chain(self.deferred.iter().map(|d| &d.body))
+            .collect();
+        let computed = |id: usize| {
+            let function = id.checked_sub(1).and_then(|at| self.functions.get(at));
+            function.is_some_and(|(_, f)| f.name.contains(".@computed:"))
+        };
+        // Effects first, each in the value that has it, then cycles.
+        for cycles in [false, true] {
+            for id in (1..=self.functions.len()).filter(|&id| computed(id)) {
+                let mut seen = HashSet::new();
+                for (op, &span) in bodies[id].ops.iter().zip(&sources[id].1) {
+                    let mut pending = vec![];
+                    let mut reason = self.effect(op, &mut pending);
+                    while reason.is_none()
+                        && let Some(next) = pending.pop()
+                    {
+                        if cycles && next == id {
+                            reason = Some("A computed value cannot depend on itself");
+                        } else if (cycles || !computed(next)) && seen.insert(next) {
+                            pending.extend(self.next.get(&next).map(|next| next.id));
+                            reason = bodies[next]
+                                .ops
+                                .iter()
+                                .find_map(|op| self.effect(op, &mut pending));
+                        }
+                    }
+                    if let Some(message) = reason {
+                        let error = err("KS_COMPUTED", span, message);
+                        let module = &self.modules[self.functions[id - 1].0];
+                        return Err(in_module(module, error));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Why a computed value cannot reach `op`, or the functions it leads to.
+    fn effect(&self, op: &Op, pending: &mut Vec<usize>) -> Option<&'static str> {
+        match *op {
+            Op::Call(to, _) | Op::Closure(to, _, _) | Op::Attach(_, to, _) => pending.push(to),
+            // Measuring text only reads its argument.
+            Op::Host(k) if &*self.program.strings[k] == "hostByteLength" => {}
+            Op::Host(_) | Op::Echo => {
+                return Some("A computed value only reads the component's fields");
+            }
+            // What an add-on kept depends on earlier calls and the clock.
+            Op::Method(k, _) if matches!(&*self.program.strings[k], "#slotGet" | "#slotPut") => {
+                return Some("A computed value cannot use an add-on that keeps results");
+            }
+            // Which function runs is not known here.
+            Op::Apply(_) | Op::Invoke(..) => {
+                return Some("A computed value cannot call a function it was given");
+            }
+            _ => {}
+        }
+        None
+    }
+}
