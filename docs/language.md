@@ -1754,11 +1754,11 @@ component Rename {
 | Rule | Detail |
 |---|---|
 | `bind={title}` | Names an input of the action of the `on:submit` form around it, never a field. It writes `name="title"`, or accepts that same name written before it. It does not write the value. An input the action does not declare is `KS_NAME` |
-| Where `bind` fits | On `input`, `textarea` or `select` that sends one text value: no `checkbox`, `radio` or `file`, and no `form`, `multiple` or `disabled` (`KS_VIEW`). Not inside a `k:` block of the form, where it could be missing or repeated |
-| All or none | A form that binds one input binds each input of the action once (`KS_VIEW`). A form without `bind` is as before |
-| `on:click={clear}` | The same as `on={clear}`: a real submit button. No script is involved |
-| `computed name(): Type` | Read as `{name()}` in the markup and in other computed values. It is not a field, an input or an action, and code outside the component and its actions cannot call it. It takes no parameters, guard or add-on, and its type is required (`KS_SIGNATURE`). Needs a [typed view](#typed-views) |
-| Pure | A computed value reads only the fields. Output, any host call such as the clock or a file, a call through a function value, and a value that reaches itself are `KS_COMPUTED`. Everything it calls is checked too |
+| Where `bind` fits | On `input`, `textarea` or `select` that sends one text value: no `checkbox`, `radio` or `file`, and no `form`, `multiple` or `disabled` (`KS_VIEW`). Not inside a `k:` block of the form, where it could be missing or repeated, nor in `svg`, `math` or another `select`. ⚠️ A disabled `fieldset` around it still leaves it out |
+| All or none | A form that binds one input binds each input of the action once (`KS_VIEW`). Beside a `bind`, write other names in full, without a slot or a character reference. A form without `bind` is as before |
+| `on:click={clear}` | The same as `on={clear}`: a real submit button. No script is involved. In a component, `on:click` or `bind` without braces is `KS_VIEW` outside `k:raw` |
+| `computed name(): Type` | Read as `{name()}` in the markup and in other computed values. It is not a field, an input or an action. An action, a `fn` and code outside the component cannot call it. It takes no parameters, guard or add-on, and its type is required (`KS_SIGNATURE`). Needs a [typed view](#typed-views) |
+| Pure | A computed value reads only the fields. Output, any host call such as the clock or a file, a call through a function value, an [add-on that keeps results](#keep-a-result), and a value that reaches itself are `KS_COMPUTED`. Everything it calls is checked too |
 
 `computed` is a word only before a name and `(` inside a named block.
 

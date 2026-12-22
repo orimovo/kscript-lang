@@ -699,6 +699,38 @@ fn a_binding_names_one_input_of_its_form() {
             "KS_VIEW",
             "<input bind={by}>",
         ),
+        (bound, "<input name bind={title}>", "KS_VIEW", ""),
+        (
+            bound,
+            "<svg><desc>x</desc></svg><select><input bind={title}></select>",
+            "KS_VIEW",
+            "bind={title}",
+        ),
+        (
+            bound,
+            "<input bind={title}><k:raw><input name=\"title\"></k:raw>",
+            "KS_VIEW",
+            "title",
+        ),
+        (
+            bound,
+            "<input bind={title}><input name=\"&#116;itle\">",
+            "KS_VIEW",
+            "&#116;itle",
+        ),
+        (
+            bound,
+            "<input bind={title}><input name=\"{title}\">",
+            "KS_VIEW",
+            "{title}",
+        ),
+        // An earlier form with a bind once made this panic.
+        (
+            "</form>",
+            "</form><form on:submit={clear}><k:raw></form></k:raw></form>",
+            "KS_VIEW",
+            "<k:raw></form>",
+        ),
         // Every input or none.
         (bound, "", "KS_VIEW", "{rename}"),
         (select, "<input name=\"by\">", "KS_VIEW", "{rename}"),
@@ -737,6 +769,11 @@ fn a_binding_names_one_input_of_its_form() {
         assert_ne!(source, RENAME, "{from}");
         assert_eq!(p.refused(&source), (code.into(), at.into()), "{to}");
     }
+    p.output(&RENAME.replacen(
+        "</form>",
+        "</form><k:raw><p bind=\"x\" on:click=\"y\"></p></k:raw>",
+        1,
+    ));
     // Two forms may bind the same input, and a form without bind is as before.
     let twice = "</form><form on:submit={rename}><input bind={title}><input bind={by}></form>";
     p.output(&RENAME.replacen("</form>", twice, 1));
@@ -777,6 +814,26 @@ fn a_computed_value_is_a_pure_read() {
             assert_eq!(text, at, "{to}");
         }
     }
+    // What an add-on kept is not a read of the fields.
+    p.put(
+        "keep.kscript",
+        "export modifier kept(age: duration = 5m) on fn(..): string {\n    let found: string? = slot.get(call.key)\n    if found != null => return found\n    let made = next()\n    slot.put(call.key, made, age)\n    return made\n}\n",
+    );
+    let kept = format!(
+        "import './keep.kscript' {{ kept }}\n{}fn slow(n: int): string->kept() => \"{{n}}\"\n",
+        RENAME.replace(mark, "computed mark(): string => slow(count)")
+    );
+    assert_eq!(
+        p.refused(&kept),
+        ("KS_COMPUTED".into(), "slow(count)".into())
+    );
+    // Many reads in a long page stay within the expansion limit.
+    let many = format!(
+        "</form><p>{}{}</p>",
+        "text ".repeat(4000),
+        "{caption()}".repeat(200)
+    );
+    p.output(&RENAME.replacen("</form>", &many, 1));
     // It is no field, no input and no action.
     let state = "let s: Rename = {title: \"a\", count: 1, caption: \"x\"}";
     assert_eq!(p.refused(&format!("{RENAME}{state}")).0, "KS_FIELD");

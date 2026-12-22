@@ -247,7 +247,7 @@ impl Component<'_> {
 }
 
 /// `<form on:submit={…}>` up to its end tag.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Form {
     /// Open blocks when it started.
     depth: usize,
@@ -291,6 +291,8 @@ struct Scan<'a> {
     /// Inside any form.
     form: bool,
     open: Form,
+    /// The body of a `k:raw`, which is copied as written.
+    raw: bool,
     /// The inputs written `bind={…}` and the names written by hand.
     bound: Vec<Range>,
     named: Vec<Range>,
@@ -420,6 +422,9 @@ impl Scan<'_> {
         if !listed("input textarea select", tag) {
             return Err(self.reject("Only input, textarea and select take bind=", name, end));
         }
+        if self.select || !self.foreign.is_empty() {
+            return Err(self.reject("bind cannot be inside a select, svg or math", name, end));
+        }
         // Inside a block the input could be absent or repeated.
         if self.blocks.len() != self.open.depth {
             return Err(self.reject("bind cannot be inside a k: block of its form", name, end));
@@ -453,6 +458,10 @@ impl Scan<'_> {
             return Ok(());
         }
         let given = &self.named[self.open.named..];
+        // What these spell is only known to a browser or once it runs.
+        if let Some(&(from, to)) = given.iter().find(|n| text(n).contains(['&', '{'])) {
+            return Err(self.reject("Write this name in full beside bind", from, to));
+        }
         if let Some(&(from, to)) = given
             .iter()
             .find(|n| bound.iter().any(|b| text(b) == text(n)))
@@ -725,7 +734,9 @@ impl Scan<'_> {
             select: self.select,
             submit: self.submit,
             form: self.form,
-            open: self.open,
+            // Its inputs are its own, and it closes no form around it.
+            open: Form::default(),
+            raw: true,
             bound: vec![],
             named: vec![],
             sent: Sent::default(),
@@ -743,6 +754,8 @@ impl Scan<'_> {
             return Err(self.reject("k:raw holds complete markup", at, to));
         }
         self.form = body.form;
+        let outer = |(a, b): Range| (from + a, from + b);
+        self.named.extend(body.named.into_iter().map(outer));
         // The empty text on each side takes the trimming of the outer text.
         for text in ["", &source[from..to], ""] {
             self.pieces.push(Piece::Static(text.to_owned()));
@@ -1084,11 +1097,16 @@ impl Scan<'_> {
                 at += 1;
             }
             // As text these would leave a control that does nothing.
-            let named =
-                self.typed && self.component.is_some() && listed("on:click bind", &attribute);
+            let named = !self.raw
+                && self.typed
+                && self.component.is_some()
+                && listed("on:click bind", &attribute);
             if bytes.get(at) != Some(&b'=') {
                 if named {
                     return Err(self.reject("Write the name in braces", from, value.1));
+                }
+                if attribute == "name" {
+                    self.sent.name = self.sent.name.or(Some((value.1, value.1)));
                 }
                 continue;
             }
@@ -1374,11 +1392,8 @@ fn scan(
         select: false,
         submit: None,
         form: false,
-        open: Form {
-            depth: 0,
-            bound: 0,
-            named: 0,
-        },
+        open: Form::default(),
+        raw: false,
         bound: vec![],
         named: vec![],
         sent: Sent::default(),

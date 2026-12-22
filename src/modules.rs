@@ -3716,7 +3716,7 @@ fn lower_computed(
 }
 
 /// Each field as a local, then each computed value as `caption()`. A local
-/// function is expanded where it is called, so an unused one costs nothing.
+/// function is expanded where it is called, so an unused one emits no code.
 #[cfg(feature = "host")]
 fn component_locals(name: &str, children: &[syntax::Child], start: usize, end: usize) -> Vec<Stmt> {
     use syntax::{Arg, E, Expr};
@@ -3749,7 +3749,12 @@ fn component_locals(name: &str, children: &[syntax::Child], start: usize, end: u
             result: None,
             body: vec![stmt(S::Return(Some(call)))],
         };
-        stmt(S::Lambda(c.name.clone(), Box::new(read)))
+        // The span is its size to the expansion limit: one call, not the block.
+        Stmt {
+            kind: S::Lambda(c.name.clone(), Box::new(read)),
+            start,
+            end: start,
+        }
     });
     fields.chain(computed).collect()
 }

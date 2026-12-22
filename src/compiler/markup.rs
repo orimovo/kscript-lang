@@ -168,6 +168,10 @@ impl Context<'_> {
             Op::Host(_) | Op::Echo => {
                 return Some("A computed value only reads the component's fields");
             }
+            // What an add-on kept depends on earlier calls and the clock.
+            Op::Method(k, _) if matches!(&*self.program.strings[k], "#slotGet" | "#slotPut") => {
+                return Some("A computed value cannot use an add-on that keeps results");
+            }
             // Which function runs is not known here.
             Op::Apply(_) | Op::Invoke(..) => {
                 return Some("A computed value cannot call a function it was given");
