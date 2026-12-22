@@ -339,7 +339,8 @@ A [union](language.md#unions-of-structs) adds no way to read a field. It says wh
 | --- | --- |
 | Unknown data | The literal field picks one struct, and only that one is checked, so its rules, unknown-field handling and `private` refusals apply. No member is tried in turn. Nothing matching fails, naming the field and never its value |
 | No literal field | Refused by the compiler where data would become the union, and at run time for a callback, a generic result or an untyped function |
-| Typed value | Marked with its struct when it enters. The mark is not in JSON, printed text or equality, and a write to the map, or a check as a plain struct, clears it |
+| Typed value | Marked with its struct when it enters. The mark is not in JSON, printed text or equality. A write to the map, or a check as any plain struct, clears it, also for a struct with `private` fields |
+| Proof of `private` fields | Kept apart from that mark. A union neither gives a value the proof that its declaring file made it nor takes it away from that struct, so a value goes to a plain struct and back as it does without a union. Entering the union as another struct drops the proof |
 | `private`, `hidden` | A field `private` in one member is not readable through the union, in any file. `m["name"]` is refused. After a `match`, the struct's own rules apply |
 | Exposed models | Every member is checked, so a union holding an unexposed model or an untyped field is `KS_EXPOSE`. Nothing is dropped from a union: it is refused |
 | A member's own `toJson` | `toJson` on the union is refused, as it would write what that method leaves out. As for a plain struct, `toJson` on a list or struct holding the value, and `withHidden`, still use the built-in one: mark such fields `private` or `hidden` |

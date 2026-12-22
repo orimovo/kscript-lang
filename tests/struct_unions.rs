@@ -79,6 +79,8 @@ impl Project {
 
     fn native(&self) -> std::process::Output {
         let binary = self.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        // One project may build several sources.
+        let _ = fs::remove_file(&binary);
         self.invoke("build", &["--out", binary.to_str().unwrap()], 0);
         Command::new(binary).output().unwrap()
     }
@@ -238,22 +240,99 @@ fn a_member_may_have_a_function_field() {
 
 #[test]
 fn a_value_checked_as_another_struct_is_no_longer_the_member() {
-    Project::new(
-        "struct Admin { name: string }\nstruct Guest { name: string }\ntype Who = Admin | Guest\nfn role(x: Who): string => match x { Admin => \"admin\", Guest => \"guest\" }\nlet a: Who = Admin(name: \"a\")\nlet open: any = a\nlet g: Guest = open\necho role(g)\necho [g]->map(role)",
-    )
-    .parity_fails("KS_TYPE");
+    for (admin, guest) in [
+        ("", ""),
+        (", level: private set int = 0", ", level: int"),
+        (", token?: private string", ", token?: string"),
+    ] {
+        let types = format!(
+            "struct Admin {{ name: string{admin} }}\nstruct Guest {{ name: string{guest} }}\ntype Who = Admin | Guest\nfn role(x: Who): string => match x {{ Admin => \"admin\", Guest => \"guest\" }}\n"
+        );
+        // A struct that was never in a union, and one that left it.
+        for start in [
+            "let open: any = Admin(name: \"a\")",
+            "let a: Who = Admin(name: \"a\")\nlet open: any = a",
+        ] {
+            let source = format!("{types}{start}\nlet g: Guest = open\n");
+            Project::new(&format!("{source}echo role(g)")).parity("guest");
+            Project::new(&format!("{source}echo [g]->map(role)")).parity_fails("KS_TYPE");
+        }
+        Project::new(&format!(
+            "{types}fn demote(a: Admin): Guest => a\nlet g = demote(Admin(name: \"a\"))\necho [g]->map(role)"
+        ))
+        .parity_fails("KS_TYPE");
+    }
+}
+
+#[test]
+fn a_union_neither_loses_nor_forges_a_private_field() {
+    let project = Project::new("");
+    project.put(
+        "staff.kscript",
+        "export struct Admin { name: string, level: private set int = 0 }\nexport struct Guest { name: string, level: int }\nexport type Who = Admin | Guest\nexport fn admin(): Who => Admin(name: \"a\", level: 7)\nexport fn role(x: Who): string => match x { Admin => \"admin {x.level}\", Guest => \"guest {x.level}\" }\n",
+    );
+    let head = "import './staff.kscript' as staff\n";
+    // Through the plain struct and back, the declaring file's value is kept.
+    project.put(
+        "main.kscript",
+        &format!(
+            "{head}let a: any = staff.admin()\nlet g: staff.Guest = a\nlet open: any = g\nlet back: staff.Admin = open\necho back.level\necho staff.role(back)\necho staff.role(g)"
+        ),
+    );
+    project.parity("7\nadmin 7\nguest 7");
+    // Another file's value gains nothing by passing through the union.
+    for through in [
+        "let open: any = g",
+        "let w: staff.Who = g\nlet open: any = w",
+    ] {
+        project.put(
+            "main.kscript",
+            &format!(
+                "{head}let g: staff.Guest = {{name: \"a\", level: 9}}\n{through}\nlet back: staff.Admin = open\necho back.level"
+            ),
+        );
+        project.parity_fails("KS_PRIVATE");
+    }
+    // A guest that was an admin leaves the union as a guest.
+    project.put(
+        "main.kscript",
+        &format!(
+            "{head}let a: any = staff.admin()\nlet g: staff.Guest = a\nlet w: staff.Who = g\necho staff.role(w)\nlet open: any = w\nlet back: staff.Admin = open\necho back.level"
+        ),
+    );
+    project.parity_fails("KS_PRIVATE");
 }
 
 #[test]
 fn a_union_costs_no_depth_and_long_type_chains_compile() {
-    let mut json = "{\"k\":\"l\"}".to_owned();
-    for _ in 0..40 {
-        json = format!("{{\"k\":\"n\",\"c\":{json}}}");
+    // The deepest data a plain struct takes, at the root and below it.
+    for (levels, fits) in [(48, true), (49, false)] {
+        let mut json = "{\"k\":\"l\"}".to_owned();
+        for _ in 1..levels {
+            json = format!("{{\"k\":\"n\",\"c\":{json}}}");
+        }
+        for types in [
+            "struct Leaf { k: \"l\" }\nstruct Node { k: \"n\", c: Tree }\ntype Tree = Leaf | Node",
+            "struct Tree { k: string, c?: Tree }",
+        ] {
+            let project = Project::new(&format!(
+                "{types}\nlet t: Tree = '{json}'->parseJson()\necho 1"
+            ));
+            match (fits, types.contains("Leaf")) {
+                (false, _) => project.parity_fails("KS_TYPE"),
+                (true, true) => {
+                    project.put(
+                        "main.kscript",
+                        &format!(
+                            "{types}\nfn count(t: Tree): int => match t {{ Leaf => 1, Node => 1 + count(t.c) }}\nlet t: Tree = '{json}'->parseJson()\necho count(t)"
+                        ),
+                    );
+                    project.parity("48");
+                }
+                (true, false) => project.parity("1"),
+            }
+        }
     }
-    Project::new(&format!(
-        "struct Leaf {{ k: \"l\" }}\nstruct Node {{ k: \"n\", c: Tree }}\ntype Tree = Leaf | Node\nfn count(t: Tree): int => match t {{ Leaf => 0, Node => 1 + count(t.c) }}\nlet t: Tree = '{json}'->parseJson()\necho count(t)"
-    ))
-    .parity("40");
     let chain = 12_000;
     let mut source = format!(
         "struct A {{ n: int }}\nstruct B {{ m: int }}\ntype AB = A | B\nstruct S{chain} {{ z: AB }}\n"

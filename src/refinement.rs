@@ -301,12 +301,12 @@ impl Rule {
         }
     }
 
-    /// The mark a value of the member `kind` carries inside a union.
+    /// What `Shared::member` answers for a value held as the member `kind`.
     pub(crate) fn member_mark(kind: &str, rules: &[Rule]) -> Option<u32> {
         let id = rule_id(kind)?;
         Some(match rules.get(id)?.mark() {
             (0, _) => (id as u32 + 2) | MEMBER,
-            (mark, _) => mark,
+            (mark, _) => mark | MEMBER,
         })
     }
 
@@ -351,12 +351,14 @@ impl Rule {
             let Val::Map(items) = &input else {
                 return Err("KS_TYPE".into());
             };
-            let kind = self.member(items, items.mark(), rules)?;
+            let kind = self.member(items, items.member(), rules)?;
             let mark = Self::member_mark(kind, rules).ok_or("KS_TYPE")?;
+            let member = rule_id(kind)
+                .and_then(|id| rules.get(id))
+                .ok_or("KS_TYPE")?;
             // The union is no level of its own in the data.
-            let depth = depth.saturating_sub(1);
-            return match Self::kind(kind, input, rules, depth, decode)? {
-                Val::Map(items) => Ok(Val::Map(items.with_mark(mark))),
+            return match member.validate(input, rules, depth, decode)? {
+                Val::Map(items) => Ok(Val::Map(items.with_member(mark))),
                 _ => Err("KS_TYPE".into()),
             };
         }
@@ -403,7 +405,7 @@ impl Rule {
             // Only the declaring file's check, or a value this very type
             // already checked, may carry a private field.
             let (mark, own) = self.mark();
-            let marked = mark != 0 && items.mark() == mark;
+            let marked = mark != 0 && items.proof() == mark;
             let trusted = own || marked;
             let supplied = mark != 0 && items.keys().any(|key| self.private(key).is_some());
             // Refused before any other check, so supplying one is always
@@ -476,8 +478,9 @@ impl Rule {
                 return Ok(Val::Map(items.clone().with_mark(mark)));
             }
             // Checked as this struct, it is no longer the union member it was.
-            if items.mark() != items.proof() {
-                return Ok(Val::Map(items.clone().with_mark(0)));
+            if items.member() != 0 {
+                let proof = items.proof();
+                return Ok(Val::Map(items.clone().with_mark(proof)));
             }
             return Ok(value);
         }
@@ -656,7 +659,7 @@ fn fault(
         && depth < 48
         && let Val::Map(items) = &input
     {
-        match rule.member(items, items.mark(), rules) {
+        match rule.member(items, items.member(), rules) {
             Ok(kind) => return fault(input.clone(), kind, rules, depth, path, found, decode),
             Err(code) => {
                 let path = match (rule.text.first(), path) {
@@ -700,7 +703,7 @@ fn fault(
         };
         let (mark, own) = rule.mark();
         let supplied = items.contains_key(key) && rule.private(key).is_some();
-        if supplied && !own && items.mark() != mark {
+        if supplied && !own && items.proof() != mark {
             found.push(Failure {
                 path,
                 expected: name(kind, rules),
@@ -710,7 +713,7 @@ fn fault(
             continue;
         }
         // The type's own covered value was checked when it was marked.
-        if items.mark() == mark
+        if items.proof() == mark
             && rule.private(key) == Some(true)
             && items.get(key).is_some_and(Val::is_private)
         {

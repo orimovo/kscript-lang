@@ -205,8 +205,9 @@ Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP reg
 | --- | --- |
 | A member with a function-typed field panicked the compiler | Fixed: `a_member_may_have_a_function_field` |
 | Long struct chains overflowed the stack, and many casts compiled slowly | Fixed, one cached walk: `a_union_costs_no_depth_and_long_type_chains_compile`. No timing test |
-| A value kept its old member mark after a check as another struct | Fixed: `a_value_checked_as_another_struct_is_no_longer_the_member` |
-| A union used two depth levels | Fixed, same test as the chain |
+| A value kept its old member mark after a check as another struct | Fixed in two steps, the second for structs with `private` or `private set` fields (re-check at `ad2ced2`): `a_value_checked_as_another_struct_is_no_longer_the_member`, `a_union_neither_loses_nor_forges_a_private_field` |
+| A union used two depth levels, then one at the root | Fixed, tested at 48 and 49 levels beside a plain struct, same test as the chain |
+| `holds_union` walks once per distinct cast target, so many distinct casts are quadratic: 3,000 took 1.33 s (reviewer's figure) | Open, low. Only in programs with a union |
 | Callbacks, generic results and untyped functions are checked at run time, not by the compiler | Documented, fails closed |
 | `Box<Pet>` from `Box(item: Dog(..))` is `KS_TYPE` | Open, fails closed |
 

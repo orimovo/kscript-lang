@@ -1154,7 +1154,7 @@ impl Val {
             "#is" => {
                 return Ok(Bool(matches!(
                     (&self, &right),
-                    (Map(items), Int(tag)) if i64::from(items.mark()) == *tag
+                    (Map(items), Int(tag)) if i64::from(items.member()) == *tag
                 )));
             }
             "==" | "!=" | "===" | "!==" => {

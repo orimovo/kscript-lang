@@ -9,10 +9,17 @@ pub const TAGGED: u32 = 1;
 /// Set in the mark of a struct held as a union member. It says which member,
 /// and proves nothing: it is not part of the value's equality.
 pub const MEMBER: u32 = 1 << 31;
+/// Set beside `MEMBER` when the mark only names the member: the value never
+/// had that type's own mark, and a union must not hand it one.
+const UNPROVED: u32 = 1 << 30;
 
-/// The mark, unless it only names a union member.
+/// The mark, without what a union added.
 fn proof(mark: u32) -> u32 {
-    if mark & MEMBER == 0 { mark } else { 0 }
+    if mark & UNPROVED == 0 {
+        mark & !MEMBER
+    } else {
+        0
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,6 +111,22 @@ impl<T: Clone, M> Shared<T, M> {
     /// The mark of a constructed variant or a struct with private fields.
     pub fn proof(&self) -> u32 {
         proof(self.mark())
+    }
+
+    /// `MEMBER` and the member's mark while held as one, else zero.
+    pub fn member(&self) -> u32 {
+        let mark = self.mark();
+        if mark & MEMBER == 0 {
+            0
+        } else {
+            mark & !UNPROVED
+        }
+    }
+
+    /// This map held as that `member`, keeping only that type's own proof.
+    pub fn with_member(self, member: u32) -> Self {
+        let proved = self.proof() | MEMBER == member;
+        self.with_mark(if proved { member } else { member | UNPROVED })
     }
 
     /// Both handles hold the same object.
