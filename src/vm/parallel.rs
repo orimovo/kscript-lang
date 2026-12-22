@@ -5,10 +5,9 @@
 //! and the step budget are therefore those of the sequential order. An entry
 //! that can read through the host is never joined: a discarded attempt would
 //! read twice, and a child thread holds no grant.
-use super::{Body, Frame, Join, Op, Program};
-use crate::gc::Shared;
+use super::{Body, Frame, Op, Program};
+use crate::packed::{Packed, Room, unpack};
 use crate::values::Val;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -22,7 +21,6 @@ const MIN_STEPS: usize = 20_000;
 /// Bounds on what one side of a join copies.
 const MAX_NODES: usize = 100_000;
 const MAX_COPIED: usize = 4 << 20;
-const MAX_DEPTH: usize = 32;
 
 /// Helper threads alive in the whole process, across requests and nesting.
 static HELPERS: AtomicUsize = AtomicUsize::new(0);
@@ -156,135 +154,6 @@ impl Program {
     }
 }
 
-// A value on its way between two threads' heaps.
-enum Packed {
-    Null,
-    Bool(bool),
-    Int(i64),
-    Float(f64),
-    Duration(i64),
-    Str(String),
-    Handle(String),
-    Email(String),
-    Uuid(String),
-    Path(String),
-    Money(String, i64),
-    Bytes(Vec<u8>),
-    List(Vec<Packed>),
-    Map(Vec<(String, Packed)>, u32, Option<String>),
-    Hidden(Box<Packed>),
-}
-
-struct Room {
-    nodes: usize,
-    bytes: usize,
-}
-
-impl Room {
-    fn new(share: usize) -> Self {
-        Room {
-            nodes: MAX_NODES / share,
-            bytes: MAX_COPIED / share,
-        }
-    }
-
-    fn text(&mut self, text: &str) -> Option<String> {
-        self.bytes = self.bytes.checked_sub(text.len())?;
-        Some(text.to_owned())
-    }
-
-    // Functions, attached methods and domain values stay on their thread.
-    fn pack(&mut self, value: &Val, depth: usize) -> Option<Packed> {
-        self.nodes = self.nodes.checked_sub(1)?;
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        Some(match value {
-            Val::Null => Packed::Null,
-            Val::Bool(v) => Packed::Bool(*v),
-            Val::Int(v) => Packed::Int(*v),
-            Val::Float(v) => Packed::Float(*v),
-            Val::Duration(v) => Packed::Duration(*v),
-            Val::Str(v) => Packed::Str(self.text(v)?),
-            Val::Handle(v) => Packed::Handle(self.text(v)?),
-            Val::Email(v) => Packed::Email(self.text(v)?),
-            Val::Uuid(v) => Packed::Uuid(self.text(v)?),
-            Val::Path(v) => Packed::Path(self.text(v)?),
-            Val::Money(code, units) => Packed::Money(self.text(code)?, *units),
-            Val::Bytes(v) => {
-                self.bytes = self.bytes.checked_sub(v.len())?;
-                Packed::Bytes(v.to_vec())
-            }
-            Val::List(items) => Packed::List(
-                items
-                    .iter()
-                    .map(|item| self.pack(item, depth + 1))
-                    .collect::<Option<_>>()?,
-            ),
-            Val::Map(items) if items.metadata.is_empty() => Packed::Map(
-                items
-                    .iter()
-                    .map(|(key, item)| Some((self.text(key)?, self.pack(item, depth + 1)?)))
-                    .collect::<Option<_>>()?,
-                items.mark(),
-                match items.written() {
-                    Some(written) => Some(self.text(written)?),
-                    None => None,
-                },
-            ),
-            Val::Hidden(inner) => Packed::Hidden(Box::new(self.pack(inner, depth + 1)?)),
-            Val::Map(_) | Val::Native(_) | Val::Function(_) => return None,
-        })
-    }
-}
-
-fn unpack(value: &Packed) -> Val {
-    let text = |v: &String| v.as_str().into();
-    match value {
-        Packed::Null => Val::Null,
-        Packed::Bool(v) => Val::Bool(*v),
-        Packed::Int(v) => Val::Int(*v),
-        Packed::Float(v) => Val::Float(*v),
-        Packed::Duration(v) => Val::Duration(*v),
-        Packed::Str(v) => Val::Str(text(v)),
-        Packed::Handle(v) => Val::Handle(text(v)),
-        Packed::Email(v) => Val::Email(text(v)),
-        Packed::Uuid(v) => Val::Uuid(text(v)),
-        Packed::Path(v) => Val::Path(text(v)),
-        Packed::Money(code, units) => Val::Money(text(code), *units),
-        Packed::Bytes(v) => Val::Bytes(v.as_slice().into()),
-        Packed::List(items) => Val::List(Shared::new(items.iter().map(unpack).collect())),
-        Packed::Map(items, mark, written) => {
-            let map: std::collections::BTreeMap<_, _> =
-                items.iter().map(|(k, v)| (k.clone(), unpack(v))).collect();
-            let written = written.as_deref().map(Into::into);
-            Val::Map(Shared::new(map).with_mark(*mark).with_written(written))
-        }
-        Packed::Hidden(inner) => Val::Hidden(Rc::new(unpack(inner))),
-    }
-}
-
-// The slots of the enclosing frame that the entries read.
-fn inputs(program: &Program, body: &Body, join: &Join) -> Vec<usize> {
-    let mut slots = std::collections::BTreeSet::new();
-    for &(start, end) in &join.entries {
-        for &op in &body.ops[start..end] {
-            match op {
-                Op::Load(slot) | Op::LocalField(slot, _, _) => {
-                    slots.insert(slot);
-                }
-                Op::RangeEnd(a, b, _) | Op::Advance(a, b, _) => slots.extend([a, b]),
-                Op::Group(layout, _) => slots.extend(&program.slots[layout]),
-                Op::Attach(_, _, layout) | Op::Closure(_, layout, _) => {
-                    slots.extend(program.slots[layout].iter().step_by(2));
-                }
-                _ => {}
-            }
-        }
-    }
-    slots.into_iter().collect()
-}
-
 impl Program {
     // One entry, with its caller's depth, locals and stack height, so the
     // same limits apply as in order.
@@ -317,6 +186,10 @@ impl Program {
         )
         .ok()?
     }
+}
+
+fn share(of: usize) -> Room {
+    Room::new(MAX_NODES / of, MAX_COPIED / of)
 }
 
 struct Permits(usize);
@@ -374,9 +247,11 @@ pub(crate) fn join(
     if permits.0 == 0 {
         return None;
     }
-    let mut room = Room::new(1);
+    let mut room = share(1);
     let mut snapshot = Vec::new();
-    for slot in inputs(program, body, join) {
+    let read = join.entries.iter();
+    let read = read.flat_map(|&(start, end)| crate::arm::inputs(program, &body.ops[start..end]));
+    for slot in read.collect::<std::collections::BTreeSet<_>>() {
         let Some(value) = room.pack(locals.get(at.base + slot)?, 0) else {
             tree.small.lock().ok()?.push(site);
             return None;
@@ -401,6 +276,8 @@ pub(crate) fn join(
             slots: slots.clone(),
             rules: rules.clone(),
             strings: strings.iter().map(|s| (*s).into()).collect(),
+            #[cfg(feature = "host")]
+            ahead: Default::default(),
         };
         while !cancel.set() {
             let entry = next.fetch_add(1, Relaxed);
@@ -443,7 +320,7 @@ pub(crate) fn join(
                     )?;
                     let used = at.remaining - child.left;
                     spent.fetch_add(used, Relaxed);
-                    Some((Room::new(count).pack(&value, 0)?, used))
+                    Some((share(count).pack(&value, 0)?, used))
                 })
                 .flatten();
             let Some(value) = value else {
@@ -502,6 +379,7 @@ pub(crate) fn join(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gc::Shared;
 
     fn program(source: &str) -> Program {
         let dir = std::env::temp_dir().join(format!(
@@ -546,7 +424,7 @@ mod tests {
         for written in [Some("a"), Some(""), None] {
             let items = std::collections::BTreeMap::from([("a".to_owned(), Val::Int(1))]);
             let value = Val::Map(Shared::new(items).with_written(written.map(Into::into)));
-            let back = unpack(&Room::new(1).pack(&value, 0).unwrap());
+            let back = unpack(&share(1).pack(&value, 0).unwrap());
             assert_eq!(back.json_view(), value.json_view(), "{written:?}");
         }
     }

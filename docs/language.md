@@ -779,7 +779,7 @@ for n in 0..10 {
 
 ## Parallel blocks
 
-`parallel { name: value, ... }` evaluates independent values and returns one record. **Entries run one after another in every released build.** The experimental `parallel-exec` build feature lets `kscript run` join them on up to four threads with the same results ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). The rules below are what allows them to run at once later, so changing the block back to separate `let` bindings never changes the result.
+`parallel { name: value, ... }` evaluates independent values and returns one record. **Its reads can run at the same time.** Entries are still evaluated in the order written, and in `host` builds the file, provider and Redis reads of later ones are started early ([limits](security.md#reading-ahead)). Calculations are not sped up: only the experimental `parallel-exec` build feature joins those, in `kscript run` ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). Use a block for two or more slow reads. For small local files it costs slightly more than it saves.
 
 ```kscript
 fn heading(title: string): string => "Issue: {title}"
@@ -795,7 +795,7 @@ echo "{summary.heading} ({summary.estimate})"
 
 | Rule | Detail |
 | --- | --- |
-| Order | Entries are evaluated as written. The first failure stops the block and no record is returned |
+| Order | Entries are evaluated as written. The first failure stops the block and no record is returned. ⚠️ A read of a later entry may have been sent by then, so an entry cannot guard another: check first, then open the block |
 | Result | Each field keeps its own type. An unknown field is `KS_FIELD` |
 | Names | At least one entry, each name once (`KS_DUPLICATE`). An entry cannot read a sibling |
 | Independence | An entry that reads or assigns a `var`, writes output, uses a host operation other than a listed read, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
@@ -1600,7 +1600,7 @@ echo column(title) == Book.Field.title
 - Each field type is an ordinary type annotation. An unknown type reports `KS_TYPE` at the field. A duplicate field reports `KS_DUPLICATE`. A name already used by a type reports `KS_DUPLICATE`.
 - A default must be a scalar literal or a qualified enum member of the field type, or `null` for a nullable field. Other expressions report `KS_CONST`. A library with the older `typeName` contract rejects a default with `KS_SIGNATURE`.
 - The library receives one descriptor per field: `name` is the base type (`int`, `string`, `map` and so on), `nullable`, `refinement` is the declared type as written (such as `Title`) or `null` for a core type, and `default` is the literal or `null`. The library never sees source text.
-- A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. `models.Book.Field.title` is not yet an expression. Use the bare member where a `Book.Field` is expected.
+- A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. An importer writes `models.Book.Field.title`, or the bare member where a `Book.Field` is expected.
 - Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).
 
 ### Exposed models
@@ -1774,6 +1774,26 @@ component Rename {
 
 `computed` is a word only before a name and `(` inside a named block.
 
+#### Components in other files
+
+`export component` shares one between files:
+
+```text
+import "./cards.kscript" as cards            // or: import "./cards.kscript" { IssueCard }
+
+let state: cards.IssueCard = {issue: issue}
+let next = cards.IssueCard.apply(state, cards.IssueCard.Action.close, {})
+let html = cards.IssueCard.view(next)
+```
+
+| Another file can use | It cannot use |
+|---|---|
+| The state type `cards.IssueCard` and its `Field` enum | A `fn` or `computed` of the component (`KS_PRIVATE`) |
+| `Action`, `apply`, `view` and `dispatch` | `cards.IssueCard` as a value or a call. A component has no value |
+| An action called directly, with its `->can` guard | Anything of a component that is not exported |
+
+The markup, guards and imports are those of the file that declares the component. ⚠️ A field or input type that the file does not export stays unnameable elsewhere, as with an exported struct.
+
 | Mistake | Result |
 |---|---|
 | `on={reopen}` naming a `fn` | `KS_VIEW` at the reference. Write `action` where the method is declared |
@@ -1789,7 +1809,7 @@ component Rename {
 
 `action` is a word only before a name and `(` inside a named block, so fields and variables may use it. A typed view asks its library for the button's attributes through `control(name: string): string`. A handler can return the view itself: `Html`, or a `declare` result when the block exports `handleHtml(self, value: string)`. A `declare` result without that hook is `KS_TYPE`, so it never falls through to `handleJson`.
 
-⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused, and a component cannot be exported: export functions that take its data.
+⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused.
 
 Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
 
@@ -1809,7 +1829,7 @@ Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests
 | Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
 | Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`, `url`, `path`; `handler` in a component), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
 | Parameters | Types as for functions, `T?` and `= default` included. No named choices |
-| Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
+| Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules, also in its methods and as `Card.add` or `Card.Action.add`. ⚠️ A component's fields, methods and inputs do not rename: state keys and posted names are data the editor cannot find. A computed value, the component and the types it names do. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
 | Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
 
 #### Markup without a fence

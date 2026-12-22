@@ -512,7 +512,7 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 ### Reads in parallel blocks
 
-A [`parallel` entry](language.md#parallel-blocks) may read through the host and do nothing else there. Entries still run one after another in every build. `hostServiceRead(fields)` takes the fields of `hostService` and needs the same delegation and `--service` grant.
+A [`parallel` entry](language.md#parallel-blocks) may read through the host and do nothing else there. `hostServiceRead(fields)` takes the fields of `hostService` and needs the same delegation and `--service` grant.
 
 | Boundary | Rule |
 | --- | --- |
@@ -521,11 +521,31 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 | The mark | `hostServiceRead` puts the field `read` before the operation and refuses a script that sends it. A provider that does not know the mark refuses the frame. ⚠️ The mark asks for a read, it proves nothing: `hostService` can send the same fields, so the provider must check the operation behind the mark itself |
 | ⚠️ SQL text | The host does not parse it. A `SELECT` can write through a function, so the provider must run a marked query where the database itself refuses writes, such as a read-only transaction |
 | ⚠️ HTTP | `GET` is a read by convention. A remote service that changes state on `GET` still does |
-| Experimental executor | A block that can reach the host is never joined, so a discarded attempt cannot repeat a read |
+| Experimental executor | A block that can reach the host is never joined by `parallel-exec`, so a discarded attempt cannot repeat a read. Its reads are [started early](#reading-ahead) instead |
 | Kept results | An entry cannot use an add-on's `slot`. A [kept function](#kept-results) may read in a block of its own, and what it read is then as old as the kept value |
 | Production profile | No host operation exists, so neither does this one |
 
 The provider half is in [kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110) (`kscript-services` 0.1.0-rc.15). An older provider answers `ok: false`. Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
+
+### Reading ahead
+
+A block with two or more entries that can read outside the process starts those reads together ([executor](../src/ahead.rs)). This holds for `kscript run`, `serve` and both standalone builds. The calling thread still evaluates every entry in order, so values, the first failure, its position and the steps spent are its own. Helper threads run later entries only to reach their reads. What they compute is dropped.
+
+| Boundary | Rule |
+| --- | --- |
+| Once | Each read is claimed by one thread and never sent again, also after a failure. A finished read answers only the same operation with the same arguments |
+| Grants | A helper holds the caller's read folder, Redis address and provider path until it has stopped work on the block. It can call `hostRead`, `hostServiceRead`, `hostRedisRead` and `hostByteLength`. Anything else is `KS_GRANT`, even if the compiler were to admit it |
+| Threads | Three helpers for the process, shared by all workers. With none free, the caller reads in order |
+| Work | The first 16 entries. In each, a helper spends at most 100,000 steps and never more than the caller had left when the block began |
+| Memory | Values copied to the helpers of a block: 10,000 and 256 KiB. More is read in order. Replies waiting for their caller: 16 MiB for each block |
+| Provider processes | A helper has its own, kept for the next block. All count towards the limit of 32, and helpers leave one place for each worker. One that does not start is not an answer: the caller asks its own. They are ended with the run |
+| Deadlines | The request's and the run's apply to helpers. ⚠️ Outside a request each read has 5 s from when it is sent. A server that answers one read at a time can therefore time out in a block where separate reads would not |
+| Stopping | At the end of the block, on a failure, when a handler outside it catches one, and at the end of the request. A failure can wait up to 750 ms for that, longer than a provider has to acknowledge a cancel. A helper stuck past it, such as in a connection attempt, keeps its thread until its own deadline |
+| ⚠️ More is sent | A later entry's reads can go out although an earlier entry fails. Reads only, but an HTTP `GET` that changes something still does |
+| ⚠️ Another provider process | State held only in the caller's provider process is not visible to a helper's. Committed database rows are. PostgreSQL sees up to three more connections |
+| Not covered | A client that disconnects does not stop the block. The request deadline does |
+
+Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs), [`src/ahead/tests.rs`](../src/ahead/tests.rs) and the provider tests in [service.rs](../src/service.rs).
 
 ### Redis reads
 

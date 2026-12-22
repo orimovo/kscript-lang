@@ -1,6 +1,6 @@
 // One outbound connection to the exact numeric destination granted by the host.
 use crate::{
-    system::{read_text, send},
+    system::{read_string, send},
     values::{MAX_BYTES, Val},
 };
 use std::{
@@ -24,7 +24,7 @@ pub fn grant(value: &str) -> Result<SocketAddr, &'static str> {
 /// Sends one Redis command that only reads, by exact name and operand count,
 /// and returns the raw reply. The host writes the request itself, so no
 /// operand can add a second command. Reading the reply is the library's work.
-pub fn read(addr: SocketAddr, args: &Val, deadline: Instant) -> Result<Val, &'static str> {
+pub fn read(addr: SocketAddr, args: &Val, deadline: Instant) -> Result<String, &'static str> {
     let Val::List(args) = args else {
         return Err("KS_TYPE");
     };
@@ -53,7 +53,7 @@ pub fn exchange(
     data: &str,
     delimiter: &str,
     deadline: Instant,
-) -> Result<Val, &'static str> {
+) -> Result<String, &'static str> {
     if data.len() > MAX_BYTES || delimiter.len() > 64 {
         return Err("KS_VALUE_LIMIT");
     }
@@ -74,7 +74,7 @@ pub fn exchange(
     send(&socket, data.as_bytes(), deadline)?;
     socket.shutdown(Shutdown::Write).map_err(|_| "KS_IO")?;
     let end = (!delimiter.is_empty()).then_some(delimiter.as_bytes());
-    read_text(socket, end, deadline).map(|(text, _)| text)
+    read_string(socket, end, deadline).map(|(text, _)| text)
 }
 
 #[cfg(test)]
@@ -187,7 +187,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         let reply = read(addr, &list(&["GET", key]), deadline);
         // The reply comes back as it was sent, for the library to check.
-        assert_eq!(reply, Ok(Val::Str("$-1\r\n+OK\r\n".into())));
+        assert_eq!(reply, Ok("$-1\r\n+OK\r\n".into()));
         let size = key.len();
         let sent = format!("*2\r\n$3\r\nGET\r\n${size}\r\n{key}\r\n*1\r\n$4\r\nQUIT\r\n");
         assert_eq!(peer.join().unwrap(), sent);

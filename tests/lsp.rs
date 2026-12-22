@@ -2658,6 +2658,94 @@ echo plain";
         }
     }
 
+    const COMPONENT: &str = "export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Comp { members: int }\nexport fn block(name: string): Comp => {members: 0}\nexport fn field(self: Comp, name: string, type: FieldType): Comp => self\nexport fn member(self: Comp, name: string): Comp => self\n";
+    const HTML: &str = "export sealed type Html with [string] {}\nexport fn escapeValue(value: any): string => \"{value}\"\nexport fn escapeUrl(value: any, attribute: string, next: string): string => \"{value}\"\nexport fn escapePath(value: any): string => \"{value}\"\nexport fn control(action: string): string => action\n";
+    const CARD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ntype Step with [int] { min: 1 }\nexport component Card {\n    count: int\n    computed caption(): string => \"n {count}\"\n    computed twice(): string => caption() + caption()\n    action add(by: Step) => {count: count + by}\n    fn reset() => {count: 0}\n    ```html\n    <p>{twice()}</p><button on={add}>+</button>\n    ```\n}\nfn one(c: Card): Card => Card.apply(c, Card.Action.add, {by: 1})\nfn two(c: Card): Card => Card.reset(c)\ncomponent Draft { n: int }\nview Note(n: int) {\n    ```html\n<i>{n}</i>\n    ```\n}\n";
+
+    #[test]
+    fn component_bodies_navigate_and_rename_only_what_is_not_data() {
+        let parts = [("component.kscript", COMPONENT), ("view.kscript", HTML)];
+        let Some(mut p) = Project::open("component-rename", CARD, &parts) else {
+            return;
+        };
+        for (used, skip, declared) in [
+            ("count + by", 0, "count: int"),
+            ("+ by}", 2, "by: Step"),
+            ("caption() +", 0, "caption(): string"),
+            ("Step)", 0, "Step with"),
+            ("Action.add", 7, "add(by"),
+            ("reset(c)", 0, "reset() =>"),
+        ] {
+            let found = p.ask("textDocument/definition", used, 0, skip);
+            let (line, column) = find(CARD, declared, 0, 0);
+            let start = json!({"line":line,"character":column});
+            assert_eq!(found["range"]["start"], start, "{used}");
+        }
+        for (name, to) in [("caption", "label"), ("Step", "Jump"), ("Card", "Tile")] {
+            let expected = CARD.replace(name, to);
+            assert_eq!(p.renamed(name, 0, 0, to), Some(expected), "{name}");
+        }
+        // The state's keys, a posted name and an input are data elsewhere.
+        for (needle, skip) in [
+            ("count: int", 0),
+            ("count + by", 0),
+            ("add(by", 0),
+            ("by: Step", 0),
+            ("reset()", 0),
+        ] {
+            let answer = p.ask("textDocument/prepareRename", needle, 0, skip);
+            assert_eq!(answer, Value::Null, "{needle}");
+        }
+        p.finish();
+    }
+
+    #[test]
+    fn an_exported_component_navigates_completes_and_renames_across_files() {
+        let parts = [
+            ("component.kscript", COMPONENT),
+            ("view.kscript", HTML),
+            ("cards.kscript", CARD),
+        ];
+        let main = "import './cards.kscript' as cards\nlet s: cards.Card = {count: 1}\necho cards.Card.add(s, 2).count\necho cards.Card.apply(s, cards.Card.Action.add, {by: 3}).count\n";
+        let Some(mut p) = Project::open("component-export", main, &parts) else {
+            return;
+        };
+        let cards = p.uri("cards.kscript");
+        for (used, skip, declared) in [
+            ("Card =", 0, "Card {"),
+            ("Card.add", 5, "add(by"),
+            ("Action.add", 7, "add(by"),
+        ] {
+            let found = p.ask("textDocument/definition", used, 0, skip);
+            assert_eq!(found["uri"], cards, "{used}");
+            let (line, column) = find(CARD, declared, 0, 0);
+            let start = json!({"line":line,"character":column});
+            assert_eq!(found["range"]["start"], start, "{used}");
+        }
+        // Not the helper, nor a generated part.
+        let members = p.ask("textDocument/completion", "Card.add", 0, 5);
+        assert_eq!(
+            labels(&members),
+            ["Action", "add", "apply", "view", "dispatch", "Field"]
+        );
+        let actions = p.ask("textDocument/completion", "Action.add", 0, 7);
+        assert_eq!(labels(&actions), ["add"]);
+        let used = p.ask("textDocument/references", "Card.add", 0, 5);
+        assert_eq!(used.as_array().unwrap().len(), 5, "{used}");
+        let renamed = p.renamed("Card =", 0, 0, "Tile");
+        assert_eq!(renamed, Some(main.replace("Card", "Tile")));
+        p.finish();
+        let listed = "import './cards.kscript' { Card }\nlet s: Card = {count: 1}\necho Card.apply(s, Card.Action.add, {by: 3}).count\n";
+        let Some(mut p) = Project::open("component-listed", listed, &parts) else {
+            return;
+        };
+        let found = p.ask("textDocument/definition", "Action.add", 0, 7);
+        assert_eq!(found["uri"], p.uri("cards.kscript"));
+        let renamed = p.renamed("Card =", 0, 0, "Tile");
+        assert_eq!(renamed, Some(listed.replace("Card", "Tile")));
+        p.finish();
+    }
+
     #[test]
     fn route_segments_link_to_handler_and_guard_parameters() {
         // The astral name makes UTF-16 and byte offsets differ on the line.
