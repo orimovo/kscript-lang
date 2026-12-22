@@ -21,7 +21,6 @@ impl Compiler<'_, '_> {
         };
         let actual = self.expr(value)?;
         // Anything else would show the token as text.
-        #[cfg(feature = "host")]
         if matches!(kind, Markup::Fields) {
             return if actual == html {
                 Ok("string".into())
