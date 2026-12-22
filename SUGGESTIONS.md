@@ -2,7 +2,7 @@
 
 ## Implementation status
 
-Updated 18 December 2026. **4 of 8 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
+Updated 22 December 2026. **5 of 9 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
 
 | ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,7 @@ Updated 18 December 2026. **4 of 8 implemented** in this repository. An experime
 | 6 | [Abort on panic](#6-abort-on-panic-in-the-production-cli) | Implemented | 4 | −169,888 CLI bytes, VM geomean 0.95. [Measurements](docs/performance.md#production-cli-size-opt-level-and-panic-strategy), [worker threads](src/system.rs), [worker regression](tests/service_workers.rs), [raw data](evidence/2026-12-17/opt-level-panic.json) |
 | 7 | [Prune unreachable library functions from fast images](#7-prune-unreachable-library-functions-from-fast-images) | Implemented | 4 | 400 unused functions: fast image −246 KB. [Pass](src/prune.rs), [test](tests/fast_build.rs), [measurement](evidence/2026-12-18/fast-image-pruning.json) |
 | 8 | [Entropy-coded runtime sources](#8-entropy-code-the-runtime-sources-embedded-for-native-builds) | Implemented | 4 | −28,864 CLI bytes. [Codec](src/pack_codec.rs), [native build tests](tests/native.rs), [measurements](evidence/2026-12-17/runtime-source-pack.json) |
+| 9 | [Drop unwind tables and duplicate map sorts](#9-drop-unwind-tables-and-duplicate-map-sorts) | Implemented | 4 | −290,896 CLI bytes (CI). [Link script](build.rs), [`ordered`](src/values.rs), [test](src/values/tests.rs), [measurements](docs/performance.md#trimming-the-cli-without-slowing-it), [raw data](evidence/2026-12-22/cli-trim.json) |
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
 
@@ -116,6 +117,17 @@ Define cancellation at the host interface. Preserve cancellation before work sta
 | Result | 29,096 bytes. CLI −28,864 (musl, `rust-lld`, main `48ea1b7`). Source growth now costs about 22% instead of about 49% |
 | Limits | Decoding is bit by bit, so it adds a few milliseconds only to `kscript build`. No VM change |
 | Reproduce | Build with and without the commit, compare `target/.../out/runtime.pack` and the CLI |
+
+## 9. Drop unwind tables and duplicate map sorts
+
+**Status:** Implemented.
+
+| Question | Result |
+| --- | --- |
+| Problem | Two costs that did no work: unwind tables in a build that aborts, and one stable sort per `collect` into a `BTreeMap` |
+| Result | musl CLI 2,966,296 → 2,675,400 bytes in CI. No workload slower or heavier |
+| Limits | The tables go only from musl release builds. Next candidates: packed relocations after a Rust upgrade (−114,880), identical code folding (−64,928) |
+| Reproduce | [Measurements and rejected options](docs/performance.md#trimming-the-cli-without-slowing-it) |
 
 ## How to decide whether Rust beats the competition
 
