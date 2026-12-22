@@ -575,8 +575,7 @@ pub(crate) fn catalogue_graph(
         modules.push(root);
     }
     catalogue_visit(catalogue, name, analysis, 0, &mut modules, &mut seen)?;
-    named::bind(&mut modules)?;
-    crate::compiler::link_marks(&mut modules);
+    link_factories(&mut modules)?;
     Ok(modules)
 }
 
