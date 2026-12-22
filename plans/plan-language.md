@@ -220,9 +220,10 @@ struct WaitlistSignUp {
 
 struct UsaMember with [Member] { country: "US", zip: Zip }
 type AnyMember = UsaMember | GbMember
+match m { UsaMember => m.zip  GbMember => m.postcode }
 ```
 
-`from` derives a field and its rules into a separate struct. A nested variant adds fields and never removes them. Per-country shapes compose a base and are joined by a union, told apart by a literal field.
+`from` derives a field and its rules into a separate struct. A nested variant adds fields and never removes them. Per-country shapes compose a base and are joined by a union, matched by struct type. A literal field is needed only to read a union from data.
 
 **Decided and built (21 December): required fields by case are a `rule match`** ([rules](../docs/language.md#required-fields-by-case)). Lines read as queries over named fields:
 
@@ -244,11 +245,13 @@ rule match (method, country) {
 | Ordinary `match` otherwise unchanged | No guards |
 | Rejected | Positional `( )` arms, nested or conditional results, `rule X when Y` |
 
-**Accept** when a changed source rule applies to the derived field, a variant cannot drop a field and a union picks its member by the literal.
+**Accept** when a changed source rule applies to the derived field, a variant cannot drop a field a union matches by struct and data picks its member by the literal.
 
 Built (step 15 part 1, 21 December): `from` and nested structs ([rules](../docs/language.md#derived-fields-and-nested-structs)). A nested struct is `Outer.Name` composing `Outer`; a derived member resolves in the compiler to the source's type, so there is no opcode, rule field or image change. Decided 21 December: a default is never copied, `Outer.Name` is final, nested structs only add fields (no deeper nesting; own methods only if a real library needs them) and `?` must be written. 
 
-Built (step 15 part 2, first slice, 21 December): literal fields, and three relaxations. A derived field takes an explicit `= value`, checked against the source rule; `?` may differ from the source either way; another file may derive a `private set` field (never `private`), keeping the mark for its own struct. `country: "US"` is a hidden `oneOf` rule of one value that is also the constructor default, so there is no opcode, rule field or image change. Data must hold the literal, which a union needs to pick its member. Closed on the way: a struct in another file could take over a composed private field by declaring it again. Not built: unions, `toJson(Type, extra)` and editor completion and navigation for `Outer.Name`. Open for unions: what may be read before the member is known (only fields every member has, or none), and how code narrows (`match` on the literal or a typed binding).
+Built (step 15 part 2, first slice, 21 December): literal fields, and three relaxations. A derived field takes an explicit `= value`, checked against the source rule; `?` may differ from the source either way; another file may derive a `private set` field (never `private`), keeping the mark for its own struct. `country: "US"` is a hidden `oneOf` rule of one value that is also the constructor default, so there is no opcode, rule field or image change. Data must hold the literal, which a union read from data needs to pick its member. Closed on the way: a struct in another file could take over a composed private field by declaring it again. Not built: `toJson(Type, extra)` and editor completion and navigation for `Outer.Name`.
+
+Decided and built (22 December): unions ([rules](../docs/language.md#unions-of-structs)). `match` names the struct and narrows the same variable; there is no matching by label text. Fields every member shares are readable any time. A union read from data needs one field that is a different literal in every member, checked where it is decoded. The rule reuses existing fields and a mark on the value, so there is no opcode or image change. Open: narrowing with `if`, and unions of models or their IDs.
 
 ## 12. JSON in and out
 

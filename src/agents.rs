@@ -129,6 +129,9 @@ fn signature(stmts: &[syntax::Stmt], stmt: &S, root: bool) -> Option<String> {
                     .map(|(name, ty)| format!("{name}: {ty}"))
                     .collect::<Vec<_>>();
                 format!("error {} {{ {} }}", t.name, fields.join(", "))
+            } else if t.base == syntax::UNION {
+                let members: Vec<_> = t.members.iter().map(|(_, ty)| ty.as_str()).collect();
+                format!("type {} = {}", t.name, members.join(" | "))
             } else if t.members.is_empty() {
                 format!("type {} with [{}]", t.name, t.base)
             } else {
