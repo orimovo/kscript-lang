@@ -1,0 +1,1 @@
+**22 December · one progress file per change (docs and tools only).** New entries go under `progress/`, so parallel changes stop conflicting in [PROGRESS.md](../PROGRESS.md), which keeps the earlier history. [`tools/check.py`](../tools/check.py) checks links in these files too. Check: `python3 -B tools/check.py`.

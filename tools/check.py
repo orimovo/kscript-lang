@@ -142,6 +142,7 @@ def main():
         raise ValueError("missing design chapters")
     documents = [ROOT / name for name in (
         "README.md", "AGENTS.md", "PROGRESS.md", "SUGGESTIONS.md", "CONTRIBUTING.md", "SCRATCHPAD.md")]
+    documents.extend(sorted((ROOT / "progress").rglob("*.md")))
     documents.extend(sorted((ROOT / "evidence").rglob("*.md")))
     documents.extend(sorted((ROOT / "benchmarks").rglob("*.md")))
     for path in [*documents, *chapters]:

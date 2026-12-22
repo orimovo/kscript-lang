@@ -1,0 +1,29 @@
+name: Clean up Actions caches
+# The repository has a 10 GB cache limit. Superseded copies push out the useful ones.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cache-cleanup
+
+jobs:
+  cleanup:
+    # Only reviewed code on main gets the write token.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 -B tools/cache_cleanup.py
