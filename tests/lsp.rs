@@ -1328,6 +1328,51 @@ routes {
         fs::remove_dir_all(root).unwrap();
     }
 
+    // `through:` names a model like any other use, and a wrong `by:` is
+    // reported at its word.
+    #[test]
+    fn relation_options_are_checked_and_navigable() {
+        use std::fs;
+        let (root, base) = block_workspace("relation-options");
+        let uri = format!("{base}/main.kscript");
+        fs::write(
+            root.join("orm.kscript"),
+            "export interface Relation { kind: string, by: string, to?: string, model?: Model, through?: Model }
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation }
+export type Id with [int] { min: 1 }
+export struct HasMany<T> { items: list<T>, loaded: bool = false }
+export struct ManyToMany<T> { items: list<T>, loaded: bool = false }
+export interface Model { table: string }
+export fn block(name: string): Model => {table: name}
+export fn field(self: Model, name: string, type: FieldType): Model => self",
+        )
+        .unwrap();
+        let main = "import './orm.kscript' as orm
+orm User { id: orm.Id, wrote: orm.HasMany<Post>(by: .author) }
+orm Post { id: orm.Id, author: User.Id, editor: User.Id, tags: orm.ManyToMany<Tag>(through: PostTag) }
+orm Tag { id: orm.Id }
+orm PostTag { id: orm.Id, post: Post.Id, tag: Tag.Id }";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] == true {
+            assert_eq!(c.open(&uri, main), json!([]));
+            let line = main.lines().nth(2).unwrap();
+            let at = line.find("PostTag").unwrap() as u32;
+            let found = c.request("textDocument/definition", point(&uri, 2, at + 1));
+            assert_eq!(found["range"]["start"]["line"], 4, "{found}");
+            let wrong = main.replace("by: .author", "by: .tags");
+            c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":wrong}]}}));
+            let found = c.read()["params"]["diagnostics"].clone();
+            assert_eq!(found[0]["code"], "KS_RELATION", "{found}");
+            let at = wrong.lines().nth(1).unwrap().find("tags").unwrap() as u32;
+            assert_eq!(found[0]["range"], span(1, at, at + 4), "{found}");
+        } else {
+            assert!(!cfg!(feature = "ide"));
+        }
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn renamed_context_offers_a_fix_and_injectable_names_complete() {
         use std::fs;

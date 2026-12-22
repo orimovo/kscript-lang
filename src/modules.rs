@@ -2543,6 +2543,13 @@ fn relation_targets(graph: &[Module]) -> BTreeSet<String> {
             for (_, ty) in children.iter().filter_map(|c| c.property.as_ref()) {
                 add(ty);
             }
+            // `(through: PostTag)` names a link model.
+            let options = children.iter().flat_map(|c| &c.modifiers);
+            for arg in options.flat_map(|m| &m.args) {
+                if let syntax::E::Name(name) | syntax::E::Property(_, name, ..) = &arg.value.kind {
+                    add(&format!("<{name}>"));
+                }
+            }
         }
     }
     found

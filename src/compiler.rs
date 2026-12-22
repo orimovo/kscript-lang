@@ -386,6 +386,8 @@ struct Context<'a> {
     constructing: bool,
     /// Warnings found while compiling, such as a skipped model field.
     notes: Vec<Value>,
+    /// The program's link tables, read when the first relation needs them.
+    links: std::cell::OnceCell<relations::Links>,
     /// The outermost add-on of each function that has one, or why it cannot
     /// run, by the function's address.
     wrapped: HashMap<*const Function, Result<usize>>,
@@ -715,6 +717,7 @@ impl<'a> Context<'a> {
             held: Default::default(),
             constructing: true,
             notes: vec![],
+            links: Default::default(),
             deferred: vec![],
             closures: vec![],
             parallel: vec![],

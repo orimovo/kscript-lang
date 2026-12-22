@@ -488,6 +488,13 @@ pub struct Modifier {
     pub end: usize,
 }
 
+impl Modifier {
+    /// `by: .author` on a field, as opposed to the flag `unique`.
+    pub(crate) fn option(&self) -> bool {
+        !self.args.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Child {
     pub modifiers: Vec<Modifier>,
@@ -4637,16 +4644,31 @@ impl<'a> Parser<'a> {
                     let at = self.peek().start;
                     child.property = Some((at, self.ty()?));
                     // `Username(unique)`: flags a library's field type accepts.
-                    if !self.peek().newline && self.take("(") {
+                    // `orm.HasMany<Post>(by: .author)`: options of a relation.
+                    if !self.peek().newline && self.text() == "(" {
+                        self.tokens[self.at].left = true;
+                        self.bump();
                         loop {
                             let start = self.peek().start;
                             let name = self.name()?;
                             if child.modifiers.len() >= 8 {
                                 return Err(self.peek().error("Too many field flags"));
                             }
+                            let mut args = vec![];
+                            if self.take(":") {
+                                let first = self.at;
+                                let value = self.expr(0)?;
+                                self.tokens[first].left = false;
+                                args.push(Arg {
+                                    label: None,
+                                    start: value.start,
+                                    end: value.end,
+                                    value,
+                                });
+                            }
                             child.modifiers.push(Modifier {
                                 name,
-                                args: vec![],
+                                args,
                                 start,
                                 end: self.end(),
                             });
@@ -5474,6 +5496,17 @@ mod tests {
             guard_count(f)
         };
         assert_eq!((guards(source), guards(&formatted)), (2, 2));
+    }
+
+    #[test]
+    fn relation_options_format_to_a_stable_layout() {
+        let source = "orm Post {\n    a: string(unique),\n    b: orm.HasMany<Post>(by: .author),\n    c: orm.ManyToMany<Tag>(through: Link, by: .post)\n}";
+        let loose = source
+            .replace('(', " ( ")
+            .replace(": .", ":.")
+            .replace(": Link", ":Link");
+        assert_eq!(format(&loose).unwrap(), source);
+        assert_eq!(format(source).unwrap(), source);
     }
 
     #[test]
