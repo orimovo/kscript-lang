@@ -32,7 +32,7 @@ component Counter {
         if by > 10 { return {count: 10} }
         return {count: this.count + by}
     }
-    fn rename(label: string) => {label: label}
+    action rename(label: string) => {label: label}
     fn nothing() => {}
 }
 let s: Counter = {count: 1, label: "tea"}
@@ -150,7 +150,7 @@ fn a_member_is_checked_against_the_state() {
     assert_eq!(case("    fn Patch() => {}", "")["code"], "KS_DUPLICATE");
     assert_eq!(case("    fn Action() => {}", "")["code"], "KS_DUPLICATE");
     // Calls and actions are checked.
-    let ok = "    fn up() => {count: count + 1}";
+    let ok = "    action up() => {count: count + 1}";
     assert_eq!(case(ok, "echo Counter.Action.nope")["code"], "KS_ENUM");
     assert_eq!(case(ok, "echo Counter.up(s, 1)")["code"], "KS_ARGUMENT");
     assert_eq!(case(ok, "echo Counter.missing(s)")["code"], "KS_IMPORT");
@@ -166,7 +166,7 @@ fn a_parameter_shadows_a_field_of_the_same_name() {
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "7");
 }
 
-const VIEW: &str = "import './comp.kscript' as component\ncomponent Counter {\n    count: int\n    note: string?\n    fn up() => {count: count + 1}\n    fn clear() => {note: null}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, note: \"x\"}\n";
+const VIEW: &str = "import './comp.kscript' as component\ncomponent Counter {\n    count: int\n    note: string?\n    action up() => {count: count + 1}\n    fn clear() => {note: null}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, note: \"x\"}\n";
 
 #[test]
 fn the_html_fence_reaches_the_library_as_checked_data() {
@@ -240,7 +240,7 @@ fn a_fence_only_reaches_a_component_and_is_checked_once() {
     assert_eq!(p.code(&two)["code"], "KS_VIEW");
     p.put(
         "main.test.kscript",
-        &VIEW.replace("    fn up()", "    fn html() => {}\n    fn up()"),
+        &VIEW.replace("    action up()", "    fn html() => {}\n    action up()"),
     );
     assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(0));
 }
