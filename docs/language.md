@@ -711,7 +711,8 @@ echo "{summary.heading} ({summary.estimate})"
 | Order | Entries are evaluated as written. The first failure stops the block and no record is returned |
 | Result | Each field keeps its own type. An unknown field is `KS_FIELD` |
 | Names | At least one entry, each name once (`KS_DUPLICATE`). An entry cannot read a sibling |
-| Independence | An entry that reads or assigns a `var`, writes output, uses a host operation, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
+| Independence | An entry that reads or assigns a `var`, writes output, uses a host operation other than a listed read, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
+| Reads | An entry may call a library that reads a file (`hostRead`), measures text (`hostByteLength`) or asks the service provider for a read (`hostServiceRead`: a SQL `SELECT`, or HTTP `GET` or `HEAD`). The grants are those needed outside a block ([limits](security.md#reads-in-parallel-blocks)) |
 | Limits | All entries spend the same request budget |
 
 The check is conservative: what it cannot prove, it refuses. A callback written in place, such as `items->map(fn(x) => x + 1)`, is allowed. `parallel` is contextual: it stays an ordinary name elsewhere, and an import named `parallel` keeps its library block.
@@ -886,7 +887,7 @@ Only three failures are catchable: a `throw` with text `type` and `message`, `KS
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
 **Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.
