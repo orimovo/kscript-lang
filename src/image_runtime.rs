@@ -18,6 +18,8 @@ mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
 mod service;
+mod sha256;
+mod slots;
 #[cfg(feature = "host")]
 mod sockets;
 #[cfg(feature = "host")]

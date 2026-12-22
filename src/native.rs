@@ -95,7 +95,7 @@ fn runtime_source(source: &str) -> &str {
     }
 }
 
-// Inverse of `pack` in build.rs: `values`, then the eight other runtime sources.
+// Inverse of `pack` in build.rs: `values`, then the ten other runtime sources.
 fn packed_sources() -> Vec<String> {
     let bytes =
         crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
@@ -120,10 +120,12 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
         include_str!("assign.rs"),
+        include_str!("sha256.rs"),
+        include_str!("slots.rs"),
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 9);
+    assert_eq!(packed.len(), 11);
 }
 
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
@@ -141,8 +143,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         runtime,
         codec_source,
         assign,
-    ] = <[&str; 9]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("nine packed runtime sources");
+        sha256,
+        slots,
+    ] = <[&str; 11]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("eleven packed runtime sources");
     // Only programs that assign under a binding carry the code for it.
     if program
         .bodies
@@ -155,6 +159,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("domain", domain),
         ("version", version),
         ("email", email),
+        ("sha256", sha256),
         ("gc", gc),
         ("refinement", refinement),
         ("values", runtime_source(values)),
@@ -195,6 +200,20 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         stub
     };
     writeln!(source, "pub mod codec {{\n{codec}\n}}").unwrap();
+    // As does slots.rs, only with an add-on that uses `call.key` or `slot`.
+    let slots = if program
+        .bodies
+        .iter()
+        .flat_map(|b| &b.ops)
+        .any(|op| matches!(*op, Op::Method(k, _) if program.strings[k].starts_with("#slot")))
+    {
+        runtime_source(slots)
+    } else {
+        r#"pub fn call(_: &crate::values::Val, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
+                Err("KS_METHOD".into())
+            }"#
+    };
+    writeln!(source, "pub mod slots {{\n{slots}\n}}").unwrap();
     #[cfg(not(feature = "host"))]
     let setup = "";
     #[cfg(feature = "host")]

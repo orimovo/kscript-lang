@@ -173,7 +173,20 @@ impl Walk<'_> {
                 }
                 if let Some(body) = &mut a.body {
                     // `next()` is the wrapped function, never an import.
+                    // Nor are these two, where the body names them.
                     self.declare("next", start, end);
+                    let mut used = vec![];
+                    crate::naming::visit(body, &mut |item| {
+                        if let crate::naming::Item::Expr(e) = item
+                            && let E::Name(name) = &e.kind
+                            && matches!(name.as_str(), "call" | "slot")
+                        {
+                            used.push(name.clone());
+                        }
+                    });
+                    for name in used {
+                        self.declare(&name, start, end);
+                    }
                     self.block(body);
                 }
             }

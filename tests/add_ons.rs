@@ -532,8 +532,19 @@ attempt(c)
 echo d(7)
 echo e()"#,
         &[
-            "try 0", "try 1", "Bad", "mine 0", "Bad", "c 0", "c 1", "Bad", "300.0 1.0 false",
-            "90.0 2.0 true", "7", "1.5 0.5 false", "3",
+            "try 0",
+            "try 1",
+            "Bad",
+            "mine 0",
+            "Bad",
+            "c 0",
+            "c 1",
+            "Bad",
+            "300.0 1.0 false",
+            "90.0 2.0 true",
+            "7",
+            "1.5 0.5 false",
+            "3",
         ],
     );
 }
@@ -581,20 +592,375 @@ fn an_add_on_declares_arguments_it_can_be_given() {
         ("m<T>(a: T) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
         ("m<T>(a: any) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
         ("m<T>(a: int?) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
-        ("m<T>(a: list<int>) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
-        ("m<T>(a: fn(): int) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
-        ("m<T>(a: hidden string) on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
-        ("m<T>(a: int = \"x\") on fn(..): T => next()", "KS_ADDON_ARGUMENT"),
-        ("m<T>(a: int = f()) on fn(..): T => next()\nfn f(): int => 1", "KS_ADDON_ARGUMENT"),
-        ("m<T>(a: int, a: int) on fn(..): T => next()", "KS_DUPLICATE"),
+        (
+            "m<T>(a: list<int>) on fn(..): T => next()",
+            "KS_ADDON_ARGUMENT",
+        ),
+        (
+            "m<T>(a: fn(): int) on fn(..): T => next()",
+            "KS_ADDON_ARGUMENT",
+        ),
+        (
+            "m<T>(a: hidden string) on fn(..): T => next()",
+            "KS_ADDON_ARGUMENT",
+        ),
+        (
+            "m<T>(a: int = \"x\") on fn(..): T => next()",
+            "KS_ADDON_ARGUMENT",
+        ),
+        (
+            "m<T>(a: int = f()) on fn(..): T => next()\nfn f(): int => 1",
+            "KS_ADDON_ARGUMENT",
+        ),
+        (
+            "m<T>(a: int, a: int) on fn(..): T => next()",
+            "KS_DUPLICATE",
+        ),
         ("m<T>(next: int) on fn(..): T => next()", "KS_DUPLICATE"),
-        ("m<T>(a: int) on fn(..): T => next()\nexport const a = 1", "KS_DUPLICATE"),
-        ("m<T>(a: int) on fn(..): T { let a = 1\n return next() }", "KS_DUPLICATE"),
-        ("m<T>(a: int) on fn(..): T { a = 1\n return next() }", "KS_IMMUTABLE"),
+        (
+            "m<T>(a: int) on fn(..): T => next()\nexport const a = 1",
+            "KS_DUPLICATE",
+        ),
+        (
+            "m<T>(a: int) on fn(..): T { let a = 1\n return next() }",
+            "KS_DUPLICATE",
+        ),
+        (
+            "m<T>(a: int) on fn(..): T { a = 1\n return next() }",
+            "KS_IMMUTABLE",
+        ),
         ("m<T>(a: int) on fn(..): T => a", "KS_TYPE"),
         ("m<T>(a) on fn(..): T => next()", "KS_SYNTAX"),
     ] {
         let source = format!("export modifier {declaration}\n");
         assert_eq!(library(&source), code, "{declaration}");
+    }
+}
+
+const KEEPING: &str = r#"
+export modifier cache<T>(age: duration = 5m) on fn(..): T {
+    let kept = slot.get(call.key)
+    if kept != null { return kept }
+    let value = next()
+    slot.put(call.key, value, age)
+    return value
+}
+export modifier short<T>(age: duration) on fn(..): T {
+    let kept = slot.get(call.key)
+    if kept == null {
+        slot.put(call.key, next(), age)
+        return next()
+    }
+    return kept
+}
+export modifier same<T> on fn(..): T { let key = call.key; return next() }
+export modifier print on fn(..): string => next() + call.key
+export modifier twice<T> on fn(..): T { echo call.key == call.key; return next() }
+export modifier shout on fn(..): string => next()->upper()
+export modifier replay on fn(..): int {
+    slot.put(call.key, 9, 1h)
+    slot.put(call.key, slot.get(call.key) ?? 0, 1h)
+    return slot.get(call.key) ?? next()
+}
+"#;
+
+fn keeps(main: &str, expected: &[&str]) {
+    prints_from(
+        KEEPING,
+        "cache, short, same, print, twice, shout, replay",
+        main,
+        expected,
+    );
+}
+
+#[test]
+fn a_kept_result_answers_only_the_same_arguments() {
+    keeps(
+        r#"struct Point { x: int, y: int = 0 }
+enum Shape { dot, box(size: int) }
+fn one(n: any, word: string = "d"): string->cache() { echo "run"; return "{n} {word}" }
+fn other(n: any, word: string = "d"): string->cache() { echo "other"; return "{n} {word}" }
+fn point(p: Point): Point->cache() { echo "point"; return Point(x: p.y, y: p.x) }
+fn shape(n: int): Shape->cache() { echo "shape"; return Shape.box(size: n) }
+fn mail(to: email): email->cache() { echo "mail"; return to }
+fn none(n: int): int?->cache() { echo "none"; return null }
+fn quiet(n: int)->cache() { echo "quiet" }
+fn first<T>(items: list<T>): T?->cache() { echo "first"; return items[0] }
+fn size(n: int): int {
+    let made = shape(n)
+    return match made { Shape.dot => 0, Shape.box(size) => size }
+}
+echo one(1)
+echo one(1, "d")
+echo one("1")
+echo one(1, "e")
+echo one(1.0)
+echo one(null)
+echo one([1])
+echo one(["1"])
+echo other(1)
+echo one(1)
+echo point(Point(x: 1, y: 2)).x + point(Point(x: 1, y: 2)).y
+echo mail("ann@example.com").domain
+echo mail("ann@example.com").domain
+echo none(1) ?? 5
+echo none(1) ?? 5
+quiet(1)
+quiet(1)
+echo first([4]) ?? 0
+echo first([4]) ?? 0
+echo first(["a"]) ?? """#,
+        &[
+            "run",
+            "1 d",
+            "1 d",
+            "run",
+            "1 d",
+            "run",
+            "1 e",
+            "run",
+            "1.0 d",
+            "run",
+            "null d",
+            "run",
+            "[1] d",
+            "run",
+            "[1] d",
+            "other",
+            "1 d",
+            "1 d",
+            "point",
+            "3",
+            "mail",
+            "example.com",
+            "example.com",
+            "none",
+            "5",
+            "none",
+            "5",
+            "quiet",
+            "quiet",
+            "first",
+            "4",
+            "4",
+            "first",
+            "a",
+        ],
+    );
+}
+
+#[test]
+fn a_kept_result_never_crosses_functions_uses_or_time() {
+    keeps(
+        r#"fn a(n: int): string->print()->print() => "a"
+fn b(n: int): string->print() => "b"
+fn c(n: int): int->twice() => n
+echo a(1) != a(2)
+echo a(1) != b(1)
+echo a(1) == a(1)
+echo c(1)
+fn both(n: int): int->cache()->cache() { echo "both"; return n }
+echo both(1)
+echo both(1)
+fn brief(n: int): int->short(1ms) { echo "brief"; return n }
+echo brief(1)
+let until = nap()
+echo brief(1)
+fn nap(): int {
+    var n = 0
+    for i in 0..200000 { n = n + "{i}".length }
+    return n
+}
+fn own(n: int): int->replay() => n
+echo own(1)
+fn loud(word: string): string->shout()->cache() { echo "loud"; return word }
+echo loud("a")
+echo loud("a")"#,
+        &[
+            "true", "true", "true", "true", "1", "both", "1", "1", "brief", "brief", "1", "brief",
+            "brief", "1", "9", "loud", "A", "A",
+        ],
+    );
+}
+
+// A kept value answers nobody the guard would refuse.
+#[test]
+fn a_guard_decides_every_call_whatever_is_kept() {
+    keeps(
+        r#"fn may(user: string): bool { echo "ask {user}"; return user == "ann" }
+fn read(user: string, id: int): string->can(may)->cache() { echo "read"; return "{user} {id}" }
+fn shared(id: int): string->cache() => "all {id}"
+fn mine(user: string, id: int): string->can(may) => shared(id)
+fn attempt(act: fn(): string) { try { echo act() } catch { echo err.type } }
+attempt(fn() => read("ann", 1))
+attempt(fn() => read("ann", 1))
+attempt(fn() => read("bob", 1))
+attempt(fn() => read("ann", 2))
+attempt(fn() => mine("ann", 1))
+attempt(fn() => mine("bob", 1))"#,
+        &[
+            "ask ann",
+            "read",
+            "ann 1",
+            "ask ann",
+            "ann 1",
+            "ask bob",
+            "Forbidden",
+            "ask ann",
+            "read",
+            "ann 2",
+            "ask ann",
+            "all 1",
+            "ask bob",
+            "Forbidden",
+        ],
+    );
+}
+
+#[test]
+fn a_failure_is_never_kept() {
+    keeps(
+        r#"fn bad(n: int): int->cache() { echo "bad"; throw {type: "Bad", message: "m"} }
+fn attempt(n: int) { try { echo bad(n) } catch { echo err.type } }
+attempt(1)
+attempt(1)"#,
+        &["bad", "Bad", "bad", "Bad"],
+    );
+}
+
+/// The code and marked text of what `check` says about a use of `KEEPING`.
+fn unkept(body: &str) -> (String, String) {
+    let main = format!("import './lib.kscript' {{ cache, same, shout }}\n{body}\n");
+    let (ok, text, error) = run(&main, KEEPING);
+    assert!(!ok, "{body}");
+    let at = |key: &str| error[key].as_u64().unwrap_or_else(|| panic!("{text}")) as usize;
+    (
+        error["code"].as_str().unwrap().into(),
+        main.get(at("start")..at("end")).unwrap_or_default().into(),
+    )
+}
+
+#[test]
+fn what_a_key_cannot_cover_is_refused_at_the_arrow() {
+    for body in [
+        "fn a(s: hidden string): int->cache() => 1",
+        "fn a(s: hidden string): int->same() => 1",
+        "fn a(f: fn(): int): int->cache() => 1",
+        "fn a(f: function): int->cache() => 1",
+        "fn a(n: int): hidden string->cache() => \"s\"",
+        "fn a(n: int): function->cache() => fn() => 1",
+        // A guard further in would be skipped by a kept value.
+        "fn ok(): bool => true\nfn b(): int->can(ok) => 1\nfn a(): int->cache() => b()",
+        "fn ok(): bool => true\nfn b(): int->can(ok) => 1\nfn c(): int => b()\n\
+         fn a(): string->same()->cache() { let f = fn() => c()\n return \"{f()}\" }",
+        "sealed type Html with [string] {}\nfn a(): Html->cache() => \"x\"",
+    ] {
+        let (code, marked) = unkept(body);
+        assert_eq!(code, "KS_ADDON_SLOT", "{body}");
+        assert!(marked.starts_with("->"), "{body}: {marked}");
+    }
+    let (code, _) = unkept("fn a(n: int): int->cache() => n\nlet r = parallel { x: a(1) }");
+    assert_eq!(code, "KS_PARALLEL");
+}
+
+// Only the declared type is known early. What `any` holds is refused as it runs.
+#[test]
+fn a_hidden_value_inside_an_argument_or_result_is_refused_as_it_runs() {
+    for body in [
+        "fn a(n: any): int->cache() => 1\nlet s: hidden string = \"s\"\necho a({k: [s]})",
+        "fn a(n: any): int->cache() => 1\necho a(fn() => 1)",
+        "fn a(n: int): any->cache() { let s: hidden string = \"s\"\n return {k: s} }\nlet r = a(1)",
+    ] {
+        let main = format!("import './lib.kscript' {{ cache }}\n{body}\n");
+        let (ok, text, error) = run_command("check", &main, KEEPING);
+        assert!(ok, "{body}: {text} {error}");
+        let (ok, text, _) = run_command("run", &main, KEEPING);
+        assert!(!ok, "{body}: {text}");
+    }
+}
+
+#[test]
+fn call_and_slot_are_used_one_way() {
+    for (body, code) in [
+        (
+            "{ slot.put(\"mine\", next(), 5m)\n return next() }",
+            "KS_ADDON_SLOT",
+        ),
+        ("{ return slot.get(\"mine\") ?? next() }", "KS_ADDON_SLOT"),
+        (
+            "{ let k = call.key\n return slot.get(k) ?? next() }",
+            "KS_ADDON_SLOT",
+        ),
+        ("{ return slot.get() ?? next() }", "KS_ADDON_SLOT"),
+        (
+            "{ slot.put(call.key, next())\n return next() }",
+            "KS_ADDON_SLOT",
+        ),
+        (
+            "{ slot.put(call.key, next(), ttl: 5m)\n return next() }",
+            "KS_ADDON_SLOT",
+        ),
+        ("{ slot.clear()\n return next() }", "KS_ADDON_SLOT"),
+        ("{ let s = slot\n return next() }", "KS_ADDON_SLOT"),
+        ("{ let s = call\n return next() }", "KS_ADDON_SLOT"),
+        ("{ let g = slot.get\n return next() }", "KS_ADDON_SLOT"),
+        ("{ echo call.args\n return next() }", "KS_ADDON_SLOT"),
+        ("{ call.key = \"x\"\n return next() }", "KS_NAME"),
+        (
+            "{ let f = fn() => call.key\n return next() }",
+            "KS_ADDON_NEXT",
+        ),
+        (
+            "{ let f = fn() => slot.get(call.key)\n return next() }",
+            "KS_ADDON_NEXT",
+        ),
+        (
+            "{ let p = parallel { a: call.key }\n return next() }",
+            "KS_ADDON_NEXT",
+        ),
+        // Nothing but `next()` and the slot has the function's result type.
+        ("{ slot.put(call.key, 1, 5m)\n return next() }", "KS_TYPE"),
+        ("{ return slot.get(call.key) }", "KS_TYPE"),
+        (
+            "{ slot.put(call.key, next(), 5)\n return next() }",
+            "KS_TYPE",
+        ),
+        (
+            "{ let call = 1\n echo call.key\n return next() }",
+            "KS_ADDON_NEXT",
+        ),
+        (
+            "{ echo call.key\n return next() }\nfn call() => 1",
+            "KS_DUPLICATE",
+        ),
+        (
+            "{ slot.get(call.key)\n return next() }\nexport const slot = 1",
+            "KS_DUPLICATE",
+        ),
+    ] {
+        let source = format!("export modifier m<T> on fn(..): T {body}\n");
+        assert_eq!(library(&source), code, "{body}");
+    }
+    let taken =
+        "export modifier m<T>(slot: int) on fn(..): T { slot.get(call.key)\n return next() }\n";
+    assert_eq!(library(taken), "KS_DUPLICATE");
+    // A library that never names them keeps the words.
+    let free = "export modifier m<T> on fn(..): T => next()\n\
+                export fn slot(call: int): int => call\n";
+    let (ok, text, _) = run("import './lib.kscript' as lib\necho lib.slot(1)\n", free);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_slot_keeps_a_value_for_a_day_at_most() {
+    for (age, ok) in [("1d", true), ("0ms", false), ("25h", false)] {
+        let main = format!(
+            "import './lib.kscript' {{ cache }}\nfn a(): int->cache({age}) => 1\necho a()\n"
+        );
+        let (ran, text, error) = run_command("run", &main, KEEPING);
+        assert_eq!(ran, ok, "{age}: {text}");
+        if !ok {
+            assert_eq!(error["code"], "KS_ADDON_SLOT", "{age}");
+        }
     }
 }

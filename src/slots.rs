@@ -1,0 +1,329 @@
+//! `call.key` and `slot` of library add-ons, plan step 18d. The one state that
+//! outlives a request, so everything here fails closed: what has no exact
+//! encoding gets no key and is never kept, and whatever is not found, fresh and
+//! whole is a miss. Std alone, because standalone programs compile this file.
+use crate::{
+    gc::{Shared, TAGGED},
+    sha256,
+    values::{MAX_BYTES, Val},
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+const LIMIT: &str = "KS_VALUE_LIMIT";
+const MAX_DEPTH: usize = 64;
+/// Most bytes of arguments one key covers.
+const MAX_KEY: usize = 4 * MAX_BYTES;
+/// Most values one slot keeps, and their size.
+const MAX_ENTRIES: usize = 1024;
+const MAX_SLOT: usize = 4 * MAX_BYTES;
+/// Most bytes all slots keep.
+const MAX_TOTAL: usize = 64 * MAX_BYTES;
+/// Charged for each entry beside its value.
+const ENTRY: usize = 256;
+/// The longest a value is kept.
+const MAX_AGE: i64 = 24 * 60 * 60 * 1000;
+
+struct Entry {
+    until: Instant,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Slot {
+    size: usize,
+    entries: BTreeMap<String, Entry>,
+}
+
+impl Slot {
+    fn remove(&mut self, key: &str) -> usize {
+        let freed = self
+            .entries
+            .remove(key)
+            .map_or(0, |e| e.bytes.len() + ENTRY);
+        self.size -= freed;
+        freed
+    }
+
+    fn expire(&mut self, now: Instant) -> usize {
+        let before = self.size;
+        self.entries.retain(|_, e| e.until > now);
+        self.size = self.entries.values().map(|e| e.bytes.len() + ENTRY).sum();
+        before - self.size
+    }
+}
+
+struct Store {
+    size: usize,
+    swept: Option<Instant>,
+    slots: BTreeMap<String, Slot>,
+}
+
+static STORE: Mutex<Store> = Mutex::new(Store::new());
+
+fn store() -> MutexGuard<'static, Store> {
+    STORE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Forget everything, before another program runs in this process.
+pub fn clear() {
+    *store() = Store::new();
+}
+
+impl Store {
+    const fn new() -> Self {
+        Store {
+            size: 0,
+            swept: None,
+            slots: BTreeMap::new(),
+        }
+    }
+
+    fn get(&mut self, slot: &str, key: &str, now: Instant) -> Option<Val> {
+        let found = self.slots.get_mut(slot)?;
+        let entry = found.entries.get(key)?;
+        let value = (entry.until > now).then(|| decode(&entry.bytes)).flatten();
+        if value.is_none() {
+            self.size -= found.remove(key);
+        }
+        value
+    }
+
+    // A full slot drops its own oldest values. A full store keeps nothing
+    // new, so no function can push out what another one kept.
+    fn put(&mut self, slot: &str, key: &str, bytes: Vec<u8>, age: Duration, now: Instant) {
+        if let Some(found) = self.slots.get_mut(slot) {
+            self.size -= found.remove(key);
+        }
+        let size = bytes.len() + ENTRY;
+        let Some(until) = now.checked_add(age).filter(|_| size <= MAX_SLOT) else {
+            return;
+        };
+        if self.size + size > MAX_TOTAL
+            && self
+                .swept
+                .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1))
+        {
+            self.swept = Some(now);
+            for found in self.slots.values_mut() {
+                self.size -= found.expire(now);
+            }
+            self.slots.retain(|_, found| !found.entries.is_empty());
+        }
+        if self.size + size > MAX_TOTAL {
+            return;
+        }
+        let found = self.slots.entry(slot.to_owned()).or_default();
+        while found.entries.len() >= MAX_ENTRIES || found.size + size > MAX_SLOT {
+            let first = found
+                .entries
+                .iter()
+                .min_by_key(|(_, e)| e.until)
+                .map(|(key, _)| key.clone());
+            let Some(first) = first else { break };
+            self.size -= found.remove(&first);
+        }
+        found.size += size;
+        self.size += size;
+        found.entries.insert(key.to_owned(), Entry { until, bytes });
+    }
+}
+
+/// The compiler's own calls. The receiver names the function or the slot.
+pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
+    let Val::Str(id) = receiver else {
+        return Err("KS_TYPE".into());
+    };
+    match (name, args) {
+        ("#slotKey", args) => {
+            let mut out = Vec::new();
+            text(id, &mut out);
+            for arg in args {
+                encode(arg, &mut out, 0, MAX_KEY)?;
+            }
+            Ok(Val::Str(sha256::digest(&out).into()))
+        }
+        ("#slotGet", [Val::Str(key)]) => {
+            Ok(store().get(id, key, Instant::now()).unwrap_or(Val::Null))
+        }
+        ("#slotPut", [Val::Str(key), value, Val::Duration(age)]) => {
+            let age = u64::try_from(*age)
+                .ok()
+                .filter(|ms| (1..=MAX_AGE as u64).contains(ms))
+                .ok_or("KS_ADDON_SLOT")?;
+            let mut bytes = Vec::new();
+            match encode(value, &mut bytes, 0, MAX_BYTES) {
+                // Too large to keep, which is a miss next time.
+                Err(code) if code == LIMIT => bytes.clear(),
+                other => other?,
+            }
+            // `null` is what a miss reads as.
+            if bytes.is_empty() || *value == Val::Null {
+                let mut store = store();
+                if let Some(found) = store.slots.get_mut(&**id) {
+                    let freed = found.remove(key);
+                    store.size -= freed;
+                }
+            } else {
+                store().put(id, key, bytes, Duration::from_millis(age), Instant::now());
+            }
+            Ok(Val::Null)
+        }
+        _ => Err("KS_TYPE".into()),
+    }
+}
+
+fn text(s: &str, out: &mut Vec<u8>) {
+    out.extend((s.len() as u64).to_le_bytes());
+    out.extend(s.as_bytes());
+}
+
+// Each value has one encoding and no two values share one: a tag, then a fixed
+// size or a length before the content.
+fn encode(value: &Val, out: &mut Vec<u8>, depth: usize, limit: usize) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err(LIMIT.into());
+    }
+    match value {
+        Val::Null => out.push(b'n'),
+        Val::Bool(b) => out.extend([b'b', u8::from(*b)]),
+        Val::Int(n) => {
+            out.push(b'i');
+            out.extend(n.to_le_bytes());
+        }
+        Val::Float(n) => {
+            out.push(b'f');
+            out.extend(n.to_bits().to_le_bytes());
+        }
+        Val::Duration(n) => {
+            out.push(b'd');
+            out.extend(n.to_le_bytes());
+        }
+        Val::Money(code, n) => {
+            out.push(b'c');
+            text(code, out);
+            out.extend(n.to_le_bytes());
+        }
+        Val::Str(s) => {
+            out.push(b's');
+            text(s, out);
+        }
+        Val::Bytes(b) => {
+            out.push(b'y');
+            out.extend((b.len() as u64).to_le_bytes());
+            out.extend(b.iter());
+        }
+        Val::List(items) => {
+            out.push(b'l');
+            out.extend((items.len() as u64).to_le_bytes());
+            for item in items.iter() {
+                encode(item, out, depth + 1, limit)?;
+            }
+        }
+        // Methods hold captured values that nothing here can compare.
+        Val::Map(items) if !items.metadata.is_empty() => return Err("KS_TYPE".into()),
+        // Any other mark is a struct with private fields.
+        Val::Map(items) if items.mark() > TAGGED => return Err("KS_HIDDEN".into()),
+        Val::Map(items) => {
+            out.extend([b'm', items.mark() as u8]);
+            out.extend((items.len() as u64).to_le_bytes());
+            for (key, item) in items.iter() {
+                text(key, out);
+                encode(item, out, depth + 1, limit)?;
+            }
+        }
+        Val::Hidden(_) => return Err("KS_HIDDEN".into()),
+        Val::Function(_) => return Err("KS_TYPE".into()),
+        Val::Handle(_) | Val::Email(_) | Val::Uuid(_) | Val::Path(_) | Val::Native(_) => {
+            out.push(b'x');
+            text(value.ty(), out);
+            text(&value.checked_text()?, out);
+        }
+    }
+    // Checked after every value: shared subtrees cannot expand without bound.
+    if out.len() > limit {
+        return Err(LIMIT.into());
+    }
+    Ok(())
+}
+
+/// The value kept, or `None` for anything `encode` did not write.
+fn decode(bytes: &[u8]) -> Option<Val> {
+    let mut input = Input(bytes);
+    let value = input.value(0)?;
+    input.0.is_empty().then_some(value)
+}
+
+struct Input<'a>(&'a [u8]);
+
+impl<'a> Input<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let (head, rest) = self.0.split_at_checked(count)?;
+        self.0 = rest;
+        Some(head)
+    }
+    fn word(&mut self) -> Option<[u8; 8]> {
+        self.take(8)?.try_into().ok()
+    }
+    fn len(&mut self) -> Option<usize> {
+        usize::try_from(u64::from_le_bytes(self.word()?)).ok()
+    }
+    fn text(&mut self) -> Option<&'a str> {
+        let count = self.len()?;
+        std::str::from_utf8(self.take(count)?).ok()
+    }
+    fn value(&mut self, depth: usize) -> Option<Val> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        Some(match self.take(1)?[0] {
+            b'n' => Val::Null,
+            b'b' => Val::Bool(self.take(1)?[0] == 1),
+            b'i' => Val::Int(i64::from_le_bytes(self.word()?)),
+            b'f' => Val::Float(f64::from_bits(u64::from_le_bytes(self.word()?))),
+            b'd' => Val::Duration(i64::from_le_bytes(self.word()?)),
+            b'c' => {
+                let code = self.text()?.into();
+                Val::Money(code, i64::from_le_bytes(self.word()?))
+            }
+            b's' => Val::Str(self.text()?.into()),
+            b'y' => {
+                let count = self.len()?;
+                Val::Bytes(self.take(count)?.into())
+            }
+            b'l' => {
+                let items = (0..self.len()?)
+                    .map(|_| self.value(depth + 1))
+                    .collect::<Option<Vec<_>>>()?;
+                Val::List(Shared::new(items))
+            }
+            b'm' => {
+                let mark = u32::from(self.take(1)?[0]);
+                let items = (0..self.len()?)
+                    .map(|_| Some((self.text()?.to_owned(), self.value(depth + 1)?)))
+                    .collect::<Option<BTreeMap<_, _>>>()?;
+                let map = Shared::new(items);
+                Val::Map(if mark == TAGGED {
+                    map.with_mark(TAGGED)
+                } else {
+                    map
+                })
+            }
+            b'x' => {
+                let (kind, text) = (self.text()?, self.text()?);
+                let value = Val::Str(text.into()).coerce(kind).ok()?;
+                if value.ty() != kind || value.checked_text().ok()? != text {
+                    return None;
+                }
+                value
+            }
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

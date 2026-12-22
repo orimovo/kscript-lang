@@ -110,6 +110,8 @@ fn main() {
             "src/runtime.rs",
             "src/codec.rs",
             "src/assign.rs",
+            "src/sha256.rs",
+            "src/slots.rs",
         ],
     );
     println!("cargo:rerun-if-changed=build.rs");

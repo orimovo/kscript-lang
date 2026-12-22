@@ -388,6 +388,10 @@ struct Context<'a> {
     next: HashMap<usize, add_ons::Next>,
     /// Arguments copied for add-ons so far.
     forwarded: usize,
+    /// Each use of an add-on that reads `call.key` or `slot`.
+    keyed: Vec<add_ons::Keyed>,
+    /// A digest of every source, made once one is needed.
+    identity: Option<String>,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -710,6 +714,8 @@ impl<'a> Context<'a> {
             wrapped: HashMap::new(),
             next: HashMap::new(),
             forwarded: 0,
+            keyed: vec![],
+            identity: None,
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -1424,7 +1430,7 @@ impl<'a> Context<'a> {
                 }
             }
             self.check_inputs(module, add_on)?;
-            add_ons::check_body(stmts, add_on, at)?;
+            add_ons::check_body(&self.modules[module], add_on, at)?;
         }
         Ok(())
     }
@@ -2243,6 +2249,7 @@ fn compile_with_root(
         c.cx.program.bodies.push(c.body);
     }
     cx.check_parallel()?;
+    cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources)?;
     // Instances may be interned while function bodies compile.
@@ -4435,6 +4442,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Index);
                 "any"
             }
+            E::Property(..) if self.call_key(e)? => "string",
             E::Property(v, name, optional, at) => {
                 let key = self.key(name);
                 if !*optional && let Some((id, record)) = self.tagged_variant(v, name, span(e))? {
@@ -4769,7 +4777,7 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
-        if let Some(kind) = self.next_call(target)? {
+        if let Some(kind) = self.next_call(target, args)? {
             return Ok(kind);
         }
         if let E::Property(v, member, false, _) = &target.kind

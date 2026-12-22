@@ -11,6 +11,7 @@ const ESCAPES: &str = "A parallel entry cannot return from the enclosing functio
 const OUTPUT: &str = "A parallel entry cannot write output";
 #[cfg(feature = "host")]
 const HOST: &str = "A parallel entry cannot use a host operation";
+const SLOT: &str = "A parallel entry cannot use an add-on's slot";
 const DYNAMIC: &str = "A parallel entry cannot call a function value or a contract method";
 /// A result's type name is for diagnostics. A nested result is abbreviated
 /// and the whole name capped, or each level of nesting would double it.
@@ -170,6 +171,11 @@ impl Context<'_> {
                         #[cfg(feature = "host")]
                         Op::Host(_) => HOST,
                         Op::Apply(_) | Op::Invoke(..) => DYNAMIC,
+                        Op::Method(k, _)
+                            if matches!(&*self.program.strings[k], "#slotGet" | "#slotPut") =>
+                        {
+                            SLOT
+                        }
                         Op::Call(target, _) => {
                             if seen.insert(target) {
                                 pending.push(&bodies[target].ops);
