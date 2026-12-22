@@ -172,8 +172,22 @@ fn comment(item: &mut Value, source: &str, start: usize) {
     // the names `kscript describe` uses.
     item["deprecated"] = Value::Null;
     for (key, value) in meta.iter().filter_map(|m| m.as_object()).flatten() {
-        if !matches!(key.as_str(), "docs" | "examples") {
-            item[key] = value.clone();
+        match key.as_str() {
+            "docs" | "examples" => {}
+            // The typed list stays. `@param` text joins the matching name.
+            "parameters" => {
+                let typed = item["parameters"].as_array_mut();
+                for parameter in typed.into_iter().flatten() {
+                    let documented = value.as_array().into_iter().flatten();
+                    if let Some(found) = documented
+                        .into_iter()
+                        .find(|d| d["name"] == parameter["name"])
+                    {
+                        parameter["docs"] = found["docs"].clone();
+                    }
+                }
+            }
+            _ => item[key] = value.clone(),
         }
     }
 }
