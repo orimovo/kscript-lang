@@ -901,8 +901,12 @@ impl Compiler<'_, '_> {
         }
         child.at = self.at;
         for (slot, kind) in checked {
-            let key = child.key(&kind);
             child.cx.decodable(&kind, self.at)?;
+            let kind = match rule_id(&kind) {
+                Some(id) => format!("#{}", child.cx.returned(id)),
+                None => kind,
+            };
+            let key = child.key(&kind);
             child.emit(Op::Load(slot));
             child.emit(Op::Boundary(key));
             child.emit(Op::Store(slot));
@@ -2720,7 +2724,7 @@ impl Compiler<'_, '_> {
             let present = self.emit(Op::KeepValue(0));
             let mut absent = None;
             if let Some(d) = &p.default {
-                self.default_argument(owner, p, d)?;
+                self.default_argument(owner, &p.ty, d)?;
             } else if nullable {
                 self.emit(Op::Null);
             } else {

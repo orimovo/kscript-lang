@@ -355,6 +355,7 @@ impl Compiler<'_, '_> {
                     *kind = renamed(kind, &copies, at)?;
                 }
             }
+            self.cx.send_without_relations(id, &mut rule);
             self.cx.program.rules[copy] = rule;
         }
         let kind = renamed(ty, &copies, at)?;

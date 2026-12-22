@@ -9,19 +9,23 @@ export interface Model { table: string }
 export interface Query { table: string, filters: map, order: string, limit: int }
 export fn block(name: string, table: string): Model => {table: table}
 export fn field(self: Model, name: string, type: FieldType): Model => self
-export fn where(self: Model, values: Self): Query => {table: self.table, filters: values, order: "", limit: 0}
+export fn where(self: Model, values: Self.Partial): Query => {table: self.table, filters: values, order: "", limit: 0}
 export fn sortBy(self: Query, column: Self.Field, descending?: bool): Query {
     let dir = descending == true ? " DESC" : ""
     return {table: self.table, filters: self.filters, order: "{column}{dir}", limit: self.limit}
 }
 export fn take(self: Query, count: int): Query => {table: self.table, filters: self.filters, order: self.order, limit: count}
-export fn page(self: Model, size: int, values: Self): Query => {table: self.table, filters: values, order: "", limit: size}
+export fn page(self: Model, size: int, values: Self.Partial): Query => {table: self.table, filters: values, order: "", limit: size}
 export fn describe(self: Query): string => "{self.table} {self.filters} {self.order} {self.limit}"
 export fn first(self: Query): Self? => null
 export fn rows(self: Query): list<Self> => [{id: 7, owner: "ann", pages: self.limit, note: "x"}]
 export fn broken(self: Query): list<Self> => [{id: "7", owner: "ann", pages: 1}]
-export fn scoped(self: Model, values: Self, owner?: string): Query => {table: self.table, filters: values, order: "", limit: 0}
+export fn scoped(self: Model, values: Self.Partial, owner?: string): Query => {table: self.table, filters: values, order: "", limit: 0}
 export fn tag(self: Model, label: string): Model => self
+export fn search(self: Model, values?: Self.Partial): string => values == null ? "all" : "{values}"
+export fn create(self: Model, values: Self, times: int = 1): string {
+    return values->keys()->map(fn(k) => values[k]->isHidden() ? "{k}:hidden" : "{k}:{values[k]}")->join(" ")
+}
 "#;
 const MODEL: &str = "import './orm.kscript' as model
 model Book(table: \"books\") {
@@ -222,8 +226,71 @@ fn self_forms_are_only_for_receiver_exports_without_defaults() {
         &format!("{ORM}export interface Self {{ a: int }}\n"),
         "KS_DUPLICATE",
     );
+    // A whole record is never optional, and neither form is a choice.
+    for verb in [
+        "a(self: Model, values?: Self): int => 1",
+        "a(self: Model, values: Self?): int => 1",
+        "a(self: Model, (values: Self | other: int)): int => 1",
+        "a(self: Model, (values: Self.Partial | other: int)): int => 1",
+    ] {
+        p.reject_library(&format!("{ORM}export fn {verb}\n"), "KS_TYPE");
+    }
+    p.reject_library(
+        &format!("{ORM}export fn part(self: Query): Self.Partial => {{}}\n"),
+        "KS_TYPE",
+    );
     p.reject_library(
         &format!("{ORM}export fn defaulted(self: Query, column: Self.Field = id): Query => self\n"),
         "KS_DEFAULT",
     );
+}
+
+const NOTE: &str = "enum Mode { slow, fast }
+model Note(table: \"notes\") {
+    id: int,
+    text: string?,
+    mode: Mode = Mode.fast,
+    old: string? = null,
+    code: hidden string = \"d\"
+}
+model Tick(table: \"ticks\") { count: int = 3 }
+";
+
+// A plain `Self` is the whole record: a default fills a field left out, and a
+// hidden field stays hidden inside the library.
+#[test]
+fn self_takes_every_field_and_writes_the_defaults() {
+    Project::new("every").parity(
+        &format!(
+            "{NOTE}let fast = 1
+echo Note->create(id: 1, text: null)
+echo Note->create(times: 2, id: 2, text: \"t\", mode: slow, code: \"s\")
+fn tick(): string => Tick->create()
+echo tick()
+echo Tick->create(count: 4)
+echo Tick->search()
+echo Tick->search(count: 4)"
+        ),
+        "code:hidden id:1 mode:fast old:null text:null\ncode:hidden id:2 mode:slow old:null text:t\ncount:3\ncount:4\nall\n{count: 4}",
+    );
+}
+
+#[test]
+fn self_refuses_a_record_with_a_field_missing_or_null() {
+    let p = Project::new("missing");
+    let refuse = |call: &str, code: &str, at: &str| {
+        p.reject(&format!("{NOTE}echo {call}"), code, at);
+    };
+    // A nullable field is written too, as in a record literal.
+    for call in [
+        "Note->create(id: 1)",
+        "Note->create()",
+        "Note->create(times: 2)",
+    ] {
+        refuse(call, "KS_FIELD", call);
+    }
+    refuse("Note->create(text: null, id: null)", "KS_TYPE", "null");
+    refuse("Note->create(id: 1, text: 2)", "KS_TYPE", "2");
+    refuse("Note->create(id: 1, text: null, x: 1)", "KS_LABEL", "x: 1");
+    refuse("Note->create({id: 1})", "KS_ARGUMENT", "{id: 1}");
 }

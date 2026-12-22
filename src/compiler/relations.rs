@@ -84,21 +84,90 @@ pub(crate) fn column(name: &str) -> String {
     text
 }
 
-impl Compiler<'_, '_> {
+impl Context<'_> {
     /// The generic record's ID and the model it names, when a field of this
     /// kind is a relation of the library `owner`.
-    fn related(&self, owner: usize, kind: &str) -> Option<(usize, usize)> {
+    pub(super) fn related(&self, owner: usize, kind: &str) -> Option<(usize, usize)> {
         let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
-        let (gid, args) = self.cx.instance_view(kind)?;
-        let types = self.cx.lookup(owner, FIELD_TYPE)?;
+        let (gid, args) = self.instance_view(kind)?;
+        let types = self.lookup(owner, FIELD_TYPE)?;
         let asks = |d: &Refinement| d.optional.iter().any(|name| name == "relation");
         let [target] = args.as_slice() else {
             return None;
         };
-        (self.cx.owner_of(gid) == owner && asks(self.cx.declarations[types]))
+        (self.owner_of(gid) == owner && asks(self.declarations[types]))
             .then_some((gid, rule_id(target).filter(|_| !target.ends_with('?'))?))
     }
 
+    /// Whether a field of this kind is a relation of the library that
+    /// declared the model. The rows it names are not the record's own data.
+    pub(super) fn is_relation(&self, record: usize, kind: &str) -> bool {
+        let name = &self.declarations[record].name;
+        exposure::library(&self.modules[self.owner_of(record)], name)
+            .is_some_and(|library| self.related(library, kind).is_some())
+    }
+
+    /// The relation fields of the model `record`.
+    fn relations(&self, record: usize) -> Vec<String> {
+        let fields = &self.program.rules[record].fields;
+        let held = fields
+            .iter()
+            .filter(|(_, kind)| self.is_relation(record, kind));
+        held.map(|(name, _)| name.clone()).collect()
+    }
+
+    /// The rule for a record that comes back from its library: a copy of
+    /// `record` that may lack its relations, as a `Self` argument does. The
+    /// record's type and every other check still need them, so data from
+    /// outside is refused without one, and reading one that is not there
+    /// fails.
+    pub(super) fn returned(&mut self, record: usize) -> usize {
+        if let Some(&(_, copy)) = self.returned.iter().find(|(id, _)| *id == record) {
+            return copy;
+        }
+        let relations = self.relations(record);
+        let mut copy = record;
+        if !relations.is_empty() {
+            let mut rule = self.program.rules[record].clone();
+            rule.optional.extend(relations);
+            copy = self.program.rules.len();
+            self.program.rules.push(rule);
+        }
+        self.returned.push((record, copy));
+        copy
+    }
+
+    /// The rule of `list<Self>` whose items follow the rule `copy`.
+    pub(super) fn returned_list(&mut self, list: usize, copy: usize) -> usize {
+        let item = format!("#{copy}");
+        let rules = &mut self.program.rules;
+        let made = |r: &Rule| r.base == "list" && r.fields.get("#item") == Some(&item);
+        rules.iter().position(made).unwrap_or_else(|| {
+            let mut rule = rules[list].clone();
+            rule.fields.insert("#item".into(), item);
+            rules.push(rule);
+            rules.len() - 1
+        })
+    }
+
+    /// Let the relations of `record` be absent from a copy that only checks
+    /// what a result sends out.
+    pub(super) fn send_without_relations(&self, record: usize, rule: &mut Rule) {
+        if self
+            .declarations
+            .get(record)
+            .is_none_or(|d| d.spans.is_empty())
+        {
+            return;
+        }
+        let relations = self.relations(record).into_iter();
+        let kept = relations.filter(|name| rule.fields.contains_key(name));
+        let kept: Vec<_> = kept.collect();
+        rule.optional.extend(kept);
+    }
+}
+
+impl Compiler<'_, '_> {
     /// `{kind, by, model}` for a relation field of the model `record`, and also
     /// `{to, through}` for many to many. A model is null while building the
     /// other side of a relation, which ends the chain.
@@ -111,7 +180,7 @@ impl Compiler<'_, '_> {
         options: &[&Modifier],
         at: Span,
     ) -> Result<Option<Expr>> {
-        let Some((gid, target)) = self.related(owner, kind) else {
+        let Some((gid, target)) = self.cx.related(owner, kind) else {
             return Ok(None);
         };
         let kind = &self.cx.declarations[gid].name;
@@ -307,7 +376,7 @@ impl Compiler<'_, '_> {
                         continue;
                     };
                     for (field, kind) in &self.cx.program.rules[id].fields {
-                        let Some((gid, target)) = self.related(owner, kind) else {
+                        let Some((gid, target)) = self.cx.related(owner, kind) else {
                             continue;
                         };
                         if self.cx.declarations[gid].name != MANY_TO_MANY {

@@ -351,6 +351,8 @@ struct Context<'a> {
     functions: Vec<(usize, &'a Function)>,
     // `(constructor, parameter)` to the module that declared its default.
     default_owners: HashMap<(usize, usize), usize>,
+    /// A model and the rule for one its library gives back.
+    returned: Vec<(usize, usize)>,
     // Trait methods compiled once per composing type, by (type id, method).
     stamped: HashMap<(usize, String), (usize, usize)>,
     // Methods of a composed interface that read fields only a composing type
@@ -743,6 +745,7 @@ impl<'a> Context<'a> {
             functions: vec![],
             stamped: HashMap::new(),
             default_owners: HashMap::new(),
+            returned: vec![],
             self_only: vec![],
             blocks: vec![],
             names: vec![],
@@ -1658,6 +1661,9 @@ impl<'a> Context<'a> {
                 }
             };
             if let Some(t) = &function.result {
+                if t.trim_end_matches('?') == queries::PARTIAL {
+                    return Err(err("KS_TYPE", at, "Only a parameter is Self.Partial"));
+                }
                 self_type(t, at)?;
             }
             let mut parameters = HashSet::new();
@@ -1665,6 +1671,16 @@ impl<'a> Context<'a> {
                 let at = (p.start, p.end);
                 if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
                     return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
+                }
+                // Every field cannot be left out as a whole, and a choice
+                // is one argument.
+                let whole = p.ty.trim_end_matches('?') == "Self";
+                if receiver
+                    && (whole && (p.optional || p.ty.ends_with('?'))
+                        || p.group.is_some() && (whole || p.ty == queries::PARTIAL))
+                {
+                    let text = "A Self parameter is required. Use Self.Partial for some fields";
+                    return Err(err("KS_TYPE", at, text));
                 }
                 let expected = self_type(&p.ty, at)?;
                 let expected = self.inline_rule(owner, name, &p.name, expected);
@@ -5090,19 +5106,14 @@ impl Compiler<'_, '_> {
         }
         self.bind_call(owner, id, args, None)
     }
-    pub(super) fn default_argument(
-        &mut self,
-        owner: usize,
-        p: &crate::syntax::Param,
-        d: &Expr,
-    ) -> Result<()> {
+    pub(super) fn default_argument(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
         // The declaration was checked in its own file. Instructions
         // inserted here belong to the caller's whole call expression.
         // Lower a checked enum member as text so a caller's local
         // with the same name cannot shadow the defining enum.
         if let Some(entry) = self.cx.exported_constant(owner, d) {
             let kind = self.emit_constant(entry);
-            return self.cast(&kind, &self.cx.resolve(owner, &p.ty), None);
+            return self.cast(&kind, &self.cx.resolve(owner, written), None);
         }
         let member;
         let d = if let E::Property(_, name, _, _) | E::Name(name) = &d.kind {
@@ -5119,10 +5130,10 @@ impl Compiler<'_, '_> {
         let caller = std::mem::replace(&mut self.module, owner);
         let t = self.expression(d)?;
         // A header-list default is `null`: the word type is a string inside.
-        let ty = if queries::header_form(&p.ty) {
+        let ty = if queries::header_form(written) {
             "string?".to_owned()
         } else {
-            self.cx.resolve(owner, &p.ty)
+            self.cx.resolve(owner, written)
         };
         self.cast(&t, &ty, Some(d))?;
         self.module = caller;
@@ -5162,8 +5173,9 @@ impl Compiler<'_, '_> {
         }
         let mut layout = vec![];
         let mut seen = HashSet::new();
-        // `match: Self` collects the named arguments that are model fields.
-        let collector = model.and_then(|_| f.params.iter().position(|p| p.ty == "Self"));
+        // `payload: Self` collects the named arguments that are model fields.
+        let collector = model.and_then(|_| f.params.iter().position(|p| queries::collects(&p.ty)));
+        let partial = collector.is_some_and(|c| f.params[c].ty == queries::PARTIAL);
         let mut collected = 0..0;
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
@@ -5193,7 +5205,8 @@ impl Compiler<'_, '_> {
                 continue;
             }
             if let (Some(m), Some(c)) = (model, collector)
-                && let Some(end) = self.field_run(f, m, args, index, !collected.is_empty())?
+                && let Some(end) =
+                    self.field_run(f, partial, m, args, index, !collected.is_empty())?
             {
                 seen.insert(c);
                 layout.push(c);
@@ -5271,7 +5284,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_DUPLICATE", range, "Duplicate argument"));
             }
             let p = &f.params[i];
-            if model.is_some() && p.ty.trim_end_matches('?') == "Self" {
+            if model.is_some() && queries::collects(p.ty.trim_end_matches('?')) {
                 return Err(err(
                     "KS_ARGUMENT",
                     range,
@@ -5402,11 +5415,21 @@ impl Compiler<'_, '_> {
             if seen.contains(&i) {
                 continue;
             }
+            // No field was named. The record may still be complete.
+            if let Some((record, _)) = model
+                && collector == Some(i)
+                && !partial
+            {
+                let count = self.other_fields(record, &[])?;
+                self.emit(Op::Map(count));
+                layout.push(i);
+                continue;
+            }
             if let Some(d) = &p.default {
                 // A composed default means what it meant in the module that
                 // declared it.
                 let from = self.cx.default_owners.get(&(id, i));
-                self.default_argument(from.copied().unwrap_or(owner), p, d)?;
+                self.default_argument(from.copied().unwrap_or(owner), &p.ty, d)?;
                 layout.push(i);
             } else if !p.optional && p.group.is_none() {
                 return Err(err(
@@ -5466,7 +5489,18 @@ impl Compiler<'_, '_> {
         if model.is_some() && matches!(declared.trim_end_matches('?'), "Self" | "Self[]") {
             let checked = self.own_type(declared);
             self.cast(&checked, result, None)?;
-            self.self_checks.push(self.body.ops.len() - 1);
+            let at = self.body.ops.len() - 1;
+            if let (Some((record, _)), Op::Refine(id, null, choice)) = (model, self.body.ops[at]) {
+                let copy = self.cx.returned(record);
+                if copy != record {
+                    let id = match id == record {
+                        true => copy,
+                        false => self.cx.returned_list(id, copy),
+                    };
+                    self.body.ops[at] = Op::Refine(id, null, choice);
+                }
+            }
+            self.self_checks.push(at);
         }
         Ok(())
     }

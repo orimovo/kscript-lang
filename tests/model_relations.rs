@@ -18,6 +18,7 @@ export fn field(self: Model, name: string, type: FieldType): Model {
     return self->set("columns", self.columns->push(name))
 }
 export fn with(self: Model, relations: list<Self.Field>): Model => self->set("load", relations)
+export fn create(self: Model, values: Self): string => values->keys()->join(",")
 "#;
 
 struct Project(PathBuf);
@@ -419,4 +420,129 @@ fn a_relation_says_which_fields_its_ids_come_from() {
         (&json!("ref"), &json!("num"))
     );
     assert_eq!(relation(&p, models, "Post", "notes")["key"], "ref");
+}
+
+// The rows a relation names are not the record's own data.
+#[test]
+fn a_whole_record_leaves_its_relations_out() {
+    let p = Project::new("whole");
+    let models = "orm Post { id: orm.Id, author: Author.Id }\norm Author { id: orm.Id, posts: orm.HasMany<Post> }\n";
+    assert_eq!(
+        p.output(&format!("{models}echo Author->create(id: 1)"))
+            .trim(),
+        "id"
+    );
+    for (call, code) in [
+        ("Author->create()", "KS_FIELD"),
+        ("Post->create(id: 1)", "KS_FIELD"),
+        ("Author->create(id: 1, posts: null)", "KS_ARGUMENT"),
+    ] {
+        assert_eq!(p.refused(&format!("{models}echo {call}")), code, "{call}");
+    }
+}
+
+// The same record comes back from a library, and reaches a block's own method,
+// without its relations. Any other field is still required, and reading a
+// relation that is not there fails: it never gives null.
+#[test]
+fn a_whole_record_passes_a_library_without_its_relations() {
+    let p = Project::new("back");
+    let library = "export interface Relation { kind: string, by: string }
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation }
+export type Id with [int] { min: 1 }
+export struct HasMany<T> { items: list<T>, loaded: bool = false }
+export interface Model { table: string }
+export fn block(name: string, exposed: bool = false): Model => {table: name}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+export fn back(self: Model, values: Self): Self => values
+export fn maybe(self: Model, values: Self): Self? => values
+export fn rows(self: Model): list<Self> => [{id: 6}]
+export fn bad(self: Model): list<Self> => [{posts: {items: [], loaded: true}}]
+export fn row(self: Model): Self => {id: 1, posts: {items: [], loaded: true}}
+export fn short(self: Model): Self => {posts: {items: [], loaded: true}}
+export fn wrong(self: Model): Self => {id: 1, posts: 3}
+export fn empty(self: Model): Self => {id: 1, posts: null}
+export fn perform(self: Model, values: Self): bool => self->handle(values)
+export fn requiredHandle(self: Model, item: Self): bool => true
+";
+    fs::write(p.0.join("task.kscript"), library).unwrap();
+    let models = "import \"./task.kscript\" as task
+task Post {
+    id: task.Id
+    author: Author.Id
+    fn handle(item: Post): bool => true
+}
+task Author {
+    id: task.Id
+    posts: task.HasMany<Post>
+    fn handle(item: Author): bool => item.id == 5
+}
+";
+    let valid = format!(
+        "{models}echo Author->back(id: 1)\necho Author->maybe(id: 2)?.id\necho Author->perform(id: 5)\necho Author->row().posts.loaded\necho Author->rows()"
+    );
+    let expected = "{id: 1}\n2\ntrue\ntrue\n[{id: 6}]";
+    assert_eq!(p.output(&valid), expected);
+    let failing = [
+        "Author->short()",
+        "Author->bad()",
+        "Author->rows()[0].posts",
+        "Author->wrong()",
+        "Author->empty()",
+        "Author->back(id: 1).posts",
+        "Author->back(id: 1).posts.items.length",
+    ];
+    let modes: &[&str] = if cfg!(feature = "fast-build") {
+        &["--fast", "--native"]
+    } else {
+        &["--native"]
+    };
+    let exe = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let build = |source: &str, mode: &str| {
+        let text = format!("import \"./orm.kscript\" as orm\n{source}");
+        fs::write(p.0.join("main.kscript"), text).unwrap();
+        // A build never replaces a file.
+        let _ = fs::remove_file(p.0.join(&exe));
+        let built = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&p.0)
+            .args(["build", "main.kscript", "--out", &exe, mode])
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{mode} {built:?}");
+        Command::new(p.0.join(&exe)).output().unwrap()
+    };
+    for mode in modes {
+        let ran = build(&valid, mode);
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout).trim_end(),
+            expected,
+            "{mode} {ran:?}"
+        );
+    }
+    for call in failing {
+        let source = format!("{models}echo {call}");
+        assert_eq!(p.run("run", &source).0, Some(3), "{call}");
+        assert!(!build(&source, modes[0]).status.success(), "{call}");
+    }
+    // Only the library's own value may lack one. Data from elsewhere, alone
+    // or inside another struct, is still refused where it is checked.
+    for value in [
+        "let raw: any = {id: 1}\nlet a: Author = raw",
+        "let raw: any = {who: {id: 1}}\nlet a: Pair = raw",
+        "let raw: any = [{id: 1}]\nlet a: list<Author> = raw",
+    ] {
+        let source = format!("{models}struct Pair {{ who: Author }}\n{value}\necho 1");
+        assert_eq!(p.run("run", &source).0, Some(3), "{value}");
+    }
+    assert_eq!(
+        p.output(&format!(
+            "{models}let a: Author = Author->back(id: 1) catch Type => throw Bad \"x\"\necho a"
+        )),
+        "{id: 1}"
+    );
+    // A literal is written out in full, as before.
+    assert_eq!(
+        p.refused(&format!("{models}let a: Author = {{id: 1}}")),
+        "KS_FIELD"
+    );
 }
