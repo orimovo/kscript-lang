@@ -177,6 +177,66 @@ fn the_id_of_another_model_is_refused() {
 }
 
 #[test]
+fn a_catch_does_not_hide_whose_id_a_literal_holds() {
+    let p = Project::new("caught");
+    let models = "orm Post { id: orm.Id }\norm Video { id: orm.Id }\n\
+                  orm Note { id: orm.Id, on: Post.Id | Video.Id }\norm Pin { id: orm.Id, post: Post.Id }\n\
+                  struct Board { first: Pin, rest: list<Pin> }\n\
+                  fn note(on: Note.on): any => on\nfn pin(p: Pin): any => p\n";
+    let bound = |kind: &str, value: &str, filter: &str| {
+        format!(
+            "{models}fn f(kind: string, v: Video.Id): string {{\n\
+             let t: {kind} = {value} catch {filter} => return \"caught\"\n return t->toJson()\n}}\necho f(\"post\", 3)"
+        )
+    };
+    for (kind, value) in [
+        ("Note.on", "{type: \"post\", id: v}"),
+        ("Note.on?", "{type: \"post\", id: v}"),
+        ("Pin", "{id: 1, post: v}"),
+        ("Note", "{id: 1, on: {type: \"post\", id: v}}"),
+        ("Board", "{first: {id: 1, post: v}, rest: []}"),
+        (
+            "Board",
+            "{first: {id: 1, post: 1}, rest: [{id: 1, post: v}]}",
+        ),
+        ("list<Post.Id>", "[v]"),
+        ("list<Note.on>", "[{type: \"post\", id: v}]"),
+    ] {
+        // Whatever the handler admits.
+        for filter in ["Type", "", "Other"] {
+            let source = bound(kind, value, filter);
+            assert_eq!(p.refused(&source), "KS_TYPE", "{kind} {value} {filter}");
+        }
+    }
+    let unread = bound("Note.on", "{type: kind, id: v}", "Type");
+    assert_eq!(p.refused(&unread), "KS_CONST");
+    // Outside a binding as well, and in what a catch falls back to.
+    for body in [
+        "return note({type: \"post\", id: v} catch Type => {type: \"post\", id: 1})",
+        "return pin({id: 1, post: 1} catch Type => {id: 1, post: v})",
+        "var t: Pin = {id: 1, post: 1}\n t = {id: 1, post: v} catch Type => {id: 1, post: 1}\n return t",
+    ] {
+        let source = format!("{models}fn f(v: Video.Id): any {{\n {body}\n}}\necho f(3)");
+        assert_eq!(p.refused(&source), "KS_TYPE", "{body}");
+    }
+    // The right model's ID is kept, and a value that breaks a rule is still caught.
+    for (kind, value, expected) in [
+        (
+            "Note.on",
+            "{type: \"video\", id: v}",
+            "{\"id\":3,\"type\":\"video\"}",
+        ),
+        ("Note.on", "{type: \"post\", id: 0}", "caught"),
+        ("Pin", "{id: 0, post: 1}", "caught"),
+        ("Pin", "{id: \"x\", post: 1}", "caught"),
+        ("list<Post.Id>", "[1, 0]", "caught"),
+    ] {
+        let source = bound(kind, value, "Type");
+        assert_eq!(p.output(&source), expected, "{kind} {value}");
+    }
+}
+
+#[test]
 fn the_library_learns_the_models_and_a_relation_says_which_it_matches() {
     let p = Project::new("described");
     let out = p.output(&format!(

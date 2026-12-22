@@ -287,6 +287,8 @@ Not reviewed: PostgreSQL, Linux and Windows, concurrent `link` calls, the real w
 | --- | --- |
 | `HTTPLog.Id \| HttpLog.Id` shared the stored name `http_log`, so one model's relation read the other's rows | Fixed, refused: `only_ids_of_models_of_one_library_are_joined`. `kscript/orm` refuses a repeated model too: `storage-targets` |
 | A constant or variable `type` in a literal skipped the ID check | Fixed: a constant is read, anything else is `KS_CONST`: `the_id_of_another_model_is_refused` |
+| A `catch` after a literal compiled it without its type, so `{type: "post", id: videoId} catch Type` and a plain `post: Post.Id` field skipped the ID check. Also with another error name, and in an argument, a return or an assignment | Fixed, refused: `a_catch_does_not_hide_whose_id_a_literal_holds` |
+| `create` and `update` of `kscript/orm` take an untyped `map`, so another model's ID is accepted | Open, [documented](docs/language.md#model-ids-and-relations) |
 | `on: Note.on?` and `list<Note.on>` gave a nullable or listed field | Fixed, refused: `only_ids_of_models_of_one_library_are_joined` |
 | A `where` on a relation's other model, built by hand, was ignored | Fixed in `kscript/orm`, refused: `storage-targets` |
 | Checking many models with 32-part fields grows faster than their number: 21.7 s for 800, debug build | Open |
