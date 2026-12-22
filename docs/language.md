@@ -292,7 +292,7 @@ This prints `5`.
 | Other types | A `private` value can sit in an `any` field. Any other rule applied to it is `KS_PRIVATE` without looking at it |
 | Generics | A `private` field cannot have a type parameter type (`KS_TYPE`). `private set T` can |
 | Storage | JSON drops `private` values, so stored or queued data cannot be decoded back with them |
-| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. A composed struct is not accepted where `A` is expected if `A` has private fields |
+| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields |
 | Equality | A checked struct with private fields does not equal a plain map with the same entries |
 | `describe` | Omits `private` fields and lists `private set` under `access` |
 
@@ -310,11 +310,15 @@ struct User {
 }
 struct PublicUser {
     id from User
-    displayName from User.name
+    displayName from User.name = "Guest"
 }
 struct WaitList {
     email: email
     struct Api { source: string }
+}
+struct UsaMember {
+    country: "US"
+    zip: string
 }
 
 let view = PublicUser(id: 1, displayName: "Ann")
@@ -322,19 +326,23 @@ let entry = WaitList.Api(email: "ann@example.com", source: "web")
 let parent: WaitList = entry
 echo view
 echo parent.email
+echo UsaMember(zip: "94016").country
 ```
 
 | Rule | Behaviour |
 | --- | --- |
 | `id from User` | The source field has the same name. `name from User.other` picks another. `alias.User` works for imports |
-| What is derived | The type, [field rules](#field-rules), `hidden`, `private set` and `private`. Not the default: a derived field has none and takes no `with` or `=` |
-| `?` | Write `name? from User` exactly when the source has `?` (`KS_TYPE` otherwise) |
-| Private source | Only in the file that marked it, else `KS_PRIVATE` |
+| What is derived | The type, [field rules](#field-rules), `hidden`, `private set` and `private`. It takes no `with` of its own |
+| Default | Never copied. `name from User = "Ann"` writes one, checked against the source's rules |
+| `?` | Your choice, whatever the source has: `name? from User` is optional, `name from User` is required |
+| `private set` source | Any file may derive it. The field stays `private set`: only the deriving file sets it, on its own struct, and data never does. The result is not accepted as the source struct |
+| `private` source | Only in the file that marked it, else `KS_PRIVATE` |
 | Bad source | Not a visible struct is `KS_TYPE`, an unknown field `KS_FIELD`, fields deriving from each other `KS_LIMIT` |
 | Nested struct | `WaitList.Api` has every field of `WaitList`, its methods, rules and marks, like [`with [WaitList]`](#field-rules). It is exported with its parent |
 | Adds only | Declaring a parent's field again is `KS_DUPLICATE`. Fields only: no methods, `with`, type parameters or deeper nesting (`KS_SYNTAX`) |
+| Literal field | `country: "US"` is a `string` that is always `"US"`. The constructor fills it in; data and map literals must have it. Another value is `KS_REFINEMENT`. Plain text in a `struct` only, without `?`, `hidden`, `private`, `with` or `=` (`KS_SYNTAX`) |
 
-Not built: literal fields, unions of structs and `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
+Not built: unions of structs and `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
 
 ## JSON mappings
 
