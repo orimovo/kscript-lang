@@ -1,5 +1,6 @@
-// Plan step 15 (first part): `field from Type` and nested variants. A derived
-// field keeps its source's type, rules and marks, and a variant only adds.
+// Plan step 15: `field from Type`, nested variants and literal fields. A
+// derived field keeps its source's type, rules and marks, and a variant only
+// adds.
 use serde_json::Value;
 use std::{
     fs,
@@ -260,13 +261,267 @@ fn derived_fields_count_towards_the_record_limits() {
 
 #[test]
 fn a_private_field_is_derived_only_in_its_own_file() {
-    for field in ["balance", "secret?"] {
+    for field in ["secret?", "secret"] {
+        for source in ["Account", "Account.Audit", "AccountView"] {
+            rejects(
+                &format!("import './models.kscript' as m\nstruct P {{ {field} from m.{source} }}"),
+                "KS_PRIVATE",
+                field.trim_end_matches('?'),
+            );
+        }
+    }
+    // Neither a default nor a composing struct in this file opens it.
+    for body in [
+        "struct P { secret from m.Account = \"x\" }",
+        "struct C with [m.Account] { note: string }\nstruct P { secret? from C }",
+    ] {
+        let found = Project::using(body).invoke("check", &[], 3);
+        assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
+    }
+}
+
+#[test]
+fn a_composing_struct_cannot_take_over_a_private_field() {
+    // Each would let this file set or read a field `Account` keeps.
+    for body in [
+        "struct C with [m.Account] { balance from m.Account }",
+        "struct C with [m.Account] { balance: private set int }",
+        "struct C with [m.Account] { secret?: private string }",
+        "struct C with [m.Account] { balance: int = 9 }",
+        "struct C with [m.Account] { secret?: hidden string = \"x\" }",
+        "struct U { b: int }\nstruct C with [m.Account] { balance from U.b = 9 }",
+        "struct B { balance from m.Account }\nstruct C with [B, m.Account] {}",
+        "struct B { balance: private set int }\nstruct C with [m.Account, B] {}",
+    ] {
+        let found = Project::using(body).invoke("check", &[], 3);
+        assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
+    }
+    // The same file may still repeat its own mark.
+    Project::new(
+        "struct A { n: private set int }\nstruct C with [A] { n: private set int }\necho C(n: 2).n",
+    )
+    .parity("2");
+}
+
+#[test]
+fn another_file_derives_a_private_set_field_with_its_mark() {
+    // The deriving file sets its own struct's field. Others only read it.
+    for source in ["Account", "Account.Audit", "AccountView"] {
+        Project::using(&format!(
+            "struct P {{ balance from m.{source} }}\necho P(balance: 5).balance"
+        ))
+        .parity("5");
+        // Data never sets it, in the deriving file either.
+        Project::using(&format!(
+            "struct P {{ balance? from m.{source} }}\nlet p: P = '{{\"balance\":9}}'->parseJson()"
+        ))
+        .parity_fails("KS_PRIVATE");
+    }
+    // The value is not one of the source's, however it is passed.
+    Project::using(
+        "struct P {\n  owner from m.Account\n  balance from m.Account\n}\n\
+         let p: any = P(owner: \"a\", balance: 9)\nlet a: m.Account = p",
+    )
+    .parity_fails("KS_PRIVATE");
+    let described =
+        Project::using("struct P { balance from m.Account }").invoke("describe", &[], 0);
+    let types = described["types"].as_array().unwrap();
+    let p = types.iter().find(|t| t["name"] == "P").unwrap();
+    assert_eq!(p["access"]["balance"], "privateSet");
+}
+
+#[test]
+fn a_mark_follows_a_chain_of_files() {
+    let middle = "import './models.kscript' { Account }\n\
+        export struct Mid { total from Account.balance = 1 }\n\
+        export struct Own with [Mid] {}\n";
+    for (body, code) in [
+        (
+            "struct P { total from m.Mid }\necho P(total: 2).total",
+            None,
+        ),
+        (
+            "struct P { total from m.Own }\necho P(total: 2).total",
+            None,
+        ),
+        ("echo m.Mid().total", None),
+        ("let p = m.Mid(total: 2)", Some("KS_PRIVATE")),
+        ("let p: m.Own = {total: 2}", Some("KS_PRIVATE")),
+    ] {
+        let project = Project::new(&format!("import './middle.kscript' as m\n{body}\n"));
+        fs::write(project.0.join("middle.kscript"), middle).unwrap();
+        match code {
+            Some(code) => assert_eq!(project.invoke("check", &[], 3)["code"], code, "{body}"),
+            None => drop(project.invoke("run", &[], 0)),
+        }
+    }
+}
+
+#[test]
+fn a_default_on_a_derived_field_is_checked_against_the_source() {
+    Project::using(
+        "struct P {\n  id from m.User = 7\n  name from m.User = \"Ann\"\n  nick? from m.User = \"A\"\n}\n\
+         echo P()->toJson()\necho P(id: 1, name: \"Bo\")->toJson()",
+    )
+    .parity(
+        "{\"id\":7,\"name\":\"Ann\",\"nick\":\"A\"}\n{\"id\":1,\"name\":\"Bo\",\"nick\":\"A\"}",
+    );
+    for (field, code, value) in [
+        ("name from m.User", "KS_REFINEMENT", "\"x\""),
+        ("id from m.User", "KS_TYPE", "\"y\""),
+        ("token? from m.User", "KS_TYPE", "4"),
+    ] {
         rejects(
-            &format!("import './models.kscript' as m\nstruct P {{ {field} from m.Account }}"),
-            "KS_PRIVATE",
-            field.trim_end_matches('?'),
+            &format!("import './models.kscript' as m\nstruct P {{ {field} = {value} }}"),
+            code,
+            value,
         );
     }
+    // The source's own default is still never copied.
+    let project = Project::using("struct P { balance from m.Account }\nlet p = P()");
+    project.invoke("check", &[], 3);
+}
+
+#[test]
+fn a_derived_field_chooses_its_own_optional_mark() {
+    let source = "struct P {\n  name? from m.User\n  nick from m.User\n  token from m.User\n}\n";
+    Project::using(&format!(
+        "{source}let p: P = '{{\"nick\":\"n\",\"token\":\"{UNSHOWN}\"}}'->parseJson()\n\
+         echo p.name == null\necho p->toJson()\nlet n: string = p.nick\necho p"
+    ))
+    .parity("true\n{\"nick\":\"n\"}\n{nick: n, token: <hidden>}");
+    // An optional source is now required, and a required one still checked.
+    Project::using(&format!(
+        "{source}let p: P = '{{\"nick\":\"n\"}}'->parseJson()"
+    ))
+    .parity_fails("KS_FIELD");
+    Project::using(&format!(
+        "{source}let p: P = '{{\"name\":\"x\",\"nick\":\"n\",\"token\":\"t\"}}'->parseJson()"
+    ))
+    .parity_fails("KS_REFINEMENT");
+}
+
+const MEMBERS: &str = "struct Member { id: int }\n\
+    struct Usa with [Member] {\n  country: \"US\"\n  zip: string\n}\n";
+
+#[test]
+fn a_sibling_struct_cannot_clear_a_private_default() {
+    let models = "export struct Lock {\n  locked?: private set bool = true\n  \
+        pin?: private string = \"1\"\n  \
+        fn guard(): string => (this.locked ?? false) ? \"refused\" : \"open\"\n}\n\
+        ";
+    let program = |body: &str| {
+        let project = Project::new(&format!(
+            "import './lock.kscript' as m\nimport './third.kscript' as t\n{body}\necho C()->guard()"
+        ));
+        fs::write(project.0.join("lock.kscript"), models).unwrap();
+        fs::write(
+            project.0.join("third.kscript"),
+            "export struct B { locked?: bool }",
+        )
+        .unwrap();
+        project
+    };
+    for (part, name) in [
+        ("struct B { locked?: bool }", "B"),
+        ("interface B { locked?: bool }", "B"),
+        ("struct B { locked: bool = false }", "B"),
+        ("struct B { pin?: hidden string }", "B"),
+        ("struct U { l?: bool }\nstruct B { locked? from U.l }", "B"),
+        ("struct B { locked? from m.Lock }", "B"),
+        ("struct A { locked?: bool }\nstruct B with [A] {}", "B"),
+        ("", "t.B"),
+    ] {
+        for with in [format!("m.Lock, {name}"), format!("{name}, m.Lock")] {
+            for body in [
+                format!("{part}\nstruct C with [{with}] {{}}"),
+                format!("{part}\nstruct C with [{with}] {{\n  struct V {{ note: string }}\n}}"),
+            ] {
+                let found = program(&body).invoke("check", &[], 3);
+                assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
+            }
+        }
+    }
+    // The marking file's struct cannot pull one in from elsewhere either, and
+    // composing without a clash keeps the default.
+    let own = "import './third.kscript' as t\nstruct L { locked?: private set bool = true }\n\
+        struct C with [L, t.B] {}";
+    let project = program("");
+    fs::write(project.0.join("main.kscript"), own).unwrap();
+    assert_eq!(project.invoke("check", &[], 3)["code"], "KS_PRIVATE");
+    program("struct B { note?: string }\nstruct C with [m.Lock, B] {}").parity("refused");
+}
+
+#[test]
+fn a_literal_field_holds_one_value() {
+    Project::new(&format!(
+        "{MEMBERS}let u = Usa(id: 1, zip: \"9\")\necho u.country\necho u->toJson()\n\
+         let v: Usa = '{{\"id\":2,\"country\":\"US\",\"zip\":\"8\"}}'->parseJson()\necho v.zip\n\
+         echo Usa(id: 1, country: \"US\", zip: \"9\") == u"
+    ))
+    .parity("US\n{\"country\":\"US\",\"id\":1,\"zip\":\"9\"}\n8\ntrue");
+    // Data has to say it, and to say exactly it.
+    for (country, code) in [
+        (String::new(), "KS_FIELD"),
+        (format!("\"country\":\"{UNSHOWN}\","), "KS_REFINEMENT"),
+        ("\"country\":\"us\",".into(), "KS_REFINEMENT"),
+        ("\"country\":null,".into(), "KS_TYPE"),
+    ] {
+        Project::new(&format!(
+            "{MEMBERS}let v: Usa = '{{{country}\"id\":2,\"zip\":\"8\"}}'->parseJson()"
+        ))
+        .parity_fails(code);
+    }
+    rejects(
+        "struct A { kind: \"a\" }\nlet a = A(kind: \"b\")",
+        "KS_REFINEMENT",
+        "\"b\"",
+    );
+}
+
+#[test]
+fn a_literal_field_works_in_nested_derived_and_imported_structs() {
+    Project::new(
+        "struct W {\n  a: int\n  struct Api { kind: \"api\" }\n}\n\
+         struct D { source from W.Api.kind }\n\
+         echo W.Api(a: 1)->toJson()\necho D(source: \"api\").source",
+    )
+    .parity("{\"a\":1,\"kind\":\"api\"}\napi");
+    let project = Project::new("import './models.kscript' { Usa }\necho Usa(zip: \"1\").country");
+    fs::write(
+        project.0.join("models.kscript"),
+        "export struct Usa {\n  country: \"US\"\n  zip: string\n}",
+    )
+    .unwrap();
+    project.parity("US");
+    rejects(
+        "struct A { kind: \"a\" }\nstruct D { kind from A = \"b\" }",
+        "KS_REFINEMENT",
+        "\"b\"",
+    );
+}
+
+#[test]
+fn a_literal_field_takes_nothing_else() {
+    for source in [
+        "struct A { kind?: \"a\" }",
+        "struct A { kind: private set \"a\" }",
+        "struct A { kind: private \"a\" }",
+        "struct A { kind: hidden \"a\" }",
+        "struct A { kind: \"a\" = \"a\" }",
+        "struct A { kind: \"a\" with { min: 1 } }",
+        "struct A { kind: \"a\"|\"b\" }",
+        "struct A { kind: \"a{1}\" }",
+        "interface A { kind: \"a\" }",
+    ] {
+        let found = Project::new(source).invoke("check", &[], 3);
+        assert_eq!(found["code"], "KS_SYNTAX", "{source}\n{found}");
+    }
+    let twice = "struct M { kind: string }\nstruct A with [M] { kind: \"a\" }";
+    assert_eq!(
+        Project::new(twice).invoke("check", &[], 3)["code"],
+        "KS_DUPLICATE"
+    );
 }
 
 #[test]
@@ -277,22 +532,12 @@ fn a_bad_source_is_reported_at_the_field() {
         "KS_FIELD",
         "x",
     );
-    rejects(
-        "struct A { x?: int }\nstruct B { x from A }",
-        "KS_TYPE",
-        "x",
-    );
-    rejects(
-        "struct A { x: int }\nstruct B { x? from A }",
-        "KS_TYPE",
-        "x",
-    );
     let cycle = Project::new("struct A { x from B }\nstruct B { x from A }");
     assert_eq!(cycle.invoke("check", &[], 3)["code"], "KS_LIMIT");
     rejects(
-        "struct A { x: int }\nstruct B { x from A = 1 }",
+        "struct A { x: int }\nstruct B { x from A with { min: 1 } }",
         "KS_SYNTAX",
-        "=",
+        "with",
     );
 }
 

@@ -110,7 +110,7 @@ pub struct AddOn {
     pub result: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Refinement {
     pub export: bool,
     /// `sealed type`: only the declaring module creates a value of it.
@@ -1871,11 +1871,18 @@ impl<'a> Parser<'a> {
                         return Err(self.peek().error("A generic struct cannot derive fields"));
                     }
                     let ty = derive::source(self, &field)?;
+                    // Never the source's own default, only one written here.
+                    let default = if self.take("=") {
+                        defaults = true;
+                        Some(self.expr(0)?)
+                    } else {
+                        None
+                    };
                     params.push(Param {
                         name: field.clone(),
                         ty: ty.clone(),
                         optional: marked,
-                        default: None,
+                        default,
                         group: None,
                         start: token.start,
                         end: token.end,
@@ -1895,7 +1902,24 @@ impl<'a> Parser<'a> {
                 }
                 self.need(":")?;
                 let access = self.access()?;
-                let mut ty = self.ty()?;
+                let literal = if keyword_site.0 == "struct" && self.text().starts_with(['\'', '"'])
+                {
+                    let id = format!("{name}#{field}");
+                    let (rule, value) = derive::literal(self, id, marked || access.is_some())?;
+                    inline.push(Stmt {
+                        start: token.start,
+                        end: self.end(),
+                        kind: S::Type(Refinement { export, ..rule }),
+                    });
+                    defaults = true;
+                    Some(value)
+                } else {
+                    None
+                };
+                let mut ty = match &literal {
+                    Some(_) => "string".to_owned(),
+                    None => self.ty()?,
+                };
                 if let Some(set) = access {
                     private.push((field.clone(), set));
                     if !set && !ty.starts_with("hidden ") {
@@ -1903,6 +1927,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 if keyword_site.0 == "struct"
+                    && literal.is_none()
                     && self.text() == "with"
                     && !self.peek().newline
                     && self.ahead(1) == "{"
@@ -1929,7 +1954,9 @@ impl<'a> Parser<'a> {
                         kind: S::Type(Refinement { export, ..rules }),
                     });
                 }
-                let default = if self.take("=") {
+                let default = if literal.is_some() {
+                    literal
+                } else if self.take("=") {
                     defaults = true;
                     Some(self.expr(0)?)
                 } else {
