@@ -44,7 +44,7 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 
 Before a program can use it, the executor must pass its cancellation and the caller's grant down.
 
-**Decided 22 December (user).** Entries may do every read, concurrently in every build ([decision and slices](../docs/roadmap.md#decided-reads-in-parallel-blocks)). Slice 1 is built, still in order: entries admit `hostRead`, `hostByteLength` and `hostServiceRead`, which sends listed provider reads only and marks them ([rules](../docs/security.md#reads-in-parallel-blocks)).
+**Decided 22 December (user).** Entries may do every read, concurrently in every build ([decision and slices](../docs/roadmap.md#decided-reads-in-parallel-blocks)). Slice 1 is built, still in order: entries admit `hostRead`, `hostByteLength` and `hostServiceRead`, which sends listed provider reads only and marks them ([rules](../docs/security.md#reads-in-parallel-blocks)). Slice 4 adds `hostRedisRead` ([rules](../docs/security.md#redis-reads)).
 
 **Decided 21 December (user).** `parallel { ... }` parses in every build and runs sequentially, keeping [one language in every profile](../docs/performance.md#one-language-in-every-profile).
 
