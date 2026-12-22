@@ -74,7 +74,7 @@ User->with([.posts])->find(id)
 
 **Accept** when an unexposed model cannot be returned, a relation loads in a bounded number of queries and the cookie setting changes only through configuration.
 
-| Part | State (21 December) |
+| Part | State (22 December) |
 | --- | --- |
 | Exposure | Built: `model X(exposed)`, untyped results refused, nested unexposed models left out with `KS_SKIPPED`, composing an unexposed model into an exposed one refused ([rules](../docs/language.md#exposed-models)) |
 | Library handle types | Decided by the user: a block library's own `handle` type, such as `web.Response`, stays trusted. Its `map` and `any` fields are not checked |
@@ -91,7 +91,12 @@ Decided by the user (22 December):
 | Table name without `table:` | The model name in snake case plus `s`: `BlogPost` is `blog_posts`. No other plural rules. `table:` overrides | `kscript/orm` |
 | A relation in JSON | Not loaded: left out. Loaded: the rows under the field name, such as `"posts": []` | `map->jsonAs` in the compiler, used by `kscript/orm` |
 
-Polymorphic targets wait for unions.
+| Part | State (22 December) |
+| --- | --- |
+| Polymorphic | Built in the compiler: `target: Post.Id \| Video.Id` holds `{type, id}`, and `HasMany<Comment>` matches both ([rules](../docs/language.md#the-id-of-one-of-several-models)). Storage is a `kscript/orm` change |
+| Rows | A library result `list<Self>` is a list of the model. `where` and `findBy` are a `kscript/orm` change |
+
+The value's shape was not decided in this plan. `{type, id}` with a required `match` is the strict choice and is open to the owner's review.
 
 ## Package work in kscript-libraries
 

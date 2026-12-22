@@ -40,7 +40,7 @@ mod tables;
 mod unions;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
-pub(crate) use relations::PLAIN;
+pub(crate) use relations::{PLAIN, column as snake_case};
 pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
@@ -3247,9 +3247,14 @@ impl Compiler<'_, '_> {
                             let typed = filter
                                 .as_deref()
                                 .is_none_or(|k| k.split('|').any(|k| k == "Type"));
-                            let boundary = typed.then_some(expected.as_str());
-                            let actual =
-                                self.recover(input, filter.as_deref(), fallback, boundary, true)?;
+                            let actual = self.recover(
+                                input,
+                                filter.as_deref(),
+                                fallback,
+                                Some(&expected),
+                                typed,
+                                true,
+                            )?;
                             if !typed {
                                 self.cast(&actual, &expected, Some(value))?;
                             }
@@ -3262,7 +3267,7 @@ impl Compiler<'_, '_> {
                             expected
                         }
                         (None, E::Catch(input, filter, fallback)) => {
-                            self.recover(input, filter.as_deref(), fallback, None, true)?
+                            self.recover(input, filter.as_deref(), fallback, None, false, true)?
                         }
                         (None, _) => self.expr(value)?,
                     };
@@ -3478,11 +3483,28 @@ impl Compiler<'_, '_> {
     // still have types and spans. Only nonliteral maps need a whole-map check.
     fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
         self.refuse_listed_member(e, expected)?;
+        let named = self.id_entry(e, expected)?;
+        let expected = named.as_deref().unwrap_or(expected);
         self.strict_literal(e, expected)?;
         if let Some(kind) = self.contextual(e, expected) {
             return Ok(kind);
         }
         if let Some(kind) = self.typed_function(e, expected)? {
+            return Ok(kind);
+        }
+        if let E::Catch(input, kind, fallback) = &e.kind {
+            let saved = self.at;
+            self.at = span(e);
+            let kind = self.recover(
+                input,
+                kind.as_deref(),
+                fallback,
+                Some(expected),
+                false,
+                false,
+            )?;
+            self.at = saved;
+            self.model = None;
             return Ok(kind);
         }
         if let E::Map(items, _) = &e.kind
@@ -3495,7 +3517,7 @@ impl Compiler<'_, '_> {
                 unreachable!()
             };
             let trusted = self.own_literal(id, items, keys)?;
-            self.map(items, Some(id))?;
+            self.map(items, Some(id), None)?;
             // Each field is checked above. Cross-field rules need the value.
             if trusted || !self.cx.program.rules[id].checks.is_empty() {
                 let checked = if trusted { self.own_rule(id) } else { id };
@@ -3572,7 +3594,31 @@ impl Compiler<'_, '_> {
             rules.len() - 1
         })
     }
-    fn map(&mut self, items: &[(String, Expr)], interface: Option<usize>) -> Result<()> {
+    /// A map literal without a type of its own. `ids` is the record it is
+    /// checked against later, once its fields no longer say whose IDs they are.
+    fn untyped_map(
+        &mut self,
+        items: &[(String, Expr)],
+        spans: &[Span],
+        ids: Option<usize>,
+    ) -> Result<()> {
+        // `#tag` is the compiler's own key for a tagged enum variant,
+        // so source cannot forge one. Other `#` keys are ordinary.
+        if let Some(at) = items
+            .iter()
+            .zip(spans)
+            .find_map(|((key, _), at)| (key == "#tag").then_some(*at))
+        {
+            return Err(err("KS_SYNTAX", at, "Map key #tag is reserved"));
+        }
+        self.map(items, None, ids)
+    }
+    fn map(
+        &mut self,
+        items: &[(String, Expr)],
+        interface: Option<usize>,
+        ids: Option<usize>,
+    ) -> Result<()> {
         let mut keys = HashSet::new();
         if items.len() > 10000 {
             return Err(err("KS_LIMIT", self.at, "Too many keys"));
@@ -3596,7 +3642,8 @@ impl Compiler<'_, '_> {
                 let actual = self.expr_for(item, &kind)?;
                 self.cast(&actual, &kind, Some(item))?;
             } else {
-                self.expr(item)?;
+                let kind = ids.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned());
+                self.with_ids(item, kind.as_deref().unwrap_or("any"))?;
             }
         }
         if let Some(id) = interface {
@@ -3968,7 +4015,13 @@ impl Compiler<'_, '_> {
                     .iter()
                     .map(|name| {
                         if rule.base == UNION {
-                            return self.spelled_member(&rule.fields[*name]);
+                            let kind = &rule.fields[*name];
+                            // An arm of `Post.Id | Video.Id` names the ID.
+                            let id = self.cx.id_union(enum_id).then(|| self.cx.held_id(kind));
+                            return match id.flatten() {
+                                Some(id) => self.spelled_member(&format!("#{id}")),
+                                None => self.spelled_member(kind),
+                            };
                         }
                         let fields: Vec<String> = self
                             .cx
@@ -4343,7 +4396,7 @@ impl Compiler<'_, '_> {
                 "any"
             }
             E::Catch(input, kind, fallback) => {
-                return self.recover(input, kind.as_deref(), fallback, None, false);
+                return self.recover(input, kind.as_deref(), fallback, None, false, false);
             }
             E::Name(name) => {
                 let b = match self.find(name) {
@@ -4397,16 +4450,7 @@ impl Compiler<'_, '_> {
             }
             E::Parallel(entries) => return self.parallel(entries),
             E::Map(items, spans) => {
-                // `#tag` is the compiler's own key for a tagged enum variant,
-                // so source cannot forge one. Other `#` keys are ordinary.
-                if let Some(at) = items
-                    .iter()
-                    .zip(spans)
-                    .find_map(|((key, _), at)| (key == "#tag").then_some(*at))
-                {
-                    return Err(err("KS_SYNTAX", at, "Map key #tag is reserved"));
-                }
-                self.map(items, None)?;
+                self.untyped_map(items, spans, None)?;
                 "map"
             }
             E::Unary(op, _) if op == "return" => {

@@ -4570,6 +4570,68 @@ pub(crate) fn id_type(stmts: &[Stmt]) -> Option<syntax::Refinement> {
 /// import lists it, so that a bare `Id` means it.
 pub(crate) type IdOf<'a> = dyn Fn(&str) -> Option<(&'a syntax::Refinement, bool)> + 'a;
 
+/// `target: Post.Id | Video.Id` holds the ID of one of several models. It
+/// declares the union `Comment.target` of a struct for each model, `{type:
+/// "post", id: Post.Id}`, and names that union in `ty`. Any other type with a
+/// `|` is left as it is.
+fn id_union(
+    model: &str,
+    export: bool,
+    field: &str,
+    ty: &mut String,
+    at: (usize, usize),
+) -> Option<Vec<syntax::Refinement>> {
+    use syntax::{E, Expr, Refinement, UNION};
+    let written: Vec<&str> = ty.split('|').collect();
+    if !(2..=32).contains(&written.len()) {
+        return None;
+    }
+    let mut union = Refinement {
+        name: format!("{model}.{field}"),
+        base: UNION.into(),
+        export,
+        ..Refinement::default()
+    };
+    let mut declared = vec![];
+    for id in written {
+        let path = id.strip_suffix(".Id")?;
+        let target = path.rsplit('.').next()?;
+        if !target.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return None;
+        }
+        let name = format!("{}.{target}", union.name);
+        let label = Expr {
+            kind: E::Str(crate::compiler::snake_case(target)),
+            start: at.0,
+            end: at.1,
+        };
+        declared.push(Refinement {
+            name: format!("{name}#type"),
+            base: "string".into(),
+            one_of: true,
+            choices: vec![label],
+            export,
+            ..Refinement::default()
+        });
+        declared.push(Refinement {
+            name: name.clone(),
+            base: "interface".into(),
+            members: vec![
+                ("type".into(), "string".into()),
+                ("id".into(), id.to_owned()),
+            ],
+            export,
+            ..Refinement::default()
+        });
+        // The member is known by the ID as written, so `match` names it so.
+        union.members.push((format!("#{id}"), name));
+        union.spans.push(at);
+    }
+    ty.clone_from(&union.name);
+    declared.push(union);
+    Some(declared)
+}
+
 /// The interface and field enum a typed named block declares, and the type
 /// `Book.Id` when a field is the library's `Id`. The editor shares this
 /// lowering.
@@ -4646,6 +4708,13 @@ pub(crate) fn block_type(
         own.export = export;
         Some(own)
     });
+    let targets: Vec<Refinement> = record
+        .members
+        .iter_mut()
+        .zip(&record.spans)
+        .filter_map(|((field, ty), &at)| id_union(name, export, field, ty, at))
+        .flatten()
+        .collect();
     let mut field = record.clone();
     field.name += ".Field";
     field.base = "enum".into();
@@ -4665,6 +4734,7 @@ pub(crate) fn block_type(
     let mut declared = vec![stmt(S::Type(record)), stmt(S::Type(field))];
     declared.extend(own.map(|own| stmt(S::Type(own))));
     declared.extend(lists.into_iter().map(|list| stmt(S::Type(list))));
+    declared.extend(targets.into_iter().map(|target| stmt(S::Type(target))));
     if !export {
         // Functions cannot capture the script-level binding. A private
         // factory rebuilds the same value where the name is unbound.

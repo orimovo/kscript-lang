@@ -465,6 +465,8 @@ impl Lint<'_> {
             }
             // A tagged enum's payload record has no spelling of its own.
             S::Type(decl) if decl.name.contains('#') => {}
+            // `Comment.target` is named after its field.
+            S::Type(decl) if decl.base == crate::syntax::UNION && !decl.spans.is_empty() => {}
             S::Type(decl) => {
                 // A nested variant is written by its own name alone.
                 let name = decl.name.rsplit('.').next().unwrap_or(&decl.name);
