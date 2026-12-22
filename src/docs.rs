@@ -923,7 +923,7 @@ mod tests {
                 bodies: vec![crate::vm::Body {
                     slots: 0,
                     ops: vec![super::Op::Host(0)],
-                    #[cfg(feature = "parallel-exec")]
+                    #[cfg(any(feature = "host", feature = "parallel-exec"))]
                     joins: vec![],
                 }],
                 strings: vec![name.into()],

@@ -77,7 +77,7 @@ mod tests {
                 .map(|ops| Body {
                     slots: 0,
                     ops: ops.to_vec(),
-                    #[cfg(feature = "parallel-exec")]
+                    #[cfg(any(feature = "host", feature = "parallel-exec"))]
                     joins: Default::default(),
                 })
                 .collect(),

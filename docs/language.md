@@ -779,7 +779,7 @@ for n in 0..10 {
 
 ## Parallel blocks
 
-`parallel { name: value, ... }` evaluates independent values and returns one record. **Entries run one after another in every released build.** The experimental `parallel-exec` build feature lets `kscript run` join them on up to four threads with the same results ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). The rules below are what allows them to run at once later, so changing the block back to separate `let` bindings never changes the result.
+`parallel { name: value, ... }` evaluates independent values and returns one record. **Its reads can run at the same time.** Entries are still evaluated in the order written, and in `host` builds the file, provider and Redis reads of later ones are started early ([limits](security.md#reading-ahead)). Calculations are not sped up: only the experimental `parallel-exec` build feature joins those, in `kscript run` ([plan](../plans/plan-runtime.md#1-join-independent-expressions-within-one-scope)). Use a block for two or more slow reads. For small local files it costs slightly more than it saves.
 
 ```kscript
 fn heading(title: string): string => "Issue: {title}"
@@ -795,7 +795,7 @@ echo "{summary.heading} ({summary.estimate})"
 
 | Rule | Detail |
 | --- | --- |
-| Order | Entries are evaluated as written. The first failure stops the block and no record is returned |
+| Order | Entries are evaluated as written. The first failure stops the block and no record is returned. ⚠️ A read of a later entry may have been sent by then, so an entry cannot guard another: check first, then open the block |
 | Result | Each field keeps its own type. An unknown field is `KS_FIELD` |
 | Names | At least one entry, each name once (`KS_DUPLICATE`). An entry cannot read a sibling |
 | Independence | An entry that reads or assigns a `var`, writes output, uses a host operation other than a listed read, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
