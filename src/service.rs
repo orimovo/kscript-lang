@@ -1,12 +1,12 @@
 // One grant, one private child per active server worker. No socket, argv
 // secrets, ambient environment or automatic replay of failed operations.
 use crate::{
-    gc::Shared,
+    system::Reply,
     values::{MAX_BYTES, Val},
 };
 use std::{
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Arc,
@@ -32,11 +32,46 @@ const READ: &str = "read";
 const WITHIN: &str = "within";
 /// Time to acknowledge a cancel, past the deadline. Then the provider goes.
 const GRACE: Duration = Duration::from_millis(500);
+/// How often a helper thread looks for a stop while it waits for a reply.
+const POLL: Duration = Duration::from_millis(5);
+/// Provider processes at once, one for each worker and what is over.
+const MAX_ACTIVE: usize = 32;
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-struct Permit;
+/// Those of helper threads, counted in `ACTIVE` too.
+static HELPING: AtomicUsize = AtomicUsize::new(0);
+/// Whether it belongs to a helper thread.
+struct Permit(bool);
+impl Permit {
+    /// A helper leaves a place for every worker, so reading ahead never takes
+    /// the process a worker still has to start.
+    fn take(helper: Option<usize>) -> Checked<Self> {
+        let add = |count: &AtomicUsize, limit: usize| {
+            count
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    (n < limit).then_some(n + 1)
+                })
+                .is_ok()
+        };
+        if let Some(workers) = helper
+            && !add(&HELPING, MAX_ACTIVE.saturating_sub(workers))
+        {
+            return Err(LIMIT);
+        }
+        if !add(&ACTIVE, MAX_ACTIVE) {
+            if helper.is_some() {
+                HELPING.fetch_sub(1, Ordering::Relaxed);
+            }
+            return Err(LIMIT);
+        }
+        Ok(Permit(helper.is_some()))
+    }
+}
 impl Drop for Permit {
     fn drop(&mut self) {
         ACTIVE.fetch_sub(1, Ordering::Relaxed);
+        if self.0 {
+            HELPING.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 struct Channel {
@@ -70,13 +105,8 @@ fn receive(output: &mut impl Read) -> Option<Vec<u8>> {
 }
 
 impl Channel {
-    fn start(path: &Path) -> Checked<Self> {
-        ACTIVE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < 32).then_some(n + 1)
-            })
-            .map_err(|_| LIMIT)?;
-        let permit = Arc::new(Permit);
+    fn start(path: &Path, helper: Option<usize>) -> Checked<Self> {
+        let permit = Arc::new(Permit::take(helper)?);
         let mut child = Command::new(path)
             .current_dir(path.parent().ok_or(IO)?)
             .env_clear()
@@ -134,7 +164,12 @@ impl Channel {
         Ok(channel)
     }
 
-    fn exchange(&self, request: Vec<u8>, deadline: Instant) -> Checked<Val> {
+    fn ended(&mut self) -> bool {
+        let state = self.child.as_mut().map(Child::try_wait);
+        !matches!(state, Some(Ok(None)))
+    }
+
+    fn exchange(&self, request: Vec<u8>, deadline: Instant) -> Checked<Reply> {
         if deadline <= Instant::now() {
             return Err(TIMEOUT);
         }
@@ -142,7 +177,7 @@ impl Channel {
         self.reply(deadline)
     }
 
-    fn reply(&self, deadline: Instant) -> Checked<Val> {
+    fn reply(&self, deadline: Instant) -> Checked<Reply> {
         let budget = deadline.saturating_duration_since(Instant::now());
         let reply = self
             .responses
@@ -154,19 +189,48 @@ impl Channel {
         decode(&reply)
     }
 
+    /// As `reply`. A helper thread that is told to stop gives up early, which
+    /// its caller handles as a deadline.
+    fn answer(&self, deadline: Instant) -> Checked<Reply> {
+        if !crate::ahead::helping() {
+            return self.reply(deadline);
+        }
+        loop {
+            if crate::ahead::stopped() {
+                return Err(TIMEOUT);
+            }
+            let next = deadline.min(Instant::now() + POLL);
+            match self.reply(next) {
+                Err(TIMEOUT) if next < deadline => {}
+                other => return other,
+            }
+        }
+    }
+
+    /// Learns whether the provider can stop a read. An older one knows no
+    /// such operation and says so.
+    fn features(&mut self, deadline: Instant) -> Checked<()> {
+        if self.stops.is_none() {
+            self.requests
+                .send(frame(&["features"], &[])?)
+                .map_err(|_| IO)?;
+            self.stops = Some(lists(&self.answer(deadline)?, WITHIN));
+        }
+        Ok(())
+    }
+
     /// Sends a read once. The error is final: nothing is sent again. The flag
     /// says whether the provider is still in step and can be kept.
-    fn read(&mut self, fields: &[u8], deadline: Instant) -> Result<Val, (&'static str, bool)> {
+    fn read(&mut self, fields: &[u8], deadline: Instant) -> Result<Reply, (&'static str, bool)> {
         let lost = |code| (code, false);
-        if self.stops.is_none() {
-            // An older provider knows no such operation and says so.
-            let request = frame(&["features"], &[]).map_err(lost)?;
-            let reply = self.exchange(request, deadline).map_err(lost)?;
-            self.stops = Some(lists(&reply, WITHIN));
-        }
+        self.features(deadline).map_err(lost)?;
         if self.stops != Some(true) {
             let request = frame(&[READ], fields).map_err(lost)?;
-            return self.exchange(request, deadline).map_err(lost);
+            if deadline <= Instant::now() {
+                return Err(lost(TIMEOUT));
+            }
+            self.requests.send(request).map_err(|_| lost(IO))?;
+            return self.answer(deadline).map_err(lost);
         }
         // Rounded up: the provider must not end a read the host still awaits.
         let left = deadline.saturating_duration_since(Instant::now());
@@ -179,7 +243,7 @@ impl Channel {
             return Err((TIMEOUT, true));
         }
         self.requests.send(request).map_err(|_| lost(IO))?;
-        match self.reply(deadline) {
+        match self.answer(deadline) {
             Err(TIMEOUT) => Err((TIMEOUT, self.cancel(&id))),
             other => other.map_err(lost),
         }
@@ -215,12 +279,8 @@ fn put(bytes: &mut Vec<u8>, text: &str) {
     bytes.extend_from_slice(text.as_bytes());
 }
 
-fn lists(reply: &Val, feature: &str) -> bool {
-    let Val::Map(reply) = reply else {
-        return false;
-    };
-    matches!(reply.get("values"), Some(Val::List(values))
-        if values.iter().any(|value| matches!(value, Val::Str(text) if &**text == feature)))
+fn lists(reply: &Reply, feature: &str) -> bool {
+    matches!(reply, Reply::Provider(_, values) if values.iter().any(|value| value == feature))
 }
 
 fn field<'a>(bytes: &mut &'a [u8]) -> Checked<&'a str> {
@@ -232,7 +292,7 @@ fn field<'a>(bytes: &mut &'a [u8]) -> Checked<&'a str> {
     std::str::from_utf8(text).map_err(|_| IO)
 }
 
-fn decode(mut bytes: &[u8]) -> Checked<Val> {
+fn decode(mut bytes: &[u8]) -> Checked<Reply> {
     let code = field(&mut bytes)?;
     if code.len() > 64
         || !code
@@ -247,13 +307,9 @@ fn decode(mut bytes: &[u8]) -> Checked<Val> {
         if values.len() == MAX_FIELDS {
             return Err(LIMIT);
         }
-        values.push(Val::Str(field(&mut bytes)?.into()));
+        values.push(field(&mut bytes)?.to_owned());
     }
-    Ok(Val::Map(Shared::new(std::collections::BTreeMap::from([
-        ("ok".into(), Val::Bool(code.is_empty())),
-        ("code".into(), Val::Str(code.into())),
-        ("values".into(), Val::List(Shared::new(values))),
-    ]))))
+    Ok(Reply::Provider(code.to_owned(), values))
 }
 
 // The provider operations that only read, by exact name. The host cannot tell
@@ -271,10 +327,57 @@ fn reads(fields: &[Val]) -> bool {
 }
 
 #[derive(Default)]
-pub struct Service(Option<Channel>);
+pub struct Service {
+    channel: Option<Channel>,
+    /// For a helper thread: the workers of the process, and the provider the
+    /// channel leads to.
+    helper: Option<(usize, PathBuf)>,
+}
 impl Service {
+    pub fn help(&mut self, workers: usize) {
+        let path = self.helper.take().map(|(_, path)| path);
+        self.helper = Some((workers, path.unwrap_or_default()));
+    }
+
+    /// Whether a helper thread has a provider that answers. Asked before it
+    /// claims a read, so one that cannot start is never the block's answer.
+    /// What is not a read starts nothing: `call` refuses it.
+    pub fn ready(&mut self, path: &Path, args: &[Val], deadline: Instant) -> bool {
+        if !matches!(args, [Val::List(fields)] if reads(fields)) {
+            return true;
+        }
+        let Some((workers, open)) = &mut self.helper else {
+            return true;
+        };
+        if open != path {
+            self.channel = None;
+            *open = path.to_owned();
+        }
+        // It may have ended since the last block.
+        if self.channel.as_mut().is_some_and(Channel::ended) {
+            self.channel = None;
+        }
+        if self.channel.is_none() {
+            self.channel = Channel::start(path, Some(*workers)).ok();
+        }
+        let answers = self
+            .channel
+            .as_mut()
+            .is_some_and(|channel| channel.features(deadline).is_ok());
+        if !answers {
+            self.channel = None;
+        }
+        answers
+    }
+
     /// With `read`, only an operation known to read is sent, marked as one.
-    pub fn call(&mut self, path: &Path, args: &Val, read: bool, deadline: Instant) -> Checked<Val> {
+    pub fn call(
+        &mut self,
+        path: &Path,
+        args: &Val,
+        read: bool,
+        deadline: Instant,
+    ) -> Checked<Reply> {
         let Val::List(fields) = args else {
             return Err("KS_TYPE");
         };
@@ -299,10 +402,11 @@ impl Service {
         if deadline <= Instant::now() {
             return Err(TIMEOUT);
         }
-        if self.0.is_none() {
-            self.0 = Some(Channel::start(path)?);
+        if self.channel.is_none() {
+            let helper = self.helper.as_ref().map(|(workers, _)| *workers);
+            self.channel = Some(Channel::start(path, helper)?);
         }
-        let channel = self.0.as_mut().unwrap();
+        let channel = self.channel.as_mut().unwrap();
         let result = if read {
             channel.read(&encoded, deadline)
         } else {
@@ -312,7 +416,7 @@ impl Service {
         };
         result.map_err(|(code, keep)| {
             if !keep {
-                self.0 = None;
+                self.channel = None;
             }
             code
         })
@@ -322,6 +426,7 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gc::Shared;
     use std::io::Cursor;
 
     #[test]
@@ -458,7 +563,7 @@ done
             Self(root)
         }
 
-        fn read(&self, service: &mut Service, text: &str, budget: Duration) -> Checked<Val> {
+        fn read(&self, service: &mut Service, text: &str, budget: Duration) -> Checked<Reply> {
             let fields = ["sql.query", text].map(|s| Val::Str(s.into()));
             let args = Val::List(Shared::new(fields.to_vec()));
             let deadline = Instant::now() + budget;
@@ -501,11 +606,11 @@ done
         assert!(provider.read(&mut service, "fast", PATIENT).is_ok());
         let slow = provider.read(&mut service, "slow", SHORT);
         assert!(matches!(slow, Err(TIMEOUT)));
-        assert!(service.0.is_some());
+        assert!(service.channel.is_some());
         // The answers to the stopped read are not taken for this one's.
         assert!(matches!(
             provider.read(&mut service, "after", PATIENT),
-            Ok(Val::Map(reply)) if matches!(reply.get("ok"), Some(Val::Bool(true)))
+            Ok(Reply::Provider(code, _)) if code.is_empty()
         ));
         assert_eq!(provider.starts(), 1);
         assert_eq!(
@@ -526,7 +631,7 @@ done
             let slow = provider.read(&mut service, "slow", SHORT);
             assert!(matches!(slow, Err(TIMEOUT)), "{mode}");
             assert!(start.elapsed() < SHORT + GRACE + Duration::from_secs(2));
-            assert!(service.0.is_none(), "{mode}");
+            assert!(service.channel.is_none(), "{mode}");
             assert!(provider.read(&mut service, "after", PATIENT).is_ok());
             assert_eq!(provider.starts(), 2, "{mode}");
             // A new process has its own ids and is asked again.
@@ -541,6 +646,33 @@ done
 
     #[cfg(unix)]
     #[test]
+    fn a_helper_replaces_a_provider_that_ended_and_starts_none_for_a_write() {
+        // The name is also its folder, and this one is no mode of the script.
+        let provider = Stoppable::new("ended");
+        let path = provider.0.join("provider");
+        let args = |op: &str| [Val::List(Shared::new(vec![Val::Str(op.into())]))];
+        let deadline = Instant::now() + PATIENT;
+        let mut service = Service::default();
+        service.help(1);
+        assert!(service.ready(&path, &args("sql.execute"), deadline));
+        assert!(service.channel.is_none());
+        for starts in 1..=2 {
+            assert!(service.ready(&path, &args("sql.query"), deadline));
+            assert!(provider.read(&mut service, "fast", PATIENT).is_ok());
+            assert_eq!(provider.starts(), starts);
+            let child = service.channel.as_mut().and_then(|c| c.child.as_mut());
+            let child = child.unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        // Each worker's own provider comes first.
+        let mut full = Service::default();
+        full.help(MAX_ACTIVE);
+        assert!(!full.ready(&path, &args("sql.query"), deadline));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn an_older_provider_gets_only_the_mark_and_is_stopped_at_the_deadline() {
         let provider = Stoppable::new("old");
         let mut service = Service::default();
@@ -549,7 +681,7 @@ done
         }
         let slow = provider.read(&mut service, "slow", SHORT);
         assert!(matches!(slow, Err(TIMEOUT)));
-        assert!(service.0.is_none());
+        assert!(service.channel.is_none());
         assert_eq!(
             provider.frames().join(" "),
             "features read sql.query one read sql.query two read sql.query slow"
@@ -592,7 +724,7 @@ fi
             Err(TIMEOUT)
         ));
         assert!(start.elapsed() < Duration::from_secs(3));
-        assert!(service.0.is_none());
+        assert!(service.channel.is_none());
         assert_eq!(fs::read_to_string(&log).unwrap(), "first\n");
         assert!(service.call(&provider, &args, false, patient()).is_ok());
         assert_eq!(fs::read_to_string(&log).unwrap(), "first\nnext\n");

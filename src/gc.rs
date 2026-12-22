@@ -182,7 +182,7 @@ thread_local! {
 }
 
 /// Counts belong to one thread, so a profiled run must not spread.
-#[cfg(feature = "parallel-exec")]
+#[allow(dead_code)] // For builds with threads: the host and `parallel-exec`.
 pub(crate) fn measuring() -> bool {
     ACTIVE.get().is_some()
 }

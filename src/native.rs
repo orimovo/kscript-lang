@@ -236,16 +236,33 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             include_str!("connect.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::net::SocketAddr,&'static str> {Err("KS_GRANT")}
-            pub fn exchange(_: std::net::SocketAddr,_:&str,_:&str,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}
-            pub fn read(_: std::net::SocketAddr,_:&crate::values::Val,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+            pub fn exchange(_: std::net::SocketAddr,_:&str,_:&str,_:std::time::Instant)->Result<String,&'static str>{Err("KS_GRANT")}
+            pub fn read(_: std::net::SocketAddr,_:&crate::values::Val,_:std::time::Instant)->Result<String,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod connect {{\n{connect}\n}}").unwrap();
+        // Threads only for a program with a block worth reading ahead for.
+        let ahead = if reads_ahead(program) {
+            writeln!(source, "mod packed {{\n{}\n}}", include_str!("packed.rs")).unwrap();
+            runtime_source(include_str!("ahead.rs"))
+        } else {
+            r#"use crate::system::{Checked,Reply};
+            pub fn helping() -> bool { false }
+            pub fn stopped() -> bool { false }
+            pub fn finish() {}
+            pub fn close() {}
+            pub fn read(_:&str,_:&[crate::values::Val],_:std::time::Instant,_:impl FnOnce()->bool,run:impl FnOnce()->Checked<Reply>)->Checked<Reply>{run()}"#
+        };
+        writeln!(source, "mod ahead {{\n{ahead}\n}}").unwrap();
         let provider = uses("hostService") || uses("hostServiceRead");
         let service = if provider {
             include_str!("service.rs")
         } else {
             r#"#[derive(Default)] pub struct Service;
-                impl Service {pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:bool,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}}"#
+                impl Service {
+                    pub fn help(&mut self,_:usize){}
+                    pub fn ready(&mut self,_:&std::path::Path,_:&[crate::values::Val],_:std::time::Instant)->bool{true}
+                    pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:bool,_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
+                }"#
         };
         writeln!(source, "mod service {{\n{service}\n}}").unwrap();
         let process = if uses("hostProcess") || provider {
@@ -431,11 +448,18 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 blocks.insert(i + 1);
             }
         }
-        writeln!(
-            source,
-            "fn f{id}(s:&mut State,base:usize)->Result<(),String>{{ let mut block=0usize;"
-        )
-        .unwrap();
+        // A helper thread enters a marked body at one of its entries.
+        let entries = marked(program, id);
+        if entries.is_empty() {
+            writeln!(
+                source,
+                "fn f{id}(s:&mut State,base:usize)->Result<(),String>{{ let mut block=0usize;"
+            )
+            .unwrap();
+        } else {
+            blocks.extend(entries);
+            writeln!(source, "fn f{id}(s:&mut State,base:usize)->Result<(),String>{{e{id}(s,base,0)}}\nfn e{id}(s:&mut State,base:usize,mut block:usize)->Result<(),String>{{").unwrap();
+        }
         if operands.separate {
             source.push_str("let &(integers,strings)=INPUTS.get().unwrap();\n");
         }
@@ -533,9 +557,23 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 "cycles=cycle::Cycle::default();"
             };
-            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
+            let caught = if reads_ahead(program) {
+                "ahead::caught(s.depth,dest);"
+            } else {
+                ""
+            };
+            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}{caught}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
         }
         source.push_str("}\n");
+    }
+    if reads_ahead(program) {
+        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let mut state=State::new(locals); let s=&mut state; let _=match body {");
+        for id in 0..program.bodies.len() {
+            if !marked(program, id).is_empty() {
+                write!(source, "{id}=>e{id}(s,0,pc),").unwrap();
+            }
+        }
+        source.push_str("_=>Ok(())}; }\n");
     }
     writeln!(
         source,
@@ -544,6 +582,35 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     )
     .unwrap();
     Ok(source)
+}
+
+/// The layout of the `parallel` block this instruction marks (`arm.rs`).
+fn layout(program: &Program, op: Op) -> Option<&[usize]> {
+    #[cfg(feature = "host")]
+    if let Op::Host(k) = op
+        && let Some(marker) = program.strings[k].strip_prefix("#block:")
+    {
+        let id: usize = marker.split(':').next()?.parse().ok()?;
+        return program.slots.get(id).map(Vec::as_slice);
+    }
+    let _ = (program, op);
+    None
+}
+
+fn reads_ahead(program: &Program) -> bool {
+    let mut ops = program.bodies.iter().flat_map(|body| &body.ops);
+    ops.any(|op| layout(program, *op).is_some())
+}
+
+/// Where the entries of a body's marked blocks start: after each key.
+fn marked(program: &Program, id: usize) -> BTreeSet<usize> {
+    let ops = &program.bodies[id].ops;
+    let after = |(pc, op): (usize, &Op)| layout(program, *op).map(|_| pc + 1);
+    ops.iter()
+        .enumerate()
+        .filter_map(after)
+        .filter(|pc| *pc < ops.len())
+        .collect()
 }
 
 // Bound speculative work and generated code growth. Larger assignments or
@@ -879,6 +946,12 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
             string(k)
         ),
         Index => "{let i=s.pop()?;s.pop()?.index(&i)?}".into(),
+        #[cfg(feature = "host")]
+        Host(k) if layout(p, op).is_some() => format!(
+            "ahead::mark({},&{:?},s.depth,&s.locals[base..],&mut s.stack,s.remaining,||Some(std::sync::Arc::new(resume)))?",
+            string(k),
+            layout(p, op).unwrap()
+        ),
         #[cfg(feature = "host")]
         Host(k) => format!("system::call({}, &mut s.stack)?", string(k)),
         Method(k, n) => format!(
