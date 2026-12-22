@@ -1528,8 +1528,9 @@ The library supplies both types. The compiler gives each model its own ID type, 
 ```kscript fragment
 import "kscript/orm" as orm
 
-orm User(table: "users") { id: orm.Id, name: string, posts: orm.HasMany<Post>, profile: orm.HasOne<Profile> }
-orm Post(table: "posts") { id: orm.Id, author: User.Id, title: string }
+orm User(table: "users") { id: orm.Id, name: string, posts: orm.HasMany<Post>(by: .author), profile: orm.HasOne<Profile> }
+orm Post(table: "posts") { id: orm.Id, author: User.Id, editor: User.Id?, title: string, tags: orm.ManyToMany<Tag> }
+orm Tag(table: "tags") { id: orm.Id, name: string, posts: orm.ManyToMany<Post> }
 orm Profile(table: "profiles") { id: orm.Id, user: User.Id(unique), bio: string }
 
 let user: User = User->with([.posts])->find(1).row ?? {}
@@ -1541,13 +1542,17 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | Mixing IDs | A `Post.Id` where a `User.Id` is expected is `KS_TYPE`, also for a `list<Post.Id>` and a written list. A plain `int` is checked against the rules, so `find(7)` and route text still work |
 | ⚠️ Not caught | IDs are plain scalars when run. A value whose static type is lost carries no model: `a ?? b`, a ternary, `if` as a value, `list->push(id)`, `list[0]`, `any`, and a whole record passed as another record with the same fields |
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
-| Linking field | `by` is the one field of the other model typed as this model's ID. None, several, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
+| Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
+| Many to many | The record named `ManyToMany`. Both models need an `Id`. The library receives `by` and `to`, the link table's columns for this model's ID and the other's: each model's name in lower case with underscores, `BlogPost` as `blog_post`. It creates the table |
+| `(through: PostTag)` | Your own link model instead. It needs one field of each model's ID type. The library receives those as `by` and `to`, and the model as `through`. When both models are the same, `by:` names the field with this model's ID: `(through: Follow, by: .follower)` |
+| Link model required | A model linked to itself, two relations to one model without `through`, or two models of one name: a hidden table could not tell them apart (`KS_RELATION`) |
+| Relation from `with [..]` | One with options is `KS_RELATION`. Write it in the model |
 | Two models naming each other | Allowed. The described `model` lists its own relations with `model: null`, so one `with` loads one level |
 | Other file | The other model's file must be imported directly, else `KS_RELATION` |
 | `list<Self.Field>` | A verb such as `with` takes `[.posts, profile]`, written in place. An unknown field is `KS_ENUM`, a variable is `KS_ARGUMENT` |
 | Exposure | A relation to an unexposed model is [left out of a response](#exposed-models) |
 
-Not built: many to many, polymorphic targets (`Post.Id | Video.Id`, needs unions), choosing between two linking fields, and nested loading. Check: `cargo test --locked --all-features --test model_relations`.
+Not built: polymorphic targets (`Post.Id | Video.Id`, needs unions) and nested loading. Check: `cargo test --locked --all-features --test model_relations`.
 
 ### Component actions
 

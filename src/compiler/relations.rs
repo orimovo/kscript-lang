@@ -1,14 +1,73 @@
 //! Step 19: a relation between two block-declared models. A library exports a
 //! generic record, such as `HasMany<T>`, and lists `relation` in its
 //! `FieldType`. A field `posts: HasMany<Post>` then describes the other model
-//! and the one field there that holds this model's ID. The library decides
-//! what to query; the compiler never adds a query of its own.
+//! and the one field there that holds this model's ID. `ManyToMany<Tag>` links
+//! through a table that holds both IDs. The library decides what to query; the
+//! compiler never adds a query of its own.
 use super::*;
-use crate::syntax::FIELD_TYPE;
+use crate::syntax::{FIELD_TYPE, Modifier};
 
 /// The suffix of the function that builds a model whose relations name no
 /// further model, so two models can name each other. No source can spell it.
 pub(crate) const PLAIN: &str = ".@plain";
+
+/// The generic record whose rows are linked by a table of ID pairs.
+const MANY_TO_MANY: &str = "ManyToMany";
+
+fn refuse<T>(at: Span, text: &str) -> Result<T> {
+    Err(err("KS_RELATION", at, text))
+}
+
+/// What a relation's parentheses say, each with its place.
+#[derive(Default)]
+struct Options<'a> {
+    by: Option<(&'a str, Span)>,
+    through: Option<&'a Expr>,
+}
+
+impl<'a> Options<'a> {
+    fn read(options: &[&'a Modifier], many: bool) -> Result<Self> {
+        let mut found = Self::default();
+        for option in options {
+            let at = (option.start, option.end);
+            let value = &option.args[0].value;
+            let again = match option.name.as_str() {
+                "by" => {
+                    let Some((word, start)) = queries::dotted(value) else {
+                        let text = "Write the field as in by: .author";
+                        return Err(err("KS_ARGUMENT", span(value), text));
+                    };
+                    let by = (word, (start, start + word.len()));
+                    found.by.replace(by).is_some()
+                }
+                "through" if many => found.through.replace(value).is_some(),
+                _ => return Err(err("KS_ARGUMENT", at, "Unknown relation option")),
+            };
+            if again {
+                return Err(err("KS_DUPLICATE", at, "Duplicate relation option"));
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// `BlogPost` as the hidden link table's column: `blog_post`.
+fn column(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut text = String::new();
+    for (i, c) in chars.iter().enumerate() {
+        let starts = c.is_ascii_uppercase()
+            && i > 0
+            && chars[i - 1] != '_'
+            && (!chars[i - 1].is_ascii_uppercase()
+                || chars.get(i + 1).is_some_and(char::is_ascii_lowercase));
+        if starts {
+            text.push('_');
+        }
+        text.push(c.to_ascii_lowercase());
+    }
+    text
+}
 
 impl Compiler<'_, '_> {
     /// The generic record's ID and the model it names, when a field of this
@@ -25,60 +84,171 @@ impl Compiler<'_, '_> {
             .then_some((gid, rule_id(target).filter(|_| !target.ends_with('?'))?))
     }
 
-    /// `{kind, by, model}` for a relation field of the model `record`. `model` is
-    /// null while building the other side of a relation, which ends the chain.
+    /// `{kind, by, model}` for a relation field of the model `record`, and also
+    /// `{to, through}` for many to many. A model is null while building the
+    /// other side of a relation, which ends the chain.
     #[inline(never)]
     pub(super) fn relation(
         &self,
         owner: usize,
         kind: &str,
         record: Option<&str>,
+        options: &[&Modifier],
         at: Span,
     ) -> Result<Option<Expr>> {
         let Some((gid, target)) = self.related(owner, kind) else {
             return Ok(None);
         };
-        let fail = |text: &str| Err(err("KS_RELATION", at, text));
-        let Some((module, _)) = self.record_model(target) else {
-            return fail("A relation names another model");
-        };
-        let name = &self.cx.declarations[target].name;
-        if exposure::library(&self.cx.modules[module], name) != Some(owner) {
-            return fail("Both models of a relation need the same library");
-        }
-        let own = record
-            .and_then(|record| self.cx.type_ids[self.module].get(format!("{record}.Id").as_str()));
-        let Some(&own) = own else {
-            return fail("A model with a relation needs a field of the library's Id type");
-        };
-        // In a model related to itself its own ID is no link.
-        let key = (record == Some(name) && module == self.module)
-            .then(|| exposure::key_field(&self.cx.modules[module], self.cx.declarations[target]))
-            .flatten();
-        let mut links = self.cx.program.rules[target]
-            .fields
-            .iter()
-            .filter(|(field, kind)| rule_id(kind) == Some(own) && Some(field.as_str()) != key);
-        let (Some((by, _)), None) = (links.next(), links.next()) else {
-            return fail("The other model needs exactly one field of this model's Id type");
+        let kind = &self.cx.declarations[gid].name;
+        let many = kind == MANY_TO_MANY;
+        let options = Options::read(options, many)?;
+        let module = self.partner(owner, target, at)?;
+        let types = &self.cx.type_ids[self.module];
+        let own = record.and_then(|record| types.get(format!("{record}.Id").as_str()));
+        let (Some(record), Some(&own)) = (record, own) else {
+            return refuse(
+                at,
+                "A model with a relation needs a field of the library's Id type",
+            );
         };
         let expr = |kind| Expr {
             kind,
             start: at.0,
             end: at.1,
         };
-        let model = if self.function.is_some_and(|f| f.name.ends_with(PLAIN)) {
-            E::Null
-        } else {
-            E::Call(Box::new(expr(self.plain_name(module, name, at)?)), vec![])
-        };
         let text = |text: &str| expr(E::Str(text.into()));
-        let fields = vec![
-            ("kind".into(), text(&self.cx.declarations[gid].name)),
-            ("by".into(), text(by)),
-            ("model".into(), expr(model)),
-        ];
+        let mut fields = vec![("kind".into(), text(kind))];
+        if many {
+            let name = self.cx.declarations[target].name.as_str();
+            let Some(&other) = self.cx.type_ids[module].get(format!("{name}.Id").as_str()) else {
+                return refuse(at, "The other model needs a field of the library's Id type");
+            };
+            if let Some(through) = options.through {
+                let at = span(through);
+                let link = self.link_model(through)?;
+                let place = self.partner(owner, link, at)?;
+                let by = self.linking(place, link, own, options.by, None, at)?;
+                let to = self.linking(place, link, other, None, Some(by), at)?;
+                fields.push(("by".into(), text(by)));
+                fields.push(("to".into(), text(to)));
+                fields.push(("through".into(), expr(self.plain_model(place, link, at)?)));
+            } else {
+                if let Some((_, at)) = options.by {
+                    return refuse(at, "Name the link model too, as in through: PostTag");
+                }
+                let (by, to) = (column(record), column(name));
+                // Two relations over one hidden table would share their rows.
+                if by == to || self.hidden_links(owner, record, target) > 1 {
+                    return refuse(at, "Declare a link model and write through: PostTag");
+                }
+                fields.push(("by".into(), text(&by)));
+                fields.push(("to".into(), text(&to)));
+            }
+        } else {
+            let by = self.linking(module, target, own, options.by, None, at)?;
+            fields.push(("by".into(), text(by)));
+        }
+        let model = self.plain_model(module, target, at)?;
+        fields.push(("model".into(), expr(model)));
         Ok(Some(expr(E::Map(fields, vec![]))))
+    }
+
+    /// The module of a model the same library declares.
+    fn partner(&self, owner: usize, model: usize, at: Span) -> Result<usize> {
+        let Some((module, _)) = self.record_model(model) else {
+            return refuse(at, "A relation names another model");
+        };
+        let name = &self.cx.declarations[model].name;
+        if exposure::library(&self.cx.modules[module], name) != Some(owner) {
+            return refuse(at, "Both models of a relation need the same library");
+        }
+        Ok(module)
+    }
+
+    /// The model `through:` names, `PostTag` or `models.PostTag`.
+    fn link_model(&self, value: &Expr) -> Result<usize> {
+        let name = match &value.kind {
+            E::Name(name) => name.clone(),
+            E::Property(alias, name, false, _) => match &alias.kind {
+                E::Name(alias) => format!("{alias}.{name}"),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        };
+        if name.is_empty() {
+            let text = "Write the link model as in through: PostTag";
+            return Err(err("KS_ARGUMENT", span(value), text));
+        }
+        let kind = self.cx.checked_type(self.module, &name, span(value))?;
+        rule_id(&kind).map_or_else(|| refuse(span(value), "A relation names another model"), Ok)
+    }
+
+    /// The field of `model` typed as the ID `id`: the one named by `by`, else
+    /// the only one apart from `taken`. A model's own key is no link.
+    fn linking(
+        &self,
+        module: usize,
+        model: usize,
+        id: usize,
+        by: Option<(&str, Span)>,
+        taken: Option<&str>,
+        at: Span,
+    ) -> Result<&str> {
+        let key = exposure::key_field(&self.cx.modules[module], self.cx.declarations[model]);
+        let mut links = self.cx.program.rules[model]
+            .fields
+            .iter()
+            .filter(|(_, kind)| rule_id(kind) == Some(id))
+            .map(|(field, _)| field.as_str())
+            .filter(|&field| Some(field) != key && Some(field) != taken);
+        if let Some((by, at)) = by {
+            return links.find(|&field| field == by).map_or_else(
+                || refuse(at, "This is no field of the linked model's Id type"),
+                Ok,
+            );
+        }
+        match (links.next(), links.next()) {
+            (Some(field), None) => Ok(field),
+            (None, _) => refuse(at, "The other model needs a field of this model's Id type"),
+            _ => refuse(
+                at,
+                "Several fields hold this model's Id. Name one, as in by: .author",
+            ),
+        }
+    }
+
+    /// How many fields of `record` link to `target` by the hidden table.
+    fn hidden_links(&self, owner: usize, record: &str, target: usize) -> usize {
+        let module = &self.cx.modules[self.module];
+        let through = |field: &str| {
+            exposure::field_child(module, record, field)
+                .is_some_and(|c| c.modifiers.iter().any(|m| m.name == "through"))
+        };
+        let Some(&id) = self.cx.type_ids[self.module].get(record) else {
+            return 0;
+        };
+        let many = |kind: &str| {
+            self.related(owner, kind).is_some_and(|(gid, other)| {
+                other == target && self.cx.declarations[gid].name == MANY_TO_MANY
+            })
+        };
+        let fields = &self.cx.program.rules[id].fields;
+        let hidden = fields.iter().filter(|(f, kind)| many(kind) && !through(f));
+        hidden.count()
+    }
+
+    /// The model a relation reads, without its own relations' models.
+    fn plain_model(&self, module: usize, model: usize, at: Span) -> Result<E> {
+        if self.function.is_some_and(|f| f.name.ends_with(PLAIN)) {
+            return Ok(E::Null);
+        }
+        let name = &self.cx.declarations[model].name;
+        let call = Expr {
+            kind: self.plain_name(module, name, at)?,
+            start: at.0,
+            end: at.1,
+        };
+        Ok(E::Call(Box::new(call), vec![]))
     }
 
     /// The function that builds a model without its relations' models.

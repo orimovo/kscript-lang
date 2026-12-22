@@ -5,10 +5,11 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
 const ORM: &str = r#"
-export interface Relation { kind: string, by: string, model?: Model }
+export interface Relation { kind: string, by: string, to?: string, model?: Model, through?: Model }
 export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation }
 export type Id with [int] { min: 1 }
 export struct HasMany<T> { items: list<T>, loaded: bool = false }
+export struct ManyToMany<T> { items: list<T>, loaded: bool = false }
 export struct HasOne<T> { item: T?, loaded: bool = false }
 export interface Model { table: string, columns: list<string>, relations: map, load: list }
 export fn block(name: string, exposed: bool = false): Model => {table: name, columns: [], relations: {}, load: []}
@@ -192,4 +193,176 @@ fn a_list_of_fields_is_written_in_place_and_checked() {
     ] {
         assert_eq!(p.refused(&load(list)), code, "{list}");
     }
+}
+
+fn relation(p: &Project, source: &str, model: &str, field: &str) -> Value {
+    let out = p.output(&format!("{source}\necho {model}->toJson()"));
+    let model: Value = serde_json::from_str(&out).unwrap();
+    model["relations"][field].clone()
+}
+
+#[test]
+fn by_names_one_of_several_linking_fields() {
+    let p = Project::new("by");
+    let post = "orm Post { id: orm.Id, author: User.Id, editor: User.Id?, title: string }";
+    let user =
+        |fields: &str| format!("orm User {{ id: orm.Id, name: string, {fields} }}\n{post}\n");
+    let both =
+        user("written: orm.HasMany<Post>(by: .author), edited: orm.HasMany<Post>(by: .editor)");
+    assert_eq!(relation(&p, &both, "User", "written")["by"], "author");
+    assert_eq!(relation(&p, &both, "User", "edited")["by"], "editor");
+    // Naming the only linking field is allowed.
+    let one = "orm User { id: orm.Id, posts: orm.HasOne<Post>(by: .author) }\n\
+               orm Post { id: orm.Id, author: User.Id }";
+    assert_eq!(relation(&p, one, "User", "posts")["by"], "author");
+    for (field, code) in [
+        ("posts: orm.HasMany<Post>", "KS_RELATION"),
+        // Another field, an unknown one and the other model's own key.
+        ("posts: orm.HasMany<Post>(by: .title)", "KS_RELATION"),
+        ("posts: orm.HasMany<Post>(by: .nope)", "KS_RELATION"),
+        ("posts: orm.HasMany<Post>(by: .id)", "KS_RELATION"),
+        ("posts: orm.HasMany<Post>(by: 'author')", "KS_ARGUMENT"),
+        ("posts: orm.HasMany<Post>(by)", "KS_RELATION"),
+        ("posts: orm.HasMany<Post>(via: .author)", "KS_ARGUMENT"),
+        ("posts: orm.HasMany<Post>(through: Post)", "KS_ARGUMENT"),
+        ("nick: string(by: .author)", "KS_ARGUMENT"),
+        (
+            "posts: orm.HasMany<Post>(by: .author, by: .editor)",
+            "KS_DUPLICATE",
+        ),
+    ] {
+        assert_eq!(p.refused(&user(field)), code, "{field}");
+    }
+}
+
+#[test]
+fn many_to_many_names_the_columns_of_a_hidden_table() {
+    let p = Project::new("many");
+    let models = "orm BlogPost { id: orm.Id, tags: orm.ManyToMany<Tag> }\n\
+                  orm Tag { id: orm.Id, name: string, posts: orm.ManyToMany<BlogPost> }";
+    let tags = relation(&p, models, "BlogPost", "tags");
+    assert_eq!(
+        (&tags["kind"], &tags["by"], &tags["to"]),
+        (&json!("ManyToMany"), &json!("blog_post"), &json!("tag"))
+    );
+    assert_eq!(tags["model"]["columns"], json!(["id", "name"]));
+    assert_eq!(tags["model"]["relations"]["posts"]["model"], Value::Null);
+    assert_eq!(tags["through"], Value::Null);
+    let posts = relation(&p, models, "Tag", "posts");
+    assert_eq!(
+        (&posts["by"], &posts["to"]),
+        (&json!("tag"), &json!("blog_post"))
+    );
+    let tag = "orm Tag { id: orm.Id }";
+    for source in [
+        // One table cannot hold two relations, or two IDs under one name.
+        format!("{tag}\norm Post {{ id: orm.Id, a: orm.ManyToMany<Tag>, b: orm.ManyToMany<Tag> }}"),
+        "orm Post { id: orm.Id, similar: orm.ManyToMany<Post> }".into(),
+        format!("{tag}\norm Post {{ id: orm.Id, tags: orm.ManyToMany<Tag>(by: .id) }}"),
+        // Either side without an ID, and a target that is no model.
+        format!("{tag}\norm Post {{ id: int, tags: orm.ManyToMany<Tag> }}"),
+        "orm Tag { id: int }\norm Post { id: orm.Id, tags: orm.ManyToMany<Tag> }".into(),
+        "struct Tag { id: int }\norm Post { id: orm.Id, tags: orm.ManyToMany<Tag> }".into(),
+    ] {
+        assert_eq!(p.refused(&source), "KS_RELATION", "{source}");
+    }
+}
+
+#[test]
+fn through_uses_the_ids_of_a_declared_link_model() {
+    let p = Project::new("through");
+    let models = |options: &str, link: &str| {
+        format!(
+            "orm Post {{ id: orm.Id, tags: orm.ManyToMany<Tag>({options}) }}\norm Tag {{ id: orm.Id }}\n\
+             orm PostTag {{ id: orm.Id, {link} }}"
+        )
+    };
+    let good = models("through: PostTag", "label: Tag.Id, entry: Post.Id");
+    let tags = relation(&p, &good, "Post", "tags");
+    assert_eq!(
+        (&tags["by"], &tags["to"]),
+        (&json!("entry"), &json!("label"))
+    );
+    assert_eq!(tags["through"]["table"], "PostTag");
+    // A model linked to itself says which field holds its own ID.
+    let follow = "orm User { id: orm.Id, following: orm.ManyToMany<User>(through: Follow, by: .follower) }\n\
+                  orm Follow { id: orm.Id, follower: User.Id, followed: User.Id }";
+    let following = relation(&p, follow, "User", "following");
+    assert_eq!(
+        (&following["by"], &following["to"]),
+        (&json!("follower"), &json!("followed"))
+    );
+    // Two relations to one model are fine once one names its own table.
+    let two = "orm Post { id: orm.Id, tags: orm.ManyToMany<Tag>, pinned: orm.ManyToMany<Tag>(through: Pin) }\n\
+               orm Tag { id: orm.Id }\norm Pin { id: orm.Id, post: Post.Id, tag: Tag.Id }";
+    assert_eq!(
+        relation(&p, two, "Post", "pinned")["through"]["table"],
+        "Pin"
+    );
+    for (options, link, code) in [
+        ("through: PostTag", "post: Post.Id", "KS_RELATION"),
+        ("through: PostTag", "tag: Tag.Id", "KS_RELATION"),
+        (
+            "through: PostTag",
+            "a: Post.Id, b: Post.Id, tag: Tag.Id",
+            "KS_RELATION",
+        ),
+        (
+            "through: PostTag",
+            "post: Post.Id, a: Tag.Id, b: Tag.Id",
+            "KS_RELATION",
+        ),
+        (
+            "through: PostTag, by: .tag",
+            "post: Post.Id, tag: Tag.Id",
+            "KS_RELATION",
+        ),
+        ("through: Tag", "post: Post.Id, tag: Tag.Id", "KS_RELATION"),
+        ("through: Nope", "post: Post.Id, tag: Tag.Id", "KS_TYPE"),
+        (
+            "through: string",
+            "post: Post.Id, tag: Tag.Id",
+            "KS_RELATION",
+        ),
+        (
+            "through: 'PostTag'",
+            "post: Post.Id, tag: Tag.Id",
+            "KS_ARGUMENT",
+        ),
+    ] {
+        let source = models(options, link);
+        assert_eq!(p.refused(&source), code, "{source}");
+    }
+}
+
+#[test]
+fn a_link_model_of_an_imported_file_works_and_a_composed_one_is_refused() {
+    let p = Project::new("link-across");
+    fs::write(
+        p.0.join("models.kscript"),
+        "import \"./orm.kscript\" as orm\nexport orm Tag { id: orm.Id }\n\
+         export orm Post { id: orm.Id }\nexport orm Mark { id: orm.Id, tag: Tag.Id, post: Post.Id }\n\
+         export orm Entry { id: orm.Id, tags: orm.ManyToMany<Tag>(through: Pair) }\n\
+         export orm Pair { id: orm.Id, entry: Entry.Id, tag: Tag.Id }\n",
+    )
+    .unwrap();
+    let out = p.output("import \"./models.kscript\" as models\necho models.Entry()->toJson()");
+    let entry: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(entry["relations"]["tags"]["through"]["table"], "Pair");
+    let local = |import: &str, name: &str| {
+        format!(
+            "import \"./models.kscript\" as models{import}\n\
+             orm Note {{ id: orm.Id, tags: orm.ManyToMany<models.Tag>(through: {name}) }}\n\
+             orm NoteTag {{ id: orm.Id, note: Note.Id, tag: models.Tag.Id }}"
+        )
+    };
+    let tags = relation(&p, &local("", "NoteTag"), "Note", "tags");
+    assert_eq!(tags["to"], "tag");
+    // A link model that does not hold this model's ID.
+    for (import, name) in [("", "models.Mark"), (" { Mark }", "Mark")] {
+        assert_eq!(p.refused(&local(import, name)), "KS_RELATION", "{name}");
+    }
+    let composed = "import \"./models.kscript\" as models { Entry }\n\
+                    orm Draft with [Entry] { key: orm.Id }";
+    assert_eq!(p.refused(composed), "KS_RELATION");
 }

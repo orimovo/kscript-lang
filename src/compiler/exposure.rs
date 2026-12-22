@@ -97,6 +97,14 @@ pub(super) fn library(module: &Module, name: &str) -> Option<usize> {
     module.imports.get(declared(module, name)?.0).copied()
 }
 
+/// The written field `field` of the model `name`.
+pub(super) fn field_child<'a>(module: &'a Module, name: &str, field: &str) -> Option<&'a Child> {
+    let (_, _, children) = declared(module, name)?;
+    children
+        .iter()
+        .find(|c| c.property.is_some() && c.name == field)
+}
+
 /// The field a model declares with the library's own `Id`: its key. A field
 /// written `Cat.Id` holds another row's.
 pub(super) fn key_field<'a>(module: &'a Module, record: &Refinement) -> Option<&'a str> {

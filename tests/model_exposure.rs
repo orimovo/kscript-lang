@@ -337,6 +337,43 @@ fn an_unexposed_model_inside_an_exposed_one_is_left_out() {
 
 // Only a model's own field is left out. A struct that names an unexposed
 // model, and a field the compiler cannot see through, are still refused.
+// Many to many holds the other model's rows, so its mark decides. The link
+// model's own fields are never part of a row.
+#[test]
+fn a_many_to_many_relation_follows_the_other_models_mark() {
+    let p = Project::new("many");
+    p.put(
+        "orm.kscript",
+        r#"
+export interface Relation { kind: string, by: string, to?: string, model?: Model, through?: Model }
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation }
+export type Id with [int] { min: 1 }
+export struct ManyToMany<T> { items: list<T>, loaded: bool = false }
+export interface Model { table: string }
+export fn block(name: string, exposed: bool = false): Model => {table: name}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+"#,
+    );
+    let source = |tag: &str, options: &str| {
+        format!(
+            "import './orm.kscript' as orm\nimport './routes.kscript' as routes\n\
+             orm Post(exposed) {{ id: orm.Id, tags: orm.ManyToMany<Tag>{options} }}\n\
+             orm Tag{tag} {{ id: orm.Id, note: string }}\n\
+             orm PostTag {{ id: orm.Id, post: Post.Id, tag: Tag.Id, secret: string }}\n\
+             fn show(): Post => {{id: 1, tags: {{items: [{{id: 2, note: 'n'}}], loaded: true}}}}\n\
+             fn serve(): string {{\n    return routes(\"/a\") {{\n        get(\"/a\", show)\n    }}\n}}\necho serve()\n"
+        )
+    };
+    for options in ["", "(through: PostTag)"] {
+        let (value, notes) = sent(&p, &source("", options));
+        assert_eq!(value, serde_json::json!({"id": 1}), "{options}");
+        assert_eq!(notes.len(), 1, "{options}");
+        let (value, notes) = sent(&p, &source("(exposed)", options));
+        assert_eq!(value["tags"]["items"][0]["note"], "n", "{options}");
+        assert_eq!(notes.len(), 0, "{options}");
+    }
+}
+
 #[test]
 fn leaving_out_never_widens_what_may_be_returned() {
     let p = Project::new("nested-refused");
