@@ -76,6 +76,14 @@ fn test_spelling(path: &Path) -> bool {
 }
 
 impl Module {
+    /// A digest of everything this module was read from. The manifest holds
+    /// the digests of its contract files.
+    pub(crate) fn fingerprint(&self) -> String {
+        let manifest = self.manifest.as_ref().map(|m| m.to_string());
+        let source = digest(&self.source);
+        digest(&format!("{source} {}", manifest.unwrap_or_default()))
+    }
+
     /// The application's own file, not a package's.
     pub(crate) fn is_local(&self) -> bool {
         self.local
@@ -374,6 +382,22 @@ fn http_pair(status: &str, source: &str) -> bool {
             source == "d89d7c80d6b5a628353fd13f9c01ef50df4ee1a5b68f33164e33fd806ddedef7"
         }
         _ => false,
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn an_altered_service_adapter_is_not_reviewed() {
+    // The pinned types do not carry trust to other code that reads or calls.
+    let types = json!({
+        "types.kscript": "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"
+    });
+    for source in [
+        "export fn read(fields: list<string>): Reply => hostServiceRead(fields)\n",
+        "export fn read(fields: list<string>): Reply => hostService(fields)\n",
+    ] {
+        assert!(!reviewed("kscript/service", source, Some(&types)));
+        assert!(!reviewed("kscript/service", source, None));
     }
 }
 

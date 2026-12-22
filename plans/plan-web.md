@@ -118,8 +118,8 @@ A policy returns `bool`. A refusal is 403 and skips the body. The person checked
 Approved by the owner on 21 December 2026. An add-on is an ordinary KScript body in a library. `next()` runs the wrapped function.
 
 ```text
-export modifier retry<T>(times: int) on fn(..): T {
-    for i in 1..times { try { return next() } catch { } }
+export modifier retry<T>(times: int = 3) on fn(..): T {
+    for i in 0..times { try { return next() } catch { } }
     return next()
 }
 fn rates(): Rates->can(member)->retry(5)->cache(5m) { ... }
@@ -134,9 +134,9 @@ fn rates(): Rates->can(member)->retry(5)->cache(5m) { ... }
 | Failures | `Forbidden` and fatal failures pass through `next()`. An add-on cannot catch them | Built (18b) |
 | Grants | The add-on's body runs with its library's grants, the wrapped body with its own package's. Neither borrows. A new host operation is lock drift | Built (18b) |
 | Lowering | Fixed at compile time with no function value. The VM, images and native builds match | Built (18b) |
-| Arguments | An add-on declares a parameter list (the spelling above is a sketch until 18c). Each argument at the `->` is a constant, checked while compiling, otherwise `KS_ADDON_ARGUMENT` | 18c |
-| `call.key` | A hash of the function's identity and every argument, so two callers with different arguments never share an entry | 18d |
-| `slot` | A bounded in-process store, private to each (add-on, function) pair. A value is decoded as `T` when read, so a stale or wrong one is a miss, never trusted | 18d |
+| Arguments | An add-on declares a parameter list of `int`, `float`, `bool`, `string` or `duration`. Each argument at the `->` is a literal or a file constant, checked while compiling, otherwise `KS_ADDON_ARGUMENT` | Built (18c) |
+| `call.key` | A hash of the function's identity and every argument, so two callers with different arguments never share an entry | Built (18d) |
+| `slot` | A bounded in-process store, private to each (add-on, function) pair. A value is decoded as `T` when read, so a stale or wrong one is a miss, never trusted. Its only key is `call.key`, and a function that reads the request or runs a guard further in cannot be kept ([rules](../docs/language.md#keep-a-result)) | Built (18d) |
 | Listings | Editor and offline discovery list only the add-ons that fit | Not built |
 
 Out of scope until decided: add-ons on methods and `->alias.name()`.

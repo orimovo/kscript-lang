@@ -6,11 +6,13 @@
 //! belongs to the module that wrote it and is checked against its own grants.
 use super::*;
 use crate::naming::{self, Item, visit};
-use crate::syntax::{AddOn, Param};
+use crate::syntax::{AddOn, Arg, Param};
 use exceptions::Exit;
 
 /// The rule base of a type variable while an add-on is checked alone.
 const OPAQUE: &str = "T";
+/// What an add-on can take. Values of these types are written in source.
+const INPUTS: &[&str] = &["int", "float", "bool", "string", "duration"];
 /// Most functions made for add-ons in one program, and the source they copy.
 const MAX_BODIES: usize = 2048;
 const MAX_SOURCE: usize = 1_048_576;
@@ -25,18 +27,71 @@ pub(super) struct Next {
     params: usize,
     /// How many loops surround the `finally` being compiled.
     cleanup: Option<usize>,
+    /// The wrapped function's identity, for `call.key`, and the name of the
+    /// `slot` this one use of the add-on has. Both are digests.
+    function: String,
+    slot: String,
+}
+
+/// One use of an add-on that reads `call.key` or `slot`.
+pub(super) struct Keyed {
+    module: usize,
+    at: Span,
+    /// The body its `next()` runs.
+    wraps: usize,
 }
 
 fn next_error(at: Span, message: &str) -> Value {
     err("KS_ADDON_NEXT", at, message)
 }
 
+fn input_error(at: Span, message: &str) -> Value {
+    err("KS_ADDON_ARGUMENT", at, message)
+}
+
 fn is_next(e: &Expr) -> bool {
-    matches!(&e.kind, E::Name(name) if name == "next")
+    is_name(e, "next")
+}
+
+fn is_name(e: &Expr, wanted: &str) -> bool {
+    matches!(&e.kind, E::Name(name) if name == wanted)
+}
+
+const SKIPS: &str = "The function runs a ->can further in, which a kept value would skip. Write the ->can on this function";
+
+fn slot_error(at: Span, message: &str) -> Value {
+    err("KS_ADDON_SLOT", at, message)
+}
+
+fn is_key(e: &Expr) -> bool {
+    matches!(&e.kind, E::Property(target, name, false, _) if name == "key" && is_name(target, "call"))
+}
+
+/// The method of `slot.get(..)` or `slot.put(..)`.
+fn slot_method(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        E::Property(target, name, false, _) if is_name(target, "slot") => {
+            Some(name).filter(|n| matches!(n.as_str(), "get" | "put"))
+        }
+        _ => None,
+    }
+    .map(String::as_str)
+}
+
+/// Whether a body names `call`, `slot`, or both.
+fn keyed(body: &[Stmt]) -> (bool, bool) {
+    let mut found = (false, false);
+    visit(body, &mut |item| {
+        if let Item::Expr(e) = item {
+            found.0 |= is_name(e, "call");
+            found.1 |= is_name(e, "slot");
+        }
+    });
+    found
 }
 
 /// The rules of an add-on's body that need no types.
-pub(super) fn check_body(stmts: &[Stmt], add_on: &AddOn, at: Span) -> Result<()> {
+pub(super) fn check_body(module: &Module, add_on: &AddOn, at: Span) -> Result<()> {
     let Some(body) = &add_on.body else {
         return Ok(());
     };
@@ -47,21 +102,34 @@ pub(super) fn check_body(stmts: &[Stmt], add_on: &AddOn, at: Span) -> Result<()>
             "An add-on with a body declares its result, as in on fn(..): T",
         ));
     }
-    // `next()` never silently hides a function of the library.
-    if stmts.iter().any(|s| match &s.kind {
-        S::Fn(f) => f.name == "next",
-        S::AddOn(a) => a.name == "next",
-        S::Constant { name, .. } | S::Bind { name, .. } => name == "next",
+    // None of these silently hides a name of the library.
+    let (call, slot) = keyed(body);
+    let reserved = |name: &str| match name {
+        "next" => true,
+        "call" => call,
+        "slot" => slot,
         _ => false,
-    }) {
+    };
+    if module.stmts.iter().any(|s| match &s.kind {
+        S::Fn(f) => reserved(&f.name),
+        S::AddOn(a) => reserved(&a.name),
+        S::Constant { name, .. } | S::Bind { name, .. } => reserved(name),
+        _ => false,
+    }) || ["call", "slot"]
+        .iter()
+        .any(|name| reserved(name) && module.imports.contains_key(*name))
+        || add_on.inputs.iter().any(|p| reserved(&p.name))
+    {
         return Err(err(
             "KS_DUPLICATE",
             at,
-            "A file with an add-on body cannot declare next",
+            "A file cannot declare next, or call or slot where an add-on uses them",
         ));
     }
     let mut called: HashSet<*const Expr> = HashSet::new();
     let mut failure = None;
+    let mut misused = None;
+    let inner_name = |e: &Expr| is_next(e) || is_name(e, "call") || is_name(e, "slot");
     let mut fail = |at: Span, message: &str| {
         failure.get_or_insert_with(|| next_error(at, message));
     };
@@ -76,13 +144,28 @@ pub(super) fn check_body(stmts: &[Stmt], add_on: &AddOn, at: Span) -> Result<()>
                     );
                 }
             }
+            E::Property(target, ..) if is_key(e) || slot_method(e).is_some() => {
+                called.insert(&**target);
+                if !is_key(e) && !called.contains(&std::ptr::from_ref(e)) {
+                    misused.get_or_insert(span(e));
+                }
+            }
+            E::Call(callee, _) if slot_method(callee).is_some() => {
+                called.insert(&**callee);
+            }
+            E::Name(name)
+                if matches!(name.as_str(), "call" | "slot")
+                    && !called.contains(&std::ptr::from_ref(e)) =>
+            {
+                misused.get_or_insert(span(e));
+            }
             E::Name(_) if is_next(e) && !called.contains(&std::ptr::from_ref(e)) => {
                 fail(span(e), "next is not a value. Call it as next()");
             }
             E::Fn(_) | E::Scope(..) | E::Parallel(_) => {
                 naming::expr(e, &mut |inner| {
                     if let Item::Expr(e) = inner
-                        && is_next(e)
+                        && inner_name(e)
                     {
                         fail(span(e), NESTED);
                     }
@@ -93,18 +176,18 @@ pub(super) fn check_body(stmts: &[Stmt], add_on: &AddOn, at: Span) -> Result<()>
         Item::Stmt(stmt) => {
             let at = (stmt.start, stmt.end);
             let named = match &stmt.kind {
-                S::Bind { name, .. } => name == "next",
-                S::For(each) => each.name == "next" || each.value.as_deref() == Some("next"),
-                S::Try(_, catches, _) => catches.iter().any(|c| c.name == "next"),
+                S::Bind { name, .. } => reserved(name),
+                S::For(each) => reserved(&each.name) || each.value.as_deref().is_some_and(reserved),
+                S::Try(_, catches, _) => catches.iter().any(|c| reserved(&c.name)),
                 S::Lambda(name, f) => {
                     visit(&f.body, &mut |inner| {
                         if let Item::Expr(e) = inner
-                            && is_next(e)
+                            && inner_name(e)
                         {
                             fail(span(e), NESTED);
                         }
                     });
-                    name == "next"
+                    reserved(name)
                 }
                 _ => false,
             };
@@ -113,16 +196,24 @@ pub(super) fn check_body(stmts: &[Stmt], add_on: &AddOn, at: Span) -> Result<()>
             }
         }
         Item::Function(f) => {
-            if let Some(p) = f.params.iter().find(|p| p.name == "next") {
+            if let Some(p) = f.params.iter().find(|p| reserved(&p.name)) {
                 fail((p.start, p.end), RESERVED);
             }
         }
     });
-    failure.map_or(Ok(()), Err)
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    misused.map_or(Ok(()), |at| {
+        Err(slot_error(
+            at,
+            "Use call.key, slot.get(call.key) and slot.put(call.key, value, 5m)",
+        ))
+    })
 }
 
-const NESTED: &str = "Call next() in the add-on's own body, not in a function, block or parallel";
-const RESERVED: &str = "next names the wrapped function here. Choose another name";
+const NESTED: &str = "Use this in the add-on's own body, not in a function, block or parallel";
+const RESERVED: &str = "This name belongs to the add-on's call here. Choose another name";
 
 fn plain(name: &str, params: Vec<Param>, result: String, body: Vec<Stmt>) -> Function {
     Function {
@@ -205,6 +296,171 @@ impl<'a> Context<'a> {
             .map_or_else(|| "any".into(), |r| self.resolve(module, r))
     }
 
+    /// What an add-on declares it takes, used or not.
+    pub(super) fn check_inputs(&self, module: usize, add_on: &AddOn) -> Result<()> {
+        for (i, p) in add_on.inputs.iter().enumerate() {
+            let at = (p.start, p.end);
+            let name = p.name.as_str();
+            // One name never means both an argument and something else.
+            if name == "next"
+                || add_on.inputs[..i].iter().any(|other| other.name == name)
+                || self.modules[module].imports.contains_key(name)
+                || self.constants[module].contains_key(name)
+                || self.local_constants[module].contains_key(name)
+            {
+                return Err(err("KS_DUPLICATE", at, "The name is already declared"));
+            }
+            if !INPUTS.contains(&p.ty.as_str()) {
+                return Err(input_error(
+                    at,
+                    "An add-on takes only int, float, bool, string or duration",
+                ));
+            }
+            if let Some(default) = &p.default {
+                self.input(module, None, p, default)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The constant `e` names in `module`.
+    fn named_constant(&self, module: usize, e: &Expr) -> Option<&Constant> {
+        let index = self
+            .exported_constant(module, e)
+            .or_else(|| match &e.kind {
+                E::Name(name) => *self.local_constants[module].get(name.as_str())?,
+                _ => None,
+            })?;
+        Some(&self.constant_values[index])
+    }
+
+    /// The literal an argument or default stands for in `module`.
+    fn input(&self, module: usize, f: Option<&Function>, p: &Param, e: &Expr) -> Result<E> {
+        let refuse = || {
+            input_error(
+                span(e),
+                "Expected a literal or a named constant of the declared type",
+            )
+        };
+        // The function's own parameter is a caller's value, not a constant.
+        if let E::Name(name) = &e.kind
+            && f.is_some_and(|f| f.params.iter().any(|p| p.name == *name))
+        {
+            return Err(refuse());
+        }
+        let value = match self.named_constant(module, e) {
+            Some(constant) => {
+                let kind = constant.kind.as_str();
+                if is_hidden(kind) || rule_id(kind).is_some_and(|id| self.program.rules[id].hidden)
+                {
+                    return Err(refuse());
+                }
+                let value = constant.value.clone();
+                if text_native(kind) {
+                    value.coerce(kind)
+                } else {
+                    Ok(value)
+                }
+            }
+            None => rule_literal(e, &self.blocks[module]).ok_or_else(refuse)?,
+        };
+        Ok(match (p.ty.as_str(), value.map_err(|_| refuse())?) {
+            ("int", Val::Int(n)) => E::Int(n),
+            ("float", Val::Float(n)) => E::Float(n),
+            ("float", Val::Int(n)) => E::Float(n as f64),
+            ("bool", Val::Bool(b)) => E::Bool(b),
+            ("string", Val::Str(s)) => E::Str(s.to_string()),
+            ("duration", value @ Val::Duration(_)) => E::Duration(value.text()),
+            _ => return Err(refuse()),
+        })
+    }
+
+    /// Bind the arguments at a `->`, checked, as the first lines of the
+    /// add-on's body.
+    fn inputs(
+        &self,
+        module: usize,
+        f: &Function,
+        owner: usize,
+        add_on: &AddOn,
+        args: &[Arg],
+        at: Span,
+    ) -> Result<Vec<Stmt>> {
+        let mut given: Vec<Option<E>> = vec![None; add_on.inputs.len()];
+        let mut named = false;
+        for (position, arg) in args.iter().enumerate() {
+            let range = (arg.start, arg.end);
+            let word = match &arg.value.kind {
+                _ if arg.label.is_some() => None,
+                E::Name(name) => Some((name, true)),
+                E::Unary(op, value) if op == "not" => match &value.kind {
+                    E::Name(name) => Some((name, false)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let find = |name: &str| add_on.inputs.iter().position(|p| p.name == name);
+            let flag = word.and_then(|(name, on)| {
+                let i = find(name).filter(|&i| add_on.inputs[i].ty == "bool")?;
+                Some((i, name, on))
+            });
+            let (i, value) = if let Some((i, name, on)) = flag {
+                // Anything else of that name could be meant.
+                let from = &self.modules[module];
+                if f.params.iter().any(|p| p.name == *name)
+                    || from.imports.contains_key(name)
+                    || from.stmts.iter().any(|s| match &s.kind {
+                        S::Fn(f) => f.name == *name,
+                        S::AddOn(a) => a.name == *name,
+                        S::Constant { name: n, .. } | S::Bind { name: n, .. } => n == name,
+                        _ => false,
+                    })
+                {
+                    return Err(input_error(range, "Another name hides this flag. Label it"));
+                }
+                named = true;
+                (i, E::Bool(on))
+            } else {
+                let i = match &arg.label {
+                    Some(label) => {
+                        named = true;
+                        find(label)
+                    }
+                    None => Some(position).filter(|&i| !named && i < given.len()),
+                }
+                .ok_or_else(|| input_error(range, "The add-on takes no such argument"))?;
+                let value = self.input(module, Some(f), &add_on.inputs[i], &arg.value)?;
+                (i, value)
+            };
+            if given[i].replace(value).is_some() {
+                return Err(input_error(range, "Duplicate argument"));
+            }
+        }
+        let mut bound = vec![];
+        for (p, value) in add_on.inputs.iter().zip(given) {
+            let kind = match (value, &p.default) {
+                (Some(value), _) => value,
+                (None, Some(default)) => self.input(owner, None, p, default)?,
+                (None, None) => {
+                    let text = format!("The add-on needs its argument {}", p.name);
+                    return Err(input_error(at, &text));
+                }
+            };
+            let (start, end) = (p.start, p.end);
+            bound.push(Stmt {
+                kind: S::Bind {
+                    mode: "let".into(),
+                    name: p.name.clone(),
+                    ty: Some(p.ty.clone()),
+                    value: Expr { kind, start, end },
+                },
+                start,
+                end,
+            });
+        }
+        Ok(bound)
+    }
+
     /// Make the bodies of every function with an add-on. A failure is kept
     /// for the function itself, so an editor still types the ones before it.
     pub(super) fn wrap_functions(&mut self) -> Vec<(usize, Function)> {
@@ -212,7 +468,7 @@ impl<'a> Context<'a> {
         let mut source = 0;
         for index in 0..self.functions.len() {
             let (module, f) = self.functions[index];
-            if f.body.iter().any(|s| matches!(s.kind, S::Apply(_))) {
+            if f.body.iter().any(|s| matches!(s.kind, S::Apply(..))) {
                 let outer = self.wrap(module, f, &mut made, &mut source);
                 self.wrapped.insert(f, outer);
             }
@@ -229,8 +485,9 @@ impl<'a> Context<'a> {
     ) -> Result<usize> {
         let kind = self.result_kind(module, f);
         let mut around = vec![];
+        let mut uses = vec![];
         for stmt in &f.body {
-            let S::Apply(target) = &stmt.kind else {
+            let S::Apply(target, args) = &stmt.kind else {
                 continue;
             };
             let at = (stmt.start, stmt.end);
@@ -260,7 +517,21 @@ impl<'a> Context<'a> {
             #[cfg(feature = "host")]
             self.check_grants(module, owner, at)?;
             *source += body.last().map_or(0, |s| s.end) - body.first().map_or(0, |s| s.start);
-            around.push((owner, add_on, body));
+            let mut given = self.inputs(module, f, owner, add_on, args, at)?;
+            for s in &given {
+                if let S::Bind { value, .. } = &s.kind
+                    && let E::Str(text) = &value.kind
+                {
+                    *source += text.len();
+                }
+            }
+            let (call, slot) = keyed(body);
+            if call || slot {
+                self.check_keyed(module, f, slot.then_some(kind.as_str()), at)?;
+                uses.push((around.len(), at));
+            }
+            given.extend(body.iter().cloned());
+            around.push((owner, add_on, given));
             if *source > MAX_SOURCE || made.len() + around.len() >= MAX_BODIES {
                 return Err(err("KS_LIMIT", at, "Too many add-ons in one program"));
             }
@@ -270,15 +541,34 @@ impl<'a> Context<'a> {
         let mut inner = f.clone();
         inner
             .body
-            .retain(|s| !matches!(s.kind, S::Guard(..) | S::Apply(_)));
+            .retain(|s| !matches!(s.kind, S::Guard(..) | S::Apply(..)));
         made.push((module, inner));
+        let function = if uses.is_empty() {
+            String::new()
+        } else {
+            self.identity(module, &f.name)
+        };
         // The last one written is the closest to the body.
-        for (owner, add_on, body) in around.into_iter().rev() {
+        for (place, (owner, add_on, body)) in around.into_iter().enumerate().rev() {
+            let id = first + made.len() - 1;
+            let mut slot = String::new();
+            if let Some(&(_, at)) = uses.iter().find(|(used, _)| *used == place) {
+                // The place tells two uses of one add-on apart.
+                let name = format!("{function} {place} {owner} {}", add_on.name);
+                slot = crate::modules::digest(&name);
+                self.keyed.push(Keyed {
+                    module,
+                    at,
+                    wraps: id,
+                });
+            }
             let next = Next {
-                id: first + made.len() - 1,
+                id,
                 kind: kind.clone(),
                 params: f.params.len(),
                 cleanup: None,
+                function: function.clone(),
+                slot,
             };
             // The arguments only pass through, already checked, under names
             // the add-on cannot spell.
@@ -296,13 +586,121 @@ impl<'a> Context<'a> {
                     end: p.end,
                 })
                 .collect();
-            made.push((
-                owner,
-                plain(&add_on.name, params, kind.clone(), body.clone()),
-            ));
+            made.push((owner, plain(&add_on.name, params, kind.clone(), body)));
             self.next.insert(first + made.len() - 1, next);
         }
         Ok(first + made.len() - 1)
+    }
+
+    /// Tells a function of this program from every other one, and from itself
+    /// once any source changes. No path or name can be read from it.
+    fn identity(&mut self, module: usize, name: &str) -> String {
+        let modules = self.modules;
+        let program = self.identity.get_or_insert_with(|| {
+            let all: Vec<_> = modules.iter().map(Module::fingerprint).collect();
+            crate::modules::digest(&all.join(" "))
+        });
+        crate::modules::digest(&format!("{program} {module} {name}"))
+    }
+
+    /// Refuse early what never has a key or is never kept. `kept` is the kind
+    /// a slot would hold. Values nested deeper are refused as the program runs.
+    fn check_keyed(&self, module: usize, f: &Function, kept: Option<&str>, at: Span) -> Result<()> {
+        let closed = |kind: &str| {
+            is_hidden(kind)
+                || kind.trim_end_matches('?') == "function"
+                || rule_id(kind).or_else(|| item_rule(kind)).is_some_and(|id| {
+                    let rule = &self.program.rules[id];
+                    rule.hidden || rule.base == "function"
+                })
+        };
+        if f.params
+            .iter()
+            .any(|p| closed(&self.resolve(module, &p.ty)))
+        {
+            return Err(slot_error(
+                at,
+                "This add-on makes a key of every argument. A hidden value or function has none",
+            ));
+        }
+        if kept.is_some_and(|kind| closed(kind) || self.sealed_result(kind)) {
+            return Err(slot_error(
+                at,
+                "This add-on keeps results. A hidden or sealed value or a function is never kept",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A key covers the arguments and nothing else. So the wrapped function
+    /// and the add-on must not read the current request, or a kept value could answer someone
+    /// else, nor ask a guard of its own, which a kept value would skip.
+    pub(super) fn check_keyed_calls(&self) -> Result<()> {
+        if self.keyed.is_empty() {
+            return Ok(());
+        }
+        let bodies: Vec<&Body> = self
+            .program
+            .bodies
+            .iter()
+            .chain(self.deferred.iter().map(|d| &d.body))
+            .collect();
+        let mut callers: Vec<Vec<usize>> = vec![vec![]; bodies.len()];
+        let mut reason: Vec<Option<&str>> = vec![None; bodies.len()];
+        let mut pending = vec![];
+        for (id, body) in bodies.iter().enumerate() {
+            if self.guard_hooks.contains(&id) {
+                reason[id] = Some(SKIPS);
+            }
+            for &op in &body.ops {
+                match op {
+                    // A function value is made in a body that is followed, or
+                    // is an argument, which has no key.
+                    Op::Call(to, _)
+                    | Op::Closure(to, _, _)
+                    | Op::Attach(_, to, _)
+                    | Op::Invoke(to, _, _) => callers[to].push(id),
+                    Op::String(k) if &*self.program.strings[k] == scoped::REFUSED => {
+                        reason[id] = Some(SKIPS);
+                    }
+                    #[cfg(feature = "host")]
+                    Op::Host(k)
+                        if matches!(
+                            &*self.program.strings[k],
+                            "hostReceive"
+                                | "hostReceiveBytes"
+                                | "hostSocket"
+                                | "hostSend"
+                                | "hostSendFile"
+                        ) =>
+                    {
+                        reason[id].get_or_insert(
+                            "The function uses the current request, which is not in its key. Pass what it needs as arguments",
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            if reason[id].is_some() {
+                pending.push(id);
+            }
+        }
+        while let Some(id) = pending.pop() {
+            for &caller in &callers[id] {
+                if reason[caller].is_none() {
+                    reason[caller] = reason[id];
+                    pending.push(caller);
+                }
+            }
+        }
+        for keyed in &self.keyed {
+            // The add-on follows what it wraps. It may keep a value of its own.
+            if let Some(message) = reason[keyed.wraps].or(reason[keyed.wraps + 1]) {
+                let error = slot_error(keyed.at, message);
+                return Err(in_module(&self.modules[keyed.module], error));
+            }
+        }
+        Ok(())
     }
 
     /// Every add-on body as a function of its own. A type variable is a type
@@ -325,7 +723,11 @@ impl<'a> Context<'a> {
             } else {
                 self.resolve(module, result)
             };
-            made.push((module, plain(&add_on.name, vec![], result, body.clone())));
+            let mut params = add_on.inputs.clone();
+            for p in &mut params {
+                p.default = None;
+            }
+            made.push((module, plain(&add_on.name, params, result, body.clone())));
         }
         made
     }
@@ -397,6 +799,8 @@ impl<'a> Context<'a> {
             kind: f.result.clone().unwrap_or_default(),
             params: 0,
             cleanup: None,
+            function: String::new(),
+            slot: String::new(),
         });
         let checked = c.build_function(f);
         self.deferred.truncate(deferred);
@@ -439,8 +843,95 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
+    /// `call.key` in an add-on: a digest of the function and every argument.
+    pub(super) fn call_key(&mut self, e: &Expr) -> Result<bool> {
+        let Some(next) = self.next.as_ref().filter(|_| is_key(e)) else {
+            return Ok(false);
+        };
+        let (function, params) = (next.function.clone(), next.params);
+        self.cx.forwarded += params;
+        if self.cx.forwarded > MAX_FORWARDED {
+            return Err(err("KS_LIMIT", self.at, "Too many add-ons in one program"));
+        }
+        let function = self.key(&function);
+        self.emit(Op::String(function));
+        for slot in 0..params {
+            self.emit(Op::Load(slot));
+        }
+        let name = self.key("#slotKey");
+        self.emit(Op::Method(name, params));
+        Ok(true)
+    }
+
+    /// `slot.get(call.key)` and `slot.put(call.key, value, age)`.
+    fn slot_call(&mut self, method: &str, args: &[Arg], at: Span) -> Result<String> {
+        let Some(next) = &self.next else {
+            unreachable!("only an add-on has a slot")
+        };
+        let (kind, slot) = (next.kind.clone(), next.slot.clone());
+        let slot = self.key(&slot);
+        self.emit(Op::String(slot));
+        let count = if method == "get" { 1 } else { 3 };
+        if args.len() != count || args.iter().any(|a| a.label.is_some()) {
+            return Err(slot_error(
+                at,
+                "Expected slot.get(call.key) or slot.put(call.key, value, 5m)",
+            ));
+        }
+        // Any other key could hand one caller what another one's arguments
+        // gave, past the guards of both.
+        if !self.call_key(&args[0].value)? {
+            return Err(slot_error(
+                (args[0].start, args[0].end),
+                "A slot is read and written only under call.key",
+            ));
+        }
+        if let [_, value, age] = args {
+            let actual = self.expr_for(&value.value, &kind)?;
+            self.cast(&actual, &kind, Some(&value.value))?;
+            let actual = self.expr(&age.value)?;
+            self.cast(&actual, "duration", Some(&age.value))?;
+            let name = self.key("#slotPut");
+            self.emit(Op::Method(name, 3));
+            return Ok("null".into());
+        }
+        let name = self.key("#slotGet");
+        self.emit(Op::Method(name, 1));
+        let found = if kind == "any" || kind.ends_with('?') {
+            kind
+        } else {
+            format!("{kind}?")
+        };
+        if found != "any" {
+            // Hold it to the declared result again. One that fails is a miss.
+            let kept = self.slot()?;
+            self.emit(Op::Store(kept));
+            let guard = self.emit(Op::Guard(0));
+            self.emit(Op::Load(kept));
+            // A list of a declared type is checked through a rule of its own.
+            let checked = match item_rule(&found) {
+                Some(item) => format!("#{}?", self.cx.list_rule(item)),
+                None => found.clone(),
+            };
+            let ty = self.key(&checked);
+            self.emit(Op::Boundary(ty));
+            self.emit(Op::Unguard);
+            let done = self.emit(Op::Jump(0));
+            self.patch(guard);
+            self.emit(Op::Pop);
+            self.emit(Op::Null);
+            self.patch(done);
+        }
+        Ok(found)
+    }
+
     /// `next()` in an add-on: the wrapped function's result.
-    pub(super) fn next_call(&mut self, target: &Expr) -> Result<Option<String>> {
+    pub(super) fn next_call(&mut self, target: &Expr, args: &[Arg]) -> Result<Option<String>> {
+        if self.next.is_some()
+            && let Some(method) = slot_method(target)
+        {
+            return self.slot_call(method, args, span(target)).map(Some);
+        }
         let Some(next) = self.next.as_ref().filter(|_| is_next(target)) else {
             return Ok(None);
         };

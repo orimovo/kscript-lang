@@ -2675,6 +2675,22 @@ echo plain";
     }
 
     #[test]
+    fn rename_reaches_a_constant_an_add_on_takes() {
+        let source = "export const often = 2\nmodifier again<T>(times: int = 1) on fn(..): T {\n    echo times\n    return next()\n}\nfn a(): int->again(often)->again(times: often) => 1\necho a()\n";
+        let Some(mut p) = Project::open("add-on-constant", source, &[]) else {
+            return;
+        };
+        assert_eq!(
+            p.renamed("often =", 0, 1, "count"),
+            Some(source.replace("often", "count"))
+        );
+        // A label could be written in another file, so nothing is renamed.
+        assert_eq!(p.renamed("times: int", 0, 1, "count"), None);
+        assert_eq!(p.renamed("times\n", 0, 1, "count"), None);
+        p.finish();
+    }
+
+    #[test]
     fn a_segment_read_by_an_imported_handler_navigates_but_does_not_rename() {
         let pages = "export fn show(user: int): string => \"{user}\"\n";
         let source = "import './routes.kscript' as routes\nimport './pages.kscript' as pages\nfn member(user: int): bool => true\necho routes('', {}) {\n    get(/users/:user<int>, [member, pages.show])\n    get(/other/:user<int>, pages.show)\n}\n";

@@ -16,6 +16,7 @@ const HOST: &str = "A parallel entry can only read through the host";
 /// so a new operation stays out until it is added here.
 #[cfg(feature = "host")]
 const READS: [&str; 3] = ["hostRead", "hostByteLength", "hostServiceRead"];
+const SLOT: &str = "A parallel entry cannot use an add-on's slot";
 const DYNAMIC: &str = "A parallel entry cannot call a function value or a contract method";
 /// A result's type name is for diagnostics. A nested result is abbreviated
 /// and the whole name capped, or each level of nesting would double it.
@@ -177,6 +178,11 @@ impl Context<'_> {
                         #[cfg(feature = "host")]
                         Op::Host(_) => HOST,
                         Op::Apply(_) | Op::Invoke(..) => DYNAMIC,
+                        Op::Method(k, _)
+                            if matches!(&*self.program.strings[k], "#slotGet" | "#slotPut") =>
+                        {
+                            SLOT
+                        }
                         Op::Call(target, _) => {
                             if seen.insert(target) {
                                 pending.push(&bodies[target].ops);
