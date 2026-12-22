@@ -1379,7 +1379,7 @@ A library names the model's fields with receiver-bound forms. They are a closed 
 | `null` | Only for a `T?` field |
 | `hidden` field | The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
 | Optional | `values?: Self`, `Self?` and a choice are `KS_TYPE` in the library. `values?: Self.Partial` is `null` when no field is named |
-| Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. A `Self` result or a method's `item: Self` may lack it too. Reading a relation that is not there fails and never gives `null` |
+| Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
 | Field from `with [..]` | Has no default here, so write it |
 
 ```kscript fragment

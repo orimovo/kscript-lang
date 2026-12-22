@@ -876,8 +876,12 @@ impl Compiler<'_, '_> {
         }
         child.at = self.at;
         for (slot, kind) in checked {
-            let key = child.key(&kind);
             child.cx.decodable(&kind, self.at)?;
+            let kind = match rule_id(&kind) {
+                Some(id) => format!("#{}", child.cx.returned(id)),
+                None => kind,
+            };
+            let key = child.key(&kind);
             child.emit(Op::Load(slot));
             child.emit(Op::Boundary(key));
             child.emit(Op::Store(slot));

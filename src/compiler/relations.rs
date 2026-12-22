@@ -107,32 +107,63 @@ impl Context<'_> {
             .is_some_and(|library| self.related(library, kind).is_some())
     }
 
-    /// Let a checked record lack its relations, as a `Self` argument does.
-    /// This runs after every body is compiled, so the field keeps its type:
-    /// reading a relation that is not there fails and never gives `null`.
-    pub(super) fn relax_relations(&mut self) {
-        let mut absent = vec![];
-        for id in 0..self.declarations.len() {
-            if self.declarations[id].spans.is_empty() {
-                continue;
-            }
-            let fields = &self.program.rules[id].fields;
-            absent.extend(
-                fields
-                    .iter()
-                    .filter(|(_, kind)| self.is_relation(id, kind))
-                    .map(|(name, _)| (id, name.clone())),
-            );
+    /// The relation fields of the model `record`.
+    fn relations(&self, record: usize) -> Vec<String> {
+        let fields = &self.program.rules[record].fields;
+        let held = fields
+            .iter()
+            .filter(|(_, kind)| self.is_relation(record, kind));
+        held.map(|(name, _)| name.clone()).collect()
+    }
+
+    /// The rule for a record that comes back from its library: a copy of
+    /// `record` that may lack its relations, as a `Self` argument does. The
+    /// record's type and every other check still need them, so data from
+    /// outside is refused without one, and reading one that is not there
+    /// fails.
+    pub(super) fn returned(&mut self, record: usize) -> usize {
+        if let Some(&(_, copy)) = self.returned.iter().find(|(id, _)| *id == record) {
+            return copy;
         }
-        for (id, name) in absent {
-            let copies = self.projected.iter().filter(|(from, _)| *from == id);
-            for id in copies.map(|(_, copy)| *copy).chain([id]) {
-                let rule = &mut self.program.rules[id];
-                if rule.fields.contains_key(&name) {
-                    rule.optional.insert(name.clone());
-                }
-            }
+        let relations = self.relations(record);
+        let mut copy = record;
+        if !relations.is_empty() {
+            let mut rule = self.program.rules[record].clone();
+            rule.optional.extend(relations);
+            copy = self.program.rules.len();
+            self.program.rules.push(rule);
         }
+        self.returned.push((record, copy));
+        copy
+    }
+
+    /// The rule of `list<Self>` whose items follow the rule `copy`.
+    pub(super) fn returned_list(&mut self, list: usize, copy: usize) -> usize {
+        let item = format!("#{copy}");
+        let rules = &mut self.program.rules;
+        let made = |r: &Rule| r.base == "list" && r.fields.get("#item") == Some(&item);
+        rules.iter().position(made).unwrap_or_else(|| {
+            let mut rule = rules[list].clone();
+            rule.fields.insert("#item".into(), item);
+            rules.push(rule);
+            rules.len() - 1
+        })
+    }
+
+    /// Let the relations of `record` be absent from a copy that only checks
+    /// what a result sends out.
+    pub(super) fn send_without_relations(&self, record: usize, rule: &mut Rule) {
+        if self
+            .declarations
+            .get(record)
+            .is_none_or(|d| d.spans.is_empty())
+        {
+            return;
+        }
+        let relations = self.relations(record).into_iter();
+        let kept = relations.filter(|name| rule.fields.contains_key(name));
+        let kept: Vec<_> = kept.collect();
+        rule.optional.extend(kept);
     }
 }
 

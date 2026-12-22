@@ -524,6 +524,22 @@ task Author {
         assert_eq!(p.run("run", &source).0, Some(3), "{call}");
         assert!(!build(&source, modes[0]).status.success(), "{call}");
     }
+    // Only the library's own value may lack one. Data from elsewhere, alone
+    // or inside another struct, is still refused where it is checked.
+    for value in [
+        "let raw: any = {id: 1}\nlet a: Author = raw",
+        "let raw: any = {who: {id: 1}}\nlet a: Pair = raw",
+        "let raw: any = [{id: 1}]\nlet a: list<Author> = raw",
+    ] {
+        let source = format!("{models}struct Pair {{ who: Author }}\n{value}\necho 1");
+        assert_eq!(p.run("run", &source).0, Some(3), "{value}");
+    }
+    assert_eq!(
+        p.output(&format!(
+            "{models}let a: Author = Author->back(id: 1) catch Type => throw Bad \"x\"\necho a"
+        )),
+        "{id: 1}"
+    );
     // A literal is written out in full, as before.
     assert_eq!(
         p.refused(&format!("{models}let a: Author = {{id: 1}}")),

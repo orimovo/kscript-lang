@@ -351,8 +351,8 @@ struct Context<'a> {
     functions: Vec<(usize, &'a Function)>,
     // `(constructor, parameter)` to the module that declared its default.
     default_owners: HashMap<(usize, usize), usize>,
-    /// A record and the copy of it without the fields a result leaves out.
-    projected: Vec<(usize, usize)>,
+    /// A model and the rule for one its library gives back.
+    returned: Vec<(usize, usize)>,
     // Trait methods compiled once per composing type, by (type id, method).
     stamped: HashMap<(usize, String), (usize, usize)>,
     // Methods of a composed interface that read fields only a composing type
@@ -745,7 +745,7 @@ impl<'a> Context<'a> {
             functions: vec![],
             stamped: HashMap::new(),
             default_owners: HashMap::new(),
-            projected: vec![],
+            returned: vec![],
             self_only: vec![],
             blocks: vec![],
             names: vec![],
@@ -2344,7 +2344,6 @@ fn compile_with_root(
     cx.check_deferred_grants(&sources)?;
     #[cfg(feature = "host")]
     cx.check_computed(&sources)?;
-    cx.relax_relations();
     // Instances may be interned while function bodies compile.
     types.resize(cx.program.rules.len(), Value::Null);
     for (&id, (gid, args)) in &cx.instance_of {
@@ -5446,7 +5445,18 @@ impl Compiler<'_, '_> {
         if model.is_some() && matches!(declared.trim_end_matches('?'), "Self" | "Self[]") {
             let checked = self.own_type(declared);
             self.cast(&checked, result, None)?;
-            self.self_checks.push(self.body.ops.len() - 1);
+            let at = self.body.ops.len() - 1;
+            if let (Some((record, _)), Op::Refine(id, null, choice)) = (model, self.body.ops[at]) {
+                let copy = self.cx.returned(record);
+                if copy != record {
+                    let id = match id == record {
+                        true => copy,
+                        false => self.cx.returned_list(id, copy),
+                    };
+                    self.body.ops[at] = Op::Refine(id, null, choice);
+                }
+            }
+            self.self_checks.push(at);
         }
         Ok(())
     }
