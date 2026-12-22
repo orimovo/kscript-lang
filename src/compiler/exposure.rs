@@ -356,6 +356,7 @@ impl Compiler<'_, '_> {
                 }
             }
             self.cx.program.rules[copy] = rule;
+            self.cx.projected.push((id, copy));
         }
         let kind = renamed(ty, &copies, at)?;
         let plain = kind.trim_end_matches('?');

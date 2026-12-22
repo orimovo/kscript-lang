@@ -351,6 +351,8 @@ struct Context<'a> {
     functions: Vec<(usize, &'a Function)>,
     // `(constructor, parameter)` to the module that declared its default.
     default_owners: HashMap<(usize, usize), usize>,
+    /// A record and the copy of it without the fields a result leaves out.
+    projected: Vec<(usize, usize)>,
     // Trait methods compiled once per composing type, by (type id, method).
     stamped: HashMap<(usize, String), (usize, usize)>,
     // Methods of a composed interface that read fields only a composing type
@@ -743,6 +745,7 @@ impl<'a> Context<'a> {
             functions: vec![],
             stamped: HashMap::new(),
             default_owners: HashMap::new(),
+            projected: vec![],
             self_only: vec![],
             blocks: vec![],
             names: vec![],
@@ -1669,6 +1672,16 @@ impl<'a> Context<'a> {
                 if !parameters.insert(&p.name) || module.imports.contains_key(&p.name) {
                     return Err(err("KS_DUPLICATE", at, "Duplicate binding"));
                 }
+                // Every field cannot be left out as a whole, and a choice
+                // is one argument.
+                let whole = p.ty.trim_end_matches('?') == "Self";
+                if receiver
+                    && (whole && (p.optional || p.ty.ends_with('?'))
+                        || p.group.is_some() && (whole || p.ty == queries::PARTIAL))
+                {
+                    let text = "A Self parameter is required. Use Self.Partial for some fields";
+                    return Err(err("KS_TYPE", at, text));
+                }
                 let expected = self_type(&p.ty, at)?;
                 let expected = self.inline_rule(owner, name, &p.name, expected);
                 if let Some(default) = &p.default {
@@ -2331,6 +2344,7 @@ fn compile_with_root(
     cx.check_deferred_grants(&sources)?;
     #[cfg(feature = "host")]
     cx.check_computed(&sources)?;
+    cx.relax_relations();
     // Instances may be interned while function bodies compile.
     types.resize(cx.program.rules.len(), Value::Null);
     for (&id, (gid, args)) in &cx.instance_of {

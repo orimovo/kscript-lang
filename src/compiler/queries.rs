@@ -372,7 +372,7 @@ impl Compiler<'_, '_> {
                 let kind = kind.strip_prefix("hidden ").unwrap_or(&kind);
                 let null = if kind.ends_with('?') { "" } else { "?" };
                 format!("{kind}{null}")
-            } else if self.is_relation(record, &kind) {
+            } else if self.cx.is_relation(record, &kind) {
                 return Err(err(
                     "KS_ARGUMENT",
                     range,
@@ -395,14 +395,6 @@ impl Compiler<'_, '_> {
         Ok(Some(end))
     }
 
-    /// Whether a field of this kind is a relation of the library that
-    /// declared the model. The rows it names are not the record's own data.
-    fn is_relation(&self, record: usize, kind: &str) -> bool {
-        let name = &self.cx.declarations[record].name;
-        let module = &self.cx.modules[self.cx.owner_of(record)];
-        exposure::library(module, name).is_some_and(|library| self.related(library, kind).is_some())
-    }
-
     /// Emit the default of each field of the model that `given` leaves out and
     /// return how many. A field without one must be written, even when it may
     /// be null, as in a record literal.
@@ -420,7 +412,7 @@ impl Compiler<'_, '_> {
             .collect();
         let mut count = 0;
         for (name, kind) in fields {
-            if self.is_relation(record, &kind) {
+            if self.cx.is_relation(record, &kind) {
                 continue;
             }
             let written = exposure::field_child(&modules[owner], &decl.name, &name);

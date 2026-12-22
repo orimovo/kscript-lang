@@ -20,6 +20,7 @@ export fn describe(self: Query): string => "{self.table} {self.filters} {self.or
 export fn first(self: Query): Self? => null
 export fn scoped(self: Model, values: Self.Partial, owner?: string): Query => {table: self.table, filters: values, order: "", limit: 0}
 export fn tag(self: Model, label: string): Model => self
+export fn search(self: Model, values?: Self.Partial): string => values == null ? "all" : "{values}"
 export fn create(self: Model, values: Self, times: int = 1): string {
     return values->keys()->map(fn(k) => values[k]->isHidden() ? "{k}:hidden" : "{k}:{values[k]}")->join(" ")
 }
@@ -199,6 +200,15 @@ fn self_forms_are_only_for_receiver_exports_without_defaults() {
         &format!("{ORM}export interface Self {{ a: int }}\n"),
         "KS_DUPLICATE",
     );
+    // A whole record is never optional, and neither form is a choice.
+    for verb in [
+        "a(self: Model, values?: Self): int => 1",
+        "a(self: Model, values: Self?): int => 1",
+        "a(self: Model, (values: Self | other: int)): int => 1",
+        "a(self: Model, (values: Self.Partial | other: int)): int => 1",
+    ] {
+        p.reject_library(&format!("{ORM}export fn {verb}\n"), "KS_TYPE");
+    }
     p.reject_library(
         &format!("{ORM}export fn part(self: Query): Self.Partial => {{}}\n"),
         "KS_TYPE",
@@ -231,9 +241,11 @@ echo Note->create(id: 1, text: null)
 echo Note->create(times: 2, id: 2, text: \"t\", mode: slow, code: \"s\")
 fn tick(): string => Tick->create()
 echo tick()
-echo Tick->create(count: 4)"
+echo Tick->create(count: 4)
+echo Tick->search()
+echo Tick->search(count: 4)"
         ),
-        "code:hidden id:1 mode:fast old:null text:null\ncode:hidden id:2 mode:slow old:null text:t\ncount:3\ncount:4",
+        "code:hidden id:1 mode:fast old:null text:null\ncode:hidden id:2 mode:slow old:null text:t\ncount:3\ncount:4\nall\n{count: 4}",
     );
 }
 
