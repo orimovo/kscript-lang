@@ -3361,7 +3361,7 @@ fn lower_fence_function(
     }
     let slots: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
     Some(
-        crate::view_html::lower(body, from, &slots, &[], "view", None, at).map(
+        crate::view_html::lower(body, from, &slots, None, "view", None, at).map(
             |(body, layout, _)| {
                 // The lowered markup replaces the fence, never a guard or add-on.
                 f.body.truncate(syntax::prefix_count(f));
@@ -3514,7 +3514,7 @@ fn lower_view_declaration(
     let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
     let at = (start, end);
     let lowered = if typed {
-        crate::view_html::lower(&source, offset, &slots, &[], alias, None, at)
+        crate::view_html::lower(&source, offset, &slots, None, alias, None, at)
     } else {
         crate::view_html::declared(source, offset, &slots, alias, at)
             .map(|body| (body, None, false))
@@ -3569,7 +3569,7 @@ fn lower_view(
     }
     let (offset, source) = fence_text(&children[at]);
     let slots: Vec<&str> = fields.iter().map(String::as_str).collect();
-    let refs = check(&source, offset, &slots, &actions)
+    let refs = check(&source, offset, &slots, Some(&actions))
         .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
     let (start, end) = (children[at].start, children[at].end);
     let literal = |kind| Expr { kind, start, end };
@@ -3954,7 +3954,7 @@ fn view_plan(
     if html[owner] {
         let library = forms.map(|(library, _)| library);
         let (built, layout, keyed) =
-            crate::view_html::lower(&source, offset, &fields, &actions, alias, library, at)
+            crate::view_html::lower(&source, offset, &fields, Some(&actions), alias, library, at)
                 .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
         if let Some(layout) = layout {
             return Err(crate::views::Rejection {
@@ -3983,7 +3983,7 @@ fn view_plan(
     let Some(result) = declares[owner].as_ref() else {
         return Ok(None);
     };
-    let Ok(refs) = crate::views::check(&source, offset, &fields, &actions) else {
+    let Ok(refs) = crate::views::check(&source, offset, &fields, Some(&actions)) else {
         return Ok(None);
     };
     // The field reads check every `{a.b}` path.

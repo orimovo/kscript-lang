@@ -540,3 +540,42 @@ echo post(Row.Action.len, "42") + " " + post(Row.Action.len, 42) + " " + post(Ro
         "42 42 length:KS_TYPE 5000 length:KS_REFINEMENT"
     );
 }
+
+// A component without actions can still print a token.
+#[test]
+fn no_component_moves_where_a_form_posts() {
+    let p = forms("targets");
+    let source = |head: &str, tag: &str| {
+        format!(
+            "{head}component Card {{\n    title: string\n    ```html\n    <p>{{title}}</p>{tag}\n    ```\n}}\n"
+        )
+    };
+    let typed = "import './component.kscript' as component\nimport './view.kscript' as view\n";
+    let kept = "import './component.kscript' as component\nimport './kept.kscript' as view\n";
+    p.put(
+        "kept.kscript",
+        "export interface View { source: string }\nexport fn declare(source: string, refs: list, values: map): View => {source: source}\n",
+    );
+    for head in [typed, kept] {
+        for (tag, at) in [
+            (
+                "<button formaction=\"//evil.example\">x</button>",
+                "formaction",
+            ),
+            ("<input type=\"submit\" FORMMETHOD=\"get\">", "FORMMETHOD"),
+            ("<base href=\"//evil.example\">", "<base"),
+        ] {
+            assert_eq!(
+                p.refused(&source(head, tag)),
+                ("KS_VIEW".into(), at.into()),
+                "{head}{tag}"
+            );
+        }
+    }
+    p.output(&source(
+        typed,
+        "<button>formaction</button><!-- formmethod=\"get\" -->",
+    ));
+    // A plain view prints no token of its own, so it keeps them.
+    p.output("import './view.kscript' as view\nview Page(title: string) {\n    ```html\n<form><button formmethod=\"get\">{title}</button></form>\n    ```\n}\n");
+}

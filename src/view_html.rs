@@ -379,7 +379,7 @@ pub(crate) fn lower(
     source: &str,
     base: usize,
     params: &[&str],
-    actions: &[&str],
+    actions: Option<&[&str]>,
     alias: &str,
     forms: Option<&str>,
     at: Range,
@@ -429,7 +429,7 @@ pub(crate) fn declared(
     alias: &str,
     at: Range,
 ) -> Result<Vec<Stmt>, Rejection> {
-    let refs = check(&source, base, params, &[])?;
+    let refs = check(&source, base, params, None)?;
     let mut body = vec![];
     for r in refs.iter().filter(|r| !r.path.is_empty()) {
         let mut access = name(&r.name, r.span);

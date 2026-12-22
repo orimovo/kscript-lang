@@ -234,6 +234,8 @@ struct Scan<'a> {
     /// A typed view takes expressions and directives. Otherwise a slot is a
     /// name with fields, and `on=` takes one of `handlers`.
     typed: bool,
+    /// The actions of a component, or `None` in a plain view.
+    actions: Option<&'a [&'a str]>,
     handlers: &'a [&'a str],
     /// Parameters and every `let` and `for` name, which a script or style body
     /// must not seem to fill.
@@ -571,6 +573,7 @@ impl Scan<'_> {
             source: &masked,
             base: self.base + from,
             typed: true,
+            actions: self.actions,
             handlers: self.handlers,
             names: vec![],
             pieces: vec![],
@@ -884,7 +887,7 @@ impl Scan<'_> {
             return Err(self.reject("A slot cannot name a tag", start, at));
         }
         let name = source[start + 1..at].to_ascii_lowercase();
-        if name == "base" && self.acts() {
+        if name == "base" && self.actions.is_some() {
             return Err(self.reject("A component holds no base element", start, at));
         }
         if name == "form" && self.submit.is_some() {
@@ -920,7 +923,7 @@ impl Scan<'_> {
             }
             // A component's forms carry a token, which these send elsewhere or
             // put in the address.
-            if self.acts() && listed("formaction formmethod", &attribute) {
+            if self.actions.is_some() && listed("formaction formmethod", &attribute) {
                 return Err(self.reject("The form decides where it posts", from, at));
             }
             while at < bytes.len() && blank(bytes[at]) {
@@ -970,11 +973,6 @@ impl Scan<'_> {
         }
     }
 
-    /// A component with actions, in a typed view.
-    fn acts(&self) -> bool {
-        self.typed && !self.handlers.is_empty()
-    }
-
     /// `attribute={value}` of `tag`, which starts at `name` and whose brace is
     /// at `at`.
     fn bare(&mut self, tag: &str, attribute: &str, name: usize, at: usize) -> Result<usize, Bad> {
@@ -986,7 +984,7 @@ impl Scan<'_> {
         let flag = self.typed && listed(BOOLEAN, attribute);
         // Only a component declares actions.
         let submit = attribute == "on:submit";
-        let control = self.acts() && (attribute == "on" || submit);
+        let control = self.typed && (attribute == "on" || submit) && !self.handlers.is_empty();
         let takes = if self.typed {
             (flag || control || allowed(attribute))
                 && retired(&self.source[at + 1..close]).is_none()
@@ -1161,13 +1159,14 @@ fn scan(
     base: usize,
     typed: bool,
     params: &[&str],
-    handlers: &[&str],
+    actions: Option<&[&str]>,
 ) -> Result<Vec<Piece>, Rejection> {
     let mut scan = Scan {
         source,
         base,
         typed,
-        handlers,
+        actions,
+        handlers: actions.unwrap_or_default(),
         names: params.iter().map(|p| (*p).to_owned()).collect(),
         pieces: vec![],
         from: 0,
@@ -1191,7 +1190,7 @@ pub(crate) fn typed(
     source: &str,
     base: usize,
     params: &[&str],
-    actions: &[&str],
+    actions: Option<&[&str]>,
 ) -> Result<Vec<Piece>, Rejection> {
     let mut pieces = scan(source, base, true, params, actions)?;
     let space = |c: char| c.is_ascii_whitespace();
@@ -1259,16 +1258,16 @@ fn comment_len(body: &str) -> usize {
 }
 
 /// Check every reference in `source`, which starts at byte `base` of its
-/// file. `slots` and `handlers` are the declared names. Returns the
+/// file. `slots` and `actions` are the declared names. Returns the
 /// references in source order.
 pub(crate) fn check(
     source: &str,
     base: usize,
     slots: &[&str],
-    handlers: &[&str],
+    actions: Option<&[&str]>,
 ) -> Result<Vec<Reference>, Rejection> {
     let mut found = vec![];
-    for piece in scan(source, base, false, slots, handlers)? {
+    for piece in scan(source, base, false, slots, actions)? {
         let Piece::Slot((from, to), site) = piece else {
             continue;
         };
@@ -1296,11 +1295,11 @@ mod tests {
     const HANDLERS: &[&str] = &["increment", "rename"];
 
     fn ok(source: &str) -> Vec<Reference> {
-        check(source, 0, SLOTS, HANDLERS).unwrap()
+        check(source, 0, SLOTS, Some(HANDLERS)).unwrap()
     }
 
     fn code(source: &str) -> &'static str {
-        check(source, 0, SLOTS, HANDLERS).unwrap_err().code
+        check(source, 0, SLOTS, Some(HANDLERS)).unwrap_err().code
     }
 
     #[test]
@@ -1321,7 +1320,7 @@ mod tests {
 
     #[test]
     fn spans_start_at_the_base_offset() {
-        let found = check("<p>{count}</p>", 100, SLOTS, HANDLERS).unwrap();
+        let found = check("<p>{count}</p>", 100, SLOTS, Some(HANDLERS)).unwrap();
         assert_eq!(found[0].span, (103, 110));
     }
 
@@ -1447,7 +1446,7 @@ mod tests {
 
     #[test]
     fn non_ascii_text_keeps_spans_on_byte_boundaries() {
-        let found = check("<p>café {count}</p>", 0, SLOTS, HANDLERS).unwrap();
+        let found = check("<p>café {count}</p>", 0, SLOTS, Some(HANDLERS)).unwrap();
         assert_eq!(
             &"<p>café {count}</p>"[found[0].span.0..found[0].span.1],
             "{count}"
@@ -1458,7 +1457,7 @@ mod tests {
     fn every_prefix_of_a_document_is_checked_without_a_panic() {
         let doc = "<p class=\"é{label}\">café {count} \\{ <!-- { --> <style>{x</style> é<scriptx> <button on={increment}>日本</button> <a href='{label}'>";
         for (end, _) in doc.char_indices().chain([(doc.len(), ' ')]) {
-            let _ = check(&doc[..end], 3, SLOTS, HANDLERS);
+            let _ = check(&doc[..end], 3, SLOTS, Some(HANDLERS));
         }
     }
     #[test]
@@ -1487,7 +1486,7 @@ mod tests {
             "<textarea></{label}</textarea>",
         ] {
             let at = source.find("{label}").unwrap();
-            let found = check(source, 10, SLOTS, HANDLERS).unwrap_err();
+            let found = check(source, 10, SLOTS, Some(HANDLERS)).unwrap_err();
             assert_eq!((found.code, found.span.0), ("KS_VIEW", at + 10), "{source}");
         }
     }
@@ -1510,7 +1509,7 @@ mod tests {
         ok(
             "<svg role=\"img\"><title>Close \\{x} { }</title><desc>A cross</desc><path d=\"M0\"/></svg>",
         );
-        let found = check("<svg><mi></mi></svg>", 0, SLOTS, HANDLERS).unwrap_err();
+        let found = check("<svg><mi></mi></svg>", 0, SLOTS, Some(HANDLERS)).unwrap_err();
         assert_eq!(found.span, (5, 9));
         assert_eq!(ok("<svg></svg><title>{label}</title>").len(), 1);
     }
@@ -1531,13 +1530,13 @@ mod review {
     const SLOTS: &[&str] = &["x"];
 
     fn code(source: &str) -> Option<&'static str> {
-        check(source, 0, SLOTS, &["go"]).err().map(|r| r.code)
+        check(source, 0, SLOTS, Some(&["go"])).err().map(|r| r.code)
     }
 
     /// The same refusal from both checkers.
     fn both_refuse(source: &str) {
         assert_eq!(code(source), Some("KS_VIEW"), "{source}");
-        let typed = typed(source, 0, SLOTS, &[]).err().map(|r| r.code);
+        let typed = typed(source, 0, SLOTS, None).err().map(|r| r.code);
         assert_eq!(typed, Some("KS_VIEW"), "typed {source}");
     }
 
@@ -1553,7 +1552,7 @@ mod review {
             "<noscript><img src=\"/pixel.gif\" alt=\"a > b\"> 1 < 2</noscript>{x}",
             "<svg><title>Close</title><style>a{fill:red}</style></svg><p>{x}</p>",
         ] {
-            assert!(typed(source, 0, SLOTS, &[]).is_ok(), "{source}");
+            assert!(typed(source, 0, SLOTS, None).is_ok(), "{source}");
         }
         both_refuse("<k:if x><select></k:if><title><p></title>");
     }
@@ -1669,7 +1668,7 @@ mod review {
             "<a/href=\"{x}\">",
             "<A HREF=\"{x}\">",
         ] {
-            let found = check(source, 0, SLOTS, &["go"]).unwrap();
+            let found = check(source, 0, SLOTS, Some(&["go"])).unwrap();
             assert!(
                 matches!(&found[0].site, Site::Url(a, _) if a == "href"),
                 "{source}"
@@ -1685,7 +1684,7 @@ mod review {
         assert_eq!(code("<SCRIPT>{y}</SCRIPT >{x}"), None);
         // `--!>` ends a comment, so the href after it is real.
         for source in ["<!-- c --!><a href=\"{x}\">", "<!--> <a href=\"{x}\">"] {
-            let found = check(source, 0, SLOTS, &["go"]).unwrap();
+            let found = check(source, 0, SLOTS, Some(&["go"])).unwrap();
             assert_eq!(found.len(), 1, "{source}");
         }
         assert_eq!(code("<!-- c --!><a href=\"x{x}\">"), Some("KS_VIEW"));
@@ -1699,9 +1698,9 @@ mod review {
     fn hostile_k_tags_stay_linear() {
         let start = std::time::Instant::now();
         let many = "<k:raw></k:raw>".repeat(60_000);
-        assert!(typed(&many, 0, SLOTS, &[]).is_err());
+        assert!(typed(&many, 0, SLOTS, None).is_err());
         let quoted = format!("<k:if x>{}</k:if>", "\"\"".repeat(400_000));
-        assert!(typed(&quoted, 0, SLOTS, &[]).is_ok());
+        assert!(typed(&quoted, 0, SLOTS, None).is_ok());
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 
@@ -1709,7 +1708,7 @@ mod review {
     fn hostile_inputs_stay_linear_and_bounded() {
         let many = "<style></style>".repeat(40_000);
         let start = std::time::Instant::now();
-        assert!(check(&many, 0, SLOTS, &[]).is_ok());
+        assert!(check(&many, 0, SLOTS, None).is_ok());
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
         let name = "a".repeat(200);
         assert_eq!(code(&format!("<a {name}=\"{{x}}\">")), Some("KS_VIEW"));
@@ -1725,7 +1724,7 @@ mod limits {
     #[test]
     fn the_number_of_references_is_bounded() {
         let many = "{x}".repeat(MAX_REFERENCES + 1);
-        assert_eq!(check(&many, 0, &["x"], &[]).unwrap_err().code, "KS_VIEW");
-        assert!(check(&"{x}".repeat(MAX_REFERENCES), 0, &["x"], &[]).is_ok());
+        assert_eq!(check(&many, 0, &["x"], None).unwrap_err().code, "KS_VIEW");
+        assert!(check(&"{x}".repeat(MAX_REFERENCES), 0, &["x"], None).is_ok());
     }
 }

@@ -1727,7 +1727,7 @@ let next: Counter = Counter.apply(state, Counter.Action.add, input) catch Valida
 | What it writes | `method="post"`, the component library's `fields(key: Key)` and a hidden input with the view library's `control(name)` attributes. `fields` must return the view library's `Html` (`KS_SIGNATURE`). The library checks this markup like a hand-written form |
 | The key | A component with `on:submit` takes it last: `view(this, key)` and `dispatch(this, action, input, key)`. Leaving it out is `KS_MISSING` |
 | Placement | First in a lower-case `<form` tag of a component's typed view, outside `select` and any other form. The form closes in the same block. It holds no other form, `template`, `method` or `on=` button (`KS_VIEW`) |
-| Where a form posts | ⚠️ A component with actions cannot hold `formaction`, `formmethod` or `<base>` in its typed view, with either kind of form (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
+| Where a form posts | ⚠️ No component's `html` fence can hold `formaction`, `formmethod` or `<base>`, with or without actions (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
 | Failed inputs | The `Validation` has `errors`, a list of `{code, path, expected}`. `path` is the declared input. It is empty for an input the action does not declare, whose name is not repeated. No submitted value is included |
 | `int` inputs | `int`, a refinement of it and `int?` accept the number or its canonical text: `12`, `-3`. `012`, `+3`, `-0`, `3.0`, `3e0`, spaces, empty text and a number out of range are `KS_TYPE` at that input |
 
