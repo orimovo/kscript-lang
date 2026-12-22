@@ -627,7 +627,12 @@ impl Compiler<'_, '_> {
             Some(_) => E::Str(plain.into()),
             None => E::Null,
         };
-        let union = rule_id(&resolved).filter(|&id| self.cx.id_union(id));
+        let union = rule_id(resolved.trim_end_matches('?').trim_end_matches("[]"));
+        let union = union.filter(|&id| self.cx.id_union(id));
+        if union.is_some() && resolved.ends_with(['?', ']']) {
+            let text = "A field that names one of several models is neither null nor a list";
+            return Err(err("KS_RELATION", at, text));
+        }
         let targets = union.map(|id| self.targets(owner, id, at)).transpose()?;
         // The library stores such a field by the type its IDs have.
         let id = union.and_then(|id| {

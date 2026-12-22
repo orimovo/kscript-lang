@@ -1699,8 +1699,8 @@ echo title(note.target)
 | Value | `{type: "post", id: 3}`. `type` is the model's name in lower case with underscores, `BlogPost` as `blog_post` |
 | Type name | `Comment.target`, for a parameter or result. The form with the vertical bar is written only in a model's field |
 | Reading | `match` first. Arms are the IDs as the file writes them, `Post.Id` or `models.Post.Id`, and every one is named or the match ends with `any`. Inside an arm `target.id` is that model's ID |
-| Mixing IDs | In a literal, `{type: "post", id: video.id}` is `KS_TYPE`, and so is a `type` the field cannot hold. A bare ID is refused, because it does not say its model. ⚠️ The [cases above](#model-ids-and-relations) that lose an ID's model lose it here too |
-| Parts | 2 to 32 IDs of models of one library. No `?`, default or `list`. Two models of one name are `KS_DUPLICATE` |
+| Mixing IDs | In a literal, `{type: "post", id: video.id}` is `KS_TYPE`, and so is a `type` the field cannot hold. In a literal `type` is text or a constant, else `KS_CONST`. For a `type` known only when run, check untyped data as `Comment.target`. A bare ID is refused, because it does not say its model. ⚠️ The [cases above](#model-ids-and-relations) that lose an ID's model lose it here too |
+| Parts | 2 to 32 IDs of models of one library. No `?`, default or `list`. Two models of one name, or of one `type` such as `HTTPLog` and `HttpLog`, are `KS_DUPLICATE` |
 | The other side | `orm.HasMany<Comment>` on `Post` matches the field and its `type`. It counts as a linking field, so a second one needs `by:`. A link model cannot use such a field |
 | Library | `FieldType` declares `targets?: list<string>` and `Relation` declares `target?: string`, else the field is `KS_RELATION`. `name` is the type of the IDs |
 

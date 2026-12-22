@@ -120,6 +120,19 @@ fn the_id_of_another_model_is_refused() {
             "let v: Video.Id = 3\necho Comment->where(target: {type: \"post\", id: v})",
             "KS_TYPE",
         ),
+        // A `type` the compiler reads through, or cannot read at all.
+        (
+            "const KIND = \"post\"\nlet v: Video.Id = 3\nlet d: Comment = {id: 1, target: {type: KIND, id: v}}",
+            "KS_TYPE",
+        ),
+        (
+            "let kind = \"post\"\nlet d: Comment = {id: 1, target: {type: kind, id: 3}}",
+            "KS_CONST",
+        ),
+        (
+            "let d: Comment = {id: 1, target: {type: \"{\"post\"}\", id: 3}}",
+            "KS_CONST",
+        ),
         // A model the field cannot hold.
         (
             "let d: Comment = {id: 1, target: {type: \"comment\", id: 3}}",
@@ -245,6 +258,20 @@ fn only_ids_of_models_of_one_library_are_joined() {
         (
             "orm Note { id: orm.Id, on: Post.Id | Video.Id = 3 }",
             "KS_TYPE",
+        ),
+        // Another model's field type opens no way to a null or a list.
+        (
+            "orm Note { id: orm.Id, on: Post.Id | Video.Id }\norm Copy { id: orm.Id, on: Note.on? }",
+            "KS_RELATION",
+        ),
+        (
+            "orm Note { id: orm.Id, on: Post.Id | Video.Id }\norm Copy { id: orm.Id, on: list<Note.on> }",
+            "KS_RELATION",
+        ),
+        // Both would be stored as `http_log`.
+        (
+            "orm HTTPLog { id: orm.Id }\norm HttpLog { id: orm.Id }\norm Note { id: orm.Id, on: HTTPLog.Id | HttpLog.Id }",
+            "KS_DUPLICATE",
         ),
         // A link model holds one model on each side.
         (

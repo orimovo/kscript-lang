@@ -32,6 +32,14 @@ impl<'a> Context<'a> {
                 let id = self.type_ids[owner][decl.name.as_str()];
                 self.unions = true;
                 let label = self.label(&members);
+                // `HTTPLog.Id | HttpLog.Id`: both would be stored as `http_log`,
+                // and one model's relation would read the other's rows.
+                if label.is_none()
+                    && let Some(&at) = decl.spans.first()
+                {
+                    let text = "Two of these models are written the same way in lower case";
+                    return Err(in_declaration(module, index, err("KS_DUPLICATE", at, text)));
+                }
                 let shared: Vec<String> = self.program.rules[members[0]]
                     .fields
                     .keys()
@@ -333,14 +341,25 @@ impl Compiler<'_, '_> {
         let Some((_, value)) = kind.filter(|_| self.cx.id_union(id)) else {
             return Ok(None);
         };
-        let E::Str(text) = &value.kind else {
-            return Ok(None);
+        let constant = self.inline_constant(value);
+        let constant = constant.map(|index| &self.cx.constant_values[index].value);
+        let text = match (&value.kind, constant) {
+            (E::Str(text), _) => text.as_str(),
+            (_, Some(Val::Str(text))) => text,
+            // Nothing could compare the ID beside it with the model.
+            _ => {
+                return Err(err(
+                    "KS_CONST",
+                    span(value),
+                    "type is written as text or a constant here",
+                ));
+            }
         };
         let mut members = self.cx.program.rules[id].fields.values();
         let named = |member: &&String| {
             let label = self.cx.held_id(member);
             let label = label.and_then(|model| self.cx.id_label(expected, model));
-            label == Some(text.as_str())
+            label == Some(text)
         };
         match members.find(named) {
             Some(member) => Ok(Some(member.clone())),

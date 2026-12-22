@@ -278,3 +278,17 @@ Not covered: MCP, Linux and Windows outside CI, release-build timings.
 | `post: hidden Post.Id` is not seen as a linking field, and the message does not say so | Open, refused |
 
 Not reviewed: PostgreSQL, Linux and Windows, concurrent `link` calls, the real web library.
+
+### STEP19-4 · Link tables, typed rows and `Post.Id | Video.Id`, security review · Open
+
+22 December · Compiler maintainers · PRs #246 and #247, with the `kscript/orm` branches `feat/orm-where` and `feat/orm-targets`. An independent reviewer executed probes on the VM and standalone with SQLite. No SQL injection, exposure bypass or panic found.
+
+| Finding | State |
+| --- | --- |
+| `HTTPLog.Id \| HttpLog.Id` shared the stored name `http_log`, so one model's relation read the other's rows | Fixed, refused: `only_ids_of_models_of_one_library_are_joined`. `kscript/orm` refuses a repeated model too: `storage-targets` |
+| A constant or variable `type` in a literal skipped the ID check | Fixed: a constant is read, anything else is `KS_CONST`: `the_id_of_another_model_is_refused` |
+| `on: Note.on?` and `list<Note.on>` gave a nullable or listed field | Fixed, refused: `only_ids_of_models_of_one_library_are_joined` |
+| A `where` on a relation's other model, built by hand, was ignored | Fixed in `kscript/orm`, refused: `storage-targets` |
+| Checking many models with 32-part fields grows faster than their number: 21.7 s for 800, debug build | Open |
+
+Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real web library, MCP and `describe` output.
