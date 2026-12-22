@@ -543,3 +543,43 @@ fn a_generic_record_cannot_yet_compose_or_be_a_contract() {
         "KS_TYPE",
     );
 }
+
+// Names may use any Unicode letter. Type strings are scanned for generic
+// spellings, which used to slice inside such a letter and panic.
+#[test]
+fn a_type_name_may_hold_non_ascii_letters() {
+    parity(
+        r#"
+struct É { a: int }
+struct Café { e: É, all: list<É> }
+enum Été { chaud, froid }
+struct Other { b: int }
+type Ü = É | Other
+fn first(c: Café): É { return c.e }
+let c: Café = {e: {a: 1}, all: [{a: 2}]}
+let season: Été = Été.froid
+let either: Ü = first(c)
+let kind = match either { É => "é"  Other => "other" }
+echo "{first(c).a} {c.all[0].a} {season} {kind}"
+"#,
+        "1 2 froid é",
+    );
+}
+
+#[test]
+fn a_generic_record_name_may_hold_non_ascii_letters() {
+    let source = r#"
+struct É { a: int }
+struct Écran<T> { items: list<T> }
+struct Paγe<É> { item: É }
+let screens: Écran<É> = {items: [{a: 1}]}
+let page: Paγe<int> = {item: 2}
+echo "{screens.items[0].a} {page.item}"
+"#;
+    parity(source, "1 2");
+    // The instance is checked, so its argument is not erased to `any`.
+    fails(
+        "struct Écran<T> { item: T }\nlet s: Écran<int> = {item: 'x'}\n",
+        "KS_TYPE",
+    );
+}

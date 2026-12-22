@@ -47,13 +47,15 @@ pub(super) fn instance_spellings(t: &str) -> Vec<&str> {
     let (mut i, mut word) = (0, 0);
     while i < bytes.len() {
         let c = bytes[i];
-        if c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'#') {
+        // Names may hold any letter. Cutting only at ASCII keeps every slice
+        // on a character boundary.
+        if !c.is_ascii() || c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'#') {
             i += 1;
             continue;
         }
         // The declaration's own name decides, so `orm.Page<Issue>` counts too.
         let head = t[word..i].rsplit('.').next().unwrap_or_default();
-        if c == b'<' && head.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if c == b'<' && head.starts_with(char::is_uppercase) {
             let mut depth = 0;
             let mut end = None;
             for (at, &b) in bytes.iter().enumerate().skip(i) {
