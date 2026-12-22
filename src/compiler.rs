@@ -2309,6 +2309,8 @@ fn compile_with_root(
     cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources)?;
+    #[cfg(feature = "host")]
+    cx.check_computed(&sources)?;
     // Instances may be interned while function bodies compile.
     types.resize(cx.program.rules.len(), Value::Null);
     for (&id, (gid, args)) in &cx.instance_of {

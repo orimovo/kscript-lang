@@ -1733,6 +1733,35 @@ let next: Counter = Counter.apply(state, Counter.Action.add, input) catch Valida
 
 Only action inputs read text as `int`. An ordinary typed binding still refuses it.
 
+#### Bound inputs, clicks and computed values
+
+````text
+component Rename {
+    title: string
+    computed caption(): string => "Rename {title}"
+    action rename(title: Title) => {title: title->toString()}
+    action clear() => {title: "Untitled"}
+
+    ```html
+    <form on:submit={rename}>
+      <label>{caption()} <input bind={title} value="{title}"></label><button>Save</button>
+    </form>
+    <button on:click={clear}>Clear</button>
+    ```
+}
+````
+
+| Rule | Detail |
+|---|---|
+| `bind={title}` | Names an input of the action of the `on:submit` form around it, never a field. It writes `name="title"`, or accepts that same name written before it. It does not write the value. An input the action does not declare is `KS_NAME` |
+| Where `bind` fits | On `input`, `textarea` or `select` that sends one text value: no `checkbox`, `radio` or `file`, and no `form`, `multiple` or `disabled` (`KS_VIEW`). Not inside a `k:` block of the form, where it could be missing or repeated |
+| All or none | A form that binds one input binds each input of the action once (`KS_VIEW`). A form without `bind` is as before |
+| `on:click={clear}` | The same as `on={clear}`: a real submit button. No script is involved |
+| `computed name(): Type` | Read as `{name()}` in the markup and in other computed values. It is not a field, an input or an action, and code outside the component and its actions cannot call it. It takes no parameters, guard or add-on, and its type is required (`KS_SIGNATURE`). Needs a [typed view](#typed-views) |
+| Pure | A computed value reads only the fields. Output, any host call such as the clock or a file, a call through a function value, and a value that reaches itself are `KS_COMPUTED`. Everything it calls is checked too |
+
+`computed` is a word only before a name and `(` inside a named block.
+
 | Mistake | Result |
 |---|---|
 | `on={reopen}` naming a `fn` | `KS_VIEW` at the reference. Write `action` where the method is declared |
@@ -1741,7 +1770,7 @@ Only action inputs read text as `int`. An ordinary typed binding still refuses i
 | An input that is missing, mistyped or not declared by the action | A catchable `Validation`. The action never runs |
 | A returned field that breaks its refinement or type | A catchable `Validation`, unless the action writes its own result type |
 | `->can(policy)` on an action where the policy takes a parameter | `KS_SIGNATURE`: it would check what the client sent. The guard also holds for `apply`, `dispatch` and a direct call |
-| `action` in any other block | `KS_SIGNATURE` |
+| `action` or `computed` in any other block | `KS_SIGNATURE` |
 | An action called `apply`, or a member called `view` or `dispatch` beside a view library | `KS_DUPLICATE` |
 
 `kscript/component` runs this through its page lifecycle: `component.declared` checks the token, origin, instance, revision and allowed action before you call `apply` ([guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md)).
