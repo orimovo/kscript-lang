@@ -146,6 +146,16 @@ impl Catalogue {
             .ok_or_else(invalid)
     }
 
+    /// Every entry below `prefix`, in key order.
+    #[cfg(feature = "host")]
+    pub(crate) fn under(&self, prefix: &str) -> impl Iterator<Item = (&String, &Value)> {
+        self.0["files"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(move |(key, _)| key.starts_with(prefix))
+    }
+
     /// Every `kscript/*` library manifest in the catalogue, sorted.
     #[cfg(feature = "docs")]
     pub(crate) fn library_names(&self) -> Result<Vec<String>> {

@@ -183,6 +183,26 @@ Independent review of `src/command_env.rs` and `execute`. Static plus a scratch 
 ## 17 December · docs translate job + pieces (`.github/workflows/docs.yml`, `tools/docs_pieces.py`), independent review done
 F1 (High) artifact name poisoning from a PR run: fixed, the seed comes only from an unexpired artifact of a tag push in this repository. F2 (High) `apply` inserted stored translations unchecked: fixed, each value must keep the source's tags and code and add none, else English and counted missing. F4 batch id from state validated, F6 unzip uses fullmatch, never overwrites, F8 symlinks kept as links. F3 open (needs the owner): `OPENAI_API_KEY` is an org secret, so a collaborator with write access could add a workflow on a branch that reads it. Move it to an Environment limited to `v*` tags with required reviewers. F5 and F7 are availability only.
 
+### STEP10-1 · Real browsers cannot sign in with `kscript/auth` · Open
+
+22 December · Library maintainers · kscript-libraries `ec2ff47`. `kscript/http` sends `Referrer-Policy: no-referrer`, so Chromium posts a form with `Origin: null`, and every `auth.browser*` POST answers 403. The HTTP tests write the `Origin` header themselves and pass. Reproduce with `python3 -B tests/issues_web.py CLI SERVICES --browser` after removing `formPage` from `examples/issues-web/main.kscript`.
+
+Fixed in the issue tracker only: pages with a form declare and send `Referrer-Policy: same-origin`. No check is weaker. Remaining: `examples/browser-auth` and any application that follows the `kscript/auth` guide, then a browser case for each. Next owner: library maintainers.
+
+### STEP10-2 · Optional client and issues starter, security review · Closed, one question
+
+22 December · Independent reviewer (Opus) · fixed before the first push. Static review plus Chromium probes and mutation of the client.
+
+| Finding | Fix and test |
+| --- | --- |
+| A save whose fresh read failed looked refused | The examples answer 503. `component_client.py`, `issues_web.py` |
+| A refusal that redirected looked saved | The client refuses redirects. `component_client.js` |
+| A draft moved to another row's form | Rows that cannot be told apart are replaced. `component_client.js` |
+| The starter did not show the `http` entries and delegations it writes | Listed in the result. `tests/issues_starter.rs` |
+| A catalogue could supply a lock or two names for one file | `KS_CATALOG`. `tests/issues_starter.rs` |
+
+Open question for library maintainers: `page->refresh` keeps a 403 from the read after a successful write, and `component-lifecycle.test.kscript` asserts it. Should that be 503 for every application?
+
 ### HIDDEN-1 · hidden values · open (documented limit)
 18 December, `feat/hidden-fields`.
 `src/refinement.rs` `Rule::kind`: converting a record with an already hidden field to a refined field type (`oneOf`, `min`, `pattern`) validates the content, so success or a `Type` failure answers a question about it without `->reveal()`.

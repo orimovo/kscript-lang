@@ -191,7 +191,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value> {
     if args.is_empty() || args == ["--list"] {
         let templates:Vec<_>=TEMPLATES.iter().map(|(key,path,description,_)|json!({"type":key,"path":path,"description":description})).collect();
         return Ok(
-            json!({"templates":templates,"projects":["app","lib"],"profiles":["web","api","fullstack"]}),
+            json!({"templates":templates,"projects":["app","lib"],"profiles":["web","api","fullstack","issues"]}),
         );
     }
     let dry = args.last().is_some_and(|s| s == "--dry-run");
@@ -204,7 +204,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value> {
             [dir, flag] => (dir, flag.strip_prefix("--").ok_or_else(invalid)?),
             _ => return Err(invalid()),
         };
-        return crate::starters::create(profile, Path::new(dir));
+        return crate::starters::create(profile, Path::new(dir), false);
     }
     let root = project()?;
     let files = generate(&root, kind, rest)?;
@@ -222,7 +222,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value> {
 pub(crate) fn display(result: &Value) {
     if result["templates"].is_array() {
         println!(
-            "KScript Make\n\n  kscript make TYPE NAME [--dry-run]\n  kscript make app DIR [--web|--api|--fullstack]\n  kscript make lib NAME DIR\n"
+            "KScript Make\n\n  kscript make TYPE NAME [--dry-run]\n  kscript make app DIR [--web|--api|--fullstack|--issues]\n  kscript make lib NAME DIR\n"
         );
         for &(key, path, description, _) in TEMPLATES {
             println!(
@@ -239,9 +239,32 @@ pub(crate) fn display(result: &Value) {
                 for line in source.lines() {
                     println!("  {}", terminal::clean(line));
                 }
+            } else if result["dryRun"] == true {
+                println!("Would create  {path}");
             } else {
                 println!("Created  {path}");
             }
+        }
+    }
+    // A starter that needs grants names them. Creating it grants nothing.
+    let texts = |key: &str| {
+        let items = result[key].as_array().into_iter().flatten();
+        items.filter_map(Value::as_str).collect::<Vec<_>>()
+    };
+    if !texts("grants").is_empty() {
+        println!("\nNeeds to run  {}", texts("grants").join("  "));
+        println!("Allowed by its kscript.json");
+        for (right, names) in result["delegated"].as_object().into_iter().flatten() {
+            let names = names.as_array().into_iter().flatten();
+            let names: Vec<_> = names.filter_map(Value::as_str).collect();
+            println!("  {right}: {}", terminal::clean(&names.join(", ")));
+        }
+        for (key, values) in result["http"].as_object().into_iter().flatten() {
+            println!("  http.{key}: {}", terminal::clean(&values.to_string()));
+        }
+        println!("Check it offline");
+        for step in texts("next") {
+            println!("  {step}");
         }
     }
 }

@@ -170,6 +170,22 @@ The fence names the result type, so declaring one is a compiler warning. `{ }` i
 4. **Enhance optionally.** Ship a separate same-origin module in `libraries/kscript-live/assets/`. Intercept only marked forms when supported. Capture the submission before disabling controls, mark the card busy, announce progress and restore controls on every exit. Serialize mutations per key. Bind fields by declared name, defer changes until submit by default and debounce opt-in read-only previews by 250 ms. Cancel superseded previews. Never debounce a destructive action.
 5. **Patch by identity.** Match the expected root key and request sequence before patching. Drop older revisions and obsolete responses. Preserve focused inputs, selection and unsent edits by stable child keys. Duplicate keys or invalid fragments trigger a fresh GET. Emit scoped, allowlisted events such as `issueClosed` only after confirmation. A listener may refresh a list, never invoke an arbitrary server method. Opt-in optimistic changes keep a rollback snapshot. Restore it on rejection, reconcile conflicts from the server and fetch current state after uncertain network failures.
 
+### The optional client
+
+Built in `kscript/component` (22 December). Where it differs from steps 4 and 5 above, this table wins.
+
+| Topic | Built |
+| --- | --- |
+| File | `client/component.js`, served by the application from its `--public` folder. It has no dependencies and no build step |
+| Marks | `component.enhanced` or `component.region` writes `data-live-*` attributes. No new syntax |
+| Request | The same form POST with the header `X-KScript-Component`. The header picks the answer and never what is allowed |
+| Answer | 200, 409 or 422 with the one component at an equal or higher revision. Anything else changes nothing on the page |
+| Repeated or invalid answer | One GET of the component's own address. The page is never reloaded, because that would lose unsaved text elsewhere |
+| Uncertain result | One GET. The POST is never sent again by the client |
+| Event | One fixed event, `component:saved`, after a confirmed change. It carries the ID, action and revision |
+| Policy | The application declares the exact `component.policy` in its manifest. The default policy still blocks scripts |
+| Not built | Optimistic changes with rollback, and debounced previews. Both are opt-in and need their own design |
+
 ## Migration and proof
 
 Migrate one route at a time. Inventory existing callable members, mark only published actions and move helpers out of the exposed set. Diagnose legacy handler references with a suggested edit. Keep existing data views and manual live forms working during the experiment. Disable enhancement independently, then revert to the manual handler if needed. Adopt library changes through the catalogue compatibility PR and tag plus SHA-256 in `catalogue.json`.

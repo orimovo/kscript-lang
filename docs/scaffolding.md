@@ -12,6 +12,7 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 | `kscript make app site --web` | An HTTP listener with a page, reusable components and a data file |
 | `kscript make app billing --api` | An invoice API with a health endpoint and request validation |
 | `kscript make app accounts --fullstack` | An invoice service with server-rendered HTML and JSON routes |
+| `kscript make app tracker --issues` | An issue tracker with sign-in, SQL, a job and a component that also updates in place |
 | `kscript make lib acme/pricing pricing` | A library with its own manifest and exported function |
 
 For example, try the full-stack project in a terminal.
@@ -25,6 +26,22 @@ kscript serve --port 8080 --locked
 ```
 
 Open [the page](http://127.0.0.1:8080/) or [the invoice API](http://127.0.0.1:8080/api/invoices/1?seats=3). The CLI listens only on the address you granted. Review the generated README for routes and permissions before exposing a service.
+
+### The issue tracker
+
+⚠️ Unreleased. The files come from the [library example](https://github.com/orimovo/kscript-libraries/tree/main/examples/issues-web), so it also needs a catalogue that has them. An older one answers `KS_CATALOG`.
+
+```sh
+kscript make app tracker --issues --dry-run
+kscript make app tracker --issues
+```
+
+| Step | Behaviour |
+| --- | --- |
+| `--dry-run` | Lists every file and writes nothing. Put it last. Only this starter has it |
+| Create | Refuses an existing directory. Contacts no database and enables no deployment |
+| Grants | Names `--service` and `--public`, which the project needs to run. It gives none. It also lists what the generated `kscript.json` allows: packages with `service` or `listen`, and the `http` entries |
+| Next | `kscript check --locked` and `kscript test` work offline. The generated README lists the setup for accounts and the database |
 
 ## Set the application entry
 

@@ -45,6 +45,8 @@ mod image_codec;
 // Plan step 11 prototype. No build can read or write one yet.
 #[cfg(test)]
 mod ir;
+#[cfg(feature = "host")]
+mod issues_starter;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]
@@ -246,24 +248,21 @@ fn command(
         return modules::lib_get(&root, &omit);
     }
     if action == "make" && file == "app" {
-        let (directory, profile) = match extra {
+        let known = |f: &str| matches!(f, "--web" | "--api" | "--fullstack" | "--issues");
+        let dry = extra.len() == 3 && extra[2] == "--dry-run";
+        let (directory, profile) = match &extra[..extra.len() - usize::from(dry)] {
             [dir] => (dir, "app"),
-            [dir, flag] if matches!(flag.as_str(), "--web" | "--api" | "--fullstack") => {
-                (dir, &flag[2..])
-            }
-            [flag, dir] if matches!(flag.as_str(), "--web" | "--api" | "--fullstack") => {
-                (dir, &flag[2..])
-            }
+            [dir, flag] | [flag, dir] if known(flag) => (dir, &flag[2..]),
             _ => return Err(usage()),
         };
         if directory.starts_with('-') {
             return Err(usage());
         }
         #[cfg(feature = "host")]
-        return starters::create(profile, Path::new(directory));
+        return starters::create(profile, Path::new(directory), dry);
         #[cfg(not(feature = "host"))]
         {
-            if profile != "app" {
+            if profile != "app" || dry {
                 return Err(usage());
             }
             use std::io::Write;
