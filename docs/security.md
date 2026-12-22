@@ -498,7 +498,7 @@ A marked read that outlives its deadline is stopped without stopping the provide
 | --- | --- |
 | Frames | `within`, id, milliseconds left, then the marked read. `cancel`, id. Every frame gets exactly one reply, in order |
 | Reach | One pipe per worker with one request outstanding, so a cancel can only meet that worker's own read. The id makes a late cancel match nothing |
-| Acknowledgement | The host waits 500 ms past the deadline for both replies. If one is missing or malformed it kills the provider. The run still fails with `KS_TIMEOUT` |
+| Acknowledgement | The host waits 500 ms past the deadline for both replies. If one is missing or malformed it kills the provider. The read fails with `KS_TIMEOUT`. The provider has the same deadline, so its own error can arrive first |
 | Replay | A stopped read is never sent again |
 | Older provider | Before the first read of a provider process the host asks for its `features`. Without `within` it gets the mark alone and is killed at the deadline |
 | ⚠️ Forged frames | `hostService` can send the same fields. They grant nothing and always get their one reply |

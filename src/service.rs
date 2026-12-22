@@ -169,15 +169,17 @@ impl Channel {
             return self.exchange(request, deadline).map_err(lost);
         }
         // Rounded up: the provider must not end a read the host still awaits.
-        let left = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or((TIMEOUT, true))?;
+        let left = deadline.saturating_duration_since(Instant::now());
         let left = (left.as_millis() + 1).to_string();
         self.id += 1;
         let id = self.id.to_string();
         // Nothing was sent, so the provider is still in step.
         let request = frame(&[WITHIN, &id, &left, READ], fields).map_err(|code| (code, true))?;
-        match self.exchange(request, deadline) {
+        if deadline <= Instant::now() {
+            return Err((TIMEOUT, true));
+        }
+        self.requests.send(request).map_err(|_| lost(IO))?;
+        match self.reply(deadline) {
             Err(TIMEOUT) => Err((TIMEOUT, self.cancel(&id))),
             other => other.map_err(lost),
         }
