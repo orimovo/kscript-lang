@@ -171,7 +171,7 @@ enum Packed {
     Money(String, i64),
     Bytes(Vec<u8>),
     List(Vec<Packed>),
-    Map(Vec<(String, Packed)>, u32),
+    Map(Vec<(String, Packed)>, u32, Option<String>),
     Hidden(Box<Packed>),
 }
 
@@ -227,6 +227,10 @@ impl Room {
                     .map(|(key, item)| Some((self.text(key)?, self.pack(item, depth + 1)?)))
                     .collect::<Option<_>>()?,
                 items.mark(),
+                match items.written() {
+                    Some(written) => Some(self.text(written)?),
+                    None => None,
+                },
             ),
             Val::Hidden(inner) => Packed::Hidden(Box::new(self.pack(inner, depth + 1)?)),
             Val::Map(_) | Val::Native(_) | Val::Function(_) => return None,
@@ -250,10 +254,11 @@ fn unpack(value: &Packed) -> Val {
         Packed::Money(code, units) => Val::Money(text(code), *units),
         Packed::Bytes(v) => Val::Bytes(v.as_slice().into()),
         Packed::List(items) => Val::List(Shared::new(items.iter().map(unpack).collect())),
-        Packed::Map(items, mark) => {
+        Packed::Map(items, mark, written) => {
             let map: std::collections::BTreeMap<_, _> =
                 items.iter().map(|(k, v)| (k.clone(), unpack(v))).collect();
-            Val::Map(Shared::new(map).with_mark(*mark))
+            let written = written.as_deref().map(Into::into);
+            Val::Map(Shared::new(map).with_mark(*mark).with_written(written))
         }
         Packed::Hidden(inner) => Val::Hidden(Rc::new(unpack(inner))),
     }
@@ -535,6 +540,16 @@ mod tests {
     const WORK: &str = "fn work(n: int): int {\n var total = 0\n for i in 0..n { if i > total { total += 1 } }\n return total\n}\n\
         fn outside(n: int): int => [work(n)][n]\n\
         fn down(n: int): int => n == 0 ? 0 : down(n - 1)\n";
+
+    #[test]
+    fn a_value_keeps_its_json_shape_across_threads() {
+        for written in [Some("a"), Some(""), None] {
+            let items = std::collections::BTreeMap::from([("a".to_owned(), Val::Int(1))]);
+            let value = Val::Map(Shared::new(items).with_written(written.map(Into::into)));
+            let back = unpack(&Room::new(1).pack(&value, 0).unwrap());
+            assert_eq!(back.json_view(), value.json_view(), "{written:?}");
+        }
+    }
 
     #[test]
     fn joins_agree_with_the_sequential_order() {
