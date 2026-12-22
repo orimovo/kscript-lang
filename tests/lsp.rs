@@ -2560,6 +2560,23 @@ echo plain";
     }
 
     #[test]
+    fn rename_reaches_the_body_of_an_add_on() {
+        let source = "fn wait(n: int): int => n\nmodifier slow<T> on fn(..): T {\n    let pause = wait(1)\n    echo pause\n    return next()\n}\nfn a(): int->slow() => wait(2)\necho a()\n";
+        let Some(mut p) = Project::open("add-on", source, &[]) else {
+            return;
+        };
+        assert_eq!(
+            p.renamed("wait(2)", 0, 1, "sleep"),
+            Some(source.replace("wait", "sleep"))
+        );
+        assert_eq!(
+            p.renamed("pause =", 0, 1, "held"),
+            Some(source.replace("pause", "held"))
+        );
+        p.finish();
+    }
+
+    #[test]
     fn a_segment_read_by_an_imported_handler_navigates_but_does_not_rename() {
         let pages = "export fn show(user: int): string => \"{user}\"\n";
         let source = "import './routes.kscript' as routes\nimport './pages.kscript' as pages\nfn member(user: int): bool => true\necho routes('', {}) {\n    get(/users/:user<int>, [member, pages.show])\n    get(/other/:user<int>, pages.show)\n}\n";

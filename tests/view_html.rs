@@ -491,3 +491,20 @@ echo banner("<b>") catch Forbidden => "no""#,
     assert!(output.contains("a&amp;b"), "{output}");
     assert!(output.ends_with("\nno"), "{output}");
 }
+
+// Nor an add-on, which wraps the sealed markup rather than the fence's text.
+#[test]
+fn an_add_on_keeps_an_html_function_a_view() {
+    let p = Project::new("add-on");
+    p.put(
+        "main.test.kscript",
+        r#"import './view.kscript' as view
+modifier plain<T> on fn(..): T => next()
+fn banner(name: string)->plain() => ```html
+<p>{name}</p>
+```
+echo banner("a&b")"#,
+    );
+    let output = p.ok(&["run", "main.test.kscript"])["output"].clone();
+    assert!(output.as_str().unwrap().contains("a&amp;b"), "{output}");
+}
