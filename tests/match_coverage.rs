@@ -152,13 +152,13 @@ fn null_is_not_a_variant_so_a_nullable_subject_needs_a_wildcard() {
         "}",
     );
     assert_eq!(error["missing"], json!([]));
-    assert_eq!(error["arms"], json!(["_"]));
+    assert_eq!(error["arms"], json!(["any"]));
     let error = fails(
         &format!("{COLOR}fn f(c: Color?) => match c {{ Color.red => 1 }}"),
         "KS_MATCH",
         "}",
     );
-    assert_eq!(error["arms"], json!(["Color.blue", "Color.green", "_"]));
+    assert_eq!(error["arms"], json!(["Color.blue", "Color.green", "any"]));
 }
 
 #[test]

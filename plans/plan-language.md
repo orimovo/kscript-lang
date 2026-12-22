@@ -224,6 +224,26 @@ type AnyMember = UsaMember | GbMember
 
 `from` derives a field and its rules into a separate struct. A nested variant adds fields and never removes them. Per-country shapes compose a base and are joined by a union, told apart by a literal field.
 
+**Decided and built (21 December): required fields by case are a `rule match`** ([rules](../docs/language.md#required-fields-by-case)). Lines read as queries over named fields:
+
+```text
+rule match (method, country) {
+    where method == "card" and country in ["US", "CA"] => [zip]
+    where method == "card"                             => []
+    where method == "sepa"                             => refuse
+    any                                                => [vatNumber]
+}
+```
+
+| Decision | Detail |
+| --- | --- |
+| Header `( )`, lists `[ ]` | `( )` names the fields that go in, `[ ]` is a list of values or of required fields |
+| `where` joined by `and` only | One line is one case. An `or` is a second line, or `in [..]` |
+| `any` is the catch-all, in `match` too | It replaces `_`, also for a skipped payload field. Staged: both work now, `_` goes once the libraries have moved |
+| Same errors as `match` | `KS_MATCH` for a forgotten combination, `KS_UNREACHABLE` for a line that never applies |
+| Ordinary `match` otherwise unchanged | No guards |
+| Rejected | Positional `( )` arms, nested or conditional results, `rule X when Y` |
+
 **Accept** when a changed source rule applies to the derived field, a variant cannot drop a field and a union picks its member by the literal.
 
 Built (step 15 part 1, 21 December): `from` and nested structs ([rules](../docs/language.md#derived-fields-and-nested-structs)). A nested struct is `Outer.Name` composing `Outer`; a derived member resolves in the compiler to the source's type, so there is no opcode, rule field or image change. Decided 21 December: a default is never copied, `Outer.Name` is final, nested structs only add fields (no deeper nesting; own methods only if a real library needs them) and `?` must be written. 
@@ -261,7 +281,7 @@ Built (step 16): [key mappings](../docs/language.md#json-mappings), `strict` and
 
 ### Cross-field rules
 
-Built (step 27, 21 December): [rules](../docs/language.md#cross-field-rules). Failures name the rule's `fields` and `describe` lists `crossFieldRules`. Not built: `money`, duration and other native fields, and editor completion for rules. A rule that needs two fields is declared on the struct:
+Built (step 27, 21 December): [rules](../docs/language.md#cross-field-rules). Failures name the rule's `fields` and `describe` lists `crossFieldRules`. Not built: `money`, duration and other native fields, and completion inside a plain rule past its first word. A rule that needs two fields is declared on the struct:
 
 ```text
 struct Unit {

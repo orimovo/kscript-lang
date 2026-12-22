@@ -117,7 +117,7 @@ KS_LSP_WORKSPACE	Workspace directory not accepted	The language server reads only
 KS_MAC	Invalid MAC address	A MAC value must contain exactly twelve hexadecimal digits.	Write six hex pairs, for example 00:1A:2B:3C:4D:5E.
 KS_MAKE	Invalid make request	kscript make needs a known type and a name that is a valid identifier.	Run kscript make --list for valid types, and choose a name that does not begin with a money literal.
 KS_MANIFEST	Invalid kscript.json	The project manifest must be valid JSON containing only supported fields and valid values.	Open kscript.json and fix the field named in the message; run kscript explain KS_RENAMED if it says a name moved. Supported fields are in docs/packages.md.
-KS_MATCH	Match does not cover every case	A match over an enum or tagged enum must name every variant, or end with a _ arm that also takes null.	Name each missing variant, or add a final _ arm. The diagnostic lists the missing variants and the arms to add.
+KS_MATCH	Match does not cover every case	A match over an enum names every variant, and a rule match covers every combination, or it ends with an any arm, which also takes null.	Name each missing variant or combination, or add a final any arm. The diagnostic lists what is missing and the arms to add.
 KS_MCP_DEPENDENCY	Missing kscript/mcp dependency	The MCP server needs the kscript/mcp library declared and selected in the project.	Declare kscript/mcp version 0.1.0 in kscript.json and include it in the library selection.
 KS_MCP_ENVIRONMENT	MCP server needs a development environment	The MCP server is a developer tool and runs only in dev or local.	Run kscript mcp --env local.
 KS_MCP_IO	MCP server input or output failed	The MCP server talks to its client over stdin and stdout, and that stream broke.	Restart the MCP server from the client.
@@ -181,7 +181,7 @@ KS_TIMEOUT	Operation timed out	An operation must complete within its time limit.
 KS_TOOL_ENVIRONMENT	Developer tool used outside a development environment	Developer commands are disabled in production.	Rerun with --env dev, local or ci.
 KS_TRAILING	Unexpected trailing input	A call must end after its closing parenthesis with nothing following it.	Delete the extra text after the call.
 KS_TYPE	Value has the wrong type	A value must match the type its declaration or refinement requires.	Pass a value of the declared type or convert it first. The message names the expected and actual types.
-KS_UNREACHABLE	Match arm can never run	An arm that repeats an earlier arm, or a _ arm after every variant is named, is never chosen.	Remove the arm. Keep a _ arm only for a nullable subject or an open input.
+KS_UNREACHABLE	Match arm can never run	An arm or rule match line whose values earlier ones already take, or an any arm after every variant is named, is never chosen.	Remove the arm. Keep an any arm only for a nullable subject or an open input.
 KS_UNSUPPORTED	Unsupported operation	Only operations the runtime implements can be executed.	Use only copy to the destination grant without overwrite.
 KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
 KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.
