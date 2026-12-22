@@ -1,6 +1,6 @@
 # Contributing to KScript
 
-Read [AGENTS.md](AGENTS.md), the [roadmap](docs/roadmap.md) and [current progress](PROGRESS.md) first. Each fact has one owning chapter. Change that chapter and link to it elsewhere.
+Read [AGENTS.md](AGENTS.md), the [roadmap](docs/roadmap.md) and current progress (the newest files under `progress/`, then [earlier history](PROGRESS.md)) first. Each fact has one owning chapter. Change that chapter and link to it elsewhere.
 
 ## Workflow
 
@@ -11,7 +11,7 @@ Read [AGENTS.md](AGENTS.md), the [roadmap](docs/roadmap.md) and [current progres
 | Tests | Add a failing regression for each defect. Language changes cover valid and invalid input, spans, editor suggestions and an executable example |
 | Checks | `python3 -B tools/check.py`, the [Rust checks](docs/status.md) for compiler changes, `git diff --check` |
 | Review | Compiler, permission, resolver, installer and host-service changes get an independent [security review](AGENTS.md#security-review) |
-| Notes | Record verified changes in [PROGRESS.md](PROGRESS.md) and open cross-cutting findings in [SCRATCHPAD.md](SCRATCHPAD.md). Close a finding with its regression test |
+| Notes | Record each verified change in its own `progress/YYYY-MM-DD-short-slug.md` and open cross-cutting findings in [SCRATCHPAD.md](SCRATCHPAD.md). Close a finding with its regression test |
 | Docs | State the current behaviour only. No history, no duplicated explanations. In GitHub Markdown write ≈ for "approximately", never a bare `~` pair |
 
 ## Performance suggestions
