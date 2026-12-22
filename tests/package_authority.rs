@@ -224,6 +224,7 @@ fn host_operations_are_independent() {
         ("write", "hostWrite('sample','x')"),
         ("exec", "hostProcess(['x'])"),
         ("connect", "hostExchange('hello','')"),
+        ("connect", "hostRedisRead(['PING'])"),
         ("service", "hostService(['x'])"),
         ("service", "hostServiceRead(['sql.query'])"),
         ("listen", "hostReceive('x')"),
