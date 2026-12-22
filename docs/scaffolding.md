@@ -40,7 +40,7 @@ kscript make app tracker --issues
 | --- | --- |
 | `--dry-run` | Lists every file and writes nothing. Put it last. Only this starter has it |
 | Create | Refuses an existing directory. Contacts no database and enables no deployment |
-| Grants | Names `--service` and `--public`, which the project needs to run. It gives none |
+| Grants | Names `--service` and `--public`, which the project needs to run. It gives none. It also lists what the generated `kscript.json` allows: packages with `service` or `listen`, and the `http` entries |
 | Next | `kscript check --locked` and `kscript test` work offline. The generated README lists the setup for accounts and the database |
 
 ## Set the application entry

@@ -189,6 +189,20 @@ F1 (High) artifact name poisoning from a PR run: fixed, the seed comes only from
 
 Fixed in the issue tracker only: pages with a form declare and send `Referrer-Policy: same-origin`. No check is weaker. Remaining: `examples/browser-auth` and any application that follows the `kscript/auth` guide, then a browser case for each. Next owner: library maintainers.
 
+### STEP10-2 · Optional client and issues starter, security review · Closed, one question
+
+22 December · Independent reviewer (Opus) · fixed before the first push. Static review plus Chromium probes and mutation of the client.
+
+| Finding | Fix and test |
+| --- | --- |
+| A save whose fresh read failed looked refused | The examples answer 503. `component_client.py`, `issues_web.py` |
+| A refusal that redirected looked saved | The client refuses redirects. `component_client.js` |
+| A draft moved to another row's form | Rows that cannot be told apart are replaced. `component_client.js` |
+| The starter did not show the `http` entries and delegations it writes | Listed in the result. `tests/issues_starter.rs` |
+| A catalogue could supply a lock or two names for one file | `KS_CATALOG`. `tests/issues_starter.rs` |
+
+Open question for library maintainers: `page->refresh` keeps a 403 from the read after a successful write, and `component-lifecycle.test.kscript` asserts it. Should that be 503 for every application?
+
 ### HIDDEN-1 · hidden values · open (documented limit)
 18 December, `feat/hidden-fields`.
 `src/refinement.rs` `Rule::kind`: converting a record with an already hidden field to a refined field type (`oneOf`, `min`, `pattern`) validates the content, so success or a `Type` failure answers a question about it without `->reveal()`.

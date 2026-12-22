@@ -253,6 +253,15 @@ pub(crate) fn display(result: &Value) {
     };
     if !texts("grants").is_empty() {
         println!("\nNeeds to run  {}", texts("grants").join("  "));
+        println!("Allowed by its kscript.json");
+        for (right, names) in result["delegated"].as_object().into_iter().flatten() {
+            let names = names.as_array().into_iter().flatten();
+            let names: Vec<_> = names.filter_map(Value::as_str).collect();
+            println!("  {right}: {}", terminal::clean(&names.join(", ")));
+        }
+        for (key, values) in result["http"].as_object().into_iter().flatten() {
+            println!("  http.{key}: {}", terminal::clean(&values.to_string()));
+        }
         println!("Check it offline");
         for step in texts("next") {
             println!("  {step}");

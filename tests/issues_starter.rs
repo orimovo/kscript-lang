@@ -63,9 +63,10 @@ fn run(dir: &Path, catalogue: &Path, args: &[&str]) -> Result<Value, String> {
 }
 
 fn manifest(dependencies: Value) -> Value {
-    json!({"schemaVersion": 1, "main": "main.kscript", "dependencies": dependencies})
-        .to_string()
-        .into()
+    json!({"schemaVersion": 1, "main": "main.kscript", "dependencies": dependencies,
+        "http": {"referrerPolicy": ["same-origin"]}})
+    .to_string()
+    .into()
 }
 
 fn starter() -> Vec<(&'static str, Value)> {
@@ -108,6 +109,11 @@ fn a_dry_run_lists_what_a_real_run_writes_and_writes_nothing() {
     }
     // It names the grants the project needs and gives none.
     assert_eq!(made["grants"], json!(["--service", "--public"]));
+    // It also shows what the manifest allows, which the new lock accepts.
+    assert_eq!(made["delegated"]["service"], json!(["kscript/greeting"]));
+    assert_eq!(made["delegated"]["listen"], json!([]));
+    assert_eq!(made["http"], listed["http"]);
+    assert_eq!(made["http"], json!({"referrerPolicy": ["same-origin"]}));
     let catalogue = work.0.join("catalogue.json");
     run(&root, &catalogue, &["check", "--locked"]).unwrap();
 
@@ -153,6 +159,10 @@ fn a_catalogue_cannot_choose_another_place_or_package() {
         "public/.hidden",
         "C:x",
         "x.",
+        "kscript.lock",
+        "kscript.dev.lock",
+        "MAIN.kscript",
+        "kscript-greeting/kscript.json",
         "",
     ] {
         let mut files = starter();
@@ -169,6 +179,12 @@ fn a_catalogue_cannot_choose_another_place_or_package() {
         }
         assert_eq!(work.entries(), 0, "{name}");
     }
+    let mut files = starter();
+    files.push(("notes.txt", json!(7)));
+    assert_eq!(
+        work.make(&files, &["tracker", "--issues"]).unwrap_err(),
+        "KS_CATALOG"
+    );
     for dependencies in [
         json!({"kscript/greeting": {"path": "../kscript-greeting"}}),
         json!({"kscript/greeting": {"path": "elsewhere"}}),

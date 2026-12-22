@@ -146,15 +146,14 @@ impl Catalogue {
             .ok_or_else(invalid)
     }
 
-    /// Every text file below `prefix`, in key order.
+    /// Every entry below `prefix`, in key order.
     #[cfg(feature = "host")]
-    pub(crate) fn under(&self, prefix: &str) -> impl Iterator<Item = (&str, &str)> {
+    pub(crate) fn under(&self, prefix: &str) -> impl Iterator<Item = (&String, &Value)> {
         self.0["files"]
             .as_object()
             .into_iter()
             .flatten()
             .filter(move |(key, _)| key.starts_with(prefix))
-            .filter_map(|(key, text)| Some((key.as_str(), text.as_str()?)))
     }
 
     /// Every `kscript/*` library manifest in the catalogue, sorted.

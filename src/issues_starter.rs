@@ -20,15 +20,16 @@ fn plain(path: &str) -> bool {
 pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
     let invalid = || diagnostic("KS_CATALOG", "Invalid starter manifest");
     let libs = Catalogue::load()?;
-    let mut files = libs
-        .under(PREFIX)
-        .map(|(path, text)| {
-            let name = &path[PREFIX.len()..];
-            plain(name)
-                .then(|| (name.to_owned(), text.into()))
-                .ok_or_else(invalid)
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let mut files = Vec::new();
+    for (key, text) in libs.under(PREFIX) {
+        let name = &key[PREFIX.len()..];
+        // The lock is written here, from the files as they are.
+        if !plain(name) || name.to_ascii_lowercase().ends_with(".lock") {
+            return Err(invalid());
+        }
+        let text = text.as_str().ok_or_else(invalid)?;
+        files.push((name.to_owned(), text.into()));
+    }
     if files.is_empty() {
         return Err(diagnostic(
             "KS_CATALOG",
@@ -50,8 +51,12 @@ pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
         }
         starters::library(&libs, slug, &path, &mut files)?;
     }
+    let delegated = |right: &str| {
+        let given = packages.iter().filter(|(_, d)| d[right] == true);
+        given.map(|(name, _)| name.clone()).collect::<Vec<_>>()
+    };
     let mut grants = Vec::new();
-    if packages.values().any(|d| d["service"] == true) {
+    if !delegated("service").is_empty() {
         grants.push("--service");
     }
     if public {
@@ -60,8 +65,14 @@ pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
     let mut names: Vec<_> = files.iter().map(|(name, _)| name.clone()).collect();
     names.push("kscript.lock".into());
     names.sort();
+    // Two names that some disks treat as one would replace each other.
+    let mut folded: Vec<_> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    folded.sort();
+    if folded.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(invalid());
+    }
     let mut result = if dry {
-        // The same refusal as a real run, before anything is written.
+        // A real run also compiles the project. Nothing is compiled here.
         if root.symlink_metadata().is_ok() {
             return Err(starters::occupied());
         }
@@ -71,6 +82,9 @@ pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
     };
     result["files"] = json!(names);
     result["grants"] = json!(grants);
+    // What the manifest already allows, so that a reader can review it.
+    result["delegated"] = json!({"listen": delegated("listen"), "service": delegated("service")});
+    result["http"] = manifest["http"].clone();
     result["next"] = json!(["kscript check --locked", "kscript test"]);
     result["dryRun"] = json!(dry);
     Ok(result)
