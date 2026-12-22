@@ -1623,6 +1623,8 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | ⚠️ Not caught | IDs are plain scalars when run. A value whose static type is lost carries no model: `a ?? b`, a ternary, `if` as a value, `list->push(id)`, `list[0]`, `any`, and a whole record passed as another record with the same fields |
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
 | Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
+| Default table | When the library's `block` takes `table: string? = null`, a model without `table:` is named in snake case and plural: `BlogPost` is `blog_posts`, `HTTPLog` is `http_logs`. `kscript/orm` needs a release that does this. See the endings below |
+| Shared table | Two models on one table are `KS_DUPLICATE`, unless both write `table:`. This covers other files, libraries, casing (`HTTPLog`, `HttpLog`) and a default equal to a written `table:`. ⚠️ A computed `table:` is not compared |
 | Many to many | The record named `ManyToMany`. Both models need an `Id`. The library receives `by` and `to`, the link table's columns for this model's ID and the other's: each model's name in lower case with underscores, `BlogPost` as `blog_post`. It creates the table |
 | `(through: PostTag)` | Your own link model instead. It needs one field of each model's ID type. The library receives those as `by` and `to`, and the model as `through`. When both models are the same, `by:` names the field with this model's ID: `(through: Follow, by: .follower)` |
 | Link model required | A model linked to itself, or any two relations in the program whose hidden tables would share a name: two to one model, models of one name in two files, or `Blog` with `PostTag` beside `BlogPost` with `Tag`. Also when only the other side has a link model (`KS_RELATION`) |
@@ -1634,7 +1636,15 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | Exposure | A relation to an unexposed model is [left out of a response](#exposed-models) |
 | JSON | `kscript/orm` leaves a relation out until `with` loads it. A loaded one is written under the field name: `"posts": [...]` (`[]` when empty), `"profile": {...}` or `null`. It uses `jsonAs`. ⚠️ That JSON does not check back into the model |
 
-Not built: polymorphic targets (`Post.Id | Video.Id`; [unions](#unions-of-structs) join structs only) and nested loading. Check: `cargo test --locked --all-features --test model_relations`.
+Default table endings apply to the whole name. There are no irregular plurals, so write `table:` for those (`Person` would be `persons`). Name a model in the singular.
+
+| Name ends in | Table adds | Example |
+| --- | --- | --- |
+| A consonant and `y` | `ies` for the `y` | `Category` is `categories`. `Day` is `days` |
+| `s`, `x`, `z`, `ch`, `sh` | `es` | `Status` is `statuses`, `Box` is `boxes`, `Branch` is `branches` |
+| Anything else | `s` | `Book` is `books` |
+
+Not built: polymorphic targets (`Post.Id | Video.Id`; [unions](#unions-of-structs) join structs only) and nested loading. Check: `cargo test --locked --all-features --test model_relations --test default_tables`.
 
 ### Component actions
 

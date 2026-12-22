@@ -33,6 +33,7 @@ mod parallel;
 mod queries;
 mod relations;
 mod scoped;
+mod tables;
 mod unions;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
@@ -388,6 +389,7 @@ struct Context<'a> {
     notes: Vec<Value>,
     /// The program's link tables, read when the first relation needs them.
     links: std::cell::OnceCell<relations::Links>,
+    tables: std::cell::OnceCell<tables::Tables>,
     /// The outermost add-on of each function that has one, or why it cannot
     /// run, by the function's address.
     wrapped: HashMap<*const Function, Result<usize>>,
@@ -758,6 +760,7 @@ impl<'a> Context<'a> {
             constructing: true,
             notes: vec![],
             links: Default::default(),
+            tables: Default::default(),
             deferred: vec![],
             closures: vec![],
             parallel: vec![],

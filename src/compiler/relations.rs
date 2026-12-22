@@ -66,8 +66,8 @@ impl<'a> Options<'a> {
     }
 }
 
-/// `BlogPost` as the hidden link table's column: `blog_post`.
-fn column(name: &str) -> String {
+/// `BlogPost` in snake case: `blog_post`, as a link column and in a table name.
+pub(super) fn column(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
     let mut text = String::new();
     for (i, c) in chars.iter().enumerate() {
