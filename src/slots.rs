@@ -232,6 +232,10 @@ fn encode(value: &Val, out: &mut Vec<u8>, depth: usize, limit: usize) -> Result<
             out.extend([b'm', items.proof() as u8]);
             // Two structs of a union can hold the same fields.
             out.extend(items.member().to_le_bytes());
+            out.push(items.written().is_some() as u8);
+            if let Some(written) = items.written() {
+                text(written, out);
+            }
             out.extend((items.len() as u64).to_le_bytes());
             for (key, item) in items.iter() {
                 text(key, out);
@@ -306,11 +310,16 @@ impl<'a> Input<'a> {
             b'm' => {
                 let mark = u32::from(self.take(1)?[0]);
                 let member = u32::from_le_bytes(self.take(4)?.try_into().ok()?);
+                let written = match self.take(1)?[0] {
+                    1 => Some(self.text()?.into()),
+                    _ => None,
+                };
                 let mut items = BTreeMap::new();
                 for _ in 0..self.len()? {
                     items.insert(self.text()?.to_owned(), self.value(depth + 1)?);
                 }
                 let map = Shared::new(items);
+                let map = map.with_written(written);
                 Val::Map(match (mark, member) {
                     (TAGGED, _) => map.with_mark(TAGGED),
                     (_, 0) => map,

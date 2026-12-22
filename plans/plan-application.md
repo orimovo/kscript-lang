@@ -84,7 +84,14 @@ User->with([.posts])->find(id)
 | Many to many | Built in the compiler: `orm.ManyToMany<Tag>` over a hidden table, or `(through: PostTag)`. The hidden table is `post_tag` with columns `post` and `tag`. `kscript/orm` creates it from `linkSchema` in an ordinary migration |
 | Account defaults | Already in `kscript/auth`: 15 characters, checked by the provider, and `SameSite=Lax` with `Strict` by parameter or `http.sessionSameSite` |
 
-Open questions: which rule turns a model name into its own table name, and what a relation looks like in JSON (now `{"items": [...], "loaded": true}`). Polymorphic targets wait for unions.
+Decided by the user (22 December):
+
+| Question | Answer | Where |
+| --- | --- | --- |
+| Table name without `table:` | The model name in snake case plus `s`: `BlogPost` is `blog_posts`. No other plural rules. `table:` overrides | `kscript/orm` |
+| A relation in JSON | Not loaded: left out. Loaded: the rows under the field name, such as `"posts": []` | `map->jsonAs` in the compiler, used by `kscript/orm` |
+
+Polymorphic targets wait for unions.
 
 ## Package work in kscript-libraries
 

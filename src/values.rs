@@ -736,6 +736,18 @@ impl Val {
         }
     }
 
+    /// What JSON writes in this value's place: itself, the one entry of a
+    /// map that `jsonAs` names, or nothing. Every JSON encoder asks first, so
+    /// the hidden and private rules apply to what is written.
+    pub(crate) fn json_view(&self) -> Option<&Val> {
+        let Map(items) = self else { return Some(self) };
+        match items.written().map(|key| &**key) {
+            None => Some(self),
+            Some("") => None,
+            Some(key) => items.get(key).map_or(Some(self), Val::json_view),
+        }
+    }
+
     pub fn hide(self) -> Val {
         match self {
             Null | Hidden(_) => self,

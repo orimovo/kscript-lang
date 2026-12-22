@@ -180,6 +180,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             program.strings[k].as_ref(),
             "parseJson"
                 | "toJson"
+                | "jsonAs"
                 | "#toJsonShown"
                 | "toBase64Url"
                 | "fromBase64Url"
