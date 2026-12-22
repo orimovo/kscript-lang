@@ -106,6 +106,7 @@ fn examples(
             .and_then(|graph| {
                 modules::lock_if_present(&graph)?;
                 let code = compiler::compile(&graph)?;
+                crate::slots::clear();
                 code.program.run().map_err(|fault| code.diagnostic(fault))
             })
             .map_err(|mut e| {
@@ -142,6 +143,7 @@ fn suite(
     }
     let run = |graph: &[modules::Module]| {
         let code = compiler::compile(graph)?;
+        crate::slots::clear();
         code.program.run().map_err(|fault| code.diagnostic(fault))
     };
     if cases.is_empty() {

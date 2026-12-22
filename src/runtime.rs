@@ -583,7 +583,6 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Clone, Default)]
 pub struct Methods(Option<Rc<BTreeMap<usize, Rc<Callback>>>>);
 
-#[cfg(feature = "parallel-exec")]
 impl Methods {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_none()

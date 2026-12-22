@@ -41,9 +41,14 @@ impl Project {
 
     fn sources(&self, library: &str, main: &str) {
         self.write("lib/index.kscript", library);
+        let named = if library.contains("modifier cache") {
+            " { cache }"
+        } else {
+            ""
+        };
         self.write(
             "main.kscript",
-            &format!("import \"acme/lib\" as lib\n{main}"),
+            &format!("import \"acme/lib\" as lib{named}\n{main}"),
         );
     }
 
@@ -334,6 +339,43 @@ done
                 fs::remove_file(file).unwrap();
             }
         }
+    }
+
+    // A kept function may read in a block: its value comes back without
+    // asking again. The slot itself is state, so an entry cannot use it.
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_function_may_read_in_a_block_but_not_be_an_entry() {
+        let library = format!(
+            "{LIBRARY}
+export modifier cache<T> on fn(..): T {{
+    let kept = slot.get(call.key)
+    if kept != null {{ return kept }}
+    let value = next()
+    slot.put(call.key, value, 1h)
+    return value
+}}
+"
+        );
+        let kept = "fn row(id: int): string->cache() {\n\
+             let r = parallel { row: lib.ask([\"sql.query\", \"SELECT 1\", \"0\"]), n: id }\n\
+             return \"{r.row.ok} {r.n}\"\n}\n";
+        let main = format!("{kept}echo row(1)\necho row(1)\n");
+        let project = Project::new("kept", &["read", "service"], &library, &main);
+        let path = provider(&project);
+        for program in programs(&project) {
+            let output = start(&project, &program, &["--service", &path]);
+            assert_eq!(printed(&output, &program), "true 1\ntrue 1", "{program}");
+            let frames = project.0.join("provider/frames");
+            let once = frame(&["read", "sql.query", "SELECT 1", "0"]);
+            assert_eq!(fs::read(&frames).unwrap(), once, "{program}");
+            fs::remove_file(frames).unwrap();
+        }
+        project.sources(
+            &library,
+            &format!("{kept}let r = parallel {{ a: row(1) }}\n"),
+        );
+        assert_eq!(project.lock_code(), "KS_PARALLEL");
     }
 
     #[cfg(unix)]
