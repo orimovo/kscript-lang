@@ -552,3 +552,18 @@ fn host_calls_refuse_hidden_values_before_anything_else() {
         assert_eq!(call(name, &mut stack), Err("KS_HIDDEN".into()), "{name}");
     }
 }
+
+#[test]
+fn a_request_deadline_bounds_a_process_whatever_its_own_limit() {
+    let request = Instant::now() + Duration::from_secs(2);
+    assert_eq!(
+        process_deadline(900_000, Some(request)),
+        Ok((request, false))
+    );
+    let (deadline, own) = process_deadline(100, Some(request)).unwrap();
+    assert!(own && deadline < request);
+    assert!(process_deadline(30_000, None).unwrap().1);
+    for refused in [i64::MIN, -1, 0, 900_001, i64::MAX] {
+        assert_eq!(process_deadline(refused, None), Err("KS_VALUE_LIMIT"));
+    }
+}

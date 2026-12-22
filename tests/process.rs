@@ -349,8 +349,8 @@ if mode == "ok" {
         ("nul", "KS_ARGUMENT"),
         ("invalid", "KS_UTF8"),
         ("overflow", "KS_VALUE_LIMIT"),
-        ("slow", "KS_TIMEOUT"),
-        ("inherit", "KS_TIMEOUT"),
+        ("slow", "KS_PROCESS_TIMEOUT"),
+        ("inherit", "KS_PROCESS_TIMEOUT"),
     ] {
         run(mode, &grant, Some(code));
     }
