@@ -197,25 +197,72 @@ impl Compiler<'_, '_> {
         let k = self.key(&named);
         self.body.ops[at] = Op::Boundary(k);
     }
+    /// Compile `e` as untyped data, which a later check gives the type
+    /// `expected`. That check sees only numbers, so whose model an ID is of is
+    /// compared here, while each field still has its own type.
+    pub(super) fn with_ids(&mut self, e: &Expr, expected: &str) -> Result<String> {
+        let expected = expected.strip_prefix("hidden ").unwrap_or(expected);
+        let named = self.id_entry(e, expected)?;
+        let expected = named.as_deref().unwrap_or(expected);
+        let record = rule_id(expected).filter(|&id| self.cx.program.rules[id].base == "map");
+        let saved = self.at;
+        self.at = span(e);
+        let kind = match (&e.kind, record, item_rule(expected)) {
+            (E::Map(items, keys), Some(id), _) => {
+                self.untyped_map(items, keys, Some(id))?;
+                "map".into()
+            }
+            (E::List(items), _, Some(item)) if items.len() <= 10000 => {
+                for value in items {
+                    self.with_ids(value, &format!("#{item}"))?;
+                }
+                self.emit(Op::List(items.len()));
+                "list".into()
+            }
+            (E::Catch(input, kind, fallback), _, _) => self.recover(
+                input,
+                kind.as_deref(),
+                fallback,
+                Some(expected),
+                false,
+                false,
+            )?,
+            _ => self.expr(e)?,
+        };
+        self.at = saved;
+        for (wanted, given) in [
+            (rule_id(expected), rule_id(&kind)),
+            (item_rule(expected), item_rule(&kind)),
+        ] {
+            if let Some(wanted) = wanted {
+                self.same_model_id(wanted, given, span(e))?;
+            }
+        }
+        Ok(kind)
+    }
     // A boundary inside the guard checks the input against the declared type
     // and raises a catchable `Type` failure. The fallback is checked outside
     // the guard, so a fallback of the wrong type stays fatal. `statement`
-    // allows `=> return value` when the recovery is a whole binding.
+    // allows `=> return value` when the recovery is a whole binding. When the
+    // handler does not admit `Type`, `typed` is false and the caller checks the
+    // result against `expected`.
     pub(super) fn recover(
         &mut self,
         input: &Expr,
         kind: Option<&str>,
         fallback: &Expr,
-        boundary: Option<&str>,
+        expected: Option<&str>,
+        typed: bool,
         statement: bool,
     ) -> Result<String> {
+        let boundary = expected.filter(|_| typed);
         let guard = self.emit(Op::Guard(0));
         let mut normal = match boundary {
             Some(expected) => {
                 // A literal map or list is checked as one value, so each
                 // of its fields fails at this boundary rather than fatally.
                 let actual = if matches!(input.kind, E::Map(..) | E::List(_)) {
-                    self.expr(input)?
+                    self.with_ids(input, expected)?
                 } else {
                     self.expr_for(input, expected)?
                 };
@@ -241,7 +288,7 @@ impl Compiler<'_, '_> {
                 }
                 expected.to_owned()
             }
-            None => self.expr(input)?,
+            None => self.with_ids(input, expected.unwrap_or("any"))?,
         };
         self.emit(Op::Unguard);
         let end = self.emit(Op::Jump(0));
@@ -274,7 +321,7 @@ impl Compiler<'_, '_> {
                         self.cast(&t, expected, Some(fallback))?;
                         expected.to_owned()
                     }
-                    None => self.expr(fallback)?,
+                    None => self.with_ids(fallback, expected.unwrap_or("any"))?,
                 };
                 Some(t)
             }

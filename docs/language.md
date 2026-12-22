@@ -472,7 +472,7 @@ for pet in pets { echo say(pet) }
 
 ⚠️ A `match` arm naming a struct needs a union. On any other subject it is `KS_TYPE`; it used to compile and never run.
 
-Not built: narrowing with `if` and unions of models. Check: `cargo test --locked --all-features --test struct_unions`.
+Not built: narrowing with `if` and unions of models. A model's field can hold [the ID of one of several models](#the-id-of-one-of-several-models). Check: `cargo test --locked --all-features --test struct_unions`.
 
 ## JSON mappings
 
@@ -1665,7 +1665,7 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | --- | --- |
 | ID type | A field typed as the library's exported `Id` declares `User.Id`, with the library's rules. The first such field counts. An importer writes `models.User.Id` |
 | Mixing IDs | A `Post.Id` where a `User.Id` is expected is `KS_TYPE`, also for a `list<Post.Id>` and a written list. A plain `int` is checked against the rules, so `find(7)` and route text still work |
-| ⚠️ Not caught | IDs are plain scalars when run. A value whose static type is lost carries no model: `a ?? b`, a ternary, `if` as a value, `list->push(id)`, `list[0]`, `any`, and a whole record passed as another record with the same fields |
+| ⚠️ Not caught | IDs are plain scalars when run. A value whose static type is lost carries no model: `a ?? b`, a ternary, `if` as a value, `list->push(id)`, `list[0]`, `any`, a map kept in an untyped binding, a record literal inside a list literal, a literal given to a union of structs, and a whole record passed as another record with the same fields. A library parameter declared `map` is untyped too: `create(values)` and `update(id, changes)` of `kscript/orm` take another model's ID |
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
 | Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
 | Default table | When the library's `block` takes `table: string? = null`, a model without `table:` is named in snake case and plural: `BlogPost` is `blog_posts`, `HTTPLog` is `http_logs`. `kscript/orm` needs a release that does this. See the endings below |
@@ -1690,7 +1690,33 @@ Default table endings apply to the whole name. There are no irregular plurals, s
 | `s`, `x`, `z`, `ch`, `sh` | `es` | `Status` is `statuses`, `Box` is `boxes`, `Branch` is `branches` |
 | Anything else | `s` | `Book` is `books` |
 
-Not built: polymorphic targets (`Post.Id | Video.Id`; [unions](#unions-of-structs) join structs only) and nested loading. Check: `cargo test --locked --all-features --test model_relations --test default_tables`.
+#### The ID of one of several models
+
+```kscript fragment
+orm Comment { id: orm.Id, target: Post.Id | Video.Id, text: string }
+orm Post { id: orm.Id, comments: orm.HasMany<Comment> }
+
+fn title(target: Comment.target): string => match target {
+    Post.Id => "post {target.id}"
+    Video.Id => "video {target.id}"
+}
+let note: Comment = {id: 1, target: {type: "post", id: 3}, text: "Hi"}
+echo title(note.target)
+```
+
+| Rule | Detail |
+| --- | --- |
+| Value | `{type: "post", id: 3}`. `type` is the model's name in lower case with underscores, `BlogPost` as `blog_post` |
+| Type name | `Comment.target`, for a parameter or result. The form with the vertical bar is written only in a model's field |
+| Reading | `match` first. Arms are the IDs as the file writes them, `Post.Id` or `models.Post.Id`, and every one is named or the match ends with `any`. Inside an arm `target.id` is that model's ID |
+| Mixing IDs | In a literal, `{type: "post", id: video.id}` is `KS_TYPE`, and so is a `type` the field cannot hold. In a literal `type` is text or a constant, else `KS_CONST`. A `catch` after the literal changes none of this. For a `type` known only when run, check untyped data as `Comment.target`. A bare ID is refused, because it does not say its model. ⚠️ The [cases above](#model-ids-and-relations) that lose an ID's model lose it here too |
+| Parts | 2 to 32 IDs of models of one library. No `?`, default or `list`. Two models of one name, or of one `type` such as `HTTPLog` and `HttpLog`, are `KS_DUPLICATE` |
+| The other side | `orm.HasMany<Comment>` on `Post` matches the field and its `type`. It counts as a linking field, so a second one needs `by:`. A link model cannot use such a field |
+| Library | `FieldType` declares `targets?: list<string>` and `Relation` declares `target?: string`, else the field is `KS_RELATION`. `name` is the type of the IDs |
+
+⚠️ `kscript/orm` in the current catalogue does not declare them yet. Not built: loading the target itself through `with`, and nested loading. Match, then `find`.
+
+Check: `cargo test --locked --all-features --test model_relations --test default_tables --test polymorphic_ids`.
 
 ### Component actions
 
