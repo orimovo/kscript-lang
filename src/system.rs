@@ -16,6 +16,8 @@ const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
 // The longest run deadline an operator can set.
 const MAX_RUN_SECONDS: u64 = 900;
+// A program cannot be given longer than the longest run.
+const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: u64 = 4_000_000_000;
 const DENIED: &str = "KS_GRANT";
@@ -390,13 +392,26 @@ fn named(value: &str) -> Result<SocketAddrV4, String> {
     }
 }
 
+// When a program must end, and whether that is its own limit: a longer
+// `timeout` helps only then.
+fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, bool)> {
+    let ms = u64::try_from(limit)
+        .ok()
+        .filter(|ms| (1..=MAX_PROCESS_MS).contains(ms))
+        .ok_or(LIMIT)?;
+    let own = Instant::now() + Duration::from_millis(ms);
+    Ok(match outer {
+        Some(outer) if outer <= own => (outer, false),
+        _ => (own, true),
+    })
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
-        "hostService" | "hostServiceRead" | "hostRedisRead" | "hostProcess" | "hostRead"
-        | "hostReceive" | "hostReceiveBytes" | "hostByteLength" | "hostSend" | "hostFileInfo"
-        | "hostSocket" => 1,
+        "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
+        | "hostReceiveBytes" | "hostByteLength" | "hostSend" | "hostFileInfo" | "hostSocket" => 1,
         "hostSendFile" => 3,
-        "hostExchange" | "hostWrite" => 2,
+        "hostExchange" | "hostWrite" | "hostProcess" => 2,
         "hostEnv" => 1,
         "hostClock" => 0,
         _ => return Err(DENIED.into()),
@@ -439,9 +454,17 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             name == "hostServiceRead",
             deadline,
         ),
-        ("hostProcess", [args]) => {
-            crate::process::run(host.exec.as_deref().ok_or(DENIED)?, args, deadline)
+        ("hostProcess", [args, Val::Duration(limit)]) => {
+            let path = host.exec.as_deref().ok_or(DENIED)?;
+            // The program's own limit, inside any request or run deadline.
+            let outer = host.deadline.into_iter().chain(host.until).min();
+            let (deadline, own) = process_deadline(*limit, outer)?;
+            crate::process::run(path, args, deadline).map_err(|code| match code {
+                "KS_TIMEOUT" if own => "KS_PROCESS_TIMEOUT",
+                code => code,
+            })
         }
+        ("hostProcess", _) => Err("KS_TYPE"),
         ("hostClock", []) => std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()

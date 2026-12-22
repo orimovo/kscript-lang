@@ -385,7 +385,41 @@ echo UsaMember(zip: "94016").country
 | Adds only | Declaring a parent's field again is `KS_DUPLICATE`. Fields only: no methods, `with`, type parameters or deeper nesting (`KS_SYNTAX`) |
 | Literal field | `country: "US"` is a `string` that is always `"US"`. The constructor fills it in; data and map literals must have it. Another value is `KS_REFINEMENT`. Plain text in a `struct` only, without `?`, `hidden`, `private`, `with` or `=` (`KS_SYNTAX`) |
 
-Not built: `toJson(OtherStruct, extra)` ([plan](../plans/plan-language.md#11-variations-of-a-struct)). The editor does not yet offer a nested name after `WaitList.` or follow it in go-to-definition and rename.
+The editor offers `Api` after `WaitList.` in a type and as a constructor, and follows it in go-to-definition, references and rename, also through an import. As for any struct, a name inside `with [..]`, `list<..>`, `fn(..)` or after `json Name for` is not followed yet, and a rename that would miss one is refused.
+
+### Write a value as another struct
+
+`value->toJson(Struct, {field: value})` writes a value as a struct derived from it. Fields derived from the value's type are read from it. The second argument gives the others.
+
+```kscript
+struct User {
+    id: int
+    name: string
+    token?: hidden string
+}
+struct PublicUser {
+    id from User
+    displayName from User.name
+    age: int with { min: 18 }
+}
+
+let user = User(id: 1, name: "Ann", token: "t")
+echo user->toJson(PublicUser, {age: 30})
+```
+
+This prints `{"age":30,"displayName":"Ann","id":1}`.
+
+| Rule | Behaviour |
+| --- | --- |
+| Read from the value | A field written `from` the value's struct or one it composes. A field with the same name but no `from` is not |
+| Second argument | A map literal, left out when nothing is needed. It may also replace a derived field. An unknown field is `KS_FIELD`, anything but a literal `KS_ARGUMENT` |
+| Left over | Its default or [literal](#derived-fields-and-nested-structs), else it is absent when optional and `KS_FIELD` when required |
+| May be null | A source that may be null and a target that may not is `KS_NULLABLE`: give the field in the second argument |
+| Checks | Every rule of the target, field and [cross-field](#cross-field-rules). A failure stops the program, like the struct's own literal |
+| `hidden`, `private` | Never written. `private set` is written from the value, and only its own file may give another |
+| Refused, `KS_TYPE` | A list, a union, a map or an untyped value (use a typed `let` first), and a struct with its own `toJson` on either side. An own `toJson` that takes arguments is called instead |
+
+Check: `cargo test --locked --all-features --test derived_types --test lsp`.
 
 ## Unions of structs
 
@@ -438,7 +472,7 @@ for pet in pets { echo say(pet) }
 
 ⚠️ A `match` arm naming a struct needs a union. On any other subject it is `KS_TYPE`; it used to compile and never run.
 
-Not built: narrowing with `if`, unions of models, and `toJson(OtherStruct, extra)`. Check: `cargo test --locked --all-features --test struct_unions`.
+Not built: narrowing with `if` and unions of models. Check: `cargo test --locked --all-features --test struct_unions`.
 
 ## JSON mappings
 
@@ -939,7 +973,7 @@ Only three failures are catchable: a `throw` with text `type` and `message`, `KS
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
-| Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_CANCELLED` |
+| Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
