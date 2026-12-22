@@ -441,6 +441,49 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         format!("fn {}({params}){result}", f["name"].as_str().unwrap())
     }
 
+    /// `describe` lowers `view` blocks the way a normal load does.
+    #[test]
+    fn describe_lowers_view_declarations() {
+        let manifest = |name: &str, dependencies: Value| {
+            json!({"schemaVersion":1,"name":name,"kind":"library","version":"0.1.0",
+                "exports":{".":"src/index.kscript"},"dependencies":dependencies,"capabilities":[]})
+            .to_string()
+        };
+        let view = "export interface View { source: string, refs: list, values: map }\n\
+            export fn declare(source: string, refs: list, values: map): View => {source: source, refs: refs, values: values}\n";
+        let page = "import \"kscript/view\" as view\n\
+            view Hidden(title: string) {\n    ```html\n<p>{title}</p>\n    ```\n}\n\
+            export view Card(title: string) {\n    ```html\n<b>{title}</b>\n    ```\n}\n\
+            export fn show(title: string): view.View => Hidden(title)\n";
+        let catalogue = json!({"schemaVersion":1,"files":{
+            "kscript-view/kscript.json": manifest("kscript/view", json!({})),
+            "kscript-view/src/index.kscript": view,
+            "kscript-page/kscript.json": manifest("kscript/page", json!({"kscript/view":{}})),
+            "kscript-page/src/index.kscript": page,
+        }});
+        let dir = scratch("describe-view");
+        let path = dir.join("kscript-libraries-v1.json");
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let output = cli()
+            .args(["describe", "kscript/page", "--json"])
+            .env("KSCRIPT_CATALOG", &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let described = json_out(&output)["result"].clone();
+        let functions = described["functions"].as_array().unwrap();
+        let names: Vec<_> = functions
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Card", "show"]);
+        for function in functions {
+            assert_eq!(function["result"], "view.View");
+            assert_eq!(function["requires"], json!([]));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Every installed library has a page, and each exported function's
     /// signature there is the one `kscript describe kscript/NAME` reports.
     #[test]
