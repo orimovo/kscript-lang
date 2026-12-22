@@ -82,11 +82,11 @@ pub enum Op {
 pub struct Body {
     pub slots: usize,
     pub ops: Vec<Op>,
-    #[cfg(feature = "parallel-exec")]
+    #[cfg(any(feature = "host", feature = "parallel-exec"))]
     pub joins: Vec<Join>,
 }
 /// Where one `parallel` block's entries lie in its body.
-#[cfg(feature = "parallel-exec")]
+#[cfg(any(feature = "host", feature = "parallel-exec"))]
 #[derive(Clone, Debug)]
 pub struct Join {
     /// The first entry's key in the string table.
@@ -102,6 +102,18 @@ pub struct Program {
     pub strings: Vec<std::rc::Rc<str>>,
     pub slots: Vec<Vec<usize>>,
     pub rules: Vec<crate::refinement::Rule>,
+    #[cfg(feature = "host")]
+    pub ahead: Ahead,
+}
+/// How a helper thread runs an entry of this program, if a block has any.
+#[cfg(feature = "host")]
+#[derive(Clone, Default)]
+pub struct Ahead(pub Option<std::sync::Arc<crate::ahead::Run>>);
+#[cfg(feature = "host")]
+impl std::fmt::Debug for Ahead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ahead")
+    }
 }
 #[derive(Debug)]
 pub struct Fault {
@@ -211,6 +223,23 @@ impl Program {
                 .collect(),
         })?;
         Ok(())
+    }
+
+    /// Runs one entry of a block on a helper thread, for its reads. It stops
+    /// where the entry ends, and nothing it computed is kept.
+    #[cfg(feature = "host")]
+    pub(crate) fn run_entry(&self, body: usize, pc: usize, locals: Vec<Val>) {
+        let _ = self.execute_with(
+            &mut Frame { body, pc, base: 0 },
+            locals,
+            &mut String::new(),
+            &mut Vec::new(),
+            Vec::with_capacity(32),
+            #[cfg(feature = "parallel-exec")]
+            &mut Default::default(),
+            #[cfg(feature = "debug")]
+            None,
+        );
     }
 
     /// Only for a compiler-produced export entry. No execution state is reused.
@@ -331,6 +360,8 @@ impl Program {
                 }
                 ops = &self.bodies[f.body].ops;
                 f.pc = dest;
+                #[cfg(feature = "host")]
+                crate::ahead::caught(frames.len(), dest);
                 stack.truncate(height);
                 exception
             }};
@@ -488,6 +519,20 @@ impl Program {
                     } else {
                         v.field(&strings[k])?
                     }
+                }
+                #[cfg(feature = "host")]
+                Host(k) if strings[k].starts_with('#') => {
+                    let marker = &strings[k];
+                    let id = marker.split(':').nth(1).and_then(|id| id.parse().ok());
+                    let layout: Option<&Vec<usize>> = id.and_then(|id: usize| self.slots.get(id));
+                    crate::ahead::mark(
+                        marker,
+                        layout.ok_or("KS_INSTRUCTION")?,
+                        frames.len(),
+                        &locals[f.base..],
+                        &mut stack,
+                        || self.ahead.0.clone().filter(|_| !observed),
+                    )?
                 }
                 #[cfg(feature = "host")]
                 Host(k) => crate::system::call(&strings[k], &mut stack)?,

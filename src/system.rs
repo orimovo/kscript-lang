@@ -21,10 +21,108 @@ const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: u64 = 4_000_000_000;
 const DENIED: &str = "KS_GRANT";
+// A helper thread was told to stop. No program sees this.
+const STOPPED: &str = "KS_CANCELLED";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const MAX_ENV: usize = 16;
 const MAX_ENV_BYTES: usize = 16 * 1024;
-type Checked<T> = Result<T, &'static str>;
+pub(crate) type Checked<T> = Result<T, &'static str>;
+/// The reads outside this process that a `parallel` block may start early.
+/// Each is a listed read of the compiler, and the only host operations a
+/// helper thread can call besides measuring text.
+pub(crate) const AHEAD: [&str; 3] = ["hostRead", "hostServiceRead", "hostRedisRead"];
+
+/// What such a read returns, in a form that can cross threads.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Reply {
+    Text(String),
+    /// A provider's error code, empty for none, and its values.
+    Provider(String, Vec<String>),
+}
+
+impl Reply {
+    pub(crate) fn size(&self) -> usize {
+        match self {
+            Reply::Text(text) => text.len(),
+            Reply::Provider(code, values) => {
+                code.len() + values.iter().map(String::len).sum::<usize>()
+            }
+        }
+    }
+
+    pub(crate) fn value(self) -> Val {
+        match self {
+            Reply::Text(text) => Val::Str(text.into()),
+            Reply::Provider(code, values) => {
+                let values = values.into_iter().map(|v| Val::Str(v.into())).collect();
+                Val::Map(crate::gc::Shared::new(BTreeMap::from([
+                    ("ok".into(), Val::Bool(code.is_empty())),
+                    ("code".into(), Val::Str(code.into())),
+                    ("values".into(), Val::List(crate::gc::Shared::new(values))),
+                ])))
+            }
+        }
+    }
+}
+
+/// The caller's grants for `AHEAD`, and its deadlines. Nothing else is lent.
+#[derive(Clone)]
+pub(crate) struct Lent {
+    connect: Option<std::net::SocketAddr>,
+    provider: Option<PathBuf>,
+    read: Option<PathBuf>,
+    deadline: Option<Instant>,
+    until: Option<Instant>,
+    workers: usize,
+}
+
+/// `None` where the caller itself may not read: a worker before its first
+/// request.
+pub(crate) fn lend() -> Option<Lent> {
+    if parallel() && !deadline_active() {
+        return None;
+    }
+    HOST.with_borrow(|host| {
+        Some(Lent {
+            connect: host.connect,
+            provider: host.provider.clone(),
+            read: host.read.clone(),
+            deadline: host.deadline,
+            until: host.until,
+            workers: host.workers.unwrap_or(1),
+        })
+    })
+}
+
+/// Makes a helper thread's rights those of the block it helps. Its provider
+/// process, if it has one, stays for the next block.
+pub(crate) fn borrow(lent: Lent) {
+    HOST.with_borrow_mut(|host| {
+        let mut service = std::mem::take(&mut host.service);
+        service.help(lent.workers);
+        *host = Host {
+            connect: lent.connect,
+            provider: lent.provider,
+            read: lent.read,
+            deadline: lent.deadline,
+            until: lent.until,
+            steps: Some(crate::ahead::STEPS),
+            service,
+            ..Host::default()
+        };
+    });
+}
+
+/// Between blocks a helper has no grants.
+pub(crate) fn give_back() {
+    HOST.with_borrow_mut(|host| {
+        let service = std::mem::take(&mut host.service);
+        *host = Host {
+            service,
+            ..Host::default()
+        };
+    });
+}
 
 #[derive(Default)]
 struct Host {
@@ -106,7 +204,11 @@ pub fn check_deadline() -> Checked<()> {
             .chain(host.until)
             .min()
             .map_or(Ok(()), check)
-    })
+    })?;
+    if crate::ahead::stopped() {
+        return Err(STOPPED);
+    }
+    Ok(())
 }
 
 /// The earliest deadline of this thread, for the threads it joins.
@@ -138,7 +240,8 @@ pub(crate) fn deadline_active() -> bool {
 
 // Execution must keep polling, so work cannot be folded past the clock.
 pub(crate) fn timed() -> bool {
-    HOST.with_borrow(|host| host.deadline.is_some() || host.until.is_some())
+    crate::ahead::helping()
+        || HOST.with_borrow(|host| host.deadline.is_some() || host.until.is_some())
 }
 
 pub fn parallel() -> bool {
@@ -205,6 +308,8 @@ fn worker<T, E>(
 ) -> Result<T, E> {
     loop {
         let result = execute();
+        // A failure can leave a block before its end.
+        crate::ahead::finish();
         let failed = result.is_err();
         let handled = HOST.with_borrow_mut(|host| {
             if !host.serve || host.deadline.take().is_none() {
@@ -406,6 +511,28 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
     })
 }
 
+impl Host {
+    /// The operations in `AHEAD`, on the caller and on a helper alike.
+    fn read(&mut self, name: &str, args: &[Val], deadline: Instant) -> Checked<Reply> {
+        match (name, args) {
+            ("hostRead", [Val::Str(file)]) => {
+                let file = open_text(&self.read, file, deadline)?;
+                read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
+            }
+            ("hostRedisRead", [args]) => {
+                crate::connect::read(self.connect.ok_or(DENIED)?, args, deadline).map(Reply::Text)
+            }
+            ("hostServiceRead", [args]) => self.service.call(
+                self.provider.as_deref().ok_or(DENIED)?,
+                args,
+                true,
+                deadline,
+            ),
+            _ => Err("KS_TYPE"),
+        }
+    }
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
@@ -441,19 +568,37 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             host.until.map_or(limit, |until| until.min(limit))
         })
     });
+    if AHEAD.contains(&name) {
+        let ready = || {
+            HOST.with_borrow_mut(|host| match (name, &host.provider) {
+                ("hostServiceRead", Some(path)) => host.service.ready(path, deadline),
+                _ => true,
+            })
+        };
+        let run = || HOST.with_borrow_mut(|host| host.read(name, args.as_slice(), deadline));
+        return crate::ahead::read(name, args.as_slice(), deadline, ready, run)
+            .map(Reply::value)
+            .map_err(str::to_owned);
+    }
+    // A helper thread is lent reads only. The compiler admits nothing else in
+    // an entry, and this holds even if it did.
+    if crate::ahead::helping() && name != "hostByteLength" {
+        return Err(DENIED.into());
+    }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
+                .map(|text| Val::Str(text.into()))
         }
-        ("hostRedisRead", [args]) => {
-            crate::connect::read(host.connect.ok_or(DENIED)?, args, deadline)
-        }
-        ("hostService" | "hostServiceRead", [args]) => host.service.call(
-            host.provider.as_deref().ok_or(DENIED)?,
-            args,
-            name == "hostServiceRead",
-            deadline,
-        ),
+        ("hostService", [args]) => host
+            .service
+            .call(
+                host.provider.as_deref().ok_or(DENIED)?,
+                args,
+                false,
+                deadline,
+            )
+            .map(Reply::value),
         ("hostProcess", [args, Val::Duration(limit)]) => {
             let path = host.exec.as_deref().ok_or(DENIED)?;
             // The program's own limit, inside any request or run deadline.
@@ -484,10 +629,6 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                     .map(|v| Val::Str(v.into()))
                     .map_err(|_| "KS_UTF8"),
             }
-        }
-        ("hostRead", [Val::Str(file)]) => {
-            let file = open_text(&host.read, file, deadline)?;
-            read_text(file, None, deadline).map(|(text, _)| text)
         }
         ("hostWrite", [Val::Str(file), Val::Str(text)]) => {
             let path = resolve(&host.write, file, deadline)?;
@@ -940,6 +1081,10 @@ impl Host {
 fn check(deadline: Instant) -> Checked<()> {
     if Instant::now() >= deadline {
         return Err("KS_TIMEOUT");
+    }
+    // Every transfer and wait polls here, so a helper stops as early.
+    if crate::ahead::stopped() {
+        return Err(STOPPED);
     }
     Ok(())
 }
