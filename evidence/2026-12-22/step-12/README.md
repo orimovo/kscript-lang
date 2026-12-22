@@ -1,6 +1,6 @@
 # Step 12 results, 22 December
 
-[Harness and method](../../../benchmarks/evaluation/README.md). Compiler sources are those of `main` at `f2bdd0af40f3`. ⚠️ No model has been run, so step 12 stays partial. One shared macOS arm64 laptop, not a dedicated machine.
+[Harness and method](../../../benchmarks/evaluation/README.md). Compiler sources are those of `main` at `f2bdd0af40f3`. [Model trials](#model-trials) ran the same day, with limitations. One shared macOS arm64 laptop, not a dedicated machine.
 
 | File | Holds |
 | --- | --- |
@@ -15,7 +15,7 @@
 
 | What | Outcome |
 | --- | --- |
-| Model trials on the coding tasks | **Blocked.** Needs a paid account (none used) or a local model (none installed) |
+| Model trials of the `quickstart` condition | Not run |
 | CI on `f2bdd0a` | **failure**: one Redis parallel-reads test on Ubuntu. 150 local runs passed. [CI-REDIS-1](../../../SCRATCHPAD.md) |
 | Emulated Linux run, first series | Harness defect (Docker warning read as output). Fixed and rerun |
 | `--condition quickstart` with a production CLI | Harness defect: every KScript trial would have failed without a model being asked. Now stops at once |
@@ -95,3 +95,21 @@ The [nightly competition run](https://github.com/orimovo/kscript-lang/actions/ru
 | Held-out, outside the repository | 10 of 10 |
 
 Held-out set digest (SHA-256 over per-file digests): `f0371f4423b0bdc7e3dea43aa16a72947a66d87a02511eb6a5eb035e7d79f699`.
+
+## Model trials
+
+One attempt per task. [model-trials.json](model-trials.json) holds each result and the public solutions.
+
+| Hidden check passed | KScript | Go |
+| --- | --- | --- |
+| Public | 3 of 5 | 5 of 5 |
+| Held-out | 3 of 5 | 5 of 5 |
+
+Failed, all KScript: public issue-crud, public queue-retries, heldout issue-crud, heldout queue-retries. Two of these went over the repair limit (edited after the fourth check) and fail either way.
+
+Limitations:
+- A Claude Code subagent (`sonnet` alias) wrote the solutions, not the harness `--agent` command. Graded with the harness `hidden_check`.
+- Four agents took five tasks each, so attempts are not independent: what one task taught carried to the next.
+- Not blind: every agent started with this repository's AGENTS.md and a notes index loaded, which mention KScript features.
+- Each agent was told, not forced, to stay in its task folders. Each listed its own group folder once.
+- One attempt per task (the harness default is five). Too few to rank.

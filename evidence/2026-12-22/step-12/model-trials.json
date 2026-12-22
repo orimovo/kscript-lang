@@ -1,0 +1,177 @@
+{
+ "model": "Claude Code subagent, `sonnet` alias, 22 December",
+ "compiler": "main at 7f079c5 (debug build)",
+ "trialsPerTask": 1,
+ "trials": [
+  {
+   "group": "public",
+   "language": "kscript",
+   "task": "checkout-fake",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "export interface Provider {\n    fn charge(pence: int): string\n}\n\nexport fn checkout(provider: Provider, pence: int, quantity: int): string {\n    if quantity < 1 { return \"rejected\" }\n    let receipt = provider->charge(pence * quantity)\n    return \"paid ${receipt}\"\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "go",
+   "task": "checkout-fake",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "package main\n\ntype Provider interface{ charge(pence int) string }\n\nfunc checkout(provider Provider, pence, quantity int) string {\n\tif quantity < 1 {\n\t\treturn \"rejected\"\n\t}\n\treturn \"paid \" + provider.charge(pence*quantity)\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "kscript",
+   "task": "diagnostic-repair",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "struct Issue { id: int, title: string, closed: bool }\n\nexport fn summary(id: int, title: string): string {\n    let issue: Issue = {id: id, title: title, closed: false}\n    let state = if issue.closed { \"closed\" } else { \"open\" }\n    return \"#${issue.id} ${issue.title} (${state})\"\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "go",
+   "task": "diagnostic-repair",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "package main\n\nimport \"fmt\"\n\ntype Issue struct {\n\tID     int\n\tTitle  string\n\tClosed bool\n}\n\nfunc summary(id int, title string) string {\n\tissue := Issue{ID: id, Title: title, Closed: false}\n\tstate := \"open\"\n\tif issue.Closed {\n\t\tstate = \"closed\"\n\t}\n\treturn fmt.Sprintf(\"#%d %s (%s)\", issue.ID, issue.Title, state)\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "kscript",
+   "task": "field-rename",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "export struct Issue {\n    id: int\n    title: string\n    resolved: bool\n}\n\nexport fn open(issues: list<Issue>): int {\n    var count = 0\n    for issue in issues {\n        if not issue.resolved { count += 1 }\n    }\n    return count\n}\n\nexport fn label(issue: Issue): string {\n    if issue.resolved { return \"${issue.title} (resolved)\" }\n    return issue.title\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "go",
+   "task": "field-rename",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "package main\n\ntype Issue struct {\n\tID     int\n\tTitle  string\n\tResolved bool\n}\n\nfunc open(issues []Issue) int {\n\tcount := 0\n\tfor _, issue := range issues {\n\t\tif !issue.Resolved {\n\t\t\tcount++\n\t\t}\n\t}\n\treturn count\n}\n\nfunc label(issue Issue) string {\n\tif issue.Resolved {\n\t\treturn issue.Title + \" (resolved)\"\n\t}\n\treturn issue.Title\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "kscript",
+   "task": "issue-crud",
+   "finalCompiles": false,
+   "hiddenCheck": false,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "export fn run(commands: list<string>): list<string> {\n    var output: list<string> = []\n    var titles: list<string> = []\n    var states: list<string> = []\n    for command in commands {\n        if command == \"list\" {\n            var id = 1\n            for title in titles {\n                let state = states[id - 1]\n                if state != \"deleted\" {\n                    output = output->append(\"#${id} ${state} ${title}\")\n                }\n                id = id + 1\n            }\n        } else {\n            let parts = command->split(\":\")\n            let verb = parts[0]\n            let rest = command->slice(verb->length() + 1)\n            if verb == \"add\" {\n                titles = titles->append(rest)\n                states = states->append(\"open\")\n            } else {\n                let id = int(rest)\n                if id < 1 or id > states->length() or states[id - 1] == \"deleted\" {\n                    output = output->append(\"missing ${rest}\")\n                } else if verb == \"close\" {\n                    states[id - 1] = \"closed\"\n                } else {\n                    states[id - 1] = \"deleted\"\n                }\n            }\n        }\n    }\n    return output\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "go",
+   "task": "issue-crud",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "package main\n\nimport (\n\t\"strconv\"\n\t\"strings\"\n)\n\ntype issue struct {\n\ttitle  string\n\tclosed bool\n}\n\nfunc run(commands []string) []string {\n\tissues := map[int]*issue{}\n\tlast := 0\n\tout := []string{}\n\tfor _, command := range commands {\n\t\tname, arg, _ := strings.Cut(command, \":\")\n\t\tswitch name {\n\t\tcase \"add\":\n\t\t\tlast++\n\t\t\tissues[last] = &issue{title: arg}\n\t\tcase \"close\", \"delete\":\n\t\t\tid, err := strconv.Atoi(arg)\n\t\t\tfound := issues[id]\n\t\t\tif err != nil || found == nil {\n\t\t\t\tout = append(out, \"missing \"+arg)\n\t\t\t} else if name == \"close\" {\n\t\t\t\tfound.closed = true\n\t\t\t} else {\n\t\t\t\tdelete(issues, id)\n\t\t\t}\n\t\tcase \"list\":\n\t\t\tfor id := 1; id <= last; id++ {\n\t\t\t\tfound := issues[id]\n\t\t\t\tif found == nil {\n\t\t\t\t\tcontinue\n\t\t\t\t}\n\t\t\t\tstate := \"open\"\n\t\t\t\tif found.closed {\n\t\t\t\t\tstate = \"closed\"\n\t\t\t\t}\n\t\t\t\tout = append(out, \"#\"+strconv.Itoa(id)+\" \"+state+\" \"+found.title)\n\t\t\t}\n\t\t}\n\t}\n\treturn out\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "kscript",
+   "task": "queue-retries",
+   "finalCompiles": true,
+   "hiddenCheck": false,
+   "editedAfterLastAllowedCheck": true,
+   "solution": "export fn drain(jobs: list<string>, limit: int): list<string> {\n    var output: list<string> = []\n    var names: list<string> = []\n    var failures: list<int> = []\n    var attempts: list<int> = []\n    for job in jobs {\n        let parts = job->split(\":\")\n        names->push(parts[0])\n        failures->push(parts[1]->toInt())\n        attempts->push(0)\n    }\n    var head = 0\n    var total = 0\n    for job in jobs { total += 1 }\n    while head < total {\n        let name = names[head]\n        let left = failures[head]\n        let attempt = attempts[head] + 1\n        head += 1\n        if left == 0 {\n            output->push(\"ok ${name}\")\n        } else if attempt >= limit {\n            output->push(\"dead ${name}\")\n        } else {\n            output->push(\"retry ${name}\")\n            names->push(name)\n            failures->push(left - 1)\n            attempts->push(attempt)\n            total += 1\n        }\n    }\n    return output\n}\n"
+  },
+  {
+   "group": "public",
+   "language": "go",
+   "task": "queue-retries",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false,
+   "solution": "package main\n\nimport (\n\t\"strconv\"\n\t\"strings\"\n)\n\nfunc drain(jobs []string, limit int) []string {\n\ttype job struct {\n\t\tname     string\n\t\tfailures int\n\t\tattempts int\n\t}\n\tqueue := []job{}\n\tfor _, entry := range jobs {\n\t\tsplit := strings.LastIndex(entry, \":\")\n\t\tfailures, _ := strconv.Atoi(entry[split+1:])\n\t\tqueue = append(queue, job{name: entry[:split], failures: failures})\n\t}\n\tout := []string{}\n\tfor len(queue) > 0 {\n\t\tnext := queue[0]\n\t\tqueue = queue[1:]\n\t\tnext.attempts++\n\t\tif next.attempts > next.failures {\n\t\t\tout = append(out, \"ok \"+next.name)\n\t\t} else if next.attempts >= limit {\n\t\t\tout = append(out, \"dead \"+next.name)\n\t\t} else {\n\t\t\tout = append(out, \"retry \"+next.name)\n\t\t\tqueue = append(queue, next)\n\t\t}\n\t}\n\treturn out\n}\n"
+  },
+  {
+   "group": "heldout",
+   "language": "kscript",
+   "task": "checkout-fake",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false
+  },
+  {
+   "group": "heldout",
+   "language": "go",
+   "task": "checkout-fake",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false
+  },
+  {
+   "group": "heldout",
+   "language": "kscript",
+   "task": "diagnostic-repair",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false
+  },
+  {
+   "group": "heldout",
+   "language": "go",
+   "task": "diagnostic-repair",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false
+  },
+  {
+   "group": "heldout",
+   "language": "kscript",
+   "task": "field-rename",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false
+  },
+  {
+   "group": "heldout",
+   "language": "go",
+   "task": "field-rename",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false
+  },
+  {
+   "group": "heldout",
+   "language": "kscript",
+   "task": "issue-crud",
+   "finalCompiles": true,
+   "hiddenCheck": false,
+   "editedAfterLastAllowedCheck": true
+  },
+  {
+   "group": "heldout",
+   "language": "go",
+   "task": "issue-crud",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false
+  },
+  {
+   "group": "heldout",
+   "language": "kscript",
+   "task": "queue-retries",
+   "finalCompiles": true,
+   "hiddenCheck": false,
+   "editedAfterLastAllowedCheck": false
+  },
+  {
+   "group": "heldout",
+   "language": "go",
+   "task": "queue-retries",
+   "finalCompiles": true,
+   "hiddenCheck": true,
+   "editedAfterLastAllowedCheck": false
+  }
+ ]
+}
