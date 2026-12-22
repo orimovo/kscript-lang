@@ -677,8 +677,9 @@ export modifier cache<T> on fn(..): T {{
                 if sent == "stop" {
                     return all;
                 }
-                let _ = client.write_all(reply(&sent).as_bytes());
-                all.push(sent);
+                all.push(sent.clone());
+                // A slow reply does not hold up the others.
+                std::thread::spawn(move || client.write_all(reply(&sent).as_bytes()));
             }
         });
         let stop = move || {
@@ -866,5 +867,89 @@ export modifier cache<T> on fn(..): T {{
             server.kill().unwrap();
             server.wait().unwrap();
         }
+    }
+
+    // What a helper sends early stays within the budget of the run.
+    #[test]
+    fn an_exhausted_step_budget_bounds_the_reads_sent_early() {
+        let main = "fn get(k: string): string => lib.ask([\"GET\", k])\n\
+             fn many(): int {\n var n = 0\n for i in 0..5000 { n += get(\"{i}\").length }\n return n\n}\n\
+             let r = parallel { a: get(\"wait\"), b: many() }\n";
+        let project = Project::new("steps", &["connect"], LIBRARY_REDIS, main);
+        for program in programs(&project) {
+            let (addr, server) = redis_until_quiet(|sent| {
+                if sent.contains("wait") {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                }
+                echoed(sent)
+            });
+            let flags = ["--connect", &addr, "--steps", "1000", "--deadline", "20"];
+            let output = start(&project, &program, &flags);
+            assert_eq!(failure(&output), "KS_STEP_LIMIT", "{program}");
+            // Each turn of the loop takes several steps.
+            let sent = server().len();
+            assert!(sent < 150, "{program}: {sent}");
+        }
+    }
+
+    // A silent provider is ended before the program is, and one that a refused
+    // operation would need is never started.
+    #[cfg(unix)]
+    #[test]
+    fn no_provider_outlives_a_failed_block_or_starts_for_a_refused_one() {
+        use std::os::unix::fs::PermissionsExt;
+        const SILENT: &str = r#"#!/bin/sh
+echo $$ >> pids
+printf '\016\000\000\000\000\000\000\000\006\000\000\000within'
+n=0
+while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
+"#;
+        let main = "fn ask(): any => lib.ask([\"sql.query\", \"SELECT 1\", \"0\"])\n\
+             fn bad(): int {\n var n = 0\n for i in 0..40 { lib.redis([\"GET\", \"x\"]) }\n return [1][2]\n}\n\
+             let r = parallel { b: bad(), c: ask(), d: ask() }\n";
+        let library = format!(
+            "{LIBRARY}export fn redis(args: list<string>): string => hostRedisRead(args)\n"
+        );
+        let project = Project::new("silent", &["read", "service", "connect"], &library, main);
+        project.write("provider/run", SILENT);
+        let path = project.0.join("provider/run");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let service = path.to_str().unwrap();
+        for program in programs(&project) {
+            let (addr, server) = redis_until_quiet(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                "$-1\r\n+OK\r\n".into()
+            });
+            let flags = ["--connect", &addr, "--service", service];
+            let output = start(&project, &program, &flags);
+            assert_eq!(failure(&output), "KS_INDEX", "{program}");
+            server();
+            let pids = project.0.join("provider/pids");
+            for pid in fs::read_to_string(&pids).unwrap_or_default().lines() {
+                let state = Command::new("ps")
+                    .args(["-o", "stat=", "-p", pid])
+                    .output()
+                    .unwrap();
+                let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+                assert!(
+                    state.is_empty() || state.starts_with('Z'),
+                    "{program}: {state}"
+                );
+            }
+            let _ = fs::remove_file(pids);
+        }
+        project.sources(
+            &library,
+            "let r = parallel { a: lib.redis([\"GET\", \"x\"]), b: lib.ask([\"sql.execute\", \"DELETE\"]) }\n",
+        );
+        assert!(project.cli(&["lock", "main.kscript"]).status.success());
+        let (addr, server) = redis_until_quiet(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            "$-1\r\n+OK\r\n".into()
+        });
+        let output = start(&project, "", &["--connect", &addr, "--service", service]);
+        assert_eq!(failure(&output), "KS_READ_ONLY");
+        server();
+        assert!(!project.0.join("provider/pids").exists());
     }
 }

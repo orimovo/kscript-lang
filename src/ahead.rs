@@ -27,16 +27,18 @@ pub const HELPERS: usize = 3;
 const MAX_ENTRIES: usize = 16;
 /// Read text one block may hold before its caller asks for it.
 const MAX_HELD: usize = MAX_ENTRIES * MAX_BYTES;
-/// What a helper may compute in one entry, on top of the caller's own steps.
-pub const STEPS: usize = 100_000;
+/// What a helper may compute in one entry, beside the caller's own steps, and
+/// never more than the caller has left.
+const STEPS: usize = 100_000;
 /// Bounds on the values copied to the helpers of one block.
 const MAX_NODES: usize = 10_000;
 const MAX_COPIED: usize = 256 * 1024;
 /// As much as a plain run has, and more: an entry that nests calls as deep as
 /// it may must not end the process on a helper alone.
 const STACK: usize = 16 * 1024 * 1024;
-/// How long a block that failed waits for its helpers to stop.
-const GRACE: Duration = Duration::from_millis(500);
+/// How long a block that failed waits for its helpers to stop. Longer than a
+/// provider has to acknowledge that (500 ms), so a silent one is ended first.
+const GRACE: Duration = Duration::from_millis(750);
 /// Never seen by a program: only a helper meets it, and its result is dropped.
 const STOPPED: &str = "KS_CANCELLED";
 
@@ -130,6 +132,7 @@ pub fn mark(
     depth: usize,
     locals: &[Val],
     stack: &mut Vec<Val>,
+    steps: usize,
     run: impl FnOnce() -> Option<Arc<Run>>,
 ) -> Result<Val, String> {
     let mut parts = marker.splitn(4, ':').skip(1);
@@ -161,19 +164,26 @@ pub fn mark(
         return crate::runtime::map(stack, entry);
     }
     if begin && let Some(run) = run() {
-        start(id, layout, depth, locals, run);
+        start(id, layout, depth, locals, steps, run);
     }
     Ok(Val::Str(key.unwrap_or_default().into()))
 }
 
-fn start(marker: usize, layout: &[usize], depth: usize, locals: &[Val], run: Arc<Run>) {
+fn start(
+    marker: usize,
+    layout: &[usize],
+    depth: usize,
+    locals: &[Val],
+    steps: usize,
+    run: Arc<Run>,
+) {
     let &[body, slots, end, count, ref rest @ ..] = layout else {
         return;
     };
     if crate::gc::measuring() {
         return;
     }
-    let Some(lent) = crate::system::lend() else {
+    let Some(lent) = crate::system::lend(steps.min(STEPS)) else {
         return;
     };
     // Each entry: its first instruction, whether it reads, and the locals it uses.

@@ -246,7 +246,6 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             runtime_source(include_str!("ahead.rs"))
         } else {
             r#"use crate::system::{Checked,Reply};
-            pub const STEPS: usize = 0;
             pub fn helping() -> bool { false }
             pub fn stopped() -> bool { false }
             pub fn finish() {}
@@ -260,7 +259,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             r#"#[derive(Default)] pub struct Service;
                 impl Service {
                     pub fn help(&mut self,_:usize){}
-                    pub fn ready(&mut self,_:&std::path::Path,_:std::time::Instant)->bool{true}
+                    pub fn ready(&mut self,_:&std::path::Path,_:&[crate::values::Val],_:std::time::Instant)->bool{true}
                     pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:bool,_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
                 }"#
         };
@@ -948,7 +947,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         Index => "{let i=s.pop()?;s.pop()?.index(&i)?}".into(),
         #[cfg(feature = "host")]
         Host(k) if layout(p, op).is_some() => format!(
-            "ahead::mark({},&{:?},s.depth,&s.locals[base..],&mut s.stack,||Some(std::sync::Arc::new(resume)))?",
+            "ahead::mark({},&{:?},s.depth,&s.locals[base..],&mut s.stack,s.remaining,||Some(std::sync::Arc::new(resume)))?",
             string(k),
             layout(p, op).unwrap()
         ),

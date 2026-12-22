@@ -531,6 +531,7 @@ impl Program {
                         frames.len(),
                         &locals[f.base..],
                         &mut stack,
+                        remaining,
                         || self.ahead.0.clone().filter(|_| !observed),
                     )?
                 }

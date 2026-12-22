@@ -74,11 +74,12 @@ pub(crate) struct Lent {
     deadline: Option<Instant>,
     until: Option<Instant>,
     workers: usize,
+    steps: usize,
 }
 
 /// `None` where the caller itself may not read: a worker before its first
 /// request.
-pub(crate) fn lend() -> Option<Lent> {
+pub(crate) fn lend(steps: usize) -> Option<Lent> {
     if parallel() && !deadline_active() {
         return None;
     }
@@ -90,6 +91,7 @@ pub(crate) fn lend() -> Option<Lent> {
             deadline: host.deadline,
             until: host.until,
             workers: host.workers.unwrap_or(1),
+            steps,
         })
     })
 }
@@ -106,7 +108,7 @@ pub(crate) fn borrow(lent: Lent) {
             read: lent.read,
             deadline: lent.deadline,
             until: lent.until,
-            steps: Some(crate::ahead::STEPS),
+            steps: Some(lent.steps),
             service,
             ..Host::default()
         };
@@ -571,7 +573,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     if AHEAD.contains(&name) {
         let ready = || {
             HOST.with_borrow_mut(|host| match (name, &host.provider) {
-                ("hostServiceRead", Some(path)) => host.service.ready(path, deadline),
+                ("hostServiceRead", Some(path)) => {
+                    host.service.ready(path, args.as_slice(), deadline)
+                }
                 _ => true,
             })
         };
@@ -1262,6 +1266,8 @@ pub(crate) fn managed(
         pair.0.set_nonblocking(false).map_err(io_error)?;
         HOST.with_borrow_mut(|h| h.pending = Some(pair));
         let result = execute();
+        // As in `worker`: nothing of a failed block reaches the next request.
+        crate::ahead::finish();
         let handled = HOST.with_borrow_mut(|h| {
             h.stream = None;
             h.pending = None;

@@ -164,6 +164,11 @@ impl Channel {
         Ok(channel)
     }
 
+    fn ended(&mut self) -> bool {
+        let state = self.child.as_mut().map(Child::try_wait);
+        !matches!(state, Some(Ok(None)))
+    }
+
     fn exchange(&self, request: Vec<u8>, deadline: Instant) -> Checked<Reply> {
         if deadline <= Instant::now() {
             return Err(TIMEOUT);
@@ -336,13 +341,21 @@ impl Service {
 
     /// Whether a helper thread has a provider that answers. Asked before it
     /// claims a read, so one that cannot start is never the block's answer.
-    pub fn ready(&mut self, path: &Path, deadline: Instant) -> bool {
+    /// What is not a read starts nothing: `call` refuses it.
+    pub fn ready(&mut self, path: &Path, args: &[Val], deadline: Instant) -> bool {
+        if !matches!(args, [Val::List(fields)] if reads(fields)) {
+            return true;
+        }
         let Some((workers, open)) = &mut self.helper else {
             return true;
         };
         if open != path {
             self.channel = None;
             *open = path.to_owned();
+        }
+        // It may have ended since the last block.
+        if self.channel.as_mut().is_some_and(Channel::ended) {
+            self.channel = None;
         }
         if self.channel.is_none() {
             self.channel = Channel::start(path, Some(*workers)).ok();
@@ -629,6 +642,33 @@ done
                 "{mode}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_replaces_a_provider_that_ended_and_starts_none_for_a_write() {
+        // The name is also its folder, and this one is no mode of the script.
+        let provider = Stoppable::new("ended");
+        let path = provider.0.join("provider");
+        let args = |op: &str| [Val::List(Shared::new(vec![Val::Str(op.into())]))];
+        let deadline = Instant::now() + PATIENT;
+        let mut service = Service::default();
+        service.help(1);
+        assert!(service.ready(&path, &args("sql.execute"), deadline));
+        assert!(service.channel.is_none());
+        for starts in 1..=2 {
+            assert!(service.ready(&path, &args("sql.query"), deadline));
+            assert!(provider.read(&mut service, "fast", PATIENT).is_ok());
+            assert_eq!(provider.starts(), starts);
+            let child = service.channel.as_mut().and_then(|c| c.child.as_mut());
+            let child = child.unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        // Each worker's own provider comes first.
+        let mut full = Service::default();
+        full.help(MAX_ACTIVE);
+        assert!(!full.ready(&path, &args("sql.query"), deadline));
     }
 
     #[cfg(unix)]

@@ -53,6 +53,7 @@ fn block(
             0,
             &locals,
             &mut stack,
+            STEPS,
             || Some(run.clone()),
         );
         stack.push(key.unwrap());
@@ -61,7 +62,7 @@ fn block(
         all.push(reply);
     }
     let end = format!("#block:0:{count}");
-    let record = mark(&end, &layout, 0, &locals, &mut stack, || None).unwrap();
+    let record = mark(&end, &layout, 0, &locals, &mut stack, STEPS, || None).unwrap();
     assert!(matches!(record, Val::Map(map) if map.len() == count));
     all
 }
@@ -239,9 +240,15 @@ fn leaving_a_block_stops_its_helpers_and_frees_their_places() {
     for leave in leave {
         let mut stack = Vec::new();
         let start = Instant::now();
-        mark("#block:0:0:a", &layout, 1, &[Val::Null], &mut stack, || {
-            Some(run.clone())
-        })
+        mark(
+            "#block:0:0:a",
+            &layout,
+            1,
+            &[Val::Null],
+            &mut stack,
+            STEPS,
+            || Some(run.clone()),
+        )
         .unwrap();
         assert!(busy() > 0);
         // A handler inside the block, or in what it calls, does not end it.
@@ -263,9 +270,15 @@ fn leaving_a_block_stops_its_helpers_and_frees_their_places() {
     });
     let start = Instant::now();
     let mut stack = Vec::new();
-    mark("#block:0:0:a", &layout, 0, &[Val::Null], &mut stack, || {
-        Some(deaf.clone())
-    })
+    mark(
+        "#block:0:0:a",
+        &layout,
+        0,
+        &[Val::Null],
+        &mut stack,
+        STEPS,
+        || Some(deaf.clone()),
+    )
     .unwrap();
     while DEAF.load(SeqCst) < HELPERS {
         std::thread::sleep(Duration::from_millis(1));
@@ -325,9 +338,15 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     let layout = layout(2);
     let run: Arc<Run> = Arc::new(move |_, _, _| calls(1));
     let mut stack = Vec::new();
-    mark("#block:0:0:a", &layout, 0, &[Val::Null], &mut stack, || {
-        Some(run)
-    })
+    mark(
+        "#block:0:0:a",
+        &layout,
+        0,
+        &[Val::Null],
+        &mut stack,
+        STEPS,
+        || Some(run),
+    )
     .unwrap();
     for _ in 0..500 {
         if busy() == 0 {
@@ -348,4 +367,55 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     }
     assert!(!dir.join("b.txt").exists());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The loop of a site that `kscript run` manages, which is not `worker`.
+#[cfg(feature = "ide")]
+#[test]
+fn a_managed_site_leaves_no_block_behind_after_a_failed_request() {
+    let _alone = alone();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = port.local_addr().unwrap();
+    drop(port);
+    let flags = ["--serve", "--listen", &addr.to_string()].map(str::to_owned);
+    crate::system::configure(&flags).unwrap();
+    let client = std::thread::spawn(move || {
+        (0..500)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                std::net::TcpStream::connect(addr).ok()
+            })
+            .unwrap()
+    });
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let layout = layout(4);
+    let result = crate::system::managed(
+        || DONE.load(SeqCst),
+        || {
+            DONE.store(true, SeqCst);
+            let run: Arc<Run> = Arc::new(|_, _, _| {
+                let _ = ask("a", || text("old"));
+            });
+            let mut stack = Vec::new();
+            mark(
+                "#block:0:0:a",
+                &layout,
+                0,
+                &[Val::Null],
+                &mut stack,
+                STEPS,
+                || Some(run),
+            )
+            .unwrap();
+            Err(serde_json::json!({"code": "KS_INDEX"}))
+        },
+    );
+    // The entry never received, which ends the site.
+    assert!(result.is_err());
+    drop(client.join().unwrap());
+    crate::system::configure(&[]).unwrap();
+    assert!(ROLE.with_borrow(|role| matches!(role, Role::Idle)));
+    assert_eq!(busy(), 0);
+    let next = block(4, Val::Null, |_| ask("a", || text("new")));
+    assert!(next.iter().all(|reply| *reply == text("new")));
 }
