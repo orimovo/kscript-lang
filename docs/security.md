@@ -331,6 +331,20 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 A [derived field](language.md#derived-fields-and-nested-structs) resolves to the source's own type and rule, so it cannot be looser. A `private` source can be derived only in the file that wrote the mark. A `private set` source, which every file may read, can be derived anywhere and stays `private set`: only the deriving file sets it, on its own struct, and data never does. A mark is tied to the deriving struct, whose value is not accepted as the source. The compiler checks each derived field against the strictest mark along the whole chain of sources and refuses one whose mark is missing. A default written on a derived field must pass the source's rules, and a [literal field](language.md#derived-fields-and-nested-structs) is a `oneOf` of one value, so input is never filled in or corrected. A nested struct composes its parent and cannot declare a parent field again, so no variant makes one optional, looser or visible. One file marks a private field: if any other part of a composed struct, from another file, declares it, marked or not, that is `KS_PRIVATE`. Otherwise that file could set it, read it, give it a default or clear the default its methods rely on. Regression: [`tests/derived_types.rs`](../tests/derived_types.rs).
 
+## Unions of structs
+
+A [union](language.md#unions-of-structs) adds no way to read a field. It says which struct a value is, and that struct's own rules decide the rest.
+
+| Boundary | Behaviour |
+| --- | --- |
+| Unknown data | The literal field picks one struct, and only that one is checked, so its rules, unknown-field handling and `private` refusals apply. No member is tried in turn. Nothing matching fails, naming the field and never its value |
+| No literal field | Refused by the compiler where data would become the union, and at run time for a callback, a generic result or an untyped function |
+| Typed value | Marked with its struct when it enters. The mark is not in JSON, printed text or equality. A write to the map, or a check as any plain struct, clears it, also for a struct with `private` fields |
+| Proof of `private` fields | Kept apart from that mark. A union neither gives a value the proof that its declaring file made it nor takes it away from that struct, so a value goes to a plain struct and back as it does without a union. Entering the union as another struct drops the proof |
+| `private`, `hidden` | A field `private` in one member is not readable through the union, in any file. `m["name"]` is refused. After a `match`, the struct's own rules apply |
+| Exposed models | Every member is checked, so a union holding an unexposed model or an untyped field is `KS_EXPOSE`. Nothing is dropped from a union: it is refused |
+| A member's own `toJson` | `toJson` on the union is refused, as it would write what that method leaves out. As for a plain struct, `toJson` on a list or struct holding the value, and `withHidden`, still use the built-in one: mark such fields `private` or `hidden` |
+
 ## Function guards
 
 [`->can(policy)`](language.md#guards-on-functions) is compiled into the function, so no caller can skip it. It is only as good as its inputs: the person a policy checks must come from a provider or other trusted source, never a path segment, query or body. A route handler with a guard reads no query value, and no request body for a policy parameter. A route without any guard is still public.
@@ -361,6 +375,7 @@ A `[guards, handler]` list lowers to `->use`, so it cannot skip a group guard or
 | Packages | Each use of an add-on has its own slot, named by a digest of all sources. No program can name another's, and a package gets no grant from one |
 | Secrets | A hidden value, a private field or a function gets no key and is never kept, and a declared sealed result is refused. A sealed value returned as `any` is plain text when run, so it is kept and comes back as `any`, never sealed. Kept values stay in memory for up to a day after the request |
 | Reads | A value is decoded and checked as the declared result again. Whatever fails is a miss |
+| [Unions](#unions-of-structs) | The key and the kept value say which struct a union holds, so two structs with equal fields never share an answer |
 | Limits | A full slot drops its own values. A full process keeps nothing new, so one function cannot push out another's, but one can fill the 64 MiB and leave the rest without. Hashing 3 MB of arguments took about 8 ms |
 
 An add-on without a body is refused where it is used, never dropped in silence. The pass that links a library's `index()` keeps a guard or add-on written on it. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs), [`tests/add_on_slots.rs`](../tests/add_on_slots.rs) and [`tests/package_authority.rs`](../tests/package_authority.rs).
