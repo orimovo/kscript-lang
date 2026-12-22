@@ -208,6 +208,9 @@ pub(super) struct Handler {
     data: bool,
 }
 
+/// What a refusal says. Also how a compiled guard is told from other code.
+pub(super) const REFUSED: &str = "Refused by a policy";
+
 impl Compiler<'_, '_> {
     fn scoped_export(&self, owner: usize, name: &str, at: Span) -> Result<usize> {
         let id = *self.cx.names[owner]
@@ -1813,6 +1816,7 @@ impl Compiler<'_, '_> {
         check: &Expr,
         rest: &[Arg],
     ) -> Result<()> {
+        self.cx.guard_hooks.insert(hook);
         let test = self.fixed_hook(c, "matches", 1)?;
         // F22: a library without `context` hands a guard only its own
         // parameters, which the compiler supplies by kind.
@@ -1917,6 +1921,8 @@ impl Compiler<'_, '_> {
     /// `->can(policy)`: call the declared policy with the guarded function's
     /// parameters of the same names, and raise `Forbidden` unless it answers
     /// `true`. Nothing the caller passes can choose the policy.
+    /// Every `->can` on a function compiles to this. One on a route goes
+    /// through `lazy_guard`.
     pub(super) fn policy_guard(&mut self, policy: &Expr, params: &[String]) -> Result<()> {
         let at = span(policy);
         self.at = at;
@@ -1983,7 +1989,7 @@ impl Compiler<'_, '_> {
         self.expr(&node(E::Map(
             vec![
                 ("type".into(), text("Forbidden")),
-                ("message".into(), text("Refused by a policy")),
+                ("message".into(), text(REFUSED)),
             ],
             vec![],
         )))?;

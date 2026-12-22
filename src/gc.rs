@@ -35,7 +35,7 @@ struct Object<T> {
     size: Cell<usize>,
     // Runtime provenance: `TAGGED` on a map a tagged enum's construction or
     // explicit decode produced, or the type of a struct with private fields.
-    // Any write clears it, and it is never encoded.
+    // Any write clears it. An add-on's `slot` keeps `TAGGED` and `MEMBER`.
     mark: Cell<u32>,
 }
 

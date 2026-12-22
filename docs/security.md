@@ -360,10 +360,25 @@ A `[guards, handler]` list lowers to `->use`, so it cannot skip a group guard or
 | Refusals | Every `->can` of the function runs before its first add-on. A `Forbidden` raised inside the wrapped function cannot be caught, replaced or dropped by an add-on. A function the add-on calls itself is ordinary code |
 | Grants | The add-on's body is checked against its own package's grants and the wrapped body against its own. Neither borrows. A package using an add-on needs every grant of the add-on's package (`KS_GRANT`), as for a call |
 | Function values | A wrapped function passed to a package answers for the add-on and for the body behind it |
-| Trust | An add-on can skip the function, run it twice or keep its result. Install one as you would any library. It does not see the arguments |
+| Trust | An add-on can skip the function, run it twice or keep its result. Install one as you would any library. It sees a digest of the arguments, not the arguments. Someone who can guess a short argument can confirm it from the digest, so do not log or send `call.key` |
 | Drift | A library that adds a host operation to an add-on is lock drift, as for any function |
 
-An add-on without a body is refused where it is used, never dropped in silence. The pass that links a library's `index()` keeps a guard or add-on written on it. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs) and [`tests/package_authority.rs`](../tests/package_authority.rs).
+### Kept results
+
+`slot` is the only program state that outlives a request.
+
+| Boundary | Rule |
+| --- | --- |
+| Users | Every `->can` of the function runs before the slot is read, on every call. A function that runs another `->can` or `->use` further in, on a function or a route, cannot be kept, as a kept value would skip that decision. Write the guard on the kept function |
+| Requests | The key covers the arguments only. A kept function, and the add-on, cannot read or answer the current request, directly or through a call |
+| ⚠️ State elsewhere | A function can still depend on a file, the clock or a connection. A tenant set on a database connection is not in the key: pass it as an argument, or two tenants share an answer. A permission checked with an ordinary `if` inside the function is not asked again until the value ends |
+| Packages | Each use of an add-on has its own slot, named by a digest of all sources. No program can name another's, and a package gets no grant from one |
+| Secrets | A hidden value, a private field or a function gets no key and is never kept, and a declared sealed result is refused. A sealed value returned as `any` is plain text when run, so it is kept and comes back as `any`, never sealed. Kept values stay in memory for up to a day after the request |
+| Reads | A value is decoded and checked as the declared result again. Whatever fails is a miss |
+| [Unions](#unions-of-structs) | The key and the kept value say which struct a union holds, so two structs with equal fields never share an answer |
+| Limits | A full slot drops its own values. A full process keeps nothing new, so one function cannot push out another's, but one can fill the 64 MiB and leave the rest without. Hashing 3 MB of arguments took about 8 ms |
+
+An add-on without a body is refused where it is used, never dropped in silence. The pass that links a library's `index()` keeps a guard or add-on written on it. Regression: [`tests/add_ons.rs`](../tests/add_ons.rs), [`tests/add_on_slots.rs`](../tests/add_on_slots.rs) and [`tests/package_authority.rs`](../tests/package_authority.rs).
 
 ## Exposed models
 

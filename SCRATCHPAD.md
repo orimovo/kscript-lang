@@ -207,6 +207,7 @@ Next: index `bootstrap` route files in `src/lsp/workspace.rs` and add an LSP reg
 | Long struct chains overflowed the stack, and many casts compiled slowly | Fixed, one cached walk: `a_union_costs_no_depth_and_long_type_chains_compile`. No timing test |
 | A value kept its old member mark after a check as another struct | Fixed in two steps, the second for structs with `private` or `private set` fields (re-check at `ad2ced2`): `a_value_checked_as_another_struct_is_no_longer_the_member`, `a_union_neither_loses_nor_forges_a_private_field` |
 | A union used two depth levels, then one at the root | Fixed, tested at 48 and 49 levels beside a plain struct, same test as the chain |
+| Merge with step 18d: a union in `call.key` or `slot` was refused at run time (`KS_HIDDEN`), also a struct just matched out of one | Fixed, the encoding names the member: `a_kept_result_tells_equal_looking_structs_apart` |
 | `holds_union` walks once per distinct cast target, so many distinct casts are quadratic: 3,000 took 1.33 s (reviewer's figure) | Open, low. Only in programs with a union |
 | Callbacks, generic results and untyped functions are checked at run time, not by the compiler | Documented, fails closed |
 | `Box<Pet>` from `Box(item: Dog(..))` is `KS_TYPE` | Open, fails closed |
@@ -231,6 +232,21 @@ Not reviewed: language server, formatter, released libraries, Windows and Linux.
 | A projected value adds the 48 level nesting limit | Open, fails closed |
 
 Not reviewed: hidden record types, private fields across files, tagged enums in standalone builds.
+
+### STEP18-CD · Add-on arguments, `call.key` and `slot`, security review · Closed, limits documented
+
+22 December · Compiler maintainers. An independent reviewer executed probes on the VM and native builds against `src/compiler/add_ons.rs` and `src/slots.rs`. No crossing of packages, users or tenants, no gained grant and no recoverable hidden value was found.
+
+| Finding | State |
+| --- | --- |
+| A `->can` on a route inside a kept function was skipped by a kept value | Fixed, refused, `->use` too: `a_kept_function_cannot_hold_a_guarded_route` |
+| `->say(shared)` meant `true` beside `let shared = false` | Fixed, refused: `a_flag_that_shares_a_name_with_anything_is_refused` |
+| Results typed as a list of a declared type were stored and never found | Fixed: `a_kept_list_of_a_declared_type_is_answered_from_the_slot` |
+| A sealed value returned as `any` is kept, and comes back as `any` | Documented in [security](docs/security.md#kept-results) |
+| Hashing 3 MB of arguments takes about 8 ms, outside the step budget | Documented. The request deadline still holds |
+| A short argument can be guessed from `call.key` | Documented |
+
+Not covered: dev reload, exported calls and the test runner as executed checks, concurrent load on one slot, Linux and Windows.
 
 ### STEP19-3 · `by:` and many to many, security review · Open
 

@@ -231,6 +231,58 @@ echo area(next)"#,
 }
 
 #[test]
+fn a_kept_result_tells_equal_looking_structs_apart() {
+    const LIB: &str = "export modifier cache<T> on fn(..): T {\n    let kept = slot.get(call.key)\n    if kept != null { return kept }\n    let value = next()\n    slot.put(call.key, value, 1h)\n    return value\n}\n";
+    let project = Project::new(
+        r#"import './lib.kscript' { cache }
+struct Admin { name: string }
+struct Guest { name: string }
+struct Staff { name: string, level: private set int = 0 }
+type Who = Admin | Guest
+type Any = Staff | Guest
+fn role(x: Who): string->cache() {
+    echo "run"
+    return match x { Admin => "admin", Guest => "guest" }
+}
+fn all(admin: bool): list<Who>->cache() {
+    echo "run"
+    if admin { return [Admin(name: "a"), Guest(name: "a")] }
+    return [Guest(name: "a")]
+}
+fn first(n: int): Who->cache() {
+    echo "run"
+    return Guest(name: "a")
+}
+fn name(g: Guest): string->cache() => g.name
+fn staff(x: Any): string->cache() => match x { Staff => "staff", Guest => "guest" }
+echo role(Admin(name: "a"))
+echo role(Guest(name: "a"))
+echo role(Guest(name: "a"))
+echo role(first(1))
+echo role(first(1))
+for x in all(true) { echo role(x) }
+for x in all(true) { echo role(x) }
+let w: Who = Guest(name: "b")
+echo match w { Guest => name(w), any => "none" }
+echo staff(Guest(name: "a"))"#,
+    );
+    project.put("lib.kscript", LIB);
+    project.parity(
+        "run\nadmin\nrun\nguest\nguest\nrun\nguest\nguest\nrun\nadmin\nguest\nadmin\nguest\nb\nguest",
+    );
+    // A private field still has no key, in a union or not.
+    let source = fs::read_to_string(project.0.join("main.kscript")).unwrap();
+    project.put(
+        "main.kscript",
+        &source.replace(
+            "echo staff(Guest(name: \"a\"))",
+            "echo staff(Staff(name: \"a\"))",
+        ),
+    );
+    project.parity_fails("KS_HIDDEN");
+}
+
+#[test]
 fn a_member_may_have_a_function_field() {
     Project::new(
         "struct A { f: fn(int): int }\nstruct B { n: int }\ntype AB = A | B\nfn two(n: int): int => n * 2\nfn go(x: AB): int => match x { A => 1, B => x.n }\necho go(A(f: two)) + go(B(n: 4))",

@@ -61,6 +61,8 @@ mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
 mod service;
+mod sha256;
+mod slots;
 #[cfg(feature = "host")]
 mod sockets;
 #[cfg(feature = "host")]
@@ -1243,6 +1245,7 @@ fn managed_site(
             match update() {
                 Ok(Some((candidate, source, lock))) => {
                     replacement = Some(candidate);
+                    slots::clear();
                     current = source;
                     graph = lock;
                     eprintln!("Reloaded application");

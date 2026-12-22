@@ -395,6 +395,12 @@ struct Context<'a> {
     next: HashMap<usize, add_ons::Next>,
     /// Arguments copied for add-ons so far.
     forwarded: usize,
+    /// Each use of an add-on that reads `call.key` or `slot`.
+    keyed: Vec<add_ons::Keyed>,
+    /// Library hooks that receive a guard's decision, as `->can` on a route.
+    guard_hooks: HashSet<usize>,
+    /// A digest of every source, made once one is needed.
+    identity: Option<String>,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -689,6 +695,40 @@ pub(crate) fn declaration<'a>(
 }
 
 impl<'a> Context<'a> {
+    /// The rule that checks a list item by item, made once.
+    fn list_rule(&mut self, item: usize) -> usize {
+        let element = format!("#{item}");
+        let rules = &mut self.program.rules;
+        match rules
+            .iter()
+            .position(|r| r.base == "list" && r.fields.get("#item") == Some(&element))
+        {
+            Some(id) => id,
+            None => {
+                rules.push(Rule {
+                    base: "list",
+                    min: None,
+                    max: None,
+                    one_of: false,
+                    fold: 0,
+                    pattern: None,
+                    numbers: vec![],
+                    text: vec![],
+                    variants: vec![],
+                    checks: vec![],
+                    fields: BTreeMap::from([("#item".into(), element)]),
+                    optional: Default::default(),
+                    name: match self.declarations[item].name.as_str() {
+                        "" => format!("{}[]", rules[item].name),
+                        name => format!("{name}[]"),
+                    },
+                    hidden: false,
+                });
+                rules.len() - 1
+            }
+        }
+    }
+
     fn new(modules: &'a [Module], first: usize) -> Result<Self> {
         let mut cx = Self {
             modules,
@@ -725,6 +765,9 @@ impl<'a> Context<'a> {
             wrapped: HashMap::new(),
             next: HashMap::new(),
             forwarded: 0,
+            keyed: vec![],
+            guard_hooks: HashSet::new(),
+            identity: None,
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -1440,7 +1483,8 @@ impl<'a> Context<'a> {
                     self.checked_type(module, ty, at)?;
                 }
             }
-            add_ons::check_body(stmts, add_on, at)?;
+            self.check_inputs(module, add_on)?;
+            add_ons::check_body(&self.modules[module], add_on, at)?;
         }
         Ok(())
     }
@@ -2268,6 +2312,7 @@ fn compile_with_root(
         c.cx.program.bodies.push(c.body);
     }
     cx.check_parallel()?;
+    cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources)?;
     // Instances may be interned while function bodies compile.
@@ -2792,36 +2837,7 @@ impl Compiler<'_, '_> {
             if value.is_some() {
                 self.cx.check_decode(actual, expected, where_)?;
             }
-            let element = format!("#{item}");
-            let rules = &mut self.cx.program.rules;
-            let id = match rules
-                .iter()
-                .position(|r| r.base == "list" && r.fields.get("#item") == Some(&element))
-            {
-                Some(id) => id,
-                None => {
-                    rules.push(Rule {
-                        base: "list",
-                        min: None,
-                        max: None,
-                        one_of: false,
-                        fold: 0,
-                        pattern: None,
-                        numbers: vec![],
-                        text: vec![],
-                        variants: vec![],
-                        checks: vec![],
-                        fields: BTreeMap::from([("#item".into(), element)]),
-                        optional: Default::default(),
-                        name: match self.cx.declarations[item].name.as_str() {
-                            "" => format!("{}[]", rules[item].name),
-                            name => format!("{name}[]"),
-                        },
-                        hidden: false,
-                    });
-                    rules.len() - 1
-                }
-            };
+            let id = self.cx.list_rule(item);
             let pc = self.emit(Op::Refine(id, expected.ends_with('?'), false));
             self.spans[pc] = where_;
             return Ok(());
@@ -3177,7 +3193,7 @@ impl Compiler<'_, '_> {
                 S::Lambda(name, f) => self.lambda(name, f, stmt.end - stmt.start)?,
                 S::Guard(policy, params) => self.policy_guard(policy, params)?,
                 // The rest of the body is compiled apart, for `next()`.
-                S::Apply(_) => return self.run_add_ons(),
+                S::Apply(..) => return self.run_add_ons(),
                 // A scalar top-level constant is shared with declared functions.
                 S::Bind { mode, name, .. }
                     if mode == "const"
@@ -4492,6 +4508,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Index);
                 "any"
             }
+            E::Property(..) if self.call_key(e)? => "string",
             E::Property(v, name, optional, at) => {
                 let key = self.key(name);
                 if !*optional && let Some((id, record)) = self.tagged_variant(v, name, span(e))? {
@@ -4849,7 +4866,7 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn call(&mut self, target: &Expr, args: &[Arg]) -> Result<String> {
-        if let Some(kind) = self.next_call(target)? {
+        if let Some(kind) = self.next_call(target, args)? {
             return Ok(kind);
         }
         if let E::Property(v, member, false, _) = &target.kind

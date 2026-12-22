@@ -219,6 +219,8 @@ impl Program {
         if args.len() != self.bodies[0].slots {
             return Err("KS_ARGUMENT".into());
         }
+        // Nor does an earlier caller's kept value.
+        crate::slots::clear();
         let mut output = String::new();
         let value = self.execute(
             &mut Frame::default(),

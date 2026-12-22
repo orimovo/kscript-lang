@@ -66,8 +66,9 @@ pub enum S {
     Guard(Expr, Vec<String>),
     /// `export modifier name<T> on fn(..): R`, a module declaration.
     AddOn(Box<AddOn>),
-    /// `->name()` on a function: the add-on's name, spanning `->` to `)`.
-    Apply(Expr),
+    /// `->name(..)` on a function: the add-on's name and its arguments,
+    /// spanning `->` to `)`.
+    Apply(Expr, Vec<Arg>),
     Type(Refinement),
     // A module declaration, never an executable binding or initializer.
     Constant {
@@ -110,6 +111,8 @@ pub struct AddOn {
     pub name: String,
     pub export: bool,
     pub vars: Vec<String>,
+    /// What `->name(..)` takes: constants of built-in scalar types.
+    pub inputs: Vec<Param>,
     /// `None` for `on fn(..)`, which fits any parameters.
     pub params: Option<Vec<String>>,
     pub result: Option<String>,
@@ -647,7 +650,7 @@ pub(crate) fn guard_names(f: &Function) -> Vec<String> {
 pub(crate) fn prefix_count(f: &Function) -> usize {
     f.body
         .iter()
-        .take_while(|s| matches!(s.kind, S::Guard(..) | S::Apply(_)))
+        .take_while(|s| matches!(s.kind, S::Guard(..) | S::Apply(..)))
         .count()
 }
 
@@ -2677,7 +2680,7 @@ impl<'a> Parser<'a> {
             // keeps the declared form's typed parameters.
             "fn" if !top && self.tokens.get(self.at + 1).is_some_and(|t| t.word()) => {
                 let f = self.function()?;
-                if let Some(s) = f.body.iter().find(|s| matches!(s.kind, S::Apply(_))) {
+                if let Some(s) = f.body.iter().find(|s| matches!(s.kind, S::Apply(..))) {
                     return Err(diagnostic_at(
                         "KS_ADDON_TARGET",
                         "Add-ons go on declared functions",
@@ -3984,14 +3987,14 @@ impl<'a> Parser<'a> {
         }
         Ok(body)
     }
-    // `name<` or `name on` after `modifier`, at token offset `at`.
+    // `name<`, `name(` or `name on` after `modifier`, at token offset `at`.
     fn add_on_declared(&self, at: usize) -> bool {
         self.tokens
             .get(self.at + at)
             .is_some_and(|name| name.word() && !name.newline)
-            && matches!(self.ahead(at + 1), "<" | "on")
+            && matches!(self.ahead(at + 1), "<" | "(" | "on")
     }
-    /// `modifier name<T> on fn(A, T): R`, with an optional body.
+    /// `modifier name<T>(a: int = 1) on fn(A, T): R`, with an optional body.
     fn add_on(&mut self, export: bool) -> Result<AddOn> {
         self.bump();
         let token = self.peek();
@@ -4015,6 +4018,33 @@ impl<'a> Parser<'a> {
             }
             self.tokens[self.at].left = true;
             self.need(">")?;
+        }
+        let mut inputs = vec![];
+        if self.text() == "(" {
+            self.tokens[self.at].left = true;
+            self.bump();
+            while self.text() != ")" {
+                let token = self.peek();
+                let name = self.name()?;
+                self.need(":")?;
+                inputs.push(Param {
+                    name,
+                    ty: self.ty()?,
+                    optional: false,
+                    default: if self.take("=") {
+                        Some(self.expr(0)?)
+                    } else {
+                        None
+                    },
+                    group: None,
+                    start: token.start,
+                    end: token.end,
+                });
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.need(")")?;
         }
         self.need("on")?;
         self.need("fn")?;
@@ -4045,6 +4075,7 @@ impl<'a> Parser<'a> {
             name,
             export,
             vars,
+            inputs,
             params,
             result,
             body,
@@ -4068,17 +4099,12 @@ impl<'a> Parser<'a> {
             kind: E::Name(name),
             start: at,
         };
-        self.tokens[self.at].left = true;
         self.tokens[self.at].right = true;
-        self.need("(")?;
-        if self.text() != ")" {
-            return Err(self.peek().error("An add-on takes no arguments yet"));
-        }
-        let end = self.bump().end;
+        let args = self.args(false)?;
         Ok(Stmt {
-            kind: S::Apply(value),
+            kind: S::Apply(value, args),
             start,
-            end,
+            end: self.end(),
         })
     }
     fn guard_ahead(&self) -> bool {

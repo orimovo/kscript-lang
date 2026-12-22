@@ -481,6 +481,9 @@ fn site_at<'a>(
             }
             S::AddOn(a) if a.body.as_deref().is_some_and(contains) => {
                 bindings.clear();
+                for p in &a.inputs {
+                    bindings.insert(&p.name, Binding::Typed(&p.ty, false));
+                }
                 a.body.as_ref()?
             }
             S::Fn(f)
