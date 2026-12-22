@@ -555,6 +555,149 @@ echo p->toJson(PublicApi)"#,
     .parity("{\"user_id\":3}");
 }
 
+const VIEWS: &str = "import './models.kscript' as m\n\
+    struct Public {\n  id from m.User\n  displayName from m.User.name\n  token? from m.User\n  age: int with { min: 18 }\n}\n\
+    let u: m.User = {id: 1, name: \"Ann\", token: \"sk-zq9-never-shown\"}\n";
+
+#[test]
+fn a_value_is_written_as_a_struct_derived_from_it() {
+    Project::new(&format!(
+        "{VIEWS}let n = 40\necho u->toJson(Public, {{age: 30}})\necho u->toJson(Public, {{age: n + 1}})\n\
+         struct Card {{ id from m.User\n  kind: \"user\"\n  level: int = 1 }}\n\
+         echo u->toJson(Card)\n\
+         fn twice(x: m.User): string => x->toJson(Public, {{age: x->toJson(Card).length + 1}})\necho twice(u)"
+    ))
+    .parity(
+        "{\"age\":30,\"displayName\":\"Ann\",\"id\":1}\n{\"age\":41,\"displayName\":\"Ann\",\"id\":1}\n\
+         {\"id\":1,\"kind\":\"user\",\"level\":1}\n{\"age\":33,\"displayName\":\"Ann\",\"id\":1}",
+    );
+}
+
+#[test]
+fn a_derived_field_can_be_written_in_the_second_argument() {
+    // `nick` may be null, so a view that requires it needs a value for it.
+    let view = "import './models.kscript' as m\nstruct P { nick from m.User }\n\
+        let u: m.User = {id: 1, name: \"Ann\"}\n";
+    Project::new(&format!(
+        "{view}echo u->toJson(P, {{nick: u.nick ?? \"none\"}})"
+    ))
+    .parity("{\"nick\":\"none\"}");
+    rejects(&format!("{view}echo u->toJson(P)"), "KS_NULLABLE", "P");
+    Project::new(
+        "import './models.kscript' as m\nstruct P { nick? from m.User\n  id from m.User }\n\
+         let u: m.User = {id: 1, name: \"Ann\"}\necho u->toJson(P)",
+    )
+    .parity("{\"id\":1,\"nick\":null}");
+}
+
+#[test]
+fn a_struct_that_composes_the_source_is_written_too() {
+    Project::using(
+        "struct Admin with [m.User] { level: int }\nstruct P { id from m.User }\n\
+         struct Q with [P] { level from Admin }\n\
+         struct W { a: int\n  struct V { b: int } }\nstruct Out { a from W\n  struct More { b from W.V } }\n\
+         let a = Admin(id: 7, name: \"Ann\", level: 2)\necho a->toJson(P)\necho a->toJson(Q)\n\
+         echo W.V(a: 1, b: 2)->toJson(Out.More)",
+    )
+    .parity("{\"id\":7}\n{\"id\":7,\"level\":2}\n{\"a\":1,\"b\":2}");
+    // The nearest declaration of a field decides whether it is derived.
+    Project::using(
+        "struct P { id from m.User }\nstruct Q with [P] { id: int }\n\
+         let u: m.User = {id: 1, name: \"Ann\"}\necho u->toJson(Q, {id: 9})",
+    )
+    .parity("{\"id\":9}");
+}
+
+#[test]
+fn a_view_checks_every_rule_and_shows_no_value() {
+    let source = format!("{VIEWS}fn old(): int => 3\necho u->toJson(Public, {{age: old()}})");
+    Project::new(&source).parity_fails("KS_REFINEMENT");
+    Project::new(
+        "struct A { low: int }\nstruct B { low from A\n  high: int\n  rule low < high }\n\
+         let a = A(low: 5)\necho a->toJson(B, {high: 6})",
+    )
+    .parity("{\"high\":6,\"low\":5}");
+    Project::new(
+        "struct A { low: int }\nstruct B { low from A\n  high: int\n  rule low < high }\n\
+         echo A(low: 5)->toJson(B, {high: 4})",
+    )
+    .parity_fails("KS_REFINEMENT");
+}
+
+#[test]
+fn a_view_with_a_mistake_is_reported_where_it_is_written() {
+    for (call, code, offending) in [
+        ("u->toJson(Public)", "KS_FIELD", "Public"),
+        ("u->toJson(Public, {age: \"x\"})", "KS_TYPE", "\"x\""),
+        ("u->toJson(Public, {age: 3})", "KS_REFINEMENT", "3"),
+        (
+            "u->toJson(Public, {age: 30, admin: true})",
+            "KS_FIELD",
+            "admin",
+        ),
+        ("u->toJson(Public, more)", "KS_ARGUMENT", "more"),
+        ("[u]->toJson(Public, {age: 30})", "KS_TYPE", "[u]"),
+        ("more->toJson(Public, {age: 30})", "KS_TYPE", "more"),
+    ] {
+        let source = format!("{VIEWS}let more: map = {{age: 30}}\nlet r = {call}");
+        let project = Project::new(&source);
+        let found = project.invoke("check", &[], 3);
+        assert_eq!(found["code"], code, "{call}\n{found}");
+        let start = source.rfind(call).unwrap() + call.find(offending).unwrap();
+        assert_eq!(found["start"], start, "{call}\n{found}");
+        assert_eq!(found["end"], start + offending.len(), "{call}\n{found}");
+    }
+    // A type's own `toJson` may leave out what this would write.
+    let own = "struct A { id: int\n  fn toJson(): string => \"own\" }\nstruct B { id from A }\n\
+        let r = A(id: 1)->toJson(B)";
+    assert_eq!(Project::new(own).invoke("check", &[], 3)["code"], "KS_TYPE");
+}
+
+#[test]
+fn a_view_does_not_open_private_or_hidden_fields() {
+    let models = "export struct Vault {\n  owner: string\n  total: private set int = 0\n  pin?: private string\n  key?: hidden string\n}\n\
+        export struct Shown {\n  owner from Vault\n  total from Vault\n  pin? from Vault\n  key? from Vault\n}\n\
+        export struct Pinned { pin from Vault }\n\
+        export fn open(): Vault => Vault(owner: \"a\", total: 5, pin: \"PIN\", key: \"PIN\")\n\
+        export fn write(): string => open()->toJson(Shown)\n"
+        .replace("PIN", UNSHOWN);
+    let program = |body: &str| {
+        let project = Project::new(&format!(
+            "import './vault.kscript' as v\nlet a = v.open()\n{body}"
+        ));
+        fs::write(project.0.join("vault.kscript"), &models).unwrap();
+        project
+    };
+    // `private set` is read by anyone, so it is written from the value.
+    program(
+        "echo a->toJson(v.Shown)\necho v.write()\nstruct Own { total from v.Vault }\necho a->toJson(Own)",
+    )
+    .parity("{\"owner\":\"a\",\"total\":5}\n{\"owner\":\"a\",\"total\":5}\n{\"total\":5}");
+    for body in [
+        "echo a->toJson(v.Shown, {total: 9})",
+        "echo a->toJson(v.Shown, {pin: \"x\"})",
+        "echo a->toJson(v.Pinned)",
+    ] {
+        let found = program(body).invoke("check", &[], 3);
+        assert_eq!(found["code"], "KS_PRIVATE", "{body}\n{found}");
+    }
+}
+
+#[test]
+fn a_changed_source_applies_to_the_derived_field() {
+    let project = Project::new(
+        "import './source.kscript' as s\nstruct P { code from s.Source }\nlet p = P(code: \"ab\")\necho p.code",
+    );
+    let source = |rule: &str| {
+        let text = format!("export struct Source {{ code: string with {{ min: {rule} }} }}");
+        fs::write(project.0.join("source.kscript"), text).unwrap();
+    };
+    source("2");
+    project.parity("ab");
+    source("3");
+    assert_eq!(project.invoke("check", &[], 3)["code"], "KS_REFINEMENT");
+}
+
 #[test]
 fn describe_shows_the_source_type_and_rules() {
     let project = Project::new(

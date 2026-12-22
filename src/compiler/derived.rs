@@ -1,14 +1,21 @@
 //! `field from Type.name` takes the type, rules and marks of the source field,
 //! so a changed source applies to it. A nested variant only adds fields.
-use super::{Context, Result, Span, err, is_hidden, private_error, rule_id, type_owner};
+use super::{
+    Compiler, Context, Op, Result, Span, accepts_null, err, is_hidden, present, private_error,
+    rule_id, span, type_owner,
+};
 use crate::{
     modules::Module,
-    syntax::{Refinement, S},
+    syntax::{Arg, E, Expr, Refinement, S},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// How a derived member's type is written, as `from Type.field`.
 pub(super) const FROM: &str = "from ";
+
+/// The value `toJson(Struct, {..})` reads derived fields from. No source can
+/// write this name.
+const VIEWED: &str = "#viewed";
 
 pub(super) struct Derived {
     /// The resolved type, an inline rule of the source included.
@@ -294,5 +301,199 @@ impl Context<'_> {
             Some(decl) => format!("{mark}{}{}", decl.base, &plain[name.len()..]),
             None => format!("{mark}{}", self.written_kind(plain)),
         }
+    }
+}
+
+impl Compiler<'_, '_> {
+    /// `value->toJson(Struct, {extra: 1})`: each field `Struct` derives from
+    /// the value's type is read from the value, the rest are written in the
+    /// second argument and a default fills what is left. The result is checked like
+    /// the struct's own literal and only ever written out, so a `private set`
+    /// field may take the source's value in any file.
+    pub(super) fn derived_json(
+        &mut self,
+        receiver: &Expr,
+        target: usize,
+        args: &[Arg],
+        call: &Expr,
+    ) -> Result<String> {
+        let shape = span(&args[0].value);
+        let kind = self.expr(receiver)?;
+        self.model = None;
+        present(&kind, span(receiver))?;
+        let source = rule_id(&kind)
+            .filter(|_| !kind.ends_with("[]"))
+            .map(|id| self.cx.base_of(id))
+            .filter(|&id| {
+                let decl = self.cx.declarations.get(id);
+                decl.is_some_and(|d| d.base == "interface" && d.contract.is_empty())
+            })
+            .ok_or_else(|| {
+                err(
+                    "KS_TYPE",
+                    span(receiver),
+                    "Writing it as another struct needs a value of a struct type",
+                )
+            })?;
+        // Either struct's own `toJson` may leave out what this would write.
+        for id in [source, target] {
+            let owner = self.cx.owner_of(id);
+            if self.cx.method_of(owner, id, "toJson").is_some() {
+                return Err(err(
+                    "KS_TYPE",
+                    span(call),
+                    "A type with its own toJson is not written as another struct",
+                ));
+            }
+        }
+        let (extra, keys) = match args.get(1).map(|arg| (&arg.value.kind, arg)) {
+            None => (&[][..], &[][..]),
+            Some((E::Map(items, keys), arg))
+                if arg.label.is_none() && items.len() == keys.len() =>
+            {
+                (items.as_slice(), keys.as_slice())
+            }
+            Some((_, arg)) => {
+                return Err(err(
+                    "KS_ARGUMENT",
+                    (arg.start, arg.end),
+                    "Write the other fields here, as {field: value}",
+                ));
+            }
+        };
+        let owner = self.cx.owner_of(target);
+        #[cfg(feature = "host")]
+        self.cx.check_grants(self.module, owner, span(call))?;
+        for ((name, _), &at) in extra.iter().zip(keys) {
+            if !self.cx.program.rules[target].fields.contains_key(name) {
+                return Err(err("KS_FIELD", at, "Unknown field of this struct"));
+            }
+            self.private_key(&format!("#{target}"), name, true, at)?;
+        }
+        let name = self.cx.declarations[target].name.as_str();
+        let id = *self.cx.names[owner]
+            .get(name)
+            .ok_or_else(|| err("KS_TYPE", shape, "This struct cannot be built"))?;
+        let mut items = self.derived_reads(source, target, extra, shape)?;
+        items.extend(extra.iter().cloned());
+        let constructor = self.cx.functions[id - 1].1;
+        let defaults = constructor.params.iter().enumerate().filter_map(|(i, p)| {
+            let default = p.default.as_ref()?;
+            let given = items.iter().any(|(name, _)| *name == p.name);
+            (!given).then_some((i, p, default))
+        });
+        let defaults: Vec<_> = defaults.collect();
+        let saved = std::mem::replace(&mut self.at, shape);
+        let rule = &self.cx.program.rules[target];
+        let missing = rule.fields.keys().find(|name| {
+            !(rule.optional.contains(*name)
+                || items.iter().any(|(given, _)| given == *name)
+                || defaults.iter().any(|(_, p, _)| p.name == **name))
+        });
+        if let Some(name) = missing {
+            let text = format!("Missing required field {name}");
+            return Err(err("KS_FIELD", shape, &text));
+        }
+        self.scopes.push(HashMap::new());
+        let slot = self.bind(VIEWED, kind, false)?;
+        self.emit(Op::Store(slot));
+        let count = items.len() + defaults.len();
+        let mut keys = HashSet::new();
+        for (name, value) in &items {
+            if !keys.insert(name) {
+                return Err(err("KS_DUPLICATE", span(value), "Duplicate map key"));
+            }
+            let key = self.key(name);
+            self.emit(Op::String(key));
+            let kind = self.cx.program.rules[target].fields[name].clone();
+            let actual = self.expr_for(value, &kind)?;
+            self.cast(&actual, &kind, Some(value))?;
+        }
+        for (i, param, default) in defaults {
+            let key = self.key(&param.name);
+            self.emit(Op::String(key));
+            let from = self.cx.default_owners.get(&(id, i)).copied();
+            self.default_argument(from.unwrap_or(owner), param, default)?;
+        }
+        self.pop_scope();
+        self.emit(Op::Map(count));
+        let checked = match self.cx.program.rules[target].numbers.is_empty() {
+            true => target,
+            false => self.own_rule(target),
+        };
+        let pc = self.emit(Op::Refine(checked, false, false));
+        self.spans[pc] = span(call);
+        self.at = saved;
+        let key = self.key("toJson");
+        self.emit(Op::Method(key, 0));
+        Ok("string".into())
+    }
+
+    /// The fields of `target` derived from `source` or a struct it composes
+    /// and not `given`, each with the expression that reads it. That has no
+    /// width, so the editor keeps the written argument's own type.
+    fn derived_reads(
+        &self,
+        source: usize,
+        target: usize,
+        given: &[(String, Expr)],
+        at: Span,
+    ) -> Result<Vec<(String, Expr)>> {
+        let node = |kind| Expr {
+            kind,
+            start: at.0,
+            end: at.0,
+        };
+        let sources = self.cx.contributors(source, at)?;
+        let mut found = vec![];
+        let mut seen = HashSet::new();
+        for part in self.cx.contributors(target, at)? {
+            let owner = self.cx.owner_of(part);
+            for (name, kind) in &self.cx.declarations[part].members {
+                // The nearest declaration is the field's. A value written in
+                // the second argument replaces the one read here.
+                if !seen.insert(name) || given.iter().any(|(n, _)| n == name) {
+                    continue;
+                }
+                let Some((from, field)) = kind
+                    .strip_prefix(FROM)
+                    .and_then(|spec| spec.rsplit_once('.'))
+                else {
+                    continue;
+                };
+                let derives = self
+                    .cx
+                    .lookup(owner, from)
+                    .is_some_and(|id| sources.contains(&id));
+                if !derives {
+                    continue;
+                }
+                let optional = self.cx.program.rules[target].optional.contains(name);
+                // Only its own file reads a `private` field, and it is never
+                // written, so another file leaves an optional one out.
+                if let Some((module, false)) = self.cx.private_field(source, field)
+                    && module != self.module
+                {
+                    if optional {
+                        continue;
+                    }
+                    return Err(private_error(at));
+                }
+                let kind = |id: usize, name: &str| self.cx.program.rules[id].fields.get(name);
+                let absent = kind(source, field).is_some_and(|k| accepts_null(k))
+                    || self.cx.program.rules[source].optional.contains(field);
+                if absent && !optional && !kind(target, name).is_some_and(|k| accepts_null(k)) {
+                    return Err(err(
+                        "KS_NULLABLE",
+                        at,
+                        &format!("{name} may be null here. Give it in the second argument"),
+                    ));
+                }
+                let value = Box::new(node(E::Name(VIEWED.into())));
+                let read = E::Property(value, field.to_owned(), false, at.0);
+                found.push((name.clone(), node(read)));
+            }
+        }
+        Ok(found)
     }
 }
