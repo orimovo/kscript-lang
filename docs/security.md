@@ -353,7 +353,9 @@ An add-on without a body is refused where it is used, never dropped in silence. 
 
 ## Exposed models
 
-[A route handler returns a model only when it is `exposed`](language.md#exposed-models). The check is made while compiling and refuses any result type it cannot see through (`any`, `map`, untyped lists), so an unexposed row cannot travel inside one. It applies only when the model library declares `exposed` on `block`. It is not a data-flow check: code can still copy fields into a public struct, build text itself or render them in a view, and the block library's own response type is trusted. Regression: [`tests/model_exposure.rs`](../tests/model_exposure.rs).
+[A route handler returns a model only when it is `exposed`](language.md#exposed-models). The check is made while compiling and refuses any result type it cannot see through (`any`, `map`, untyped lists), so an unexposed row cannot travel inside one. It applies only when the model library declares `exposed` on `block`. An exposed model's field that holds an unexposed model is removed from the value before the library's `handle` hook sees it, with a `KS_SKIPPED` warning. The type is copied without the field, so a value cannot bring it back. A struct or tagged enum that names an unexposed model is still refused. [Model ID types](language.md#model-ids-and-relations) stop one model's ID being passed as another's while compiling. They are not authorization: check ownership in the application. It is not a data-flow check: code can still copy fields into a public struct, build text itself or render them in a view, and the block library's own response type is trusted. Regressions: [`tests/model_exposure.rs`](../tests/model_exposure.rs), [`tests/model_relations.rs`](../tests/model_relations.rs).
+
+An exposed model cannot compose an unexposed one with `with [...]`. ⚠️ An exposed model or a struct that declares the same fields itself, or derives them with `from`, still accepts an unexposed model's value and sends those fields: types are matched by shape, and the written fields are the author's decision to publish them.
 
 ## Declared errors: the payload is checked at the handler
 

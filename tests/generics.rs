@@ -420,6 +420,20 @@ fn a_chained_comparison_is_a_syntax_error_and_ordinary_ones_still_parse() {
     );
 }
 
+// Only the using file writes this instance, so nothing else interns it.
+#[test]
+fn an_imported_generic_takes_a_type_of_the_using_file() {
+    let script = Script::new(
+        "import \"./orm.kscript\" as orm\nstruct Issue { title: string }\nstruct Box { page: orm.Page<Issue> }\nfn count(p: orm.Page<Issue>): int => p.items.length\nlet b: Box = {page: orm.Page(items: [{title: \"a\"}])}\necho count(b.page)\n",
+    );
+    std::fs::write(
+        script.0.join("orm.kscript"),
+        "export struct Page<T> { items: list<T>, next: string? = null }\n",
+    )
+    .unwrap();
+    assert_eq!(script.invoke("run", &[], 0)["output"], "1");
+}
+
 #[test]
 fn one_instance_is_one_rule_across_modules_and_meets_one_contract() {
     let script = Script::new(

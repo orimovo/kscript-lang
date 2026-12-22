@@ -278,14 +278,23 @@ fn cancelling_stops_every_read_and_closes_it() {
 #[test]
 fn a_cleared_flag_still_cancels_the_group() {
     let cancelled = AtomicBool::new(false);
+    let pool = Pool::default();
     let open = |entry: usize| {
-        let cancelled = &cancelled;
+        let (cancelled, pool) = (&cancelled, &pool);
         Ok(Steps(
             move |step| {
                 if entry == 0 && step == 1 {
                     // Inside one transfer, the other entry sees the flag.
+                    // Wait on the pool, not on time: a slow runner may
+                    // not have started the other read yet.
+                    let patience = soon();
+                    while pool.in_use().1 < 2 && Instant::now() < patience {
+                        std::thread::yield_now();
+                    }
                     cancelled.store(true, SeqCst);
-                    std::thread::sleep(Duration::from_millis(50));
+                    while pool.in_use().1 > 1 && Instant::now() < patience {
+                        std::thread::yield_now();
+                    }
                     cancelled.store(false, SeqCst);
                     return Ok(0);
                 }
@@ -294,7 +303,7 @@ fn a_cleared_flag_still_cancels_the_group() {
             0,
         ))
     };
-    let failure = group(&Pool::default(), 2, open, &cancelled, soon()).unwrap_err();
+    let failure = group(&pool, 2, open, &cancelled, soon()).unwrap_err();
     assert_eq!((failure.entry, failure.code), (None, CANCELLED));
 }
 

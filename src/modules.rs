@@ -2404,11 +2404,24 @@ fn link_block_types(graph: &mut [Module]) {
                 .any(|s| matches!(&s.kind, S::Fn(f) if f.typed_field()))
         })
         .collect();
+    let ids: Vec<Option<syntax::Refinement>> = graph.iter().map(|m| id_type(&m.stmts)).collect();
+    let targets = relation_targets(graph);
     // Exported zero-argument block factories: `export q Reading(...) {}`.
     let factories: Vec<Vec<String>> = graph.iter().map(block_factories).collect();
     for (index, module) in graph.iter_mut().enumerate() {
         let imports = module.imports.clone();
+        // Listed names bind after this pass, so read the import itself.
+        let listed = module.stmts.iter().find_map(|stmt| match &stmt.kind {
+            S::Import { alias, names, .. } if names.iter().any(|n| n.0 == "Id") => {
+                Some(alias.clone())
+            }
+            _ => None,
+        });
         let typed = |alias: &str| imports.get(alias).is_some_and(|&owner| typed[owner]);
+        let id = |alias: &str| {
+            let decl = ids[*imports.get(alias)?].as_ref()?;
+            Some((decl, listed.as_deref() == Some(alias)))
+        };
         let refs = BlockRefs::new(&module.stmts, &imports, &factories);
         // An exported block is a function: it rebuilds what it references.
         for stmt in &mut module.stmts {
@@ -2428,7 +2441,7 @@ fn link_block_types(graph: &mut [Module]) {
         let mut at = 0;
         while at < module.stmts.len() {
             at += 1;
-            let Some(mut declared) = block_type(&module.stmts[at - 1], &typed) else {
+            let Some(mut declared) = block_type(&module.stmts[at - 1], &typed, &id) else {
                 continue;
             };
             // A header list's enum remembers the module each block came from.
@@ -2438,6 +2451,7 @@ fn link_block_types(graph: &mut [Module]) {
                     header_origins(&source, decl, index, &imports);
                 }
             }
+            declared.extend(plain_factory(&source, &targets));
             // The private factory is a function too.
             for stmt in &mut declared {
                 if let S::Fn(f) = &mut stmt.kind
@@ -2504,6 +2518,57 @@ fn link_block_types(graph: &mut [Module]) {
             at += 1;
         }
     }
+}
+
+/// The names a declared field gives a generic type, as in `HasMany<Post>`.
+/// A model of that name may be the other side of a relation.
+fn relation_targets(graph: &[Module]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut add = |ty: &str| {
+        if let Some((_, args)) = ty.split_once('<') {
+            for word in args.split(['<', '>', ',', '?', '[', ']']) {
+                let name = word.trim().rsplit('.').next().unwrap_or_default();
+                if !name.is_empty() {
+                    found.insert(name.to_owned());
+                }
+            }
+        }
+    };
+    for stmt in graph.iter().flat_map(|m| &m.stmts) {
+        if let S::Type(decl) = &stmt.kind {
+            decl.members.iter().for_each(|(_, ty)| add(ty));
+        } else if let Some((_, _, value)) = named_block(stmt)
+            && let syntax::E::Scope(_, _, children) = &value.kind
+        {
+            for (_, ty) in children.iter().filter_map(|c| c.property.as_ref()) {
+                add(ty);
+            }
+        }
+    }
+    found
+}
+
+/// `Post.@plain`: a function building the model for a model that names it. Its
+/// own relations name no further model, so two models can name each other.
+fn plain_factory(stmt: &Stmt, targets: &BTreeSet<String>) -> Option<Stmt> {
+    let (export, name, value) = named_block(stmt)?;
+    targets.contains(name).then(|| Stmt {
+        start: value.start,
+        end: value.end,
+        kind: S::Fn(syntax::Function {
+            builder: None,
+            generic: None,
+            name: format!("{name}{}", crate::compiler::PLAIN),
+            export,
+            params: vec![],
+            result: Some(MODEL_FACTORY.into()),
+            body: vec![Stmt {
+                start: value.start,
+                end: value.end,
+                kind: S::Return(Some(value.clone())),
+            }],
+        }),
+    })
 }
 
 /// A script-level expression whose arguments may name imported blocks: a
@@ -4075,25 +4140,56 @@ fn invalid_input(start: usize, end: usize) -> syntax::Expr {
     ))))))
 }
 
-/// The interface and field enum a typed named block declares. The editor
-/// shares this lowering.
-pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Vec<Stmt>> {
-    use syntax::{E, Refinement};
-    let (export, name, value) = match &stmt.kind {
+/// `let Book = …` or the factory of `export model Book …`: whether it is
+/// exported, its name and the block.
+fn named_block(stmt: &Stmt) -> Option<(bool, &String, &syntax::Expr)> {
+    match &stmt.kind {
         S::Bind {
             mode, name, value, ..
-        } if mode == "let" => (false, name, value),
+        } if mode == "let" => Some((false, name, value)),
         S::Fn(f) if f.export && f.params.is_empty() => match f.body.as_slice() {
             [
                 Stmt {
                     kind: S::Return(Some(value)),
                     ..
                 },
-            ] => (true, &f.name, value),
-            _ => return None,
+            ] => Some((true, &f.name, value)),
+            _ => None,
         },
-        _ => return None,
-    };
+        _ => None,
+    }
+}
+
+/// The type a library exports as `Id`, for its models' own ID types.
+pub(crate) fn id_type(stmts: &[Stmt]) -> Option<syntax::Refinement> {
+    stmts.iter().find_map(|stmt| match &stmt.kind {
+        S::Type(d)
+            if d.export
+                && d.name == "Id"
+                && !d.sealed
+                && !d.hidden
+                && matches!(d.base.as_str(), "int" | "string") =>
+        {
+            Some(d.clone())
+        }
+        _ => None,
+    })
+}
+
+/// The library's `Id` declaration behind an alias, and whether the module's
+/// import lists it, so that a bare `Id` means it.
+pub(crate) type IdOf<'a> = dyn Fn(&str) -> Option<(&'a syntax::Refinement, bool)> + 'a;
+
+/// The interface and field enum a typed named block declares, and the type
+/// `Book.Id` when a field is the library's `Id`. The editor shares this
+/// lowering.
+pub(crate) fn block_type(
+    stmt: &Stmt,
+    typed: &dyn Fn(&str) -> bool,
+    id: &IdOf<'_>,
+) -> Option<Vec<Stmt>> {
+    use syntax::{E, Refinement};
+    let (export, name, value) = named_block(stmt)?;
     let E::Scope(target, args, children) = &value.kind else {
         return None;
     };
@@ -4148,6 +4244,18 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
     if record.members.is_empty() && record.with.is_empty() {
         return None;
     }
+    // `id: orm.Id` gives the model its own ID type. The first such field is
+    // the model's; the library's rules carry over.
+    let own = id(alias).and_then(|(decl, listed)| {
+        let (_, ty) = record.members.iter_mut().find(|(_, ty)| {
+            ty.strip_prefix(alias.as_str()) == Some(".Id") || listed && ty == "Id"
+        })?;
+        *ty = format!("{name}.Id");
+        let mut own = decl.clone();
+        own.name.clone_from(ty);
+        own.export = export;
+        Some(own)
+    });
     let mut field = record.clone();
     field.name += ".Field";
     field.base = "enum".into();
@@ -4165,6 +4273,7 @@ pub(crate) fn block_type(stmt: &Stmt, typed: &dyn Fn(&str) -> bool) -> Option<Ve
         .filter_map(|arg| header_list(name, export, arg))
         .collect();
     let mut declared = vec![stmt(S::Type(record)), stmt(S::Type(field))];
+    declared.extend(own.map(|own| stmt(S::Type(own))));
     declared.extend(lists.into_iter().map(|list| stmt(S::Type(list))));
     if !export {
         // Functions cannot capture the script-level binding. A private
