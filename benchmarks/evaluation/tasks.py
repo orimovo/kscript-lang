@@ -145,6 +145,11 @@ def main(argv=None):
         parser.error("--output must be a new file")
     args.kscript = args.kscript.resolve(strict=True)
     languages = args.language or list(LANGUAGES)
+    # Production builds have no `docs`. Stop before every KScript trial is recorded as a model failure.
+    if args.agent and args.condition == "quickstart" and "kscript" in languages:
+        code, out, err = execute([args.kscript, "docs", "--quickstart"], None, 60)
+        if code != 0:
+            parser.error("--condition quickstart needs a developer kscript with a catalogue: " + (out + err)[-500:])
     tasks = sorted(p for p in args.tasks.resolve().iterdir() if (p / "prompt.md").is_file())
     if not tasks:
         parser.error("no tasks found")

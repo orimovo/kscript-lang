@@ -75,7 +75,7 @@ jobs:
       - run: python3 -B benchmarks/application/run.py --verify benchmarks/application/report-integrated-a.json benchmarks/application/report-integrated-b.json
       - run: python3 -B -m unittest discover -s benchmarks -p test_agent.py
       - run: python3 -B -m unittest discover -s benchmarks/build -p test_compare.py
-      - run: python3 -B -m unittest discover -s benchmarks/evaluation -p test_tasks.py
+      - run: python3 -B -m unittest discover -s benchmarks/evaluation -p "test_*.py"
 
   frontend:
     needs: platforms

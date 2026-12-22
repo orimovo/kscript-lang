@@ -32,6 +32,15 @@ class TrialRecords(unittest.TestCase):
                 self.assertEqual([a["passed"] for a in record["attempts"]],
                                  [False] if not passed else [False, True])
 
+    def test_a_cli_without_a_guide_records_no_quickstart_trials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out.json"
+            # Python stands in for a CLI that has no `docs` command.
+            with self.assertRaises(SystemExit):
+                tasks.main(["--model", "fake", "--condition", "quickstart", "--kscript", sys.executable,
+                            "--agent", "unused", "--output", str(out)])
+            self.assertFalse(out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
