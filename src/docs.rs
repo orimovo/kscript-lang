@@ -221,7 +221,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                     found.insert(match &*program.strings[*k] {
                         "hostRead" => "read",
                         "hostWrite" => "write",
-                        "hostExchange" => "connect",
+                        "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" => "service",
                         "hostProcess" => "exec",
                         "hostClock" => "clock",
@@ -889,6 +889,34 @@ pub(crate) fn run(args: &[String], json_mode: bool, human: bool) -> Result<ExitC
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_host_operation_requires_its_own_grant() {
+        for (name, grant) in [
+            ("hostRead", &["read"][..]),
+            ("hostWrite", &["write"]),
+            ("hostExchange", &["connect"]),
+            ("hostRedisRead", &["connect"]),
+            ("hostService", &["service"]),
+            ("hostServiceRead", &["service"]),
+            ("hostProcess", &["exec"]),
+            ("hostSend", &["listen"]),
+            ("hostByteLength", &[]),
+        ] {
+            let program = super::Program {
+                bodies: vec![crate::vm::Body {
+                    slots: 0,
+                    ops: vec![super::Op::Host(0)],
+                    #[cfg(feature = "parallel-exec")]
+                    joins: vec![],
+                }],
+                strings: vec![name.into()],
+                ..Default::default()
+            };
+            assert_eq!(super::requires(&program, 0), grant, "{name}");
+        }
+    }
+
     #[test]
     fn a_description_omits_hidden_fields_and_values() {
         let mut root = crate::modules::memory_source("", true).unwrap();

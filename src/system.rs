@@ -408,8 +408,8 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
-        "hostService" | "hostServiceRead" | "hostRead" | "hostReceive" | "hostReceiveBytes"
-        | "hostByteLength" | "hostSend" | "hostFileInfo" | "hostSocket" => 1,
+        "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
+        | "hostReceiveBytes" | "hostByteLength" | "hostSend" | "hostFileInfo" | "hostSocket" => 1,
         "hostSendFile" => 3,
         "hostExchange" | "hostWrite" | "hostProcess" => 2,
         "hostEnv" => 1,
@@ -444,6 +444,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
             crate::connect::exchange(host.connect.ok_or(DENIED)?, data, delimiter, deadline)
+        }
+        ("hostRedisRead", [args]) => {
+            crate::connect::read(host.connect.ok_or(DENIED)?, args, deadline)
         }
         ("hostService" | "hostServiceRead", [args]) => host.service.call(
             host.provider.as_deref().ok_or(DENIED)?,

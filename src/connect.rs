@@ -21,6 +21,33 @@ pub fn grant(value: &str) -> Result<SocketAddr, &'static str> {
     Ok(addr)
 }
 
+/// Sends one Redis command that only reads, by exact name and operand count,
+/// and returns the raw reply. The host writes the request itself, so no
+/// operand can add a second command. Reading the reply is the library's work.
+pub fn read(addr: SocketAddr, args: &Val, deadline: Instant) -> Result<Val, &'static str> {
+    let Val::List(args) = args else {
+        return Err("KS_TYPE");
+    };
+    let mut fields = Vec::new();
+    for value in args.iter() {
+        let Val::Str(text) = value else {
+            return Err("KS_TYPE");
+        };
+        fields.push(&**text);
+    }
+    if !matches!(fields[..], ["PING"] | ["GET" | "EXISTS", _]) {
+        return Err("KS_READ_ONLY");
+    }
+    // RESP2: a count, then each field behind its length in bytes.
+    let mut data = format!("*{}\r\n", fields.len());
+    for text in fields {
+        data.push_str(&format!("${}\r\n{text}\r\n", text.len()));
+    }
+    // The server closes after QUIT, which ends the reply.
+    data.push_str("*1\r\n$4\r\nQUIT\r\n");
+    exchange(addr, &data, "", deadline)
+}
+
 pub fn exchange(
     addr: SocketAddr,
     data: &str,
@@ -91,6 +118,105 @@ mod tests {
         ] {
             assert_eq!(grant(endpoint), Err("KS_GRANT"), "{endpoint}");
         }
+    }
+
+    fn list(all: &[&str]) -> Val {
+        let all = all.iter().map(|text| Val::Str((*text).into())).collect();
+        Val::List(crate::gc::Shared::new(all))
+    }
+
+    // Nothing may connect, so the listener must have seen nobody.
+    #[test]
+    fn only_a_listed_redis_read_connects() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for other in [
+            &[][..],
+            &[""],
+            &["GET"],
+            &["GET", "a", "b"],
+            &["PING", "a"],
+            &["EXISTS"],
+            &["EXISTS", "a", "b"],
+            &["get", "a"],
+            &["GET ", "a"],
+            &[" GET", "a"],
+            &["GET\0", "a"],
+            &["GET\r\n$1\r\na\r\n*2\r\n$3\r\nDEL", "a"],
+            &["GET a"],
+            &["QUIT"],
+            &["SET", "a", "b"],
+            &["DEL", "a"],
+            &["GETDEL", "a"],
+            &["GETEX", "a"],
+            &["GETSET", "a", "b"],
+            &["INCR", "a"],
+            &["EVAL", "return 1", "0"],
+            &["FLUSHALL"],
+            &["MULTI"],
+        ] {
+            let result = read(addr, &list(other), deadline);
+            assert_eq!(result, Err("KS_READ_ONLY"), "{other:?}");
+        }
+        let mixed = crate::gc::Shared::new(vec![Val::Str("GET".into()), Val::Null]);
+        for other in [Val::Null, Val::Str("PING".into()), Val::List(mixed)] {
+            assert_eq!(read(addr, &other, deadline), Err("KS_TYPE"));
+        }
+        let long = "x".repeat(MAX_BYTES);
+        let result = read(addr, &list(&["GET", &long]), deadline);
+        assert_eq!(result, Err("KS_VALUE_LIMIT"));
+        let now = Instant::now();
+        assert_eq!(read(addr, &list(&["PING"]), now), Err("KS_TIMEOUT"));
+        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn a_redis_operand_stays_one_field_of_one_command() {
+        let key = "é\r\n*3\r\n$3\r\nSET\r\n$1\r\na\r\n$1\r\nb\r\n";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let peer = thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut text = String::new();
+            client.read_to_string(&mut text).unwrap();
+            client.write_all(b"$-1\r\n+OK\r\n").unwrap();
+            text
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let reply = read(addr, &list(&["GET", key]), deadline);
+        // The reply comes back as it was sent, for the library to check.
+        assert_eq!(reply, Ok(Val::Str("$-1\r\n+OK\r\n".into())));
+        let size = key.len();
+        let sent = format!("*2\r\n$3\r\nGET\r\n${size}\r\n{key}\r\n*1\r\n$4\r\nQUIT\r\n");
+        assert_eq!(peer.join().unwrap(), sent);
+    }
+
+    #[test]
+    fn a_redis_read_past_its_deadline_closes_its_connection_and_is_not_sent_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (done, returned) = std::sync::mpsc::channel();
+        let peer = thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut bytes = Vec::new();
+            client.read_to_end(&mut bytes).unwrap();
+            // Answer only once the caller has given up.
+            returned.recv().unwrap();
+            // A closed peer refuses one of the first writes with a reset.
+            let refused = (0..500).any(|_| {
+                thread::sleep(Duration::from_millis(1));
+                client.write_all(b".").is_err()
+            });
+            listener.set_nonblocking(true).unwrap();
+            (refused, listener.accept().unwrap_err().kind())
+        });
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let result = read(addr, &list(&["GET", "a"]), deadline);
+        done.send(()).unwrap();
+        assert_eq!(result, Err("KS_TIMEOUT"));
+        assert_eq!(peer.join().unwrap(), (true, ErrorKind::WouldBlock));
     }
 
     #[test]
