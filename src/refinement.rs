@@ -2,7 +2,7 @@
 // both backends. Values keep the representation of their base type.
 use crate::{
     gc::{Shared, TAGGED},
-    values::Val,
+    values::{Val, ordered},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -379,13 +379,8 @@ impl Rule {
             // undeclared travels on into JSON, state or a response.
             if items.len() > present {
                 let source = copy.as_ref().unwrap_or(items);
-                let declared = self
-                    .fields
-                    .keys()
-                    .filter_map(|key| source.get_key_value(key))
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect();
-                copy = Some(declared);
+                let declared = self.fields.keys().filter_map(|k| source.get_key_value(k));
+                copy = Some(ordered(declared.map(|(k, v)| (k.clone(), v.clone()))));
             }
             // A value with no private field to vouch for is this type too,
             // unless another type already vouched for it.

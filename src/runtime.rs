@@ -1,6 +1,6 @@
 // Shared value and effect checks for both execution backends.
 use crate::gc::Shared;
-use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment};
+use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
@@ -335,13 +335,10 @@ pub fn boundary(
                         .unwrap_or_else(|| v.clone()),
                 )
             };
-            Val::Map(Shared::new(
-                fields
-                    .iter()
-                    .filter(|(k, _)| rules[id].fields.contains_key(*k))
-                    .map(converted)
-                    .collect(),
-            ))
+            let declared = fields
+                .iter()
+                .filter(|(k, _)| rules[id].fields.contains_key(*k));
+            Val::Map(Shared::new(ordered(declared.map(converted))))
         }
         _ => value,
     };
@@ -399,23 +396,16 @@ fn read(
     let mut unknown = vec![];
     let value = match value {
         Val::Map(data) => {
-            let mut fields: BTreeMap<String, Val> = map
-                .fields
-                .iter()
-                .filter(|(field, _)| !field.starts_with('#'))
-                .filter_map(|(field, key)| {
-                    // A supplied private field is refused, never dropped.
-                    let own = owner.private(field).and_then(|_| data.get(field));
-                    Some((field.clone(), own.or_else(|| data.get(key))?.clone()))
-                })
-                .collect();
+            let declared = map.fields.iter().filter(|(f, _)| !f.starts_with('#'));
+            let mut fields = ordered(declared.filter_map(|(field, key)| {
+                // A supplied private field is refused, never dropped.
+                let own = owner.private(field).and_then(|_| data.get(field));
+                Some((field.clone(), own.or_else(|| data.get(key))?.clone()))
+            }));
             let wire = wire_keys(map);
             if let Some(rest) = map.fields.get("#rest") {
-                let extra = data
-                    .iter()
-                    .filter(|(key, _)| kept(key, rest, &wire, owner))
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect();
+                let extra = data.iter().filter(|(key, _)| kept(key, rest, &wire, owner));
+                let extra = ordered(extra.map(|(key, value)| (key.clone(), value.clone())));
                 fields.insert(rest.clone(), Val::Map(Shared::new(extra)));
             }
             if map.fields.contains_key("#strict") {
@@ -550,15 +540,14 @@ fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         _ => return Err("KS_TYPE".into()),
     };
-    let mut out: BTreeMap<String, Val> = map
+    let declared = map
         .fields
         .iter()
-        .filter(|(field, _)| !field.starts_with('#') && !map.optional.contains(*field))
-        .filter_map(|(field, key)| {
-            let value = data.get(field).filter(|v| !v.is_private())?;
-            Some((key.clone(), value.clone()))
-        })
-        .collect();
+        .filter(|(field, _)| !field.starts_with('#') && !map.optional.contains(*field));
+    let mut out = ordered(declared.filter_map(|(field, key)| {
+        let value = data.get(field).filter(|v| !v.is_private())?;
+        Some((key.clone(), value.clone()))
+    }));
     // Kept keys go back beside the declared ones and never replace one,
     // whatever code put in the map. A hidden map is not opened.
     if let Some(rest) = map.fields.get("#rest")

@@ -2,7 +2,10 @@
 //! the project root. Like the copy prototype, this assumes a stationary tree.
 #[cfg(feature = "host")]
 use crate::syntax::E;
-use crate::syntax::{self, S, Stmt};
+use crate::{
+    syntax::{self, S, Stmt},
+    values::ordered,
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -1368,11 +1371,8 @@ impl Package {
             return Err(invalid());
         }
         if !refresh {
-            let pins: BTreeMap<_, _> = self
-                .dependencies
-                .iter()
-                .filter_map(|(id, dep)| dep.pin.as_ref().map(|v| (id, v)))
-                .collect();
+            let pins = self.dependencies.iter();
+            let pins = ordered(pins.filter_map(|(id, dep)| Some((id, dep.pin.as_ref()?))));
             if (!pins.is_empty() && data["packages"] != json!(pins))
                 || (pins.is_empty() && data.get("packages").is_some())
             {
@@ -1479,11 +1479,8 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
     app.selection(true)?;
     let omit: Labels = omit.iter().cloned().collect();
     let mut lock = json!({"schemaVersion":1,"manifestSha256":manifest["sha256"],"omit":omit});
-    let pins: BTreeMap<_, _> = app
-        .dependencies
-        .iter()
-        .filter_map(|(id, dep)| dep.pin.as_ref().map(|v| (id, v)))
-        .collect();
+    let pins = app.dependencies.iter();
+    let pins = ordered(pins.filter_map(|(id, dep)| Some((id, dep.pin.as_ref()?))));
     if !pins.is_empty() {
         lock["packages"] = json!(pins);
     }
@@ -4948,20 +4945,17 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
             .collect()
     };
     let grants = |files: &serde_json::Map<String, Value>| -> BTreeMap<String, Value> {
-        files
-            .values()
-            .filter_map(|f| {
-                let m = &f["manifest"];
-                Some((
-                    m["name"].as_str()?.to_owned(),
-                    json!([
-                        m["hostDelegated"],
-                        m["serviceDelegated"],
-                        m["listenDelegated"]
-                    ]),
-                ))
-            })
-            .collect()
+        ordered(files.values().filter_map(|f| {
+            let m = &f["manifest"];
+            Some((
+                m["name"].as_str()?.to_owned(),
+                json!([
+                    m["hostDelegated"],
+                    m["serviceDelegated"],
+                    m["listenDelegated"]
+                ]),
+            ))
+        }))
     };
     // Accepting more authority is always an explicit act: a widened or new
     // grant stops here and is taken only by `kscript lock`.
@@ -5127,11 +5121,10 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     }
     chain.reverse();
     let manifest = &files[entry]["manifest"];
-    let sources: BTreeMap<_, _> = files
+    let sources = files
         .iter()
-        .filter(|(_, file)| file["manifest"]["name"] == package)
-        .map(|(path, file)| (path, &file["sha256"]))
-        .collect();
+        .filter(|(_, file)| file["manifest"]["name"] == package);
+    let sources = ordered(sources.map(|(path, file)| (path, &file["sha256"])));
     let mut detail = json!({
         "package":package, "version":manifest["version"], "origin":"local",
         "entry":entry, "manifestSha256":manifest["sha256"], "sourceSha256":sources,

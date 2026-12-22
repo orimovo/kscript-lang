@@ -198,8 +198,27 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | --- | --- | --- | --- | --- | --- |
 | 21 December | Generic records (plan step 05 part 2) | 2,421,464 to 2,487,000 (+65.5 KB; host +59.6 KB) | Instance code, parser and `describe`, spread with no single hotspot. `inline(never)` on the new functions and removing a sort gained nothing. `opt-level = "z"` was rejected on 17 December. Gating `describe` out of production is rejected by "One language in every profile". | 2,450,000 to 2,550,000 | Raised by the coordinator under delegation, pending user review. The user can reverse it |
 | 21 December | Inline field rules and every-field errors (plan step 14 part 1) | 2,548,440 to 2,556,632 (+8,192 bytes; 2,568,920 before trimming) | Rule parsing, the rule substitution, the all-failures walk and `describe` rules. Trimmed two sort instantiations. main had 1,560 bytes spare. | 2,550,000 to 3,000,000 | Approved by the user, 21 December; size review at step 13 before 1.0 |
+| 22 December | Trim: unwind tables and map sorts | 2,966,296 to 2,675,400 (−290,896 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+
+### Trimming the CLI without slowing it
+
+22 December, base `2ff98c1`. Rows are local musl builds with `rust-lld`; the CI total is in the table above. [Raw data](../evidence/2026-12-22/cli-trim.json).
+
+| Change | Bytes | Why it was there | Evidence |
+| --- | ---: | --- | --- |
+| Discard `.eh_frame` in musl release builds ([build.rs](../build.rs)) | −191,736 | Release builds abort on panic, so nothing unwinds. Debug information in the prebuilt standard library makes LLVM emit a table for every function anyway | Machine code unchanged. A panic prints the same message, location and (already empty) backtrace |
+| Build maps with `ordered` ([values.rs](../src/values.rs)) instead of `collect` | −105,504 | `collect` into a `BTreeMap` sorts first, and every item type and iterator got its own copy of the sort, about 4 KB each | Heap counts equal on all 11 gated workloads, VM geomean 0.98, instruction counts within 1.35%. `pluck` allocates 10.5% less |
+
+Use `ordered` for a new map from an iterator of pairs. Both keep the last value of a repeated key.
+
+| Not adopted | Bytes | Reason |
+| --- | ---: | --- |
+| Packed relocations (`--pack-dyn-relocs=relr`) | −114,880 | The musl 1.2.3 in Rust 1.91.1 cannot apply them: the binary crashes at start. Retry when the pinned Rust ships musl 1.2.4 or later |
+| Identical code folding (`--icf=all`) | −64,928 | Needs `lld` in CI and releases, which link with GNU ld. Measured before `ordered`, which removes part of the same duplication |
+
+⚠️ External profilers and debuggers cannot unwind the musl release binary. Profile a host build, as the `profile` job does. `cargo test --release --target x86_64-unknown-linux-musl` links unit tests with the same script, so a failing test there aborts the run; CI has no such job.
 
 ## One language in every profile
 

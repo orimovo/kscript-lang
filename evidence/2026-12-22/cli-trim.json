@@ -1,0 +1,70 @@
+{
+  "base": "2ff98c1",
+  "candidate": "7699d72",
+  "rust": "1.91.1",
+  "ci_musl_cli_bytes": {
+    "linker": "cc (GNU ld), ubuntu-24.04",
+    "base": 2966296,
+    "candidate": 2675400,
+    "runs": [
+      "51039841649",
+      "51050477455"
+    ]
+  },
+  "local_musl_cli_bytes": {
+    "linker": "rust-lld, macOS arm64 host",
+    "base": 2957800,
+    "discard_unwind_only": 2766064,
+    "ordered_only": 2852296,
+    "both": 2668368,
+    "rejected_relr_only": 2842920,
+    "rejected_icf_all_only": 2892872
+  },
+  "cachegrind_ir": {
+    "run": "51049614558",
+    "candidate": "58517c5",
+    "check mixed": [
+      680592,
+      689720
+    ],
+    "check types": [
+      909673,
+      918900
+    ],
+    "run mixed": [
+      62342897,
+      62352096
+    ],
+    "run types": [
+      375795766,
+      375874974
+    ]
+  },
+  "vm_paired_macos_arm64": {
+    "method": "median of 12 alternating rounds, each the fastest bench sample",
+    "candidate_over_base": {
+      "blocks": 0.966,
+      "inline": 1.0,
+      "local": 1.0,
+      "imported": 0.877,
+      "interpolate": 1.009,
+      "mixed": 0.989,
+      "gc": 1.014,
+      "types": 0.992,
+      "aliases": 1.01,
+      "pluck": 0.937
+    },
+    "geomean": 0.979
+  },
+  "pluck_heap": {
+    "base": {
+      "calls": 380019,
+      "bytes": 44442718
+    },
+    "candidate": {
+      "calls": 340019,
+      "bytes": 35482718
+    },
+    "source": "20,000 calls of rows->pluck([\"zone\",\"id\",\"owner\",\"team\"]) on two four-field maps"
+  }
+}

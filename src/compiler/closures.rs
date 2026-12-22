@@ -295,7 +295,7 @@ impl Compiler<'_, '_> {
         visible: Vec<(&String, &Binding)>,
         functions: bool,
     ) -> Result<Vec<(Binding, usize)>> {
-        let visible: BTreeMap<_, _> = visible.into_iter().collect();
+        let visible = ordered(visible);
         let mut captures = vec![];
         for (name, binding) in visible {
             if self.scopes[1].contains_key(name) {
@@ -592,11 +592,8 @@ impl Context<'_> {
 }
 
 fn signature_rule(params: Vec<String>, result: String, sealed: bool, name: String) -> Rule {
-    let mut fields: BTreeMap<String, String> = params
-        .into_iter()
-        .enumerate()
-        .map(|(i, kind)| (i.to_string(), kind))
-        .collect();
+    let params = params.into_iter().enumerate();
+    let mut fields = ordered(params.map(|(i, kind)| (i.to_string(), kind)));
     fields.insert(crate::refinement::RESULT.into(), result);
     Rule {
         base: FUNCTION,

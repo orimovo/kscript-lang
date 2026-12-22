@@ -393,3 +393,10 @@ fn hidden_capture_chains_obey_value_depth_limits() {
         Err("KS_STACK".into())
     );
 }
+
+#[test]
+fn ordered_sorts_keys_and_keeps_the_last_duplicate() {
+    let pairs = [("b", 1), ("a", 2), ("b", 3)];
+    assert_eq!(ordered(pairs), pairs.into_iter().collect());
+    assert_eq!(ordered(pairs)["b"], 3);
+}
