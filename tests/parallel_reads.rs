@@ -362,7 +362,7 @@ export fn send(fields: list<string>): any => hostService(fields)
             assert_eq!(failure(&output), "KS_READ_ONLY", "{program}");
             let sent = server();
             assert!((1..=2).contains(&sent.len()), "{program}: {sent:?}");
-            assert!(sent.iter().all(|s| s.contains("PING")), "{program}");
+            assert_only_sent(&sent, &[&expected[2]], &program);
         }
     }
 
@@ -657,9 +657,8 @@ export modifier cache<T> on fn(..): T {{
             let (addr, server) = redis_until_quiet(echoed);
             let output = start(&project, &program, &["--connect", &addr]);
             assert_eq!(failure(&output), "KS_INDEX", "{program}");
-            for sent in server() {
-                assert!(sent.contains("GET"), "{program}: {sent}");
-            }
+            let get = |n: u8| format!("*2\r\n$3\r\nGET\r\n$1\r\n{n}\r\n*1\r\n$4\r\nQUIT\r\n");
+            assert_only_sent(&server(), &[&get(0), &get(5), &get(3)], &program);
         }
     }
 
@@ -679,7 +678,9 @@ export modifier cache<T> on fn(..): T {{
                 }
                 all.push(sent.clone());
                 // A slow reply does not hold up the others.
-                std::thread::spawn(move || client.write_all(reply(&sent).as_bytes()));
+                if !sent.is_empty() {
+                    std::thread::spawn(move || client.write_all(reply(&sent).as_bytes()));
+                }
             }
         });
         let stop = move || {
@@ -689,6 +690,17 @@ export modifier cache<T> on fn(..): T {{
             server.join().unwrap()
         };
         (addr.to_string(), stop)
+    }
+
+    /// Every connection of a block that failed sent one of these reads, byte
+    /// for byte, or nothing: a helper can be stopped once it has connected and
+    /// before it writes. The first read is the caller's own, so it was sent.
+    fn assert_only_sent(sent: &[String], reads: &[&str], program: &str) {
+        assert!(sent.iter().any(|s| s == reads[0]), "{program}: {sent:?}");
+        for one in sent {
+            let known = one.is_empty() || reads.contains(&one.as_str());
+            assert!(known, "{program}: {sent:?}");
+        }
     }
 
     // This needs between 2 and 3 MiB: more than a thread has by default, and
