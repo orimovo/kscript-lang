@@ -1,6 +1,6 @@
 //! Cancellable file reads for a group of independent entries, plan step 11
-//! ([plan](../plans/plan-runtime.md), section 1). Compiled for tests only: a
-//! `parallel` entry still refuses every host operation.
+//! ([plan](../plans/plan-runtime.md), section 1). Compiled for tests only:
+//! the reads of a `parallel` entry still run one after another.
 //!
 //! A group returns every text or none. A failure stops only the entries after
 //! it, so whichever read finishes first, the one reported is the one reading in

@@ -172,7 +172,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
 | `connect` | `hostExchange` | One approved network endpoint |
 | `exec` | `hostProcess` | One absolute executable |
-| `service` | `hostService` | Every operation enabled on the chosen provider |
+| `service` | `hostService`, `hostServiceRead` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
 | `clock` | `hostClock` | None. The delegation is the whole grant |
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
 
@@ -487,6 +487,23 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
+
+### Reads in parallel blocks
+
+A [`parallel` entry](language.md#parallel-blocks) may read through the host and do nothing else there. Entries still run one after another in every build. `hostServiceRead(fields)` takes the fields of `hostService` and needs the same delegation and `--service` grant.
+
+| Boundary | Rule |
+| --- | --- |
+| Host operations in an entry | A fixed list in the [compiler](../src/compiler/parallel.rs): `hostRead`, `hostByteLength`, `hostServiceRead`. Any other, including one added later, is `KS_PARALLEL`, also when a called function reaches it. A function value is refused whatever it holds |
+| Provider operations | A fixed list in the [host](../src/service.rs), matched exactly: `sql.query`, and `http.request` with `GET` or `HEAD`. Anything else is `KS_READ_ONLY` before the provider starts or receives a byte |
+| The mark | `hostServiceRead` puts the field `read` before the operation and refuses a script that sends it. A provider that does not know the mark refuses the frame. ⚠️ The mark asks for a read, it proves nothing: `hostService` can send the same fields, so the provider must check the operation behind the mark itself |
+| ⚠️ SQL text | The host does not parse it. A `SELECT` can write through a function, so the provider must run a marked query where the database itself refuses writes, such as a read-only transaction |
+| ⚠️ HTTP | `GET` is a read by convention. A remote service that changes state on `GET` still does |
+| Experimental executor | A block that can reach the host is never joined, so a discarded attempt cannot repeat a read |
+| Kept results | An entry cannot use an add-on's `slot`. A [kept function](#kept-results) may read in a block of its own, and what it read is then as old as the kept value |
+| Production profile | No host operation exists, so neither does this one |
+
+Left: the provider in kscript-libraries does not accept the mark yet, so `hostServiceRead` answers `ok: false` with the released one. Redis reads follow once the host speaks its protocol ([decision](roadmap.md#decided-reads-in-parallel-blocks)). Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs).
 
 ## Server sockets
 

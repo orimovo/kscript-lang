@@ -32,7 +32,7 @@ let estimate = estimatePoints(issue)
 
 Keep the visibility check outside the group. Roll back by restoring the two individual bindings.
 
-**Prototype: cancellable reads (step 11, tests only).** [src/reads.rs](../src/reads.rs) reads a group of granted files on the caller and up to three helpers. No program can reach it: a `parallel` entry still refuses every host operation in every build.
+**Prototype: cancellable reads (step 11, tests only).** [src/reads.rs](../src/reads.rs) reads a group of granted files on the caller and up to three helpers. No program can reach it: the reads of a `parallel` entry still run in order in every build.
 
 | Part | Behaviour |
 | --- | --- |
@@ -42,7 +42,9 @@ Keep the visibility check outside the group. Roll back by restoring the two indi
 | Cancellation | Polled before each open and each 8 KiB transfer. Every thread has ended and every file is closed before the group returns. `KS_CANCELLED` takes precedence |
 | Not covered | Interrupting one transfer inside the operating system (slow network disks). Database reads |
 
-Before a program can use it: admitting `hostRead` in `parallel` changes the language, which must then hold in [every profile](../docs/performance.md#one-language-in-every-profile) (owner decision), and the executor must pass its cancellation and the caller's grant down.
+Before a program can use it, the executor must pass its cancellation and the caller's grant down.
+
+**Decided 22 December (user).** Entries may do every read, concurrently in every build ([decision and slices](../docs/roadmap.md#decided-reads-in-parallel-blocks)). Slice 1 is built, still in order: entries admit `hostRead`, `hostByteLength` and `hostServiceRead`, which sends listed provider reads only and marks them ([rules](../docs/security.md#reads-in-parallel-blocks)).
 
 **Decided 21 December (user).** `parallel { ... }` parses in every build and runs sequentially, keeping [one language in every profile](../docs/performance.md#one-language-in-every-profile).
 
@@ -58,7 +60,7 @@ Before a program can use it: admitting `hostRead` in `parallel` changes the lang
 | Parity | A join is speculation on pure work. Any failure, limit or uncopyable value discards it and the entries run in order, which gives the failure, position and step budget. No second attempt follows in that execution |
 | Limits | Depth, locals, value stack and live captures as in order. At most 64 entries are joined. Each side copies at most 100,000 values, 4 MiB and 32 levels. Copies are bounded, not charged as steps |
 | Cancellation | A failed or over-budget entry signals its siblings, and a nested join stops with its parent, polled every 1,024 steps. One discarded attempt turns joining off for the whole execution, nested joins included. Every thread ends before the block does. The run deadline is inherited |
-| Effects | Child threads have no host grants |
+| Effects | Child threads have no host grants. A block that can reach a host operation is not joined, so no read is repeated |
 | Not joined | Any program with an index assignment (its cost depends on shared storage), function values, attached methods, IP and other domain values, blocks with fewer than two entries that call or loop, `--gc-stats`, the debugger, `kscript test`, standalone image and native builds |
 
 **Left.** The one discarded attempt per execution is not charged as steps (at most one pass of each thread, bounded by the step budget and the deadline), so near a deadline an armed run can time out where the sequential one would not. Must be settled before any build enables the feature. Also left: joining in standalone builds, charging copied bytes, disconnect propagation, secondary failures in declaration order (the rerun reports only the first), the performance gates, using cancellable reads in a block, result field names in editor completion.

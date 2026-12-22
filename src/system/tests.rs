@@ -544,7 +544,8 @@ fn host_calls_refuse_hidden_values_before_anything_else() {
     for (name, args) in [
         ("hostRead", vec![hidden.clone()]),
         ("hostSend", vec![nested.clone()]),
-        ("hostService", vec![nested]),
+        ("hostService", vec![nested.clone()]),
+        ("hostServiceRead", vec![nested]),
         ("hostWrite", vec![Val::Str("a.txt".into()), hidden]),
     ] {
         let mut stack = args;

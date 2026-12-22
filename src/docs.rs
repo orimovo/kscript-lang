@@ -199,13 +199,16 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                     pending.push(*next)
                 }
                 Op::Attach(_, next, _) => pending.push(*next),
+                // Measuring text needs no grant when the program runs.
+                #[cfg(feature = "host")]
+                Op::Host(k) if &*program.strings[*k] == "hostByteLength" => {}
                 #[cfg(feature = "host")]
                 Op::Host(k) => {
                     found.insert(match &*program.strings[*k] {
                         "hostRead" => "read",
                         "hostWrite" => "write",
                         "hostExchange" => "connect",
-                        "hostService" => "service",
+                        "hostService" | "hostServiceRead" => "service",
                         "hostProcess" => "exec",
                         "hostClock" => "clock",
                         "hostEnv" => "env",

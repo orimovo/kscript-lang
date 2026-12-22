@@ -22,6 +22,11 @@ const IO: &str = "KS_SERVICE";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const TIMEOUT: &str = "KS_TIMEOUT";
 const MAX_FIELDS: usize = 8192;
+/// Sent before the operation of a read. A provider that does not know it
+/// finds no operation of this name and refuses, so an old one never runs a
+/// read without its own check that nothing is written. It is a request, not a
+/// proof: an ordinary call can send the same fields.
+const READ: &str = "read";
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 struct Permit;
 impl Drop for Permit {
@@ -150,18 +155,37 @@ fn decode(mut bytes: &[u8]) -> Checked<Val> {
     ]))))
 }
 
+// The provider operations that only read, by exact name. The host cannot tell
+// whether SQL text writes: the provider must run a marked query read-only.
+fn reads(fields: &[Val]) -> bool {
+    let text = |index: usize| match fields.get(index) {
+        Some(Val::Str(text)) => &**text,
+        _ => "",
+    };
+    match text(0) {
+        "sql.query" => true,
+        "http.request" => matches!(text(1), "GET" | "HEAD"),
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub struct Service(Option<Channel>);
 impl Service {
-    pub fn call(&mut self, path: &Path, args: &Val, deadline: Instant) -> Checked<Val> {
+    /// With `read`, only an operation known to read is sent, marked as one.
+    pub fn call(&mut self, path: &Path, args: &Val, read: bool, deadline: Instant) -> Checked<Val> {
         let Val::List(fields) = args else {
             return Err("KS_TYPE");
         };
-        if fields.is_empty() || fields.len() > MAX_FIELDS {
+        if fields.is_empty() || fields.len() + usize::from(read) > MAX_FIELDS {
             return Err(LIMIT);
         }
+        if read && !reads(fields) {
+            return Err("KS_READ_ONLY");
+        }
+        let mark = read.then(|| Val::Str(READ.into()));
         let mut request = vec![0u8; 4];
-        for value in fields.iter() {
+        for value in mark.iter().chain(fields.iter()) {
             let Val::Str(s) = value else {
                 return Err("KS_TYPE");
             };
@@ -217,6 +241,65 @@ mod tests {
         assert!(decode(&[1, 0, 0, 0, b'e']).is_ok());
     }
 
+    #[test]
+    fn only_listed_operations_are_reads() {
+        let fields = |all: &[&str]| {
+            all.iter()
+                .map(|s| Val::Str((*s).into()))
+                .collect::<Vec<_>>()
+        };
+        for read in [
+            &["sql.query", "SELECT 1", "0"][..],
+            &["http.request", "GET", "https://a.test"],
+            &["http.request", "HEAD", "https://a.test"],
+        ] {
+            assert!(reads(&fields(read)), "{read:?}");
+        }
+        for other in [
+            &[][..],
+            &[""],
+            &["read"],
+            &["read", "sql.query"],
+            &["SQL.QUERY"],
+            &[" sql.query"],
+            &["sql.query "],
+            &["sql.query\0"],
+            &["sql.execute"],
+            &["sql.transaction"],
+            &["sql.migrate"],
+            &["http.request"],
+            &["http.request", "get"],
+            &["http.request", "POST", "GET"],
+            &["http.request", "DELETE"],
+            &["http.request", "OPTIONS"],
+            &["http.jsonString"],
+            &["auth.user"],
+            &["queue.claim"],
+        ] {
+            assert!(!reads(&fields(other)), "{other:?}");
+        }
+        assert!(!reads(&[Val::Null, Val::Str("sql.query".into())]));
+    }
+
+    // Nothing starts: the path does not exist, so an attempt would be KS_SERVICE.
+    #[test]
+    fn an_operation_that_is_not_a_read_never_reaches_the_provider() {
+        let mut service = Service::default();
+        let mut call = |field: Val, read| {
+            let args = Val::List(Shared::new(vec![field]));
+            let deadline = Instant::now() + std::time::Duration::from_secs(30);
+            service.call(Path::new("/missing/provider"), &args, read, deadline)
+        };
+        let text = |s: &str| Val::Str(s.into());
+        assert!(matches!(
+            call(text("sql.execute"), true),
+            Err("KS_READ_ONLY")
+        ));
+        assert!(matches!(call(Val::Null, true), Err("KS_READ_ONLY")));
+        assert!(matches!(call(text("sql.query"), true), Err(IO)));
+        assert!(matches!(call(text("sql.execute"), false), Err(IO)));
+    }
+
     #[cfg(unix)]
     #[test]
     fn timeout_discards_channel_without_replay() {
@@ -246,16 +329,16 @@ fi
         // Only the unanswered call has a short deadline. Answering once first
         // proves the child is running, so process startup cannot race it.
         let patient = || Instant::now() + Duration::from_secs(30);
-        assert!(service.call(&provider, &args, patient()).is_ok());
+        assert!(service.call(&provider, &args, false, patient()).is_ok());
         let start = Instant::now();
         assert!(matches!(
-            service.call(&provider, &args, start + Duration::from_millis(500)),
+            service.call(&provider, &args, false, start + Duration::from_millis(500)),
             Err(TIMEOUT)
         ));
         assert!(start.elapsed() < Duration::from_secs(3));
         assert!(service.0.is_none());
         assert_eq!(fs::read_to_string(&log).unwrap(), "first\n");
-        assert!(service.call(&provider, &args, patient()).is_ok());
+        assert!(service.call(&provider, &args, false, patient()).is_ok());
         assert_eq!(fs::read_to_string(&log).unwrap(), "first\nnext\n");
         fs::remove_dir_all(root).unwrap();
     }
