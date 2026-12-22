@@ -18,6 +18,21 @@ fn refuse<T>(at: Span, text: &str) -> Result<T> {
     Err(err("KS_RELATION", at, text))
 }
 
+/// The hidden tables by library and name, each with the relations that use it
+/// as (model, other model), and the pairs joined by a declared link model.
+#[derive(Default)]
+pub(super) struct Links {
+    hidden: HashMap<(usize, String), Vec<(usize, usize)>>,
+    declared: HashSet<(usize, usize, usize)>,
+}
+
+/// The name a library gives the hidden table: both columns, in order.
+fn table(one: &str, other: &str) -> String {
+    let mut names = [column(one), column(other)];
+    names.sort_unstable();
+    names.join("_")
+}
+
 /// What a relation's parentheses say, each with its place.
 #[derive(Default)]
 struct Options<'a> {
@@ -118,6 +133,18 @@ impl Compiler<'_, '_> {
         };
         let text = |text: &str| expr(E::Str(text.into()));
         let mut fields = vec![("kind".into(), text(kind))];
+        // The fields the IDs come from, so a library with another primary key
+        // can refuse.
+        let key = |module: usize, id: usize| {
+            exposure::key_field(&self.cx.modules[module], self.cx.declarations[id])
+        };
+        let this = types.get(record).copied();
+        if let Some(key) = this.and_then(|id| key(self.module, id)) {
+            fields.push(("key".into(), text(key)));
+        }
+        if let Some(key) = key(module, target).filter(|_| many) {
+            fields.push(("toKey".into(), text(key)));
+        }
         if many {
             let name = self.cx.declarations[target].name.as_str();
             let Some(&other) = self.cx.type_ids[module].get(format!("{name}.Id").as_str()) else {
@@ -137,9 +164,12 @@ impl Compiler<'_, '_> {
                     return refuse(at, "Name the link model too, as in through: PostTag");
                 }
                 let (by, to) = (column(record), column(name));
-                // Two relations over one hidden table would share their rows.
-                if by == to || self.hidden_links(owner, record, target) > 1 {
-                    return refuse(at, "Declare a link model and write through: PostTag");
+                // Other relations over the same hidden table would share its rows.
+                if by == to || !this.is_some_and(|this| self.alone(owner, this, target)) {
+                    return refuse(
+                        at,
+                        "Another relation uses this hidden link table, or its other side has a link model. Declare a link model and write through: PostTag",
+                    );
                 }
                 fields.push(("by".into(), text(&by)));
                 fields.push(("to".into(), text(&to)));
@@ -217,24 +247,56 @@ impl Compiler<'_, '_> {
         }
     }
 
-    /// How many fields of `record` link to `target` by the hidden table.
-    fn hidden_links(&self, owner: usize, record: &str, target: usize) -> usize {
-        let module = &self.cx.modules[self.module];
-        let through = |field: &str| {
-            exposure::field_child(module, record, field)
-                .is_some_and(|c| c.modifiers.iter().any(|m| m.name == "through"))
-        };
-        let Some(&id) = self.cx.type_ids[self.module].get(record) else {
-            return 0;
-        };
-        let many = |kind: &str| {
-            self.related(owner, kind).is_some_and(|(gid, other)| {
-                other == target && self.cx.declarations[gid].name == MANY_TO_MANY
-            })
-        };
-        let fields = &self.cx.program.rules[id].fields;
-        let hidden = fields.iter().filter(|(f, kind)| many(kind) && !through(f));
-        hidden.count()
+    /// Every relation of the program that uses a hidden table, and each pair
+    /// of models a declared link model joins.
+    fn links(&self) -> &Links {
+        self.cx.links.get_or_init(|| {
+            let mut found = Links::default();
+            for (module, types) in self.cx.type_ids.iter().enumerate() {
+                for (&name, &id) in types {
+                    let Some(owner) = exposure::library(&self.cx.modules[module], name) else {
+                        continue;
+                    };
+                    for (field, kind) in &self.cx.program.rules[id].fields {
+                        let Some((gid, target)) = self.related(owner, kind) else {
+                            continue;
+                        };
+                        if self.cx.declarations[gid].name != MANY_TO_MANY {
+                            continue;
+                        }
+                        let through = exposure::field_child(&self.cx.modules[module], name, field)
+                            .is_some_and(|c| c.modifiers.iter().any(|m| m.name == "through"));
+                        if through {
+                            found.declared.insert((owner, id, target));
+                        } else {
+                            let table = table(name, &self.cx.declarations[target].name);
+                            let users = found.hidden.entry((owner, table)).or_default();
+                            users.push((id, target));
+                        }
+                    }
+                }
+            }
+            found
+        })
+    }
+
+    /// Whether the hidden table from `own` to `target` holds this relation
+    /// and its other side only.
+    fn alone(&self, owner: usize, own: usize, target: usize) -> bool {
+        let links = self.links();
+        let key = (
+            owner,
+            table(
+                &self.cx.declarations[own].name,
+                &self.cx.declarations[target].name,
+            ),
+        );
+        let users = links.hidden.get(&key).map_or(&[][..], Vec::as_slice);
+        let same = users.iter().filter(|&&u| u == (own, target)).count();
+        let back = users.iter().filter(|&&u| u == (target, own)).count();
+        // The other side reads a declared link model, so the two disagree.
+        let split = back == 0 && links.declared.contains(&(owner, target, own));
+        same <= 1 && back <= 1 && same + back == users.len() && !split
     }
 
     /// The model a relation reads, without its own relations' models.

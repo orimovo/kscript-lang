@@ -1545,7 +1545,8 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
 | Many to many | The record named `ManyToMany`. Both models need an `Id`. The library receives `by` and `to`, the link table's columns for this model's ID and the other's: each model's name in lower case with underscores, `BlogPost` as `blog_post`. It creates the table |
 | `(through: PostTag)` | Your own link model instead. It needs one field of each model's ID type. The library receives those as `by` and `to`, and the model as `through`. When both models are the same, `by:` names the field with this model's ID: `(through: Follow, by: .follower)` |
-| Link model required | A model linked to itself, two relations to one model without `through`, or two models of one name: a hidden table could not tell them apart (`KS_RELATION`) |
+| Link model required | A model linked to itself, or any two relations in the program whose hidden tables would share a name: two to one model, models of one name in two files, or `Blog` with `PostTag` beside `BlogPost` with `Tag`. Also when only the other side has a link model (`KS_RELATION`) |
+| Primary key | The library also receives `key` and `toKey`, the fields the IDs come from, so it can refuse a model whose primary key is another field |
 | Relation from `with [..]` | One with options is `KS_RELATION`. Write it in the model |
 | Two models naming each other | Allowed. The described `model` lists its own relations with `model: null`, so one `with` loads one level |
 | Other file | The other model's file must be imported directly, else `KS_RELATION` |

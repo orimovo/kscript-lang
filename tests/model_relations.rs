@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
 const ORM: &str = r#"
-export interface Relation { kind: string, by: string, to?: string, model?: Model, through?: Model }
+export interface Relation { kind: string, by: string, to?: string, key?: string, toKey?: string, model?: Model, through?: Model }
 export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation }
 export type Id with [int] { min: 1 }
 export struct HasMany<T> { items: list<T>, loaded: bool = false }
@@ -365,4 +365,52 @@ fn a_link_model_of_an_imported_file_works_and_a_composed_one_is_refused() {
     let composed = "import \"./models.kscript\" as models { Entry }\n\
                     orm Draft with [Entry] { key: orm.Id }";
     assert_eq!(p.refused(composed), "KS_RELATION");
+}
+
+// The name of a hidden table comes from the two models' names, so no other
+// pair of models in the program may arrive at it.
+#[test]
+fn a_hidden_table_belongs_to_one_pair_of_models() {
+    let p = Project::new("tables");
+    for (file, extra) in [
+        (
+            "a",
+            "export orm Post { id: orm.Id, tags: orm.ManyToMany<Tag> }",
+        ),
+        ("b", ""),
+    ] {
+        let text =
+            format!("import \"./orm.kscript\" as orm\nexport orm Tag {{ id: orm.Id }}\n{extra}\n");
+        fs::write(p.0.join(format!("{file}.kscript")), text).unwrap();
+    }
+    for source in [
+        // Two targets, and two owners, of one name.
+        "import \"./a.kscript\" as a\nimport \"./b.kscript\" as b\n\
+         orm Entry { id: orm.Id, x: orm.ManyToMany<a.Tag>, y: orm.ManyToMany<b.Tag> }",
+        "import \"./a.kscript\" as a\norm Post { id: orm.Id, tags: orm.ManyToMany<a.Tag> }",
+        // Names that fold together, and pairs that join to one name.
+        "orm HTMLTag { id: orm.Id }\norm HtmlTag { id: orm.Id }\n\
+         orm Post { id: orm.Id, x: orm.ManyToMany<HTMLTag>, y: orm.ManyToMany<HtmlTag> }",
+        "orm Blog { id: orm.Id, x: orm.ManyToMany<PostTag> }\norm PostTag { id: orm.Id }\n\
+         orm BlogPost { id: orm.Id, y: orm.ManyToMany<Tag> }\norm Tag { id: orm.Id }",
+        // One side reads a link model, the other the hidden table.
+        "orm Post { id: orm.Id, tags: orm.ManyToMany<Tag>(through: Pair) }\n\
+         orm Tag { id: orm.Id, posts: orm.ManyToMany<Post> }\n\
+         orm Pair { id: orm.Id, post: Post.Id, tag: Tag.Id }",
+    ] {
+        assert_eq!(p.refused(source), "KS_RELATION", "{source}");
+    }
+}
+
+#[test]
+fn a_relation_says_which_fields_its_ids_come_from() {
+    let p = Project::new("keys");
+    let models = "orm Post { code: int, ref: orm.Id, tags: orm.ManyToMany<Tag>, notes: orm.HasMany<Note> }\n\
+                  orm Tag { num: orm.Id }\norm Note { id: orm.Id, post: Post.Id }";
+    let tags = relation(&p, models, "Post", "tags");
+    assert_eq!(
+        (&tags["key"], &tags["toKey"]),
+        (&json!("ref"), &json!("num"))
+    );
+    assert_eq!(relation(&p, models, "Post", "notes")["key"], "ref");
 }
