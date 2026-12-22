@@ -215,9 +215,29 @@ fn a_hidden_link_table_is_not_a_models_table() {
     for source in [format!("{pair}{model}"), format!("{model}\n{pair}")] {
         assert_eq!(p.refused(&source), "KS_DUPLICATE", "{source}");
     }
-    // A written table is as it was: `kscript/orm` refuses the pair it can see.
-    let written = format!("{pair}orm Pick(table: \"post_tags\") {{ id: orm.Id }}\necho Pick.table");
-    assert_eq!(p.output(&written), "post_tags");
+    // A written table reads the hidden pairs just the same, in either order and
+    // from another file.
+    let written = "orm Pick(table: \"post_tags\") { id: orm.Id }";
+    let constant = "const T: string = \"post_tags\"\norm Pick(table: T) { id: orm.Id }";
+    p.write(
+        "pick.kscript",
+        &format!("import \"./orm.kscript\" as orm\nexport {written}\n"),
+    );
+    for source in [
+        format!("{pair}{written}"),
+        format!("{written}\n{pair}"),
+        format!("{constant}\n{pair}"),
+        format!("import \"./pick.kscript\" as pick\n{pair}"),
+        format!("{pair}fn f(): string {{\n {written}\n return Pick.table\n}}"),
+    ] {
+        assert_eq!(p.refused(&source), "KS_DUPLICATE", "{source}");
+    }
+    // A declared link model has no hidden table, so it may take the name.
+    let through = "orm Post { id: orm.Id, tags: orm.ManyToMany<Tags>(through: Pick) }\n\
+                   orm Tags { id: orm.Id }\n\
+                   orm Pick(table: \"post_tags\") { id: orm.Id, post: Post.Id, tag: Tags.Id }\n\
+                   echo Pick.table";
+    assert_eq!(p.output(through), "post_tags");
     // Both sides of one relation share their table.
     let both = "orm Post { id: orm.Id, tags: orm.ManyToMany<Tag> }\n\
                 orm Tag { id: orm.Id, posts: orm.ManyToMany<Post> }\necho Post.table";

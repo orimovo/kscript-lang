@@ -1211,7 +1211,7 @@ echo parsed->toJson()                             // {"name":"b"}
 | Typed `let`, `var`, parameter, function or route result, `list<T>` item, nested field, library `Self` result | Extra keys dropped |
 | The source value | Unchanged: `user` still has `password` |
 | A library `Self` result that breaks the record | Fails in a script's own call. `catch Type` on a typed binding catches it when the call is written in the bound expression, not inside a function it calls. A bound route parameter rejects instead. A record with another library's sealed field cannot pass |
-| A library `Self[]` result | An untyped `list`: rows keep every key until bound as `list<T>` |
+| A library `list<Self>` result | Each row is checked as the record, so `for book in rows` has the model's type |
 | A narrowed value checked as the wider type again | `KS_FIELD`, since the field is gone |
 | Untyped `parseJson`, `map`, `any`, or the result of `set`, `merge` and `push` | Keeps every key until checked |
 | Unknown keys in JSON | Dropped. A [JSON mapping](#json-mappings) can reject them (`strict`) or keep them (`...field`) |
@@ -1368,7 +1368,7 @@ A library names the model's fields with receiver-bound forms. They are a closed 
 
 | Form | Meaning |
 | --- | --- |
-| `Self`, `Self?`, `list<Self>` | The model whose block value starts the chain. Results are checked data |
+| `Self`, `Self?`, `list<Self>` | The model whose block value starts the chain. Results are checked data, each row of a list too |
 | `column: Self.Field` | One field word, `.title` or a bare `title`. A local binding wins over a bare word |
 | `values: Self` | Named arguments that are model fields, each checked against its field type. `null` means `IS NULL`. Lists are not supported yet |
 
@@ -1659,7 +1659,7 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
 | Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
 | Default table | When the library's `block` takes `table: string? = null`, a model without `table:` is named in snake case and plural: `BlogPost` is `blog_posts`, `HTTPLog` is `http_logs`. `kscript/orm` needs a release that does this. See the endings below |
-| Shared table | Two models on one table are `KS_DUPLICATE`, unless both write `table:`. This covers other files, libraries, models declared inside functions and blocks, casing (`HTTPLog`, `HttpLog`) and a default equal to a written `table:`. A model the compiler names can never share a hidden link table. A written `table:` that does is left to the library, as before |
+| Shared table | Two models on one table are `KS_DUPLICATE`, unless both write `table:`. This covers other files, libraries, models declared inside functions and blocks, casing (`HTTPLog`, `HttpLog`) and a default equal to a written `table:`. No model may share a hidden link table, with or without `table:`, because it would read and write the pairs. Write `(through: PostTag)` to use your own model |
 | Written table | With such a library, `table:` is text or a constant. Anything computed, `null` included, is `KS_CONST`. A direct `orm.block(..)` call is not a model declaration and is not checked |
 | Many to many | The record named `ManyToMany`. Both models need an `Id`. The library receives `by` and `to`, the link table's columns for this model's ID and the other's: each model's name in lower case with underscores, `BlogPost` as `blog_post`. It creates the table |
 | `(through: PostTag)` | Your own link model instead. It needs one field of each model's ID type. The library receives those as `by` and `to`, and the model as `through`. When both models are the same, `by:` names the field with this model's ID: `(through: Follow, by: .follower)` |

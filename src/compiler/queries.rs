@@ -170,7 +170,7 @@ impl Compiler<'_, '_> {
                 };
                 format!("#{id}{nullable}")
             }
-            // Typed lists of user types are unsupported (R9).
+            "Self[]" => format!("#{record}[]{nullable}"),
             _ => "list".into(),
         })
     }
