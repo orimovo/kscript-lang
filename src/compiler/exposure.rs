@@ -2,10 +2,42 @@
 //! A block library that declares record types opts in with an
 //! `exposed: bool` parameter on `block`. In a program that holds one, a route
 //! handler's result must then be a type whose whole shape the compiler knows,
-//! so no unexposed model can travel in it. Everything else is refused.
+//! so no unexposed model can travel in it. Everything else is refused, except
+//! a field of an exposed model that holds an unexposed one: that field is left
+//! out of the result, and `check` and the editor say so.
 use super::*;
+use crate::syntax::Child;
 
 const FLAG: &str = "exposed";
+
+/// `Model.field` and the unexposed model it holds, by rule and field.
+type Skipped = BTreeMap<(usize, String), (String, String)>;
+
+/// The declared type a field, a list or a nullable one holds.
+fn held(ty: &str) -> Option<usize> {
+    let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
+    rule_id(ty.trim_end_matches('?').trim_end_matches("[]"))
+}
+
+/// The same type, naming the copy of a rule that has one. A list of lists has
+/// no element rule, so it cannot lose a field.
+fn renamed(ty: &str, copies: &BTreeMap<usize, usize>, at: Span) -> Result<String> {
+    let Some((id, copy)) = held(ty).and_then(|id| Some((id, copies.get(&id)?))) else {
+        return Ok(ty.into());
+    };
+    if ty.contains("[][]") {
+        return Err(unseen(at));
+    }
+    Ok(ty.replacen(&format!("#{id}"), &format!("#{copy}"), 1))
+}
+
+fn unseen(at: Span) -> Value {
+    err(
+        "KS_EXPOSE",
+        at,
+        "This result could hold an unexposed model. Declare the handler's result as a struct, a list<T> of one or a scalar",
+    )
+}
 
 fn opted_in(module: &Module) -> bool {
     let typed = |s: &Stmt| matches!(&s.kind, S::Fn(f) if f.typed_field());
@@ -22,8 +54,9 @@ fn scalar(ty: &str) -> bool {
         && (crate::values::TYPES.contains(&ty) || text_native(ty))
 }
 
-/// The header of the block that declared the record type `name`.
-fn header<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg])> {
+/// The block that declared the record type `name`: its library, header and
+/// fields.
+fn declared<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg], &'a [Child])> {
     module.stmts.iter().find_map(|stmt| {
         let value = match &stmt.kind {
             S::Bind {
@@ -45,14 +78,40 @@ fn header<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg])> {
             }
             _ => return None,
         };
-        let E::Scope(target, args, _) = &value.kind else {
+        let E::Scope(target, args, children) = &value.kind else {
             return None;
         };
         let E::Name(alias) = &target.kind else {
             return None;
         };
-        (args.first().and_then(Arg::implicit_name) == Some(name))
-            .then_some((alias.as_str(), args.as_slice()))
+        (args.first().and_then(Arg::implicit_name) == Some(name)).then_some((
+            alias.as_str(),
+            args.as_slice(),
+            children.as_slice(),
+        ))
+    })
+}
+
+/// The library module whose block declared the record type `name`.
+pub(super) fn library(module: &Module, name: &str) -> Option<usize> {
+    module.imports.get(declared(module, name)?.0).copied()
+}
+
+/// The field a model declares with the library's own `Id`: its key. A field
+/// written `Cat.Id` holds another row's.
+pub(super) fn key_field<'a>(module: &'a Module, record: &Refinement) -> Option<&'a str> {
+    let (alias, _, children) = declared(module, &record.name)?;
+    let own = |field: &str| {
+        let is_own = |ty: &str| ty.strip_prefix(record.name.as_str()) == Some(".Id");
+        record
+            .members
+            .iter()
+            .any(|(n, ty)| n == field && is_own(ty))
+    };
+    children.iter().find_map(|child| {
+        let (_, ty) = child.property.as_ref()?;
+        let library = ty.strip_prefix(alias) == Some(".Id") || ty == "Id";
+        (library && own(&child.name)).then_some(child.name.as_str())
     })
 }
 
@@ -83,19 +142,72 @@ impl Compiler<'_, '_> {
                 _ => {}
             }
         }
+        self.composes_exposed(args)
+    }
+
+    /// `with [Secret]` copies the fields of `Secret`, so an exposed model may
+    /// compose only exposed ones, however far down.
+    fn composes_exposed(&self, args: &[Arg]) -> Result<()> {
+        let Some(first) = args.first() else {
+            return Ok(());
+        };
+        let at = (first.start, first.end);
+        let types = &self.cx.type_ids[self.module];
+        let Some(&id) = first.implicit_name().and_then(|name| types.get(name)) else {
+            return Ok(());
+        };
+        if !self.model_exposed(id).is_some_and(|(_, exposed)| exposed) {
+            return Ok(());
+        }
+        for part in self.cx.traits(id, at)? {
+            if let Some(name) = self.unexposed(part) {
+                let mut diag = err(
+                    "KS_EXPOSE",
+                    at,
+                    "An exposed model cannot take its fields from an unexposed one. Mark that model exposed, or write the public fields here",
+                );
+                diag["model"] = name.into();
+                return Err(diag);
+            }
+        }
         Ok(())
     }
 
-    /// Refuse a handler result that is, or could hold, an unexposed model.
-    /// `response` is the type of the block's `handle` value.
-    pub(super) fn returnable(&self, actual: &str, response: &str, at: Span) -> Result<()> {
+    /// Refuse a handler result that is, or could hold, an unexposed model,
+    /// and drop the fields of exposed models that hold one from the value on
+    /// the stack. `response` is the type of the block's `handle` value.
+    pub(super) fn returnable(&mut self, actual: &str, response: &str, at: Span) -> Result<()> {
         // The library's own response record is a reply, not app data: its
         // header map is part of that protocol.
         let reply = rule_id(response).is_some() && actual.trim_end_matches('?') == response;
         if reply || !self.cx.modules.iter().any(opted_in) {
             return Ok(());
         }
-        self.visible(actual, at, &mut HashSet::new())
+        let mut skipped = BTreeMap::new();
+        let mut seen = HashSet::new();
+        self.visible(actual, at, &mut seen, &mut skipped)?;
+        if skipped.is_empty() {
+            return Ok(());
+        }
+        self.project(actual, at, &seen, &skipped)?;
+        let names = |n: fn(&(String, String)) -> &str| {
+            let mut found: Vec<_> = skipped.values().map(n).collect();
+            found.sort_unstable();
+            found.dedup();
+            found.join(", ")
+        };
+        let (fields, models) = (names(|s| &s.0), names(|s| &s.1));
+        let mut note = err(
+            "KS_SKIPPED",
+            at,
+            &format!("Left out of the response: {fields}. Not exposed: {models}"),
+        );
+        note["severity"] = "warning".into();
+        note["file"] = json!(self.cx.modules[self.module].path.to_string_lossy());
+        if !self.cx.notes.contains(&note) {
+            self.cx.notes.push(note);
+        }
+        Ok(())
     }
 
     /// A view's own markup is not checked, but a model posing as a view (a
@@ -103,26 +215,27 @@ impl Compiler<'_, '_> {
     pub(super) fn renderable(&self, actual: &str, at: Span) -> Result<()> {
         let item = actual.trim_end_matches('?').trim_end_matches("[]");
         if rule_id(item).is_some_and(|id| self.unexposed(id).is_some()) {
-            return self.visible(item, at, &mut HashSet::new());
+            return self.visible(item, at, &mut HashSet::new(), &mut BTreeMap::new());
         }
         Ok(())
     }
 
-    fn visible(&self, ty: &str, at: Span, seen: &mut HashSet<usize>) -> Result<()> {
+    /// `skipped` receives each field of an exposed model to leave out, by the
+    /// model's rule and the field, with both names.
+    fn visible(
+        &self,
+        ty: &str,
+        at: Span,
+        seen: &mut HashSet<usize>,
+        skipped: &mut Skipped,
+    ) -> Result<()> {
         let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
         let ty = ty.trim_end_matches('?');
         if let Some(item) = ty.strip_suffix("[]") {
-            return self.visible(item, at, seen);
+            return self.visible(item, at, seen, skipped);
         }
-        let opaque = || {
-            err(
-                "KS_EXPOSE",
-                at,
-                "This result could hold an unexposed model. Declare the handler's result as a struct, a list<T> of one or a scalar",
-            )
-        };
         let Some(id) = rule_id(ty) else {
-            return if scalar(ty) { Ok(()) } else { Err(opaque()) };
+            return if scalar(ty) { Ok(()) } else { Err(unseen(at)) };
         };
         if !seen.insert(id) {
             return Ok(());
@@ -143,24 +256,131 @@ impl Compiler<'_, '_> {
             // A refinement or a string enum is its scalar base. Any other
             // kind of rule is refused until it is understood here.
             base if scalar(base) => return Ok(()),
-            _ => return Err(opaque()),
+            _ => return Err(unseen(at)),
         }
+        let model = self.model_exposed(id).map(|(name, _)| name);
         for (field, kind) in &rule.fields {
             // A private value is sealed, so no output writes it.
-            if rule.private(field) != Some(true) {
-                self.visible(kind, at, seen)?;
+            if rule.private(field) == Some(true) {
+                continue;
+            }
+            if let Some(model) = model
+                && let Some(inner) = self.holds_unexposed(kind, &mut HashSet::new())
+            {
+                let names = (format!("{model}.{field}"), inner.to_owned());
+                skipped.insert((id, field.clone()), names);
+                continue;
+            }
+            self.visible(kind, at, seen, skipped)?;
+        }
+        Ok(())
+    }
+
+    /// The unexposed model a type holds, without looking inside an exposed
+    /// one: that model leaves out its own fields.
+    fn holds_unexposed(&self, ty: &str, seen: &mut HashSet<usize>) -> Option<&str> {
+        let id = held(ty)?;
+        if !seen.insert(id) {
+            return None;
+        }
+        match self.model_exposed(id) {
+            Some((name, exposed)) => (!exposed).then_some(name),
+            None => {
+                let rule = &self.cx.program.rules[id];
+                rule.fields
+                    .iter()
+                    .filter(|(field, _)| rule.private(field) != Some(true))
+                    .find_map(|(_, kind)| self.holds_unexposed(kind, seen))
             }
         }
+    }
+
+    /// Check the value on the stack against a copy of its type without the
+    /// skipped fields. A checked record keeps only its declared fields.
+    fn project(
+        &mut self,
+        ty: &str,
+        at: Span,
+        seen: &HashSet<usize>,
+        skipped: &Skipped,
+    ) -> Result<()> {
+        // Every type that loses a field, or holds one that does, is copied.
+        let mut copies: BTreeMap<usize, usize> = skipped.keys().map(|(id, _)| (*id, 0)).collect();
+        let kept = |id: usize, field: &String| !skipped.contains_key(&(id, field.clone()));
+        loop {
+            let more: Vec<usize> = seen
+                .iter()
+                .copied()
+                .filter(|id| !copies.contains_key(id))
+                .filter(|&id| {
+                    let rule = &self.cx.program.rules[id];
+                    rule.fields.iter().any(|(field, kind)| {
+                        rule.private(field) != Some(true)
+                            && held(kind).is_some_and(|inner| copies.contains_key(&inner))
+                    })
+                })
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            copies.extend(more.into_iter().map(|id| (id, 0)));
+        }
+        for (&id, copy) in &mut copies {
+            // A tagged value is known by its own type, so it loses nothing.
+            if self.cx.program.rules[id].base != "map" {
+                return Err(unseen(at));
+            }
+            *copy = self.cx.program.rules.len();
+            self.cx.program.rules.push(instances::placeholder());
+        }
+        for (&id, &copy) in &copies {
+            let mut rule = self.cx.program.rules[id].clone();
+            rule.fields.retain(|field, _| kept(id, field));
+            rule.optional.retain(|field| kept(id, field));
+            let private: Vec<_> = rule
+                .fields
+                .keys()
+                .filter(|field| rule.private(field) == Some(true))
+                .cloned()
+                .collect();
+            for (field, kind) in &mut rule.fields {
+                if !private.contains(field) {
+                    *kind = renamed(kind, &copies, at)?;
+                }
+            }
+            self.cx.program.rules[copy] = rule;
+        }
+        let kind = renamed(ty, &copies, at)?;
+        let plain = kind.trim_end_matches('?');
+        let id = match (rule_id(plain), plain.strip_suffix("[]")) {
+            (Some(id), _) => id,
+            (None, Some(item)) if rule_id(item).is_some() => {
+                let mut rule = instances::placeholder();
+                rule.base = "list";
+                rule.fields.insert("#item".into(), item.into());
+                self.cx.program.rules.push(rule);
+                self.cx.program.rules.len() - 1
+            }
+            _ => return Err(unseen(at)),
+        };
+        let pc = self.emit(Op::Refine(id, ty.ends_with('?'), false));
+        self.spans[pc] = at;
         Ok(())
     }
 
     /// The name of the model behind `#id` when it is not exposed.
     fn unexposed(&self, id: usize) -> Option<&str> {
+        self.model_exposed(id)
+            .and_then(|(name, exposed)| (!exposed).then_some(name))
+    }
+
+    /// The model behind `#id` of a library that opted in, and its mark.
+    fn model_exposed(&self, id: usize) -> Option<(&str, bool)> {
         let name = self.cx.declarations.get(id)?.name.as_str();
         let module =
             (0..self.cx.type_ids.len()).find(|&m| self.cx.type_ids[m].get(name) == Some(&id))?;
         let module = &self.cx.modules[module];
-        let (alias, args) = header(module, name)?;
+        let (alias, args, _) = declared(module, name)?;
         let library = &self.cx.modules[*module.imports.get(alias)?];
         let exposed = args
             .iter()
@@ -170,6 +390,6 @@ impl Compiler<'_, '_> {
                 (None, E::Name(word)) => word == FLAG,
                 _ => false,
             });
-        (opted_in(library) && !exposed).then_some(name)
+        opted_in(library).then_some((name, exposed))
     }
 }
