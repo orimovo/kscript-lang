@@ -1,6 +1,6 @@
 # Working on KScript
 
-Update [progress](PROGRESS.md) with verified changes, gaps and reproducible checks. Start with [the design record](README.md), [delivery order](docs/roadmap.md) and [quality gates](docs/ci-cd.md). Read each chapter that owns the behaviour you are changing. Identify the milestone, relevant rule and acceptance case before editing. Keep changes small enough to verify against that case.
+Record verified changes, gaps and reproducible checks in a new file per change, `progress/YYYY-MM-DD-short-slug.md`. [Earlier history](PROGRESS.md) is kept and takes no new entries. Start with [the design record](README.md), [delivery order](docs/roadmap.md) and [quality gates](docs/ci-cd.md). Read each chapter that owns the behaviour you are changing. Identify the milestone, relevant rule and acceptance case before editing. Keep changes small enough to verify against that case.
 
 For performance work, read [SUGGESTIONS.md](SUGGESTIONS.md) for measured experiments, limitations and regression cases. Check the current implementation before using a suggestion.
 
