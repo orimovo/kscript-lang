@@ -1,0 +1,3 @@
+# Default table names
+
+Unreleased, every profile; compiler change. When a library's `block` takes `table: string? = null`, the compiler names the table of a model that leaves it out: snake case and plural with common English endings (`categories`, `statuses`, `boxes`; [rules](../docs/language.md#model-ids-and-relations)). ⚠️ Two models on one table are now `KS_DUPLICATE` unless both write `table:`. The released `kscript/orm` requires `table`, so nothing changes until a library release takes it as optional ([kscript-libraries#116](https://github.com/orimovo/kscript-libraries/pull/116), which must ship in the same catalogue tag as kscript-libraries#112, or `categorys` tables would later be renamed). Check: `cargo test --locked --all-features --test default_tables`.
