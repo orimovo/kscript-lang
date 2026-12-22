@@ -1,8 +1,13 @@
 use serde_json::Value;
-use std::{env, fs, process::Command};
+use std::{env, fs, process::Command, sync::Mutex};
+
+// Both tests copy the CLI and run the copy. A child forked while the other test
+// is still writing holds that file open, and Linux reports "Text file busy".
+static SERIAL: Mutex<()> = Mutex::new(());
 
 #[test]
 fn update_is_reserved_and_refuses_redirects_and_unmanaged_installations() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let root = env::temp_dir().join(format!("kscript 'update' {}", std::process::id()));
     let bin = root.join("bin");
     fs::create_dir(&root).unwrap();
@@ -66,6 +71,7 @@ fn update_is_reserved_and_refuses_redirects_and_unmanaged_installations() {
 
 #[test]
 fn chrome_is_developer_only_and_never_uses_project_commands() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = env::temp_dir().join(format!("kscript-chrome-cli-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let cli = dir.join(format!("kscript{}", env::consts::EXE_SUFFIX));
