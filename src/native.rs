@@ -151,12 +151,18 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
     ] = <[&str; 13]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
         .expect("thirteen packed runtime sources");
+    // A function nothing calls is not written out. The others keep their
+    // numbers, which a failure prints.
+    let entered = program.reachable();
+    let reached = || {
+        let all = program.bodies.iter().enumerate();
+        all.filter(|(id, _)| entered[*id])
+    };
+    let reads_ahead = reached()
+        .flat_map(|(_, b)| &b.ops)
+        .any(|op| layout(program, *op).is_some());
     // Only programs that assign under a binding carry the code for it.
-    if program
-        .bodies
-        .iter()
-        .any(|b| b.ops.iter().any(|op| matches!(op, Op::SetPath(..))))
-    {
+    if reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::SetPath(..)))) {
         writeln!(source, "mod assign {{\n{assign}\n}}").unwrap();
     }
     for (name, code) in [
@@ -187,7 +193,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 Err("KS_METHOD".into())
             }"#;
     // codec.rs ships only with programs that call one of its methods.
-    let codec = if program.bodies.iter().flat_map(|b| &b.ops).any(|op| {
+    let codec = if reached().flat_map(|(_, b)| &b.ops).any(|op| {
         matches!(*op, Op::Method(k, _) if matches!(
             program.strings[k].as_ref(),
             "parseJson"
@@ -214,10 +220,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     };
     writeln!(source, "pub mod codec {{\n{codec}\n}}").unwrap();
     // As does slots.rs, only with an add-on that uses `call.key` or `slot`.
-    let slots = if program
-        .bodies
-        .iter()
-        .flat_map(|b| &b.ops)
+    let slots = if reached()
+        .flat_map(|(_, b)| &b.ops)
         .any(|op| matches!(*op, Op::Method(k, _) if program.strings[k].starts_with("#slot")))
     {
         runtime_source(slots)
@@ -239,13 +243,17 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         .any(|body| body.ops.iter().any(|op| matches!(op, Op::Host(_))))
     {
         let uses = |name: &str| {
-            program
-                .bodies
-                .iter()
-                .flat_map(|b| &b.ops)
+            reached()
+                .flat_map(|(_, b)| &b.ops)
                 .any(|op| matches!(*op,Op::Host(k) if program.strings[k].as_ref()==name))
         };
-        let connect = if uses("hostExchange") || uses("hostRedisRead") {
+        // Start-up reads the flags these two grant. An unused call still
+        // decides whether a program takes them, as it does `setup` itself.
+        let holds = |name: &str| {
+            let mut ops = program.bodies.iter().flat_map(|b| &b.ops);
+            ops.any(|op| matches!(*op,Op::Host(k) if program.strings[k].as_ref()==name))
+        };
+        let connect = if holds("hostExchange") || holds("hostRedisRead") {
             include_str!("connect.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::net::SocketAddr,&'static str> {Err("KS_GRANT")}
@@ -254,7 +262,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         };
         writeln!(source, "mod connect {{\n{connect}\n}}").unwrap();
         // Threads only for a program with a block worth reading ahead for.
-        let ahead = if reads_ahead(program) {
+        let ahead = if reads_ahead {
             writeln!(source, "mod packed {{\n{}\n}}", include_str!("packed.rs")).unwrap();
             runtime_source(include_str!("ahead.rs"))
         } else {
@@ -278,7 +286,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }"#
         };
         writeln!(source, "mod service {{\n{service}\n}}").unwrap();
-        let process = if uses("hostProcess") || provider {
+        let process = if ["hostProcess", "hostService", "hostServiceRead"]
+            .map(holds)
+            .contains(&true)
+        {
             include_str!("process.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::path::PathBuf,&'static str> {Err("KS_GRANT")}
@@ -327,7 +338,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn fail(&self, _: u64) {}
                 pub fn wait(&self, _: Duration) {}
                 pub fn upgrade(&self,_:&TcpStream,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
-                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>,_:std::time::Instant)->Result<Val,&'static str>{Err("KS_GRANT")}
             }"#
         };
         writeln!(source, "mod sockets {{\n{sockets}\n}}").unwrap();
@@ -392,10 +403,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         .unwrap();
     }
     source.push_str("] }\n");
-    let targets: BTreeSet<_> = program
-        .bodies
-        .iter()
-        .flat_map(|b| &b.ops)
+    let targets: BTreeSet<_> = reached()
+        .flat_map(|(_, b)| &b.ops)
         .filter_map(|op| match op {
             Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
             _ => None,
@@ -416,20 +425,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }\n",
         );
     }
-    let closures: BTreeSet<_> = program
-        .bodies
-        .iter()
-        .flat_map(|b| &b.ops)
+    let closures: BTreeSet<_> = reached()
+        .flat_map(|(_, b)| &b.ops)
         .filter_map(|op| match op {
             Op::Closure(body, _, _) => Some(*body),
             _ => None,
         })
         .collect();
-    if program
-        .bodies
-        .iter()
-        .any(|b| b.ops.iter().any(|op| matches!(op, Op::Apply(_))))
-    {
+    if reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Apply(_)))) {
         // The function value sits below its arguments. Bind the arguments to
         // the first slots, drop the function, then restore its captures.
         source.push_str(
@@ -450,7 +453,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }\n",
         );
     }
-    for (id, body) in program.bodies.iter().enumerate() {
+    for (id, body) in reached() {
+        let begin = source.len();
         let mut blocks = BTreeSet::from([0]);
         for (i, op) in body.ops.iter().enumerate() {
             match *op {
@@ -578,7 +582,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 instruction(&mut source, program, op, operands);
                 pc += 1;
             }
-            if source.len() > 16 * 1024 * 1024 {
+            // What a function takes of the stack grows with its size. It is
+            // called with half of the stack left, far more than this can take.
+            if source.len() > 16 * 1024 * 1024 || source.len() - begin > 8 * 1024 * 1024 {
                 return Err(crate::diagnostic(
                     "KS_NATIVE_LIMIT",
                     "Generated program too large",
@@ -598,7 +604,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 "cycles=cycle::Cycle::default();"
             };
-            let caught = if reads_ahead(program) {
+            let caught = if reads_ahead {
                 "ahead::caught(s.depth,dest);"
             } else {
                 ""
@@ -607,9 +613,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         source.push_str("}\n");
     }
-    if reads_ahead(program) {
+    if reads_ahead {
         source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let s=&mut state; let _=match body {");
-        for id in 0..program.bodies.len() {
+        for (id, _) in reached() {
             if !marked(program, id).is_empty() {
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();
             }
@@ -637,11 +643,6 @@ fn layout(program: &Program, op: Op) -> Option<&[usize]> {
     }
     let _ = (program, op);
     None
-}
-
-fn reads_ahead(program: &Program) -> bool {
-    let mut ops = program.bodies.iter().flat_map(|body| &body.ops);
-    ops.any(|op| layout(program, *op).is_some())
 }
 
 /// Where the entries of a body's marked blocks start: after each key.

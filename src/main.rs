@@ -61,7 +61,6 @@ mod pack_codec;
 mod packed;
 #[cfg(feature = "host")]
 mod process;
-#[cfg(any(test, feature = "fast-build"))]
 mod prune;
 mod refinement;
 mod runtime;

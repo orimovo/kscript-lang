@@ -347,3 +347,9 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | Sockets whose clients read nothing could keep `send` from working for others | Fixed: `a_socket_that_reads_nothing_gives_way_to_one_that_does` |
 | Two limits could be passed by one | Fixed: `the_last_place_is_given_once`, `a_head_has_a_strict_limit` |
 | Calls that nest without end in a function with many values ended a `--native` program | Fixed: `calls_without_end_are_an_error`, `calls_without_end_fail_only_their_request` |
+| A `send` without room could outlast its run, and pass the limit of its socket | Fixed: `a_send_without_room_ends_with_its_run`, `a_socket_has_its_limit_after_a_wait_too` |
+| Replies that waited for their file could not end or give way, and could keep their place | Fixed: `a_reply_that_waits_for_storage_gives_way_and_ends_in_time`, `a_reply_whose_file_nobody_reads_gives_its_place_back`, `a_file_reply_keeps_room_for_its_next_part` |
+| A pause, or a host at rest, changed how long a request may wait | Fixed: `a_pause_of_the_host_is_not_a_wait_for_a_worker`, `a_host_at_rest_does_not_stretch_a_wait` |
+| A worker that ended still counted as busy | Fixed: `a_worker_that_ends_is_not_busy` |
+| The stack of deep calls stayed with a small process | Fixed: `stacks_take_a_small_part_of_a_small_budget`, `calls_without_end_fail_only_their_request` |
+| Requests that waited for memory could keep every worker from small ones | Fixed: `a_wait_for_memory_does_not_keep_the_last_worker` |
