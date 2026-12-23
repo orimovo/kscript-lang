@@ -102,11 +102,12 @@ export fn reply(text: string) { let _ = hostSend(\"HTTP/1.1 200 OK\\r\\n\\r\\n\"
         let mut client = TcpStream::connect(&address).unwrap();
         write!(client, "GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
         let mut reply = String::new();
-        // A value the rules refuse ends its request without a reply.
-        let _ = client.read_to_string(&mut reply);
-        reply
-            .split_once("\r\n\r\n")
-            .map(|(_, body)| body.to_owned())
+        client.read_to_string(&mut reply).unwrap();
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        // A value the rules refuse ends its request, which the host answers.
+        let failed = head.starts_with("HTTP/1.1 500 ");
+        assert!(failed || head.starts_with("HTTP/1.1 200 "));
+        (!failed).then(|| body.to_owned())
     };
     std::thread::scope(|scope| {
         for _ in 0..4 {

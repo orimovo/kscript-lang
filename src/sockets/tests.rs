@@ -653,7 +653,7 @@ fn a_send_queue_that_never_drains_is_bounded() {
         }
     }
     assert!(refused);
-    assert!(sockets.lock().out_total <= MAX_OUT_TOTAL);
+    assert!(sockets.lock().out_total <= MAX_KEPT);
     let too_long = Val::Str("x".repeat(MAX_MESSAGE + 1).into());
     assert!(
         sockets

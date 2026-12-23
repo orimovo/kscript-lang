@@ -202,7 +202,7 @@ KS_UUID_VARIANT	Unsupported UUID variant	UUID values must use the standard RFC v
 KS_UUID_VERSION	Invalid UUID version	A UUID version digit must be between 1 and 8.	Use a UUID whose version digit is 1 to 8.
 KS_VALUE	Argument needs a value	An argument that is not a flag must be given a value.	Add a value after the argument label, such as to: destination.
 KS_VALUE_LIMIT	Value size limit exceeded	Values are capped on size, item count and nesting depth.	Reduce the value's size or nesting, or process it in smaller pieces.
-KS_VIEW	Invalid view reference	View markup references must be closed with } and cannot sit inside svg or math, with a bounded path length.	Close the reference or k: tag, and keep slots outside svg or math content.
+KS_VIEW	Invalid view reference	View markup references must be closed with } and sit only where a value can be made safe, with a bounded path length.	Close the reference or k: tag. In svg, style and JSON scripts use only the slots the guide lists.
 KS_WRITE	Cannot save package	Adding a library must write the reviewed package files into the project without error.	Check the folder is writable and has free space, then rerun kscript lib add.
 KS_LOCK_UPDATED	Dependency lock refreshed	Your own manifest or imports changed, so the lock was rewritten. This is a notice, not a failure.	Review the lock diff before committing. A widened grant or a changed package never refreshes this way; run kscript lock to accept it.
 KS_SEALED	Sealed type created outside its module	Only the module that declares a sealed type can turn a string into it.	Call a function exported by that module that returns the type.

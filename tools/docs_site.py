@@ -85,7 +85,16 @@ def site_assets(root, files, assets, version):
         files[assets + name] = data
 
 
-def docs_tree(root, files, version, versions):
+def published(releases):
+    """The native releases' versions, newest first, from the folder tools/site_releases.py wrote."""
+    listed = Path(releases) / "releases.txt" if releases else None
+    if not listed or listed.is_symlink() or not listed.is_file():
+        return []
+    rows = (line.split("|")[0] for line in listed.read_text(encoding="utf-8").splitlines())
+    return [v for v in rows if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v)]
+
+
+def docs_tree(root, files, version, versions, latest):
     """Run `kscript docs --export` and add its pages under /docs/ or /docs/X.Y.Z/."""
     docs = f"/docs/{version}/" if version else "/docs/"
     assets = docs + "assets/"
@@ -123,7 +132,7 @@ def docs_tree(root, files, version, versions):
             files[url] = path.read_bytes()
     # Each tree has its own copy, so the picker works from any archived release.
     files[docs + "versions.json"] = json.dumps(
-        {"versions": [{"version": "latest", "url": "/docs/"}] + [{"version": v, "url": f"/docs/{v}/"} for v in versions]},
+        {"latest": latest, "versions": [{"version": "latest", "url": "/docs/"}] + [{"version": v, "url": f"/docs/{v}/"} for v in versions]},
         separators=(",", ":")).encode()
 
 
@@ -140,10 +149,14 @@ def home_pages(root, files, releases=None):
         output.mkdir()
         (source / ".keep").write_bytes(b"")
         (source / "releases.txt").write_bytes(b"")
+        (source / "earlier.txt").write_bytes(b"")
         if releases:
             for item in sorted(Path(releases).iterdir()):
-                if item.is_file() and not item.is_symlink() and re.fullmatch(r"(releases|files-[0-9.]+|notes-[0-9.]+)\.(txt|md)", item.name):
+                if item.is_file() and not item.is_symlink() and re.fullmatch(r"(releases|earlier|files-(cs-)?[0-9.]+|notes-(cs-)?[0-9.]+)\.(txt|md)", item.name):
                     (source / item.name).write_bytes(item.read_bytes())
+            history = Path(releases) / "releases.json"
+            if history.is_file() and not history.is_symlink():
+                files["/assets/releases.json"] = history.read_bytes()
         result = subprocess.run(
             [cli, "run", "main.kscript", "--read", "input", "--write", "output", "--locked"],
             cwd=project, capture_output=True, text=True, timeout=90,
@@ -159,7 +172,8 @@ def home_pages(root, files, releases=None):
 def render(files, root, version=None, versions=(), releases=None):
     if not version:
         site_assets(root, files, "/assets/", None)
-    docs_tree(root, files, version, versions)
+    newest = published(releases) or list(versions)
+    docs_tree(root, files, version, versions, newest[0] if newest else "")
     if not version:
         home_pages(root, files, releases)
 
@@ -209,7 +223,11 @@ def build(root=ROOT, version=None, versions=(), releases=None):
     known = sorted({*versions, *([version] if version else [])}, key=lambda v: tuple(map(int, v.split("."))), reverse=True)
     render(files, root, versions=known, releases=releases)
     if version:
-        render(files, root, version, known)
+        render(files, root, version, known, releases=releases)
+    # The release index editors read. Native releases only, oldest first.
+    listed = published(releases)
+    if listed:
+        files["/v/index.json"] = json.dumps({"latest": listed[0], "versions": listed[::-1]}, separators=(",", ":")).encode()
     validate(files)
     return files
 
