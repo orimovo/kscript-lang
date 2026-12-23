@@ -6,6 +6,7 @@
 // before an upgrade, frames before a message, and every buffer is bounded.
 use crate::{gc::Shared, values::Val};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, VecDeque},
     hash::{BuildHasher, RandomState},
     io::{self, Read, Write},
@@ -13,6 +14,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
@@ -31,11 +33,11 @@ pub const DEFAULT_MESSAGE: usize = 64 * 1024;
 // Messages waiting for a worker, per socket. Beyond it the host stops reading
 // that socket, so TCP flow control pushes back on the peer.
 const MAX_PENDING: usize = 8;
-// Received bytes waiting for a worker, across all sockets.
-const MAX_QUEUED: usize = 32 << 20;
-// Unsent bytes, per socket and in total.
+// Unsent bytes per socket.
 const MAX_OUT: usize = 2 << 20;
-const MAX_OUT_TOTAL: usize = 32 << 20;
+// What the host keeps for its clients in each direction, whatever the memory
+// budget. A small budget lowers it (`share`).
+const MAX_KEPT: usize = 32 << 20;
 // A peer that does not read for this long loses its socket.
 #[cfg(not(test))]
 const SLOW_READER: Duration = Duration::from_secs(10);
@@ -60,13 +62,35 @@ const MAX_IDLE: u64 = 3600;
 /// A connection must send its whole request head within this time.
 const DEFAULT_HEAD: Duration = Duration::from_secs(5);
 const MAX_HEAD_SECONDS: u64 = 5;
-/// Connections and sockets one peer address may hold at once.
+/// Connections one peer address may hold at once, and as many sockets.
 const DEFAULT_PER_IP: usize = 16;
-// Request heads being read, and heads read but waiting for a worker.
+// Requests being read, and those read but waiting for a worker.
 const MAX_HEADS: usize = 256;
-const MAX_READY: usize = 64;
+// Connections past their address's limit, which wait for one of its own to
+// end. An address has at most four times its limit here.
+const MAX_PARKED: usize = 128;
+// Replies the host sends for the workers.
+const MAX_REPLIES: usize = 128;
+// When there is no room for more, whoever is further behind than this gives
+// way: a request that is not all here, or a reply taken slower than MIN_RATE.
+const BEHIND: Duration = Duration::from_secs(1);
+// The one whose turn it is gives it up when it is this far behind.
+const TURN: Duration = Duration::from_millis(100);
+// How long a whole request waits for a worker. With the time it may then take
+// its client hears within ten seconds.
+const QUEUED: Duration = Duration::from_secs(5);
+// The most one pass counts against a client. The rest is a pause of the host,
+// such as a suspended process or a machine with too much to do.
+const PASS: Duration = Duration::from_millis(50);
+// How long the host may leave a client's bytes unread at no cost to it.
+const HELD: Duration = Duration::from_secs(30);
+const CHUNK: usize = 64 * 1024;
 const MAX_HEAD_BYTES: usize = 64 * 1024;
-const MAX_REFUSED: usize = 64;
+const MAX_REFUSED: usize = 32;
+// Many systems let a process have 1024 descriptors. A reply can hold a file
+// too, and the program needs some of its own.
+const _: () =
+    assert!(MAX_HEADS + MAX_PARKED + 2 * MAX_REPLIES + MAX_SOCKETS + MAX_REFUSED <= 1024 - 96);
 const REFUSED_FOR: Duration = Duration::from_secs(2);
 // Timers: a floor so a timer cannot become a busy loop, a ceiling for sanity,
 // and a few per socket.
@@ -76,7 +100,10 @@ const MAX_TIMERS: usize = 4;
 // The reactor sleeps between ticks, longer while nothing happens.
 const POLL_MIN: Duration = Duration::from_millis(1);
 const POLL_MAX: Duration = Duration::from_millis(5);
+const POLL_FRESH: Duration = Duration::from_micros(100);
+const POLL_FRESH_FOR: Duration = Duration::from_millis(3);
 const POLL_EMPTY: Duration = Duration::from_millis(50);
+const LOOK: Duration = Duration::from_millis(100);
 const QUIET_AFTER: Duration = Duration::from_secs(2);
 const SCAN_QUIET: Duration = Duration::from_millis(20);
 const MAX_LABELS: usize = 8;
@@ -90,6 +117,7 @@ const ABNORMAL: u16 = 1006;
 const BAD_DATA: u16 = 1007;
 const POLICY: u16 = 1008;
 const TOO_BIG: u16 = 1009;
+const LATER: u16 = 1013;
 
 /// Time since the host started, from a clock that never goes backwards. Every
 /// timeout and timer reads this one clock, so a test can drive it by hand.
@@ -156,6 +184,10 @@ pub trait Transport: Send {
     fn pull(&mut self, buf: &mut [u8]) -> io::Result<usize>;
     fn push(&mut self, buf: &[u8]) -> io::Result<usize>;
     fn close(&mut self);
+    /// Whether bytes are here that nobody read yet.
+    fn waiting(&self) -> bool {
+        false
+    }
 }
 
 impl Transport for TcpStream {
@@ -167,6 +199,9 @@ impl Transport for TcpStream {
     }
     fn close(&mut self) {
         let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+    fn waiting(&self) -> bool {
+        self.peek(&mut [0]).is_ok_and(|n| n > 0)
     }
 }
 
@@ -185,7 +220,9 @@ struct Inner {
 struct Limits {
     idle: Duration,
     head: Duration,
-    per_ip: usize,
+    per_ip: Option<usize>,
+    /// Bytes kept for clients in each direction.
+    share: usize,
 }
 
 impl Default for Limits {
@@ -193,25 +230,252 @@ impl Default for Limits {
         Limits {
             idle: DEFAULT_IDLE,
             head: DEFAULT_HEAD,
-            per_ip: DEFAULT_PER_IP,
+            per_ip: None,
+            share: MAX_KEPT,
         }
     }
 }
 
-/// A connection that has not finished its request head.
+/// A connection that has not sent its whole request. `since` starts again
+/// with the body.
 struct Head {
     stream: TcpStream,
     ip: IpAddr,
     since: Time,
+    pace: Pace,
+    /// The one that is read when there is no room for the others.
+    first: bool,
     bytes: Vec<u8>,
+    /// The head once it is complete. `bytes` is then its body.
+    head: Option<String>,
+    body: usize,
 }
 
-/// A connection whose head is read and that waits for a worker.
+impl Head {
+    fn left(&self) -> usize {
+        let whole = self.head.as_ref().map_or(MAX_HEAD_BYTES + 1, |_| self.body);
+        whole.saturating_sub(self.bytes.len())
+    }
+}
+
+/// A connection whose request is read and that waits for a worker.
 pub struct Ready {
     pub stream: TcpStream,
     pub head: String,
     pub remainder: Vec<u8>,
+    /// Always there once a worker has it.
+    pub claim: Option<Claim>,
     ip: IpAddr,
+    since: Time,
+}
+
+/// A place among its address's connections, given back when the connection
+/// ends. Never dropped while the table is locked.
+pub struct Claim {
+    inner: Arc<Inner>,
+    ip: IpAddr,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut table = self.inner.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.release_ip(self.ip);
+        drop(table);
+        self.inner.wake.notify_all();
+    }
+}
+
+/// A reply as far as its worker got with it.
+pub struct Unsent {
+    pub stream: TcpStream,
+    pub claim: Option<Claim>,
+    pub bytes: Vec<u8>,
+    pub rest: Option<crate::files::Rest>,
+}
+
+/// What a client has not taken yet, so no worker waits for it.
+struct Reply {
+    stream: TcpStream,
+    ip: Option<IpAddr>,
+    bytes: Vec<u8>,
+    sent: usize,
+    rest: Option<crate::files::Rest>,
+    since: Time,
+    until: Time,
+    progress: Time,
+    taken: u64,
+}
+
+/// The time that `bytes` may take at the slowest rate that keeps a place when
+/// there is no room for more.
+fn worth(bytes: u64) -> Duration {
+    Duration::from_secs_f64(bytes as f64 / crate::files::MIN_RATE as f64)
+}
+
+/// Whether a client keeps up with what it sends. Only its own time counts, and
+/// bytes that came early buy it none.
+#[derive(Clone, Copy)]
+struct Pace {
+    due: Time,
+    looked: Time,
+    held: Duration,
+    /// It had its turn and did not use it.
+    passed: bool,
+}
+
+impl Pace {
+    fn new(now: Time) -> Self {
+        Pace {
+            due: now,
+            looked: now,
+            held: Duration::ZERO,
+            passed: false,
+        }
+    }
+
+    /// Its turn begins, with its time so far forgiven once.
+    fn turn(&mut self, now: Time) {
+        if !self.passed {
+            self.due = now;
+        }
+    }
+
+    /// Whether its turn is over. Others go first from then on, and what it
+    /// waits is its own time.
+    fn over(&mut self, now: Time) -> bool {
+        let over = self.behind(now) > TURN;
+        self.passed |= over;
+        over
+    }
+
+    /// The host did nothing for `pause`.
+    fn excuse(&mut self, pause: Duration, now: Time) {
+        self.due = (self.due + pause).min(now);
+        self.looked = (self.looked + pause).min(now);
+    }
+
+    fn got(&mut self, bytes: usize, now: Time) {
+        self.due = (self.due + worth(bytes as u64)).min(now);
+    }
+
+    /// The time since the last look when it is the host's: `held` says that it
+    /// leaves bytes unread. Nobody waits for ever that way.
+    fn look(&mut self, now: Time, held: bool) -> Duration {
+        let gone = now.saturating_sub(self.looked);
+        self.looked = now;
+        if !held || self.passed || self.held > HELD {
+            return Duration::ZERO;
+        }
+        self.held += gone;
+        self.due += gone;
+        gone
+    }
+
+    fn behind(&self, now: Time) -> Duration {
+        now.saturating_sub(self.due)
+    }
+}
+
+/// How busy the workers are. Waiting and running are apart: a request that waits
+/// long says nothing about how long programs take.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Load {
+    /// Workers that run a request now.
+    active: usize,
+    /// Since the last report: the longest wait for a worker, the longest run,
+    /// the requests that no worker took in time, and the workers busy then.
+    waited: Duration,
+    ran: Duration,
+    late: usize,
+    busy: usize,
+    reported: Option<Time>,
+}
+
+impl Load {
+    /// What to tell whoever runs the service, once in a while.
+    fn report(&mut self, now: Time) -> Option<Load> {
+        let soon = |told: Time| now.saturating_sub(told) < QUEUED;
+        if self.late == 0 || self.reported.is_some_and(soon) {
+            return None;
+        }
+        let report = *self;
+        *self = Load {
+            active: self.active,
+            reported: Some(now),
+            ..Load::default()
+        };
+        Some(report)
+    }
+}
+
+thread_local! {
+    /// Since when this worker runs a request.
+    static RUNS: Cell<Option<Time>> = const { Cell::new(None) };
+}
+
+/// Since when workers find no room for what they send, and when they last did.
+#[derive(Clone, Copy, Default)]
+struct Pressure(Option<(Time, Time)>);
+
+impl Pressure {
+    /// How far behind one may be while a worker waits for its room: less when
+    /// that goes on for more than a moment.
+    fn patience(&mut self, now: Time) -> Duration {
+        self.0 = self
+            .0
+            .filter(|(_, last)| now.saturating_sub(*last) <= BEHIND);
+        match self.0 {
+            Some((since, _)) if now.saturating_sub(since) > BEHIND => TURN,
+            _ => BEHIND,
+        }
+    }
+
+    fn goes_on(&mut self, now: Time) {
+        self.0 = Some((self.0.map_or(now, |(since, _)| since), now));
+    }
+}
+
+impl Reply {
+    /// Whether some of its file is not read yet.
+    fn more(&self) -> bool {
+        self.rest.as_ref().is_some_and(|rest| rest.left() > 0)
+    }
+
+    /// The memory it has or is about to have.
+    fn kept(&self) -> usize {
+        let next = if self.more() { CHUNK } else { 0 };
+        self.bytes.capacity().max(next)
+    }
+
+    /// False once all of it is out or no more can be. A file that changed ends
+    /// the reply short of its declared length.
+    fn refill(&mut self) -> bool {
+        for _ in 0..16 {
+            let next = self.rest.as_mut().map(|rest| rest.next(&mut self.bytes));
+            self.sent = 0;
+            if !matches!(next, Some(Ok(true))) {
+                let _ = crate::system::end(&self.stream);
+                return false;
+            }
+            match crate::system::push(&self.stream, &self.bytes) {
+                Ok(sent) => {
+                    self.sent = sent;
+                    self.taken += sent as u64;
+                }
+                Err(_) => return false,
+            }
+            if self.sent < self.bytes.len() {
+                break;
+            }
+        }
+        true
+    }
+
+    fn behind(&self, now: Time) -> Duration {
+        // The system takes the first part without the client reading any.
+        let late = now.saturating_sub(self.since + worth(self.taken));
+        late.max(now.saturating_sub(self.progress))
+    }
 }
 
 /// The next piece of work for a worker.
@@ -231,13 +495,30 @@ struct Table {
     reactor: bool,
     clock: Clock,
     now: Time,
+    /// When the last pass was.
+    passed: Time,
     limits: Limits,
     listener: Option<TcpListener>,
     loopback: bool,
+    /// What ends a head. Only a blank line means HTTP.
+    delimiter: Vec<u8>,
     heads: Vec<Head>,
     ready: VecDeque<Ready>,
-    // Heads and sockets per peer address.
+    parked: VecDeque<(TcpStream, IpAddr, Time)>,
+    replies: Vec<Reply>,
+    load: Load,
+    /// Of replies, and of what sockets have to send.
+    pressed: [Pressure; 2],
+    /// Those that wait for the next part of their file, and who reads it.
+    reading: usize,
+    files: Option<Sender<Reply>>,
+    // Connections per peer address until their reply is sent. Sockets have
+    // a count of their own, so they never keep a plain request out.
     ips: BTreeMap<IpAddr, usize>,
+    // Bytes received that no worker has yet, as of this pass.
+    arrived: usize,
+    // The socket that is read when there is no room for the others.
+    first: Option<u64>,
     // Refused connections, read until the peer is done or time runs out.
     refused: Vec<(TcpStream, Time)>,
     // Alternates between plain requests and socket events.
@@ -280,7 +561,13 @@ struct Sock {
     binary_message: bool,
     out: VecDeque<u8>,
     progress: Time,
+    // Of the client with what is sent to it.
+    takes: Pace,
     started: Option<Time>,
+    // The first part of a message in several frames.
+    begun: Option<Time>,
+    // Of the message that is not whole yet.
+    pace: Pace,
     // The last complete frame from the peer, and how long silence is allowed.
     active: Time,
     idle: Duration,
@@ -407,9 +694,19 @@ fn tag(text: &str) -> bool {
 }
 
 impl Sock {
+    fn kept(&self) -> usize {
+        self.input.len() + self.fragments.len()
+    }
+
+    /// Since when a message is not whole.
+    fn unfinished(&self) -> Option<Time> {
+        self.begun.or(self.started)
+    }
+
     fn queue(&mut self, bytes: Vec<u8>, total: &mut usize, now: Time) {
         if self.out.is_empty() {
             self.progress = now;
+            self.takes = Pace::new(now);
         }
         *total += bytes.len();
         // The host thread frees what a worker queues here.
@@ -459,7 +756,10 @@ impl Table {
             return;
         };
         self.out_total = self.out_total.saturating_sub(sock.out.len());
-        sock.out.clear();
+        // A worker may take a while to hear of it.
+        sock.out = VecDeque::new();
+        sock.input = Vec::new();
+        sock.fragments = Vec::new();
         sock.state = State::Dead;
         sock.stop_timers();
         sock.report(code, false);
@@ -484,6 +784,166 @@ impl Table {
         self.now = self.clock.now();
     }
 
+    /// Behind a proxy on this machine every client has one address, and nobody
+    /// else can reach a loopback listener. The totals still hold there.
+    fn per_ip(&self) -> usize {
+        self.limits.per_ip.unwrap_or(if self.loopback {
+            MAX_HEADS
+        } else {
+            DEFAULT_PER_IP
+        })
+    }
+
+    fn sockets_of(&self, ip: IpAddr) -> usize {
+        self.sockets.values().filter(|s| s.ip == ip).count()
+    }
+
+    /// Bytes of requests and messages that are here but not with a worker.
+    fn received(&self) -> usize {
+        let head = |h: &Head| h.bytes.capacity() + h.head.as_ref().map_or(0, String::capacity);
+        let heads: usize = self.heads.iter().map(head).sum();
+        let sockets = self.sockets.values();
+        let partial: usize = sockets.map(Sock::kept).sum();
+        heads + self.waiting() + partial + self.queued
+    }
+
+    /// Bytes of whole requests that no worker has yet.
+    fn waiting(&self) -> usize {
+        let ready = self.ready.iter();
+        ready
+            .map(|r| r.head.capacity() + r.remainder.capacity())
+            .sum()
+    }
+
+    /// Whether a new connection stays where it is for now.
+    fn closed(&self) -> bool {
+        self.full() || self.waiting() >= self.limits.share
+    }
+
+    /// A pause of the host is nobody's fault. Each pass counts for a little, so
+    /// a slow host still gets rid of slow clients.
+    fn excuse(&mut self) {
+        let now = self.now;
+        let pause = now.saturating_sub(self.passed).saturating_sub(PASS);
+        self.passed = now;
+        if pause.is_zero() {
+            return;
+        }
+        for head in &mut self.heads {
+            head.since = (head.since + pause).min(now);
+            head.pace.excuse(pause, now);
+        }
+        for ready in &mut self.ready {
+            ready.since = (ready.since + pause).min(now);
+        }
+        for sock in self.sockets.values_mut() {
+            sock.pace.excuse(pause, now);
+            sock.takes.excuse(pause, now);
+            sock.progress = (sock.progress + pause).min(now);
+        }
+        for reply in &mut self.replies {
+            reply.since = (reply.since + pause).min(now);
+            reply.progress = (reply.progress + pause).min(now);
+        }
+    }
+
+    /// Turns away whole requests that no worker took in time. The first is the
+    /// oldest.
+    fn expire(&mut self) {
+        let now = self.now;
+        let late = |ready: &Ready| now.saturating_sub(ready.since) > QUEUED;
+        while self.ready.front().is_some_and(late)
+            && let Some(ready) = self.ready.pop_front()
+        {
+            self.load.late += 1;
+            self.load.busy = self.load.busy.max(self.load.active);
+            self.load.waited = self.load.waited.max(now.saturating_sub(ready.since));
+            self.turn_away(&ready.stream, "503 Service Unavailable");
+            self.release_ip(ready.ip);
+        }
+    }
+
+    fn short(&self) -> bool {
+        self.arrived >= self.limits.share
+    }
+
+    fn most(&self) -> usize {
+        self.limits.share + 2 * MAX_MESSAGE
+    }
+
+    /// How far behind one may be while others wait for its room: less when even
+    /// the room for turns is full.
+    fn patience(&self) -> Duration {
+        if self.arrived >= self.most() {
+            TURN
+        } else {
+            BEHIND
+        }
+    }
+
+    /// Whether to stop reading a connection that already sent `size`. Each gets
+    /// a little whatever the others sent, so a few large bodies or frames
+    /// cannot shut out small ones. The `first` goes on until it is whole, so
+    /// large ones follow each other: one request and one message at a time.
+    fn crowded(&self, size: usize, first: bool) -> bool {
+        let most = if first {
+            self.most()
+        } else {
+            self.limits.share
+        };
+        self.arrived >= most && size >= (self.limits.share / 512).min(16 * 1024)
+    }
+
+    /// Picks the first of the requests, the one with the least left to read, and
+    /// of the sockets, where the oldest is first. Both have more to read now,
+    /// and one that then stalls makes way for the next.
+    fn pick(&mut self) {
+        let now = self.now;
+        // One with too many messages that wait is not read anyway.
+        let unfinished = |s: &Sock| {
+            s.state == State::Open && s.unfinished().is_some() && s.pending.len() < MAX_PENDING
+        };
+        if !self.short() {
+            self.first = None;
+            self.heads.iter_mut().for_each(|head| head.first = false);
+            return;
+        }
+        // Workers have enough to do while whole requests alone fill the share.
+        let enough = self.waiting() >= self.limits.share;
+        for head in &mut self.heads {
+            head.first = head.first && !enough && !head.pace.over(now);
+        }
+        if !enough && !self.heads.iter().any(|head| head.first) {
+            let heads = (0..self.heads.len()).filter(|i| {
+                let head = &self.heads[*i];
+                self.crowded(head.bytes.len(), false) && head.stream.waiting()
+            });
+            let order = |i: &usize| {
+                let head = &self.heads[*i];
+                (head.pace.passed, head.left(), head.since)
+            };
+            if let Some(i) = heads.min_by_key(order) {
+                self.heads[i].first = true;
+                self.heads[i].pace.turn(now);
+            }
+        }
+        let first = self.first.and_then(|id| self.sockets.get_mut(&id));
+        if !first.is_some_and(|s| unfinished(s) && !s.pace.over(now)) {
+            let sockets = self.sockets.iter().filter(|(_, s)| {
+                unfinished(s) && self.crowded(s.kept(), false) && s.stream.waiting()
+            });
+            let first = sockets.min_by_key(|(_, s)| (s.pace.passed, s.unfinished()));
+            self.first = first.map(|(id, _)| *id);
+            if let Some(sock) = self.first.and_then(|id| self.sockets.get_mut(&id)) {
+                sock.pace.turn(now);
+            }
+        }
+    }
+
+    fn http(&self) -> bool {
+        self.delimiter == b"\r\n\r\n"
+    }
+
     fn release_ip(&mut self, ip: IpAddr) {
         if let Some(count) = self.ips.get_mut(&ip) {
             *count -= 1;
@@ -497,8 +957,17 @@ impl Table {
     /// goes out, then the connection is read until the peer is done, so a peer
     /// that is still sending does not get a reset that discards the reply.
     fn turn_away(&mut self, stream: &TcpStream, status: &str) {
-        let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        let _ = Write::write(&mut &*stream, reply.as_bytes());
+        if self.http() {
+            let retry = if status.starts_with("503") {
+                "Retry-After: 5\r\n"
+            } else {
+                ""
+            };
+            let reply = format!(
+                "HTTP/1.1 {status}\r\n{retry}Content-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = Write::write(&mut &*stream, reply.as_bytes());
+        }
         let _ = stream.shutdown(std::net::Shutdown::Write);
         if self.refused.len() < MAX_REFUSED
             && let Ok(copy) = stream.try_clone()
@@ -525,129 +994,328 @@ impl Table {
         });
     }
 
-    /// New connections, without ever waiting for one to speak.
-    fn accept(&mut self) -> bool {
+    /// A new connection, without ever waiting for it to speak. Past its
+    /// address's limit it waits for another of that address to end. The last
+    /// place may be gone since the caller looked.
+    fn admit(&mut self, stream: TcpStream, ip: IpAddr) {
+        if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err() {
+            return;
+        }
+        let limit = self.per_ip();
+        if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
+            return self.start_head(stream, ip);
+        }
+        let waiting = self.parked.iter().filter(|(_, other, _)| *other == ip);
+        if waiting.count() < 4 * limit && self.parked.len() < MAX_PARKED {
+            self.parked.push_back((stream, ip, self.now));
+        } else {
+            self.turn_away(&stream, "503 Service Unavailable");
+        }
+    }
+
+    fn start_head(&mut self, stream: TcpStream, ip: IpAddr) {
+        *self.ips.entry(ip).or_default() += 1;
+        let head = Head {
+            stream,
+            ip,
+            since: self.now,
+            pace: Pace::new(self.now),
+            first: false,
+            bytes: Vec::new(),
+            head: None,
+            body: 0,
+        };
+        // Most clients have sent their request by now.
+        if let Some(head) = self.read_head(head).1 {
+            self.heads.push(head);
+        }
+    }
+
+    fn full(&self) -> bool {
+        self.heads.len() + self.ready.len() >= MAX_HEADS
+    }
+
+    /// What has arrived is all there may be: the unfinished message furthest
+    /// behind leaves. Nobody reads that socket any more, so not even its end
+    /// would be seen.
+    fn shed_message(&mut self) {
+        if !self.short() {
+            return;
+        }
+        let now = self.now;
+        let late = |s: &Sock| {
+            s.unfinished().filter(|_| s.state == State::Open)?;
+            Some(s.pace.behind(now)).filter(|late| *late > self.patience())
+        };
+        let sockets = self.sockets.iter();
+        let last = sockets.filter_map(|(id, s)| Some((late(s)?, *id))).max();
+        if let Some((_, id)) = last
+            && let Some(sock) = self.sockets.get_mut(&id)
+        {
+            sock.peer_closed = true;
+            sock.input = Vec::new();
+            sock.fragments = Vec::new();
+            self.begin_close(id, LATER, false);
+        }
+    }
+
+    /// The same for a request body, and for the oldest unfinished request when
+    /// no other has a place.
+    fn shed(&mut self) {
+        let now = self.now;
+        let late = |head: &Head| {
+            if self.full() {
+                now.saturating_sub(head.since)
+            } else {
+                head.pace.behind(now)
+            }
+        };
+        if (self.short() || self.full())
+            && let Some(i) = (0..self.heads.len()).max_by_key(|i| late(&self.heads[*i]))
+            && late(&self.heads[i]) > self.patience()
+        {
+            let head = self.heads.swap_remove(i);
+            self.turn_away(&head.stream, "408 Request Timeout");
+            self.release_ip(head.ip);
+        }
+    }
+
+    fn unpark(&mut self) {
+        let limit = self.per_ip();
+        for (stream, ip, since) in std::mem::take(&mut self.parked) {
+            if self.now.saturating_sub(since) > self.limits.head {
+                self.turn_away(&stream, "503 Service Unavailable");
+            } else if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
+                self.start_head(stream, ip);
+            } else {
+                self.parked.push_back((stream, ip, since));
+            }
+        }
+    }
+
+    /// Reads requests a little at a time. One that is too slow, too big, not
+    /// text or cut off is dropped, and no worker ever waits for one.
+    fn read_heads(&mut self) -> bool {
         let mut active = false;
-        for _ in 0..32 {
-            if self.heads.len() >= MAX_HEADS || self.ready.len() >= MAX_READY {
+        for head in std::mem::take(&mut self.heads) {
+            let (read, rest) = self.read_head(head);
+            active |= read;
+            self.heads.extend(rest);
+        }
+        active
+    }
+
+    /// Whether anything came, and the request if it is not all here yet.
+    fn read_head(&mut self, mut head: Head) -> (bool, Option<Head>) {
+        let mut active = false;
+        // Whether it is complete or done with.
+        let mut verdict: Option<bool> = None;
+        let held = self.crowded(head.bytes.len(), head.first) && head.stream.waiting();
+        head.since += head.pace.look(self.now, held);
+        // Whatever came by now came too late.
+        let limit = match head.head {
+            None => self.limits.head,
+            Some(_) => DEFAULT_HEAD,
+        };
+        if self.now.saturating_sub(head.since) > limit {
+            self.turn_away(&head.stream, "408 Request Timeout");
+            self.release_ip(head.ip);
+            return (true, None);
+        }
+        for _ in 0..4 {
+            let mut buf = [0u8; 8192];
+            let left = head.left();
+            if left == 0 {
+                verdict = Some(true);
                 break;
             }
-            let accepted = match &self.listener {
-                Some(listener) => listener.accept(),
-                None => break,
+            let read = if self.crowded(head.bytes.len(), head.first) {
+                Err(io::ErrorKind::WouldBlock.into())
+            } else {
+                let size = left.min(buf.len());
+                Read::read(&mut head.stream, &mut buf[..size])
             };
-            match accepted {
-                Ok((stream, peer)) => {
+            match read {
+                // The program sees that the body ends early.
+                Ok(0) => verdict = Some(head.head.is_some()),
+                Ok(n) => {
                     active = true;
-                    let ip = peer.ip();
-                    if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err()
-                    {
-                        continue;
+                    self.arrived += n;
+                    head.pace.got(n, self.now);
+                    let old = head.bytes.len();
+                    // Twice as much each time would be memory for nothing.
+                    if head.bytes.capacity() - old < n {
+                        head.bytes.reserve_exact(n.max(left.min(old / 4)));
                     }
-                    if self.ips.get(&ip).copied().unwrap_or(0) >= self.limits.per_ip {
-                        self.turn_away(&stream, "503 Service Unavailable");
-                        continue;
+                    head.bytes.extend_from_slice(&buf[..n]);
+                    if head.head.is_none() && !self.end_head(&mut head, old) {
+                        verdict = Some(false);
                     }
-                    *self.ips.entry(ip).or_default() += 1;
-                    self.heads.push(Head {
-                        stream,
-                        ip,
-                        since: self.now,
-                        bytes: Vec::new(),
-                    });
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::Interrupted
-                            | io::ErrorKind::ConnectionAborted
-                            | io::ErrorKind::ConnectionReset
-                    ) => {}
-                Err(_) => break,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => verdict = Some(false),
+            }
+            if verdict.is_some() {
+                break;
+            }
+        }
+        let Some(whole) = verdict else {
+            return (active, Some(head));
+        };
+        match head.head.filter(|_| whole) {
+            Some(text) => self.ready.push_back(Ready {
+                stream: head.stream,
+                head: text,
+                remainder: head.bytes,
+                claim: None,
+                ip: head.ip,
+                since: self.now,
+            }),
+            None => self.release_ip(head.ip),
+        }
+        (true, None)
+    }
+
+    /// Looks for the end of the head in what was just read, and how much
+    /// follows it. False drops the connection.
+    fn end_head(&mut self, head: &mut Head, old: usize) -> bool {
+        let size = self.delimiter.len();
+        let from = old.saturating_sub(size.saturating_sub(1));
+        let found = head.bytes[from..]
+            .windows(size)
+            .position(|w| w == self.delimiter);
+        let end = found.map(|i| from + i + size);
+        if end.is_none() && head.bytes.len() <= MAX_HEAD_BYTES {
+            return true;
+        }
+        let Some(end) = end.filter(|end| *end <= MAX_HEAD_BYTES) else {
+            self.turn_away(&head.stream, "431 Request Header Fields Too Large");
+            return false;
+        };
+        let rest = head.bytes.split_off(end);
+        let Ok(text) = String::from_utf8(std::mem::replace(&mut head.bytes, rest)) else {
+            self.turn_away(&head.stream, "400 Bad Request");
+            return false;
+        };
+        if self.http() {
+            head.body = body(&text);
+        }
+        head.head = Some(text);
+        head.since = self.now;
+        head.pace = Pace::new(self.now);
+        true
+    }
+
+    /// Sends what clients have not taken yet.
+    fn write_replies(&mut self) -> bool {
+        let mut active = false;
+        let now = self.now;
+        'replies: for mut reply in std::mem::take(&mut self.replies) {
+            let mut ended = now > reply.until;
+            for _ in 0..16 {
+                if ended {
+                    break;
+                }
+                if reply.sent == reply.bytes.len() {
+                    // Storage can be slow, and nobody else waits for it.
+                    if reply.more()
+                        && let Some(files) = &self.files
+                    {
+                        self.reading += 1;
+                        reply.progress = now;
+                        let _ = files.send(reply);
+                        continue 'replies;
+                    }
+                    let _ = crate::system::end(&reply.stream);
+                    ended = true;
+                    continue;
+                }
+                let end = reply.bytes.len().min(reply.sent + CHUNK);
+                match Write::write(&mut &reply.stream, &reply.bytes[reply.sent..end]) {
+                    Ok(0) => ended = true,
+                    Ok(n) => {
+                        reply.sent += n;
+                        reply.taken += n as u64;
+                        reply.progress = now;
+                        active = true;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        ended = now.saturating_sub(reply.progress) > crate::files::STALL;
+                        break;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => ended = true,
+                }
+            }
+            if !ended {
+                self.replies.push(reply);
+            } else if let Some(ip) = reply.ip {
+                active = true;
+                self.release_ip(ip);
             }
         }
         active
     }
 
-    /// Reads request heads a little at a time. A head that is too slow, too
-    /// big, not text or cut off is dropped, and no worker ever waits for one.
-    fn read_heads(&mut self) -> bool {
-        let mut active = false;
-        let mut kept = Vec::new();
-        for mut head in std::mem::take(&mut self.heads) {
-            let mut verdict = None;
-            for _ in 0..4 {
-                let mut buf = [0u8; 8192];
-                let size = buf.len().min(MAX_HEAD_BYTES + 1 - head.bytes.len());
-                match Read::read(&mut head.stream, &mut buf[..size]) {
-                    Ok(0) => verdict = Some(None),
-                    Ok(n) => {
-                        active = true;
-                        let old = head.bytes.len();
-                        head.bytes.extend_from_slice(&buf[..n]);
-                        let from = old.saturating_sub(3);
-                        if let Some(i) =
-                            head.bytes[from..].windows(4).position(|w| w == b"\r\n\r\n")
-                        {
-                            let end = from + i + 4;
-                            let remainder = head.bytes.split_off(end);
-                            verdict =
-                                Some(match String::from_utf8(std::mem::take(&mut head.bytes)) {
-                                    Ok(text) => Some((text, remainder)),
-                                    Err(_) => {
-                                        self.turn_away(&head.stream, "400 Bad Request");
-                                        None
-                                    }
-                                });
-                        } else if head.bytes.len() > MAX_HEAD_BYTES {
-                            self.turn_away(&head.stream, "431 Request Header Fields Too Large");
-                            verdict = Some(None);
-                        }
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        if self.now.saturating_sub(head.since) > self.limits.head {
-                            self.turn_away(&head.stream, "408 Request Timeout");
-                            verdict = Some(None);
-                        }
-                        break;
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => verdict = Some(None),
-                }
-                if verdict.is_some() {
-                    break;
-                }
-            }
-            match verdict {
-                None => kept.push(head),
-                Some(None) => {
-                    active = true;
-                    self.release_ip(head.ip);
-                }
-                Some(Some((text, remainder))) => {
-                    active = true;
-                    self.ready.push_back(Ready {
-                        stream: head.stream,
-                        head: text,
-                        remainder,
-                        ip: head.ip,
-                    });
+    /// Room for `size` more bytes that a socket has to send. One whose client
+    /// takes too little gives way.
+    fn make_socket_room(&mut self, id: u64, size: usize) -> bool {
+        let now = self.now;
+        let patience = self.pressed[1].patience(now);
+        while self.out_total + size > self.limits.share {
+            let sockets = self.sockets.iter();
+            let full = sockets.filter(|(other, s)| **other != id && !s.out.is_empty());
+            let last = full.map(|(other, s)| (s.takes.behind(now), *other)).max();
+            match last {
+                Some((behind, other)) if behind > patience => self.kill(other, LATER),
+                _ => {
+                    self.pressed[1].goes_on(now);
+                    return false;
                 }
             }
         }
-        // Heads that arrived while this ran stay in order after the old ones.
-        kept.append(&mut self.heads);
-        self.heads = kept;
-        active
+        true
+    }
+
+    /// Room for `size` more bytes of a reply.
+    fn make_room(&mut self, size: usize) -> bool {
+        let now = self.now;
+        let patience = self.pressed[0].patience(now);
+        loop {
+            let kept: usize = self.replies.iter().map(Reply::kept).sum();
+            let kept = kept + self.reading * CHUNK;
+            if self.replies.len() + self.reading < MAX_REPLIES && kept + size <= self.limits.share {
+                return true;
+            }
+            let last = (0..self.replies.len()).max_by_key(|i| self.replies[*i].behind(now));
+            match last {
+                Some(i) if self.replies[i].behind(now) > patience => {
+                    if let Some(ip) = self.replies.swap_remove(i).ip {
+                        self.release_ip(ip);
+                    }
+                }
+                _ => {
+                    self.pressed[0].goes_on(now);
+                    return false;
+                }
+            }
+        }
     }
 
     /// One pass. `scan` false skips the sockets, for a host that has been
     /// quiet: new connections are still picked up at once.
     fn tick(&mut self, scan: bool) -> bool {
         self.refresh();
-        let mut active = self.accept();
-        active |= self.read_heads();
+        self.excuse();
+        self.expire();
+        self.arrived = self.received();
+        self.unpark();
+        self.shed();
+        self.shed_message();
+        self.pick();
+        let mut active = self.read_heads();
+        active |= self.write_replies();
         self.drain_refused();
         if !scan {
             return active;
@@ -667,17 +1335,27 @@ impl Table {
             .map(|(id, _)| *id)
             .collect();
         for id in gone {
-            if let Some(sock) = self.sockets.remove(&id) {
-                self.release_ip(sock.ip);
-            }
+            self.sockets.remove(&id);
         }
         active
     }
 
     /// A plain request whose head is read.
+    /// This worker is done with what it had.
+    fn rests(&mut self) {
+        self.refresh();
+        if let Some(since) = RUNS.take() {
+            self.load.active = self.load.active.saturating_sub(1);
+            self.load.ran = self.load.ran.max(self.now.saturating_sub(since));
+        }
+    }
+
     fn take_ready(&mut self) -> Option<Next> {
+        self.refresh();
+        self.expire();
         let ready = self.ready.pop_front()?;
-        self.release_ip(ready.ip);
+        let waited = self.now.saturating_sub(ready.since);
+        self.load.waited = self.load.waited.max(waited);
         crate::memory::received(ready.head.capacity() + ready.remainder.capacity());
         Some(Next::Http(ready))
     }
@@ -729,11 +1407,24 @@ impl Table {
     }
 
     fn service(&mut self, id: u64, now: Time) -> bool {
+        let first = self.first == Some(id);
+        let kept = self.sockets.get(&id).map_or(0, Sock::kept);
+        let crowded = self.crowded(kept, first);
+        let queued = self.queued >= self.limits.share;
         let Some(sock) = self.sockets.get_mut(&id) else {
             return false;
         };
         if sock.state == State::Dead {
             return false;
+        }
+        // Not reading it is not the peer's silence.
+        if sock.unfinished().is_some() {
+            let held =
+                (crowded || sock.pending.len() >= MAX_PENDING || queued) && sock.stream.waiting();
+            let gone = sock.pace.look(now, held);
+            sock.active += gone;
+            sock.started = sock.started.map(|since| since + gone);
+            sock.begun = sock.begun.map(|since| since + gone);
         }
         // Write first, so a close frame leaves before the socket is dropped.
         let before = sock.out.len();
@@ -750,6 +1441,7 @@ impl Table {
                         sock.out = VecDeque::new();
                     }
                     sock.progress = now;
+                    sock.takes.got(n, now);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -789,7 +1481,7 @@ impl Table {
         }
         if sock.state == State::Open {
             // Not reading because workers are behind is not the peer's silence.
-            if sock.pending.len() >= MAX_PENDING || self.queued >= MAX_QUEUED {
+            if sock.pending.len() >= MAX_PENDING || self.queued >= self.limits.share {
                 sock.active = now;
             }
             // Only a whole frame is activity, so a trickle of bytes cannot
@@ -839,15 +1531,18 @@ impl Table {
         let mut probe = [0u8; 128];
         let mut wide: Vec<u8> = Vec::new();
         for _ in 0..16 {
+            let crowded = self.crowded(self.sockets.get(&id).map_or(0, Sock::kept), first);
             let Some(sock) = self.sockets.get_mut(&id) else {
                 break;
             };
             let room = sock.max + 16;
-            // Read only while the worker side has room.
+            // Read only while the worker side has room, and past what all
+            // may keep only a little.
             if sock.state == State::Dead
+                || crowded
                 || sock.input.len() >= room
                 || sock.pending.len() >= MAX_PENDING
-                || self.queued >= MAX_QUEUED
+                || self.queued >= self.limits.share
                 || sock.peer_closed
             {
                 break;
@@ -865,6 +1560,8 @@ impl Table {
                 }
                 Ok(n) => {
                     sock.input.extend_from_slice(&buf[..n]);
+                    sock.pace.got(n, now);
+                    self.arrived += n;
                     active = true;
                     if wide.is_empty() && n == probe.len() {
                         wide = vec![0u8; 16 * 1024];
@@ -892,7 +1589,7 @@ impl Table {
             if sock.state == State::Dead
                 || sock.peer_closed
                 || sock.pending.len() >= MAX_PENDING
-                || self.queued >= MAX_QUEUED
+                || self.queued >= self.limits.share
             {
                 break;
             }
@@ -902,6 +1599,9 @@ impl Table {
                     if sock.input.is_empty() {
                         sock.started = None;
                     } else if sock.started.is_none() {
+                        if sock.begun.is_none() {
+                            sock.pace = Pace::new(self.now);
+                        }
                         sock.started = Some(self.now);
                     }
                     break;
@@ -941,7 +1641,7 @@ impl Table {
         let closing = sock.state != State::Open;
         match opcode {
             9 => {
-                if !closing && sock.out.len() < MAX_OUT && self.out_total < MAX_OUT_TOTAL {
+                if !closing && sock.out.len() < MAX_OUT && self.out_total < self.limits.share {
                     let bytes = frame(10, &payload);
                     let mut total = self.out_total;
                     sock.queue(bytes, &mut total, self.now);
@@ -1002,6 +1702,14 @@ impl Table {
                 }
                 sock.fragments.extend_from_slice(&payload);
                 sock.fragmenting = !fin;
+                if !fin && sock.begun.is_none() {
+                    sock.pace = Pace::new(self.now);
+                }
+                sock.begun = if fin {
+                    None
+                } else {
+                    sock.begun.or(Some(self.now))
+                };
                 if !fin {
                     return;
                 }
@@ -1294,20 +2002,54 @@ impl Sockets {
     /// The next piece of work, waiting up to `time` for it. A worker that
     /// waits here holds no connection, and waking is by notification, not by
     /// polling.
-    pub fn next(&self, time: Duration) -> Option<Next> {
+    /// Without `sockets` only a plain request will do.
+    pub fn next(&self, time: Duration, sockets: bool) -> Option<Next> {
         let until = Instant::now() + time;
         let mut table = self.lock();
+        table.rests();
+        let now = table.now;
+        if let Some(load) = table.load.report(now) {
+            drop(table);
+            let _ = writeln!(
+                io::stderr(),
+                "Requests turned away: {}, longest wait {} ms, longest run {} ms, busy workers {}",
+                load.late,
+                load.waited.as_millis(),
+                load.ran.as_millis(),
+                load.busy
+            );
+            table = self.lock();
+        }
         loop {
             table.turn = !table.turn;
-            let work = if table.turn {
+            // Short of memory it waits for others to end, but not longer than
+            // `time`: sockets free memory only when somebody takes their
+            // messages. With no other it goes on at once.
+            let short = table.load.active > 0 && crate::memory::full();
+            let work = if short && Instant::now() < until {
+                None
+            } else if !sockets {
+                table.take_ready()
+            } else if table.turn {
                 table.take_ready().or_else(|| table.take_socket())
             } else {
                 table.take_socket().or_else(|| table.take_ready())
             };
-            if work.is_some() {
-                return work;
+            if let Some(mut work) = work {
+                table.load.active += 1;
+                RUNS.set(Some(table.now));
+                if let Next::Http(ready) = &mut work {
+                    ready.claim = Some(Claim {
+                        inner: Arc::clone(&self.0),
+                        ip: ready.ip,
+                    });
+                }
+                return Some(work);
             }
-            let left = until.checked_duration_since(Instant::now())?;
+            let mut left = until.checked_duration_since(Instant::now())?;
+            if short {
+                left = left.min(Duration::from_millis(20));
+            }
             table = self
                 .0
                 .ready
@@ -1317,22 +2059,91 @@ impl Sockets {
         }
     }
 
-    /// Hands the listener to the host thread, which then accepts and reads
-    /// request heads without any worker waiting on a connection. Later calls
-    /// do nothing.
-    pub fn attach(&self, listener: &TcpListener, loopback: bool) -> Checked<()> {
+    /// Hands the listener to the host, which then accepts connections and reads
+    /// whole requests without any worker waiting on one. `delimiter` ends a
+    /// head. Later calls only check that they mean the same.
+    pub fn attach(&self, listener: &TcpListener, loopback: bool, delimiter: &str) -> Checked<()> {
         let mut table = self.lock();
         if table.listener.is_some() {
-            return Ok(());
+            return if table.delimiter == delimiter.as_bytes() {
+                Ok(())
+            } else {
+                Err("KS_STREAM")
+            };
         }
+        table.limits.share = MAX_KEPT.min(crate::memory::part());
         let copy = listener.try_clone().map_err(|_| "KS_IO")?;
-        copy.set_nonblocking(true).map_err(|_| "KS_IO")?;
-        table.listener = Some(copy);
+        copy.set_nonblocking(false).map_err(|_| "KS_IO")?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            // Connections take these from their listener. What the system
+            // buffers for a slow client is memory of this container too.
+            let size = (table.limits.share / 512).clamp(16 << 10, 64 << 10);
+            crate::meter::buffers(copy.as_raw_fd(), size);
+        }
         table.loopback = loopback;
+        table.delimiter = delimiter.as_bytes().to_vec();
         self.start(&mut table)?;
+        let inner = Arc::downgrade(&self.0);
+        thread::Builder::new()
+            .name("kscript-accept".into())
+            .spawn(move || accept(copy, inner))
+            .map_err(|_| "KS_RESOURCE_LIMIT")?;
+        // Only now: another worker that finds it waits for these threads.
+        table.listener = Some(listener.try_clone().map_err(|_| "KS_IO")?);
         drop(table);
         self.0.wake.notify_all();
         Ok(())
+    }
+
+    /// Sends the rest of a reply, and gives the connection's place back when
+    /// that is done. It comes back when there is no room.
+    pub fn reply(&self, unsent: Unsent) -> Option<Unsent> {
+        let mut table = self.lock();
+        let next = if unsent.rest.is_some() { CHUNK } else { 0 };
+        if self.start(&mut table).is_err()
+            || next > 0 && self.start_files(&mut table).is_err()
+            || !table.make_room(unsent.bytes.capacity().max(next))
+        {
+            drop(table);
+            return Some(unsent);
+        }
+        let Unsent {
+            stream,
+            claim,
+            bytes,
+            rest,
+        } = unsent;
+        let size = bytes.len() as u64 + rest.as_ref().map_or(0, |rest| rest.left());
+        crate::memory::sent(bytes.capacity());
+        // The table gives the place back from here on.
+        let ip = claim.as_ref().map(|claim| claim.ip);
+        if let Some(ip) = ip {
+            *table.ips.entry(ip).or_default() += 1;
+        }
+        let now = table.now;
+        table.replies.push(Reply {
+            stream,
+            ip,
+            bytes,
+            sent: 0,
+            taken: 0,
+            rest,
+            since: now,
+            until: now + crate::files::allowance(size),
+            progress: now,
+        });
+        drop(table);
+        drop(claim);
+        self.0.wake.notify_all();
+        None
+    }
+
+    /// What a test lets the host keep.
+    #[cfg(all(test, not(windows)))]
+    pub fn keep(&self, share: usize) {
+        self.lock().limits.share = share;
     }
 
     pub fn attached(&self) -> bool {
@@ -1350,7 +2161,7 @@ impl Sockets {
             table.limits.head = Duration::from_secs(seconds.min(MAX_HEAD_SECONDS));
         }
         if let Some(count) = per_ip {
-            table.limits.per_ip = usize::try_from(count).unwrap_or(usize::MAX);
+            table.limits.per_ip = Some(usize::try_from(count).unwrap_or(usize::MAX));
         }
     }
 
@@ -1366,6 +2177,20 @@ impl Sockets {
             .spawn(move || reactor(inner))
             .map_err(|_| "KS_RESOURCE_LIMIT")?;
         table.reactor = true;
+        Ok(())
+    }
+
+    /// A thread of its own reads files, once there is one to send.
+    fn start_files(&self, table: &mut Table) -> Checked<()> {
+        if table.files.is_none() {
+            let (files, due) = std::sync::mpsc::channel::<Reply>();
+            let inner = Arc::downgrade(&self.0);
+            thread::Builder::new()
+                .name("kscript-files".into())
+                .spawn(move || read_files(&due, &inner))
+                .map_err(|_| "KS_RESOURCE_LIMIT")?;
+            table.files = Some(files);
+        }
         Ok(())
     }
 
@@ -1474,9 +2299,7 @@ impl Sockets {
             return refuse(FORBIDDEN);
         }
         let mut table = self.lock();
-        if table.sockets.len() >= MAX_SOCKETS
-            || table.ips.get(&ip).copied().unwrap_or(0) >= table.limits.per_ip
-        {
+        if table.sockets.len() >= MAX_SOCKETS || table.sockets_of(ip) >= table.per_ip() {
             return refuse(UNAVAILABLE);
         }
         let idle = match wanted {
@@ -1519,7 +2342,10 @@ impl Sockets {
             binary_message: false,
             out: VecDeque::new(),
             progress: table.now,
+            takes: Pace::new(table.now),
             started: None,
+            begun: None,
+            pace: Pace::new(table.now),
             active: table.now,
             idle,
             timers: BTreeMap::new(),
@@ -1539,7 +2365,6 @@ impl Sockets {
             table.names.insert(name, id);
         }
         table.sockets.insert(id, sock);
-        *table.ips.entry(ip).or_default() += 1;
         drop(table);
         self.0.wake.notify_all();
         Ok(map([("socket", Val::Int(id as i64))]))
@@ -1613,13 +2438,28 @@ impl Sockets {
                     return Err(LIMIT);
                 }
                 let bytes = frame(opcode, data);
-                let used = table.out_total;
-                let now = table.now;
-                let sock = table.sockets.get_mut(&id).unwrap();
-                if sock.out.len() + bytes.len() > MAX_OUT || used + bytes.len() > MAX_OUT_TOTAL {
+                let size = bytes.len();
+                if size > table.limits.share || table.sockets[&id].out.len() + size > MAX_OUT {
                     return Err(LIMIT);
                 }
-                let mut total = used;
+                // Those furthest behind give way soon.
+                let until = Instant::now() + crate::system::ROOM;
+                while !table.make_socket_room(id, size) {
+                    if table.clock.0.manual || Instant::now() >= until {
+                        return Err(LIMIT);
+                    }
+                    drop(table);
+                    thread::sleep(POLL_MAX);
+                    table = self.lock();
+                    // It can be gone by now.
+                    let open = table.sockets.get(&id).map(|s| &s.state);
+                    if open != Some(&State::Open) {
+                        return Ok(Val::Bool(false));
+                    }
+                }
+                let now = table.now;
+                let mut total = table.out_total;
+                let sock = table.sockets.get_mut(&id).unwrap();
                 sock.queue(bytes, &mut total, now);
                 table.out_total = total;
                 drop(table);
@@ -1708,8 +2548,111 @@ impl Sockets {
 // every few milliseconds while busy, and every `SCAN_QUIET` once nothing has
 // moved for `QUIET_AFTER`, which keeps 256 idle sockets cheap. New
 // connections are checked at the shorter interval either way.
+/// The length of the body the host reads ahead. Anything it is not sure of is
+/// left for the program to judge.
+fn body(head: &str) -> usize {
+    let mut found = None;
+    for line in head.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        // With the last two the client may wait for the program's word first.
+        if ["transfer-encoding", "expect", "upgrade"]
+            .iter()
+            .any(|other| name.eq_ignore_ascii_case(other))
+        {
+            return 0;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            if found.is_some() {
+                return 0;
+            }
+            found = Some(value.trim());
+        }
+    }
+    found
+        .filter(|size| size.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|size| size.parse().ok())
+        // The program refuses a larger one without reading it.
+        .filter(|size| *size <= crate::values::MAX_BYTES)
+        .unwrap_or(0)
+}
+
+/// Waits in the system for new connections, so an idle service does nothing.
+/// Reads the next part of each file and sends what its client takes at once,
+/// about a megabyte a turn. The host has the reply again after that.
+fn read_files(due: &Receiver<Reply>, inner: &std::sync::Weak<Inner>) {
+    for mut reply in due {
+        let goes_on = reply.refill();
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.refresh();
+        table.reading -= 1;
+        if goes_on {
+            // Its client did not wait for nothing.
+            reply.since += table.now.saturating_sub(reply.progress);
+            reply.progress = table.now;
+            table.replies.push(reply);
+        } else if let Some(ip) = reply.ip {
+            table.release_ip(ip);
+        }
+        drop(table);
+        inner.wake.notify_all();
+    }
+}
+
+fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
+    loop {
+        let accepted = listener.accept();
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        match accepted {
+            Ok((stream, peer)) => {
+                let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+                table.refresh();
+                let ready = table.ready.len();
+                table.admit(stream, peer.ip());
+                let done = table.ready.len() > ready;
+                let mut full = table.closed();
+                drop(table);
+                if done {
+                    inner.ready.notify_one();
+                } else {
+                    inner.wake.notify_all();
+                }
+                // The next one stays in the system's queue.
+                while full {
+                    thread::sleep(POLL_MAX);
+                    full = inner
+                        .table
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .closed();
+                }
+            }
+            // Out of descriptors, for example. Others may end meanwhile.
+            Err(e)
+                if !matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                thread::sleep(POLL_MAX);
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 fn reactor(inner: Arc<Inner>) {
     let mut pause = POLL_MIN;
+    let mut looked = Instant::now();
+    let mut buffered = 0;
     let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
     table.refresh();
     let mut last_scan = table.now;
@@ -1734,15 +2677,34 @@ fn reactor(inner: Arc<Inner>) {
             last_active = table.now;
         }
         // Events may have become ready without new input.
-        inner.ready.notify_all();
-        let empty = table.sockets.is_empty() && table.heads.is_empty();
-        pause = if active {
+        if !table.ready.is_empty() || !table.sockets.is_empty() {
+            inner.ready.notify_all();
+        }
+        let empty = table.sockets.is_empty()
+            && table.heads.is_empty()
+            && table.parked.is_empty()
+            && table.replies.is_empty()
+            && table.refused.is_empty();
+        let now = table.now;
+        let new = |head: &Head| now.saturating_sub(head.since) < POLL_FRESH_FOR;
+        pause = if table.heads.iter().any(new) {
+            // Most clients send their request right after they connect.
+            POLL_FRESH
+        } else if active {
             POLL_MIN
-        } else if empty && table.listener.is_none() {
+        } else if empty {
             POLL_EMPTY
         } else {
             (pause * 2).min(POLL_MAX)
         };
+        if (!empty || buffered > CHUNK) && looked.elapsed() > LOOK {
+            // What the system buffers for clients is this container's too, for
+            // a moment even after they left.
+            drop(table);
+            buffered = crate::memory::outside();
+            looked = Instant::now();
+            table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+        }
         let (guard, result) = inner
             .wake
             .wait_timeout(table, pause)

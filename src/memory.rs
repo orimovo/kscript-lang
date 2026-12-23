@@ -6,7 +6,10 @@ use crate::meter::{adopt, left, unspent};
 use std::{
     cell::Cell,
     marker::PhantomData,
-    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicIsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -66,6 +69,35 @@ struct Pool {
     stuck: Option<Instant>,
 }
 
+/// What the system buffers for this container's connections, if it has a limit.
+/// Without one that ends nobody, and other programs may be in the same group.
+static BUFFERS: AtomicIsize = AtomicIsize::new(0);
+
+/// Looks at that. A service with open connections does so now and then: they
+/// take it without any run asking.
+#[allow(dead_code)]
+pub fn outside() -> usize {
+    static FILE: OnceLock<Option<String>> = OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        limit()?;
+        let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+        // Version 1 has no such figure.
+        let (root, path, _) = groups
+            .lines()
+            .filter_map(group)
+            .find(|g| g.2 == VERSION_2)?;
+        Some(format!("{root}{}/memory.stat", inside(path)))
+    });
+    let read = || {
+        let text = std::fs::read_to_string(file.as_ref()?).ok()?;
+        let line = text.lines().find_map(|l| l.strip_prefix("sock "))?;
+        line.trim().parse().ok()
+    };
+    let bytes: isize = read().unwrap_or(0);
+    BUFFERS.store(bytes, Ordering::Relaxed);
+    bytes.max(0) as usize
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
     Runs,
@@ -115,7 +147,8 @@ fn resident() -> Option<isize> {
 impl Pool {
     fn look(&mut self) {
         let held = crate::meter::held().0;
-        self.slack = resident().map_or(0, |all| (all - held - SPARE).max(0));
+        self.slack = resident().map_or(0, |all| (all - held - SPARE).max(0))
+            + BUFFERS.load(Ordering::Relaxed);
     }
 
     /// What all runs together may take.
@@ -196,6 +229,12 @@ impl Pool {
             - self.lane(beside)
             - self.lent
             - self.slack
+    }
+
+    /// Whether the guaranteed shares are not really there. A single worker has
+    /// nobody to wait for.
+    fn short(&self, beside: isize) -> bool {
+        self.budget > 0 && self.workers > 1 && self.room(beside) < self.promised
     }
 
     fn look_up(&mut self) {
@@ -379,7 +418,9 @@ fn borrow_or_wait(own: &mut Own) -> bool {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() || !pool.wait(turn, own.lent) {
             pool.mark(turn, State::Leaves);
-            WAITED.set(true);
+            // With no other and next to nothing beside it, it is too large and
+            // another try is no use.
+            WAITED.set(pool.turns.len() > 1 || beside > pool.budget as isize / 8);
             return false;
         }
         // What is kept beside the runs changes without a notice.
@@ -486,24 +527,17 @@ pub fn waited() -> bool {
     WAITED.take()
 }
 
-/// Holds back a worker that would take the next request while the process has
-/// no room for one: the request then waits in the system's queue. Kept values
-/// go first. After five seconds it goes on, since sockets free memory only
-/// when somebody reads them.
+/// Whether the process has no room for one more request, so that a worker
+/// should leave it where it is for a while. Kept values go first.
 #[allow(dead_code)]
-pub fn ready() {
-    let until = Instant::now() + Duration::from_secs(5);
-    let mut pool = pool();
-    let full =
-        |pool: &Pool| pool.budget > 0 && pool.workers > 1 && pool.room(beside()) < pool.promised;
-    if full(&pool) {
-        crate::slots::evict();
-    }
-    while full(&pool) && Instant::now() < until {
-        pool = FREED
-            .wait_timeout(pool, Duration::from_millis(20))
-            .unwrap_or_else(PoisonError::into_inner)
-            .0;
+pub fn full() -> bool {
+    let short = || {
+        let pool = pool();
+        pool.short(beside())
+    };
+    short() && {
+        aside(crate::slots::evict);
+        short()
     }
 }
 
@@ -516,9 +550,10 @@ pub fn fits(bytes: usize) -> bool {
     bytes as isize <= pool.free(beside())
 }
 
-/// The most a cache may keep, so it never crowds out the runs.
+/// The most one thing beside the runs may keep, such as a cache or what has
+/// arrived and waits, so it never crowds them out.
 #[allow(dead_code)]
-pub fn cache() -> usize {
+pub fn part() -> usize {
     let mut pool = pool();
     pool.look_up();
     pool.budget / 8
@@ -666,13 +701,24 @@ fn limit() -> Option<usize> {
     (physical().is_none_or(|all| lowest < all)).then_some(lowest)
 }
 
+const VERSION_2: &str = "memory.max";
+
+/// A container often sees a path outside its own view.
+fn inside(path: &str) -> &str {
+    if path.split('/').any(|part| part == "..") {
+        ""
+    } else {
+        path.trim_end_matches('/')
+    }
+}
+
 /// Where one line of `/proc/self/cgroup` keeps a memory limit: version 2,
 /// then version 1.
 fn group(line: &str) -> Option<(&'static str, &str, &'static str)> {
     let mut parts = line.splitn(3, ':').skip(1);
     let (kinds, path) = (parts.next()?, parts.next()?);
     if kinds.is_empty() {
-        return Some(("/sys/fs/cgroup", path, "memory.max"));
+        return Some(("/sys/fs/cgroup", path, VERSION_2));
     }
     kinds.split(',').any(|kind| kind == "memory").then_some((
         "/sys/fs/cgroup/memory",
@@ -684,11 +730,7 @@ fn group(line: &str) -> Option<(&'static str, &str, &'static str)> {
 /// Each group is also held to the limits of those above it. A container often
 /// sees only its own, at the root.
 fn lowest(root: &str, path: &str, file: &str) -> Option<usize> {
-    let mut path = if path.split('/').any(|part| part == "..") {
-        ""
-    } else {
-        path.trim_end_matches('/')
-    };
+    let mut path = inside(path);
     let mut lowest: Option<usize> = None;
     loop {
         let found = std::fs::read_to_string(format!("{root}{path}/{file}"))

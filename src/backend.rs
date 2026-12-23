@@ -81,6 +81,7 @@ fn compile(
     archive: Option<&Path>,
     library: bool,
     musl: bool,
+    release: bool,
 ) -> Result<(), String> {
     let mut cmd = Command::new("rustc");
     if musl {
@@ -100,7 +101,10 @@ fn compile(
         arg.push(path);
         cmd.arg("--extern").arg(arg);
     }
-    if optimise() {
+    if release {
+        // Slower to build, smaller to ship (docs/performance.md).
+        cmd.args(["-O", "-C", "lto=fat", "-C", "codegen-units=1"]);
+    } else if optimise() {
         cmd.arg("-O");
     } else {
         // Without -O rustc turns these on, which would change what a program does.
@@ -156,8 +160,11 @@ fn output(dest: &Path, build: impl FnOnce(&Path) -> Result<(), String>) -> Resul
     fs::hard_link(binary, target).map_err(|e| e.to_string())
 }
 
-pub fn build(code: &str, dest: &Path, musl: bool) -> Result<(), String> {
-    output(dest, |binary| compile(code, binary, None, false, musl))
+/// `release` spends build time on a smaller executable. A session never does.
+pub fn build(code: &str, dest: &Path, musl: bool, release: bool) -> Result<(), String> {
+    output(dest, |binary| {
+        compile(code, binary, None, false, musl, release)
+    })
 }
 
 // Keep exactly one image, in a fresh private directory. Never load a cached
@@ -214,12 +221,12 @@ impl Session {
                     key,
                     digest: [0; 32],
                 };
-                compile(code, &next.path(), None, true, self.musl)?;
+                compile(code, &next.path(), None, true, self.musl, false)?;
                 next.digest = next.checksum().map_err(|e| e.to_string())?;
                 self.image = Some(next);
             }
             let archive = self.image.as_ref().unwrap().path();
-            compile(entry, binary, Some(&archive), false, self.musl)
+            compile(entry, binary, Some(&archive), false, self.musl, false)
         })?;
         Ok(reused)
     }

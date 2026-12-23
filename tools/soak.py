@@ -61,6 +61,8 @@ class Service:
                    "--memory-swap", f"{args.memory}m", "--publish", "127.0.0.1::8080",
                    "--volume", f"{app}:/app:ro", "--volume", f"{blob}:{BLOB}:ro", args.image,
                    "/app", *args.program, "--serve", "--listen-public", "0.0.0.0:8080",
+                   # Docker gives every client one address.
+                   "--socket-per-ip", "128",
                    "--workers", str(args.workers), "--exec", "/usr/bin/cat")
             address = docker("port", self.name, "8080", check=False)
             if not address:
@@ -111,6 +113,26 @@ class Service:
                 return True
         except OSError:
             return False
+
+    def slow(self, kind, done):
+        """A client that leaves 900 KB unfinished until `done`: a request body or
+        a message it does not complete, or a reply it does not read."""
+        try:
+            with socket.socket() as client:
+                client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                client.settimeout(1)
+                client.connect(self.address)
+                if kind == "body":
+                    client.sendall(b"POST /small/1 HTTP/1.1\r\nHost: x\r\n"
+                                   b"Content-Length: 900001\r\n\r\n" + b"x" * 900_000)
+                elif kind == "message":
+                    client.sendall(UPGRADE + b"\x81\xff" + struct.pack(">Q", 900_001)
+                                   + bytes(4) + b"x" * 900_000)
+                else:
+                    client.sendall(b"GET /page/1 HTTP/1.1\r\nHost: x\r\n\r\n")
+                done.wait()
+        except OSError:
+            pass
 
     def resident(self):
         status = docker("exec", self.name, "cat", "/proc/1/status", check=False)
@@ -171,7 +193,18 @@ def soak(service, rounds):
         jobs = [lambda n=number * 4 + i: plain(n) for i in range(4)]
         # Four at once asked for 80 MB each when this killed the process.
         jobs += [lambda i=i: greedy(HOARDS[(number + i) % len(HOARDS)]) for i in range(4)]
+        # Three times the smallest container, held through the whole round.
+        done = threading.Event()
+        kinds = ["body", "message", "reply"] * 32
+        slow = [threading.Thread(target=service.slow, args=(kind, done)) for kind in kinds]
+        for thread in slow:
+            thread.start()
         together(jobs)
+        done.set()
+        for thread in slow:
+            thread.join()
+        # Whoever left with a message unfinished is noticed after a second.
+        time.sleep(1.5)
         # Many small blocks, on each worker in turn, well inside its part.
         for _ in range(4):
             expect("rows", service.ask(f"rows/{service.memory * 20 // 128}"))

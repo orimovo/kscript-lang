@@ -208,6 +208,30 @@ fn a_budget_that_cannot_work_is_refused_before_anything_runs() {
     assert_eq!(echoed(&project.run("16MB")), "zq9marker");
 }
 
+/// Each call keeps sixty lists.
+fn endless() -> String {
+    let lists: String = (0..60)
+        .map(|i| format!("    let v{i} = [n, {i}]->map(fn(x) => x + n)\n"))
+        .collect();
+    let kept: String = (0..60)
+        .map(|i| format!("    sum = sum + v{i}[0]\n"))
+        .collect();
+    format!(
+        "fn endless(n: int): int {{\n{lists}    var sum = endless(n + 1)\n{kept}    return sum\n}}\n"
+    )
+}
+
+#[test]
+fn calls_without_end_are_an_error() {
+    let source = format!("{}echo endless(0)\n", endless());
+    let project = Project::new("endless", &source);
+    let mut runs = vec![project.cli(&["run", "main.kscript"])];
+    runs.extend(project.builds().iter().map(|build| start(build, &[])));
+    for output in runs {
+        assert_eq!(code(&output), "KS_RESOURCE_LIMIT");
+    }
+}
+
 #[cfg(feature = "host")]
 mod service {
     use super::*;
@@ -310,7 +334,11 @@ mod service {
                 std::thread::scope(|scope| {
                     let greedy = scope.spawn(|| ask(&server, &format!("{label}/9000")));
                     works(&server, &program, "deep/20");
-                    assert_eq!(greedy.join().unwrap(), "", "{label} {program:?}");
+                    let reply = greedy.join().unwrap();
+                    // 503 when the other request had some of it just then.
+                    let refused = ["HTTP/1.1 500 ", "HTTP/1.1 503 "];
+                    let refused = refused.iter().any(|status| reply.starts_with(status));
+                    assert!(refused, "{label} {program:?} {reply}");
                 });
                 works(&server, &program, "deep/20");
             }
@@ -375,55 +403,171 @@ mod service {
                 first.join().unwrap();
             });
             // What never fits is not worth another try.
-            assert_eq!(ask(&server, "captures/9000"), "", "{program:?}");
+            let reply = ask(&server, "captures/9000");
+            assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?} {reply}");
         }
     }
+
+    const UPGRADE: &str = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\
+        Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+        Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n";
 
     /// A WebSocket that has read what the application sends first.
     fn open(server: &Server) -> TcpStream {
         let mut client = connect(server);
-        client
-            .write_all(
-                b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\
-                  Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
-                  Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n",
-            )
-            .unwrap();
+        client.write_all(UPGRADE.as_bytes()).unwrap();
         let mut pushed = vec![0; 200_000];
         client.read_exact(&mut pushed).unwrap();
         client
     }
 
-    #[test]
-    fn an_idle_socket_keeps_nothing_of_its_last_message() {
-        let site = site("idle");
-        // An answer says that a worker took the message, so the socket is idle.
+    /// The application with an answer to each message, which says that a worker
+    /// took it.
+    fn answering(label: &str) -> Project {
+        let site = site(label);
         let main = site.0.join("main.kscript");
         let source = fs::read_to_string(&main).unwrap();
         let answer = "\nif event[\"kind\"] == \"message\" {\n    let _ = socket({\"op\": \"send\", \"socket\": event[\"socket\"], \"text\": \"ok\"})\n}\n";
         fs::write(&main, source + answer).unwrap();
         assert!(site.cli(&["lock", "main.kscript"]).status.success());
+        site
+    }
+
+    fn message() -> Vec<u8> {
+        let mut message = vec![0x81, 0xff];
+        message.extend(900_000u64.to_be_bytes());
+        message.extend([0; 4]);
+        message.resize(message.len() + 900_000, b'a');
+        message
+    }
+
+    fn answered(socket: &mut TcpStream) {
+        // The end of what was sent first comes before it.
+        let mut seen = Vec::new();
+        while !seen.ends_with(b"\x81\x02ok") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            seen.extend(byte);
+        }
+    }
+
+    const SOCKETS: [&str; 4] = ["--memory", "48MB", "--socket-per-ip", "64"];
+
+    #[test]
+    fn an_idle_socket_keeps_nothing_of_its_last_message() {
+        let site = answering("idle");
         for program in programs(&site) {
-            let flags = ["--memory", "48MB", "--socket-per-ip", "64"];
-            let server = serve(&site, &program, &flags);
-            let mut message = vec![0x81, 0xff];
-            message.extend(900_000u64.to_be_bytes());
-            message.extend([0; 4]);
-            message.resize(message.len() + 900_000, b'a');
+            let server = serve(&site, &program, &SOCKETS);
             let mut sockets: Vec<TcpStream> = (0..40).map(|_| open(&server)).collect();
             for socket in &mut sockets {
-                socket.write_all(&message).unwrap();
+                socket.write_all(&message()).unwrap();
             }
-            for socket in &mut sockets {
-                // The end of what was sent first comes before it.
-                let mut seen = Vec::new();
-                while !seen.ends_with(b"\x81\x02ok") {
-                    let mut byte = [0];
-                    socket.read_exact(&mut byte).unwrap();
-                    seen.extend(byte);
-                }
-            }
+            sockets.iter_mut().for_each(answered);
             works(&server, &program, "deep/200");
+        }
+    }
+
+    // The messages are most of the budget together, and the request half of it.
+    #[test]
+    fn a_request_has_room_while_messages_wait() {
+        let site = answering("backlog");
+        for program in programs(&site) {
+            let server = serve(&site, &program, &SOCKETS);
+            let mut sockets: Vec<TcpStream> = (0..40).map(|_| open(&server)).collect();
+            std::thread::scope(|scope| {
+                let clients: Vec<_> = sockets
+                    .iter_mut()
+                    .map(|socket| {
+                        scope.spawn(|| {
+                            socket.write_all(&message()).unwrap();
+                            answered(socket);
+                        })
+                    })
+                    .collect();
+                while !clients.iter().all(|client| client.is_finished()) {
+                    works(&server, &program, "deep/200");
+                }
+            });
+        }
+    }
+
+    /// Everything the host keeps for clients at once, at the smallest budget:
+    /// large heads, bodies, messages, and replies and sockets nobody reads.
+    #[test]
+    fn small_requests_are_answered_beside_all_kinds_of_slow_clients() {
+        let site = site("mixed");
+        let begin = |client: &mut TcpStream, head: &str, size: usize| {
+            // It ends when the host has what it wants.
+            let limit = Some(Duration::from_millis(200));
+            client.set_write_timeout(limit).unwrap();
+            let _ = client.write_all(head.as_bytes());
+            let _ = client.write_all(&vec![b'x'; size]);
+        };
+        for program in programs(&site) {
+            let flags = ["--workers", "4", "--memory", "16MB"];
+            let mut server = serve(&site, &program, &flags);
+            let mut slow = Vec::new();
+            std::thread::scope(|scope| {
+                let clients: Vec<_> = (0..48)
+                    .map(|i| {
+                        let server = &server;
+                        scope.spawn(move || {
+                            let mut client = connect(server);
+                            let large = format!(
+                                "GET /small/1 HTTP/1.1\r\nA: {}\r\n\r\n",
+                                "a".repeat(60_000)
+                            );
+                            match i % 4 {
+                                0 => begin(&mut client, &large, 0),
+                                1 => begin(
+                                    &mut client,
+                                    "POST /small/1 HTTP/1.1\r\nContent-Length: 900001\r\n\r\n",
+                                    900_000,
+                                ),
+                                2 => begin(&mut client, "GET /page/1 HTTP/1.1\r\n\r\n", 0),
+                                _ => begin(&mut client, UPGRADE, 0),
+                            }
+                            client
+                        })
+                    })
+                    .collect();
+                slow.extend(clients.into_iter().map(|client| client.join().unwrap()));
+            });
+            for _ in 0..5 {
+                let started = std::time::Instant::now();
+                works(&server, &program, "small/1");
+                assert!(started.elapsed() < Duration::from_secs(10));
+            }
+            // A socket that reads gets all of what it is sent.
+            drop(open(&server));
+            drop(slow);
+            works(&server, &program, "deep/10");
+            assert!(server.0.try_wait().unwrap().is_none());
+        }
+    }
+
+    /// A function with many values takes a large part of the stack each time it
+    /// calls itself. That ends the request, on every worker.
+    #[test]
+    fn calls_without_end_fail_only_their_request() {
+        let site = site("calls");
+        let main = site.0.join("main.kscript");
+        let source = fs::read_to_string(&main).unwrap();
+        let route = "fn answer(path: string, n: int): int {\n";
+        let endless = endless();
+        let endless =
+            format!("{endless}{route}    if path == \"endless\" {{ return endless(n) }}\n");
+        assert!(source.contains(route));
+        fs::write(&main, source.replace(route, &endless)).unwrap();
+        assert!(site.cli(&["lock", "main.kscript"]).status.success());
+        for program in programs(&site) {
+            let mut server = serve(&site, &program, &["--workers", "2"]);
+            for _ in 0..6 {
+                let reply = ask(&server, "endless/1");
+                assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?} {reply}");
+            }
+            works(&server, &program, "small/1");
+            assert!(server.0.try_wait().unwrap().is_none());
         }
     }
 

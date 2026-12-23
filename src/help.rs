@@ -121,7 +121,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --public DIR               Let http.serveFile send static files below DIR
   --socket-idle SECONDS      Close sockets silent this long (1..3600, default 300)
   --socket-head SECONDS      Time for a request head (1..5, default 5)
-  --socket-per-ip N          Sockets and half-open connections per address (1..256, default 16)
+  --socket-per-ip N          Connections and sockets per address (1..256, default 16, 256 on loopback)
   --locked                   Require the matching dependency lock (give it last)
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
@@ -132,20 +132,21 @@ Examples
   kscript serve web.kscript --read data --port 8080 --locked"#
         }
         "build" if cfg!(feature = "fast-build") => {
-            r#"kscript build FILE (--out PATH | --session) [--fast | --native]
+            r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
               [--target x86_64-unknown-linux-musl] [--locked]
 
   --out PATH   Write a new executable without replacing an existing file
   --session    Read one JSON request per line, e.g. {"out":"demo"}
   --fast       Use the bundled runtime (default)
   --native     Compile generated Rust with an external compiler and linker
+  --release    With --out and --native: a smaller executable, slower to build
   --locked     Verify the dependency lock before each build
 
 Example
   kscript build main.kscript --out demo"#
         }
         "build" => {
-            "kscript build FILE (--out PATH | --session) [--locked]\n\nThis minimal CLI uses rustc. Install the developer CLI for bundled builds."
+            "kscript build FILE (--out PATH [--native --release] | --session) [--locked]\n\nThis minimal CLI uses rustc. Install the developer CLI for bundled builds."
         }
         "lib" => {
             r#"kscript lib list [--global]
