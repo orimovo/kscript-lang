@@ -1966,7 +1966,8 @@ fn greeting(name: string) => ```html
 | No result type, or `view.Html`, with a typed `view` import | A typed view: the same checks, escaping and `k:` tags |
 | Another result type, such as `string` | The fence's text, unchanged, for templates a library fills in |
 | No typed `view` import | The fence's text, a `string` |
-| Statements before the `return`, or a generic function | An ordinary function: the fence is text |
+| `let` lines before the `return`, and the result type `view.Html` | A typed view with [locals](#locals-of-a-view). The type is needed here |
+| Other statements before the `return`, or a generic function | An ordinary function: the fence is text |
 
 ### Typed views
 
@@ -1998,6 +1999,27 @@ export view Shelf(books: list<Book>) {
 | `name: T?`, `name: T = value` | Nullable parameters and defaults |
 
 `k:` tags are written in lower case and sit in element text (a comment may mention them). A tag's header is KScript: the first `>` outside brackets and strings ends it, so `->`, `=>` and `>=` do not. So that `a > b` can never end a tag early, an opening tag takes no space before its `>`, the text after it holds no bare `>` up to the next tag (write `&gt;`), and a comparison goes in brackets: `<k:if (a > b)>`. A comparison written with no space, such as `a>b`, reads as the tag `a` followed by the text `b`; the closing `>` you meant then makes it an error. The retired `{if}`, `{for}`, `{end}` and other brace directives are `KS_VIEW` errors that name the new form. Editors read braces and tag headers as KScript: completion, highlighting and errors work inside them, and each `<k:if>`, `<k:for>` and `<k:match>` pairs with its closing tag.
+
+#### Locals of a view
+
+A typed view may start with `let` lines, before its fence. They are ordinary locals: any expression, an optional type, and the usual scope and errors.
+
+````kscript fragment
+view Page(post: Post, content: view.Html) {
+    let title = post->fullTitle()
+    ```html
+    <title>{title}</title><h1>{title}</h1>{content}
+    ```
+}
+````
+
+| Rule | Detail |
+| --- | --- |
+| What may come before the fence | Only `let`, all of it before the fence. `var`, `echo`, a loop or a second fence is an error |
+| Where | A `view`, and a function that declares `: view.Html`. The markup must be a fence: unfenced markup takes no `let` lines |
+| Not in | A component (use `computed`) or a view kept as source: `KS_VIEW` |
+| Inside `<k:for>` or `<k:if>` | `<k:let n = e />` |
+| A value that belongs to a type | A struct method, as in `{post->fullTitle()}` |
 
 | Slot | Value |
 | --- | --- |

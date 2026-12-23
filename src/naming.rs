@@ -172,7 +172,9 @@ fn redundant_types(module: &Module, found: &mut Vec<Value>) {
         let Some((label, from, _)) = crate::syntax::returned_fence(f) else {
             continue;
         };
+        // With `let` lines the type is what makes it a view.
         if f.result.is_none()
+            || f.body.len() > crate::syntax::prefix_count(f) + 1
             || module.imports.contains_key(label)
             || !["html", "css", "javascript"].contains(&label)
         {

@@ -2464,6 +2464,42 @@ echo plain";
     }
 
     #[test]
+    fn view_locals_before_the_fence_resolve_and_complete() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let main = "file:///folder/app.kscript";
+        let source = "import './view.kscript' as view\ninterface Book { id: int, title: string }\nview Card(book: Book, note: string?) {\n    let name = book.title\n    let long = name\n    ```html\n    <p>{name}{long}</p>\n    ```\n}\nfn row(book: Book): view.Html {\n    let name = book.title\n    return ```html\n    <p>{name}</p>\n    ```\n}\n";
+        c.open(main, source);
+        let mut references = |line, needle: &str, shift| {
+            let at = point(main, line, column(source, line as usize, needle, shift));
+            let refs = c.request("textDocument/references", at);
+            let lines = refs.as_array().unwrap().iter();
+            let mut lines: Vec<_> = lines
+                .map(|r| r["range"]["start"]["line"].as_u64().unwrap())
+                .collect();
+            lines.sort_unstable();
+            lines
+        };
+        // A local from its slot, a parameter from its use in a local.
+        assert_eq!(references(6, "{name}", 1), [3, 4, 6]);
+        assert_eq!(references(3, "book.title", 1), [2, 3]);
+        assert_eq!(references(12, "{name}", 1), [10, 12]);
+        let mut complete = |name: &str, edited: &str, line, needle: &str| {
+            let main = format!("file:///folder/{name}.kscript");
+            c.open(&main, edited);
+            let at = column(edited, line as usize, needle, needle.len());
+            labels(&c.request("textDocument/completion", point(&main, line, at)))
+        };
+        let slot = source.replace("{name}{long}", "{na");
+        assert_eq!(complete("slot", &slot, 6, "{na"), ["name"]);
+        let field = source.replacen("= book.title", "= book.", 1);
+        let fields = complete("field", &field, 3, "= book.");
+        assert!(fields.contains(&"title".to_owned()), "{fields:?}");
+        c.finish();
+    }
+
+    #[test]
     fn view_k_tags_pair_complete_and_highlight_as_code() {
         let Some(mut c) = Client::editor() else {
             return;
