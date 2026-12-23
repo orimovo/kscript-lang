@@ -540,7 +540,10 @@ impl Table {
             return;
         };
         self.out_total = self.out_total.saturating_sub(sock.out.len());
-        sock.out.clear();
+        // A worker may take a while to hear of it.
+        sock.out = VecDeque::new();
+        sock.input = Vec::new();
+        sock.fragments = Vec::new();
         sock.state = State::Dead;
         sock.stop_timers();
         sock.report(code, false);
@@ -1586,7 +1589,12 @@ impl Sockets {
         let mut table = self.lock();
         loop {
             table.turn = !table.turn;
-            let work = if !sockets {
+            // Short of memory it waits, but not longer than `time`: sockets
+            // free memory only when somebody takes their messages.
+            let short = crate::memory::full();
+            let work = if short && Instant::now() < until {
+                None
+            } else if !sockets {
                 table.take_ready()
             } else if table.turn {
                 table.take_ready().or_else(|| table.take_socket())
@@ -1602,7 +1610,10 @@ impl Sockets {
                 }
                 return Some(work);
             }
-            let left = until.checked_duration_since(Instant::now())?;
+            let mut left = until.checked_duration_since(Instant::now())?;
+            if short {
+                left = left.min(Duration::from_millis(20));
+            }
             table = self
                 .0
                 .ready
@@ -1637,13 +1648,14 @@ impl Sockets {
         }
         table.loopback = loopback;
         table.delimiter = delimiter.as_bytes().to_vec();
-        table.listener = Some(listener.try_clone().map_err(|_| "KS_IO")?);
         self.start(&mut table)?;
         let inner = Arc::downgrade(&self.0);
         thread::Builder::new()
             .name("kscript-accept".into())
             .spawn(move || accept(copy, inner))
             .map_err(|_| "KS_RESOURCE_LIMIT")?;
+        // Only now: another worker that finds it waits for these threads.
+        table.listener = Some(listener.try_clone().map_err(|_| "KS_IO")?);
         drop(table);
         self.0.wake.notify_all();
         Ok(())

@@ -1057,11 +1057,8 @@ impl Host {
             pair
         } else if serve {
             sockets.attach(listener, addr.ip().is_loopback(), delimiter)?;
-            crate::memory::ready();
             loop {
-                if let Some(crate::sockets::Next::Http(ready)) =
-                    sockets.next(Duration::from_millis(250), false)
-                {
+                if let Some(crate::sockets::Next::Http(ready)) = sockets.next(TIMEOUT, false) {
                     return self.accepted(ready, false);
                 }
             }
@@ -1143,9 +1140,8 @@ impl Host {
             if let Some(start) = self.start.take() {
                 start.arrive();
             }
-            crate::memory::ready();
             return loop {
-                match self.sockets.next(Duration::from_millis(250), true) {
+                match self.sockets.next(TIMEOUT, true) {
                     Some(crate::sockets::Next::Socket(id, event)) => {
                         self.current = Some(id);
                         // An event is a request: the usual budget, no more.

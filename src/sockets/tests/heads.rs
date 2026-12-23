@@ -219,3 +219,21 @@ fn a_connection_keeps_its_place_while_a_worker_has_it() {
     let got = ready(&sockets, Duration::from_secs(2)).unwrap();
     assert!(got.head.contains("/b"));
 }
+
+#[test]
+fn the_host_sends_a_whole_file() {
+    let path = std::env::temp_dir().join(format!("ks-rest-{}", std::process::id()));
+    let data: Vec<u8> = (0..3_000_001u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &data).unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let seen = crate::files::stamp(&file.metadata().unwrap());
+    let (sockets, address) = serve(16, 5);
+    let (mut client, got) = asked(&sockets, address);
+    let mut reply = unsent(got, b"head");
+    reply.rest = Some(crate::files::Rest::new(file, seen));
+    assert!(sockets.reply(reply).is_none());
+    let mut read = Vec::new();
+    client.read_to_end(&mut read).unwrap();
+    assert!(read == [b"head", &data[..]].concat());
+    std::fs::remove_file(path).unwrap();
+}

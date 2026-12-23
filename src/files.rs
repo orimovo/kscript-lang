@@ -50,7 +50,7 @@ fn plain(name: &str) -> bool {
     name.len() <= MAX_NAME && name.split('/').count() <= MAX_DEPTH && name.split('/').all(part)
 }
 
-fn stamp(meta: &fs::Metadata) -> Stamp {
+pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
     #[cfg(unix)]
     let (dev, ino, ctime, nanos) = {
         use std::os::unix::fs::MetadataExt;

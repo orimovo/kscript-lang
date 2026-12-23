@@ -181,6 +181,12 @@ impl Pool {
             - self.slack
     }
 
+    /// Whether the guaranteed shares are not really there. A single worker has
+    /// nobody to wait for.
+    fn short(&self, beside: isize) -> bool {
+        self.budget > 0 && self.workers > 1 && self.room(beside) < self.promised
+    }
+
     fn look_up(&mut self) {
         if self.budget == 0 {
             self.set(available());
@@ -457,24 +463,17 @@ pub fn waited() -> bool {
     WAITED.take()
 }
 
-/// Holds back a worker that would take the next request while the process has
-/// no room for one: the request then waits in the system's queue. Kept values
-/// go first. After five seconds it goes on, since sockets free memory only
-/// when somebody reads them.
+/// Whether the process has no room for one more request, so that a worker
+/// should leave it where it is for a while. Kept values go first.
 #[allow(dead_code)]
-pub fn ready() {
-    let until = Instant::now() + Duration::from_secs(5);
-    let mut pool = pool();
-    let full =
-        |pool: &Pool| pool.budget > 0 && pool.workers > 1 && pool.room(beside()) < pool.promised;
-    if full(&pool) {
+pub fn full() -> bool {
+    let short = || {
+        let pool = pool();
+        pool.short(beside())
+    };
+    short() && {
         crate::slots::evict();
-    }
-    while full(&pool) && Instant::now() < until {
-        pool = FREED
-            .wait_timeout(pool, Duration::from_millis(20))
-            .unwrap_or_else(PoisonError::into_inner)
-            .0;
+        short()
     }
 }
 
