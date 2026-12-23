@@ -12,6 +12,8 @@
 //! | No text slot or integration point inside `svg` or `math` | Browsers parse them by other rules |
 //! | In a typed view, svg attributes take only the slots of [`NUMBERS`], [`PAINTS`], [`REFERENCES`], [`SHAPES`] and the plain allowlist | None of them can hold a URL, a script or an animated attribute's value |
 //! | A `style` that holds a slot is a list of declarations made of [`styled`] characters and [`FUNCTIONS`] | One inert token can then never open a URL, a string or another declaration |
+//! | A `link href` or `meta content` slot follows a literal `rel`, `name` or `property` from [`PAGES`], [`LOADERS`] or [`Scan::describes`] | What the browser does with the value depends on that word |
+//! | A URL that loads code or styles starts with a literal `/`, and each slot in it is one plain name | No value can choose the host or the folder |
 //! | A JSON `script` holds one slot and nothing else | The compiler writes the whole body |
 //! | No `<` in a raw text, `title` or `textarea` body inside `svg`, `math` or `select` | A browser may read it as markup there |
 //! | No `plaintext`, no `template` in `select`, only complete plain tags in `noscript` | Parsers disagree about where they end |
@@ -103,9 +105,12 @@ pub(crate) enum Site {
     /// Any later slot in such a value, or any slot after a literal path prefix
     /// such as `/books/`. The library percent-encodes it.
     Path(String),
+    /// One name in a literal same-origin path that loads a script or a style.
+    Asset,
     /// The value of `on=` or `on:submit=`.
     Handler,
-    /// An `int` or a `float`. This and the next two are in typed views only.
+    /// An `int` or a `float`. This, [`Site::Asset`] and the next two are in typed
+    /// views only.
     Number,
     /// One number, colour or word in a CSS value.
     Css,
@@ -194,8 +199,16 @@ const REFERENCES: &str = "clip-path mask filter marker-start marker-mid marker-e
 /// Path data inside an svg. A browser ignores what it cannot read as a shape.
 const SHAPES: &str = "d path points";
 /// The functions beside a slot in `style`. None of them reads a URL.
-const FUNCTIONS: &str =
-    "calc clamp max min var rgb rgba hsl hsla rotate scale translate translatex translatey";
+const FUNCTIONS: &str = "calc clamp max min var rgb rgba hsl hsla rotate scale translate translatex translatey linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient";
+/// `rel` words of a `link` whose address is only named or shown as an icon.
+const PAGES: &str = "canonical alternate next prev author license help icon shortcut apple-touch-icon apple-touch-icon-precomposed mask-icon";
+/// `rel` words of a `link` that loads something the page obeys.
+const LOADERS: &str = "stylesheet modulepreload preload manifest prefetch";
+/// `name`s of a `meta` that only describe the page. A browser or a library acts
+/// on others, such as `referrer`, `viewport` and `htmx-config`.
+const DESCRIBES: &str = "description keywords author application-name apple-mobile-web-app-title theme-color color-scheme robots googlebot google-site-verification csrf-token";
+/// The last word of a social `property` that holds an address.
+const ADDRESSES: &str = "url secure_url image src video audio player stream see_also";
 /// Scripts a browser keeps as data and never runs.
 const DATA: &str = "application/json application/ld+json";
 
@@ -286,6 +299,21 @@ struct Form {
     named: usize,
 }
 
+/// What the literal attributes of a `link`, `meta` or `script` say its address
+/// or content is. A later attribute only ever makes it stricter.
+#[derive(Clone, Copy, Default, PartialEq, PartialOrd)]
+enum Sink {
+    /// Nothing says so yet, so it takes no slot.
+    #[default]
+    Unknown,
+    Text,
+    /// A checked URL.
+    Page,
+    /// A same-origin file.
+    Asset,
+    Refused,
+}
+
 /// The attributes of a control that say how its value is sent.
 #[derive(Default)]
 struct Sent {
@@ -329,6 +357,9 @@ struct Scan<'a> {
     sent: Sent,
     /// Whether the first `type` of the tag being read is one of [`DATA`].
     data: Option<bool>,
+    /// Of the tag being read, and whether a slot already relied on it.
+    sink: Sink,
+    relied: bool,
     blocks: Vec<Block>,
 }
 
@@ -548,6 +579,44 @@ impl Scan<'_> {
         self.flush(at);
         self.push(Piece::Slot((at + 1, close), context), at, end)?;
         Ok(end)
+    }
+
+    /// What `attribute="value"` of `tag` says about its address or content.
+    fn describes(tag: &str, attribute: &str, value: &str) -> Sink {
+        let value = value.to_ascii_lowercase();
+        let words = || value.split_ascii_whitespace();
+        match (tag, attribute) {
+            ("link", "rel") if words().any(|w| listed(LOADERS, w)) => Sink::Asset,
+            ("link", "rel") if words().next().is_some() && words().all(|w| listed(PAGES, w)) => {
+                Sink::Page
+            }
+            ("meta", "name" | "property") => {
+                let mut parts = value.split(':');
+                let social = parts.next().is_some_and(|root| {
+                    listed(
+                        "og twitter article book profile product music video fb",
+                        root,
+                    )
+                });
+                let last = parts.next_back();
+                if listed(DESCRIBES, &value) {
+                    Sink::Text
+                } else if !social
+                    || last.is_none()
+                    || !value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
+                {
+                    Sink::Refused
+                } else if last.is_some_and(|last| listed(ADDRESSES, last)) {
+                    Sink::Page
+                } else {
+                    Sink::Text
+                }
+            }
+            ("link", "rel") | ("meta", "http-equiv") => Sink::Refused,
+            _ => Sink::Unknown,
+        }
     }
 
     /// Inside `svg` alone, in a typed view.
@@ -785,6 +854,8 @@ impl Scan<'_> {
             named: vec![],
             sent: Sent::default(),
             data: None,
+            sink: Sink::Unknown,
+            relied: false,
             blocks: vec![],
         };
         let mut next = 0;
@@ -1123,6 +1194,12 @@ impl Scan<'_> {
         }
         self.sent = Sent::default();
         self.data = None;
+        self.relied = false;
+        self.sink = if name == "script" {
+            Sink::Asset
+        } else {
+            Sink::Unknown
+        };
         loop {
             while at < bytes.len() && (blank(bytes[at]) || bytes[at] == b'/') {
                 at += 1;
@@ -1148,6 +1225,10 @@ impl Scan<'_> {
                 return Err(self.reject("Attribute name is too long", from, at));
             }
             let attribute = source[from..at].to_ascii_lowercase();
+            // A slot before this one was read without it.
+            if self.relied && listed("rel name property http-equiv", &attribute) {
+                return Err(self.reject("Write this attribute before the slot", from, at));
+            }
             // `on:submit` comes first, so it is known here.
             if name == "form" && attribute == "method" && self.submit.is_some() {
                 return Err(self.reject("on:submit writes the method", from, at));
@@ -1237,6 +1318,10 @@ impl Scan<'_> {
                 }
                 None => {}
             }
+            let sink = Self::describes(&name, &attribute, &source[value.0..value.1]);
+            if sink > self.sink {
+                self.sink = sink;
+            }
             match attribute.as_str() {
                 "name" if self.sent.name.is_none() || self.sent.bind.is_some() => {
                     // After `bind` this is a second name, whatever it says.
@@ -1259,6 +1344,11 @@ impl Scan<'_> {
         }
     }
 
+    /// Whether a slot in this attribute is plain text to a browser.
+    fn names(&self, attribute: &str) -> bool {
+        allowed(attribute) || self.typed && attribute == "hreflang"
+    }
+
     /// `attribute={value}` of `tag`, which starts at `name` and whose brace is
     /// at `at`.
     fn bare(&mut self, tag: &str, attribute: &str, name: usize, at: usize) -> Result<usize, Bad> {
@@ -1278,7 +1368,7 @@ impl Scan<'_> {
             && (submit || listed("on on:click", attribute))
             && self.component.is_some_and(|c| !c.actions.is_empty());
         let takes = if self.typed {
-            (flag || control || allowed(attribute))
+            (flag || control || self.names(attribute))
                 && retired(&self.source[at + 1..close]).is_none()
         } else {
             attribute == "on"
@@ -1289,7 +1379,7 @@ impl Scan<'_> {
         if !self.typed {
             return self.slot(at, Site::Handler);
         }
-        if !(self.foreign.is_empty() || self.vector() && allowed(attribute)) {
+        if !(self.foreign.is_empty() || self.vector() && self.names(attribute)) {
             return Err(self.reject("A slot cannot appear inside svg or math", at, end));
         }
         if control {
@@ -1456,14 +1546,14 @@ impl Scan<'_> {
 
     /// The context of a slot at `at` in the quoted value starting at `value`.
     fn quoted(
-        &self,
+        &mut self,
         tag: &str,
         attribute: &str,
         value: usize,
         at: usize,
         quote: u8,
     ) -> Result<Site, Bad> {
-        if allowed(attribute) {
+        if self.names(attribute) {
             return Ok(Site::Attribute(attribute.to_owned()));
         }
         if self.typed && listed(NUMBERS, attribute) {
@@ -1472,6 +1562,8 @@ impl Scan<'_> {
         if self.vector() && listed(SHAPES, attribute) {
             return Ok(Site::Attribute(attribute.to_owned()));
         }
+        // Its `rel`, `name` or `property` decided this slot.
+        self.relied |= matches!(tag, "link" | "meta");
         let source = self.source;
         let refused = || {
             self.reject(
@@ -1480,11 +1572,41 @@ impl Scan<'_> {
                 self.close(at).map_or(at + 1, |c| c + 1),
             )
         };
+        let mut kind = attribute;
         if !matches!(
             (tag, attribute),
             ("a", "href") | ("img", "src") | ("form", "action")
         ) {
-            return Err(refused());
+            let head = matches!(
+                (tag, attribute),
+                ("link", "href") | ("meta", "content") | ("script", "src")
+            );
+            if !head || !self.typed || !self.foreign.is_empty() {
+                return Err(refused());
+            }
+            match self.sink {
+                Sink::Text => {
+                    return Ok(Site::Attribute(attribute.to_owned()));
+                }
+                // The library allows `src` only http, https and relative URLs.
+                Sink::Page => kind = "src",
+                Sink::Asset => {
+                    let prefix = &source[value..at];
+                    let head = &prefix[..prefix.find('{').unwrap_or(prefix.len())];
+                    let safe = head.starts_with('/')
+                        && !head[1..].starts_with(['/', '\\'])
+                        && !head.contains(|c: char| matches!(c, '&' | '\\') || c.is_control());
+                    if !safe {
+                        return Err(self.reject(
+                            "Start this address with a literal /, as in /assets/{name}.js",
+                            at,
+                            self.close(at).map_or(at + 1, |c| c + 1),
+                        ));
+                    }
+                    return Ok(Site::Asset);
+                }
+                Sink::Unknown | Sink::Refused => return Err(refused()),
+            }
         }
         if at != value {
             // Browsers decode references and drop tabs and newlines before
@@ -1494,7 +1616,7 @@ impl Scan<'_> {
                 || head.starts_with(['#', '?']);
             let clean = !head.contains(|c: char| c == '&' || c.is_control());
             return if clean && (rooted || opens(source, value)) {
-                Ok(Site::Path(attribute.to_owned()))
+                Ok(Site::Path(kind.to_owned()))
             } else {
                 Err(refused())
             };
@@ -1527,7 +1649,7 @@ impl Scan<'_> {
                 _ => i += c.len_utf8(),
             }
         }
-        Ok(Site::Url(attribute.to_owned(), next))
+        Ok(Site::Url(kind.to_owned(), next))
     }
 
     fn run(&mut self) -> Result<(), Bad> {
@@ -1597,6 +1719,8 @@ fn scan(
         named: vec![],
         sent: Sent::default(),
         data: None,
+        sink: Sink::Unknown,
+        relied: false,
         blocks: vec![],
     };
     if source.len() > MAX_SOURCE {

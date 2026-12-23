@@ -497,6 +497,8 @@ pub enum Markup {
     Number,
     /// One number, colour or word of a CSS value.
     Css,
+    /// One name in a same-origin path that loads a script or a style.
+    Asset,
     /// A value about to be written as JSON for the page. Checked like a route
     /// handler's result.
     Data,
