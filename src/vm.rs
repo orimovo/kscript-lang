@@ -184,8 +184,9 @@ impl Ranges {
 }
 
 /// Where the value just made goes, when the next instructions only check it
-/// and store it: a local and the number of keys under it. A failed check ends
-/// the program, so nothing reads the local in between.
+/// and store it: a local and the number of keys under it. A failed check or
+/// store ends the program, even inside `try`, so nothing reads the local in
+/// between. `Boundary` is not listed because its failure can be caught.
 pub(crate) fn destination(next: &[Op]) -> Option<(usize, usize)> {
     let next = match next {
         [Op::Cast(_) | Op::Refine(..), rest @ ..] => rest,
@@ -565,7 +566,7 @@ impl Program {
                     // A debugger may show the variable before it is stored.
                     if !observed
                         && let Some((slot, keys)) = destination(&ops[f.pc..])
-                        && crate::values::updates(&strings[k])
+                        && crate::values::updates(&strings[k], n)
                     {
                         let local = &mut locals[f.base + slot];
                         match keys {

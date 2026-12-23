@@ -1,7 +1,7 @@
 // Shared by the checker, interpreter and standalone Rust output.
 use crate::{domain::Domain, gc::Shared};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 use std::rc::Rc;
 
@@ -1573,11 +1573,13 @@ impl Val {
 
 /// Methods that give a changed list or map. Their failures always end the
 /// program, so what they replace can be let go before they run.
-pub(crate) fn updates(name: &str) -> bool {
+pub(crate) fn updates(name: &str, count: usize) -> bool {
     matches!(
-        name,
-        "push" | "prepend" | "insert" | "pop" | "removeAt" | "replaceAt" | "take"
-            | "set" | "merge" | "remove"
+        (name, count),
+        ("push" | "prepend", 0..=2)
+            | ("insert" | "replaceAt" | "set", 2)
+            | ("removeAt" | "take" | "merge" | "remove", 1)
+            | ("pop", 0)
     )
 }
 
@@ -1602,10 +1604,13 @@ impl Val {
     /// Run a changing method on a list or map that nothing else holds without
     /// copying it. False leaves the call to the general method, unchanged.
     pub(crate) fn update(&mut self, name: &str, args: &[Self]) -> Result<bool, String> {
-        if !self.unshared() || !updates(name) {
+        if !self.unshared() || !updates(name, args.len()) {
             return Ok(false);
         }
-        let known = self.measure(0)?;
+        // A host may give more than a program can build, and `take` cut it down.
+        let Ok(known) = self.measure(0) else {
+            return Ok(false);
+        };
         match self {
             List(xs) => update_list(xs, known, name, args),
             Map(xs) => update_map(xs, known, name, args),
@@ -2046,7 +2051,18 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             [Str(t)] | [Str(t), Bool(_)] | [Str(t), Bool(_), Bool(_)],
         ) => {
             let folded;
-            let (text, part) = if args.get(1) == Some(&Bool(true)) {
+            let ignores_case = args.get(1) == Some(&Bool(true));
+            // Only the end being compared matters, whatever follows it.
+            if ignores_case && name.ends_with("With") {
+                let (text, part) = (s.as_bytes(), t.as_bytes());
+                let end = if name == "startsWith" {
+                    text.get(..part.len())
+                } else {
+                    text.len().checked_sub(part.len()).map(|at| &text[at..])
+                };
+                return Ok(Bool(end.is_some_and(|end| end.eq_ignore_ascii_case(part))));
+            }
+            let (text, part) = if ignores_case {
                 folded = (s.to_ascii_lowercase(), t.to_ascii_lowercase());
                 (folded.0.as_str(), folded.1.as_str())
             } else {
@@ -2168,15 +2184,33 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     };
     let mut groups: Vec<(&Val, usize)> = Vec::new();
     let extra = if name == "union" { other } else { &[] };
+    // Whole numbers or texts alone have one order that agrees with both
+    // equalities, so they are looked up. Anything else is compared in turn.
+    let all = || xs.iter().chain(other);
+    let ordered = all().all(|v| matches!(v, Int(_))) || all().all(|v| matches!(v, Str(_)));
+    fn key(v: &Val) -> (i64, &str) {
+        match v {
+            Int(n) => (*n, ""),
+            Str(s) => (0, s),
+            _ => (0, ""),
+        }
+    }
+    let mut places = BTreeMap::new();
     for item in xs.iter().chain(extra) {
-        if let Some((_, frequency)) = groups.iter_mut().find(|(key, _)| {
-            if name == "unique" {
-                *key == item
-            } else {
-                key.equals(item)
-            }
-        }) {
-            *frequency += 1;
+        let found = if ordered {
+            let next = groups.len();
+            Some(*places.entry(key(item)).or_insert(next)).filter(|at| *at < next)
+        } else {
+            groups.iter().position(|(key, _)| {
+                if name == "unique" {
+                    *key == item
+                } else {
+                    key.equals(item)
+                }
+            })
+        };
+        if let Some(at) = found {
+            groups[at].1 += 1;
         } else {
             if groups.len() == MAX_ITEMS {
                 return Err(LIMIT.into());
@@ -2187,7 +2221,15 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     match name {
         "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
         "difference" | "intersect" => {
-            groups.retain(|(key, _)| other.iter().any(|v| v.equals(key)) == (name == "intersect"))
+            let held: BTreeSet<_> = other.iter().filter(|_| ordered).map(key).collect();
+            groups.retain(|(item, _)| {
+                let found = if ordered {
+                    held.contains(&key(item))
+                } else {
+                    other.iter().any(|v| v.equals(item))
+                };
+                found == (name == "intersect")
+            })
         }
         _ => {}
     }

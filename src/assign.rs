@@ -46,7 +46,8 @@ impl Val {
         }
         // Null renders to 4 bytes.
         let ((size, height), (gone, _)) = (self.measured(), receiver.measured());
-        let size = if size == 0 || gone == 0 { 0 } else { size - gone + 4 };
+        let known = size != 0 && gone != 0;
+        let size = if known { size - gone + 4 } else { 0 };
         let mut at = self;
         let mut root = Some((size, height));
         for key in keys {

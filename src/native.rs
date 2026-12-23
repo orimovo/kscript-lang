@@ -536,12 +536,18 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }
                 if let Op::Method(k, n) = op
                     && let Some((slot, keys)) = crate::vm::destination(&body.ops[pc + 1..])
-                    && crate::values::updates(&program.strings[k])
+                    && crate::values::updates(&program.strings[k], n)
                 {
                     // As the VM does before the call.
                     match keys {
-                        0 => writeln!(source, "runtime::release(&s.stack,{n},&mut s.locals[base+{slot}]);"),
-                        _ => writeln!(source, "s.locals[base+{slot}].release_path(&s.stack,{n},{keys});"),
+                        0 => writeln!(
+                            source,
+                            "runtime::release(&s.stack,{n},&mut s.locals[base+{slot}]);"
+                        ),
+                        _ => writeln!(
+                            source,
+                            "s.locals[base+{slot}].release_path(&s.stack,{n},{keys});"
+                        ),
                     }
                     .unwrap();
                 }
