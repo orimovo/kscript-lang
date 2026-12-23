@@ -20,8 +20,8 @@ use std::{
 
 const DENIED: &str = "KS_GRANT";
 const LIMIT: &str = "KS_VALUE_LIMIT";
-const MAX_ARGS: usize = 64;
-const MAX_ARG_BYTES: usize = 16 * 1024;
+pub const MAX_ARGS: usize = 64;
+pub const MAX_ARG_BYTES: usize = 16 * 1024;
 type Checked<T> = Result<T, &'static str>;
 
 // The executable and its containing directories must stay trusted and
