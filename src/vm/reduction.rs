@@ -300,7 +300,7 @@ mod tests {
         let module = crate::modules::memory(source).unwrap();
         let program = crate::compiler::compile(&[module]).unwrap().program;
         let mut visits = 0;
-        let mut output = Output::held();
+        let mut output = crate::runtime::Output::held();
         program
             .run_to(
                 &mut output,

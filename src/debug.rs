@@ -444,7 +444,7 @@ impl Session {
         if !self.commands(io, None)? {
             return Ok(());
         }
-        let mut output = runtime::Output::held();
+        let mut output = crate::runtime::Output::held();
         let mut connected = Ok(true);
         let result = program.run_to(
             &mut output,

@@ -3,8 +3,8 @@
 //! document and keeps the end of it.
 use std::{
     fs,
-    io::{BufRead, BufReader, Read},
-    path::{Path, PathBuf},
+    io::Read,
+    path::PathBuf,
     process::{Command, Output, Stdio},
 };
 
@@ -139,13 +139,14 @@ fn a_program_stops_when_nobody_can_read_it() {
 #[cfg(all(unix, feature = "host"))]
 #[test]
 fn a_line_arrives_before_the_program_waits() {
+    use std::io::{BufRead, BufReader};
     let project = Project::new(
         "waits",
         "import \"acme/lib\" { run }\necho 'zq9'\nlet _ = run([\"4\"])\necho 'end'",
     );
     let lib = project.0.join("lib");
     fs::create_dir(&lib).unwrap();
-    let write = |path: &Path, text: &str| fs::write(path, text).unwrap();
+    let write = |path: &std::path::Path, text: &str| fs::write(path, text).unwrap();
     write(
         &lib.join("kscript.json"),
         r#"{"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
