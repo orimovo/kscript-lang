@@ -160,6 +160,24 @@ def measure(command, folder, app):
                              "p95Us": round(percentile(samples, 0.95), 1),
                              "p99Us": round(percentile(samples, 0.99), 1)}
         after, peak = server.memory()
+        import re, collections
+        pid = server.process.pid
+        roll = Path(f"/proc/{pid}/smaps_rollup").read_text().split("\n")[1]
+        parts, cur = collections.Counter(), None
+        for line in Path(f"/proc/{pid}/smaps").read_text().splitlines():
+            if re.match(r"^[0-9a-f]+-", line):
+                f = line.split()
+                cur = f[1] + " " + (f[5].split("/")[-1] if len(f) > 5 else "anon")
+            elif line.startswith("Rss:"):
+                parts[cur] += int(line.split()[1])
+        print("BREAKDOWN", after, peak, roll, {k: v for k, v in parts.items() if v}, flush=True)
+        for _ in range(12):
+            with Server(command, folder, flags) as again:
+                for _ in range(100):
+                    for request in requests.values():
+                        ask(again.port, *request)
+                now = Path(f"/proc/{again.process.pid}/smaps_rollup").read_text().split("\n")[1]
+                print("AGAIN", again.memory(), now, flush=True)
     counts, startup = {}, None
     for name, request in requests.items():
         few, many = (counted(command, folder, flags, [request] * n) for n in (FEW, MANY))
