@@ -131,7 +131,7 @@ impl<'a> Context<'a> {
         rules[rule_id(label)?].literal()
     }
 
-    fn union_members(&self, id: usize) -> impl Iterator<Item = usize> {
+    pub(super) fn union_members(&self, id: usize) -> impl Iterator<Item = usize> {
         self.program.rules[id]
             .fields
             .values()

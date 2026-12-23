@@ -496,7 +496,7 @@ fn literal_tabs_and_the_minimum_integer_are_values() {
     Script::new(&format!("echo {min}->abs()")).fails("check", "KS_SYNTAX");
     assert_eq!(Script::new(&format!("echo {min} ** 1")).run(), min);
     assert_eq!(
-        Script::new(&format!("let low = {min}\n(1 + 2)->abs()\necho low")).run(),
+        Script::new(&format!("let low = {min}\n(1 + 2)->toString()\necho low")).run(),
         min
     );
     Script::new("echo 9223372036854775808").fails("check", "KS_SYNTAX");

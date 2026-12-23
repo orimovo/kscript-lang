@@ -120,6 +120,21 @@ echo found == null",
 }
 
 #[test]
+fn a_query_updated_on_its_own_line_keeps_its_model() {
+    let p = Project::new("bare");
+    p.parity(
+        "var query = Book->scoped(pages: 1)
+query->take(3)
+if true { query->sortBy(.id) }
+let books: list<Book> = query->rows()
+echo books[0].pages
+echo query->describe()",
+        "3\nbooks {pages: 1} id 3",
+    );
+    p.reject("Book->tag(\"a\")", "KS_IMMUTABLE", "Book->tag(\"a\")");
+}
+
+#[test]
 fn a_list_of_self_holds_checked_records() {
     let p = Project::new("rows");
     p.parity(

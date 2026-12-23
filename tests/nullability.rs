@@ -218,7 +218,7 @@ fn a_narrowing_ends_when_it_can_no_longer_hold() {
             "fn go() {\nvar n = maybe(1)\nif n == null { return }\n[1, 2]->map(fn(i: int) { echo n + i\nn = null\nreturn i })\n}\ngo()",
             // A check inside an inlined function proves nothing to its caller.
             "fn need(v: int) => v\nfn go() {\nlet x = maybe(null)\nfn g(): bool { if x == null { throw \"no\" }\nreturn true }\nlet r = false and g()\nneed(x)\n}\ngo()",
-            "fn go() {\nlet x = maybe(null)\n[]->map(fn(v: int) { if x == null { throw \"no\" }\nreturn v })\necho x + 1\n}\ngo()",
+            "fn go() {\nlet x = maybe(null)\nlet _ = []->map(fn(v: int) { if x == null { throw \"no\" }\nreturn v })\necho x + 1\n}\ngo()",
             "fn go() {\nlet x = maybe(null)\nfn f(): int { if x == null { return 0 }\nreturn 1 }\nf()\necho x + 1\n}\ngo()",
             "fn go() {\nvar x = maybe(1)\nif x == null { return }\nfn f(): int { if true { x = null\nreturn 0 }\nreturn 1 }\nf()\necho x + 1\n}\ngo()",
             // Nor does an assert that may not run.
