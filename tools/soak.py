@@ -5,6 +5,7 @@ grows or runs out (docs/security.md, "Memory budget").
     python3 -B tools/soak.py project DIR      write the application, to build
     python3 -B tools/soak.py run APP          run that build as it is deployed
     python3 -B tools/soak.py check KSCRIPT    build it every way and run each
+    ... check KSCRIPT --only fast:128         one of them, as CI does on a runner each
 
 The container has the built file and nothing else to run, and no --memory: the
 application finds its limit itself. Needs Docker and a build for Linux."""
@@ -279,8 +280,28 @@ CHECKS = [("native", 28, 12), ("fast", 28, 12), ("static", 28, 12), ("fast", 128
 STATIC = "x86_64-unknown-linux-musl"
 
 
+def name(kind, memory):
+    return f"{kind}:{memory}"
+
+
+def chosen(kinds, only):
+    """The checks to run. Fails for a name that is none of them and when
+    nothing is left: a run that checks nothing must not pass."""
+    known = [name(kind, memory) for kind, memory, _ in CHECKS]
+    unknown = [one for one in only or [] if one not in known]
+    if unknown:
+        raise SystemExit(f"no such check: {', '.join(unknown)} (there are {', '.join(known)})")
+    checks = [(kind, memory, rounds) for kind, memory, rounds in CHECKS
+              if kind in kinds and (not only or name(kind, memory) in only)]
+    if not checks:
+        raise SystemExit("no check chosen")
+    return checks
+
+
 def check(args):
     kinds = {"native": ["--native"], "fast": ["--fast"], "static": ["--fast", "--target", STATIC]}
+    checks = chosen(args.kinds, args.only)
+    built = {kind for kind, _, _ in checks}
     failed = False
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder).resolve()
@@ -292,11 +313,9 @@ def check(args):
 
         kscript("lock", "main.kscript")
         for kind, flags in kinds.items():
-            if kind in args.kinds:
+            if kind in built:
                 kscript("build", "main.kscript", "--out", kind, *flags)
-        for kind, memory, rounds in CHECKS:
-            if kind not in args.kinds:
-                continue
+        for kind, memory, rounds in checks:
             program = ["run", "/site/main.kscript"] if kind == "vm" else []
             print(f"{kind}, {memory} MB", flush=True)
             failed |= start(argparse.Namespace(
@@ -330,6 +349,8 @@ def main():
     every = commands.add_parser("check")
     every.add_argument("kscript", type=Path)
     every.add_argument("--kinds", default="native,fast,static,vm", type=lambda s: s.split(","))
+    every.add_argument("--only", action="append", metavar="KIND:MB",
+                       help="only this check, such as fast:128; may be repeated")
     for command in (run, every):
         command.add_argument("--workers", type=int, default=4)
         # No older than the system that builds: the application may need its libc.
