@@ -50,7 +50,7 @@ def stage(root, project):
     (project / "_components").mkdir()
     for path in (root / "site/_components").glob("*.kscript"):
         shutil.copyfile(checked_file(root, path), project / "_components" / path.name)
-    for package in ("kscript-html", "kscript-io", "kscript-markdown"):
+    for package in ("kscript-html", "kscript-io", "kscript-markdown", "kscript-view"):
         for name in ("kscript.json", "src/index.kscript"):
             path = project / package / name
             path.parent.mkdir(exist_ok=True, parents=True)
