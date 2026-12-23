@@ -355,7 +355,10 @@ class Release(Tree):
         job = text[text.index("  translate:"):text.index("  # Disabled unless the repository variable DOCS_DEPLOY")]
         self.assertIn("github.ref_type == 'tag'", job)
         self.assertIn("github.repository == 'orimovo/kscript-lang'", job)
-        self.assertIn("merge-base --is-ancestor", job)
+        self.assertIn('if bash tools/require_released_commit.sh "$GITHUB_REF_NAME"; then', job)
+        guard = (Path(dp.__file__).resolve().parent / "require_released_commit.sh").read_text(encoding="utf-8")
+        self.assertIn("merge-base --is-ancestor", guard)
+        self.assertIn("git write-tree", guard)
         self.assertEqual(job.count("secrets.OPENAI_API_KEY"), 1)
         self.assertNotIn("pull_request", job)
         self.assertIn("contents: read", job)

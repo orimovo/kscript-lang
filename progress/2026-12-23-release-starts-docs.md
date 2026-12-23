@@ -1,4 +1,6 @@
-**23 December · the release starts the docs workflow (unreleased, CI).** GitHub starts no workflow for a tag that a workflow made, so `docs.yml` had never run for a release. The last job of Cut release now starts it on the new tag. It is the only release job with `actions: write`.
+# The release starts the docs workflow
+
+Unreleased; CI only. GitHub starts no workflow for a tag that a workflow made, so `docs.yml` had never run for a release. The last job of Cut release now starts it on the new tag. It is the only release job with `actions: write`.
 
 | Rule | Check |
 | --- | --- |
