@@ -384,6 +384,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
             // A host with a lower thread quota can still serve requests with
             // the workers already running. Never spawn a thread per client.
             if std::thread::Builder::new()
+                .stack_size(crate::runtime::STACK)
                 .spawn_scoped(scope, move || {
                     HOST.set(host);
                     unavailable(&worker(make_worker(), error_code), error_code);

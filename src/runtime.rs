@@ -7,6 +7,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+/// The stack of each thread that runs a program. A compiled function takes as
+/// much of it as it has values, so counting calls alone does not bound it.
+#[allow(dead_code)]
+pub const STACK: usize = 16 * 1024 * 1024;
+
+/// Where the stack is now.
+#[allow(dead_code)]
+#[inline(always)]
+pub fn stack() -> usize {
+    let here = 0_u8;
+    std::ptr::from_ref(std::hint::black_box(&here)).addr()
+}
+
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
 pub const STEPS: usize = 50_000_000;
 /// Method operands already occupy a contiguous suffix of the value stack.

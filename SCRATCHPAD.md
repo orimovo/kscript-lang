@@ -346,3 +346,4 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | With one worker, as at the smallest budgets, unread replies held up small requests one after the other | Fixed: `many_unread_replies_cost_a_worker_little` |
 | Sockets whose clients read nothing could keep `send` from working for others | Fixed: `a_socket_that_reads_nothing_gives_way_to_one_that_does` |
 | Two limits could be passed by one | Fixed: `the_last_place_is_given_once`, `a_head_has_a_strict_limit` |
+| Calls that nest without end in a function with many values ended a `--native` program | Fixed: `calls_without_end_are_an_error`, `calls_without_end_fail_only_their_request` |
