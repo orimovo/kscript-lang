@@ -407,6 +407,42 @@ mod service {
         }
     }
 
+    /// One gives its worker away. The others go on waiting.
+    #[test]
+    #[cfg(unix)]
+    fn one_wait_for_memory_is_enough_to_free_a_worker() {
+        let site = site("enough");
+        let sleep = fs::canonicalize("/bin/sleep").unwrap();
+        let sleep = sleep.to_str().unwrap();
+        let flags = ["--workers", "4", "--memory", "128MB", "--exec", sleep];
+        for program in programs(&site) {
+            let server = serve(&site, &program, &flags);
+            let begun = std::time::Instant::now();
+            let ended = std::thread::scope(|scope| {
+                scope.spawn(|| ask(&server, "stay/400"));
+                std::thread::sleep(Duration::from_millis(150));
+                let waits: Vec<_> = (0..3)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            assert!(ask(&server, "deep/400").starts_with("HTTP/1.1 503 "));
+                            begun.elapsed()
+                        })
+                    })
+                    .collect();
+                std::thread::sleep(Duration::from_millis(150));
+                works(&server, &program, "small/1");
+                let waits = waits.into_iter().map(|wait| wait.join().unwrap());
+                waits.collect::<Vec<_>>()
+            });
+            let early = |time: &&Duration| **time < Duration::from_secs(3);
+            assert_eq!(
+                ended.iter().filter(early).count(),
+                1,
+                "{program:?} {ended:?}"
+            );
+        }
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_wait_that_ends_is_answered_with_another_time() {
