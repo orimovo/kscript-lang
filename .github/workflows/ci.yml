@@ -4,6 +4,8 @@ on:
     branches: [main]
   pull_request:
   merge_group:
+  # compatibility-publish.yml starts this on its catalogue branch.
+  workflow_dispatch:
   workflow_call:
     inputs:
       candidate:
@@ -23,6 +25,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       os: ${{ steps.select.outputs.os }}
+      catalogue: ${{ steps.select.outputs.catalogue }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -48,6 +51,17 @@ jobs:
           else
             echo "os=$(python3 -B tools/ci_platforms.py --full)" >> "$GITHUB_OUTPUT"
           fi
+          if git diff --quiet HEAD^1 HEAD -- catalogue.json; then changed=false; else changed=true; fi
+          echo "catalogue=$changed" >> "$GITHUB_OUTPUT"
+
+  # A new pin can break the site. A push to main builds it in docs.yml.
+  site:
+    needs: platforms
+    if: github.event_name != 'push' && needs.platforms.outputs.catalogue == 'true'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/docs-site.yml
 
   quick:
     runs-on: ubuntu-24.04
@@ -589,14 +603,15 @@ jobs:
 
   required:
     if: always()
-    needs: [platforms, quick, frontend, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile]
+    needs: [platforms, quick, frontend, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile, site]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && test "$PACKAGE_INSTALL" = success && test "$PACKAGE_GROWTH" = success && test "$PACKAGE_ATTACKS" = success && [[ "$PACKAGE_LINUX_ARM64" =~ ^(success|skipped)$ ]] && [[ "$MACOS_BINARIES/$PACKAGE_MACOS" =~ ^(success/success|skipped/skipped)$ ]] && test "$PERFORMANCE" = success && test "$SOAK" = success && test "$PROFILE" = success
+      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && test "$PACKAGE_INSTALL" = success && test "$PACKAGE_GROWTH" = success && test "$PACKAGE_ATTACKS" = success && [[ "$PACKAGE_LINUX_ARM64" =~ ^(success|skipped)$ ]] && [[ "$MACOS_BINARIES/$PACKAGE_MACOS" =~ ^(success/success|skipped/skipped)$ ]] && test "$PERFORMANCE" = success && test "$SOAK" = success && test "$PROFILE" = success && [[ "$SITE" =~ ^(success|skipped)$ ]]
         env:
           PLATFORMS: ${{ needs.platforms.result }}
           PROFILE: ${{ needs.profile.result }}
+          SITE: ${{ needs.site.result }}
           SOAK: ${{ needs.soak.result }}
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
@@ -612,7 +627,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [platforms, quick, frontend, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile]
+    needs: [platforms, quick, frontend, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
