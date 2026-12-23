@@ -95,6 +95,8 @@ struct Log {
 
 struct Logged {
     on: bool,
+    /// Its thread begins with the first text: many services print none.
+    begun: bool,
     text: String,
     writing: bool,
     /// Nobody reads: what comes is dropped until all before it is written.
@@ -104,6 +106,7 @@ struct Logged {
 static LOG: Log = Log {
     state: Mutex::new(Logged {
         on: false,
+        begun: false,
         text: String::new(),
         writing: false,
         stalled: false,
@@ -114,9 +117,17 @@ static LOG: Log = Log {
 impl Log {
     /// False when this process is no service.
     fn take(&self, text: &str) -> bool {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if !state.on {
             return false;
+        }
+        if !state.begun {
+            let writer = std::thread::Builder::new().name("kscript-output".into());
+            state.begun = writer.spawn(|| LOG.write()).is_ok();
+            // Without one it is dropped, and the next text tries again.
+            if !state.begun {
+                return true;
+            }
         }
         let full =
             |s: &mut Logged| !s.stalled && !s.text.is_empty() && s.text.len() + text.len() > LOGGED;
@@ -159,12 +170,7 @@ impl Log {
 /// From here on this process is a service.
 #[allow(dead_code)]
 pub fn serving() {
-    let mut state = LOG.state.lock().unwrap_or_else(PoisonError::into_inner);
-    state.on = state.on
-        || std::thread::Builder::new()
-            .name("kscript-output".into())
-            .spawn(|| LOG.write())
-            .is_ok();
+    LOG.state.lock().unwrap_or_else(PoisonError::into_inner).on = true;
 }
 
 /// Waits for what a service printed, before the process ends.

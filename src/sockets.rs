@@ -691,13 +691,27 @@ impl Table {
         self.arrived >= self.limits.share
     }
 
+    fn most(&self) -> usize {
+        self.limits.share + 2 * MAX_MESSAGE
+    }
+
+    /// How far behind one may be while others wait for its room: less when even
+    /// the room for turns is full.
+    fn patience(&self) -> Duration {
+        if self.arrived >= self.most() {
+            TURN
+        } else {
+            BEHIND
+        }
+    }
+
     /// Whether to stop reading a connection that already sent `size`. Each gets
     /// a little whatever the others sent, so a few large bodies or frames
     /// cannot shut out small ones. The `first` goes on until it is whole, so
-    /// large ones follow each other, unless workers are that far behind.
+    /// large ones follow each other: one request and one message at a time.
     fn crowded(&self, size: usize, first: bool) -> bool {
         let most = if first {
-            2 * (self.limits.share + MAX_MESSAGE)
+            self.most()
         } else {
             self.limits.share
         };
@@ -849,7 +863,7 @@ impl Table {
         let now = self.now;
         let late = |s: &Sock| {
             s.unfinished().filter(|_| s.state == State::Open)?;
-            Some(s.pace.behind(now)).filter(|late| *late > BEHIND)
+            Some(s.pace.behind(now)).filter(|late| *late > self.patience())
         };
         let sockets = self.sockets.iter();
         let last = sockets.filter_map(|(id, s)| Some((late(s)?, *id))).max();
@@ -876,7 +890,7 @@ impl Table {
         };
         if (self.short() || self.full())
             && let Some(i) = (0..self.heads.len()).max_by_key(|i| late(&self.heads[*i]))
-            && late(&self.heads[i]) > BEHIND
+            && late(&self.heads[i]) > self.patience()
         {
             let head = self.heads.swap_remove(i);
             self.turn_away(&head.stream, "408 Request Timeout");
