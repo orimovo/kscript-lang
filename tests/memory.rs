@@ -297,7 +297,8 @@ mod service {
     }
 
     fn works(server: &Server, program: &Option<PathBuf>, path: &str) {
-        assert!(ask(server, path).contains("done "), "{path} {program:?}");
+        let reply = ask(server, path);
+        assert!(reply.contains("done "), "{path} {program:?} {reply}");
     }
 
     #[test]
