@@ -65,6 +65,7 @@ fn pool_of(budget: usize, workers: usize) -> Pool {
         slack: 0,
         turns: Vec::new(),
         turn: 0,
+        stuck: None,
     }
 }
 
@@ -160,6 +161,10 @@ fn the_youngest_that_borrowed_gives_way_when_all_would_wait() {
     assert!(pool.wait(3, 5));
     assert!(pool.wait(1, 0));
     assert!(pool.wait(4, 0));
+    // Only when that lasts.
+    assert!(!pool.turns.iter().any(|other| other.1 == State::Leaves));
+    pool.stuck = Instant::now().checked_sub(STUCK);
+    assert!(pool.wait(4, 0));
     // The fourth has nothing to give back.
     assert_eq!(pool.turns[2], (3, State::Leaves));
     assert!(!pool.wait(3, 5));
@@ -167,6 +172,7 @@ fn the_youngest_that_borrowed_gives_way_when_all_would_wait() {
     assert!(pool.wait(1, 0));
     assert_eq!(pool.turns[1], (2, State::Waits(5)));
     pool.turns = vec![(1, State::Runs)];
+    pool.stuck = Instant::now().checked_sub(STUCK);
     assert!(!pool.wait(1, 5));
 }
 
